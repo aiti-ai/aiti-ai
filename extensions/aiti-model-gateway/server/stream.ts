@@ -11,11 +11,11 @@ import { chunkPayload, finishReasonOf, openAiUsage } from "./openai.ts";
 
 const encoder = new TextEncoder();
 
-function frame(payload: unknown): Uint8Array {
-  return encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+function frame(payload: unknown): Uint8Array<ArrayBuffer> {
+  return encoder.encode(`data: ${JSON.stringify(payload)}\n\n`) as Uint8Array<ArrayBuffer>;
 }
 
-const DONE_FRAME = encoder.encode("data: [DONE]\n\n");
+const DONE_FRAME = encoder.encode("data: [DONE]\n\n") as Uint8Array<ArrayBuffer>;
 
 export const SSE_HEADERS: Record<string, string> = {
   "content-type": "text/event-stream; charset=utf-8",

@@ -29,7 +29,7 @@ type Phase =
   | "loading" | "absent" | "disabled" | "failed"
   | "needBin" | "needConfig" | "stopped" | "ready";
 
-type Display = { mode?: string; tool_messages?: boolean; thinking_messages?: boolean };
+type Display = { mode?: string; tool_messages?: boolean; thinking_messages?: boolean; auto_start?: boolean };
 type Snapshot = { phase: Phase; bots: BotRow[]; platforms: string[]; note: string; projects?: ProjectInfo[]; display?: Display };
 
 const INITIAL: Snapshot = { phase: "loading", bots: [], platforms: [], note: "" };
@@ -86,7 +86,8 @@ export function BotChannelsColumn() {
   const genRef = useRef(0);
   const mounted = useRef(true);
 
-  const fresh = () => mounted.current && genRef.current === gen;
+  // (removed: dead `fresh` helper — it referenced a `gen` outside its scope and was never called;
+  // probe() uses its own isFresh() closure)
   const get = async (path: string): Promise<any> => {
     try {
       const r = await fetch(apiUrl(path), { cache: "no-store", signal: AbortSignal.timeout(6000) });

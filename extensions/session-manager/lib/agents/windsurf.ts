@@ -73,7 +73,7 @@ export function createWindsurfAdapter(): AgentAdapter {
           try { title = (JSON.parse(infoRow.value) as { title?: string }).title || undefined; } catch { /* ignore */ }
         }
 
-        const rows = db.prepare("SELECT kind, payload FROM messages ORDER BY position").all() as AcpRow[];
+        const rows = db.prepare("SELECT kind, payload FROM messages ORDER BY position").all() as unknown as AcpRow[];
         const messages: IndexedMessage[] = [];
         let firstMessage = "", lastMessage = "";
         let pendingThinking = "";

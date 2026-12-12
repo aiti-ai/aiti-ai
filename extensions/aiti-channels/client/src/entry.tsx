@@ -21,7 +21,8 @@ export default function register(ctx: Record<string, unknown>) {
   // F1: no declareDockZones — the panel no longer docks anywhere; open = float.
 
   // Declarative toolbar item (no render; the host owns the button chrome)
-  ctx.registerItems?.("toolbar", [{
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
+  registerItems?.("toolbar", [{
     id: "aiti-channels-open",
     meta: {
       label: "i18n:channels.open",
@@ -31,7 +32,7 @@ export default function register(ctx: Record<string, unknown>) {
     },
   }]);
   // F2: single dialogs item; currentSession flows in as host slot props (F6 deep link)
-  ctx.registerItems?.("dialogs", [
+  registerItems?.("dialogs", [
     { id: "aiti-channels-panel", render: ChannelsPanelSlot },
   ]);
 

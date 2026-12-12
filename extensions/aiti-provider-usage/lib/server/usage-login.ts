@@ -14,6 +14,8 @@
 // call registerUsageLogin() at module load (own extension or another one —
 // lib/server/index.ts re-exports the registry).
 
+import type { ProviderUsageId } from "./ids.ts";
+
 export type UsageLoginState = "ok" | "login-required";
 
 export interface UsageLoginStatus {

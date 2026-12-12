@@ -325,7 +325,7 @@ export async function handleApi(req, ctx, env) {
       }
       let loose = null;
       if (!repoRoot && cwd) {
-        let cfg2 = {};
+        let cfg2: Record<string, any> = {};
         try { cfg2 = JSON.parse(readFileSync(join(configDir, "config.json"), "utf8")); } catch { /* 缺省开 */ }
         loose = looseDecision(cwd, { autoInit: cfg2.autoInit !== false, maxFiles: cfg2.autoInitMaxFiles });
       }

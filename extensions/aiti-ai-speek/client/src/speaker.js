@@ -581,7 +581,7 @@ function saveProgress() { try { localStorage.setItem(LS_PROGRESS, JSON.stringify
 let progressSaveTimer = 0;
 function saveProgressDebounced() {
   if (progressSaveTimer) return;
-  progressSaveTimer = setTimeout(() => { progressSaveTimer = 0; saveProgress(); }, 400);
+  progressSaveTimer = /** @type {any} */ (setTimeout(() => { progressSaveTimer = 0; saveProgress(); }, 400));
 }
 progress = loadProgress();
 
@@ -713,7 +713,7 @@ export function visibleStartHint() {
     const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
     if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
       const r0 = sel.getRangeAt(0);
-      const host = r0.startContainer.nodeType === 1 ? r0.startContainer : r0.startContainer.parentElement;
+      const host = /** @type {Element | null} */ (r0.startContainer.nodeType === 1 ? r0.startContainer : r0.startContainer.parentElement);
       const mb = host ? host.closest(".markdown-body:not(.markdown-user-message)") : null;
       // transcript-only: a selection inside an extension panel / preview is not a message start
       const wrap = mb && mb.closest("[data-chat-scroll]") ? mb.closest("[data-entry-id]") : null;
@@ -1067,7 +1067,7 @@ let lastFollowLine = -1;
 /** Clear editor follow highlights (on stop / return-switch / follow-off; silent when the service is absent) */
 function clearEditorFollow() {
   lastFollowLine = -1;
-  try { extSvc("aiti-editor.speekFollow")?.clearFollow?.(); } catch { /* noop */ }
+  try { (/** @type {{ clearFollow?: () => void } | undefined} */ (extSvc("aiti-editor.speekFollow")))?.clearFollow?.(); } catch { /* noop */ }
 }
 /**
  * Read file text aloud (the editor "read" button entry; text is passed in by the editor, including
@@ -1306,7 +1306,7 @@ async function playCurrentSeg() {
   if (fb && seg && seg._line && lastFollowLine !== seg._line) {
     lastFollowLine = seg._line;
     try {
-      const svc = extSvc("aiti-editor.speekFollow");
+      const svc = /** @type {{ followLine?: (path: string, line: number, text: string) => unknown } | undefined} */ (extSvc("aiti-editor.speekFollow"));
       if (!svc || typeof svc.followLine !== "function") {
         if (!fb._svcWarned) { fb._svcWarned = true; console.log("[speek][follow] speekFollow 服务缺席（editor 未开/旧版 client）", { path: fb.path }); }
       } else {
@@ -2513,7 +2513,7 @@ function waitLocalReady(ms = 0) {
   return new Promise((resolve) => {
     let es = null;
     let done = false;
-    let timer = 0;
+    let timer = /** @type {any} */ (0);
     const finish = (r) => {
       if (done) return;
       done = true;
@@ -2629,7 +2629,7 @@ async function announceServerSeg(seg, engine, voice, token, rate) {
   const it = d && Array.isArray(d.items) ? d.items[0] : null;
   if (!it || !it.cached) {
     const err = new Error((it && it.error) || (d && d.error) || "synthesis failed");
-    err.code = (it && it.code) || (d && d.code);
+    (/** @type {any} */ (err)).code = (it && it.code) || (d && d.code);
     throw err;
   }
   const src = state.apiUrl("/api/extensions/aiti-ai-speek/tts-cache/" + it.key);
@@ -2649,7 +2649,7 @@ async function announceServerSeg(seg, engine, voice, token, rate) {
  *   wait?: boolean                                   // false = return as soon as playback starts
  *   showSettingsOnError?: boolean                    // open the settings panel on startup failure (default true)
  * }
- * @returns {Promise<{ok: boolean, engine?: string, segments?: number, code?: string, error?: string}>}
+ * @returns {Promise<{ok: boolean, engine?: string, segments?: number, code?: string, error?: string, started?: boolean, cancelled?: boolean}>}
  */
 export async function speakOnce(rawText, opts = {}) {
   const text = String(rawText || "").trim();

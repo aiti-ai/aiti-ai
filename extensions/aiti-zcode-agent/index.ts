@@ -26,6 +26,7 @@ import type { ChildProcess } from "node:child_process";
 import { governanceEnv } from "./external-governance.ts";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { modelsJsonPath } from "@aiti-ai/ext-shared/paths";
+import type { TaskEntry } from "@aiti-ai/ext-shared/task-list";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // Queue shared implementation layer (authoritative source pi-web-ext/_shared/backend-queue.ts; copy deployed with the extension — changes must be synced both ways)
 import { createBackendQueueSupport, createQueueFilePersistence, migrateQueueSidecar } from "@aiti-ai/ext-shared/backend-queue";
@@ -38,7 +39,7 @@ import {
   readExtModelState, readAgentLastUsedModel, renameExtModelState, writeExtModelState,
   withCurrentFirst, type ExtModelEntry,
 } from "@aiti-ai/ext-shared/ext-model-state";
-import { AppServerSession, type TaskEntry, type TurnOutcome, type TurnUsageSnapshot, type ZcodeAgentStarterLike } from "./zcode-appserver.ts";
+import { AppServerSession, type TurnOutcome, type TurnUsageSnapshot, type ZcodeAgentStarterLike } from "./zcode-appserver.ts";
 import {
   DEFAULT_MODEL_REF, START_PLAN_BASE_URL, ZCODE_CONTEXT_WINDOW, ZCODE_MODES, ZCODE_PLATFORM_BASE_URL,
   baseUrlFor, backendUsageFromQuotaView, prepareZcodeGatewayHome, buildCliArgs, buildTurnEnv, buildZcodeCatalogRefs, channelFamily, detectPlanProvider, ensureCredential, ensureStartPlanCredential, execZcodeTurn, fetchCodingPlanQuotaLimit, fetchCaptchaConfig,
@@ -57,7 +58,8 @@ import { createControlledLogin, mountControlledLoginApi } from "@aiti-ai/ext-sha
 // ============================================================================
 
 type Listener = (event: Record<string, unknown>) => void;
-interface SessionCapabilitiesLike extends Record<string, boolean> {}
+// Boolean capability switches plus opaque string markers (gateway posture etc.).
+interface SessionCapabilitiesLike extends Record<string, boolean | string> {}
 
 /**
  * Collapse any id spelling to the bare native zcode sid — THE single normalization
@@ -588,7 +590,7 @@ class ZcodeHandle {
         continue;
       }
       const text = typeof m.text === "string" ? m.text : "";
-      const images = Array.isArray(m.images) ? m.images : [];
+      const images = (Array.isArray(m.images) ? m.images : []) as Array<{ dataUrl?: unknown }>;
       if (!text.trim() && images.length === 0) continue;
       const content: Array<Record<string, unknown>> = [];
       if (text.trim()) content.push({ type: "text", text });
@@ -1963,7 +1965,6 @@ export default {
       },
       en: {
         ...spawnFeatureI18nEn(),
-        "feat.zcode.transport.desc": "app-server = long-lived ZCode Protocol (same as desktop: streaming typewriter/tool cards/native steer/hot model switch, saves ~5-6s cold start per turn); oneshot = single-shot process per turn (legacy fallback). Empty defaults to app-server",
         "feat.zcode.runtimePath.desc": "ZCode runtime: zcode.cjs file, extracted dir, or executable; auto-probed when empty",
         "feat.zcode.autoDownload.desc": "Auto-downloads from the official site when the runtime isn't found (~30MB, cached)",
         "feat.zcode.mode.desc": "--mode for each spawn: build (asks on tool calls) / edit / plan",
@@ -2004,6 +2005,10 @@ export default {
           label: string;
           agentKey?: string;
           priority?: number;
+          /** Host-read flag: idle reaping may close this backend's processes (E6). */
+          reapable?: boolean;
+          /** Host-read flag: detachable-hosting opt-in (follows the transport). */
+          detachable?: boolean;
           maxCapabilities: SessionCapabilitiesLike;
           listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           createSession(options: {

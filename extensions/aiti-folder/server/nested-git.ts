@@ -6,7 +6,7 @@
  * (readdir + one stat per child): no git spawn, no recursion — deeper repos are found
  * lazily when their parent directory is listed in the tree.
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 
 export interface NestedRepoEntry { path: string; name: string }
@@ -22,7 +22,7 @@ export interface NestedGitScan {
 const MAX_CHILDREN = 500;
 
 export function scanNestedGitRepos(dir: string): NestedGitScan {
-  let dirents: ReturnType<typeof readdirSync>;
+  let dirents: Dirent<string>[];
   try {
     dirents = readdirSync(dir, { withFileTypes: true });
   } catch (e) {

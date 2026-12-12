@@ -31,9 +31,6 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   // 显式 production：防环境变量缺失时 esbuild 走 jsxDEV（dev JSX 体积翻倍）
   mode: "production",
-  esbuild: {
-    jsxDev: false,
-  },
   // JSX 自动运行时：JSX 转成 jsx(type, props) 并从 react/jsx-runtime 导入
   // （resolve.alias 把 react/jsx-runtime 指到 client/src/jsx-runtime.ts → host-shim）。
   esbuild: {

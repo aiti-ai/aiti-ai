@@ -7,6 +7,7 @@ import {
   fetchCounts,
   getState,
   listScopes,
+  getWorkItem,
   listWorkItems,
   markSeen,
   toggleFavorite,

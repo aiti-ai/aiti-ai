@@ -24,6 +24,7 @@ const EXACT = {
 };
 
 /** Ordered keyword rules over the lower-cased target id. */
+/** @type {Array<[RegExp, string]>} */
 const RULES = [
   [/(^|[^a-z])github|(^|[^a-z])gist|gitlab|git\.io|gitee|codeberg|sourcehut/, "💻"],
   [/catbox|litterbox/, "🐱"],
@@ -47,7 +48,7 @@ const RULES = [
  * @returns {string | null} glyph, or null so the client falls back
  */
 export function resolveProviderIcon(providerId, provider) {
-  const fromProvider = provider?.icon;
+  const fromProvider = /** @type {any} */ (provider?.icon);
   if (typeof fromProvider === "string" && fromProvider.trim()) return fromProvider.trim();
   if (fromProvider && typeof fromProvider === "object" && typeof fromProvider.emoji === "string") {
     return fromProvider.emoji.trim() || null;

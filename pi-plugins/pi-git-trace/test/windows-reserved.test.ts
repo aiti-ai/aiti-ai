@@ -56,7 +56,7 @@ test("win 保留名：真实 nul 文件被 info/exclude v2 排除，add -A 不�
   fs.writeFileSync("\\\\?\\" + root + "\\nul", "poison\n");
 
   // ensureStore 幂等升级 info/exclude → 保留名模式生效
-  await ensureStore({ repoRoot: root, sessionId: "t-nul" });
+  await ensureStore({ repoRoot: root, sessionId: "t-nul", role: "primary" });
   const excl = fs.readFileSync(path.join(root, ".aiti-trace", "info", "exclude"), "utf8");
   assert.ok(excl.includes("\nnul\n"), "info/exclude 托管块应含 nul 模式");
 

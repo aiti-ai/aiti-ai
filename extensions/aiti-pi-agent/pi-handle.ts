@@ -250,6 +250,10 @@ export interface AgentStarterLike {
       shell?: boolean | string;
       agentKey?: string;
       sessionId?: string;
+      /** rpc-ui-bridge: shared ui socket path registered for peer-instance attach facades. */
+      uiSocket?: string;
+      /** rpc-ui-bridge: env var name through which the child learns the ui socket path. */
+      uiRelayEnv?: string;
     },
   ): Promise<ChildProcess>;
 }
@@ -350,8 +354,8 @@ export async function readPiSessionHeaderAsync(file: string): Promise<{ id: stri
 
 /** Default pi agent dir (honours PI_CODING_AGENT_DIR, like pi itself). */
 function defaultSessionsRoot(): string {
-  const agentDir = agentDir();
-  return join(agentDir, "sessions");
+  const dir = agentDir();
+  return join(dir, "sessions");
 }
 
 export type PiSessionFileCandidate = {
@@ -796,7 +800,7 @@ export class PiSpawnHandle extends RpcChildHost {
       } else if (req.method === "setWidget") {
         // Remember it as well as forward it: a page that attaches later reads the widget
         // from get_state, and this is where that state is kept.
-        const key = typeof (req as { widgetKey?: unknown }).widgetKey === "string" ? String((req as { widgetKey: string }).widgetKey) : "";
+        const key = typeof (req as { widgetKey?: unknown }).widgetKey === "string" ? String((req as unknown as { widgetKey: string }).widgetKey) : "";
         const lines = (req as { widgetLines?: unknown }).widgetLines;
         const placement = (req as { widgetPlacement?: unknown }).widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor";
         if (key) {
@@ -1487,7 +1491,7 @@ export class PiSpawnHandle extends RpcChildHost {
     this.uiChildEverConnected = true;
     this.uiClient = child as unknown as import("node:net").Socket;
     try { child.writeUi(JSON.stringify({ type: "ui_replay_open" }) + "\n"); } catch { /* child gone */ }
-    let buf = Buffer.alloc(0);
+    let buf: Buffer = Buffer.alloc(0);
     const processLine = (line: string) => {
       if (!line.trim()) return;
       let frame: Record<string, unknown>;
@@ -1513,7 +1517,7 @@ export class PiSpawnHandle extends RpcChildHost {
   attachUiBridgeServer(path: string): void {
     this.uiSocketPath = path;
     const server = createServer((c) => {
-      let buf = Buffer.alloc(0);
+      let buf: Buffer = Buffer.alloc(0);
       // Connection ORDER classifies the role: the child's rpc-ui-bridge connects
       // exactly once (no retry) and never speaks until asked, so the first
       // connection is the child; every later connection is a peer pi-web instance
@@ -1625,7 +1629,7 @@ export class PiSpawnHandle extends RpcChildHost {
       const done = (c: Socket | null) => { if (!settled) { settled = true; resolvePromise(c); } };
       const c = connect(path, () => {
         this.uiPeerSocket = c;
-        let buf = Buffer.alloc(0);
+        let buf: Buffer = Buffer.alloc(0);
         c.on("data", (chunk: Buffer | string) => {
           const piece = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
           buf = buf.length === 0 ? piece : Buffer.concat([buf, piece]);

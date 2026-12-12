@@ -19,6 +19,8 @@ import { join as pathJoin } from "node:path";
 export interface ExecAsyncOpts {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  /** Hide the child's console window on Windows (callers pass true; spawn() below always hides). */
+  windowsHide?: boolean;
   /** Kill the child after the timeout (default 120s; see the timeout handling for the
    *  timeout error shape) */
   timeoutMs?: number;

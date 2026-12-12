@@ -666,7 +666,7 @@ const ITEM_KEY_GLOBAL = "__piweFloat";
 export const CHANGE_EVENT = "piwe-float-present-change";
 const DOCKPREF_KEY = (k: string) => `pi-web:ext-float:dockpref:v1:${k}`;
 
-type FloatApi = {
+export type FloatApi = {
   present(k: string, mode: "open" | "float" | `dock:${string}` | "close", opts?: { auto?: boolean }): void;
   presented(k: string): PresentState;
   onPresentChange(cb: (detail: { key: string; state: PresentState }) => void): () => void;

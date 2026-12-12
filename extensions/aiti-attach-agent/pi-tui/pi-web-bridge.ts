@@ -524,24 +524,25 @@ function installQueueCapture(provider: {
   const ensure = (): Promise<void> => {
     if (run) return run;
     run = (async () => {
+      // Report every degraded state once (retries must not append the same entry).
+      // Declared before try{} so the catch handler can mark("failed") too.
+      const checks: Record<string, string | boolean | number | undefined> = {};
+      let piVersion: string | undefined;
+      const reported = new Set<string>();
+      const mark = (state: string, extra?: string): void => {
+        provider.setCaptureState(state);
+        if (state === "patched" || state === "bound" || state === "pending" || state === "disabled") return;
+        if (reported.has(state)) return;
+        reported.add(state);
+        writeDegradedReport(degradedReportText({
+          at: new Date().toISOString(),
+          state,
+          piVersion,
+          checks,
+          ...(extra ? { error: extra } : {}),
+        }));
+      };
       try {
-        // Report every degraded state once (retries must not append the same entry).
-        const checks: Record<string, string | boolean | number | undefined> = {};
-        let piVersion: string | undefined;
-        const reported = new Set<string>();
-        const mark = (state: string, extra?: string): void => {
-          provider.setCaptureState(state);
-          if (state === "patched" || state === "bound" || state === "pending" || state === "disabled") return;
-          if (reported.has(state)) return;
-          reported.add(state);
-          writeDegradedReport(degradedReportText({
-            at: new Date().toISOString(),
-            state,
-            piVersion,
-            checks,
-            ...(extra ? { error: extra } : {}),
-          }));
-        };
         markState = (state) => mark(state);
         // pi's extension loader aliases "@earendil-works/pi-coding-agent" to the very
         // module instance the CLI runs (the same trick pi-omp-feel documents), so the
@@ -1039,7 +1040,7 @@ export default function (pi: ExtensionAPI) {
     activateUiBridge("channel");
     // A manual /web binds its session before the extension factory can patch it:
     // splice the delegate onto the live ui context as well. Idempotent.
-    if (latestCtx) amendUiContextInPlace(latestCtx.ui as Record<string, unknown>, "channel");
+    if (latestCtx) amendUiContextInPlace(latestCtx.ui as unknown as Record<string, unknown>, "channel");
     uiRelayUnsubs.push(pi.events.on(REQ_CHANNEL, (raw: unknown) => {
       const frame = (raw as { frame?: unknown } | undefined)?.frame;
       if (!frame || typeof frame !== "object") return;
@@ -1447,7 +1448,7 @@ export default function (pi: ExtensionAPI) {
           // (field-confirmed: reply() writing to a closed client → EPIPE → process exit
           // → relay/registration all lost)
           socket.on("error", () => { try { clients.delete(socket); relayPages.delete(socket); } catch { /* ignore */ } });
-          let buf = Buffer.alloc(0);
+          let buf: Buffer = Buffer.alloc(0);
           socket.on("data", (chunk: Buffer | string) => {
             // Accumulate bytes, split on \n as Buffer, then decode each line as utf8
             // (hardening A1 style) — per-chunk toString() can split multi-byte

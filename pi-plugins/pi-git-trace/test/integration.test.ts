@@ -824,12 +824,12 @@ test("parent 链接线（P0-2）：引擎写入 parentSessionId → 台账行 pa
   // 父会话先入账一笔（家谱父节点）
   const parent = newEngine(fx, "s-parent");
   await parent.init();
-  await parent.onTurnStart({ userEntryId: "u0", text: "父会话改动" });
+  await parent.onTurnStart();
   await runSimpleOp(parent, "h0", "write", { path: "a.txt" }, () => fx.write("a.txt", "parent\n"));
   // fork 出的子会话：parentSessionId 指向父会话（pi 扩展经会话头 parentSession 解析后传入）
   const child = newEngine(fx, "s-child", { parentSessionId: "s-parent" });
   await child.init();
-  await child.onTurnStart({ userEntryId: "u1", text: "子会话改动" });
+  await child.onTurnStart();
   await runSimpleOp(child, "h1", "write", { path: "b.txt" }, () => fx.write("b.txt", "child\n"));
   const rows = readRows(ledgerFileFor(fx.dataDir, "s-child"));
   assert.equal(rows.length, 1);
@@ -840,7 +840,7 @@ test("P1-2 additive 字段：getModel 注入 → 台账行带 agent/model（旧�
   const fx = mkFixture(t);
   const e = newEngine(fx, "s-p12", { getModel: () => ({ provider: "bigmodel", modelId: "GLM-5.3" }) });
   await e.init();
-  await e.onTurnStart({ userEntryId: "u1", text: "模型字段用例" });
+  await e.onTurnStart();
   await runSimpleOp(e, "h1", "write", { path: "a.txt" }, () => fx.write("a.txt", "1\n"));
   const rows = readRows(ledgerFileFor(fx.dataDir, "s-p12"));
   assert.equal(rows.length, 1);
@@ -849,7 +849,7 @@ test("P1-2 additive 字段：getModel 注入 → 台账行带 agent/model（旧�
   // 对照：未注入 getModel 的引擎行不含 model 字段（additive 兼容）
   const e2 = newEngine(fx, "s-p12-bare");
   await e2.init();
-  await e2.onTurnStart({ userEntryId: "u2", text: "bare" });
+  await e2.onTurnStart();
   await runSimpleOp(e2, "h2", "write", { path: "b.txt" }, () => fx.write("b.txt", "2\n"));
   const rows2 = readRows(ledgerFileFor(fx.dataDir, "s-p12-bare"));
   assert.equal(rows2[0].agent, "pi");
@@ -860,7 +860,7 @@ test("P1-2 尾巴：getPlanRel 注入 → 台账行带 planRel", async (t) => {
   const fx = mkFixture(t);
   const e = newEngine(fx, "s-planrel", { getPlanRel: () => "/proj/docs/plan.md" });
   await e.init();
-  await e.onTurnStart({ userEntryId: "u1", text: "带方案绑定" });
+  await e.onTurnStart();
   await runSimpleOp(e, "h1", "write", { path: "a.txt" }, () => fx.write("a.txt", "p\n"));
   const rows = readRows(ledgerFileFor(fx.dataDir, "s-planrel"));
   assert.equal(rows[0].planRel, "/proj/docs/plan.md");

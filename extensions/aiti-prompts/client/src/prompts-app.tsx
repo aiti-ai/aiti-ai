@@ -10,7 +10,7 @@
  * 架构：模块级 state 仓库 + listener 订阅（useStateOf 桥接 React 重渲染）。
  */
 import { useState, useEffect, useRef } from "react";
-import { apiUrl, t } from "./host-shim";
+import { apiUrl, extSvc, t } from "./host-shim";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
@@ -174,7 +174,7 @@ const schedulePrompt = (p: any) => {
   const prefill = { name: p.name || briefOf(p.text), prompt: String(p.text || "") };
   try {
     // DI 方案 P2：services 通道优先，旧全局兜底
-    const open = ctx?.getExtService?.("aiti-ai-schedule.open") || (window as any).__aitiAiScheduleOpen;
+    const open = extSvc<(prefill: unknown) => void>("aiti-ai-schedule.open") || (window as any).__aitiAiScheduleOpen;
     if (typeof open === "function") { open(prefill); return; }
   } catch {}
   fetch(apiUrl("/api/extensions/aiti-ai-schedule/plans"), {
@@ -851,7 +851,7 @@ function PromptsPanel(props: Record<string, any>) {
 /** 跨扩展打开入口（plan-first 等经 window 事件 aiti-prompts-open 调用）：
  *  { edit: true, prompt: { id, name, text, groupId?, tags? } } → 直接弹出该 prompt 的编辑弹层；
  *  无参/非编辑 → 打开收藏库主面板。 */
-export function __openExternal(opts: { edit?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[] } } = {}) {
+export function __openExternal(opts: { edit?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean } } = {}) {
   if (opts.edit && opts.prompt) {
     setState({ save: { mode: "edit", id: opts.prompt.id, name: opts.prompt.name, text: opts.prompt.text, groupId: opts.prompt.groupId || "", tags: (opts.prompt.tags || []).join(","), suggest: opts.prompt.suggest !== false } });
   } else {

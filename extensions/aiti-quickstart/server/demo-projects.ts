@@ -633,7 +633,9 @@ export interface ReleaseOptions {
 /** Find or release: existing folders are reused, untouched ones upgraded, edited ones blocked. */
 export async function releaseDemos(ctx: ExtApiCtx, options: ReleaseOptions = {}): Promise<ReleaseResult> {
   const forceAll = (options.force ?? []).includes("*");
-  const forceIds = new Set((options.force ?? []).filter((id) => typeof id !== "*"));
+  // Fix: `typeof id !== "*"` was always true (typeof never returns "*"), so the wildcard
+  // leaked into forceIds; compare the value instead.
+  const forceIds = new Set((options.force ?? []).filter((id) => id !== "*"));
   const env = process.env;
   const root = demoRoot();
   const documents = documentsDir();

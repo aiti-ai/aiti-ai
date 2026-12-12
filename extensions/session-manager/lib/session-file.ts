@@ -62,8 +62,9 @@ export interface IndexedMessage {
 export interface ParsedSessionFile {
   meta: SessionFileMeta;
   messages: IndexedMessage[];
-  /** 会话操作过的文件（read/edit/write 等 toolCall 的 path 参数；按「改过优先 → 触达次数 → 首次出现」排序，上限 100） */
-  files: string[];
+  /** Files touched by the session (path args of toolCalls like read/edit/write; ranked "edited first → touch count → first appearance", capped at 100).
+   *  Filled only for local pi sessions; external agent adapter results lack this field. */
+  files?: string[];
 }
 
 /**
@@ -138,7 +139,7 @@ function toolCallFilePaths(content: unknown[], cwd: string): Array<{ path: strin
 }
 
 export function parseSessionFile(filePath: string, raw: string): ParsedSessionFile | null {
-  let header: { id?: unknown; cwd?: unknown; timestamp?: unknown; parentSession?: unknown } | null = null;
+  let header: { id?: unknown; cwd?: unknown; timestamp?: unknown; parentSession?: unknown; agent?: unknown; extId?: unknown } | null = null;
   let name: string | undefined;
   let messageCount = 0;
   let firstMessage = "";

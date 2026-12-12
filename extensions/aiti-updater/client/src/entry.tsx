@@ -298,7 +298,7 @@ export default function register(ctx: Record<string, any>) {
     const d = e.data as any;
     if (!d || d.source !== "aiti-updater") return;
     if (d.type === "upgrade-done") {
-      try { extSvc("pi-web.toast")?.show?.(t("升级完成（v{version}）—— 刷新页面查看新版本", { version: String(d.version) }), { ms: 8000 }); } catch {}
+      try { extSvc<{ show?: (msg: string, opts?: { ms?: number }) => void }>("pi-web.toast")?.show?.(t("升级完成（v{version}）—— 刷新页面查看新版本", { version: String(d.version) }), { ms: 8000 }); } catch {}
     }
   });
 

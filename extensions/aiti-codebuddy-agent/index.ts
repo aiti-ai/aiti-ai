@@ -563,7 +563,6 @@ export default {
     i18n: {
       en: {
         ...spawnFeatureI18nEn(),
-        "feat.codebuddy.cliPath.desc": "Path to the cbc executable (absolute path after npm i -g @tencent-ai/codebuddy-code or brew install codebuddy-code). Empty = auto-detect cbc/codebuddy on PATH → npx fallback (first use downloads)",
         "feat.codebuddy.packageSpec.desc": "Package pulled by the npx fallback (default @tencent-ai/codebuddy-code latest cache; pin a version supported by the local Node)",
         "feat.codebuddy.model.desc": "Default model id for new sessions (--model): default-model/fast-model/balanced-model family aliases or a full model id",
         "feat.codebuddy.permissionMode.desc": "--permission-mode: default/acceptEdits/bypassPermissions (maps to the agent tool's permission semantics)",
@@ -598,6 +597,10 @@ export default {
           label: string;
           agentKey?: string;
           priority?: number;
+          /** pi-web idle-reap eligibility (CLI processes spawned by the host). */
+          reapable?: boolean;
+          /** The core may host the connection in a detachable wrapper and reattach later. */
+          detachable?: boolean;
           maxCapabilities: SessionCapabilitiesLike;
           listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           refreshModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;

@@ -161,8 +161,6 @@ export const BRIDGE_TOOLS = [
 ];
 
 
-export type ToolRisk = "readonly" | "write";
-
 /** G1 risk class: readonly = no page-data side effects (eligible for the default
  *  host-tools readonly subset); write = mutates page/files and needs an explicit
  *  hostToolsAllow entry on the consuming side. */
@@ -219,7 +217,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
   const idRegistry = new Map(); // instanceId -> { pageKey, secret, lastSeen }
   const pages = new Map();      // instanceId -> { writer, url, frameworks, frames:Set, frameInfo:Map }
   const pendingRequests = new Map(); // requestId -> { resolve, agentId?, t0, signal?, onAbort?, mcpReqId?, cancelId? }（agentId 用于异步作答回投递）
-  const aiConns = new Set();    // AI 连接 writer
+  const aiConns = new Set<any>();    // AI connection writers
   const mcpReqMap = new Map();    // MCP jsonrpc id → 内部 requestId（notifications/cancelled 用）
   const cancelIdMap = new Map();  // 客户端 cancelId（pi 扩展 toolCallId）→ 内部 requestId（/bridge/cancel 用）
   // AI 连接宿主页注册表（AI 窗连桥 role=ai 后，把宿主页身份 pageId/title/url 注册到桥——
@@ -561,7 +559,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
     if (c && typeof c === "object") return c.text || "";
     return JSON.stringify(result).slice(0, 300);
   };
-  const pushToAgents = (to, text, kind = "user_message", payload = {}, ref = null) => {
+  const pushToAgents = (to, text, kind = "user_message", payload: Record<string, any> = {}, ref = null) => {
     const targets = resolvePushTargets(to);
     if (!targets.length) return { ok: false, error: "no registered agent sessions (an agent must connect to the bridge and register to have an inbox)" };
     const delivered = [];
@@ -854,7 +852,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
     return row;
   };
 
-  function listSessions(boundPageId) {
+  function listSessions(boundPageId?: any) {
     const out = [];
     const seen = new Set(); // pageId 去重：真实连接（pages）优先；AI 宿主页/幽灵重复行跳过（防多 AI 窗注册同一宿主页产生 frameId=null 幽灵）
     // 为每个 row 打 mine 标记：boundPageId 匹配 → mine:true（当前 agent 绑定的页面）
@@ -1199,7 +1197,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
   function execOnPage(cmd, args, pageId, signal, mcpReqId, cancelId, src?: { agentId?: string | null; agentName?: string | null; agentSessionUrl?: string | null; targetDevice?: string | null } | null) {
     const { instanceId, frameId } = parsePageId(pageId || LEGACY_TOKEN);
     const page = pages.get(instanceId);
-    return new Promise((resolve) => {
+    return new Promise<any>((resolve) => {
       const requestId = "mcp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
       const rec: any = { resolve, agentId: null, t0: Date.now(), signal: null, onAbort: null, mcpReqId: mcpReqId || null, cancelId: cancelId || null };
       pendingRequests.set(requestId, rec);
@@ -1352,9 +1350,9 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
     }
     const ms = clampTimeout(timeoutMs);
     const t0 = Date.now();
-    const payload = { ...interaction, timeoutMs: ms };
+    const payload: Record<string, any> = { ...interaction, timeoutMs: ms };
     const isAsync = !!payload.async; // 异步：MCP 立即返回"已异步发出"，用户作答结果经 AI 消息窗发送（前端 bridge）
-    return new Promise((resolve) => {
+    return new Promise<any>((resolve) => {
       const requestId = "ui_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
       if (isAsync) {
         console.log(TAG + " interaction (async) → kind=" + payload.kind + " · " + String(payload.prompt || "").slice(0, 60) + " → pageId=" + pageId + (payload.agentId ? " · agent=" + payload.agentId : ""));
@@ -1696,7 +1694,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
           // always blasted aiConns → the card popped up on other people's screens.
           const srcN = agentSrc(); // notify card badge: agent session + display name (+ target device below)
           const raw = a.pageId ? String(a.pageId) : "";
-          const notif = { kind: "notify", title: String(a.title || "🤖 The AI has a message"), body: String(a.body || a.prompt || ""), timeoutMs: clampTimeout(a.timeout), pageId: raw, async: a.async === true, agentId: a.agentId || null, t0: Date.now() };
+          const notif: Record<string, any> = { kind: "notify", title: String(a.title || "🤖 The AI has a message"), body: String(a.body || a.prompt || ""), timeoutMs: clampTimeout(a.timeout), pageId: raw, async: a.async === true, agentId: a.agentId || null, t0: Date.now() };
           const rid = "notify_" + Date.now();
           if (a.pageId) {
             let iid: any = ""; let frameId: any = null; let fullPageId: any = "";
@@ -1901,7 +1899,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
 
   // ---------------- SSE 响应（Next route handler 流式） ----------------
   // opts.event：SSE 帧带 event 字段（streamable HTTP 规范要求 `event: message`；桥私有 /bridge/sse 用无 event 格式）
-  function sseResponse(onClose, opts = {}) {
+  function sseResponse(onClose, opts: { event?: string } = {}) {
     let controllerRef = null;
     let closed = false;
     const stream = new ReadableStream({
@@ -2060,7 +2058,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
    *  bare instanceId / deliverToInstance); agents go through the existing message main channel; pair
    *  peers (fed relay etc.) go through deliverToPeer. Consumers: pair REST message/complete
    *  (browser-initiated) and MCP aiti_pair_send/aiti_pair_file (agent-initiated). */
-  function routePairSend(fromDev: { id: string; name: string; kind?: string }, to: string, payload: { text?: string; file?: Record<string, unknown>; pageId?: string }) {
+  function routePairSend(fromDev: { id: string; name: string; kind?: string }, to: string, payload: { text?: string; file?: Record<string, unknown>; pageId?: string; notify?: unknown }) {
     const q = String(to || "all").trim() || "all";
     const from = { id: fromDev.id, kind: fromDev.kind || "page", name: fromDev.name };
     const env = (type: string, extra: Record<string, unknown>) => ({ id: randomBytes(4).toString("hex"), type, from, to: q, ts: Date.now(), ...extra });
@@ -2317,7 +2315,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       if (msg.cwd) ag.cwd = String(msg.cwd); // 工作目录（显示 CWD . name (id)）
       const session = { agentId, agentKey: key, id: sessionId || key.split("/").slice(1).join("/"), source: ag.source };
       try {
-        const r = await callTool(String(msg.tool), (msg.args && typeof msg.args === "object") ? msg.args : {}, session, null, msg.cancelId ? String(msg.cancelId) : null);
+        const r: any = await callTool(String(msg.tool), (msg.args && typeof msg.args === "object") ? msg.args : {}, session, null, msg.cancelId ? String(msg.cancelId) : null);
         if (r && r.error) return json({ ok: false, error: r.error });
         const text = (r && r.content && r.content[0] && r.content[0].text) || JSON.stringify(r);
         return json({ ok: true, agentKey: key, result: text, isError: !!(r && r.isError) });
@@ -2669,7 +2667,9 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       for (const w of aiConns) w.write({ type: "event", from: "page", ...msg });
       // P3：订阅分发——subEvents 显式订阅的 agent 实时推送（agentStream）/入 outbox（无流）
       const pageInfo = { pageId: msg.pageId || null, url: (msg.payload && msg.payload.url) || null };
-      if (msg.type === "page_error") { pushEventToSubscribers("page_error", msg.payload || {}, pageInfo); console.log(TAG + " page_error event → subscribers: " + Object.keys(subsFor(instanceId)).length); }
+      // Fix: `subsFor` never existed (this log line would have thrown a ReferenceError on the
+      // first page_error post); count the subscribed agents the same way pushEventToSubscribers does.
+      if (msg.type === "page_error") { pushEventToSubscribers("page_error", msg.payload || {}, pageInfo); console.log(TAG + " page_error event → subscribers: " + [...agents.values()].filter((a) => a && a.subEvents && a.subEvents.has("page_error")).length); }
       // 方案 F-3：日志/网络不再实时上报桥——数据留在页面本地缓冲，page_logs/page_network 工具通过 CDP Runtime.evaluate 按需拉取
       // page_log/page_network 事件不再由桥处理（launcher 不再转发），此处直接返回 410 Gone
       if (msg.type === "page_log" || msg.type === "page_network") {
@@ -2759,7 +2759,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
         // 通知（无 id）→ 202 Accepted：streamable 客户端（SDK）收到 202 才会开 GET 流（notifications/initialized 触发）
         return new Response(null, { status: 202, headers: extraHeaders });
       };
-      const r = handleMcpRequest(msg, session);
+      const r: any = handleMcpRequest(msg, session);
       if (r && typeof r.then === "function") return respond(await r);
       return respond(r);
     }
@@ -2769,7 +2769,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
 
   // ---------------- 公共 API：直接调用工具（pi 扩展 registerTool 用，不走 HTTP/MCP 传输） ----------------
   function callTool(name, args = {}, session = null, signal = null, cancelId = null) {
-    const r = handleMcpRequest({ method: "tools/call", params: { name, arguments: args } }, session, signal, cancelId);
+    const r: any = handleMcpRequest({ method: "tools/call", params: { name, arguments: args } }, session, signal, cancelId);
     if (r && typeof r.then === "function") return r;
     return Promise.resolve(r);
   }
@@ -2794,7 +2794,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
     }
   };
   // key 为宿主自定义 agentKey（如 "pi-web/<sessionId>"）；与桥自动登记的 agentKey 空间独立。
-  const registerAgent = (key, opts = {}) => {
+  const registerAgent = (key, opts: any = {}) => {
     const k = String(key || "");
     if (!k) return { ok: false, error: "bad key" };
     if (!agents.has(k)) {

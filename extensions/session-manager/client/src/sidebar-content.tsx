@@ -44,6 +44,8 @@ import {
 // project switcher and this dialog share one singleton/chunk (same Explorer-style path
 // breadcrumb + "New folder" row).
 import { LazyMount } from "@aiti-ai/ext-shared/ext-lazy";
+// the installed ext-shared dist types LazyMount's return as unknown; JSX is the real contract
+const LazyMountEl = LazyMount as (props: any) => any;
 
 /* ── 未读标记（宿主同 key 持久化：pi-web:unread-session-ids——回退/接管两态共享）── */
 const UNREAD_KEY = "pi-web:unread-session-ids";
@@ -93,7 +95,7 @@ function StaticDockShell(p: {
       chrome={p.chrome ?? "section"}
       kind={p.kind ?? "dockable"}
       zones={p.zones}
-      defaultZone={p.defaultZone}
+      defaultZone={p.defaultZone as never}
     >
       {p.children}
     </DockBody>
@@ -159,9 +161,9 @@ export function SidebarContentDock(props: Record<string, any>) {
     const off = onExtServiceChange((key, phase) => { if (key === DOCK_STACK_SERVICE || key === APP_CENTER_SERVICE || key === QUICKSTART_SERVICE) force((v) => v + 1); });
     return off;
   }, []);
-  const stackApi = getExtService<{ DockStack: (p: any) => unknown }>(DOCK_STACK_SERVICE);
-  const appCenterApi = getExtService<{ renderAppCenter: () => unknown }>(APP_CENTER_SERVICE);
-  const quickstartApi = getExtService<{ renderQuickstart: () => unknown }>(QUICKSTART_SERVICE);
+  const stackApi = getExtService<{ DockStack: (p: any) => any }>(DOCK_STACK_SERVICE);
+  const appCenterApi = getExtService<{ renderAppCenter: (opts?: { header?: unknown }) => any }>(APP_CENTER_SERVICE);
+  const quickstartApi = getExtService<{ renderQuickstart: () => any }>(QUICKSTART_SERVICE);
 
   /* ── 头部工具条状态 ── */
   const [searchOpen, setSearchOpen] = useState(false);
@@ -372,7 +374,7 @@ export function SidebarContentDock(props: Record<string, any>) {
       // list landing cannot re-restore (same-session re-select is idempotent).
       if (sessions.length === 0 && workspaces.length === 0) {
         if (restoreWatchdogRef.current == null) {
-          restoreWatchdogRef.current = window.setTimeout(() => {
+          restoreWatchdogRef.current = setTimeout(() => {
             restoreWatchdogRef.current = null;
             if (restoredRef.current) return;
             if (selectedSessionIdRef.current && selectedSessionIdRef.current !== initialSessionId) return;
@@ -670,7 +672,7 @@ export function SidebarContentDock(props: Record<string, any>) {
                 <line x1="12" y1="10" x2="12" y2="16" /><line x1="9" y1="13" x2="15" y2="13" />
               </svg>
             </button>
-            {/* 搜索开关 */}
+            {null /* search toggle */}
             <button
               type="button"
               onClick={toggleSearch}
@@ -803,7 +805,7 @@ export function SidebarContentDock(props: Record<string, any>) {
 
       {/* ＋ add folder (sidebar/directory-picker; a pick opens an instance — quota-checked — and re-focuses an existing one) */}
       {folderPickerOpen ? (
-        <LazyMount
+        <LazyMountEl
           active={folderPickerOpen}
           load={dirPickerRef}
           pick="DirectoryPicker"

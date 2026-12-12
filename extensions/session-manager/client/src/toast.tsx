@@ -25,7 +25,7 @@ let toastSeq = 0;
  * 旧宿主未提供时回落本地 ToastHost（fallback，保底可用）。
  */
 export function showToast(text: string, ms = 3000): void {
-  const host = getCtx()?.getExtService?.("pi-web.toast") as
+  const host = ((getCtx() as { getExtService?: (key: string) => unknown } | null)?.getExtService?.("pi-web.toast")) as
     { show?: (t: string, o?: { ms?: number }) => unknown } | undefined;
   if (host?.show) {
     try { host.show(text, { ms }); return; } catch { /* 回落本地 */ }

@@ -40,7 +40,7 @@ export interface CommitCardProps {
   apiUrl: (p: string) => string;
   locale?: string;
   extSvc?: <T>(key: string) => T | undefined;
-  ensureMaterialized?: (extId: string) => Promise<void>;
+  ensureMaterialized?: (extId: string) => Promise<boolean | void>;
   onExtServiceChange?: (fn: (key: string, phase: string) => void) => () => void;
   /** Open a workspace file (folder injects; absent hides the "open" button). */
   openFile?: (absPath: string) => void;

@@ -25,6 +25,8 @@ export interface Settings {
   extSources?: Record<string, { active: boolean; watermarkMs?: number; lastSyncAt?: string }>;
   /** M2 audit: completed imports (composite ext id → pi session) for idempotency. */
   extImports?: Record<string, { sessionId: string; path: string }>;
+  /** §4.8 explicitly registered provider extensions (persisted in the same settings file). */
+  extRegisteredProviders?: string[];
 }
 
 const DEFAULTS: Settings = {
@@ -35,6 +37,8 @@ const DEFAULTS: Settings = {
 };
 
 export interface ExtCoreLike {
+  /** OS home dir for path resolution (pi-agent dir anchors); failures fall back at call sites. */
+  getHomeDir(): Promise<string>;
   listSessions(options?: { refresh?: boolean }): Promise<Array<{ id: string; path: string; cwd: string; modified: string; name?: string; messageCount?: number; firstMessage?: string; lastRun?: { status?: string; at?: string; error?: string } }>>;
   getRunningSessionIds(): Promise<string[]>;
   /** Attached (alive, possibly idle) rpc sessions — optional for old cores; guards fall back to running-only. */

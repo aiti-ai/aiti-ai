@@ -105,6 +105,7 @@ export interface InteractionRequest extends Required<Pick<InteractionRequestInpu
   options: InteractionOption[];
   actions: InteractionAction[];
   input: InteractionInputSpec;
+  form: InteractionFormSpec;
   pick: InteractionPickSpec;
   custom: InteractionCustomSpec;
   timeoutMs: number;

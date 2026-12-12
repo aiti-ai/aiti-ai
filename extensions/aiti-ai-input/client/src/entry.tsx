@@ -81,7 +81,7 @@ export function UsageDockRightLazy() {
   return lazyExtView({ active: st === "docked:right-panel", load: usageReportRef, pick: "UsageDockRight" });
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) { // host ctx is an untyped method bag (registerItems/onFeatureChange/…)
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
   AC.apiUrl = ctx.apiUrl as (p: string) => string; // 绑定浏览器 basePath 前缀的 API 构造器

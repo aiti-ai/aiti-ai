@@ -63,7 +63,7 @@ function readRegistryInline() {
     const raw = JSON.parse(fs.readFileSync(regFile, "utf8"));
     const out = {};
     for (const [key, entry] of Object.entries(raw || {})) {
-      const pid = Number(entry && entry.pid);
+      const pid = Number((entry as { pid?: number } | null)?.pid);
       let alive = true;
       if (Number.isFinite(pid) && pid > 0) { try { process.kill(pid, 0); } catch { alive = false; } }
       if (alive) out[key] = entry;
@@ -234,7 +234,7 @@ function readBridgeSocket(runId) {
 }
 
 /** 短连接桥请求：发一帧命令，收首个匹配 id 的 response（默认 1.5s 超时）。 */
-function bridgeRequest(socketPath, type, params = {}, timeoutMs = 1500) {
+function bridgeRequest(socketPath, type, params = {}, timeoutMs = 1500): Promise<any> {
   return new Promise((resolve) => {
     const id = randomUUID();
     let buf = "";
@@ -328,7 +328,7 @@ async function bridgeLiveView(runId) {
   if (!target) return { attached: false };
   const state = await bridgeRequest(target.socket, "get_state", {}, 1200);
   if (!state.ok) return { attached: false, error: state.error };
-  const view = { attached: true, state: state.data };
+  const view: any = { attached: true, state: state.data };
   const msgs = await bridgeRequest(target.socket, "get_messages", {}, 1500);
   if (msgs.ok && Array.isArray(msgs.data?.messages)) {
     view.recentMessages = msgs.data.messages.slice(-4).map((m) => ({
@@ -506,6 +506,10 @@ function getRunDetailInline(runId, knownArtifactDir) {
 
 
 
+
+// upstream-fleet.js is loaded lazily through require (jiti submodule cache limit: edits to it
+// do not survive a reload); one shared accessor for both server startup() and api().
+const uf = () => require("./upstream-fleet.js");
 
 export default {
   id: "aiti-subagents",
@@ -905,13 +909,9 @@ export default {
       // 无进程内状态（fork 子代理独立于本扩展进程）
     },
 
-    shutdown() {
-    },
-
     // /api/extensions/aiti-subagents/<path>
     async api(req, ctx) {
       const p = ctx.path || [];
-      const uf = () => require("./upstream-fleet.js");
 
       // 列表行父链/终态富化（内联：upstream-fleet.js 受 jiti 子模块缓存限制，改动不随 reload 生效；
       // fork 语义 status.json：sessionId=父会话文件、sessionFile=子会话文件）
@@ -934,7 +934,7 @@ export default {
           const rid = String(r.id || "");
           const dir = asyncMap.get(rid);
           if (!dir) continue;
-          let as: { sessionId?: string; sessionFile?: string; state?: string; endedAt?: number; cwd?: string; startedAt?: number } | null = null;
+          let as: { sessionId?: string; sessionFile?: string; state?: string; endedAt?: number; cwd?: string; startedAt?: number; runId?: string } | null = null;
           try { as = JSON.parse(fs.readFileSync(path.join(dir, "status.json"), "utf8")); } catch { continue; }
           if (!as) continue;
           if (!r.parentSessionFile && as.sessionId) r.parentSessionFile = String(as.sessionId);
@@ -1116,7 +1116,7 @@ export default {
             // fmLines = frontmatter 原始行序列（含嵌套块/数组/注释）——保存时行级 merge，
             // 编辑器管理的字段之外一律原样保留（runner 嵌套块绝不丢）。
             const fmLines = m ? m[1].split("\n") : [];
-            const rawFm = {};
+            const rawFm: Record<string, any> = {};
             let currentKey = null;
             for (const line of fmLines) {
               const kv = line.match(/^([A-Za-z_-]+):\s*(.*)$/);
@@ -1132,7 +1132,7 @@ export default {
             // runner 嵌套块摘要（从原始行解析 type/adapter/command/promptDelivery）
             const runner = (() => {
               let inBlock = false;
-              const r = {};
+              const r: Record<string, any> = {};
               for (const line of fmLines) {
                 if (/^runner:\s*$/.test(line)) { inBlock = true; continue; }
                 if (inBlock) {
@@ -1329,7 +1329,7 @@ export default {
           } catch { /* ignore */ }
           return "";
         })();
-        const detail = getRunDetailInline(p[2], knownArtifactDir);
+        const detail: any = getRunDetailInline(p[2], knownArtifactDir);
         if (!detail) return new Response("not found", { status: 404 });
         if (detail.live) {
           // bridge 实时增强：get_state + 最近消息尾部（超时保护，失败不阻塞详情）

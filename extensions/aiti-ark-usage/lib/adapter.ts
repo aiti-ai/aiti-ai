@@ -299,7 +299,8 @@ export function createArkPlanAdapter(configDir: string, providerId = "ark-plan")
         lastError = caught;
       }
       try {
-        if (product !== "coding") {
+        // product's flow-narrowed type lost "coding" above; keep the defensive runtime check typed
+        if ((product as "auto" | "coding" | "agent") !== "coding") {
           const { report, result } = await attempt("GetAFPUsage", "Agent Plan");
           if (report) return report;
           agentPlanType = typeof result.PlanType === "string" && result.PlanType ? result.PlanType : undefined;

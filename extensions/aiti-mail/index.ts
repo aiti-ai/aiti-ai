@@ -297,7 +297,7 @@ export default {
       // GET /log?limit=&status= —— 发送记录
       if (req.method === "GET" && p[0] === "log" && p.length === 1) {
         if (!store) return json({ ok: false, error: "扩展未初始化" }, 503);
-        return json({ ok: true, sends: store.list(url.searchParams.get("limit") || 50, url.searchParams.get("status") || undefined) });
+        return json({ ok: true, sends: store.list(Number(url.searchParams.get("limit")) || 50, url.searchParams.get("status") || undefined) });
       }
 
       return json({ ok: false, error: "not found: " + p.join("/") }, 404);

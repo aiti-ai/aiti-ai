@@ -25,7 +25,7 @@ export async function handleExtrasApi(req: Request, ctx: ExtApiContextLike): Pro
     try {
       const gateway = ctx.searchParams.get("gateway") ?? undefined;
       const report = await st.portmap.probe({ gateway });
-      return json(report as Record<string, unknown>);
+      return json(report as unknown as Record<string, unknown>);
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : String(err) }, 500);
     }

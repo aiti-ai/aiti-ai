@@ -60,20 +60,20 @@ function savePrefs(p: Prefs): void {
   try { if (typeof localStorage !== "undefined") localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* 写不进就在本 tab 内保持 */ }
 }
 
-const barS: Record<string, string> = {
+const barS: Record<string, string | number> = {
   position: "absolute", top: 0, left: 0, right: 0, zIndex: 20,
   display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
   padding: "4px 10px", fontSize: 11, fontFamily: "var(--font-mono, ui-monospace, monospace)",
   color: "var(--text,#1a1a1a)", background: "var(--bg,#fff)",
   borderBottom: "1px solid var(--border,#e0e0e0)",
 };
-const segS = (active: boolean, tone = "#7c3aed"): Record<string, string> => ({
+const segS = (active: boolean, tone = "#7c3aed"): Record<string, string | number> => ({
   fontSize: 11, padding: "2px 8px", height: 22, cursor: "pointer", whiteSpace: "nowrap",
   border: "1px solid " + (active ? tone : "var(--border,#d0d0d0)"), borderRadius: 6,
   background: active ? "rgba(124,58,237,.10)" : "var(--bg,#fff)",
   color: active ? tone : "var(--text,#1a1a1a)", fontFamily: "inherit",
 });
-const btnS: Record<string, string> = {
+const btnS: Record<string, string | number> = {
   fontSize: 11, padding: "2px 8px", height: 22, cursor: "pointer", whiteSpace: "nowrap",
   border: "1px solid var(--border,#d0d0d0)", borderRadius: 6,
   background: "var(--bg,#fff)", color: "var(--text,#1a1a1a)", fontFamily: "inherit",

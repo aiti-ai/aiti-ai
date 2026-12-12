@@ -29,14 +29,16 @@ export default function register(ctx: Record<string, unknown>) {
     );
   }
 
-  ctx.registerItems?.("toolbar", [{ id: "aiti-models-import-open", render: ImportButton, meta: { label: "i18n:mi.open.label", icon: "icons/import.svg" } }]);
-  ctx.registerItems?.("dialogs", [{ id: "aiti-models-import-dialog", render: ImportDialogSlot, meta: { label: "i18n:it.import.label" } }]);
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
+  const registerExtService = ctx.registerExtService as ((key: string, impl: unknown) => void) | undefined;
+  registerItems?.("toolbar", [{ id: "aiti-models-import-open", render: ImportButton, meta: { label: "i18n:mi.open.label", icon: "icons/import.svg" } }]);
+  registerItems?.("dialogs", [{ id: "aiti-models-import-dialog", render: ImportDialogSlot, meta: { label: "i18n:it.import.label" } }]);
 
   // Cross-extension open service (consumed by the quickstart card's "Import from an agent…"; the
   // ext-services route is the sanctioned one). Consumers probe it as a soft dependency: when this
   // extension is absent or too old to expose the service, they simply render no entry.
   try {
-    ctx.registerExtService?.("aiti-models-import.open", { open: () => setDialogOpen(true) });
+    registerExtService?.("aiti-models-import.open", { open: () => setDialogOpen(true) });
   } catch { /* ignore */ }
 
   // First-run decision: at most one /status per page load; firstRun with available sources → auto-open

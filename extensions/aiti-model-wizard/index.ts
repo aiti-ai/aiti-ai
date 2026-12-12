@@ -77,7 +77,7 @@ function effectiveHeaders(b: any, provider?: string): Record<string, string> {
   const stored = provider ? storedProviderHeaders(provider) : {};
   if (!b || b.headers === undefined) return stored;
   const draft = sanitizeHeaders(b.headers);
-  const masked = new Set((Array.isArray(b.maskedHeaders) ? b.maskedHeaders : []).map((n: any) => String(n || "").trim()).filter(Boolean));
+  const masked = new Set<string>((Array.isArray(b.maskedHeaders) ? b.maskedHeaders : []).map((n: any) => String(n || "").trim()).filter(Boolean));
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(draft)) {
     if (masked.has(k)) { if (stored[k]) out[k] = stored[k]; }
@@ -476,7 +476,8 @@ function getConfiguredBaseUrls() {
     const { data } = core.loadModelsJson(configDir, withCfg());
     const out: Record<string, string> = {};
     for (const [name, p] of Object.entries(data.providers || {})) {
-      if (p && typeof p === "object" && p.baseUrl) out[name] = String(p.baseUrl);
+      const pp = p as { baseUrl?: unknown } | undefined;
+      if (pp && typeof pp === "object" && pp.baseUrl) out[name] = String(pp.baseUrl);
     }
     return out;
   } catch {
@@ -3278,7 +3279,7 @@ export default {
         let confBase = "";
         try {
           const mj = JSON.parse(readFileSync(core.expandPath(cfg.modelsPath || "~/.pi/agent/models.json"), "utf8"));
-          const conf = (mj.providers || {});
+          const conf = (mj.providers || {}) as Record<string, { baseUrl?: unknown; apiKey?: unknown; apiKeyEnv?: unknown; models?: unknown } | undefined>;
           const hostOf = (u) => { try { return new URL(String(u).trim()).host; } catch (e) { return "" }; };
           const hosts = list.map(hostOf).filter(Boolean);
           if (hosts.length) {
@@ -3286,7 +3287,7 @@ export default {
             // 优先精确 baseUrl 命中（剥尾版本段后相等），再退而同 host 任一端点。
             let same = Object.entries(conf).find(([, p]) => p && p.baseUrl && list.some((u) => core.normalizeBaseUrl(p.baseUrl) === core.normalizeBaseUrl(u)));
             if (!same) same = Object.entries(conf).find(([, p]) => p && p.baseUrl && hosts.includes(hostOf(p.baseUrl)));
-            if (same) { const p2 = same[1]; confKey = p2.apiKey || (p2.apiKeyEnv ? process.env[p2.apiKeyEnv] : "") || ""; confBase = String(p2.baseUrl || "").replace(/\/+$/, ""); const ms = Array.isArray(p2.models) ? p2.models : []; if (ms.length) confModel = String((ms[0] && (ms[0].id || ms[0].model)) || ms[0] || ""); }
+            if (same) { const p2 = same[1]; confKey = String(p2.apiKey || (p2.apiKeyEnv ? process.env[String(p2.apiKeyEnv)] : "") || ""); confBase = String(p2.baseUrl || "").replace(/\/+$/, ""); const ms = Array.isArray(p2.models) ? p2.models : []; if (ms.length) confModel = String((ms[0] && (ms[0].id || ms[0].model)) || ms[0] || ""); }
           }
         } catch (e) {}
         const configuredBaseUrls = getConfiguredBaseUrls();
@@ -3321,7 +3322,7 @@ export default {
       // 逐个串行测（并发会触发上游并发限流如 Throttling.Concurrency → 假失败）；2xx/429 算通过
       if (p[0] === "test" && req.method === "POST") {
         const b = body || {};
-        if (!b.baseUrl || !b.api) return json({ ok: false, error: imsg("mw.s.needBaseUrlApi") }, 400, 400);
+        if (!b.baseUrl || !b.api) return json({ ok: false, error: imsg("mw.s.needBaseUrlApi") }, 400); // json(body, status) — the duplicated 400 was silently dropped
         const tMs = (c.test && c.test.timeoutMs) || 12000;
         // 生效请求头（审核修正）：provider 已存头 + 草稿合并，掩码行用已存原值（不会把掩码发出）
         const xh = effectiveHeaders(b, b.provider ? String(b.provider) : undefined);
@@ -3418,7 +3419,7 @@ export default {
       // POST /discover {baseUrl, api, apiKey?}
       if (p[0] === "discover" && req.method === "POST") {
         const b = body || {};
-        if (!b.baseUrl || !b.api) return json({ ok: false, error: imsg("mw.s.needBaseUrlApi") }, 400, 400);
+        if (!b.baseUrl || !b.api) return json({ ok: false, error: imsg("mw.s.needBaseUrlApi") }, 400); // json(body, status) — the duplicated 400 was silently dropped
         const r = await core.discoverModels({ baseUrl: b.baseUrl, api: b.api, apiKey: b.apiKey }, { timeoutMs: 12000, extraHeaders: sanitizeHeaders(b.headers) });
         if (!r.ok) return json({ ok: false, error: r.error }, 502);
         refluxAux(String(b.baseUrl || ""), (r as any).raw);

@@ -420,7 +420,7 @@ export function removeTomlShimEntry(path: string, serverName: string, dryRun = f
   return { changed: true };
 }
 
-function listPlannedWrites(opts: RegisterMcpOptions): PlannedWrite[] {
+function listPlannedWrites(opts: Pick<RegisterMcpOptions, "targets" | "configPaths" | "projectDir">): PlannedWrite[] {
   const projectDir = opts.projectDir || process.cwd();
   const out: PlannedWrite[] = [];
   const hasConfigPaths = !!(opts.configPaths && opts.configPaths.length);
@@ -499,7 +499,7 @@ export function registerMcp(opts: RegisterMcpOptions): RegisterMcpResult {
 }
 
 /** 移除 <serverName> 条目（显式触发；默认不自动调用，怕误删用户配置） */
-export function unregisterMcp(opts: { serverName?: string; configPaths?: string[]; projectDir?: string; dryRun?: boolean; log?: (l: string) => void }): RegisterMcpResult {
+export function unregisterMcp(opts: { serverName?: string; targets?: string[] | "auto"; configPaths?: string[]; projectDir?: string; dryRun?: boolean; log?: (l: string) => void }): RegisterMcpResult {
   const unknownErr = assertKnownTargets(opts.targets);
   if (unknownErr) return { ok: false, changed: false, results: [], summary: unknownErr };
   const serverName = opts.serverName || "aiti-devtools";

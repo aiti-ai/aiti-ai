@@ -198,7 +198,7 @@ async function handleApi(req: Request, ctx: ExtApiCtx): Promise<Response | null>
     }
     if (req.method === "POST" && head === "attach") {
       const body = (await req.json().catch(() => ({}))) as {
-        pid?: string | number; bridge?: string; bridgeWs?: string; regToken?: string; taToken?: string;
+        pid?: string | number; bridge?: string; bridgeWs?: string; regToken?: string; taToken?: string; useToken?: string;
       };
       const pid = body.pid != null ? String(body.pid) : "";
       if (!/^\d+$/.test(pid)) return json({ ok: false, error: "pid 必须是纯数字" }, 400);

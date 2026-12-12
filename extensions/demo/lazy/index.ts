@@ -42,7 +42,6 @@ export default {
     i18n: {
       en: {
         "it.widget-lazy.title": "Lazy sample widget",
-        "it.lazy-open.title": "demo-lazy: bundle loads on click (lazy-load v2 sample)",
         "it.lazy-open.title": "demo-lazy: bundle loads on click",
         "ext.displayName": "Demo Extension (Lazy)",
         "feat.lazy-stats": "demo word count",
@@ -51,7 +50,6 @@ export default {
       },
       "zh-CN": {
         "it.widget-lazy.title": "懒加载示例小组件",
-        "it.lazy-open.title": "demo-lazy：点击时才加载本 bundle（懒加载 v2 样板）",
         "it.lazy-open.title": "demo-lazy：点击时才加载 bundle",
         "ext.displayName": "示例扩展（懒加载）",        "lazy.stats": "demo {chars} 字 · ≈{tokens} tok",
       },

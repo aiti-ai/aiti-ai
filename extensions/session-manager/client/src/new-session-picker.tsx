@@ -73,7 +73,7 @@ async function queryWorktreeState(cwd: string): Promise<WtQuery | null> {
     });
     const d = await res.json().catch(() => null) as (WtQuery & { error?: string }) | null;
     if (!d || d.error || !d.projectRoot || d.isGit === false) return null;
-    return { projectRoot: d.projectRoot, isGit: d.isGit !== false, currentWorktreePath: d.currentWorktreePath ?? null, worktrees: d.worktrees ?? [] };
+    return { projectRoot: d.projectRoot, isGit: true, currentWorktreePath: d.currentWorktreePath ?? null, worktrees: d.worktrees ?? [] }; // isGit === false returned above
   } catch {
     return null;
   }

@@ -85,7 +85,7 @@ export const steerProbePassed = probePassed;
 export const mergeSteerProbeRecord = mergeProbeRecord;
 
 /** 基能力表 + 门控结果 → 该 CLI 的实际能力表（只动 steer；其余声明不受探针影响）。 */
-export function withSteerGate<T extends Record<string, boolean>>(base: T, enabled: boolean): T {
+export function withSteerGate<T extends Record<string, boolean | string>>(base: T, enabled: boolean): T {
   return withCapabilityGate(base, "steer", enabled);
 }
 

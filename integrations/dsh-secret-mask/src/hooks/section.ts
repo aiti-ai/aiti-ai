@@ -10,7 +10,7 @@
  * agent object), so the provider reads the agent id off it.
  */
 
-import type { PluginConfig, PluginContext } from "../dsh-types.ts";
+import type { Ctx, PluginConfig } from "../dsh-types.ts";
 import { stateFor } from "../state.ts";
 
 export const SECTION_KEY = "secret_masking";
@@ -44,7 +44,7 @@ export const SECTION_TEXT = [
   "it is masked and point to where the real one lives.",
 ].join("\n");
 
-export function registerSection(ctx: PluginContext, cfg: PluginConfig): void {
+export function registerSection(ctx: Ctx, cfg: PluginConfig): void {
   ctx.systemPrompt.section({
     name: SECTION_KEY,
     order: 150, // tool guidance band (100–199) per the system-prompt order convention

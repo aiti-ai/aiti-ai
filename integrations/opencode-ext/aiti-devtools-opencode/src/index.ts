@@ -22,7 +22,9 @@ import { join } from "node:path";
 /** 宿主 zod 实例（@opencode-ai/plugin 的 tool.schema 就是 opencode 内部的 zod v4）。
  *  ⚠ 不能自己 bundle zod：双实例会让 opencode 的 zod→JSON Schema 转换崩溃（schema._zod.def undefined）。 */
 const z = tool.schema;
-type ZodTypeAny = ReturnType<(typeof tool.schema)["string"]>;
+// A schema node from the host's zod v4 instance; @opencode-ai/plugin only exposes the
+// internal $ZodType core interface, which lacks the builder methods (describe/optional).
+type ZodTypeAny = any;
 type ZodRawShape = Parameters<(typeof tool.schema)["object"]>[0];
 
 // ---- 配置 ----
@@ -180,7 +182,7 @@ export const AitiDevtoolsPlugin: Plugin = async (input) => {
         const r = await bridge.callTool(
           t.name,
           (args || {}) as Record<string, unknown>,
-          { agentId: AGENT_ID, sessionId: ctx.sessionID, cwd: ctx.directory, cancelId: ctx.callID },
+          { agentId: AGENT_ID, sessionId: ctx.sessionID, cwd: ctx.directory, cancelId: (ctx as { callID?: string }).callID },
           ctx.abort,
         );
         const wrapped = wrapToolResult(r);
@@ -221,7 +223,7 @@ export const AitiDevtoolsPlugin: Plugin = async (input) => {
   hooks["chat.message"] = async (input) => {
     const sessionID = input.sessionID;
     if (sessionID && !sessions.has(sessionID)) {
-      void registerAndStream(sessionID, input.directory || ctxDirectory).catch(() => {});
+      void registerAndStream(sessionID, (input as { directory?: string }).directory || ctxDirectory).catch(() => {});
     }
   };
 

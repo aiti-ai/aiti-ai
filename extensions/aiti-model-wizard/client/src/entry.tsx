@@ -205,7 +205,7 @@ function SettingsModelsFace(props: { currentSession?: unknown; cwd?: string | nu
   return <Heavy.App open={true} initialTab="status" initialProvider={null} embedded variant="settings" cwd={props.cwd ?? null} onClose={props.onClose} />;
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) { // host ctx is an untyped method bag (registerItems/onFeatureChange/…)
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx；重 chunk 经 getCtx 读取）
   __setCtx(ctx);
 

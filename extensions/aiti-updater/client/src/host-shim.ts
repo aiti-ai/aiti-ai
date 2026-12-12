@@ -31,8 +31,8 @@ export function regSvc(key: string, impl: unknown): (() => void) | null {
   const c = _ctx as any;
   return typeof c?.registerExtService === "function" ? c.registerExtService(key, impl) : null;
 }
-function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+function c<T = (...args: any[]) => unknown>(name: string): T {
+  return ((_ctx?.[name] as T) ?? (() => undefined as never)) as T;
 }
 
 // ---------- react-compatible exports (esbuild alias react → this shim) ----------

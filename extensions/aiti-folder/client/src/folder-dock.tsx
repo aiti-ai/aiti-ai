@@ -393,7 +393,7 @@ function migrateFolderCollapseKeys(): void {
 
 /* ── FolderBrowser 懒加载（~113K 大头按需 import；同 entry.tsx D3 拆包范式——
  *   必须以组件渲染，严禁普通函数调用把 FolderBrowser 的 ~50 hooks 并进本壳） ── */
-let FolderBrowserComp: ((props: any) => unknown) | null = null;
+let FolderBrowserComp: ((props: any) => any) | null = null;
 function FolderBrowserLazy(props: Record<string, unknown>) {
   const [, force] = useState(0);
   useEffect(() => {

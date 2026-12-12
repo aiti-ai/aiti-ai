@@ -18,6 +18,7 @@
  */
 
 /** UA-CH brand → display name, ordered: the most specific brand wins (Chromium is always present). */
+/** @type {Array<[RegExp, string]>} */
 const BRAND_NAMES = [
   [/Microsoft Edge/i, "Edge"],
   [/Opera|Opera GX/i, "Opera"],
@@ -82,6 +83,7 @@ function tokenVersion(ua, tokens) {
  */
 export function parseUa(ua, nav) {
   const s = String(ua || "");
+  /** @type {{ browser: string; version: string; os: string; osVer: string; deviceType: "desktop" | "mobile" | "tablet"; mobile: boolean; source: string }} */
   const out = { browser: "?", version: "", os: "?", osVer: "", deviceType: "desktop", mobile: false, source: "" };
 
   // ---- browser: UA-CH first ----

@@ -13,11 +13,9 @@ export default defineConfig({
   // 显式 production：防环境变量缺失时 esbuild 走 jsxDEV（dev JSX 体积翻倍）
   mode: "production",
   esbuild: {
-    jsxDev: false,
-  },
-  esbuild: {
     jsx: "automatic",
     jsxImportSource: "react",
+    jsxDev: false,
   },
   resolve: {
     alias: [

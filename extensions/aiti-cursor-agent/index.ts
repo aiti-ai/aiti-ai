@@ -218,10 +218,10 @@ class CursorHandle {
   private listeners = new Set<Listener>();
   private aliveFlag = true;
   private running = false;
-  private chatId: string | undefined;
+  chatId: string | undefined;
   /** 恢复模式：创建时给定 chatId（All Sessions 历史/URL 恢复）——首轮 spawn 即 --resume。 */
-  private resumeChatId: string | undefined;
-  private model: { id: string; provider: string } | undefined;
+  resumeChatId: string | undefined;
+  model: { id: string; provider: string } | undefined;
   /** 最近一轮 usage（result 帧机会式提取；wire 未定稿，可能恒缺） */
   private lastUsage: {
     model?: string; inputTokens?: number; outputTokens?: number;
@@ -534,7 +534,7 @@ class CursorHandle {
 
   async prompt(text: string, opts?: {
     images?: Array<{ data: string; mimeType: string }>;
-    streamingBehavior?: string;
+    streamingBehavior?: "steer" | "followUp";
   }): Promise<void> {
     if (!this.aliveFlag) throw new Error("[aiti-cursor-agent] session dead");
     if (this.running) {

@@ -21,6 +21,8 @@ const API = (p: string) => apiUrl(p);
 type SessionRow = {
   id: string; session_key: string; name: string; platform: string; active: boolean;
   updated_at: string; history_count: number;
+  /** cc-connect's chat display name; absent on older instances. */
+  chat_name?: string;
   last_message?: { role: string; content: string; timestamp: string } | null;
 };
 type HistoryMsg = { role: string; content: string; timestamp: string };

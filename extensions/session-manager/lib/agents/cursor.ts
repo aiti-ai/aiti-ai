@@ -154,7 +154,7 @@ export function createCursorAdapter(): AgentAdapter {
         interface Bubble {
           text?: string;
           type?: number;
-          toolFormerData?: { name?: string };
+          toolFormerData?: { name?: string; args?: unknown };
           timingInfo?: number;
           /** Reasoning bubble payload (observed as `{text}`); may also be a bare string. */
           thinking?: { text?: string } | string;

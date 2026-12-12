@@ -353,15 +353,16 @@ export function streamToGeminiSSE(options: {
   onSettled?: () => void;
 }): ReadableStream<Uint8Array> {
   const { events, model } = options;
+  // settle lives at stream scope: cancel() fires it too (start() and cancel() are separate scopes).
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    try { options.onSettled?.(); } catch { /* listener errors must not break the stream */ }
+  };
   return new ReadableStream<Uint8Array>({
     async start(controller) {
-      let settled = false;
       let closed = false;
-      const settle = () => {
-        if (settled) return;
-        settled = true;
-        try { options.onSettled?.(); } catch { /* listener errors must not break the stream */ }
-      };
       const close = () => {
         if (closed) return;
         closed = true;

@@ -64,13 +64,13 @@ export function htmlInjectMiddleware(opts: HtmlInjectOptions = {}): HtmlInjectMi
     const origWrite = res.write;
     const origEnd = res.end;
     const origSetHeader = res.setHeader;
-    // @ts-expect-error 包装 setHeader：跳过 content-length（注入后 body 变长，CL 截断 → chunked 保完整）
+    // wrap setHeader: drop content-length (injection grows the body; a stale CL truncates → chunked keeps it intact)
     res.setHeader = function (k: unknown, v: unknown) {
       if (String(k).toLowerCase() === "content-length") return this;
       return origSetHeader.call(this, k, v);
     };
     let injected = false;
-    // @ts-expect-error 包装 write：首次 prepend 注入标签（流式保持，不缓冲）
+    // wrap write: prepend the injection tag on the first write (streaming preserved, no buffering)
     res.write = function (chunk: unknown, ...rest: unknown[]) {
       if (!injected && isHtmlResponse(this) && chunk !== undefined && chunk !== null) {
         injected = true;
@@ -79,7 +79,7 @@ export function htmlInjectMiddleware(opts: HtmlInjectOptions = {}): HtmlInjectMi
       }
       return origWrite.call(this, chunk, ...rest);
     };
-    // @ts-expect-error 包装 end：write 未触发（框架用 end 单块，如 Next）→ 单块时也 prepend
+    // wrap end: covers the no-write path (some frameworks emit one chunk via end, e.g. Next) → prepend there too
     res.end = function (chunk: unknown, ...rest: unknown[]) {
       if (!injected && isHtmlResponse(this) && chunk !== undefined && chunk !== null) {
         injected = true;

@@ -126,7 +126,7 @@ function openSession(path: string, close: () => void): void {
   close();
 }
 
-export function DemoProjectsRoot() {
+export function DemoProjectsRoot(): any {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<ReleaseResult | null>(null);

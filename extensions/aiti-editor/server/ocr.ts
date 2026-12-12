@@ -270,9 +270,11 @@ async function mcpOcr(cfg: McpConfig, dataUrl: string): Promise<OcrResult> {
     // The server answers as SSE (`event: message\ndata: {…}`) or as plain JSON; a stream may
     // carry several events (progress + result), so pick the JSON-RPC reply rather than glue them.
     const wanted = (payload as { id?: number })?.id;
-    const candidates = [/^data:/m.test(text)
+    // NOTE: no outer array here — candidates must be string[] (an extra wrapper would make
+    // JSON.parse receive a string[] and silently skip every SSE reply below).
+    const candidates = /^data:/m.test(text)
       ? text.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim())
-      : [text.trim()]];
+      : [text.trim()];
     let fallback: any = null;
     for (const c of candidates) {
       if (!c) continue;

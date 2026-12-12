@@ -6,6 +6,7 @@
  * 都需要的最小件——item key、开关（openFloat/closePanel）、图标。
  */
 import { openFloat, closePanel, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock-lite";
+import type { DockZone } from "@aiti-ai/ext-shared/ext-float-dock-core";
 
 export const ACP_KEY = "aiti-acp-agent:manage";
 
@@ -16,7 +17,7 @@ export function setDialogOpen(v: boolean) {
 }
 
 /** 浮窗默认落位（zone 规范值 sidebar:<key>）——register 期声明用 */
-export function acpDefaultZone(): string {
+export function acpDefaultZone(): DockZone {
   return sidebarZoneOf(ACP_KEY);
 }
 

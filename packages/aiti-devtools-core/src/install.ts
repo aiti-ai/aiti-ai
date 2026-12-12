@@ -104,7 +104,7 @@ export function patchProcessHttp(opts: PatchProcessHttpOptions = {}): { bridge: 
   (globalThis as Record<symbol, unknown>)[sym] = true;
 
   const origEmit = http.Server.prototype.emit;
-  // @ts-expect-error patch：仅请求事件走 aiti 中间件（next() 放行原链）
+  // patch: only the request event goes through the aiti middleware (next() keeps the original chain)
   http.Server.prototype.emit = function (event: string, ...args: unknown[]) {
     if (event === "request") {
       const [req, res] = args as [IncomingMessage, ServerResponse];
@@ -128,7 +128,7 @@ export function patchProcessHttp(opts: PatchProcessHttpOptions = {}): { bridge: 
       const r = registerMcp({
         url,
         serverName: opts.name,
-        targets: mcp.targets === false ? undefined : (mcp.targets || "auto"),
+        targets: mcp.targets || "auto",
         configPaths: mcp.configPaths || [],
         projectDir: mcp.projectDir,
         dryRun: !!mcp.dryRun,
@@ -178,13 +178,13 @@ function wrapResForInject(res: ServerResponse, tag: string) {
     delete o["Transfer-Encoding"]; delete o["transfer-encoding"];
     return o;
   };
-  // @ts-expect-error wrap
+  // wrap
   res.setHeader = function (k: unknown, v: unknown) {
     if (String(k).toLowerCase() === "content-type" && typeof v === "string") ctCache = v;
     if (isHtml() && String(k).toLowerCase() === "content-length") return this;
     return origSetHeader(k, v);
   };
-  // @ts-expect-error wrap
+  // wrap
   res.writeHead = function (status: unknown, ...rest: unknown[]) {
     const hs = rest[0];
     if (hs && typeof hs === "object") {
@@ -206,7 +206,7 @@ function wrapResForInject(res: ServerResponse, tag: string) {
     return Buffer.concat([Buffer.from(tag), buf]);
   };
   let injected = false;
-  // @ts-expect-error wrap：首次注入，流式透传
+  // wrap: inject on the first write, stream through
   res.write = function (chunk: unknown, ...rest: unknown[]) {
     if (!injected && isHtml() && chunk != null) {
       injected = true;
@@ -214,7 +214,7 @@ function wrapResForInject(res: ServerResponse, tag: string) {
     }
     return origWrite(chunk, ...rest);
   };
-  // @ts-expect-error wrap：end 单块场景也注入；其余透传
+  // wrap: also inject on the single-chunk end path; everything else passes through
   res.end = function (chunk: unknown, ...rest: unknown[]) {
     if (!injected && isHtml() && chunk != null) {
       injected = true;

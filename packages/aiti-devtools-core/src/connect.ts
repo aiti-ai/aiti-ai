@@ -80,7 +80,7 @@ export function connectBridge(bridge: HttpBridgeHandle, opts: ConnectBridgeOptio
     // 读体 → 转发桥 → 写回（SSE 流式）
     readBody(req)
       .then((buf) => {
-        const r = new Request(url, { method: req.method, headers: req.headers as Record<string, string>, body: buf.length ? buf : undefined });
+        const r = new Request(url, { method: req.method, headers: req.headers as Record<string, string>, body: buf.length ? (buf as unknown as BodyInit) : undefined });
         return bridge.handle(r, pathArr, url.searchParams);
       })
       .then((response) => {

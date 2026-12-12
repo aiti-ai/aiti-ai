@@ -20,7 +20,7 @@ import { installSessionService } from "./session-svc";
 import { regSvc, t } from "./host-shim";
 
 // 薄壳内联最小状态（点击后与重 chunk 的 speaker.store 经 loadHeavy 同步）
-const shell = { followOn: false, pendingOn: false, apiUrlSet: false, features: {} };
+const shell = { followOn: false, pendingOn: false, apiUrlSet: false, features: {} as Record<string, any> };
 let heavyPromise = null;
 /** Live status getter from the heavy chunk (null until it loads). */
 let heavyStatus = null;

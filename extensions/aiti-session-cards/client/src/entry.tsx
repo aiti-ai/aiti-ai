@@ -13,7 +13,7 @@ import { __setCtx } from "./host-shim";
 import InteractionRequestCard from "./InteractionRequestCard";
 import PermissionCard from "./PermissionCard";
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) { // host ctx is an untyped method bag (registerItems/onFeatureChange/…)
   __setCtx(ctx);
   const applyFeature = () => {
     const features = (ctx.getFeatures as (() => Record<string, boolean | string>) | undefined)?.() ?? {};
@@ -26,7 +26,7 @@ export default function register(ctx: Record<string, unknown>) {
         ctx.registerItems?.("sessionRequestCard", [
           {
             id: "interaction",
-            render: (p: Record<string, unknown>) => <InteractionRequestCard {...(p as never)} />,
+            render: (p: Record<string, unknown>) => <InteractionRequestCard {...(p as any)} />,
             meta: {
               kinds: ["interaction:plan_approval", "interaction:ask_user", "interaction:tool_auth", "interaction:open_url", "interaction:generic"],
               priority: 0,
@@ -34,7 +34,7 @@ export default function register(ctx: Record<string, unknown>) {
           },
           {
             id: "permission",
-            render: (p: Record<string, unknown>) => <PermissionCard {...(p as never)} />,
+            render: (p: Record<string, unknown>) => <PermissionCard {...(p as any)} />,
             meta: { kinds: ["permission"], priority: 0 },
           },
         ]);

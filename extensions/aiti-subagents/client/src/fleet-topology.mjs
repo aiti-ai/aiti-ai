@@ -33,7 +33,7 @@ export function buildTopology(runs) {
   const roots = nodes.filter((n) => n.orphan);
   const seen = new Set();
   let maxDepth = 0;
-  const queue = roots.map((n) => (seen.add(n), [n, 0]));
+  const queue = /** @type {Array<[any, number]>} */ (roots.map((n) => (seen.add(n), [n, 0]))); // tuple: the widened (node|number)[][] union broke every consumer below
   while (queue.length) {
     const [n, d] = queue.shift();
     n.depth = d;

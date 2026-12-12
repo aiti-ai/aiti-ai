@@ -137,7 +137,7 @@ export function createStore(configDir: string) {
     const next = { ...commands[idx], ...clean, id };
     if (clean.cmd !== undefined) next.params = extractParams(next.cmd);
     if (clean.name === undefined) next.name = next.name || next.cmd;
-    if (clean.groupId !== undefined) next.groupId = clean.groupId || null;
+    if (clean.groupId !== undefined) next.groupId = (clean.groupId as string | null) || null;
     if (clean.sandbox !== undefined) next.sandbox = normSandbox(clean.sandbox);
     next.cwd = next.cwd || undefined;
     commands[idx] = next;
@@ -178,7 +178,8 @@ export function createStore(configDir: string) {
     const idx = groups.findIndex((g) => g.id === id);
     if (idx < 0) return null;
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    let parentId = clean.parentId !== undefined ? clean.parentId : groups[idx].parentId;
+    // Object.fromEntries widens patch values to a union; these two fields are strings at runtime
+    let parentId = clean.parentId !== undefined ? (clean.parentId as string | null) : groups[idx].parentId;
     // 防环：不能把分组移到自己的子孙下
     if (parentId) {
       const desc = new Set<string>();

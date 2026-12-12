@@ -45,12 +45,12 @@ export function createElement(...args: unknown[]): unknown {
   return (delegate("h", (() => null) as unknown as (...a: unknown[]) => unknown))(...args);
 }
 
-export const useState = ((...args: unknown[]) => delegate("useState", () => undefined as never)(...args)) as any;
-export const useRef = ((...args: unknown[]) => delegate("useRef", () => ({ current: null }) as never)(...args)) as any;
-export const useMemo = ((...args: unknown[]) => delegate("useMemo", () => undefined as never)(...args)) as any;
-export const useEffect = ((...args: unknown[]) => delegate("useEffect", () => undefined as never)(...args)) as any;
-export const useCallback = ((...args: unknown[]) => delegate("useCallback", () => undefined as never)(...args)) as any;
-export const useLayoutEffect = ((...args: unknown[]) => delegate("useLayoutEffect", () => undefined as never)(...args)) as any;
+export const useState = ((...args: unknown[]) => delegate<(...a: unknown[]) => unknown>("useState", () => undefined as never)(...args)) as any;
+export const useRef = ((...args: unknown[]) => delegate<(...a: unknown[]) => unknown>("useRef", () => ({ current: null }) as never)(...args)) as any;
+export const useMemo = ((...args: unknown[]) => delegate<(...a: unknown[]) => unknown>("useMemo", () => undefined as never)(...args)) as any;
+export const useEffect = ((...args: unknown[]) => delegate<(...a: unknown[]) => unknown>("useEffect", () => undefined as never)(...args)) as any;
+export const useCallback = ((...args: unknown[]) => delegate<(...a: unknown[]) => unknown>("useCallback", () => undefined as never)(...args)) as any;
+export const useLayoutEffect = ((...args: unknown[]) => delegate<(...a: unknown[]) => unknown>("useLayoutEffect", () => undefined as never)(...args)) as any;
 
 /**
  * The automatic runtime calls `jsx(type, props, key)` / `jsxs(type, props, key)`

@@ -62,7 +62,7 @@ export function ExamplePanel({ onClose }: { onClose: () => void }) {
 }
 
 // ---------- 注册入口（宿主动态 import 这个 default export 并调用） ----------
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   __setCtx(ctx); // 重要：必须在任何 JSX 组件渲染前调用
 
   // toolbar 按钮（入口）

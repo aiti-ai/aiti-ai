@@ -367,7 +367,7 @@ function saveBarPos(p) {
 }
 
 let settingsOpen = false;
-const settingsListeners = new Set();
+const settingsListeners = new Set<() => void>();
 export function openSettings(v) {
   settingsOpen = !!v;
   for (const l of settingsListeners) l();
@@ -378,7 +378,7 @@ function useSettingsOpen() {
   useEffect(() => {
     const l = () => setOpen(settingsOpen);
     settingsListeners.add(l);
-    return () => settingsListeners.delete(l);
+    return () => { settingsListeners.delete(l); };
   }, []);
   return open;
 }
@@ -542,7 +542,7 @@ export function PlaybackBar(props) {
       : (totalMsgs ? (fb ? `📖 ${fbName} · 0/${totalMsgs}` : `0/${totalMsgs}`) : t("speek.bar.waiting"));
   const extra = st.backlog > 0 ? ` +${st.backlog}` : "";
 
-  const ctl = (title, fn, d, cls, disabled) => (
+  const ctl = (title, fn, d, cls?, disabled?) => (
     <button className={"aisp-ctl" + (cls ? " " + cls : "")} title={title} disabled={disabled !== undefined ? disabled : !st.playing} onClick={(e) => { e.currentTarget.blur(); fn(); }}>
       <Icon d={d} size={14} filled={title === "pause" || title === "stop"} />
     </button>
@@ -781,16 +781,16 @@ function PickerNodes({ nodes, path, setPath, level, curIdx, onPick, summaries, l
 }
 // 模块级弹层开关（与 SettingsDialog 同模式）
 let pickerOpen = false;
-const pickerListeners = new Set();
+const pickerListeners = new Set<() => void>();
 function openMessagePicker(v) { pickerOpen = !!v; for (const l of pickerListeners) l(); }
 function useMessagePicker() {
   const [open, setOpen] = useState(pickerOpen);
-  useEffect(() => { const l = () => setOpen(pickerOpen); pickerListeners.add(l); return () => pickerListeners.delete(l); }, []);
+  useEffect(() => { const l = () => setOpen(pickerOpen); pickerListeners.add(l); return () => { pickerListeners.delete(l); }; }, []);
   return open;
 }
 
 // ── 朗读失败提示 toast（播放条上方，5s 自动消失）───────────────────────────
-function FailToast() {
+function FailToast(): any {
   const st = useSpeekState();
   const ft = st.failToast;
   const [seen, setSeen] = useState(null);
@@ -809,7 +809,7 @@ function FailToast() {
   );
 }
 
-function MessagePicker({ sessionId }) {
+function MessagePicker({ sessionId }): any {
   const open = useMessagePicker();
   const st = useSpeekState();
   const list = (sessionId && st.msgList?.[sessionId]) ? st.msgList[sessionId] : [];
@@ -1299,7 +1299,7 @@ function SettingsDialog() {
 }
 
 /** Voice management (list / create with upload or mic / delete / preview) for the local engine. */
-function LocalVoicesDialog({ open, onClose, provider, onProviderBlocked }) {
+function LocalVoicesDialog({ open, onClose, provider, onProviderBlocked }): any {
   const st = useSpeekState();
   const [name, setName] = useState("");
   const [refText, setRefText] = useState("");
@@ -1497,7 +1497,7 @@ export { SettingsDialog };
 // Speek owns the editing UI; aiti-video-studio reads the same file as the global user
 // rule layer (defaults -> shared user file -> scene rules -> step rules).
 let polyOpen = false;
-const polyListeners = new Set();
+const polyListeners = new Set<() => void>();
 export function openPolyphoneDialog(v) {
   polyOpen = !!v;
   for (const l of polyListeners) l();
@@ -1507,7 +1507,7 @@ function usePolyphoneOpen() {
   useEffect(() => {
     const l = () => setOpen(polyOpen);
     polyListeners.add(l);
-    return () => polyListeners.delete(l);
+    return () => { polyListeners.delete(l); };
   }, []);
   return open;
 }

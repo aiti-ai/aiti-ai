@@ -47,7 +47,7 @@ export function normalizeContent(content: unknown, where: string): string | any[
     }
     if (part.type === "input_image") {
       const url = String(part.image_url ?? part.url ?? "");
-      const match = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+      const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url);
       if (!match) {
         throw new GatewayError(400, `${where}: input_image.image_url must be an inline data URL (remote URLs are not fetched)`, {
           code: "invalid_image_url", param: "input",
@@ -265,8 +265,8 @@ export function responsePayload(opts: { id: string; model: string; assistant: an
 }
 
 /** One SSE frame (`event:` + `data:`). */
-export function eventFrame(event: string, payload: unknown): Uint8Array {
-  return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+export function eventFrame(event: string, payload: unknown): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`) as Uint8Array<ArrayBuffer>;
 }
 
 export interface ResponsesSseOptions {

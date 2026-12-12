@@ -23,7 +23,7 @@ import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
 import { WidgetDemoCard } from "./new-session-widget";
 import { SessionRowMark, StatsChip, WorkspaceDemoAction, SessionInfoDemo } from "./extra-slots";
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) { // host ctx is an untyped method bag (registerItems/onFeatureChange/…)
   // v3 §2-B：播种默认落位示范（无偏好时 open 直达右栏；⇲ 后用户偏好优先）
   seedDockDefault("demo:dock", "right-panel");
   // 1) 原有自检所有 slot（hyperscript 写法，保持不变）

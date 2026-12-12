@@ -80,7 +80,7 @@ function emptyModel(ctx: BotChannelsCtx): Model {
     dataDir: ctx.dataDir,
     language: "zh",
     management: { enabled: false, port: 0, token: "" },
-    bridge: { enabled: false, port: 0, token: "" },
+    bridge: { enabled: false, port: 0, token: "", path: "/bridge/ws" },
     logLevel: "info",
     projects: [],
   };
@@ -138,7 +138,7 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
   const step = (s: string): BootstrapResult => ({ ok: false, step: s });
   // 版本门禁：占位降级（weixin 空 token 不再构造失败）必须在 bin 里，否则
   // bootstrap 配置会让实例启动即死。
-  const ver = await currentVersion(ctx.bin).catch(() => ({ version: null, bin: ctx.bin }));
+  const ver = await currentVersion().catch(() => ({ version: null, bin: ctx.bin }));
   const gateVer = ver.version || "";
   const gatePass = !gateVer || gateVer === "dev" || !gateVer.startsWith("v") || compareVersionTags(gateVer, WEIXIN_PLACEHOLDER_MIN_TAG) >= 0;
   if (!gatePass) {

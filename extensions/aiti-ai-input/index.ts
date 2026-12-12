@@ -33,6 +33,7 @@ import { createHash } from "node:crypto";
 // ASR 引擎可插拔（builtin 8767 / 云 API）：docs/aiti-ai-input-asr-provider-plan.md
 import {
   asrProviderCfg, asrProviderId, asrProviderReady, asrProviderSpec, asrProviderView, asrMergeProviderCfg, encodeMultipart,
+  type AsrMode,
 } from "./asr-providers.ts";
 import { ensureXfBridge, xfBridgePort } from "./xfyun-bridge.ts";
 import { sessionCatalogue } from "./server/session-reference.mjs";
@@ -47,7 +48,7 @@ let stateDir = "";
 // 懒拉取 + 10min TTL + 单飞，**全部 workspace 粒度**（多 workspace 并行不冲突；8767 侧只存哈希 key，不见路径）。
 const HOTWORDS_TTL_MS = 10 * 60 * 1000;
 const asrHotwordsCache = new Map<string, { list: string[]; at: number }>();       // wsKey → 拉取缓存
-const asrHotwordsInflight = new Map<string, Promise<string[]>>();                // wsKey → 单飞
+const asrHotwordsInflight = new Map<string, Promise<{ ws: string; list: string[] }>>();                // wsKey → single-flight
 const asrHotwordsPushedAt = new Map<string, number>();                           // wsKey → 防抖
 
 // ---- 用户热词库（弹窗编辑/导入/导出；与自动收取词合并，用户词优先） ----
@@ -500,7 +501,7 @@ function buildAsrService() {
 }
 
 /** asr/ensure 核心：探测 → 已通则回 ready；不通则按状态机自动拉起 */
-async function asrEnsure(req: Request): Promise<{ running: boolean; starting: boolean; sessionId?: string; error?: string; hint?: string; data?: Record<string, unknown>; provider?: string; providerLabel?: string }> {
+async function asrEnsure(req: Request): Promise<{ running: boolean; starting: boolean; sessionId?: string; error?: string; hint?: string; data?: Record<string, unknown>; provider?: string; providerLabel?: string; bridgePort?: number }> {
   // 云引擎：不需要本地 8767——探测/自愈/拉起整套跳过（客户端据此不弹「服务未运行」告警）
   const cfgP = asrReadModelConfig();
   const pidP = asrProviderId(cfgP);
@@ -1063,10 +1064,8 @@ export default {
         "asrUsage.mode.other": "Other / legacy data",
         "asr.holdToTalk": "Hold to talk",
         "asr.clickToTalk": "Click for voice input",
-        "asr.panel.label": "Speech recognition",
-        "asr.usage.label": "Voice traffic stats",
-        "asr.open.title": "ASR engine manager (status / toggle / hotwords)",
-        "asr.open.label": "ASR engine manager",
+        // (asr.panel.label / asr.usage.label / asr.open.title / asr.open.label repeat later in this
+        // table; object-literal later-wins semantics keep the later English strings authoritative.)
         "it.aiti-asr-panel.label": "Speech engine manager",
         "cmd.pick-model.label": "Select model",
         "cmd.pick-model.title": "Switch the model for this session without leaving the composer (focus returns to the input after picking)",
@@ -1347,10 +1346,12 @@ export default {
             pcfg: asrProviderCfg(cfg, pid), hotwords, timeoutMs: spec.timeout.final, signal: ctrl.signal,
           });
           clearTimeout(to);
-          // 上游业务码（百度 err_no / 讯飞 code）不是 HTTP 状态码 → 夹紧到 4xx/5xx，否则 Response 构造会抛
-          const httpStatus = typeof r.status === "number" && r.status >= 400 && r.status <= 599 ? r.status : 500;
-          recordUsage({ provider: pid, mode: "final", seconds: estAudioSeconds(raw.byteLength), ok: r.ok, error: r.ok ? undefined : r.error });
-          if (!r.ok) return json({ ok: false, error: r.error, hint: r.hint, status: r.status }, httpStatus);
+          recordUsage({ provider: pid, mode: "final", seconds: estAudioSeconds(raw.byteLength), ok: r.ok, error: r.ok === true ? undefined : r.error });
+          if (r.ok === false) {
+            // upstream business codes (baidu err_no / xfyun code) are not HTTP statuses → clamp to 4xx/5xx or new Response() throws
+            const httpStatus = typeof r.status === "number" && r.status >= 400 && r.status <= 599 ? r.status : 500;
+            return json({ ok: false, error: r.error, hint: r.hint, status: r.status }, httpStatus);
+          }
           return json(r.data ?? { ok: true, text: r.text });
         } catch (e) {
           clearTimeout(to);
@@ -1379,10 +1380,12 @@ export default {
             base: ASR_STREAM_BASE, pcfg: asrProviderCfg(cfg, pid), timeoutMs: spec.timeout.quick, signal: ctrl.signal,
           });
           clearTimeout(to);
-          // 上游业务码（百度 err_no / 讯飞 code）不是 HTTP 状态码 → 夹紧到 4xx/5xx，否则 Response 构造会抛
-          const httpStatus = typeof r.status === "number" && r.status >= 400 && r.status <= 599 ? r.status : 500;
-          recordUsage({ provider: pid, mode: "quick", seconds: estAudioSeconds(raw.byteLength), ok: r.ok, error: r.ok ? undefined : r.error });
-          if (!r.ok) return json({ ok: false, error: r.error, hint: r.hint, status: r.status }, httpStatus);
+          recordUsage({ provider: pid, mode: "quick", seconds: estAudioSeconds(raw.byteLength), ok: r.ok, error: r.ok === true ? undefined : r.error });
+          if (r.ok === false) {
+            // upstream business codes (baidu err_no / xfyun code) are not HTTP statuses → clamp to 4xx/5xx or new Response() throws
+            const httpStatus = typeof r.status === "number" && r.status >= 400 && r.status <= 599 ? r.status : 500;
+            return json({ ok: false, error: r.error, hint: r.hint, status: r.status }, httpStatus);
+          }
           return json(r.data ?? { ok: true, text: r.text });
         } catch (e) {
           clearTimeout(to);
@@ -1455,7 +1458,7 @@ export default {
           });
           clearTimeout(to);
           const ms = Date.now() - t0;
-          if (!r.ok) return json({ ok: false, provider: pid, error: r.error, hint: r.hint, ms });
+          if (r.ok === false) return json({ ok: false, provider: pid, error: r.error, hint: r.hint, ms });
           return json({ ok: true, provider: pid, ms, text: r.text, note: r.text ? undefined : "连通正常（静音 → 空文本符合预期）" });
         } catch (e) {
           clearTimeout(to);

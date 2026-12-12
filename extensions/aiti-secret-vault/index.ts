@@ -25,12 +25,16 @@
 import { join } from "node:path";
 import {
   VaultError,
-  VaultStore,
   readSessionState,
-  type VaultKeyMode,
 } from "@aiti-ai/secret-vault-core";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 import * as secretVaultCore from "@aiti-ai/secret-vault-core";
+
+// The installed core dist binds `var VaultStore = class …`, which TS models as value-only
+// (no instance type, no exported VaultKeyMode). Derive both here; the runtime class in the
+// namespace import is unchanged.
+type VaultStore = InstanceType<typeof secretVaultCore.VaultStore>;
+type VaultKeyMode = "keyfile" | "keychain";
 
 // Local copy: the installed core may be older than the pi package that writes
 // the records (7 days matches the core constant).
@@ -432,7 +436,7 @@ export default {
 
   server: {
     startup(_ctx: { configDir?: string }) {
-      store = new VaultStore({ dir: VAULT_DIR, cwd: process.cwd() });
+      store = new secretVaultCore.VaultStore({ dir: VAULT_DIR, cwd: process.cwd() });
       apiHandler = createVaultApi({ store, sessionStatePath: SESSION_STATE_PATH });
       // Never log the env-provided vault path (VAULT_DIR itself derives from
       // PI_SECRET_VAULT_DIR): log presence only, default dir is a repo constant.
@@ -442,7 +446,7 @@ export default {
     },
     async api(req: Request, ctx: { path?: string[] }) {
       if (!apiHandler) {
-        store = new VaultStore({ dir: VAULT_DIR, cwd: process.cwd() });
+        store = new secretVaultCore.VaultStore({ dir: VAULT_DIR, cwd: process.cwd() });
         apiHandler = createVaultApi({ store, sessionStatePath: SESSION_STATE_PATH });
       }
       return apiHandler(req, ctx);

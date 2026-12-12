@@ -32,15 +32,19 @@ import { networkInterfaces, userInfo } from "node:os";
 // Structured contracts (mirror of the used surface of lib/ext/types.ts)
 // ============================================================================
 
-interface ExtApiContext {
+interface ExtApiContext extends ExtServerContext {
   method: string;
   path: string[];
   searchParams: URLSearchParams;
+  /** Legacy read on assistant routes; the host's built context does not set it — callers default it. */
+  query?: Record<string, string>;
 }
 
 interface ExtServerContext {
   configDir?: string;
   dir?: string;
+  /** Cross-extension service locator (the host's real server/api context carries it). */
+  services?: { get?(name: string): unknown };
 }
 
 interface ExtServerHooks {
@@ -110,6 +114,8 @@ interface LockShape {
   runDir?: string;
   port?: number;
   ts?: string;
+  /** Written by the st CLI alongside the resolved upgrade config copy. */
+  configPath?: string;
 }
 
 // ============================================================================
@@ -681,7 +687,7 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
     // service contexts (SYSTEM): /RL HIGHEST without /RU cannot map the
     // implicit account. Capture the attempt and repair the handoff with the
     // explicit SYSTEM principal when (and only when) that exact failure fires.
-    return await windowsHandoffSpawn(full);
+    return await windowsHandoffSpawn(full) as { runner: "sudo-systemd-run" | "systemd-run" | "plain"; pid?: number; stderr?: string };
   }
   const r = defaultDetachedSpawn(full, Object.fromEntries(envPairs));
   return { runner: "plain", pid: r.pid, ...(userMgrErr ? { stderr: userMgrErr } : {}) };
@@ -1834,7 +1840,10 @@ function upgradeCommandBlocks(settings: UpdaterSettings, status: PiWebUpdateStat
  *  keys the server by nextPid. Returns null when nothing matches (then the
  *  caller must NOT blind-guess a port — verify/stop would hit the wrong
  *  server, or worse, roll back a healthy upgrade). */
-function resolveSelfRun(): { port: number; hostname: string; launcherPid?: number } | null {
+function resolveSelfRun(): { port: number; hostname: string; launcherPid?: number;
+  // Legacy read sites (/plan `runform`, generateUpgradeConfig launcher pid):
+  // the builder below never sets these today, so the reads stay undefined.
+  form?: SelfRunForm; pid?: number } | null {
   const configured = process.env.PI_CODING_AGENT_DIR;
   const agentDir = configured
     ? (configured.startsWith("~") ? join(homeDir(), configured.slice(1)) : configured)
@@ -2393,7 +2402,7 @@ const ext = {
       if (seg === "register" && method === "POST") {
         const settings = resolveSettings(ctx);
         if (!settings.stCli) return jsonResponse({ error: "no st cli configured" }, 400);
-        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const body = ((await readJson(req).catch(() => ({}))) ?? {}) as Record<string, unknown>;
         const port = Number(body.port) || resolveSelfPort(settings);
         // env whitelist: the variables pi-web needs at runtime (the deployment
         // env of the hosting unit / launcher) + caller-supplied pairs
@@ -2663,7 +2672,7 @@ const ext = {
       // NSSM: read-modify-write AppEnvironmentExtra; systemd: drop-in override
       // + daemon-reload; native SCM / darwin / bare: honest 400 with hint.
       if (seg === "persist-env" && method === "POST") {
-        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const body = ((await readJson(req).catch(() => ({}))) ?? {}) as Record<string, unknown>;
         const env = (body.env && typeof body.env === "object") ? body.env as Record<string, string> : null;
         if (!env || !Object.keys(env).length) return jsonResponse({ error: "body.env (object) required" }, 400);
         const settings = resolveSettings(ctx);
@@ -2671,7 +2680,7 @@ const ext = {
           run: (cmd, args) => spawnRunner(cmd, args),
           serviceOwner: (pid) => winServiceOwnerOf(spawnRunner, pid),
         });
-        if (!result.ok) {
+        if (result.ok === false) {
           return jsonResponse({ error: result.error, ...(result.hint ? { hint: result.hint } : {}), port: resolveSelfPort(settings) }, 400);
         }
         return jsonResponse(result);
@@ -2681,7 +2690,7 @@ const ext = {
       // The full updater-settings.json stays hand-edited; this only owns
       // serviceManager (the register flow also writes it on explicit choice).
       if (seg === "settings" && method === "POST") {
-        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const body = ((await readJson(req).catch(() => ({}))) ?? {}) as Record<string, unknown>;
         const serviceManager = String(body.serviceManager || "").trim();
         if (serviceManager && !MANAGER_ID_ALLOWLIST.includes(serviceManager)) {
           return jsonResponse({ error: `unknown manager id: ${serviceManager}` }, 400);
@@ -2699,7 +2708,7 @@ const ext = {
 
       if (seg === "assist-plan" && method === "POST") {
         const settings = resolveSettings(ctx);
-        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const body = ((await readJson(req).catch(() => ({}))) ?? {}) as Record<string, unknown>;
         const plan = String(body.plan || "");
         if (!"stop-service,unregister-service,restart-service".split(",").includes(plan)) return jsonResponse({ error: `plan must be stop-service | unregister-service | restart-service` }, 400);
         const port = resolveSelfPort(settings);
@@ -2764,7 +2773,7 @@ const ext = {
       // parent interaction: the server keeps serving while the payload downloads.
       if (seg === "prefetch" && method === "POST" && !ctx.path[1]) {
         const settings = resolveSettings(ctx);
-        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const body = ((await readJson(req).catch(() => ({}))) ?? {}) as Record<string, unknown>;
         const status = await readUpdateStatus(settings);
         const blocks = upgradeCommandBlocks(settings, status);
         if (!blocks) return jsonResponse({ error: "no pi-web launcher found (PI_WEB_PKG_DIR)" }, 400);
@@ -2897,7 +2906,7 @@ const ext = {
           configured: capability.ok,
           // Why it is not configured (null when it is): the panel renders a
           // reason-specific hint instead of blaming a missing CLI for every case.
-          configuredReason: capability.ok ? "ok" : capability.reason,
+          configuredReason: capability.ok === true ? "ok" : capability.reason,
           ownPort: own?.port ?? null,
           ownPortSource: own?.source ?? null,
           // Shown in the panel's "@ AI" report — the reader needs to know which install failed.

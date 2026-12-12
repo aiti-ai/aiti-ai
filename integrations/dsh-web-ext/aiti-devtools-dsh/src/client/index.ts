@@ -103,7 +103,8 @@ interface HostProtocol {
 }
 /** 候选（元素/错误/回答共用形状；宿主 enrich 字段自由扩展，本端只读声明的子集）。 */
 interface Candidate {
-  tag: string
+  /** Derived display tag; user-answer candidates are tagged later (deriveTags), so absent here. */
+  tag?: string
   kind?: 'element' | 'error' | 'answer' | string
   pageId?: string
   answer?: string
@@ -337,7 +338,7 @@ function connectBridge(): Promise<{ ok: boolean; error?: string }> {
         if (!m || m.type !== 'user_answer') return
         const pv = m.payload || {}
         if (pv.status === 'answered') {
-          const cand = { kind: pv.kind || 'answer', answer: String(pv.answer || '').trim() }
+          const cand: Candidate = { kind: pv.kind || 'answer', answer: String(pv.answer || '').trim() }
           if (!cand.answer) return
           if (!pickedElements.some((x) => x.answer === cand.answer)) {
             const next = [...pickedElements, cand]
@@ -583,7 +584,7 @@ function DetailDialog(props: any): ReactNode {
 function onLauncherMessage(e: MessageEvent): void {
   const m = e.data as { __dbg?: number; type?: string; _aiBridge?: number; payload?: { requestId?: string; ok?: boolean; result?: unknown; action?: unknown } }
   if (!m || m.__dbg !== 1) return
-  const w = window as { BridgeClient?: { postResult(id: string, ok: boolean, r: unknown): void; postInteraction(id: string, a: unknown): void } }
+  const w = window as unknown as { BridgeClient?: { postResult(id: string, ok: boolean, r: unknown): void; postInteraction(id: string, a: unknown): void } }
   if (m.type === 'dbg_mcp_result') {
     // 回环防御：本模块转发的结算通知带 _aiBridge；作答方向无此标记
     if (m._aiBridge) return

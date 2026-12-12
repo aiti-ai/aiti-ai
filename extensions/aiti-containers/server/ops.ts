@@ -113,7 +113,7 @@ const BUILDERS: Record<string, Record<string, Builder>> = {
   images: {
     run: (r) => {
       const built = buildRunArgs(r as RunRequest, { interactive: false, defaultRm: false });
-      return built.ok ? built.argv : { error: built.error };
+      return built.ok === false ? { error: built.error } : built.argv;
     },
     pull: (r) => ["pull", str(r.reference) || str(r.id)],
     remove: (r) => ["rmi", ...(r.force ? ["-f"] : []), str(r.id)],
@@ -541,7 +541,7 @@ export async function runImageDetached(rt: RuntimeInfo, req: RunRequest): Promis
   const ts = Date.now();
   if (!rt.ok) return { ok: false, ts, error: rt.error };
   const built = buildRunArgs(req, { interactive: false, defaultRm: false });
-  if (!built.ok) return { ok: false, ts, error: built.error };
+  if (built.ok === false) return { ok: false, ts, error: built.error };
   // `--env-file` is read by the CLI: fail early with a readable message instead of docker's generic error.
   const envFile = String(req.envFile ?? "").trim();
   if (envFile && !existsSync(envFile)) {

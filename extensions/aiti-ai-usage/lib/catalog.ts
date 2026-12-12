@@ -122,7 +122,7 @@ export function readMcpCatalog(agentDir: string, notes: string[]): Array<{ name:
  *  exact-name matching only covers built-in/extension bare names, so per-tool counts stay 0 for MCP
  *  tools (no cost apportioning in phase 1). */
 export function buildCatalog(
-  mcpServers: Array<{ name: string; enabled: boolean; toolCount: number; estTokens: number; cachedAt: string | null; excludedPatterns: string[]; tools: CatalogTool[] }>,
+  mcpServers: Array<{ name: string; enabled: boolean; toolCount: number; estTokens: number; calls30d?: number; cachedAt: string | null; excludedPatterns: string[]; tools: CatalogTool[] }>,
   skills: CatalogSkill[],
   toolCounts: Record<string, number>,
   skillCounts: Record<string, number>,
@@ -148,7 +148,8 @@ export function buildCatalog(
   }
   for (const sk of skills) sk.calls30d = skillCounts[sk.name] || 0;
   return {
-    mcp: mcpServers,
+    // (calls30d was assigned onto every element above; the input type keeps it optional)
+    mcp: mcpServers as CatalogMcpServer[],
     mcpTotalTools: mcpServers.reduce((a, s) => a + s.toolCount, 0),
     mcpTotalTokens: mcpServers.reduce((a, s) => a + s.estTokens, 0),
     skills,

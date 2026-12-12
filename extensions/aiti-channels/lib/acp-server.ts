@@ -59,6 +59,41 @@ function configPath(): string {
   return _configPath || path.join(homedir(), ".config", "cc-connect.toml");
 }
 
+/**
+ * Per-project model preference for `cwd`, read back from the cc-connect config.toml —
+ * the same file the `model-pref-set` route edits surgically (an `model = "…"` line in the
+ * project's block). Read-only; returns null when the project or the model line is absent.
+ */
+export function readSessionModelPref(cwd: string): string | null {
+  let raw = "";
+  try { raw = fs.readFileSync(configPath(), "utf8"); } catch { return null; }
+  if (!raw.trim() || !cwd) return null;
+  const unquote = (v: string): string => {
+    const t = v.trim();
+    if (t.length >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))) {
+      try { return JSON.parse(t) as string; } catch { return t.slice(1, -1); }
+    }
+    return t;
+  };
+  // Walk [[projects]] blocks; a block spans until the next block header. Dotted
+  // single-bracket sub-tables ([projects.agent.options]) stay inside the block,
+  // matching where model-pref-set may insert the model line.
+  let inProjects = false, blockMatches = false, model: string | null = null;
+  for (const line of raw.split("\n")) {
+    if (/^\s*\[\[projects/.test(line)) {
+      if (blockMatches) return model;
+      inProjects = true; blockMatches = false; model = null;
+      continue;
+    }
+    if (!inProjects) continue;
+    const wd = /^\s*work_dir\s*=\s*(.+?)\s*$/.exec(line);
+    if (wd) blockMatches = unquote(wd[1]) === cwd;
+    const mo = /^\s*model\s*=\s*(.+?)\s*$/.exec(line);
+    if (mo && blockMatches && model === null) model = unquote(mo[1]);
+  }
+  return blockMatches ? model : null;
+}
+
 /** Per-cwd session model/thinking preferences (same defaults as the wizard model picker).
  *  state-layer file (user intent — survives cache clears); index.ts injects the
  *  real stateDir path via setPrefsPath() at load. Read failures degrade silently
@@ -449,7 +484,9 @@ class AcpConnection {
             this.respond(id, { stopReason: "end_turn", _meta: { queued: true, queue: r.queue } });
             break;
           }
-          this.respond(id, { stopReason: r.stopReason });
+          // `=== false` (not !r.queued): boolean-literal union members only narrow with strict equality here.
+          if (r.queued === false) this.respond(id, { stopReason: r.stopReason });
+          else this.respond(id, { stopReason: "end_turn" });
           break;
         }
         case "session/set_mode": {

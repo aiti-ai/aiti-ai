@@ -79,10 +79,10 @@ async function handleApi(req: Request, ctx: ExtApiCtx): Promise<Response | null>
     // 快捷语义端点（面板直用；免拼 RPC 形状）
     if (req.method === "GET" && head === "processes") {
       const q = ctx.searchParams.get("query") ?? "";
-      return json({ ok: true, ...(await rpc("proc.list", { query: q })) });
+      return json({ ok: true, ...(await rpc("proc.list", { query: q })) as Record<string, unknown> });
     }
     if (req.method === "GET" && head === "sessions") {
-      return json({ ok: true, ...(await rpc("session.list", {})) });
+      return json({ ok: true, ...(await rpc("session.list", {})) as Record<string, unknown> });
     }
     if (req.method === "POST" && head === "attach") {
       const b = (await req.json().catch(() => ({}))) as { pid?: number };

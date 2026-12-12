@@ -134,7 +134,7 @@ const AGENT_PATHS: Record<string, IconPath[]> = {
 function iconSvg(paths: IconPath[], s = 16) {
   return (
     <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {paths.map(([tag, attrs], i) => createElement(tag, { key: "i" + i, ...attrs }))}
+      {paths.map(([tag, attrs], i) => createElement(tag, { key: "i" + i, ...attrs }) as any)}
     </svg>
   );
 }
@@ -160,7 +160,7 @@ function useInspectorOpen() {
   useEffect(() => {
     const l = () => setOpen(inspectorOpen);
     inspectorListeners.add(l);
-    return () => inspectorListeners.delete(l);
+    return () => { inspectorListeners.delete(l); }; // (void: EffectCallback cleanup must not return boolean)
   }, []);
   return open;
 }
@@ -524,7 +524,7 @@ function AgentsDialog() {
   useEffect(() => {
     const l = () => setOpen(agentsOpen);
     agentsListeners.add(l);
-    return () => agentsListeners.delete(l);
+    return () => { agentsListeners.delete(l); }; // (void: EffectCallback cleanup must not return boolean)
   }, []);
 
   if (!open) return null;
@@ -576,7 +576,7 @@ function ConcurrencyDialog() {
         setData(d);
         const v: Record<string, string> = {};
         for (const m of d.meta ?? []) {
-          const cur = m.key.split(".").reduce<any>((o, k) => (o && typeof o === "object" ? o[k] : undefined), d.config);
+          const cur = m.key.split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), d.config); // (no type arg: reduce is called on an untyped chain)
           v[m.key] = cur === undefined || cur === null ? "" : String(cur);
         }
         setVals(v);
@@ -1050,7 +1050,7 @@ function SteerRow({ runId, active }: { runId: string; active: boolean }) {
 // ---- 检查器 ----
 function InspectorDialog() {
   const open = useInspectorOpen();
-  const [run, setRun] = useState<Record<string, unknown> | null>(null);
+  const [run, setRun] = useState<Record<string, any> | null>(null); // any: fields are rendered as children
   const [tab, setTab] = useState("summary");
   const runId = activeRunId;
 
@@ -1080,7 +1080,7 @@ function InspectorDialog() {
   const tabs = [{ id: "summary", label: t("摘要") }, { id: "output", label: t("输出") }, { id: "report", label: t("运行报告") }, { id: "tools", label: t("工具调用") }, { id: "raw", label: t("原始数据") }];
   const isForkDetail = Boolean(run && run.engine === "fork");
 
-  let body: unknown = null;
+  let body: any = null; // rendered as JSX child
   if (!run) {
     body = <div style={{ textAlign: "center", color: "var(--text-muted)", padding: 40, fontSize: 12 }}>{t("加载中...")}</div>;
   } else {
@@ -1088,7 +1088,7 @@ function InspectorDialog() {
     const mono: Record<string, string | number> = { fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 };
     if (tab === "summary") {
       const totalTokens = run.totalTokens as number | { input?: number; output?: number; total?: number } | undefined;
-      const cost = Number((run.totalCost as { costUsd?: number } | number | undefined)?.costUsd ?? run.totalCost ?? 0);
+      const cost = Number((run.totalCost as { costUsd?: number } | undefined)?.costUsd ?? (run.totalCost as number | undefined) ?? 0);
       body = (
         <div style={{ padding: 12, fontSize: 12, lineHeight: 1.7 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 5 }}><b>{"agent:"}</b>{agentIconEl(run.agent as string)}{run.agent}</div>
@@ -1265,7 +1265,7 @@ function AgentsFeatureBanner({ cwd }: { cwd?: string; currentSession?: unknown; 
   );
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   // aiti-float dock v0.5.1：sidebarTasks「任务」区（float 方案 §4.4.2）——子代理任务列表。
   // 数据 = fleet/status + fleet/events SSE（事件驱动零轮询）；点击经 pi-web:open-session 打开会话。
   ctx.registerItems?.("sidebarTasks", [{ id: "tasks", render: SidebarTasksSection, meta: { title: "i18n:it.tasks.title" } }]);

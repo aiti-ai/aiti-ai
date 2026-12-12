@@ -62,7 +62,9 @@ let queueStateDir: string | undefined;
 // ============================================================================
 
 type Listener = (event: Record<string, unknown>) => void;
-interface SessionCapabilitiesLike extends Record<string, boolean> {}
+// Boolean capability switches plus opaque string markers (e.g. gateway: "rpc" — the
+// model-gateway posture the session-provider registry treats as an unknown key).
+interface SessionCapabilitiesLike extends Record<string, boolean | string> {}
 
 function lineReader(
   stream: NodeJS.ReadableStream | null,
@@ -214,7 +216,7 @@ try {
  * 当前模型置顶。pi 模型能否被 CC 实际服务取决于其自身 provider 配置（fail-loud）。
  */
 async function claudeCodeCatalog(current?: { id: string; provider: string }): Promise<Array<ExtModelEntry & { alias?: string }>> {
-  const builtin: ExtModelEntry[] = [
+  const builtin: Array<ExtModelEntry & { alias?: string }> = [
     { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", alias: "sonnet", provider: "claude-code", source: "ext" },
     { id: "claude-opus-4-1", label: "Claude Opus 4.1", alias: "opus", provider: "claude-code", source: "ext" },
     { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", alias: "haiku", provider: "claude-code", source: "ext" },
@@ -591,7 +593,7 @@ export class ClaudeCodeHandle {
       const request = msg.request as Record<string, unknown>;
       // 挂起并广播给客户端（Web 端可渲染批准对话框；超时/断连由 dispose 清理）
       this.permissionPending.set(reqId, () => {});
-      this.permissionMeta.set(reqId, { toolName: request.tool_name, input: request.input });
+      this.permissionMeta.set(reqId, { toolName: request.tool_name as string, input: request.input });
       this.emit({
         type: "permission_request",
         requestId: reqId,
@@ -599,7 +601,7 @@ export class ClaudeCodeHandle {
         input: request.input,
       });
       // D4：请求写进会话消息流（ask 模式有卡有记录，刷新可回放；规范 §6）
-      this.recordPermissionCustom(request.tool_name, request.input, "pending", reqId);
+      this.recordPermissionCustom(request.tool_name as string, request.input, "pending", reqId);
       return;
     }
 
@@ -1330,6 +1332,8 @@ type CcScanSlot = {
     label: string;
     agentKey?: string;
     priority?: number;
+    /** Host-read flag: the core may host this backend in a detachable wrapper. */
+    detachable?: boolean;
     maxCapabilities: SessionCapabilitiesLike;
     available?: boolean;
     installHint?: string;

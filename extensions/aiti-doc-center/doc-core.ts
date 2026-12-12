@@ -456,10 +456,10 @@ export function walkFiles(root: string, excludes: Set<string>, relPrefix = "", o
     const rel = relPrefix ? relPrefix + "/" + e.name : e.name;
     const abs = root + "/" + rel;
     if (e.isDirectory()) {
-      if (isIgnoredPath(myStack, rel, true)) continue;
+      if (isIgnoredPath(myStack, rel)) continue;
       walkFiles(root, excludes, rel, out, myStack);
     } else if (e.isFile() && /\.(md|markdown)$/i.test(e.name)) {
-      if (isIgnoredPath(myStack, rel, false)) continue;
+      if (isIgnoredPath(myStack, rel)) continue;
       try {
         const st = statSync(abs);
         out.push({ abs, rel, mtimeMs: Math.round(st.mtimeMs), size: st.size });
@@ -483,7 +483,7 @@ export function countDirs(root: string, excludes: Set<string>, cap: number): num
       if (!e.isDirectory()) continue;
       if (e.name.startsWith(".git") || isExcluded(e.name, excludes)) continue;
       const rel = relPrefix ? relPrefix + "/" + e.name : e.name;
-      if (isIgnoredPath(myStack, rel, true)) continue;
+      if (isIgnoredPath(myStack, rel)) continue;
       n++;
       walk(dirAbs + "/" + e.name, rel);
       if (n > cap) return;
@@ -516,7 +516,7 @@ export async function countDirsAsync(root: string, excludes: Set<string>, cap: n
         if (!e.isDirectory()) continue;
         if (e.name.startsWith(".git") || isExcluded(e.name, excludes)) continue;
         const rel = t.rel ? t.rel + "/" + e.name : e.name;
-        if (isIgnoredPath(myStack, rel, true)) continue;
+        if (isIgnoredPath(myStack, rel)) continue;
         n++;
         queue.push({ dirAbs: t.dirAbs + "/" + e.name, rel, stack: myStack });
       }

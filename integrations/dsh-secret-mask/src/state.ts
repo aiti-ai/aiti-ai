@@ -23,19 +23,18 @@ import {
   PERSIST_FILE_NAME,
   AUDIT_FILE_NAME,
   RULES_FILE_NAME,
-  type SecretState,
 } from "@aiti-ai/secret-mask-core";
-import type { PluginConfig } from "./dsh-types.ts";
+import type { PluginConfig, RulesSourceInstance, SecretState } from "./dsh-types.ts";
 
 const sessions = new Map<string, SecretState>();
-const rulesSources = new Map<string, RulesSource>();
+const rulesSources = new Map<string, RulesSourceInstance>();
 
 /** DSH storage locations (host side of the shared core contract). */
 export const PERSIST_PATH = join(homedir(), ".dsh", PERSIST_FILE_NAME);
 export const AUDIT_LOG_PATH = join(homedir(), ".dsh", AUDIT_FILE_NAME);
 export const RULES_PATH = join(homedir(), ".dsh", RULES_FILE_NAME);
 
-function rulesFor(cwd: string): RulesSource {
+function rulesFor(cwd: string): RulesSourceInstance {
   let src = rulesSources.get(cwd);
   if (!src) {
     src = new RulesSource(RULES_PATH, cwd);

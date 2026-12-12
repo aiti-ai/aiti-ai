@@ -65,6 +65,8 @@ export interface RecentProject {
 export interface ProjectSelection {
   key: string;
   root: string;
+  /** cwd validated alongside root/key (custom-path flow); absent for derived selections. */
+  cwd?: string;
 }
 
 export const projectSelection = (root: string, key: string): ProjectSelection => ({ key, root });

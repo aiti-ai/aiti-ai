@@ -44,18 +44,21 @@ function ChipSlot(props: Record<string, unknown>) {
 export default function register(ctx: Record<string, unknown>) {
   __setCtx(ctx);
 
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void);
+  const disposeItems = ctx.disposeItems as ((slot: string, ids: string[]) => void);
+
   const applyFeature = () => {
     const features = (ctx.getFeatures as (() => Record<string, boolean | string>) | undefined)?.() ?? {};
     const panelEnabled = features["providerUsage.enabled"] !== false;
     const chipEnabled = features["usageChip"] !== false;
-    ctx.disposeItems?.("sessionInfoPanel", ["panel"]);
-    ctx.disposeItems?.("sessionStatsInline", ["quota-chip"]);
+    disposeItems?.("sessionInfoPanel", ["panel"]);
+    disposeItems?.("sessionStatsInline", ["quota-chip"]);
     if (panelEnabled) {
-      ctx.registerItems("sessionInfoPanel", [{ id: "panel", render: (p: Record<string, unknown>) => <PanelSlot {...p} /> }]);
+      registerItems("sessionInfoPanel", [{ id: "panel", render: (p: Record<string, unknown>) => <PanelSlot {...p} /> }]);
     }
     if (chipEnabled) {
       // order 20: after the sysmon chips (order 10) at the tail of the stats row.
-      ctx.registerItems("sessionStatsInline", [{
+      registerItems("sessionStatsInline", [{
         id: "quota-chip",
         render: (p: Record<string, unknown>) => <ChipSlot {...p} />,
         meta: { label: "i18n:providerUsage.chip.label", tooltip: usageTooltipLine, order: 20 },

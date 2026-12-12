@@ -22,6 +22,8 @@
 
 export interface AcpPermissionOptionLike {
   kind?: unknown;
+  /** Legacy vendor field (qoder-class CLIs) — checked as a fallback when `kind` is absent. */
+  optionKind?: unknown;
   optionId?: unknown;
   name?: unknown;
 }

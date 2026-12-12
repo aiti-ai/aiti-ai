@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiUrl, extSvc } from "./host-shim";
 import { AuthExposeSection } from "./tabs/PortsTab";
+import type { ExposeInfo } from "./dialog/types";
 
 const ST_API = "/api/extensions/service-tunnels";
 const UPD_API = "/api/extensions/aiti-updater";
@@ -151,7 +152,7 @@ export function LaunchCard({ t, onClose }: {
             port={port}
             t={t}
             openInNewTab={(u: string) => { try { window.open(u, "_blank", "noopener"); } catch { /* ignore */ } }}
-            exposes={exposes}
+            exposes={exposes as ExposeInfo[]} // (subset: the card only reads port/url/mode/name/auth)
             onStopExpose={async (name: string) => {
               await fetch(apiUrl(`${ST_API}/status`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "tunnel-stop", name }) }).catch(() => {});
               await refresh();
@@ -159,7 +160,7 @@ export function LaunchCard({ t, onClose }: {
             serviceBasePath={basePath}
             onSetBasePath={() => { /* handled by the ports panel */ }}
             injectSources={injectSources}
-            caps={caps}
+            caps={caps ? { exposeModes: caps.exposeModes ?? [] } : null} // (project the fields AuthExposeSection reads)
             excludeModes={["proxy"]}
             onChanged={() => void refresh()}
             onGoManageUsers={() => { const open = extSvc<(tab?: string) => void>("service-tunnels.open-dialog"); if (typeof open === "function") open("users"); }}

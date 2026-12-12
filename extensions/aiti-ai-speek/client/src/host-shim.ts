@@ -16,7 +16,7 @@ export function regSvc(key: string, impl: unknown): (() => void) | null {
   return typeof c?.registerExtService === "function" ? c.registerExtService(key, impl) : null;
 }
 function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+  return ((_ctx?.[name] ?? (() => undefined as never))) as T; // cast: the ctx bag is untyped at rest
 }
 
 export const Fragment = (typeof Symbol !== "undefined" && Symbol.for) ? Symbol.for("react.fragment") : 0xacb;
@@ -52,11 +52,11 @@ export const jsxs = (...args: unknown[]) => {
 };
 
 export const useState = <T>(init: T | (() => T)) => c<(...a: unknown[]) => [T, (v: T | ((prev: T) => T)) => void]>("useState")(init);
-export const useEffect = (fn: () => unknown, deps?: unknown[]) => c("useEffect")(fn, deps);
+export const useEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => unknown>("useEffect")(fn, deps);
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
 export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useCallback")(fn, deps);
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);
-export const useLayoutEffect = (fn: () => unknown, deps?: unknown[]) => c("useLayoutEffect")(fn, deps);
+export const useLayoutEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => unknown>("useLayoutEffect")(fn, deps);
 export function createPortal(children: unknown, container: Element | DocumentFragment): unknown {
   const fn = _ctx?.createPortal as ((c: unknown, el: Element | DocumentFragment) => unknown) | undefined;
   return typeof fn === "function" ? fn(children, container) : children;

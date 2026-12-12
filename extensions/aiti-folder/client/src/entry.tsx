@@ -25,7 +25,7 @@ import { setupCommitActions } from "./commit-actions";
 // [懒加载 v2 D3 拆包] FolderBrowser（目录树/预览，~113K 大头）按需 import()：
 // 薄入口（本文件 + pathPicker + registerAction 开放点）随启动物化即时可用；
 // 首次真正渲染目录 tab 时才拉重 chunk（加载期返回 null——接管判定已由 match 先行命中）。
-let FolderBrowserComp: ((props: any) => unknown) | null = null;
+let FolderBrowserComp: ((props: any) => any) | null = null;
 function FolderBrowserLazy(props: Record<string, unknown>) {
   const [, force] = useState(0);
   useEffect(() => {
@@ -73,7 +73,7 @@ function currentSessionCwd(): string {
   } catch { return ""; }
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) { // host ctx is an untyped method bag (registerItems/onFeatureChange/…)
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
 

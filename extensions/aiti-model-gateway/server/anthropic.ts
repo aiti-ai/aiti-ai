@@ -290,8 +290,8 @@ export function messagePayload(opts: { id: string; model: string; assistant: any
 const enc = new TextEncoder();
 
 /** One anthropic SSE frame (`event:` line + `data:` line, blank-line terminated). */
-export function sseFrame(event: string, payload: unknown): Uint8Array {
-  return enc.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+export function sseFrame(event: string, payload: unknown): Uint8Array<ArrayBuffer> {
+  return enc.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`) as Uint8Array<ArrayBuffer>;
 }
 
 /** anthropic error envelope ({type:"error", error:{type,message}}). */

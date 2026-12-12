@@ -42,7 +42,7 @@ export function parseHostVersion(input) {
   if (!s) return null;
   const m = VERSION_RE.exec(s);
   if (!m) return null;
-  const parts = [Number(m[1]), Number(m[2] ?? "0"), Number(m[3] ?? "0")];
+  const parts = /** @type {[number, number, number]} */ ([Number(m[1]), Number(m[2] ?? "0"), Number(m[3] ?? "0")]);
   if (parts.some((n) => !Number.isSafeInteger(n))) return null;
   const specified = m[3] !== undefined ? 3 : m[2] !== undefined ? 2 : 1;
   return { raw: s, parts, specified, suffix: m[4] ?? null };
@@ -104,7 +104,7 @@ function bump(parts, index) {
 function normalizePartial(raw) {
   const bits = raw.split(".");
   if (bits.length > 3) return null;
-  const parts = [0, 0, 0];
+  const parts = /** @type {[number, number, number]} */ ([0, 0, 0]);
   let specified = 0;
   for (let i = 0; i < bits.length; i += 1) {
     const bit = bits[i];
@@ -302,7 +302,7 @@ export function readHostCompatDeclaration(pkg) {
   const errors = [];
   const features = [];
   let host = null;
-  const web = pkg && typeof pkg === "object" ? pkg.piWeb : undefined;
+  const web = pkg && typeof pkg === "object" ? (/** @type {any} */ (pkg)).piWeb : undefined;
   if (web !== undefined && (typeof web !== "object" || web === null || Array.isArray(web))) {
     return { host, features, errors: ["piWeb must be an object"] };
   }

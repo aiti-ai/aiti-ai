@@ -10,6 +10,7 @@
  * persistence and the small-screen full-screen switch.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { apiUrl, getExtService, getLocale, onExtServiceChange, tOr } from "./host-shim";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
@@ -119,14 +120,14 @@ function ActionButton({ action, onResult }: { action: NodeAction; onResult: (r: 
  * still goes through `aiti-app-center.commands` (see loadApps).
  */
 function AppsEmbedded() {
-  const [el, setEl] = useState<unknown>(null);
+  const [el, setEl] = useState<ReactNode>(null);
   const [absent, setAbsent] = useState(false);
   useEffect(() => {
     let disposed = false;
     const probe = () => {
       const api = getExtService<{ renderAppCenter?: (opts?: { header?: unknown }) => unknown }>("aiti-app-center.api");
       if (api && typeof api.renderAppCenter === "function") {
-        if (!disposed) { setEl(api.renderAppCenter()); setAbsent(false); }
+        if (!disposed) { setEl(api.renderAppCenter() as ReactNode); setAbsent(false); }
       } else if (!disposed) {
         setAbsent(true);
       }
@@ -312,10 +313,13 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
         if (cancelled) return;
         setData((prev) => {
           const next = { ...prev };
-          for (const result of results) {
-            if (result.status === "fulfilled") next[result.value.t] = result.value.r;
-            else next[result.value.t] = { groups: [], error: String(result.reason) };
-          }
+          // Pair by position: a rejected fetch carries no {t, r} payload, so the tab
+          // key comes from `missing`, never from the (absent) settled value.
+          missing.forEach((t, i) => {
+            const result = results[i];
+            if (result.status === "fulfilled") next[t] = result.value.r;
+            else next[t] = { groups: [], error: String(result.reason) };
+          });
           return next;
         });
       });

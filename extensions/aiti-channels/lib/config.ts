@@ -60,7 +60,7 @@ function parseScalar(v: string): string | number | boolean {
 }
 
 export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
-  const cfg = {
+  const cfg: Omit<CcConfig, "path" | "raw"> = {
     apiAddr: "",
     dataDir: "",
     language: "zh",

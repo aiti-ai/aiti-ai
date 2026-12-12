@@ -142,7 +142,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
   // 内部有 globalThis 单例守卫，实例健在时是零开销直返。
   if (!st) {
     try {
-      st = getServiceTunnels() as StProxyLike | null;
+      st = getServiceTunnels() as unknown as StProxyLike | null;
     } catch { /* 懒建失败保持 null → 宿主核心门禁兜底 */ }
   }
 
@@ -160,7 +160,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
 
   // 服务虚拟主机：库的进程内决策（enrollment/auth/forward）——无独立代理端口。
   if (host && st && typeof st.proxy?.parseHost === "function" && st.proxy.parseHost(host)) {
-    let decision: Awaited<ReturnType<StProxyLike["resolve"]>>;
+    let decision: Awaited<ReturnType<StProxyLike["proxy"]["resolve"]>>;
     try {
       const raw = new URL(request.url);
       const base = process.env.NEXT_PUBLIC_BASE_PATH || "";

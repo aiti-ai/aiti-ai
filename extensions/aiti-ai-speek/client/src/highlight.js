@@ -16,7 +16,7 @@ export function normKey(s) { return String(s || "").replace(/[\s]+/g, ""); }
 /** 输入聚焦（composer/任一输入框）：跟随滚动暂停、高亮保持（不打断打字） */
 function inputFocused() {
   try {
-    const a = document.activeElement;
+    const a = /** @type {HTMLElement | null} */ (document.activeElement);
     if (!a) return false;
     const tag = String(a.tagName || "");
     return tag === "INPUT" || tag === "TEXTAREA" || a.isContentEditable === true;

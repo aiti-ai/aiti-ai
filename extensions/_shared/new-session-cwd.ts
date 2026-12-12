@@ -226,7 +226,7 @@ export async function openNewSession(opts: {
   dispatch?: (evt: Event) => void; // test injection (defaults to window.dispatchEvent)
   windowRef?: { __piWebPendingComposer?: unknown } | null;
 }): Promise<void> {
-  const win = opts.windowRef !== undefined ? opts.windowRef : (typeof window !== "undefined" ? window : null);
+  const win = opts.windowRef !== undefined ? opts.windowRef : ((typeof window !== "undefined" ? window : null) as { __piWebPendingComposer?: unknown } | null);
   if (win) win.__piWebPendingComposer = { text: opts.text, at: Date.now() };
   const finalCwd = await resolveNewSessionCwdClient({
     targetDir: opts.targetDir, targetPath: opts.targetPath, currentCwd: opts.currentCwd, apiUrl: opts.apiUrl, fetchFn: opts.fetchFn,

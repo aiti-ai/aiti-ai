@@ -542,7 +542,7 @@ export function parseBashTargets(
   try {
     return parseBash(command, cwd, o);
   } catch {
-    return { cwdEscapes: [], switchedDirs: [] };
+    return { cwdEscapes: [], switchedDirs: [], writeTargets: [] };
   }
 }
 

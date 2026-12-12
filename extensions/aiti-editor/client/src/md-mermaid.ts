@@ -59,8 +59,8 @@ function loadMermaid(w: any): Promise<any> {
     p = new Promise((resolve, reject) => {
       const s = w.document.createElement("script");
       s.src = getBase() + VENDOR_PATH;
-      s.onload = () => (w.mermaid ? resolve(w.mermaid) : reject(new Error(INVALID)));
-      s.onerror = () => reject(new Error(INVALID));
+      s.onload = () => (w.mermaid ? resolve(w.mermaid) : reject(new Error(INVALID())));
+      s.onerror = () => reject(new Error(INVALID()));
       w.document.head.appendChild(s);
     });
     _loading.set(w, p);

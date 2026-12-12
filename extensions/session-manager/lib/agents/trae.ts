@@ -252,7 +252,7 @@ export function createTraeAdapter(id = "trae", label = "Trae", dbs?: string[]): 
           "SELECT messages, created_at FROM history_v2 WHERE session_id = ? AND deleted_at = 0 ORDER BY id",
         ).all(sid) as Array<{ messages: string | null; created_at?: number }>;
 
-        interface ChatMsg { role: "user" | "assistant" | "toolResult"; ts: number | null; model?: string; toolName?: string; text: string; thinking?: string }
+        interface ChatMsg { role: "user" | "assistant" | "toolResult"; ts: string | null; model?: string; toolName?: string; text: string; thinking?: string }
         const out: ChatMsg[] = [];
         // Reasoning rides on the next assistant row (a row of its own would be an empty bubble).
         let pendingThinking = "";

@@ -11,8 +11,8 @@
  *
  * @param {{
  *   extSvc?: (key: string) => any;
- *   ensureMaterialized?: (extId: string) => Promise<boolean> | Promise<void> | undefined;
- *   onExtServiceChange?: (cb: (key: string, phase: string) => (() => void) | null | undefined) => void;
+ *   ensureMaterialized?: (extId: string) => Promise<boolean | void> | undefined;
+ *   onExtServiceChange?: (cb: (key: string, phase: string) => void) => (() => void) | null | undefined;
  *   open: { path: string; base: string; ref2: string; files?: string[] };
  * }} p
  * @returns {Promise<boolean>} true when the open opts were handed to the service

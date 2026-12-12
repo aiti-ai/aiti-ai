@@ -315,18 +315,19 @@ export default {
       if (p[0] === "diag" && bridge) {
         const fedState = (() => { try { const g = globalThis as any; const inst = g.__aitiPairFed; return { hasInst: !!inst, modGen: inst ? inst.modGen : null, curGen: pairFedModGen, enabled: readFedConfig().enabled, url: readFedConfig().url, fedFeaturesType: typeof fedFeatures, featuresGetProbe: (() => { try { const v = fedFeatures?.get?.("aiti-devtools", "pairFed.enabled"); return { v, t: typeof v }; } catch (e: any) { return { err: String(e && e.message) }; } })() }; } catch (e: any) { return { err: String(e && e.message) }; } })();
         void fedState; // 在下方 JSON 里一并返回
-        const g = globalThis;
+        const g = globalThis as any;
         return new Response(JSON.stringify({
           aitiInject: typeof g.__aitiInject,
-          hasEnabledFor: !!(g.__aitiInject && typeof g.__aitiInject.enabledFor === "function"),
+          hasEnabledFor: !!((g as any).__aitiInject && typeof (g as any).__aitiInject.enabledFor === "function"),
           piTunnels: typeof g.__piServiceTunnels,
           pairFed: fedState,
         }), { headers: { "content-type": "application/json" } });
       }
       // launcher 内容哈希版本号：与 inject.ts 的 src?v=<hash> 同机制（文件改动 → hash 变 → 浏览器强制拉新）。
       // 供浏览器侧注入（dev-exts/aiti-inject client 等，无法服务端拼 HTML）在注入前 fetch 本端点拼 ?v=<hash>
-      if (p[0] === "launcher-version" && globalThis.__aitiInject) {
-        const hash = (typeof globalThis.__aitiInject.launcherHash === "function") ? globalThis.__aitiInject.launcherHash() : "";
+      const inject = (globalThis as any).__aitiInject;
+      if (p[0] === "launcher-version" && inject) {
+        const hash = (typeof inject.launcherHash === "function") ? inject.launcherHash() : "";
         return new Response(JSON.stringify({ ok: true, launcher: "aiti-launcher.js", hash }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
       }
       // 文件存在性校验（aiti 候选详情"🖥 前端"打开前置：必须有效路径——绝对路径且 stat 存在，才发宿主打开文件标签页；

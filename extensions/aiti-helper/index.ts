@@ -210,7 +210,9 @@ function collectHelpers(): number {
 // 存储：<configDir>/aiti-helper/user-skills/
 //   index.json         [{ id, name, owner, title, summary, at, updatedAt }]
 //   <id>/SKILL.md      user skill 手册（frontmatter + 正文）
-const userSkills = new Map<string, { id: string; name: string; owner: string; title: string; summary?: string; at: number; updatedAt: number }>();
+const userSkills = new Map<string, { id: string; name: string; owner: string; title: string; summary?: string; at: number; updatedAt: number;
+  /** Legacy flat En overrides (`.en` aliases); merged into the skill's i18n face. */
+  titleEn?: string; summaryEn?: string; }>();
 let userSkillsLoaded = false;
 
 function userSkillsDir(): string {
@@ -908,8 +910,9 @@ export default {
         const sessionId = String(p[1]);
         const snap = store.snapshot(sessionId, resolveHelperLang(req));
         if (snap.ok) return json(snap);
-        if (snap.code === "no_result") return json({ ...snap, settled: true });
-        if (snap.code === "running") return json({ ...snap, running: true });
+        // `=== false` (not !ok): boolean-literal union members only narrow with strict equality here.
+        if (snap.ok === false && snap.code === "no_result") return json({ ...snap, settled: true });
+        if (snap.ok === false && snap.code === "running") return json({ ...snap, running: true });
         // not_found → history 回落（会话已被回收/扩展重载后重开弹窗）
         const rec = [...history].reverse().find((x) => x.agentSessionId === sessionId);
         if (rec) {

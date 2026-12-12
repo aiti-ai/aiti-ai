@@ -12,8 +12,8 @@
 let _ctx: Record<string, unknown> | null = null;
 export function __setCtx(ctx: Record<string, unknown>): void { _ctx = ctx; }
 
-function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+function c<T = (...args: any[]) => unknown>(name: string): T {
+  return ((_ctx?.[name] as T) ?? (() => undefined as never)) as T;
 }
 
 // ---------- react-compatible exports (esbuild alias react → this shim) ----------

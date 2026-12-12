@@ -61,7 +61,7 @@ export const S = {
 };
 
 export function Btn(p: {
-  children?: unknown;
+  children?: any;
   onClick?: (e: any) => void;
   disabled?: boolean;
   primary?: boolean;
@@ -198,7 +198,7 @@ export function StateBadge(p: { state: string; status?: string }) {
   );
 }
 
-export function Tag(p: { children?: unknown; title?: string }) {
+export function Tag(p: { children?: any; title?: string }) {
   return (
     <span
       title={p.title}
@@ -222,7 +222,7 @@ export function Tag(p: { children?: unknown; title?: string }) {
   );
 }
 
-export function Empty(p: { text: string; action?: unknown }) {
+export function Empty(p: { text: string; action?: any }) {
   return (
     <div style={{ padding: "26px 12px", textAlign: "center", ...S.muted }}>
       <div style={{ marginBottom: p.action ? 10 : 0 }}>{p.text}</div>
@@ -275,7 +275,7 @@ export function Tabs(p: {
   );
 }
 
-export function Section(p: { title: string; right?: unknown; children?: unknown }) {
+export function Section(p: { title: string; right?: any; children?: any }) {
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -326,10 +326,10 @@ export async function clip(text: string): Promise<void> {
 export function FloatShell(p: {
   title: string;
   onClose: () => void;
-  children?: unknown;
+  children?: any;
   width?: number;
   height?: number;
-  footer?: unknown;
+  footer?: any;
 }) {
   return (
     <div

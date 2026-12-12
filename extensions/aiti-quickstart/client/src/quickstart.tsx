@@ -578,7 +578,7 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
   // full: four-step card + title-row icon actions (2026-11-15: action chips folded into
   // icon-only title-row actions + tooltips, hint kept — the short-window top region no longer
   // clips the third card; within the 820px wide row title + 3 chips + hint still fit)
-  const iconChip = (icon: unknown, title: string, onClick: () => void, key: string) => (
+  const iconChip = (icon: any, title: string, onClick: () => void, key: string) => ( // any: rendered as JSX child
     <button key={key} type="button" title={title} aria-label={title} onClick={onClick}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
@@ -828,7 +828,7 @@ function RtContinueIcon({ size = 13 }: { size?: number }) {
 }
 
 /** Runtime row (key/descKey in quickstart-logic RUNTIME_ROWS; row order = the streaming buttons' appearance order + continue). */
-const RUNTIME_ROW_META: Record<string, { color: string; Icon: (p: { size?: number }) => unknown }> = {
+const RUNTIME_ROW_META: Record<string, { color: string; Icon: (p: { size?: number }) => any }> = {
   "qs.rt.fork": { color: RT_COLOR.fork, Icon: RtForkIcon },
   "qs.rt.sideChat": { color: RT_COLOR.sideChat, Icon: RtSideChatIcon },
   "qs.rt.steer": { color: RT_COLOR.steer, Icon: RtSteerIcon },
@@ -1025,7 +1025,7 @@ export function FreshGuidePage(props: { isMobile?: boolean }) {
   const vitals = useVitals(null);
   const importReady = useImportServiceReady();
   const recents = useRecentRoots();
-  const bigBtn = (icon: unknown, label: string, hint: string, onClick: () => void, key: string, accent = false) => (
+  const bigBtn = (icon: any, label: string, hint: string, onClick: () => void, key: string, accent = false) => ( // any: rendered as JSX child
     <button key={key} type="button"
       style={{
         display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6,

@@ -12,7 +12,13 @@
  * Red line (dock plan §3.5): the gate is the only render switch — extensions must not
  * toggle the two faces (float/embedded) with their own state.
  */
-import { useEffect, useState, createElement as h, createPortal as hostCreatePortal } from "react";
+import { useEffect, useState, createElement as h } from "react";
+import type { ReactNode } from "react";
+// react does not export `createPortal` (it lives in react-dom and would render through the
+// wrong reconciler — the host supplies its own renderer). The previous named import bound
+// `undefined` at runtime and DockBody's typeof guard below always rendered in place; keep
+// that exact behavior instead of pulling react-dom in.
+const hostCreatePortal: unknown = undefined;
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "./popup-anchor";
 // ── header/menu words: local bilingual table below (menuWord); core float/zone words live in ext-float-dock-core (dockWord) ──
 const DOCK_MENU_WORDS: Record<string, { "zh-CN": string; en: string }> = {
@@ -135,6 +141,7 @@ import {
   readDockOrder, localDockHeaderStore, FLOAT_INSTALLED_EVENT,
   SIDEBAR_COLLAPSE_EVENT, SIDEBAR_ORDER_EVENT, SIDEBAR_MOVE_EVENT, SIDEBAR_DROP_EVENT,
   floatApi, closePanel, positionMenuModel, seedDockDefault, declareDockZones, DOCK_ZONE_LABELS,
+  type DockZone, type FloatApi, sidebarZoneOf,
 } from "./ext-float-dock-core";
 import { usePresent, useGate } from "./ext-float-dock-lite";
 import type { DockHeaderAction, DockHeaderCommands, DockHeaderState, DockHeaderStore, DockMenuItem, DockIconRowItem, MenuIconRowItem } from "./ext-float-dock-core";
@@ -262,7 +269,7 @@ type DockMenuRow =
   | { type: "head"; label: string }
   | { type: "sep" }
   | { type: "item"; label: string; icon?: unknown; badge?: number | string; hint?: string; active?: boolean; alwaysRun?: boolean; disabled?: boolean; run: () => void }
-  | { type: "icons"; label?: string; icon?: unknown; items: Array<DockIconRowItem | MenuIconRowItem> };
+  | { type: "icons"; label?: string; icon?: unknown; items: Array<(DockIconRowItem | MenuIconRowItem) & { active?: boolean; isDefault?: boolean }> };
 
 /** Docked-panel header (chrome="section", unified sidebar-block header v3): expand
  *  arrow + title slot + **declarative business buttons** (adaptive width; overflow
@@ -325,7 +332,7 @@ export function DockBody(props: {
   /** Declarative header buttons (declared locally by the face; merged with
    *  service/local-store registered buttons, props win, dedupe by id) */
   headerActions?: DockHeaderAction[];
-  children: any;
+  children?: any;
 }) {
   const { itemKey, zone, title, chrome = "section", zones, defaultZone, children } = props;
   const kind = props.kind ?? "dockable";
@@ -450,7 +457,7 @@ export function DockBody(props: {
     },
     onClick: (e: any) => { if (a.disabled !== true) a.onClick(e); },
   },
-    a.icon ? h("span", { style: { display: "inline-flex", alignItems: "center", justifyContent: "center" } }, a.icon) : h("span", { style: { fontSize: 12, fontWeight: 700, lineHeight: 1 } }, "•"),
+    a.icon ? h("span", { style: { display: "inline-flex", alignItems: "center", justifyContent: "center" } }, a.icon as ReactNode) : h("span", { style: { fontSize: 12, fontWeight: 700, lineHeight: 1 } }, "•"),
     (a.badge !== undefined && a.badge !== null && a.badge !== "") ? h("span", {
       style: { position: "absolute" as const, top: -5, right: -4, fontSize: 9, lineHeight: "13px", color: "var(--text-muted, #888)", background: "var(--bg-panel, #1a1a1a)", border: "1px solid var(--border, #444)", borderRadius: 7, padding: "0 3px" },
     }, String(a.badge)) : null);
@@ -491,7 +498,7 @@ export function DockBody(props: {
         if (m.kind === "head") out.push({ type: "head", label: m.label });
         else if (m.kind === "sep") out.push({ type: "sep" });
         else if (m.kind === "iconsRow") out.push({ type: "icons", label: m.label, items: m.items });
-        else out.push({ type: "item", label: m.label, icon: m.icon, hint: m.hint, active: m.active, alwaysRun: m.alwaysRun, disabled: m.disabled, run: m.run });
+        else { const mi = m as Extract<DockMenuItem, { kind: "item" }>; out.push({ type: "item", label: mi.label, icon: mi.icon, hint: mi.hint, active: mi.active, alwaysRun: mi.alwaysRun, disabled: mi.disabled, run: mi.run }); }
       }
       if (chrome === "section" && sortable && !moveRowInserted) out.push(buildMoveRow());
     }
@@ -544,7 +551,7 @@ export function DockBody(props: {
         // e.g. the position menu's "Dock zones" title as-is).
         style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12,
           color: it.icon ? "var(--text, #ddd)" : "var(--text-dim, #888)", flexShrink: 0, userSelect: "none" as const, whiteSpace: "nowrap" as const } },
-        it.icon ? h("span", { style: { display: "inline-flex", flexShrink: 0 } }, it.icon) : null,
+        it.icon ? h("span", { style: { display: "inline-flex", flexShrink: 0 } }, it.icon as ReactNode) : null,
         it.label) : null,
       h("div", { key: "group", "data-ext-dock-icon-group": "1",
         style: { display: "flex", gap: 6, marginLeft: "auto", flexShrink: 0 } },
@@ -567,7 +574,7 @@ export function DockBody(props: {
             onMouseEnter: (e: any) => { if (!x.active) { e.currentTarget.style.background = "var(--bg-hover, #262626)"; e.currentTarget.style.color = "var(--text, #ddd)"; } },
             onMouseLeave: (e: any) => { if (!x.active) { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted, #888)"; } },
           },
-            typeof x.icon === "string" ? dockIconEl(x.icon as any, 16) : x.icon,
+            (typeof x.icon === "string" ? dockIconEl(x.icon as any, 16) : x.icon) as ReactNode,
             x.isDefault ? h("span", { key: "dot", "data-ext-dock-icon-default": "1", style: { position: "absolute" as const, top: 3, right: 3, width: 4, height: 4, borderRadius: "50%", background: "var(--accent, #2563eb)", pointerEvents: "none" as const } }) : null,
           );
         })),
@@ -585,7 +592,7 @@ export function DockBody(props: {
       onClick: () => { setMenu(null); if (!locked) it.run(); },
       onKeyDown: (e: any) => { if (e.key === "Escape") setMenu(null); },
     },
-      it.icon ? h("span", { style: { width: 14, display: "inline-flex", justifyContent: "center", flexShrink: 0 } }, it.icon) : null,
+      it.icon ? h("span", { style: { width: 14, display: "inline-flex", justifyContent: "center", flexShrink: 0 } }, it.icon as ReactNode) : null,
       (it.active ? "✓ " : "") + it.label,
       it.badge !== undefined && it.badge !== null && it.badge !== "" ? h("span", { style: { marginLeft: "auto", fontSize: 10, color: "var(--text-muted, #888)", border: "1px solid var(--border, #444)", borderRadius: 6, padding: "0 4px" } }, String(it.badge)) : null,
       it.hint ? h("span", { style: { marginLeft: "auto", fontSize: 10, color: "var(--text-muted, #888)", border: "1px solid var(--border, #444)", borderRadius: 4, padding: "0 4px" } }, it.hint) : null,
@@ -681,9 +688,9 @@ export function DockBody(props: {
   // Collapsed-header icon (five-form declaration contract; see dockIconFromDecl)
   const iconNode = dockIconFromDecl(props.icon, 13);
   const titleNode = h("span", { style: { minWidth: 0, flex: "0 1 auto", display: "inline-flex", alignItems: "center", gap: 5 } },
-    iconNode,
+    iconNode as ReactNode,
     props.renderTitle
-      ? props.renderTitle()
+      ? props.renderTitle() as ReactNode
       // 13px/500 body-color matches custom renderTitle headers (e.g. folder title
       // switcher) so every section header reads as the same tier; icon prop is 13 too.
       : h("span", { style: { fontSize: 13, fontWeight: 500, color: "var(--text, #222)", flex: "0 1 auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, minWidth: 0 } }, title ?? ""));
@@ -724,14 +731,14 @@ export function DockBody(props: {
           style: { ...btnBase, fontSize: 12 },
           onClick: () => { if (menu?.kind === "position") setMenu(null); else { setMenuPos(null); setMenu({ kind: "position", anchor: posBtnEl ?? menuBtnEl! }); } },
         }, "⇱"),
-        menu?.kind === "position" ? menuNode : null,
+        menu?.kind === "position" ? menuNode as ReactNode : null,
       ) : null,
       h("span", { style: { position: "relative", display: "inline-flex", flexShrink: 0 } },
         h("button", { ref: setMenuBtnEl, type: "button", title: menuWord("actions"), "aria-label": menuWord("actions"), "aria-haspopup": "menu", "aria-expanded": menu?.kind === "main" ? "true" : "false",
           style: { ...btnBase, fontSize: 12, fontWeight: 700 },
           onClick: () => { if (menu?.kind === "main") { setMenu(null); } else { setMenuPos(null); setMenu({ kind: "main", anchor: menuBtnEl! }); } },
           onKeyDown: (e: any) => { if (e.key === "Escape" && menu?.kind === "main") setMenu(null); } }, "⋮"),
-        menu?.kind === "main" ? menuNode : null,
+        menu?.kind === "main" ? menuNode as ReactNode : null,
       ),
     ),
     (!collapsed || keepAlive) && h("div", { style: { flex: collapsed ? "0 0 0" : 1, minHeight: 0, overflow: "hidden", display: collapsed ? "none" : "flex", flexDirection: "column" } }, children),

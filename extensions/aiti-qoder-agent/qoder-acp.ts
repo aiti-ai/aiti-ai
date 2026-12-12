@@ -83,7 +83,7 @@ export class AcpRpc {
       if (!entry) {
         // Unknown/late response — never silently swallow it: this is the exact signal
         // that distinguishes "agent never replied" from "replied after our timeout".
-        const hint = msg.error?.message ?? msg.result?.stopReason ?? "no-payload";
+        const hint = (msg.error as { message?: unknown } | undefined)?.message ?? (msg.result as { stopReason?: unknown } | undefined)?.stopReason ?? "no-payload";
         this.log(`response for unknown id=${id} dropped (${String(hint)})`);
         // Another client's request settled (multi-attach wrapper broadcasting stdout).
         try {

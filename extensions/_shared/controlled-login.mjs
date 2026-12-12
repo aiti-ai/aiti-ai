@@ -115,7 +115,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *                                                     throws a human-readable error when not installed → start returns a failed state)
  * @param {(info: { user?: string; stdout: string; stderr: string }) => void} [opts.onSuccess]
  *                                                     success hook (e.g. zcode warming up ensureCredential)
- * @param {(cmd: string, args: string[], o: object) => ChildProcess} [opts.spawnImpl] test injection
+ * @param {(cmd: string, args: string[], o: object) => import("node:child_process").ChildProcess} [opts.spawnImpl] test injection
  * @param {number} [opts.urlWaitMs]                    upper bound for waiting on the URL before start returns (default 15s; on expiry still
  *                                                     returns waiting normally, the URL is picked up later by status polling)
  * @param {string} [opts.cwd]                          login process working directory (default process.cwd())
@@ -231,8 +231,8 @@ export function createControlledLogin(opts) {
 
     const ctx = { proc, cancelled: false, timedOut: false, timer: null };
     run = ctx;
-    let resolveUrl = () => {};
-    let resolveExit = () => {};
+    let resolveUrl = (_value) => {};
+    let resolveExit = (_value) => {};
     const urlSeen = new Promise((r) => { resolveUrl = r; });
     const exitSeen = new Promise((r) => { resolveExit = r; });
 

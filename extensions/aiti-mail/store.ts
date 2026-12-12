@@ -79,7 +79,7 @@ export class SendStore {
   /** 清理超过保留期的记录，返回删除行数。 */
   cleanup(retentionDays = RETENTION_DAYS): number {
     const cutoff = new Date(Date.now() - retentionDays * 24 * 3600 * 1000).toISOString();
-    return this.db.prepare(`DELETE FROM sends WHERE ts < ?`).run(cutoff).changes;
+    return Number(this.db.prepare(`DELETE FROM sends WHERE ts < ?`).run(cutoff).changes);
   }
 
   /** 启动清理一次 + 每日清理一次（unref timer）。 */

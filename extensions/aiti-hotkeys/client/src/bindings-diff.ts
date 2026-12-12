@@ -16,6 +16,8 @@ export interface EffectiveBinding {
   block?: boolean;
   /** The binding's own `when` clause (absent = always). */
   when?: string;
+  /** Owner label the host resolves for unregistered commands (absent otherwise). */
+  owner?: string;
 }
 
 export interface UserBindingLike {

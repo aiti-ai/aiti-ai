@@ -228,7 +228,7 @@ export async function ensureXfBridge(o: { port?: number; configPath?: string }):
     res.writeHead(404); res.end("not found");
   });
 
-  server.on("upgrade", (req, sock) => {
+  server.on("upgrade", (req, sock: import("node:net").Socket) => { // upgrade always passes a net.Socket; http types widen it to Duplex
     const state = (globalThis as Record<string, unknown>)[BRIDGE_KEY] as BridgeState | undefined;
     const key = req.headers["sec-websocket-key"];
     if (!key) { try { sock.destroy(); } catch { /* ignore */ } return; }
@@ -237,7 +237,7 @@ export async function ensureXfBridge(o: { port?: number; configPath?: string }):
       sock.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
       sock.setNoDelay(true);
     } catch { return; }
-    let buf = Buffer.alloc(0);
+    let buf: Buffer = Buffer.alloc(0);
     let sess: ReturnType<typeof startSession> | null = null;
     sock.on("data", (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);

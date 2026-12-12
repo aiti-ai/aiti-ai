@@ -443,14 +443,16 @@ async function applyFrameworkCommand(id: string): Promise<void> {
   const wsRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   if (!wsRoot) return;
   const r = applyFramework(wsRoot, id);
-  if (r.ok) {
-    const doc = await vscode.workspace.openTextDocument(r.file);
-    await vscode.window.showTextDocument(doc, { preview: true });
-    vscode.window.showInformationMessage(l10n.t("aiti: integrated into {0} (previous file backed up as .aiti-bak) — restart the dev server to apply", r.file));
-  } else {
+  // (`=== false`, not `!r.ok`: TS6 keeps boolean-literal unions unwidened under strict:false,
+  // so truthiness guards do not narrow the failure branch.)
+  if (r.ok === false) {
     if (r.snippet) await vscode.env.clipboard.writeText(r.snippet);
     vscode.window.showWarningMessage(`aiti: ${r.reason}${r.snippet ? l10n.t(" — integration template copied to the clipboard") : ""}`);
+    return;
   }
+  const doc = await vscode.workspace.openTextDocument(r.file);
+  await vscode.window.showTextDocument(doc, { preview: true });
+  vscode.window.showInformationMessage(l10n.t("aiti: integrated into {0} (previous file backed up as .aiti-bak) — restart the dev server to apply", r.file));
 }
 
 /** 面板：扩展宿主取数（桥 sessions + 服务发现 + 登记表单次快照），webview 只渲染——零轮询 */

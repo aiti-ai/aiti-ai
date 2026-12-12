@@ -144,11 +144,11 @@ export function createDevinCliAdapter(): AgentAdapter {
       try {
         const row = db.prepare(
           "SELECT id, title, working_directory, model, created_at, last_activity_at, main_chain_id FROM sessions WHERE id = ? AND COALESCE(hidden, 0) = 0",
-        ).get(ref.sid) as DevinSessionRow | undefined;
+        ).get(ref.sid) as unknown as DevinSessionRow | undefined;
         if (!row) return null;
 
         // Active chain = walk parent_node_id backwards from main_chain_id.
-        const nodes = db.prepare("SELECT node_id, parent_node_id, chat_message, created_at FROM message_nodes WHERE session_id = ?").all(ref.sid) as DevinNodeRow[];
+        const nodes = db.prepare("SELECT node_id, parent_node_id, chat_message, created_at FROM message_nodes WHERE session_id = ?").all(ref.sid) as unknown as DevinNodeRow[];
         const byNode = new Map<number, DevinNodeRow>();
         for (const n of nodes) byNode.set(n.node_id, n);
         let ordered: DevinNodeRow[] = [];

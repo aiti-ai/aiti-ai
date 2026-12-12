@@ -11,7 +11,7 @@
 import { __setCtx } from "./host-shim";
 import { pickRecentOptions, readRecentModels, rememberRecentModel, type ModelSelectorOption } from "./recent";
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   __setCtx(ctx);
 
   let dispose: (() => void) | null = null;

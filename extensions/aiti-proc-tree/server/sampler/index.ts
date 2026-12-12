@@ -210,12 +210,12 @@ export function restoreTicks(stateDir: string): void {
   } catch { /* missing/corrupt file — start cold */ }
 }
 
-export function uidOf(pid: number): number | null {
-  return platform === "linux" ? linux.uidOf(pid) : impl.uidOf ? impl.uidOf(pid) : null;
+export async function uidOf(pid: number): Promise<number | null> {
+  return platform === "linux" ? await linux.uidOf(pid) : impl.uidOf ? await impl.uidOf(pid) : null;
 }
 
-export function procStart(pid: number): number | null {
-  return platform === "linux" ? linux.procStart(pid) : null;
+export async function procStart(pid: number): Promise<number | null> {
+  return platform === "linux" ? await linux.procStart(pid) : null;
 }
 
 export { os };

@@ -34,7 +34,7 @@ export interface SessionIndex {
    *  ref.rev（可选，2026-09-12）：per-session 版本水位（db 型源 zcode/opencode 用
    *  session.time_updated）——带 rev 的 ref 比对 files.mtime_ms === rev，不再 statSync
    *  物理文件（db 型源物理文件恒变，stat 水位恒判变 → 全量重解析事故）。 */
-  syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null, opts?: { reparseAll?: boolean }): { indexed: number; removed: number };
+  syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null | Promise<ParsedSessionFile | null>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number; removed: number }> | { indexed: number; removed: number };
   /** 按需单会话 upsert（enrichExtPlaceholders 用）：只写 sessions/messages/fts，
    *  不动 files 水位、不做 GC——判活与重写交给下一次全量 syncExt（源判变后必重
    *  parse，不存在水位缺写导致永久跳过）。 */
@@ -690,7 +690,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       const params = agents && agents.length ? agents : [];
       return db.prepare(
         `SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, agent, ext_id as extId, parent_sid as parentSid FROM sessions ${where} ORDER BY modified DESC`,
-      ).all(...params) as Array<IndexedSessionRow & { agent: string }>;
+      ).all(...params) as unknown as Array<IndexedSessionRow & { agent: string }>;
     },
 
     /** Mark sessions archived (called by the archive pipeline before deletion).
@@ -700,7 +700,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     markArchived(packageRef, sessionIds) {
       const stmt = db.prepare("UPDATE sessions SET archived = 1, archive_ref = ?, path = NULL WHERE id = ?");
       let changed = 0;
-      const tx = () => { db.exec("BEGIN"); try { for (const id of sessionIds) changed += stmt.run(packageRef, id).changes; db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
+      const tx = () => { db.exec("BEGIN"); try { for (const id of sessionIds) changed += Number(stmt.run(packageRef, id).changes); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
       tx();
       // keep messages + fts so search still works
       return { changed };
@@ -906,7 +906,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       const resolved = this.resolveSessionRefs([ref ?? ""]);
       if (resolved.ids.length !== 1) return null;
       const id = resolved.ids[0];
-      const row = db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as
+      const row = db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as unknown as
         (IndexedSessionRow & { agent: string | null }) | undefined;
       if (!row) return null;
 
@@ -923,10 +923,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
 
       const total = (db.prepare(`SELECT COUNT(*) AS n FROM messages ${whereSql}`).get(...params) as { n: number }).n;
       const rows = db.prepare(
-        `SELECT entry_id, role, ts, model, tool_name, text, thinking FROM messages ${whereSql}
+        `SELECT entry_id, role, ts, model, provider, tool_name, text, thinking FROM messages ${whereSql}
          ORDER BY rowid LIMIT ? OFFSET ?`,
       ).all(...params, opts?.entryId ? 1 : limit, opts?.entryId ? 0 : offset) as
-        Array<{ entry_id: string; role: string; ts: string | null; model: string | null; tool_name: string | null; text: string; thinking: string | null }>;
+        Array<{ entry_id: string; role: string; ts: string | null; model: string | null; provider: string | null; tool_name: string | null; text: string; thinking: string | null }>;
 
       const messages: SessionMessageRow[] = rows.map((r) => {
         const truncated = r.text.length > maxChars || (r.thinking?.length ?? 0) > maxChars;
@@ -935,6 +935,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           role: r.role,
           ts: r.ts,
           model: r.model,
+          provider: r.provider,
           toolName: r.tool_name,
           text: truncated && r.text.length > maxChars ? r.text.slice(0, maxChars) + "…[truncated]" : r.text,
           thinking: r.thinking ? (r.thinking.length > maxChars ? r.thinking.slice(0, maxChars) + "…[truncated]" : r.thinking) : null,
@@ -1027,13 +1028,13 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     },
 
     getSession(id) {
-      return db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE id = ?").get(id) as IndexedSessionRow | undefined;
+      return db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE id = ?").get(id) as unknown as IndexedSessionRow | undefined;
     },
 
     getSessionsByExtId(extId) {
       return db.prepare(
         "SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE ext_id = ? ORDER BY archived ASC, modified DESC",
-      ).all(extId) as Array<IndexedSessionRow & { agent: string }>;
+      ).all(extId) as unknown as Array<IndexedSessionRow & { agent: string }>;
     },
 
     /** 批量 getSession：一条 SQL 取全部（merged 列表用，避免 491 条逐会话查询）。 */
@@ -1042,12 +1043,12 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       const placeholders = sessionIds.map(() => "?").join(",");
       const rows = db.prepare(
         `SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE id IN (${placeholders})`,
-      ).all(...sessionIds) as IndexedSessionRow[];
+      ).all(...sessionIds) as unknown as IndexedSessionRow[];
       return new Map(rows.map((r) => [r.id, r]));
     },
 
     archivedRows() {
-      return (db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, agent FROM sessions WHERE archived = 1 ORDER BY modified DESC").all() as IndexedSessionRow[]).map((r) => ({
+      return (db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, agent FROM sessions WHERE archived = 1 ORDER BY modified DESC").all() as unknown as IndexedSessionRow[]).map((r) => ({
         id: r.id,
         path: r.path,
         cwd: r.cwd,
@@ -1064,12 +1065,12 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     },
 
     setExtArchived(id, archived) {
-      return db.prepare("UPDATE sessions SET archived = ?, archive_ref = ? WHERE id = ?")
-        .run(archived ? 1 : 0, archived ? EXT_ARCHIVE_REF : null, id).changes;
+      return Number(db.prepare("UPDATE sessions SET archived = ?, archive_ref = ? WHERE id = ?")
+        .run(archived ? 1 : 0, archived ? EXT_ARCHIVE_REF : null, id).changes);
     },
 
     setExtName(agent, sid, name) {
-      return db.prepare("UPDATE sessions SET name = ? WHERE id = ?").run(name, `${agent}:${sid}`).changes;
+      return Number(db.prepare("UPDATE sessions SET name = ? WHERE id = ?").run(name, `${agent}:${sid}`).changes);
     },
 
     restoreToLive(id, path) {

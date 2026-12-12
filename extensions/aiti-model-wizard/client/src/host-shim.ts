@@ -32,14 +32,14 @@ export function regSvc(key: string, impl: unknown): (() => void) | null {
   return typeof c?.registerExtService === "function" ? c.registerExtService(key, impl) : null;
 }
 function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+  return ((_ctx?.[name] ?? (() => undefined as never))) as T; // cast: the ctx bag is untyped at rest
 }
 
 // ---------- react 兼容导出（esbuild alias react → 本 shim） ----------
 // React 的 Fragment 类型是 Symbol.for("react.fragment")——传给宿主 h 即生成真 Fragment。
 export const Fragment = (typeof Symbol !== "undefined" && Symbol.for) ? Symbol.for("react.fragment") : 0xacb;
 export function createElement(...args: unknown[]): unknown {
-  return c("h").call(null, ...args);
+  return c<(...a: unknown[]) => unknown>("h")(...args);
 }
 
 /** createPortal(children, container) — delegate to the host's React portal (ctx.createPortal);
@@ -86,7 +86,7 @@ export const jsxs = (...args: unknown[]) => {
 
 // ---------- React hooks 委托（按需增删） ----------
 export const useState = <T>(init: T | (() => T)) => c<(...a: unknown[]) => [T, (v: T | ((prev: T) => T)) => void]>("useState")(init);
-export const useEffect = (fn: () => unknown, deps?: unknown[]) => c("useEffect")(fn, deps);
+export const useEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => unknown>("useEffect")(fn, deps);
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
 export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useCallback")(fn, deps);
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);

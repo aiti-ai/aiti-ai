@@ -144,7 +144,7 @@ export function hasImageContent(parsed: any): boolean {
 /** types 归一：数组过滤合法类别去重；空/undefined → undefined（全收）。 */
 export function normalizeTypes(raw: any): string[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const valid = raw.filter((x: any) => CONTENT_CLASSES.includes(String(x)));
+  const valid = raw.filter((x: any) => ([...CONTENT_CLASSES] as string[]).includes(String(x)));
   return valid.length > 0 ? [...new Set(valid)] : undefined;
 }
 
@@ -735,7 +735,10 @@ export class ProxyServer {
    * `stickyKeys:false` 时回退无状态顺序轮转。
    * 组合模式下候选集 = body.model 命中的虚拟模型分组（扁平化槽位，各带目标地址）。
    */
-  pick(ctx: ReqCtx) {
+  pick(ctx: ReqCtx): {
+    wait?: number; unavailable?: boolean;
+    name?: string; key?: string; rpm?: number; minIntervalMs?: number; idx?: number;
+  } {
     const now = Date.now();
     ctx.switchEvt = null;
 
@@ -796,7 +799,7 @@ export class ProxyServer {
   }
 
   /** 粘性场景下因当前槽位 rpm/等间距长等待提前换下一个健康槽位（无可换返回 null）。 */
-  #stickySwitch(ctx: ReqCtx, client: string): { name: string; key: string; rpm?: number; minIntervalMs?: number } | null {
+  #stickySwitch(ctx: ReqCtx, client: string): { name: string; key: string; rpm?: number; minIntervalMs?: number; idx: number } | null {
     const now = Date.now();
     const cand = this.#candidates(ctx);
     const n = cand.length;

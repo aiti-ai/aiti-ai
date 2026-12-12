@@ -86,13 +86,13 @@ export async function resolveSelf(): Promise<SelfInstance> {
         port = parsePort(cmd) || (await portFromEnv(cur)) || port;
         break;
       }
-      cur = readPpid(cur);
+      cur = await readPpid(cur);
       depth++;
     }
     if (cliPid === selfPid) {
       // No CLI ancestor (dev runner / tests): keep the direct parent when it
       // looks like the next-server process, but never climb past init.
-      const ppid = readPpid(selfPid);
+      const ppid = await readPpid(selfPid);
       if (ppid && ppid > 1) {
         const cmd = await readCmdline(ppid);
         if ((cmd.includes("next") || cmd.includes("pi-web")) && !/\swrapper\s/.test(cmd)) cliPid = ppid;

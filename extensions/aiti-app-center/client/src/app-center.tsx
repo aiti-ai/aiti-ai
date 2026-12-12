@@ -262,7 +262,7 @@ function AppCard(props: {
             if (edit) return;
             const onInner = !!e.target.closest("button, [role='button'], input, textarea");
             if (!onInner) {
-              const inner = e.currentTarget.querySelector<HTMLElement>("button, [role='button']");
+              const inner = (e.currentTarget as Element).querySelector<HTMLElement>("button, [role='button']");
               inner?.click();
             }
             // Widget actions run on the card's OWN instance — do NOT close the sheet:
@@ -276,7 +276,7 @@ function AppCard(props: {
             position: "relative", overflow: "hidden",
           }}
         >
-          {app.render!()}
+          {app.render!() as React.ReactNode}
         </div>
       ) : (
       <button
@@ -665,7 +665,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
         category: resolveCategory((it as any).category ?? (it.meta as any)?.category, (ext as any)?.category, extId),
         label,
         extId,
-        extName: extNameFor(ext, locale),
+        extName: extNameFor(ext as { id: string; name?: string | null; ui?: unknown } | undefined, locale),
         extVersion: ext?.version,
         extDescription: extDescriptionFor(ext, locale) || undefined,
         extIcon: ext?.icon ?? undefined,

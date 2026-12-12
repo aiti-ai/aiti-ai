@@ -95,6 +95,10 @@ export interface RunResult {
   env?: Record<string, string>;
   logFile?: string;
   error?: string;
+  /** Resolve-time remediation hint (surface next to the error). */
+  hint?: string;
+  /** Non-fatal resolve warnings (surfaced with the success payload). */
+  warnings?: string[];
 }
 
 // ─────────────────────────── 工具小函数 ───────────────────────────
@@ -982,7 +986,7 @@ export async function acquireDisplay(opts: { label?: string; resolution?: string
   // The short lock only serializes number selection/start; it is not a lease.
   while (acquireLock) { try { await acquireLock; } catch { /* ignore */ } }
   let release!: () => void;
-  acquireLock = new Promise((r) => (release = r));
+  acquireLock = new Promise<void>((r) => { release = r as () => void; });
   try {
     const reg = loadDisplays();
     // Drop stopped ephemeral entries so their numbers can be reused.
@@ -1266,6 +1270,8 @@ export async function resolve(prefer?: UeTarget, refresh = false, locale?: strin
         ok: false, mode: loadMode(), target: null, env: {}, exportLines: [],
         rationale: "multi-display-unsupported", warnings: [],
         error: "multi-display-unsupported",
+        // Inert probes: this branch runs before any probing (multi-display unsupported).
+        probes: { desktop: { display: "", available: false, atspi: false }, headless: { display: "", available: false, atspi: false } },
       };
     }
     const requested = opts.displayNum;
@@ -2170,7 +2176,8 @@ export interface SysVncEntry {
   pid?: number;
   ours: boolean;     // 本扩展自管（自动排除，不列入）
   stoppable: boolean;// 是否由本用户控制（可停止）
-  listening: boolean;// 端口是否真的在监听（-loop 父进程等可能进程在但端口无监听 → 不可连）
+  /** Whether the port really listens; pushVerified() fills it after the scan (unset = not checked). */
+  listening?: boolean; // whether the port is really listening (a -loop parent may be alive with no listener → unreachable)
   cmd?: string;
   passwordResettable?: boolean; // 本扩展能否重设该 VNC server 密码（不能时看 passwordNote）
   passwordNote?: string;        // 不能重设的原因 / 重设后的生效条件
@@ -2343,8 +2350,10 @@ export function genInstanceToken(): string {
 
 /** 兼容迁移：存量实例无 token → 补发（幂等，只写有变更时保存） */
 export function ensureInstanceTokens(kind: "vnc" | "rdp"): void {
-  const load = kind === "vnc" ? loadInstances : loadRdpInstances;
-  const save = kind === "vnc" ? saveInstances : saveRdpInstances;
+  // Both registries share the token fields this function touches; the kind picks one storage.
+  type Inst = Record<string, VncInstance & RdpInstance>;
+  const load = (kind === "vnc" ? loadInstances : loadRdpInstances) as () => Inst;
+  const save = (kind === "vnc" ? saveInstances : saveRdpInstances) as (ins: Inst) => void;
   const ins = load();
   const used = usedInstanceTokens();
   let changed = false;
@@ -2376,8 +2385,9 @@ export function rdpInstanceByToken(token: string): RdpInstance | null {
 
 /** 轮换某类型全部实例令牌（真随机、防碰撞）；旧令牌移入 prevToken 宽限（≤1 个轮换周期仍可路由）。 */
 export function rotateInstanceTokens(kind: "vnc" | "rdp"): number {
-  const load = kind === "vnc" ? loadInstances : loadRdpInstances;
-  const save = kind === "vnc" ? saveInstances : saveRdpInstances;
+  type Inst = Record<string, VncInstance & RdpInstance>;
+  const load = (kind === "vnc" ? loadInstances : loadRdpInstances) as () => Inst;
+  const save = (kind === "vnc" ? saveInstances : saveRdpInstances) as (ins: Inst) => void;
   ensureInstanceTokens(kind);
   const ins = load();
   const used = usedInstanceTokens();
@@ -2442,7 +2452,7 @@ async function safeSpawnBin(bin: string, args: string[], envExtra: Record<string
 export async function vncCreate(id: string | undefined, displayNum = envDisplayNum(), opts: { sysPort?: number; sysHost?: string; sysLabel?: string } = {}): Promise<VncInstance> {
   while (vncCreateLock) { try { await vncCreateLock; } catch { /* 忽略锁内错误 */ } }
   let release!: () => void;
-  vncCreateLock = new Promise((r) => (release = r));
+  vncCreateLock = new Promise<void>((r) => { release = r as () => void; });
   try {
     // macOS：无自管 VNC server —— 非 sys 实例自动转「桥接系统屏幕共享」（127.0.0.1:5900，
     // UI_ENV_VNC_PORT 可覆盖）；RFB 认证 = mac 账号密码（noVNC 凭据层输入，见 docs/aiti-ui-env-macos-support-plan.md）。
@@ -3356,7 +3366,7 @@ function defaultRdpInstanceId(): string {
 export async function rdpCreate(id: string | undefined, host: string, port: number, opts: { sysPort?: number; sysLabel?: string } = {}): Promise<RdpInstance> {
   while (rdpCreateLock) { try { await rdpCreateLock; } catch {} }
   let release!: () => void;
-  rdpCreateLock = new Promise((r) => (release = r));
+  rdpCreateLock = new Promise<void>((r) => { release = r as () => void; });
   try {
     const isSys = !!opts.sysPort;
     const ins = loadRdpInstances();

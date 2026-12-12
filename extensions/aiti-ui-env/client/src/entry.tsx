@@ -15,13 +15,14 @@ export default function register(ctx: Record<string, unknown>) {
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
 
-  ctx.registerItems?.("dialogs", [{ id: "ui-env-dialog", render: UiEnvDialog }]);
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
+  registerItems?.("dialogs", [{ id: "ui-env-dialog", render: UiEnvDialog }]);
   // Linux-only per-session display picker; the component renders null on Windows/macOS.
-  ctx.registerItems?.("composerTools", [{ id: "session-display", render: SessionDisplayPicker }]);
+  registerItems?.("composerTools", [{ id: "session-display", render: SessionDisplayPicker }]);
   // aiti-float dock v3（P3 批）：右栏可选（保守无 default，open 默认仍浮窗）
-  ctx.registerItems?.("rightFileDock", [{ id: "panel", render: UiEnvDockFace, meta: { title: "i18n:uiEnv.open" } }]);
+  registerItems?.("rightFileDock", [{ id: "panel", render: UiEnvDockFace, meta: { title: "i18n:uiEnv.open" } }]);
   // 懒加载 v2 两段式：声明式条目（无 render）
-  ctx.registerItems?.("toolbar", [{
+  registerItems?.("toolbar", [{
     id: "ui-env-toolbar",
     meta: {
       label: "i18n:uiEnv.open",

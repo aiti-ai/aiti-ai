@@ -258,7 +258,7 @@ export function createExternalHistoryService(
               exportedAt: new Date().toISOString(),
               kind: "ext",
               source: { id: ref, file: null },
-              meta: { ...(row.row as Record<string, unknown>), cwd: (row.row as { cwd?: string }).cwd ?? "" },
+              meta: { ...(row.row as unknown as Record<string, unknown>), cwd: (row.row as { cwd?: string }).cwd ?? "" },
               messageCount: row.total,
               messages: row.messages.map((m) => ({ role: m.role, content: [{ type: "text", text: m.text }], timestamp: m.ts ?? undefined })),
               degraded: true,

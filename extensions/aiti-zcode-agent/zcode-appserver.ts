@@ -896,7 +896,7 @@ export class AppServerSession {
         }),
       ]);
       clearTimeout(waitTimer); // the race loser no longer holds the event loop (test process exit depends on this)
-      if (!answer.ok) {
+      if (answer.ok === false) {
         this.log(`[aiti-zcode-agent] provider headers 求解失败（${reason}）: ${answer.errorMessage}`);
         return { headersApplied: false, errorMessage: answer.errorMessage };
       }
