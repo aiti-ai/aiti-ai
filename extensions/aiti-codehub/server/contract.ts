@@ -399,6 +399,8 @@ export interface ForgeOAuthDriver {
   endpoints?: { authorizationEndpoint: string; tokenEndpoint: string };
   /** Built-in shared app client id (public; settings override wins). */
   defaultClientId?: string;
+  /** Public Client ID of the preset write-profile app (non-confidential: Client ID only). */
+  writeClientId?: string;
   discover?(cfg: ProviderConfig, http: Http): Promise<OAuthMeta>;
   /** Providers whose endpoints depend on baseUrl (GHES / self-hosted GitLab). */
   metaFor?(cfg: ProviderConfig): OAuthMeta;
@@ -580,7 +582,7 @@ export interface ProviderDescriptor {
   capabilities: ProviderCapabilities;
   auth: {
     pat?: { fields: PatField[] };
-    oauth?: { mode: "dcr-pkce" | "device-code" | "client-credentials"; scope?: string; clientFields?: PatField[]; defaultClientId?: string; refresh?: boolean };
+    oauth?: { mode: "dcr-pkce" | "device-code" | "client-credentials"; scope?: string; clientFields?: PatField[]; defaultClientId?: string; writeClientId?: string; refresh?: boolean };
     gh?: { label?: string; helpUrl?: string };
   };
   defaultBaseUrl?: string;
@@ -613,6 +615,7 @@ export function describeProvider(p: ForgeProvider): ProviderDescriptor {
               // recommends a PAT when false (sign-in is the only renewal path).
               refresh: typeof oauth.refresh === "function",
               ...(oauth.defaultClientId ? { defaultClientId: oauth.defaultClientId } : {}),
+              ...(oauth.writeClientId ? { writeClientId: oauth.writeClientId } : {}),
               // For client-credentials providers the UI must ask for an app registration.
               ...(oauth.mode === "client-credentials"
                 ? {

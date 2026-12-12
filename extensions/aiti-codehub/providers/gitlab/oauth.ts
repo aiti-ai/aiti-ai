@@ -33,10 +33,12 @@ function toTokens(raw: unknown): OAuthTokens {
 export const gitlabOAuth: ForgeOAuthDriver = {
   mode: "device-code",
   scope: "read_api read_user",
-  /** Write profile: the operator's own confidential app (clientId + clientSecret in config) gets the full `api` scope. */
-  scopeFor: (cfg) => (cfg.oauthProfile === "write" && cfg.clientId && cfg.clientSecret ? "api" : "read_api read_user"),
+  /** Read preset = built-in shared app (read_api); write preset = aiti-ai codeall app (api); custom = the app's own registered scopes (no scope param). */
+  scopeFor: (cfg) => (cfg.oauthProfile === "write" ? "api" : cfg.oauthProfile === "custom" ? "" : "read_api read_user"),
   // Public shared non-confidential Application (Device Flow, GitLab 17.1+).
   defaultClientId: "aa54a41e851666240c3e232394783ebb5bb708502e7288e634776e7ac22f578a",
+  /** Write-profile preset app (aiti-ai codeall, non-confidential: Client ID only, no secret). */
+  writeClientId: "0844f27ee8600e957edfb95984cbb9222969cbf18890d3f52a9192f23ae6b4d0",
   metaFor: (cfg) => endpointsFor(cfg),
 
   authorizeUrl() {
@@ -46,9 +48,10 @@ export const gitlabOAuth: ForgeOAuthDriver = {
   async deviceStart(cfg, _meta, p): Promise<DeviceGrant> {
     const raw = (await postForm(`${webBase(cfg)}/oauth/authorize_device`, {
       client_id: p.clientId,
-      scope: p.scope || "read_api read_user",
-      // Confidential apps (write profile) must present their secret.
-      ...(cfg.oauthProfile === "write" && cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}),
+      // custom profile: omit scope so GitLab grants the app's own registered scopes.
+      ...(p.scope ? { scope: p.scope } : {}),
+      // custom confidential apps may carry a secret; presets are non-confidential.
+      ...(cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}),
     }, { allowedHosts: allowedHosts(cfg) })) as Record<string, unknown>;
     return {
       deviceCode: String(raw.device_code || ""),
@@ -65,7 +68,7 @@ export const gitlabOAuth: ForgeOAuthDriver = {
       client_id: p.clientId,
       device_code: p.deviceCode,
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      ...(cfg.oauthProfile === "write" && cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}),
+      ...(cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}),
     }, { allowedHosts: allowedHosts(cfg) })) as Record<string, unknown>;
     const error = raw.error ? String(raw.error) : "";
     if (error === "authorization_pending") return { status: "pending" };
