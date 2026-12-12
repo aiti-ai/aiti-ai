@@ -27,6 +27,7 @@ import {
   type Http,
   type Page,
   type ProviderConfig,
+  type ForgePullRequestListQuery,
   type WICounts,
   type WorkItemFilter,
 } from "../../server/contract.ts";
@@ -344,21 +345,31 @@ export function createV5Api(dialect: V5Dialect) {
     const pageNo = page.page || 1;
     const perPage = Math.min(100, page.pageSize || 50);
     const state = filter.states?.[0] || (filter.excludeTerminal ? "open" : "all");
-    const res = await http.req<unknown>(dialect.paths.issues(scope.id), {
-      query: tokenQuery(cfg, {
-        page: pageNo,
-        per_page: perPage,
-        state,
-        ...(filter.labels?.length ? { labels: filter.labels.join(",") } : {}),
-        ...(filter.assignee ? { assignee: filter.assignee } : {}),
-      }),
-    });
-    let items = (Array.isArray(res.data) ? res.data : []).map((i) => mapIssue(i as Record<string, unknown>, scope));
+    const commonQuery = {
+      page: pageNo,
+      per_page: perPage,
+      state,
+      ...(filter.labels?.length ? { labels: filter.labels.join(",") } : {}),
+      ...(filter.assignee ? { assignee: filter.assignee } : {}),
+    };
+    /* Issues and PRs are separate sources on this API: merge both, newest first.
+     * Pagination is approximate (hasMore = either source) — documented. */
+    const [issueRes, prRes] = await Promise.all([
+      http.req<unknown>(dialect.paths.issues(scope.id), { query: tokenQuery(cfg, commonQuery) }),
+      http.req<unknown>(dialect.paths.pulls(scope.id), { query: tokenQuery(cfg, commonQuery) }).catch(() => null),
+    ]);
+    let items = [
+      ...(Array.isArray(issueRes.data) ? issueRes.data : []).map((i) => mapIssue(i as Record<string, unknown>, scope)),
+      ...(prRes && Array.isArray(prRes.data) ? (prRes.data as Record<string, unknown>[]).map((i) => mapPullRequest(i, scope)) : []),
+    ].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     if (filter.keyword?.trim()) {
       const q = filter.keyword.trim().toLowerCase();
       items = items.filter((i) => `${i.key} ${i.title}`.toLowerCase().includes(q));
     }
-    return pageOf(items, res.headers, pageNo, perPage);
+    if (filter.excludeTerminal) items = items.filter((i) => i.state !== "closed");
+    const issueMore = pageOf([], issueRes.headers, pageNo, perPage).hasMore;
+    const prMore = prRes ? pageOf([], prRes.headers, pageNo, perPage).hasMore : false;
+    return { ...pageOf(items, issueRes.headers, pageNo, perPage), hasMore: issueMore || prMore };
   }
 
   async function getWorkItem(cfg: ProviderConfig, scope: ForgeWorkItemScope, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
@@ -412,21 +423,23 @@ export function createV5Api(dialect: V5Dialect) {
     };
   }
 
+  function mapV5Comment(c: unknown): ForgeComment {
+    const o = (c || {}) as Record<string, unknown>;
+    const user = (o.user || {}) as Record<string, unknown>;
+    return {
+      id: String(o.id || ""),
+      author: user.login ? String(user.login) : user.name ? String(user.name) : undefined,
+      body: String(o.body || ""),
+      createdAt: ts(o.created_at),
+      updatedAt: ts(o.updated_at),
+    } satisfies ForgeComment;
+  }
+
   async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeComment[]> {
     const raw = await http.json<unknown>(dialect.paths.issueComments(item.scope.id, item.key), {
       query: tokenQuery(cfg, { per_page: 100 }),
     });
-    return (Array.isArray(raw) ? raw : []).map((c) => {
-      const o = c as Record<string, unknown>;
-      const user = (o.user || {}) as Record<string, unknown>;
-      return {
-        id: String(o.id || ""),
-        author: user.login ? String(user.login) : user.name ? String(user.name) : undefined,
-        body: String(o.body || ""),
-        createdAt: ts(o.created_at),
-        updatedAt: ts(o.updated_at),
-      } satisfies ForgeComment;
-    });
+    return (Array.isArray(raw) ? raw : []).map(mapV5Comment);
   }
 
   async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeActivity[]> {
@@ -600,6 +613,118 @@ export function createV5Api(dialect: V5Dialect) {
     };
   }
 
+  /* ───────────────────────────── pull requests ───────────────────────────── */
+
+  function repoScope(repo: ForgeRepo): ForgeWorkItemScope {
+    return { kind: "repo", id: repo.path, label: repo.displayPath || repo.path };
+  }
+
+  const pullPath = (repoId: string, id: string): string => `${dialect.paths.pulls(repoId)}/${encodeURIComponent(id)}`;
+  const pullCommentsPath = (repoId: string, id: string): string => `${pullPath(repoId, id)}/comments`;
+
+  function mapPullRequest(raw: Record<string, unknown>, scope: ForgeWorkItemScope): ForgeWorkItem {
+    const item = mapIssue(raw, scope);
+    const stateRaw = String(raw.state || "open").toLowerCase();
+    const merged = stateRaw === "merged" || raw.merged === true;
+    const head = (raw.head || {}) as Record<string, unknown>;
+    const base = (raw.base || {}) as Record<string, unknown>;
+    return {
+      ...item,
+      type: "PR",
+      kind: "pr",
+      status: merged ? "merged" : item.status,
+      state: merged ? "other" : item.state,
+      pr: {
+        sourceBranch: String(head.ref || ""),
+        targetBranch: String(base.ref || ""),
+        ...(raw.draft === true ? { draft: true } : {}),
+        ...(merged ? { merged: true } : {}),
+        mergeable: raw.mergeable === null || raw.mergeable === undefined ? null : raw.mergeable === true,
+      },
+    };
+  }
+
+  async function listPullRequests(
+    cfg: ProviderConfig,
+    repo: ForgeRepo,
+    q: ForgePullRequestListQuery = {},
+    http = httpFor(cfg),
+  ): Promise<Page<ForgeWorkItem>> {
+    const pageNo = q.page || 1;
+    const perPage = Math.min(100, q.pageSize || 50);
+    const state = q.state === "open" || q.state === "closed" ? q.state : "all";
+    const res = await http.req<unknown>(dialect.paths.pulls(repo.path), {
+      query: tokenQuery(cfg, {
+        page: pageNo,
+        per_page: perPage,
+        state,
+        ...(q.keyword?.trim() ? { q: q.keyword.trim() } : {}),
+        ...(q.author ? { author: q.author } : {}),
+      }),
+    });
+    const items = (Array.isArray(res.data) ? res.data : []).map((i) => mapPullRequest(i as Record<string, unknown>, repoScope(repo)));
+    return pageOf(items, res.headers, pageNo, perPage);
+  }
+
+  async function getPullRequest(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
+    const raw = await http.json<Record<string, unknown>>(pullPath(repo.path, id), { query: tokenQuery(cfg) });
+    return mapPullRequest(raw, repoScope(repo));
+  }
+
+  async function pullRequestComments(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeComment[]> {
+    /* Pull requests have their own number space (issue #N may not exist) and own comment endpoint. */
+    const raw = await http.json<unknown>(pullCommentsPath(repo.path, id), { query: tokenQuery(cfg, { per_page: 100 }) });
+    return (Array.isArray(raw) ? raw : []).map(mapV5Comment);
+  }
+
+  async function addPullRequestComment(cfg: ProviderConfig, repo: ForgeRepo, id: string, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+    const raw = await http.json<unknown>(pullCommentsPath(repo.path, id), {
+      method: "POST",
+      query: tokenQuery(cfg),
+      body: { body },
+    });
+    return mapV5Comment(raw);
+  }
+
+  async function setPullRequestState(cfg: ProviderConfig, repo: ForgeRepo, id: string, state: "open" | "closed", http = httpFor(cfg)): Promise<ForgeWorkItem> {
+    const raw = await http.json<Record<string, unknown>>(pullPath(repo.path, id), {
+      method: "PATCH",
+      query: tokenQuery(cfg),
+      body: { state },
+    });
+    return mapPullRequest(raw, repoScope(repo));
+  }
+
+  async function mergePullRequest(
+    cfg: ProviderConfig,
+    repo: ForgeRepo,
+    id: string,
+    input: { mergeMethod?: "merge" | "squash" | "rebase" } = {},
+    http = httpFor(cfg),
+  ): Promise<ForgeWorkItem> {
+    const method = input.mergeMethod === "squash" ? "squash" : input.mergeMethod === "rebase" ? "rebase" : "merge";
+    await http.json<unknown>(`${pullPath(repo.path, id)}/merge`, {
+      method: "PUT",
+      query: tokenQuery(cfg),
+      body: { merge_method: method },
+    });
+    return getPullRequest(cfg, repo, id, http);
+  }
+
+  async function createPullRequest(
+    cfg: ProviderConfig,
+    repo: ForgeRepo,
+    input: { sourceBranch: string; targetBranch: string; title: string; description?: string },
+    http = httpFor(cfg),
+  ): Promise<ForgeWorkItem> {
+    const raw = await http.json<Record<string, unknown>>(dialect.paths.pulls(repo.path), {
+      method: "POST",
+      query: tokenQuery(cfg),
+      body: { title: input.title, head: input.sourceBranch, base: input.targetBranch, ...(input.description ? { body: input.description } : {}) },
+    });
+    return mapPullRequest(raw, repoScope(repo));
+  }
+
   return {
     DEFAULT_BASE_URL,
     ALLOWED_HOSTS: dialect.allowedHosts,
@@ -616,6 +741,13 @@ export function createV5Api(dialect: V5Dialect) {
     listBranches,
     listWorkItems,
     getWorkItem,
+    listPullRequests,
+    getPullRequest,
+    pullRequestComments,
+    addPullRequestComment,
+    setPullRequestState,
+    mergePullRequest,
+    createPullRequest,
     counts,
     listComments,
     listActivities,
@@ -624,7 +756,7 @@ export function createV5Api(dialect: V5Dialect) {
     listCommits,
     getCommit,
     /* exported for tests */
-    _internals: { splitRepo, mapRepo, mapIssue, ts, encPath, pageOf },
+    _internals: { splitRepo, mapRepo, mapIssue, mapPullRequest, ts, encPath, pageOf },
   };
 }
 

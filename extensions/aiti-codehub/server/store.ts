@@ -34,6 +34,8 @@ export interface RecentEntry {
   /** Work item scope so a recent entry can reopen the detail without a search. */
   scopeKind?: "project" | "repo";
   scopeId?: string;
+  /** Item kind inside a work item recent: issue (default), pr or discussion. */
+  itemKind?: "issue" | "pr" | "discussion";
   at: number;
   count: number;
 }

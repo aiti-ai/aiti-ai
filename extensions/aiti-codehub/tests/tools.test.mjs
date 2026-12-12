@@ -31,6 +31,15 @@ registry.register({
   code: {
     listRepos: async () => ({ items: [], page: 1, pageSize: 50, hasMore: false }),
     listBranches: async () => ({ items: [], page: 1, pageSize: 50, hasMore: false }),
+    listPullRequests: async (_c, _h, repo) => ({
+      items: [{ id: "5", key: "5", title: "PR five", type: "PR", kind: "pr", status: "open", state: "open", tags: [], scope: { kind: "repo", id: repo.path, label: repo.path }, pr: { sourceBranch: "feat/x", targetBranch: "main" } }],
+      page: 1, pageSize: 50, hasMore: false,
+    }),
+    getPullRequest: async (_c, _h, repo, id) => ({ id, key: id, title: `PR ${id}`, type: "PR", kind: "pr", status: "open", state: "open", tags: [], pr: { sourceBranch: "feat/x", targetBranch: "main" }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    addPullRequestComment: async (_c, _h, _r, _id, body) => ({ id: "pc", body }),
+    mergePullRequest: async (_c, _h, repo, id) => ({ id, key: id, title: `PR ${id}`, type: "PR", kind: "pr", status: "merged", state: "other", tags: [], pr: { sourceBranch: "feat/x", targetBranch: "main", merged: true }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    setPullRequestState: async (_c, _h, repo, id, state) => ({ id, key: id, title: `PR ${id}`, type: "PR", kind: "pr", status: state, state: state === "closed" ? "closed" : "open", tags: [], pr: { sourceBranch: "feat/x", targetBranch: "main" }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    createPullRequest: async (_c, _h, repo, input) => ({ id: "9", key: "9", title: input.title, type: "PR", kind: "pr", status: "open", state: "open", tags: [], pr: { sourceBranch: input.sourceBranch, targetBranch: input.targetBranch }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
   },
 });
 
@@ -64,6 +73,32 @@ test("write tools require confirm=true", async () => {
   assert.equal(branch.isError, true);
   const mr = await tool("aiti_codehub_mr_create").execute("id", { provider: "fake", repoPath: "o/r", sourceBranch: "a", targetBranch: "b", title: "t" });
   assert.equal(mr.isError, true);
+});
+
+test("pr read tools return normalized items", async () => {
+  const list = await tool("aiti_codehub_prs").execute("id", { provider: "fake", repoPath: "o/r" });
+  const listData = JSON.parse(list.content[0].text);
+  assert.equal(listData.ok, true);
+  assert.equal(listData.items[0].kind, "pr");
+  assert.equal(listData.items[0].pr.sourceBranch, "feat/x");
+  const one = await tool("aiti_codehub_pr").execute("id", { provider: "fake", repoPath: "o/r", id: "5" });
+  assert.equal(JSON.parse(one.content[0].text).item.key, "5");
+});
+
+test("pull request write tools require confirm=true, then write", async () => {
+  const cases = [
+    ["aiti_codehub_pr_comment", { provider: "fake", repoPath: "o/r", id: "5", body: "hi" }],
+    ["aiti_codehub_pr_create", { provider: "fake", repoPath: "o/r", sourceBranch: "a", targetBranch: "b", title: "t" }],
+    ["aiti_codehub_pr_merge", { provider: "fake", repoPath: "o/r", id: "5" }],
+    ["aiti_codehub_pr_state", { provider: "fake", repoPath: "o/r", id: "5", state: "closed" }],
+    ["aiti_codehub_discussion_comment", { provider: "fake", repoPath: "o/r", id: "3", body: "hi" }],
+  ];
+  for (const [name, params] of cases) {
+    const r = await tool(name).execute("id", params);
+    assert.equal(r.isError, true, name + " must require confirm");
+  }
+  const merged = await tool("aiti_codehub_pr_merge").execute("id", { provider: "fake", repoPath: "o/r", id: "5", confirm: true });
+  assert.equal(JSON.parse(merged.content[0].text).item.state, "other");
 });
 
 test("account resolves to the instance and unknown accounts fail", async () => {

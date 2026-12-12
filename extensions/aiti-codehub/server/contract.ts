@@ -91,6 +91,24 @@ export interface ForgeWorkItem {
   type: string;
   status: string;
   state: WorkItemState;
+  /** Entry kind; absent means "issue". PR/MR entries use "pr", GitHub Discussions use "discussion". */
+  kind?: "issue" | "pr" | "discussion";
+  /** Structured PR/MR extras when kind === "pr" (all optional; providers fill what they expose). */
+  pr?: {
+    sourceBranch: string;
+    targetBranch: string;
+    draft?: boolean;
+    /** Display flag; `state` stays normalized to open/closed/other. */
+    merged?: boolean;
+    /** null = the platform did not report mergeability. */
+    mergeable?: boolean | null;
+    /** GitHub review decision: approved | changes_requested | review_required. */
+    reviewDecision?: string;
+    additions?: number;
+    deletions?: number;
+    changedFiles?: number;
+    commitCount?: number;
+  };
   statusStage?: string;
   assignee?: string;
   creator?: string;
@@ -207,6 +225,31 @@ export interface Page<T> {
   pageSize: number;
   total?: number;
   hasMore: boolean;
+}
+
+/** Query for the code-surface pull request list (state includes merged via provider mapping). */
+export interface ForgePullRequestListQuery {
+  state?: "open" | "closed" | "all";
+  keyword?: string;
+  author?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/** Query for the GitHub Discussions list. */
+export interface ForgeDiscussionListQuery {
+  keyword?: string;
+  category?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/** One GitHub Discussions category (create-form picker; GraphQL-only endpoint). */
+export interface ForgeDiscussionCategory {
+  id: string;
+  name: string;
+  description?: string;
+  emoji?: string;
 }
 
 export const emptyPage = <T>(page = 1, pageSize = 50): Page<T> => ({
@@ -412,7 +455,12 @@ export interface ProviderCapabilities {
     namespaces: boolean;
     repos: boolean;
     branches: boolean;
+    /** Legacy MR-create semantics (Yunxiao / CODING). */
     mergeRequests: "read" | "write" | false;
+    /** Pull request / MR full surface. Absent means false (third-party providers stay unchanged). */
+    pullRequests?: "read" | "write" | false;
+    /** GitHub Discussions. Absent means false. */
+    discussions?: "read" | "write" | false;
     /** Extra repository browsing sources (repos surface view switch). */
     views?: { forks?: boolean; starred?: boolean; search?: boolean };
   };
@@ -449,6 +497,22 @@ export interface ProviderCode {
   getRepo?(cfg: ProviderConfig, http: Http, id: string): Promise<ForgeRepo>;
   listBranches(cfg: ProviderConfig, http: Http, repo: ForgeRepo, page?: { page?: number; pageSize?: number; q?: string }): Promise<Page<ForgeBranch>>;
   createMR?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, input: { sourceBranch: string; targetBranch: string; title: string; description?: string; workItemIds?: string[] }): Promise<ForgeMR>;
+  /* ── pull requests / merge requests (capability: pullRequests) ── */
+  listPullRequests?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, q: ForgePullRequestListQuery): Promise<Page<ForgeWorkItem>>;
+  getPullRequest?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string): Promise<ForgeWorkItem>;
+  pullRequestComments?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string): Promise<ForgeComment[]>;
+  addPullRequestComment?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string, body: string): Promise<ForgeComment>;
+  /** Close / reopen. */
+  setPullRequestState?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string, state: "open" | "closed"): Promise<ForgeWorkItem>;
+  mergePullRequest?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string, input?: { mergeMethod?: "merge" | "squash" | "rebase" }): Promise<ForgeWorkItem>;
+  createPullRequest?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, input: { sourceBranch: string; targetBranch: string; title: string; description?: string }): Promise<ForgeWorkItem>;
+  /* ── discussions (capability: discussions; GitHub only) ── */
+  listDiscussions?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, q: ForgeDiscussionListQuery): Promise<Page<ForgeWorkItem>>;
+  getDiscussion?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string): Promise<ForgeWorkItem>;
+  discussionComments?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string): Promise<ForgeComment[]>;
+  addDiscussionComment?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, id: string, body: string): Promise<ForgeComment>;
+  createDiscussion?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, input: { title: string; body: string; categoryId: string }): Promise<ForgeWorkItem>;
+  discussionCategories?(cfg: ProviderConfig, http: Http, repo: ForgeRepo): Promise<ForgeDiscussionCategory[]>;
   cloneUrls?(repo: ForgeRepo): { ssh?: string; http?: string } | null;
   /** Read-only repository browsing. */
   listTree?(cfg: ProviderConfig, http: Http, repo: ForgeRepo, q: { ref?: string; path?: string }): Promise<ForgeTreeEntry[]>;

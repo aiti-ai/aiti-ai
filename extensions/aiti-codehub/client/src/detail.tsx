@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, t } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock-lite";
 /* In-page confirm (never window.confirm): a git write must be an explicit choice. */
 import { uiConfirm } from "../../../_shared/ui-dialogs";
-import { getActivity, getWorkItem, markUsage, type Activity, type Scope, type WorkItem } from "./api";
+import { addDiscussionComment, addPullRequestComment, getActivity, getWorkItem, markUsage, mergePullRequest, setPullRequestState, type Activity, type Repo, type Scope, type WorkItem } from "./api";
 import { aliasOf, loadConfig, platformLabelOf } from "./store";
 import { apiUrl, currentCwd, extSvc, setComposer, stageNewSession } from "./host-shim";
 import { submitPick, usePickMode } from "./workitem-picker";
@@ -72,7 +72,12 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
   const [usage, setUsage] = useState<any>(null);
+  const [commentText, setCommentText] = useState("");
   const aliveRef = useRef(true);
+
+  const itemKind = stub.kind === "pr" || stub.kind === "discussion" ? stub.kind : undefined;
+  const repoOfScope = (): Repo => ({ id: scope.id, name: scope.id.split("/").pop() || scope.id, path: scope.id });
+  const canComment = !!itemKind && scope.kind === "repo";
 
   async function load(refresh = false): Promise<void> {
     setLoading(true);
@@ -81,8 +86,8 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
     setPlatformNote(null);
     try {
       const [a, b] = await Promise.all([
-        getWorkItem(provider, scope, stub.id),
-        getActivity(provider, scope, stub.id, refresh),
+        getWorkItem(provider, scope, stub.id, itemKind),
+        getActivity(provider, scope, stub.id, refresh, itemKind),
       ]);
       if (!aliveRef.current) return;
       setItem(a.item);
@@ -268,6 +273,58 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
     try { window.open(url, "_blank", "noopener,noreferrer"); } catch { /* ignore */ }
   }
 
+  async function sendComment(): Promise<void> {
+    const text = commentText.trim();
+    if (!text || !itemKind) return;
+    setBusy("comment");
+    try {
+      if (itemKind === "pr") await addPullRequestComment(provider, repoOfScope(), stub.id, text);
+      else await addDiscussionComment(provider, repoOfScope(), stub.id, text);
+      setCommentText("");
+      toast(t("ch.pr.commentDone"));
+      await load(true);
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function mergePr(): Promise<void> {
+    if (!item) return;
+    const confirmed = await uiConfirm({
+      title: t("ch.pr.mergeConfirmTitle"),
+      message: t("ch.pr.mergeConfirm", { key: item.key }),
+      confirmText: t("ch.pr.merge"),
+    });
+    if (!confirmed) return;
+    setBusy("merge");
+    try {
+      await mergePullRequest(provider, repoOfScope(), item.id);
+      toast(t("ch.pr.mergeDone"));
+      await load(true);
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function togglePrState(): Promise<void> {
+    if (!item) return;
+    const next: "open" | "closed" = item.state === "closed" ? "open" : "closed";
+    setBusy("state");
+    try {
+      await setPullRequestState(provider, repoOfScope(), item.id, next);
+      toast(t(next === "open" ? "ch.pr.reopenDone" : "ch.pr.closeDone"));
+      await load(true);
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const it = item || stub;
 
   return (
@@ -279,6 +336,12 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         <Btn small onClick={() => void writeCommit()} title={t("ch.detail.writeCommitTip")}><Ic paths={ICONS.commit} /> {t("ch.detail.writeCommit")}</Btn>
         <Btn small onClick={() => void createBranch()} disabled={busy === "branch"} title={t("ch.detail.branchTip")}><Ic paths={ICONS.branch} /> {busy === "branch" ? t("ch.detail.branchCreating") : t("ch.detail.branchCreate")}</Btn>
         <span style={{ width: 1, height: 18, background: "var(--border, #3a3a3a)", margin: "0 2px" }} />
+        {it.kind === "pr" && !it.pr?.merged ? (
+          <>
+            <Btn small onClick={() => void mergePr()} disabled={busy === "merge"}><Ic paths={ICONS.commit} /> {busy === "merge" ? t("ch.pr.merging") : t("ch.pr.merge")}</Btn>
+            <Btn small onClick={() => void togglePrState()} disabled={busy === "state"}>{it.state === "closed" ? t("ch.pr.reopen") : t("ch.pr.close")}</Btn>
+          </>
+        ) : null}
         <Btn small onClick={() => void stageItem("current")} disabled={busy === "note"} title={t("ch.detail.sendCurrentTip")}><Ic paths={ICONS.send} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendCurrent")}</Btn>
         <Btn small onClick={() => void stageItem("new")} disabled={busy === "note"} title={t("ch.detail.sendNewTip")}><Ic paths={ICONS.robot} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendNew")}</Btn>
         <span style={{ flex: 1 }} />
@@ -296,6 +359,17 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
           <span style={{ fontSize: 15, fontWeight: 600, marginRight: 6 }}>#{it.key} {it.title}</span>
           <StateBadge state={it.state} status={it.status} />
+          {it.kind === "pr" && it.pr ? (
+            <>
+              {it.pr.sourceBranch ? <Tag title={t("ch.pr.branches")}>{`${it.pr.sourceBranch} → ${it.pr.targetBranch || "?"}`}</Tag> : null}
+              {it.pr.draft ? <Tag>{t("ch.pr.draft")}</Tag> : null}
+              {it.pr.merged ? <Tag>{t("ch.pr.merged")}</Tag> : null}
+              {it.pr.mergeable === false ? <Tag>{t("ch.pr.conflict")}</Tag> : null}
+              {typeof it.pr.additions === "number" ? <Tag>{`+${it.pr.additions} −${it.pr.deletions || 0}`}</Tag> : null}
+              {typeof it.pr.changedFiles === "number" ? <Tag>{t("ch.pr.changedFiles", { n: it.pr.changedFiles })}</Tag> : null}
+              {typeof it.pr.commitCount === "number" ? <Tag>{t("ch.pr.commits", { n: it.pr.commitCount })}</Tag> : null}
+            </>
+          ) : null}
           {it.type ? <Tag>{it.type}</Tag> : null}
           {it.priority ? <Tag>P{it.priority}</Tag> : null}
           {it.assignee ? <Tag>@{it.assignee}</Tag> : null}
@@ -376,6 +450,24 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
           </div>
         ))}
         {truncated ? <div style={S.muted}>{t("ch.activity.truncated")}</div> : null}
+
+        {canComment ? (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ ...S.sectionTitle }}>{t("ch.pr.commentTitle")}</div>
+            <textarea
+              value={commentText}
+              onChange={(e: any) => setCommentText(e.target.value)}
+              placeholder={t("ch.pr.commentPlaceholder")}
+              rows={3}
+              style={{ width: "100%", boxSizing: "border-box", resize: "vertical", font: "inherit", fontSize: 12, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border, #3a3a3a)", background: "var(--bg-input, transparent)", color: "inherit" }}
+            />
+            <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+              <Btn small primary disabled={!commentText.trim() || busy === "comment"} onClick={() => void sendComment()}>
+                {busy === "comment" ? t("ch.pr.commentSending") : t("ch.pr.commentSend")}
+              </Btn>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

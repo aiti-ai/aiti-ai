@@ -133,7 +133,7 @@ test("gitea: commit diff is parsed from the unified diff endpoint", async () => 
   assert.equal(d.stats.additions, 2);
 });
 
-test("gitea: issues map labels/assignee and keep the local keyword guard", async () => {
+test("gitea: issues map labels/assignee and keep pull requests tagged", async () => {
   const http = fakeHttp({
     "/repos/o/r/issues": [
       { id: 5, number: 5, title: "登录失败", state: "open", user: { login: "bob" }, assignee: { login: "amy" }, labels: [{ name: "bug" }], body: "x", html_url: "https://g/o/r/issues/5", pull_request: null },
@@ -143,13 +143,14 @@ test("gitea: issues map labels/assignee and keep the local keyword guard", async
   });
   const scope = { kind: "repo", id: "o/r", label: "o/r" };
   const page = await gitea.listWorkItems({ baseUrl: "https://g.example", token: "t" }, scope, { keyword: "登录", excludeTerminal: true }, {}, http);
-  assert.equal(page.items.length, 1);
+  assert.equal(page.items.length, 2);
   assert.equal(page.items[0].key, "5");
   assert.equal(page.items[0].assignee, "amy");
   assert.deepEqual(page.items[0].tags, ["bug"]);
+  assert.equal(page.items[1].kind, "pr");
+  assert.equal(page.items[1].type, "PR");
   assert.equal(http.calls[0].opts.query.q, "登录");
   assert.equal(http.calls[0].opts.query.state, "open");
-  assert.equal(http.calls[0].opts.query.type, "issues");
 });
 
 test("gitea: comments keep the markdown body and author", async () => {
@@ -168,4 +169,17 @@ test("gitea: the provider requires an instance URL in its PAT form", () => {
   assert.equal(d.fields[0].required, true);
   assert.equal(giteaProvider.allowsCustomBaseUrl, true);
   assert.equal(giteaProvider.capabilities.workItems.scope, "repo");
+});
+
+test("gitea: merge sends the Do body and re-reads the pull request", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/pulls/7/merge": { merged: true },
+    "/repos/o/r/pulls/7": { number: 7, title: "PR", state: "closed", merged: true, head: { ref: "a" }, base: { ref: "b" } },
+  });
+  const pr = await gitea.mergePullRequest({ baseUrl: "https://g.example", token: "t" }, { id: "o/r", name: "r", path: "o/r" }, "7", { mergeMethod: "squash" }, http);
+  const call = http.calls.find((c) => c.path === "/repos/o/r/pulls/7/merge");
+  assert.equal(call.opts.method, "POST");
+  assert.equal(call.opts.body.Do, "squash");
+  assert.equal(pr.pr.merged, true);
+  assert.equal(pr.state, "other");
 });

@@ -6,6 +6,7 @@ import { apiUrl, useEffect, useMemo, useRef, useState, t } from "./host-shim";
 import {
   fetchCounts,
   getState,
+  getWorkItem,
   listScopes,
   getWorkItem,
   listWorkItems,
@@ -298,8 +299,9 @@ export function WorkItemsPanel() {
   async function pickRecentRow(r: any): Promise<void> {
     if (!r?.scopeId) { toast(t("ch.wi.recentMissingScope")); return; }
     const rs = { kind: r.scopeKind === "repo" ? "repo" : "project", id: String(r.scopeId), label: String(r.sub || r.scopeId) } as Scope;
+    const itemKind = r.itemKind === "pr" || r.itemKind === "discussion" ? r.itemKind : undefined;
     try {
-      const full = await getWorkItem(String(r.provider), rs, String(r.id));
+      const full = await getWorkItem(String(r.provider), rs, String(r.id), itemKind);
       await submitPick(full.item, String(r.provider));
     } catch { /* keep the pick active; the row click opens the detail instead */ }
   }
@@ -480,7 +482,7 @@ export function WorkItemsPanel() {
                 const stubTarget = {
                   provider: String(r.provider),
                   scope: { kind: r.scopeKind === "repo" ? "repo" : "project", id: String(r.scopeId), label: String(r.sub || r.scopeId) } as Scope,
-                  item: { id: String(r.id), key: String(rKey), title: String(rTitle), type: "", status: "", state: "other", tags: [], scope: { kind: r.scopeKind === "repo" ? "repo" : "project", id: String(r.scopeId), label: String(r.sub || "") } } as WorkItem,
+                  item: { id: String(r.id), key: String(rKey), title: String(rTitle), type: "", status: "", state: "other", tags: [], kind: r.itemKind === "pr" || r.itemKind === "discussion" ? r.itemKind : undefined, scope: { kind: r.scopeKind === "repo" ? "repo" : "project", id: String(r.scopeId), label: String(r.sub || "") } } as WorkItem,
                 };
                 if (isPickMode()) { openPickDetail(stubTarget); return; }
                 openWorkItem(stubTarget);
@@ -511,6 +513,7 @@ function WorkItemRow(p: { item: WorkItem; usage?: any; narrow?: boolean; onClick
   const meta = (
     <>
       {it.type ? <Tag>{it.type}</Tag> : null}
+      {it.pr?.merged ? <Tag>{t("ch.pr.merged")}</Tag> : null}
       <StateBadge state={it.state} status={it.status} />
       {p.usage?.sentToAIAt ? <Tag title={t("ch.wi.tagSentAI")}>AI</Tag> : null}
       {p.usage?.pastedAt ? <Tag title={t("ch.wi.tagPasted")}>✎</Tag> : null}

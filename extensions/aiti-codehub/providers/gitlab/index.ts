@@ -5,7 +5,10 @@ import { DEFAULT_TEMPLATES, type ForgeProvider } from "../../server/contract.ts"
 import {
   ALLOWED_HOSTS,
   DEFAULT_BASE_URL,
+  addPullRequestComment,
   counts,
+  createPullRequest,
+  getPullRequest,
   getRepo,
   httpFor,
   getWorkItem,
@@ -19,10 +22,14 @@ import {
   listComments,
   listForks,
   listNamespaces,
+  listPullRequests,
   listRepos,
   listStarred,
   listWorkItems,
+  mergePullRequest,
+  pullRequestComments,
   searchRepos,
+  setPullRequestState,
 } from "./api.ts";
 import { gitlabOAuth } from "./oauth.ts";
 
@@ -57,7 +64,7 @@ export const gitlabProvider: ForgeProvider = {
         { key: "assignee", kind: "user", label: "Assignee" },
       ],
     },
-    code: { namespaces: true, repos: true, branches: true, mergeRequests: false, views: { forks: true, starred: true, search: true } },
+    code: { namespaces: true, repos: true, branches: true, mergeRequests: false, pullRequests: "write", views: { forks: true, starred: true, search: true } },
     auth: ["pat", "oauth"],
     clone: ["ssh", "https"],
   },
@@ -107,6 +114,13 @@ export const gitlabProvider: ForgeProvider = {
     listStarred: (cfg, http, page) => listStarred(cfg, page || {}, http),
     listForks: (cfg, http, page) => listForks(cfg, page || {}, http),
     searchRepos: (cfg, http, q, page) => searchRepos(cfg, q, page || {}, http),
+    listPullRequests: (cfg, http, repo, q) => listPullRequests(cfg, repo, q, http),
+    getPullRequest: (cfg, http, repo, id) => getPullRequest(cfg, repo, id, http),
+    pullRequestComments: (cfg, http, repo, id) => pullRequestComments(cfg, repo, id, http),
+    addPullRequestComment: (cfg, http, repo, id, body) => addPullRequestComment(cfg, repo, id, body, http),
+    setPullRequestState: (cfg, http, repo, id, state) => setPullRequestState(cfg, repo, id, state, http),
+    mergePullRequest: (cfg, http, repo, id, input) => mergePullRequest(cfg, repo, id, input || {}, http),
+    createPullRequest: (cfg, http, repo, input) => createPullRequest(cfg, repo, input, http),
     cloneUrls: (repo) => ({ ssh: repo.cloneSsh, http: repo.cloneHttp }),
   },
 

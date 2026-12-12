@@ -1,9 +1,12 @@
 /**
- * Merge request dialog (Yunxiao only in this version).
+ * Merge request / pull request dialog. The provider capability decides which write
+ * runs: pullRequests === "write" → createPullRequest (GitHub/Gitee/GitLab/Gitea),
+ * otherwise the legacy createMR (Yunxiao / CODING).
  */
 import { useEffect, useState, t } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock-lite";
-import { createMR, listBranches, type Branch, type Repo } from "./api";
+import { createMR, createPullRequest, listBranches, type Branch, type Repo } from "./api";
+import { cachedProviders, loadConfig } from "./store";
 import { Btn, ErrBox, FloatShell, friendlyError, Input, Select, S, Spinner, toast, useLocaleTick } from "./ui";
 import { MR_KEY } from "./keys";
 
@@ -55,6 +58,19 @@ function MRForm(p: { target: MRTarget; onDone: () => void }) {
   const [workItemIds, setWorkItemIds] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [usePr, setUsePr] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void loadConfig()
+      .then(() => {
+        if (!alive) return;
+        const info = cachedProviders().find((x) => x.id === provider);
+        setUsePr(info?.capabilities?.code?.pullRequests === "write");
+      })
+      .catch(() => { /* keep legacy MR mode */ });
+    return () => { alive = false; };
+  }, [provider]);
 
   useEffect(() => {
     let alive = true;
@@ -82,6 +98,22 @@ function MRForm(p: { target: MRTarget; onDone: () => void }) {
     setBusy(true);
     setErr(null);
     try {
+      if (usePr) {
+        const r = await createPullRequest({
+          provider,
+          repo,
+          sourceBranch: source.trim(),
+          targetBranch: targetBranch.trim(),
+          title: title.trim(),
+          description: description.trim() || undefined,
+        });
+        toast(t("ch.pr.created"));
+        if (r.pr?.webUrl) {
+          try { window.open(r.pr.webUrl, "_blank", "noopener,noreferrer"); } catch { /* ignore */ }
+        }
+        p.onDone();
+        return;
+      }
       const r = await createMR({
         provider,
         repo,
@@ -134,8 +166,7 @@ function MRForm(p: { target: MRTarget; onDone: () => void }) {
       <div>
         <label style={S.label}>{t("ch.mr.relatedItems")}</label>
         <Input value={workItemIds} onChange={setWorkItemIds} placeholder={t("ch.mr.itemsPh")} />
-      </div>
-      {err ? <ErrBox text={err} /> : null}
+      </div>      {err ? <ErrBox text={err} /> : null}
       <div style={{ display: "flex", gap: 8 }}>
         <Btn primary small onClick={() => void submit()} disabled={busy}>{busy ? t("ch.mr.creating") : t("ch.mr.create")}</Btn>
       </div>

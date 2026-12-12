@@ -218,6 +218,21 @@ export interface WorkItem {
   id: string;
   key: string;
   number?: number;
+  /** Entry kind: issue (default), pr (PR/MR) or discussion (GitHub only). */
+  kind?: "issue" | "pr" | "discussion";
+  /** Structured PR extras when kind === "pr". */
+  pr?: {
+    sourceBranch: string;
+    targetBranch: string;
+    draft?: boolean;
+    merged?: boolean;
+    mergeable?: boolean | null;
+    reviewDecision?: string;
+    additions?: number;
+    deletions?: number;
+    changedFiles?: number;
+    commitCount?: number;
+  };
   title: string;
   type: string;
   status: string;
@@ -283,8 +298,8 @@ export async function listWorkItems(query: WorkItemQuery): Promise<Page<WorkItem
   })}`);
 }
 
-export async function getWorkItem(provider: string, scope: Scope, id: string): Promise<{ item: WorkItem; usage: any }> {
-  return request(`/workitems/${encodeURIComponent(id)}${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label })}`);
+export async function getWorkItem(provider: string, scope: Scope, id: string, kind?: "pr" | "discussion"): Promise<{ item: WorkItem; usage: any }> {
+  return request(`/workitems/${encodeURIComponent(id)}${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, kind })}`);
 }
 
 export interface ActivityField {
@@ -317,8 +332,8 @@ export interface ActivityPayload {
   cached?: boolean;
 }
 
-export async function getActivity(provider: string, scope: Scope, id: string, refresh = false): Promise<ActivityPayload> {
-  return request(`/workitems/${encodeURIComponent(id)}/activity${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, refresh: refresh ? "1" : undefined })}`);
+export async function getActivity(provider: string, scope: Scope, id: string, refresh = false, kind?: "pr" | "discussion"): Promise<ActivityPayload> {
+  return request(`/workitems/${encodeURIComponent(id)}/activity${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, refresh: refresh ? "1" : undefined, kind })}`);
 }
 
 /* ── code ── */
@@ -498,6 +513,105 @@ export async function createMR(body: {
   workItemIds?: string[];
 }): Promise<{ mr: any }> {
   return request(`/code/mr`, { method: "POST", body });
+}
+
+/* ── pull requests / discussions ── */
+
+export async function listPullRequests(query: {
+  provider: string;
+  repo: Repo;
+  state?: string;
+  keyword?: string;
+  author?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<Page<WorkItem>> {
+  return request(`/pullrequests${qs({
+    provider: query.provider,
+    repoId: query.repo.id,
+    repoPath: query.repo.path,
+    repoName: query.repo.name,
+    defaultBranch: query.repo.defaultBranch,
+    state: query.state,
+    keyword: query.keyword,
+    author: query.author,
+    page: query.page,
+    pageSize: query.pageSize,
+  })}`);
+}
+
+export async function getPullRequest(provider: string, repo: Repo, id: string): Promise<{ item: WorkItem; usage: any }> {
+  return request(`/pullrequests/${encodeURIComponent(id)}${qs({ provider, repoId: repo.id, repoPath: repo.path, repoName: repo.name })}`);
+}
+
+export async function pullRequestComments(provider: string, repo: Repo, id: string): Promise<{ comments: any[] }> {
+  return request(`/pullrequests/${encodeURIComponent(id)}/comments${qs({ provider, repoPath: repo.path })}`);
+}
+
+export async function addPullRequestComment(provider: string, repo: Repo, id: string, body: string): Promise<{ comment: any }> {
+  return request(`/pullrequests/${encodeURIComponent(id)}/comments${qs({ provider, repoPath: repo.path })}`, { method: "POST", body: { body } });
+}
+
+export async function mergePullRequest(provider: string, repo: Repo, id: string, mergeMethod?: "merge" | "squash" | "rebase"): Promise<{ pr: WorkItem }> {
+  return request(`/pullrequests/${encodeURIComponent(id)}/merge${qs({ provider, repoPath: repo.path })}`, { method: "POST", body: mergeMethod ? { mergeMethod } : {} });
+}
+
+export async function setPullRequestState(provider: string, repo: Repo, id: string, state: "open" | "closed"): Promise<{ pr: WorkItem }> {
+  return request(`/pullrequests/${encodeURIComponent(id)}/state${qs({ provider, repoPath: repo.path })}`, { method: "POST", body: { state } });
+}
+
+export async function createPullRequest(body: {
+  provider: string;
+  repo: Repo;
+  sourceBranch: string;
+  targetBranch: string;
+  title: string;
+  description?: string;
+}): Promise<{ pr: WorkItem }> {
+  return request(`/pullrequests${qs({ provider: body.provider, repoPath: body.repo.path, repoId: body.repo.id, repoName: body.repo.name })}`, {
+    method: "POST",
+    body: { sourceBranch: body.sourceBranch, targetBranch: body.targetBranch, title: body.title, description: body.description },
+  });
+}
+
+export async function listDiscussions(query: { provider: string; repo: Repo; keyword?: string; category?: string; page?: number; pageSize?: number }): Promise<Page<WorkItem>> {
+  return request(`/discussions${qs({
+    provider: query.provider,
+    repoId: query.repo.id,
+    repoPath: query.repo.path,
+    repoName: query.repo.name,
+    keyword: query.keyword,
+    category: query.category,
+    page: query.page,
+    pageSize: query.pageSize,
+  })}`);
+}
+
+export async function getDiscussion(provider: string, repo: Repo, id: string): Promise<{ item: WorkItem; usage: any }> {
+  return request(`/discussions/${encodeURIComponent(id)}${qs({ provider, repoId: repo.id, repoPath: repo.path, repoName: repo.name })}`);
+}
+
+export async function discussionComments(provider: string, repo: Repo, id: string): Promise<{ comments: any[] }> {
+  return request(`/discussions/${encodeURIComponent(id)}/comments${qs({ provider, repoPath: repo.path })}`);
+}
+
+export async function addDiscussionComment(provider: string, repo: Repo, id: string, body: string): Promise<{ comment: any }> {
+  return request(`/discussions/${encodeURIComponent(id)}/comments${qs({ provider, repoPath: repo.path })}`, { method: "POST", body: { body } });
+}
+
+export async function createDiscussion(provider: string, repo: Repo, input: { title: string; body: string; categoryId: string }): Promise<{ discussion: WorkItem }> {
+  return request(`/discussions${qs({ provider, repoPath: repo.path, repoId: repo.id, repoName: repo.name })}`, { method: "POST", body: input });
+}
+
+export interface DiscussionCategory {
+  id: string;
+  name: string;
+  description?: string;
+  emoji?: string;
+}
+
+export async function discussionCategories(provider: string, repo: Repo): Promise<{ categories: DiscussionCategory[] }> {
+  return request(`/discussions/categories${qs({ provider, repoPath: repo.path, repoId: repo.id, repoName: repo.name })}`);
 }
 
 /* ── state ── */

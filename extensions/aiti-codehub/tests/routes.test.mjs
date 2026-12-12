@@ -23,7 +23,7 @@ const fakeProvider = {
     auth: ["pat"],
     clone: ["https"],
     workItems: { scope: "repo", comments: true, filters: [{ key: "keyword", kind: "text" }] },
-    code: { namespaces: false, repos: true, branches: false, mergeRequests: false },
+    code: { namespaces: false, repos: true, branches: false, mergeRequests: false, pullRequests: "write", discussions: "write" },
   },
   auth: {
     pat: {
@@ -59,6 +59,20 @@ const fakeProvider = {
     getFile: async (_c, _h, _r, q) => ({ content: Buffer.from(q.path === "img.png" ? Buffer.from([0x89, 0x50, 0x4e, 0x47]) : "hi").toString("base64"), encoding: "base64", size: q.path === "img.png" ? 4 : 2 }),
     listCommits: async () => ({ items: [{ sha: "abcdef123", shortSha: "abcdef1", title: "t", message: "t" }], page: 1, pageSize: 30, hasMore: false }),
     getCommit: async () => ({ sha: "abcdef123", shortSha: "abcdef1", title: "t", message: "t", files: [{ path: "a.txt", status: "modified", patch: "+hi" }] }),
+    listPullRequests: async (_c, _h, repo, q) => ({
+      items: [{ id: "5", key: "5", title: "PR five", type: "PR", kind: "pr", status: "open", state: "open", tags: [], scope: { kind: "repo", id: repo.path, label: repo.path }, pr: { sourceBranch: "feat/x", targetBranch: "main" } }],
+      page: q.page || 1, pageSize: q.pageSize || 50, hasMore: false,
+    }),
+    getPullRequest: async (_c, _h, repo, id) => ({ id, key: id, title: `PR ${id}`, type: "PR", kind: "pr", status: "open", state: "open", tags: [], pr: { sourceBranch: "feat/x", targetBranch: "main" }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    pullRequestComments: async () => [{ id: "pc", body: "pr comment" }],
+    addPullRequestComment: async (_c, _h, _r, _id, body) => ({ id: "pc2", body }),
+    mergePullRequest: async (_c, _h, repo, id) => ({ id, key: id, title: `PR ${id}`, type: "PR", kind: "pr", status: "merged", state: "other", tags: [], pr: { sourceBranch: "feat/x", targetBranch: "main", merged: true }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    setPullRequestState: async (_c, _h, repo, id, state) => ({ id, key: id, title: `PR ${id}`, type: "PR", kind: "pr", status: state, state: state === "closed" ? "closed" : "open", tags: [], pr: { sourceBranch: "feat/x", targetBranch: "main" }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    createPullRequest: async (_c, _h, repo, input) => ({ id: "9", key: "9", title: input.title, type: "PR", kind: "pr", status: "open", state: "open", tags: [], pr: { sourceBranch: input.sourceBranch, targetBranch: input.targetBranch }, scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    listDiscussions: async () => ({ items: [{ id: "3", key: "3", title: "D", type: "Discussion", kind: "discussion", status: "open", state: "open", tags: [], scope: { kind: "repo", id: "o/r", label: "o/r" } }], page: 1, pageSize: 50, hasMore: false }),
+    getDiscussion: async (_c, _h, repo, id) => ({ id, key: id, title: `D ${id}`, type: "Discussion", kind: "discussion", status: "open", state: "open", tags: [], scope: { kind: "repo", id: repo.path, label: repo.path } }),
+    discussionComments: async () => [{ id: "dc", body: "d comment" }],
+    addDiscussionComment: async (_c, _h, _r, _id, body) => ({ id: "dc2", body }),
   },
 };
 registry.register(fakeProvider);
@@ -140,6 +154,52 @@ test("code: repos", async () => {
   const { status, data } = await call("GET", ["code", "repos"], { provider: "fake" });
   assert.equal(status, 200);
   assert.equal(data.items[0].path, "o/r");
+});
+
+test("workitem detail dispatches kind=pr to getPullRequest", async () => {
+  const detail = await call("GET", ["workitems", "5"], { provider: "fake", scopeKind: "repo", scopeId: "o/r", scopeLabel: "o/r", kind: "pr" });
+  assert.equal(detail.status, 200);
+  assert.equal(detail.data.item.kind, "pr");
+  assert.equal(detail.data.item.pr.sourceBranch, "feat/x");
+  const state = await call("GET", ["state"]);
+  assert.equal(state.data.recents[0].itemKind, "pr");
+});
+
+test("pull requests: list / detail / comments / merge / state / create", async () => {
+  const list = await call("GET", ["pullrequests"], { provider: "fake", repoPath: "o/r", state: "open" });
+  assert.equal(list.status, 200);
+  assert.equal(list.data.items[0].kind, "pr");
+
+  const detail = await call("GET", ["pullrequests", "5"], { provider: "fake", repoPath: "o/r" });
+  assert.equal(detail.data.item.key, "5");
+
+  const comments = await call("GET", ["pullrequests", "5", "comments"], { provider: "fake", repoPath: "o/r" });
+  assert.equal(comments.data.comments[0].body, "pr comment");
+
+  const comment = await call("POST", ["pullrequests", "5", "comments"], { provider: "fake", repoPath: "o/r" }, { body: "new" });
+  assert.equal(comment.data.comment.body, "new");
+
+  const merge = await call("POST", ["pullrequests", "5", "merge"], { provider: "fake", repoPath: "o/r" }, { mergeMethod: "squash" });
+  assert.equal(merge.data.pr.state, "other");
+
+  const state = await call("POST", ["pullrequests", "5", "state"], { provider: "fake", repoPath: "o/r" }, { state: "closed" });
+  assert.equal(state.data.pr.state, "closed");
+
+  const create = await call("POST", ["pullrequests"], { provider: "fake", repoPath: "o/r" }, { sourceBranch: "feat/x", targetBranch: "main", title: "New" });
+  assert.equal(create.data.pr.title, "New");
+});
+
+test("discussions: list / detail / comments / comment write", async () => {
+  const list = await call("GET", ["discussions"], { provider: "fake", repoPath: "o/r" });
+  assert.equal(list.data.items[0].kind, "discussion");
+  const detail = await call("GET", ["discussions", "3"], { provider: "fake", repoPath: "o/r" });
+  assert.equal(detail.data.item.title, "D 3");
+  const comments = await call("GET", ["discussions", "3", "comments"], { provider: "fake", repoPath: "o/r" });
+  assert.equal(comments.data.comments[0].body, "d comment");
+  const comment = await call("POST", ["discussions", "3", "comments"], { provider: "fake", repoPath: "o/r" }, { body: "hi" });  assert.equal(comment.data.comment.body, "hi");
+  const activity = await call("GET", ["workitems", "3", "activity"], { provider: "fake", scopeKind: "repo", scopeId: "o/r", scopeLabel: "o/r", kind: "discussion" });
+  assert.equal(activity.status, 200);
+  assert.equal(activity.data.activities[0].kind, "comment");
 });
 
 test("unknown route / unknown provider", async () => {

@@ -31,6 +31,11 @@ export default {
     { id: "agentTools.enabled", label: "Agent tools", description: "Expose aiti_codehub_* tools to agent sessions.", group: "AI", default: true },
     { id: "tool.aiti_codehub_branch_create", label: "Tool: create branch", description: "Allow the agent to create git branches for work items (git write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_mr_create", label: "Tool: create merge request", description: "Allow the agent to create merge requests (remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_pr_comment", label: "Tool: PR comment", description: "Allow the agent to comment on pull requests (remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_pr_create", label: "Tool: create pull request", description: "Allow the agent to create pull requests (remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_pr_merge", label: "Tool: merge pull request", description: "Allow the agent to merge pull requests (remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_pr_state", label: "Tool: PR close/reopen", description: "Allow the agent to close or reopen pull requests (remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_discussion_comment", label: "Tool: discussion comment", description: "Allow the agent to comment on GitHub Discussions (remote write).", group: "AI", default: false },
   ],
 
   optionalDependsOn: ["aiti-quickstart", "aiti-folder", "aiti-git-ops", "aiti-float", "aiti-event-bus", "aiti-app-center"],

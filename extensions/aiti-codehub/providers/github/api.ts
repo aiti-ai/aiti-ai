@@ -9,8 +9,11 @@ import {
   type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
+  type ForgeDiscussionCategory,
+  type ForgeDiscussionListQuery,
   type ForgeNamespace,
   type ForgeProvider,
+  type ForgePullRequestListQuery,
   type ForgeRepo,
   type ForgeWorkItem,
   type ForgeWorkItemScope,
@@ -225,12 +228,15 @@ function mapIssue(raw: Record<string, unknown>, scope: ForgeWorkItemScope): Forg
   const labels = Array.isArray(raw.labels) ? (raw.labels as Array<Record<string, unknown>>) : [];
   /* get/comments key on the issue number, not the internal id — use it as id too. */
   const number = Number(raw.number || 0);
+  /* The issues API mixes PRs in; keep them and tag the kind (detail goes to getPullRequest). */
+  const prMeta = raw.pull_request && typeof raw.pull_request === "object" ? (raw.pull_request as Record<string, unknown>) : null;
   return {
     id: String(number || raw.id || ""),
     key: String(number),
     number,
     title: String(raw.title || ""),
-    type: "Issue",
+    type: prMeta ? "PR" : "Issue",
+    ...(prMeta ? { kind: "pr" as const, pr: { sourceBranch: "", targetBranch: "", ...(prMeta.merged_at ? { merged: true } : {}) } } : {}),
     status: state,
     state: state === "closed" ? "closed" : "open",
     assignee: assignee.login ? String(assignee.login) : undefined,
@@ -264,16 +270,12 @@ export async function listWorkItems(
     const q = `repo:${owner}/${repo} ${filter.keyword.trim()}`;
     const res = await http.req<unknown>("/search/issues", { query: { q, page: pageNo, per_page: perPage } });
     const data = (res.data || {}) as Record<string, unknown>;
-    const items = (Array.isArray(data.items) ? data.items : [])
-      .filter((i) => !(i as Record<string, unknown>).pull_request)
-      .map((i) => mapIssue(i as Record<string, unknown>, scope));
+    const items = (Array.isArray(data.items) ? data.items : []).map((i) => mapIssue(i as Record<string, unknown>, scope));
     return { items, page: pageNo, pageSize: perPage, total: Number(data.total_count || 0), hasMore: items.length === perPage };
   }
 
   const res = await http.req<unknown>(`/repos/${owner}/${repo}/issues`, { query });
-  const items = (Array.isArray(res.data) ? res.data : [])
-    .filter((i) => !(i as Record<string, unknown>).pull_request)
-    .map((i) => mapIssue(i as Record<string, unknown>, scope));
+  const items = (Array.isArray(res.data) ? res.data : []).map((i) => mapIssue(i as Record<string, unknown>, scope));
   return pageOf(items, res.headers, pageNo, perPage);
 }
 
@@ -386,22 +388,24 @@ export async function counts(
   };
 }
 
+function mapComment(c: unknown): ForgeComment {
+  const o = (c || {}) as Record<string, unknown>;
+  const user = (o.user || {}) as Record<string, unknown>;
+  return {
+    id: String(o.id || ""),
+    author: user.login ? String(user.login) : undefined,
+    body: String(o.body || ""),
+    createdAt: ts(o.created_at),
+    updatedAt: ts(o.updated_at),
+  };
+}
+
 export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeComment[]> {
   const { owner, repo } = splitRepo(item.scope.id);
   const raw = await http.json<unknown>(`/repos/${owner}/${repo}/issues/${encodeURIComponent(item.key)}/comments`, {
     query: { per_page: 100 },
   });
-  return (Array.isArray(raw) ? raw : []).map((c) => {
-    const o = c as Record<string, unknown>;
-    const user = (o.user || {}) as Record<string, unknown>;
-    return {
-      id: String(o.id || ""),
-      author: user.login ? String(user.login) : undefined,
-      body: String(o.body || ""),
-      createdAt: ts(o.created_at),
-      updatedAt: ts(o.updated_at),
-    } satisfies ForgeComment;
-  });
+  return (Array.isArray(raw) ? raw : []).map(mapComment);
 }
 
 /* ───────────────────────────── work-item activity ───────────────────────────── */
@@ -581,5 +585,329 @@ export async function getCommit(
         }
       : undefined,
     files,
+  };
+}
+
+/* ───────────────────────────── pull requests ───────────────────────────── */
+
+function repoScope(repo: ForgeRepo): ForgeWorkItemScope {
+  return { kind: "repo", id: repo.path, label: repo.displayPath || repo.path };
+}
+
+function mapPullRequest(raw: Record<string, unknown>, scope: ForgeWorkItemScope): ForgeWorkItem {
+  const number = Number(raw.number || 0);
+  const state = String(raw.state || "open");
+  const merged = raw.merged_at != null || raw.merged === true;
+  const user = (raw.user || {}) as Record<string, unknown>;
+  const assignee = (raw.assignee || {}) as Record<string, unknown>;
+  const labels = Array.isArray(raw.labels) ? (raw.labels as Array<Record<string, unknown>>) : [];
+  const head = (raw.head || {}) as Record<string, unknown>;
+  const base = (raw.base || {}) as Record<string, unknown>;
+  const pr: NonNullable<ForgeWorkItem["pr"]> = {
+    sourceBranch: String(head.ref || ""),
+    targetBranch: String(base.ref || ""),
+    ...(raw.draft === true ? { draft: true } : {}),
+    ...(merged ? { merged: true } : {}),
+    mergeable: raw.mergeable === null || raw.mergeable === undefined ? null : raw.mergeable === true,
+    ...(typeof raw.additions === "number" ? { additions: raw.additions } : {}),
+    ...(typeof raw.deletions === "number" ? { deletions: raw.deletions } : {}),
+    ...(typeof raw.changed_files === "number" ? { changedFiles: raw.changed_files } : {}),
+    ...(typeof raw.commits === "number" ? { commitCount: raw.commits } : {}),
+  };
+  return {
+    id: String(number || raw.id || ""),
+    key: String(number),
+    number,
+    title: String(raw.title || ""),
+    type: "PR",
+    status: merged ? "merged" : state,
+    state: merged ? "other" : state === "closed" ? "closed" : "open",
+    kind: "pr",
+    pr,
+    assignee: assignee.login ? String(assignee.login) : undefined,
+    creator: user.login ? String(user.login) : undefined,
+    tags: labels.map((l) => String(l.name || "")).filter(Boolean),
+    description: raw.body ? String(raw.body) : undefined,
+    descriptionFormat: "markdown",
+    createdAt: ts(raw.created_at),
+    updatedAt: ts(raw.updated_at),
+    webUrl: raw.html_url ? String(raw.html_url) : undefined,
+    scope,
+  };
+}
+
+export async function listPullRequests(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  q: ForgePullRequestListQuery = {},
+  http = httpFor(cfg),
+): Promise<Page<ForgeWorkItem>> {
+  const pageNo = q.page || 1;
+  const perPage = Math.min(100, q.pageSize || 50);
+  const state = q.state === "open" || q.state === "closed" ? q.state : "all";
+  const scope = repoScope(repo);
+  /* pulls has no keyword/author filter; search covers both (issue view: no branch fields). */
+  if (q.keyword?.trim() || q.author) {
+    const parts = [`repo:${repo.path}`, "is:pr"];
+    if (state !== "all") parts.push(`state:${state}`);
+    if (q.keyword?.trim()) parts.push(q.keyword.trim());
+    if (q.author) parts.push(`author:${q.author}`);
+    const res = await http.req<unknown>("/search/issues", { query: { q: parts.join(" "), page: pageNo, per_page: perPage } });
+    const data = (res.data || {}) as Record<string, unknown>;
+    const items = (Array.isArray(data.items) ? data.items : []).map((i) => mapIssue(i as Record<string, unknown>, scope));
+    return { items, page: pageNo, pageSize: perPage, total: Number(data.total_count || 0), hasMore: items.length === perPage };
+  }
+  const res = await http.req<unknown>(`/repos/${repo.path}/pulls`, { query: { page: pageNo, per_page: perPage, state } });
+  const items = (Array.isArray(res.data) ? res.data : []).map((i) => mapPullRequest(i as Record<string, unknown>, scope));
+  return pageOf(items, res.headers, pageNo, perPage);
+}
+
+export async function getPullRequest(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/repos/${repo.path}/pulls/${encodeURIComponent(id)}`);
+  return mapPullRequest(raw, repoScope(repo));
+}
+
+export async function pullRequestComments(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeComment[]> {
+  const raw = await http.json<unknown>(`/repos/${repo.path}/issues/${encodeURIComponent(id)}/comments`, { query: { per_page: 100 } });
+  return (Array.isArray(raw) ? raw : []).map(mapComment);
+}
+
+export async function addPullRequestComment(cfg: ProviderConfig, repo: ForgeRepo, id: string, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const raw = await http.json<unknown>(`/repos/${repo.path}/issues/${encodeURIComponent(id)}/comments`, {
+    method: "POST",
+    body: { body },
+  });
+  return mapComment(raw);
+}
+
+export async function setPullRequestState(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  id: string,
+  state: "open" | "closed",
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/repos/${repo.path}/pulls/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: { state },
+  });
+  return mapPullRequest(raw, repoScope(repo));
+}
+
+export async function mergePullRequest(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  id: string,
+  input: { mergeMethod?: "merge" | "squash" | "rebase" } = {},
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  await http.json<unknown>(`/repos/${repo.path}/pulls/${encodeURIComponent(id)}/merge`, {
+    method: "PUT",
+    body: { ...(input.mergeMethod ? { merge_method: input.mergeMethod } : {}) },
+  });
+  return getPullRequest(cfg, repo, id, http);
+}
+
+export async function createPullRequest(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  input: { sourceBranch: string; targetBranch: string; title: string; description?: string },
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/repos/${repo.path}/pulls`, {
+    method: "POST",
+    body: { head: input.sourceBranch, base: input.targetBranch, title: input.title, ...(input.description ? { body: input.description } : {}) },
+  });
+  return mapPullRequest(raw, repoScope(repo));
+}
+
+/* ───────────────────────────── discussions (GitHub) ───────────────────────────── */
+
+function mapDiscussion(raw: Record<string, unknown>, scope: ForgeWorkItemScope): ForgeWorkItem {
+  const number = Number(raw.number || 0);
+  const user = (raw.user || {}) as Record<string, unknown>;
+  const category = (raw.category || {}) as Record<string, unknown>;
+  const extraFields: Array<{ label: string; value: string }> = [];
+  if (category.name) extraFields.push({ label: "category", value: String(category.name) });
+  if (raw.answer_chosen_at) extraFields.push({ label: "answered", value: "yes" });
+  return {
+    id: String(number || raw.id || ""),
+    key: String(number),
+    number,
+    title: String(raw.title || ""),
+    type: "Discussion",
+    status: "open",
+    state: "open",
+    kind: "discussion",
+    creator: user.login ? String(user.login) : undefined,
+    tags: category.name ? [String(category.name)] : [],
+    description: raw.body ? String(raw.body) : undefined,
+    descriptionFormat: "markdown",
+    createdAt: ts(raw.created_at),
+    updatedAt: ts(raw.updated_at),
+    webUrl: raw.html_url ? String(raw.html_url) : undefined,
+    scope,
+    ...(extraFields.length ? { extraFields } : {}),
+  };
+}
+
+/** Discussions disabled (410) / endpoint missing (404) → empty page; auth/network/rate-limit/server errors surface. */
+function discussionsDisabled(e: unknown): boolean {
+  const code = (e as { code?: string })?.code;
+  return !!code && code !== "auth" && code !== "network" && code !== "rate_limited" && code !== "server";
+}
+
+export async function listDiscussions(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  q: ForgeDiscussionListQuery = {},
+  http = httpFor(cfg),
+): Promise<Page<ForgeWorkItem>> {
+  const pageNo = q.page || 1;
+  const perPage = Math.min(100, q.pageSize || 50);
+  let res;
+  try {
+    res = await http.req<unknown>(`/repos/${repo.path}/discussions`, { query: { page: pageNo, per_page: perPage } });
+  } catch (e) {
+    if (discussionsDisabled(e)) return emptyPage(pageNo, perPage);
+    throw e;
+  }
+  const scope = repoScope(repo);
+  let items = (Array.isArray(res.data) ? res.data : []).map((i) => mapDiscussion(i as Record<string, unknown>, scope));
+  /* REST has no server-side category/keyword filter: apply within the page (documented approximation). */
+  if (q.category) items = items.filter((i) => i.tags.includes(q.category!));
+  if (q.keyword?.trim()) {
+    const kw = q.keyword.toLowerCase();
+    items = items.filter((i) => `${i.title} ${i.description || ""}`.toLowerCase().includes(kw));
+  }
+  return pageOf(items, res.headers, pageNo, perPage);
+}
+
+export async function getDiscussion(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/repos/${repo.path}/discussions/${encodeURIComponent(id)}`);
+  return mapDiscussion(raw, repoScope(repo));
+}
+
+export async function discussionComments(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeComment[]> {
+  const raw = await http.json<unknown>(`/repos/${repo.path}/discussions/${encodeURIComponent(id)}/comments`, { query: { per_page: 100 } });
+  const out: ForgeComment[] = [];
+  for (const c of Array.isArray(raw) ? raw : []) {
+    const o = (c || {}) as Record<string, unknown>;
+    out.push(mapComment(o));
+    for (const r of Array.isArray(o.replies) ? (o.replies as unknown[]) : []) out.push(mapComment(r));
+  }
+  return out;
+}
+
+/** GraphQL endpoint: api.github.com/graphql; GHES lives at <host>/api/graphql (not /api/v3/graphql). */
+function graphqlUrl(cfg: ProviderConfig): string {
+  const base = apiBase(cfg);
+  return /\/api\/v3$/.test(base) ? base.replace(/\/api\/v3$/, "/api/graphql") : `${base}/graphql`;
+}
+
+async function gql<T>(http: Http, cfg: ProviderConfig, query: string, variables: Record<string, unknown>): Promise<T> {
+  const res = await http.json<{ data?: T; errors?: Array<{ message?: string }> }>(graphqlUrl(cfg), {
+    method: "POST",
+    body: { query, variables },
+  });
+  if (res?.errors?.length) throw new Error(`GitHub GraphQL: ${res.errors.map((e) => e.message || "error").join("; ")}`);
+  if (!res?.data) throw new Error("GitHub GraphQL: empty response");
+  return res.data;
+}
+
+async function discussionNodeId(http: Http, repo: ForgeRepo, id: string): Promise<string> {
+  const raw = await http.json<Record<string, unknown>>(`/repos/${repo.path}/discussions/${encodeURIComponent(id)}`);
+  const nodeId = String(raw.node_id || "");
+  if (!nodeId) throw new Error(`discussion #${id} has no node id`);
+  return nodeId;
+}
+
+export async function addDiscussionComment(cfg: ProviderConfig, repo: ForgeRepo, id: string, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const discussionId = await discussionNodeId(http, repo, id);
+  const data = await gql<{ addDiscussionComment?: { comment?: Record<string, unknown> } }>(
+    http,
+    cfg,
+    `mutation($discussionId: ID!, $body: String!) {
+       addDiscussionComment(input: { discussionId: $discussionId, body: $body }) {
+         comment { id body createdAt author { login } }
+       }
+     }`,
+    { discussionId, body },
+  );
+  const c = data.addDiscussionComment?.comment || {};
+  const author = (c.author || {}) as Record<string, unknown>;
+  return {
+    id: String(c.id || ""),
+    author: author.login ? String(author.login) : undefined,
+    body: String(c.body || body),
+    createdAt: ts(c.createdAt),
+  };
+}
+
+export async function discussionCategories(cfg: ProviderConfig, repo: ForgeRepo, http = httpFor(cfg)): Promise<ForgeDiscussionCategory[]> {
+  const [owner, name] = repo.path.split("/");
+  const data = await gql<{ repository?: { discussionCategories?: { nodes?: Array<Record<string, unknown>> } } }>(
+    http,
+    cfg,
+    `query($owner: String!, $name: String!) {
+       repository(owner: $owner, name: $name) {
+         discussionCategories(first: 100) { nodes { id name description emoji } }
+       }
+     }`,
+    { owner: owner || "", name: name || "" },
+  );
+  return (data.repository?.discussionCategories?.nodes || []).map((n) => ({
+    id: String(n.id || ""),
+    name: String(n.name || ""),
+    description: n.description ? String(n.description) : undefined,
+    emoji: n.emoji ? String(n.emoji) : undefined,
+  }));
+}
+
+export async function createDiscussion(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  input: { title: string; body: string; categoryId: string },
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const [owner, name] = repo.path.split("/");
+  const repoData = await gql<{ repository?: { id?: string } }>(
+    http,
+    cfg,
+    `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }`,
+    { owner: owner || "", name: name || "" },
+  );
+  const repositoryId = String(repoData.repository?.id || "");
+  if (!repositoryId) throw new Error("repository not found");
+  const data = await gql<{ createDiscussion?: { discussion?: Record<string, unknown> } }>(
+    http,
+    cfg,
+    `mutation($repositoryId: ID!, $title: String!, $body: String!, $categoryId: ID!) {
+       createDiscussion(input: { repositoryId: $repositoryId, title: $title, body: $body, categoryId: $categoryId }) {
+         discussion { number title url createdAt author { login } category { name } }
+       }
+     }`,
+    { repositoryId, title: input.title, body: input.body, categoryId: input.categoryId },
+  );
+  const d = data.createDiscussion?.discussion || {};
+  const author = (d.author || {}) as Record<string, unknown>;
+  const category = (d.category || {}) as Record<string, unknown>;
+  const number = Number(d.number || 0);
+  return {
+    id: String(number),
+    key: String(number),
+    number,
+    title: String(d.title || input.title),
+    type: "Discussion",
+    status: "open",
+    state: "open",
+    kind: "discussion",
+    creator: author.login ? String(author.login) : undefined,
+    tags: category.name ? [String(category.name)] : [],
+    description: input.body,
+    descriptionFormat: "markdown",
+    createdAt: ts(d.createdAt),
+    webUrl: d.url ? String(d.url) : undefined,
+    scope: repoScope(repo),
   };
 }
