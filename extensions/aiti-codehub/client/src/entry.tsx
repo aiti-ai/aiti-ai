@@ -29,7 +29,7 @@ function SettingsFace() {
   const gate = useGate(SETTINGS_KEY, "float");
   if (!gate) return null;
   return (
-    <FloatShell title={t("ch.dlg.settings")} width={860} height={680} onClose={() => closePanel(SETTINGS_KEY)}>
+    <FloatShell title={t("ch.dlg.settings")} floatKey={SETTINGS_KEY} width={860} height={680} onClose={() => closePanel(SETTINGS_KEY)}>
       <SettingsPanel />
     </FloatShell>
   );

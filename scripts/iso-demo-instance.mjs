@@ -34,6 +34,9 @@ const TRASH_CLOSURE = (() => {
   return [...seen];
 })();
 const DEP_MIRRORS = { "aiti-folder": TRASH_CLOSURE, "session-manager": ["yauzl", "esbuild"] };
+// aiti-float's client bundle lives only in the deployed runtime root (built by its
+// own build flow); without it the [data-ext-float] panels are never taken over.
+const AITI_FLOAT_DIST = "/home/demo/.pi/web/extensions/aiti-float/dist";
 for (const ext of EXTS) {
   const src = join(REPO, "extensions", ext);
   const dest = join(dirs.extensions, ext);
@@ -42,6 +45,9 @@ for (const ext of EXTS) {
   cpSync(join(REPO, "extensions", "_shared"), join(dest, "node_modules", "@aiti-ai", "ext-shared"), { recursive: true, filter: (s) => !s.split(/[\\/]/).includes("node_modules") && !s.endsWith(".test.mjs") });
 }
 cpSync(join(REPO, "extensions", "_shared"), join(dirs.extensions, "_shared"), { recursive: true, filter: (s) => !s.split(/[\\/]/).includes("node_modules") && !s.endsWith(".test.mjs") });
+if (existsSync(AITI_FLOAT_DIST)) {
+  cpSync(AITI_FLOAT_DIST, join(dirs.extensions, "aiti-float", "dist"), { recursive: true });
+}
 for (const [ext, deps] of Object.entries(DEP_MIRRORS)) {
   const destNm = join(dirs.extensions, ext, "node_modules");
   mkdirSync(join(destNm, "@aiti-ai"), { recursive: true });

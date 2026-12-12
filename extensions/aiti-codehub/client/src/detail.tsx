@@ -48,7 +48,7 @@ export function WorkItemDetailFace() {
   const tgt = useTarget();
   if (!gate || !tgt) return null;
   return (
-    <FloatShell title={`#${tgt.item.key} ${tgt.item.title}`} width={860} height={660} onClose={() => closePanel(DETAIL_KEY)}>
+    <FloatShell title={`#${tgt.item.key} ${tgt.item.title}`} floatKey={DETAIL_KEY} width={860} height={660} onClose={() => closePanel(DETAIL_KEY)}>
       <DetailBody key={`${tgt.provider}:${tgt.scope.id}:${tgt.item.id}`} target={tgt} />
     </FloatShell>
   );

@@ -329,6 +329,8 @@ export function FloatShell(p: {
   children?: any;
   width?: number;
   height?: number;
+  /** aiti-float persistence key (position/size survive reloads). Faces pass their panel key. */
+  floatKey?: string;
   footer?: any;
 }) {
   return (
@@ -349,8 +351,10 @@ export function FloatShell(p: {
       <div
         data-ext-float="1"
         data-ext-float-full="1"
+        {...(p.floatKey ? { "data-ext-float-key": p.floatKey } : {})}
         data-ext-float-w={String(p.width || 820)}
         data-ext-float-h={String(p.height || 620)}
+        data-ext-float-min-h={String(Math.round((p.height || 620) * 0.55))}
         onClick={(e: any) => e.stopPropagation()}
         style={{
           display: "flex",
