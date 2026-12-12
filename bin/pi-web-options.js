@@ -54,11 +54,20 @@ const COMMAND_OPTIONS = {
     "install-cmd": { type: "string" },
     "dist-dir": { type: "string" },
     "build-env": { type: "string" },
+    mode: { type: "string" },
     registry: { type: "string" },
     "no-smoke": { type: "boolean" },
     "pkg-dir": { type: "string" },
   },
 };
+
+/** --mode: how the git commit step moves HEAD (auto/ff/pin). */
+const UPDATE_MODES = new Set(["auto", "ff", "pin"]);
+function normalizeUpdateMode(value) {
+  const mode = String(value).trim().toLowerCase();
+  if (!UPDATE_MODES.has(mode)) throw new Error(`--mode must be one of: ${[...UPDATE_MODES].join(", ")}`);
+  return mode;
+}
 
 // --keep <n>: how many previous installs --clean keeps (0 = none).
 function normalizeKeep(value) {
@@ -90,6 +99,8 @@ Commands:
          [--install-cmd <cmd>] Git checkouts: dependency install (default: npm ci)
          [--dist-dir <name>]   Git checkouts: build output dir (default: .next)
          [--build-env <K=V,..>] Git checkouts: extra build env (PI_WEB_*/NEXT_*/TURBOPACK*/BUN_*)
+         [--mode auto|ff|pin]  Git checkouts: how the commit moves HEAD
+                               (ff = merge --ff-only, pin = checkout --detach, default auto)
          [--no-smoke]          Git checkouts: skip the throwaway boot of the staged build
          [--wait]              Wait for a prefetch that is already running
   update --commit            Apply the prefetched update (the server must be stopped)
@@ -180,6 +191,7 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
     installCmd: values["install-cmd"],
     distDir: values["dist-dir"],
     buildEnv: values["build-env"],
+    mode: values.mode === undefined ? undefined : normalizeUpdateMode(values.mode),
     registry: values.registry,
     smoke: values["no-smoke"] !== true,
     pkgDir: values["pkg-dir"],
