@@ -31,6 +31,7 @@ import {
 } from "./recognize.js";
 import { FILE_ACTION_ORDER, sortFileActions } from "./file-actions.js";
 import { ACTION_ICON_NODES, resolveActionIcon, actionIconReactAttrs } from "./action-icons.js";
+import { actionToneStyle, toneStyle } from "./action-tones.js";
 import { readToolCardExpanded, toolToggleIconName } from "./tool-card-state.js";
 import { elToDom as miniToDom } from "./el-to-dom.js";
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
@@ -490,25 +491,32 @@ export default function register(ctx) {
 
   // 卡片内容（不含定位包装）；overlayStyle 为 null 时 in-flow 渲染
   function buildCardNode(info, view, overlayStyle) {
-    const nodes = [];
-    // 动作按钮 maxWidth 随视口放宽（220..440）：长 URL/文件路径/命令名在宽屏多显示，窄屏保守
+    // Action button maxWidth follows the viewport (220..440): long URLs / file paths /
+    // command names show more on wide screens and stay conservative on narrow ones.
+    // Tones (./action-tones.js): content = the original pill; outbound/navigate/command/
+    // toggle carry their own visual weight; danger/unavailable are modifiers read from
+    // the provider item itself.
     const abStyle = { ...actionBtnStyle, maxWidth: Math.round(220 * budgetFactor()) };
+    const toneBtnStyle = (tone, extra) => ({ ...abStyle, ...toneStyle(tone), ...(extra || {}) });
+    const itemBtnStyle = (item, fallbackTone, extra) => ({ ...abStyle, ...actionToneStyle(item, fallbackTone).style, ...(extra || {}) });
+    // Semantic sections: one 1px divider between sections (empty sections are skipped).
+    const sections = [];
 
     // ── 顶部固定：复制全文 + 引用全文 + 新会话引用（三按钮统一——点击段落/行/划选场景一致，
     //    永远最前，异步识别到达重渲染时位置不跳动）；代码块行 → 复制/引用该行；
     //    「新会话」把 fullText 以 `> ` 逐行引用投到新建会话 composer
     //    （通道收口 _shared/openNewSession，见 docs/pi-web-at-new-session-cwd-plan.md §4.5）
-    nodes.push(h("span", { key: "top-actions", style: { display: "flex", flexWrap: "wrap", gap: 4 } },
+    sections.push(h("span", { key: "top-actions", style: { display: "flex", flexWrap: "wrap", gap: 4 } },
       h("button", {
-        key: "copy-full", type: "button", title: view.isThought ? T.copyThought : view.isCode ? T.copyCode : view.isSelection ? T.copySelection : T.copyPara, style: abStyle,
+        key: "copy-full", type: "button", title: view.isThought ? T.copyThought : view.isCode ? T.copyCode : view.isSelection ? T.copySelection : T.copyPara, style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); void copyText(view.fullText, rcx.doc || document); view.close(); },
       }, iconEl("copy"), T.copy),
       h("button", {
-        key: "quote-full", type: "button", title: view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, style: abStyle,
+        key: "quote-full", type: "button", title: view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); view.onPick(formatQuote(view.fullText)); },
       }, iconEl("quote"), T.quote),
       view.onNewSession && h("button", {
-        key: "quote-new-session", type: "button", title: T.newSessionTip, style: abStyle,
+        key: "quote-new-session", type: "button", title: T.newSessionTip, style: toneBtnStyle("outbound"),
         onClick: (e) => { e.stopPropagation(); view.onNewSession(formatQuote(view.fullText)); },
       }, iconEl("new-session"), T.newSession),
       // ── Top-row extension point: actions rendered right after new-session in the
@@ -518,7 +526,7 @@ export default function register(ctx) {
         try {
           const items = typeof ctx.getTopicItems === "function" ? ctx.getTopicItems("msg-popover-top-action") : [];
           return items.map((a) => h("button", {
-            key: "top-" + a.id, type: "button", title: a.title || a.label, style: abStyle,
+            key: "top-" + a.id, type: "button", title: a.title || a.label, style: itemBtnStyle(a, "outbound"),
             onClick: (e) => { e.stopPropagation(); a.onClick(view.fullText, info.cwd); view.close(); },
           }, providerIconEl(a), a.label));
         } catch { return []; }
@@ -529,7 +537,7 @@ export default function register(ctx) {
       // stays the single toggle, so core keeps its expanded-set memory across remounts.
       view.toolHost && h("button", {
         key: "tool-toggle", type: "button",
-        title: view.toolExpanded ? T.collapse : T.expand, style: abStyle,
+        title: view.toolExpanded ? T.collapse : T.expand, style: toneBtnStyle("toggle"),
         onClick: (e) => {
           e.stopPropagation();
           const { root, button } = view.toolHost;
@@ -542,11 +550,13 @@ export default function register(ctx) {
 
     // ── question 区（紧跟复制/引用）：每段一行（选项或引用单句摘要）
     // 单段且无选项：引用单句 = 引用全文（顶部已有），跳过避免重复按钮
+    const segNodes = [];
     for (let i = 0; i < view.segments.length; i++) {
       const seg = view.segments[i];
       if (view.segments.length === 1 && seg.options == null) continue;
-      nodes.push(h(SegmentRow, { key: "seg" + i, segment: seg, onPick: view.onPick, T, view }));
+      segNodes.push(h(SegmentRow, { key: "seg" + i, segment: seg, onPick: view.onPick, T, view }));
     }
+    if (segNodes.length) sections.push(h("span", { key: "segments", style: { display: "flex", flexDirection: "column", gap: 3 } }, ...segNodes));
 
     // ── file section (shown after path validation): one action row per resolved path.
     //   Row order: ascending `order` (see file-actions.js) — built-ins bracket the
@@ -556,7 +566,7 @@ export default function register(ctx) {
       // Providers register at client boot; read synchronously at interaction time.
       const fileActions = typeof ctx.getTopicItems === "function"
         ? ctx.getTopicItems("msg-file-action") : [];
-      nodes.push(h("span", { key: "files", style: { display: "flex", flexWrap: "wrap", gap: 4 } },
+      sections.push(h("span", { key: "files", style: { display: "flex", flexWrap: "wrap", gap: 4 } },
         ...view.paths.map(({ path: abs, isDir }) => {
           const name = abs.split("/").pop() ?? abs;
           const entries = [];
@@ -569,7 +579,7 @@ export default function register(ctx) {
               node: h("button", {
                 key: "topic-" + (a.id || a.label), type: "button",
                 onClick: (e) => { e.stopPropagation(); a.onClick(abs, isDir); view.close(); },
-                title: a.title || a.label, style: abStyle,
+                title: a.title || a.label, style: itemBtnStyle(a, "navigate"),
               }, providerIconEl(a), `${a.label}: ${name}`),
             });
           }
@@ -578,7 +588,7 @@ export default function register(ctx) {
             node: h("button", {
               key: "open", type: "button",
               onClick: (e) => { e.stopPropagation(); ctx.openFile(abs, name); view.close(); },
-              title: T.openFile, style: abStyle,
+              title: T.openFile, style: toneBtnStyle("navigate"),
             }, iconEl("file"), `${T.openFile}: ${name}`),
           });
           entries.push({
@@ -594,7 +604,7 @@ export default function register(ctx) {
                 openFolderReveal(abs, isDir);
                 view.close();
               },
-              title: isDir ? T.openFolder : `${T.revealDir}: ${abs}`, style: abStyle,
+              title: isDir ? T.openFolder : `${T.revealDir}: ${abs}`, style: toneBtnStyle("navigate"),
             }, iconEl(isDir ? "folder-open" : "reveal"), isDir
               ? `${T.openFolder}: ${name}`
               : `${T.revealDir}: ${name}`),
@@ -608,7 +618,7 @@ export default function register(ctx) {
     // ── provider 区（外部 msg-popover-action：command 等）
     const actionBtns = [...view.providerActions, ...view.extraActions];
     if (actionBtns.length) {
-      nodes.push(h("span", { key: "providers", style: { display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" } },
+      sections.push(h("span", { key: "providers", style: { display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" } },
         ...actionBtns.map((a) =>
           h("button", {
             key: a.id, type: "button",
@@ -617,11 +627,19 @@ export default function register(ctx) {
             // hover 高亮：优先 provider 给的精确匹配文本（match），无则退回 label（截断时可能匹配不到，自然降级不高亮）
             onMouseEnter: (e) => { if (view && view.element) highlightSegment(view, a.match || a.label); },
             onMouseLeave: () => { if (view) clearHighlight(view); },
-            style: { ...abStyle, color: a.danger ? "var(--danger, #ef4444)" : a.unavailable ? "var(--text-muted)" : "var(--accent)", borderColor: a.danger ? "#fca5a5" : a.unavailable ? "var(--border)" : undefined, opacity: a.unavailable ? 0.75 : undefined },
+            style: itemBtnStyle(a, "content"),
           }, providerIconEl(a), a.unavailable ? " ❌" : null, a.danger ? " ⚠" : null, a.label),
         ),
       ));
     }
+
+    // Assemble sections: one 1px divider between sections (never above the top row;
+    // empty sections are absent).
+    const nodes = [];
+    sections.forEach((s, i) => {
+      if (i) nodes.push(h("span", { key: "sep" + i, "aria-hidden": "true", style: { borderTop: "1px solid var(--border)", opacity: 0.6, margin: "1px 0" } }));
+      nodes.push(s);
+    });
 
     // 关闭按钮（✕）——弹层右上角，沿用剥离前 UI 习惯
     // data-msg-smart-card：外部点击关闭判定标记；hover 卡片暂停自动消失计时
@@ -1641,7 +1659,7 @@ export default function register(ctx) {
             key: a.id, type: "button",
             onClick: (e2) => { e2.stopPropagation(); a.onClick(text, el); closeLayer(); },
             title: a.title || "",
-            style: { ...abStyle, color: a.danger ? "var(--danger, #ef4444)" : "var(--accent)", borderColor: a.danger ? "#fca5a5" : "var(--border)" },
+            style: { ...abStyle, ...actionToneStyle(a, "command").style },
           }, providerIconEl(a, 13, "command"), a.label));
         }
 
