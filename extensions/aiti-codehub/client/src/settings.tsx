@@ -12,6 +12,8 @@ import { extSvc, subscribeBus } from "./host-shim";
 import { InstanceTree, instanceStatusText } from "./instance-picker";
 import { SETTINGS_PROVIDER_KEY } from "./keys";
 import { applyConfig, emitChanged, instanceTitle, loadConfig } from "./store";
+import { RulePanel } from "./rule-panel";
+import { currentSession } from "./session-binding";
 
 export function SettingsPanel(p: { compact?: boolean }) {
   useLocaleTick();
@@ -808,6 +810,12 @@ export function SettingsPanel(p: { compact?: boolean }) {
               <span style={S.dim}>{i.hint}</span>
             </div>
           ))}
+        </Section>
+
+        <Section title={t("ch.rule.panelTitle")}>
+          {/* Commit rule editor (same data + panel as the commit-dialog entry,
+              §9.2: two entries, one rule store). Scope defaults to this session's cwd. */}
+          <RulePanel compact />
         </Section>
         </div>
       </div>

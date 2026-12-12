@@ -13,6 +13,8 @@
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import * as engine from "./git-engine.ts";
+import * as hook from "./commit-hook.ts";
+import { applyCommitPolicy as policyApply, type CommitRule, type PolicyItem } from "@aiti-ai/ext-shared/commit-policy";
 
 export default {
   id: "aiti-git-ops",
@@ -74,6 +76,14 @@ export default {
           stashApply: (cwd: string, index: number, opts: { pop?: boolean; paths?: string[] }) => engine.stashApply(cwd, index, opts),
           stashDrop: (cwd: string, index: number) => engine.stashDrop(cwd, index),
           stashBranch: (cwd: string, index: number, name: string) => engine.stashBranch(cwd, index, name),
+          // commit work-item hook + policy preview (same face as REST)
+          hookStatus: (cwd: string) => hook.hookStatus(cwd),
+          hookInstall: (cwd: string, opts?: { order?: "pre" | "post"; forceHooksPath?: boolean }) => hook.hookInstall(cwd, opts || {}),
+          hookUninstall: (cwd: string, opts?: { force?: boolean }) => hook.hookUninstall(cwd, opts || {}),
+          hookInstallMany: (paths: string[], opts?: { order?: "pre" | "post" }) => hook.hookInstallMany(paths, opts || {}),
+          hookUninstallMany: (paths: string[], opts?: { force?: boolean }) => hook.hookUninstallMany(paths, opts || {}),
+          policyPreview: (input: { message: string; rule: CommitRule | null; items: PolicyItem[]; source?: string; hasSession?: boolean }) =>
+            policyApply({ ...input, hasSession: input.hasSession !== false }),
           push: (cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean; force?: boolean }) => engine.gitPush(cwd, opts),
           pull: (cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean }) => engine.gitPull(cwd, opts),
           fetch: (cwd: string, remote?: string) => engine.gitFetch(cwd, remote),
@@ -153,6 +163,24 @@ export default {
           case "reflog": return json(await engine.gitReflog(cwd, body?.cursor, body?.limit));
           case "revert": return json(await engine.gitRevert(cwd, body?.sha, body ?? {}));
           case "reset-soft": return json(await engine.gitResetSoft(cwd, body?.ref, body?.mode));
+          // commit work-item hook (plan §5.2/§6.4)
+          case "hook-status": return json({ ok: true, ...(await hook.hookStatus(cwd)) });
+          case "hook-install": return json(await hook.hookInstall(cwd, { order: body?.order === "post" ? "post" : "pre", forceHooksPath: !!body?.forceHooksPath, ...(body?.store ? { store: String(body.store) } : {}) }));
+          case "hook-uninstall": return json(await hook.hookUninstall(cwd, { force: !!body?.force }));
+          case "hook-install-many": return json({ ok: true, ...(await hook.hookInstallMany((Array.isArray(body?.paths) ? body.paths : []).map(String), { order: body?.order === "post" ? "post" : "pre", forceHooksPath: !!body?.forceHooksPath })) });
+          case "hook-uninstall-many": return json({ ok: true, ...(await hook.hookUninstallMany((Array.isArray(body?.paths) ? body.paths : []).map(String), { force: !!body?.force })) });
+          case "hook-registry": return json({ ok: true, repos: hook.hookRegistryList() });
+          // policy preview (pure; the session-aware preview lives in aiti-codehub)
+          case "policy-preview": {
+            const result = policyApply({
+              message: String(body?.message ?? ""),
+              rule: (body?.rule ?? null) as CommitRule | null,
+              items: (Array.isArray(body?.items) ? body.items : []) as PolicyItem[],
+              source: typeof body?.source === "string" ? body.source : undefined,
+              hasSession: body?.hasSession !== false,
+            });
+            return json({ ok: true, result });
+          }
         }
         return json({ ok: false, error: "not found: git/" + p.slice(1).join("/") }, 404);
       } catch (e) {

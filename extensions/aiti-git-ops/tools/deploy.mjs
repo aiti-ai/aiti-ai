@@ -11,7 +11,7 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
-const files = ["package.json", "index.ts", "git-engine.ts"];
+const files = ["package.json", "index.ts", "git-engine.ts", "repo-scope.ts", "commit-hook.ts", "hook/commit-msg.mjs", "hook/prepare-commit-msg.sh"];
 
 const targets = [
   resolve(prodExtensionsRepo(), "aiti-git-ops"),
@@ -19,7 +19,11 @@ const targets = [
 ];
 for (const dir of targets) {
   mkdirSync(dir, { recursive: true });
-  for (const f of files) copyFileSync(resolve(root, f), resolve(dir, f));
+  for (const f of files) {
+    const dest = resolve(dir, f);
+    mkdirSync(resolve(dest, ".."), { recursive: true });
+    copyFileSync(resolve(root, f), dest);
+  }
   console.log(`[deploy] → ${dir}`);
 }
 

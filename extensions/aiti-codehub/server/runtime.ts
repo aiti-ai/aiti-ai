@@ -4,6 +4,8 @@
 import { Store } from "./store.ts";
 import { registry, provideRegistryService, type ForgeRegistry } from "./registry.ts";
 import type { OAuthRuntime } from "./oauth.ts";
+import { initCommitPolicyDirs } from "./commit-policy-store.ts";
+import { provideCommitPolicyServices } from "./commit-policy-service.ts";
 
 let store: Store | null = null;
 let servicesCtx: { get?: (key: string) => unknown } | null = null;
@@ -46,12 +48,15 @@ export function startup(ctx: {
   const stateDir = String(ctx.stateDir || `${configDir}/state`);
   const cacheDir = String(ctx.cacheDir || `${configDir}/cache`);
   store = new Store({ configDir, stateDir, cacheDir });
+  // Commit-policy store (rules in config, sessions/projects/pending in state) — §5.1.
+  initCommitPolicyDirs(configDir, stateDir);
   // Let the host file API/editor open the read-only remote copies we materialize in cache.
   try {
     (ctx as { core?: { fileAccess?: { allowRoot?: (p: string) => void } } }).core?.fileAccess?.allowRoot?.(cacheDir);
   } catch { /* older host */ }
   servicesCtx = (ctx.services as { get?: (key: string) => unknown } | undefined) || null;
   disposeService = provideRegistryService(ctx.services);
+  provideCommitPolicyServices(ctx.services);
   const g = store.global();
   console.log(`[aiti-codehub] ready · providers=${registry.ids().join(",")} · accounts=${store.instances().map((i) => i.id).join(",") || "(none)"} · default=${g.defaultInstance || g.defaultProvider || "(auto)"}`);
 }

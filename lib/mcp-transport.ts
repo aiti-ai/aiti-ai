@@ -23,7 +23,9 @@ type ConfigValueInternals = Pick<PiSdkInternals, "getConfigValueEnvVarNames" | "
 export interface PiWebMcpTransportOptions {
   /** Environment stdio servers start from, before sanitizing. Defaults to `process.env` at connect time. */
   baseEnvironment?: NodeJS.ProcessEnv;
-  /** Per-session display keys (Linux virtual screens); evaluated when a server connects. */
+  /** Per-session command env (display binding + AITI_SESSION_ID); evaluated when a server connects.
+   *  `displayEnvironment` is the legacy alias, still accepted. */
+  commandEnvironment?: () => Record<string, string>;
   displayEnvironment?: () => Record<string, string>;
   platform?: NodeJS.Platform;
 }
@@ -98,7 +100,7 @@ export function createPiWebMcpTransportFactory(
     return new internals.StdioTransport({
       ...stdioOptions,
       env: serverEnvironment(
-        applyDisplayEnvironment(options.baseEnvironment ?? process.env, options.displayEnvironment?.()),
+        applyDisplayEnvironment(options.baseEnvironment ?? process.env, (options.commandEnvironment ?? options.displayEnvironment)?.()),
         configured,
         platform,
       ),

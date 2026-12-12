@@ -1,0 +1,428 @@
+/**
+ * Commit-rule panel + session-binding manager (plan §9.2 / §9.1).
+ *
+ * Two floating faces mounted through the dialogs slot:
+ *   - RuleFace: the "commit rule" editor (scope selector, mode, template, layout,
+ *     first-line pattern with a live test box, hook install/uninstall, preview).
+ *   - BindingFace: the session's bound work items (unbind / bind more / open detail).
+ *
+ * Both are reachable from three entries (composer button popover, session-info
+ * section, commit-dialog buttons) — this module owns the UI, session-binding.ts
+ * owns the data access.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { apiUrl, t, getLocale } from "./host-shim";
+import { openFloat } from "../../../_shared/ext-float-dock";
+import { Btn, Input, Select, Section, S, FloatShell } from "./ui";
+import { currentSession, getBinding, unbindItems, bindItems, resolveRule, saveRule, previewCommit, hookInstall, hookUninstall, hookInstallMany, hookUninstallMany, loadProjectSettings, type SessionBinding, type CommitRule, type ResolvedRuleInfo } from "./session-binding";
+import { openWorkItem } from "./detail";
+import { pickWorkItem } from "./workitem-picker";
+import { RULE_KEY } from "./keys";
+
+/* ───────────────────────── scope plumbing ───────────────────────── */
+
+/** Which repo the rule panel targets (set by the opener: commit dialog root, settings cwd...). */
+let ruleScopeCwd = "";
+const ruleScopeListeners = new Set<() => void>();
+
+export function openRulePanel(cwd: string): void {
+  ruleScopeCwd = cwd || currentSession().cwd;
+  notifyRuleScope();
+  openFloat(RULE_KEY);
+}
+
+/** Pin the rule panel's scope from outside (project-settings shell passes cwd). */
+export function setRuleScopeCwd(cwd: string): void {
+  ruleScopeCwd = cwd || currentSession().cwd;
+  notifyRuleScope();
+}
+
+function notifyRuleScope(): void {
+  for (const l of [...ruleScopeListeners]) {
+    try { l(); } catch { /* ignore */ }
+  }
+}
+
+export function onRuleScopeChange(cb: () => void): () => void {
+  ruleScopeListeners.add(cb);
+  return () => { ruleScopeListeners.delete(cb); };
+}
+
+/* ───────────────────────── shared helpers ───────────────────────── */
+
+const LAYOUTS = ["auto", "inline", "lines", "refs", "trailer"] as const;
+const TEMPLATE_VARS = ["ref", "title", "type", "status", "provider", "url", "key", "number"];
+const btn = { border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 6, fontSize: 11, padding: "3px 9px", cursor: "pointer" } as const;
+
+function rowStyle(): Record<string, unknown> {
+  return { display: "flex", alignItems: "center", gap: 8, padding: "4px 0", fontSize: 11.5 };
+}
+
+/** One-line row (shared by the binding list and the watched-repo list). */
+function ItemRow(p: { onRemove?: () => void; onClick?: () => void; children?: any; tail?: any }) {
+  return (
+    <div style={{ ...rowStyle(), borderBottom: "1px solid var(--border)" }}>
+      <span
+        onClick={p.onClick}
+        style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, cursor: p.onClick ? "pointer" : "default", color: p.onClick ? "var(--text)" : "var(--text-muted)" }}
+      >
+        {p.children}
+      </span>
+      {p.tail}
+      {p.onRemove ? <Btn small onClick={p.onRemove} title={t("ch.rule.unbind")}>✕</Btn> : null}
+    </div>
+  );
+}
+
+
+/** Open a bound item's detail from its offline snapshot (DetailTarget shape). */
+export function openBoundItem(it: { ref: string; key?: string; title?: string; provider?: string; scope?: { kind: string; id: string; label: string } }): void {
+  if (!it.provider || !it.key) return;
+  openWorkItem({
+    provider: it.provider,
+    scope: (it.scope || { kind: "project", id: "", label: "" }) as any,
+    item: { id: it.key, key: it.key, title: it.title || "", scope: it.scope || { kind: "project", id: "", label: "" } } as any,
+  });
+}
+
+/* ───────────────────────── BindingFace ───────────────────────── */
+
+export function BindingPanel(p: { compact?: boolean }) {
+  const [binding, setBinding] = useState<SessionBinding | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sess = useMemo(() => currentSession(), []);
+
+  const load = (): void => {
+    void getBinding(sess.sessionId).then((b) => setBinding(b));
+  };
+  useEffect(() => { load(); }, [sess.sessionId]);
+
+  const bindMore = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      // Single-pick loop: each confirmed pick binds immediately, then the picker
+      // reopens — Cancel ends the loop (the multi-select overlay stays later work).
+      for (;;) {
+        const picked = await pickWorkItem();
+        if (!picked) break;
+        const item = picked.item as unknown as Record<string, unknown>;
+        const snapshot = {
+          ref: undefined,
+          key: String(item.key ?? item.id ?? ""),
+          number: typeof item.number === "number" ? item.number : undefined,
+          title: item.title,
+          type: item.type,
+          status: item.status,
+          provider: picked.provider,
+          url: item.webUrl,
+          scope: item.scope,
+        };
+        setBinding(await bindItems(sess.sessionId, sess.cwd, [snapshot]));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unbind = async (ref: string): Promise<void> => {
+    setBinding(await unbindItems(sess.sessionId, [ref]));
+  };
+
+  if (!sess.sessionId) {
+    return <div style={{ ...S.muted, padding: "8px 0" }}>{t("ch.rule.noSession")}</div>;
+  }
+  const items = binding?.items || [];
+  return (
+    <div>
+      <Section title={t("ch.rule.boundTitle", { count: items.length })} right={<Btn small primary onClick={() => void bindMore()} disabled={busy}>＋ {t("ch.rule.bindMore")}</Btn>}>
+        {items.length === 0 ? <div style={{ ...S.muted, padding: "4px 0" }}>{t("ch.rule.noneBound")}</div> : items.map((it) => (
+          <ItemRow
+            key={it.ref}
+            onClick={() => openBoundItem(it)}
+            onRemove={() => void unbind(it.ref)}
+          >
+            <span style={{ fontFamily: "var(--font-mono)" }}>{it.ref}</span>
+            <span style={{ color: "var(--text-dim)" }}> {it.title || ""}</span>
+          </ItemRow>
+        ))}
+      </Section>
+    </div>
+  );
+}
+
+export function BindingFace(props: { onClose: () => void }) {
+  return (
+    <FloatShell title={t("ch.rule.bindingTitle")} width={520} height={380} onClose={props.onClose}>
+      <BindingPanel compact />
+    </FloatShell>
+  );
+}
+
+/* ───────────────────────── RulePanel ───────────────────────── */
+
+export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
+  const cwd = p.scopeCwd || ruleScopeCwd || currentSession().cwd;
+  const sess = useMemo(() => currentSession(), []);
+  const [resolved, setResolved] = useState<ResolvedRuleInfo | null>(null);
+  const [scopeKind, setScopeKind] = useState<"repo" | "meta" | "workspace">("repo");
+  const [scopeKey, setScopeKey] = useState(cwd);
+  const [rule, setRule] = useState<CommitRule | null>(null);
+  const [testLine, setTestLine] = useState("");
+  const [preview, setPreview] = useState<string>("");
+  const [saveErr, setSaveErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = (): void => {
+    void resolveRule(cwd, sess.sessionId).then((r) => {
+      setResolved(r);
+      // The scope selector preselects where the rule actually resolves from.
+      const from = r?.resolvedFrom || cwd;
+      const kind = r?.kind === "meta" ? "meta" : r?.kind === "workspace" ? "workspace" : "repo";
+      setScopeKind(kind);
+      setScopeKey(from === "default" ? cwd : from);
+      setRule(r?.rule || null);
+    });
+  };
+  useEffect(() => { load(); }, [cwd, sess.sessionId]);
+
+  const patch = (over: Partial<CommitRule>): void => {
+    setRule((prev) => ({ ...(prev || ({} as CommitRule)), ...over }));
+  };
+
+  const save = async (): Promise<void> => {
+    if (!rule) return;
+    setBusy(true);
+    setSaveErr("");
+    try {
+      const r = await saveRule(scopeKey, scopeKind, rule);
+      if (!r.ok) setSaveErr(r.error || "save failed");
+      else load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runPreview = async (): Promise<void> => {
+    const out = await previewCommit(cwd, sess.sessionId, testLine || "fix: sample subject");
+    setPreview(String(out?.message ?? ""));
+  };
+
+  const testPattern = (): boolean | null => {
+    const pat = rule?.pattern;
+    if (!pat || !testLine.trim()) return null;
+    try {
+      return new RegExp(pat).test(testLine.split("\n")[0]);
+    } catch {
+      return null;
+    }
+  };
+
+  if (!rule) {
+    return <div style={{ ...S.muted, padding: "8px 0" }}>{t("ch.common.loading")}</div>;
+  }
+  const patternHit = testPattern();
+  const ruleEnabled = rule.enabled === true;
+
+  return (
+    <div>
+      <Section title={t("ch.rule.resolveTitle")}>
+        <div style={{ ...S.dim, fontSize: 11, padding: "2px 0" }}>
+          {t("ch.rule.resolveFrom", { from: resolved?.resolvedFrom || "default" })}
+          {resolved?.chain?.length ? ` · ${t("ch.rule.chain", { chain: resolved.chain.join(" → ") })}` : ""}
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
+          <Select
+            value={scopeKind}
+            onChange={(v) => {
+              const kind = v as "repo" | "meta" | "workspace";
+              setScopeKind(kind);
+              setScopeKey(kind === "repo" ? (resolved?.repoKey || cwd) : kind === "meta" ? sess.cwd : cwd);
+            }}
+            options={[
+              { value: "repo", label: t("ch.rule.scopeRepo") },
+              { value: "meta", label: t("ch.rule.scopeMeta", { cwd: sess.cwd ? sess.cwd.split("/").pop() || sess.cwd : "—" }) },
+              { value: "workspace", label: t("ch.rule.scopeWorkspace") },
+            ]}
+          />
+          <span style={{ ...S.dim, fontSize: 10.5, fontFamily: "var(--font-mono)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{scopeKey}</span>
+        </div>
+      </Section>
+
+      <Section title={t("ch.rule.behaviorTitle")}>
+        <div style={rowStyle()}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer" }}>
+            <input type="checkbox" checked={ruleEnabled} onChange={(e) => patch({ enabled: e.target.checked })} style={{ accentColor: "var(--accent)" }} />
+            {t("ch.rule.enabled")}
+          </label>
+          <span style={{ flex: 1 }} />
+          <Select value={rule.mode} onChange={(v) => patch({ mode: v as CommitRule["mode"] })} options={[
+            { value: "off", label: "off" },
+            { value: "warn", label: "warn" },
+            { value: "require", label: "require" },
+          ]} style={{ width: 110 }} />
+        </div>
+        <div style={rowStyle()}>
+          <span style={{ width: 76, ...S.label }}>{t("ch.rule.template")}</span>
+          <Input value={rule.template} onChange={(v) => patch({ template: v })} style={{ flex: 1 }} />
+        </div>
+        <div style={{ ...S.dim, fontSize: 10, padding: "0 0 4px 84px" }}>{TEMPLATE_VARS.map((v) => `{${v}}`).join(" ")}</div>
+        <div style={rowStyle()}>
+          <span style={{ width: 76, ...S.label }}>{t("ch.rule.layout")}</span>
+          <Select value={rule.layout} onChange={(v) => patch({ layout: v })} options={LAYOUTS.map((l) => ({ value: l, label: l }))} style={{ width: 110 }} />
+          <span style={{ flex: 1 }} />
+          {rule.layout === "trailer" ? (
+            <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
+              <span style={{ ...S.label, width: "auto" }}>{t("ch.rule.trailerKey")}</span>
+              <Input value={rule.trailerKey || "Refs"} onChange={(v) => patch({ trailerKey: v })} style={{ width: 90 }} />
+            </span>
+          ) : null}
+        </div>
+        <div style={rowStyle()}>
+          <span style={{ width: 76, ...S.label }}>{t("ch.rule.pattern")}</span>
+          <Input value={rule.pattern} onChange={(v) => patch({ pattern: v })} style={{ flex: 1 }} placeholder={t("ch.rule.patternAuto")} />
+        </div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "2px 0 2px 84px" }}>
+          <Input value={testLine} onChange={setTestLine} placeholder={t("ch.rule.testPlaceholder")} style={{ flex: 1 }} />
+          <span style={{ fontSize: 12, width: 16, textAlign: "center" }}>{patternHit === null ? "" : patternHit ? "✓" : "✗"}</span>
+          <Btn small onClick={() => void runPreview()}>{t("ch.rule.previewBtn")}</Btn>
+        </div>
+        {preview ? (
+          <pre style={{ margin: "4px 0 0 84px", padding: "6px 8px", background: "var(--bg-hover)", borderRadius: 6, fontSize: 10.5, fontFamily: "var(--font-mono)", whiteSpace: "pre-wrap" as const, color: "var(--text-muted)" }}>{preview}</pre>
+        ) : null}
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, marginLeft: 84 }}>
+          <Btn small primary onClick={() => void save()} disabled={busy}>{t("ch.rule.save")}</Btn>
+          <Btn small onClick={load}>{t("ch.common.retry")}</Btn>
+          {saveErr ? <span style={{ color: "var(--text)", fontSize: 11 }}>⚠ {saveErr}</span> : null}
+        </div>
+      </Section>
+
+      <HookSection cwd={cwd} resolved={resolved} />
+    </div>
+  );
+}
+
+/* ───────────────────────── hook install surface (§9.2 hook row) ───────────────────────── */
+
+export function HookSection(p: { cwd: string; resolved?: ResolvedRuleInfo | null }) {
+  const [watch, setWatch] = useState<{ available: boolean; repos: Array<{ path: string; repoRoot: string | null }>; reason?: string }>({ available: false, repos: [] });
+  const [statuses, setStatuses] = useState<Record<string, any>>({});
+  const [busy, setBusy] = useState(false);
+  const sess = useMemo(() => currentSession(), []);
+
+  const load = (): void => {
+    void loadProjectSettings(p.cwd, sess.sessionId).then((d) => {
+      if (d) {
+        setWatch({ available: d.watch?.available === true, repos: d.watch?.repos || [], reason: d.watch?.reason });
+        const map: Record<string, any> = {};
+        for (const h of d.hooks || []) map[h.repoRoot || h.path] = h.status;
+        setStatuses(map);
+      }
+    });
+  };
+  useEffect(() => { load(); }, [p.cwd, sess.sessionId]);
+
+  const installOne = async (repoRoot: string): Promise<void> => {
+    setBusy(true);
+    try {
+      await hookInstall(repoRoot);
+      load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const uninstallOne = async (repoRoot: string): Promise<void> => {
+    setBusy(true);
+    try {
+      const r = await hookUninstall(repoRoot);
+      if (r?.code === "modified") {
+        await hookUninstall(repoRoot, { force: true });
+      }
+      load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const installAll = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const roots = watch.repos.map((r) => r.repoRoot || r.path);
+      await hookInstallMany(roots);
+      load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const uninstallAll = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const roots = watch.repos.map((r) => r.repoRoot || r.path).filter((r) => statuses[r]?.installed);
+      if (roots.length) await hookUninstallMany(roots);
+      load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const badgeOf = (st: any): { text: string; color: string } => {
+    if (!st || !st.repo) return { text: t("ch.rule.hookNonGit"), color: "var(--text-dim)" };
+    if (!st.installed) return { text: t("ch.rule.hookOff"), color: "var(--text-dim)" };
+    if (st.chainNeedsManualRestore) return { text: t("ch.rule.hookManual"), color: "var(--text)" };
+    if (st.outdated) return { text: t("ch.rule.hookOutdated"), color: "var(--text)" };
+    return { text: t("ch.rule.hookOn"), color: "var(--ok, #22c55e)" };
+  };
+
+  return (
+    <Section
+      title={t("ch.rule.hookTitle")}
+      right={
+        <span style={{ display: "flex", gap: 6 }}>
+          <Btn small onClick={() => void installAll()} disabled={busy || !watch.available || watch.repos.length === 0}>{t("ch.rule.hookInstallAll")}</Btn>
+          <Btn small onClick={() => void uninstallAll()} disabled={busy || !watch.repos.some((r) => statuses[r.repoRoot || r.path]?.installed)}>{t("ch.rule.hookUninstallAll")}</Btn>
+          <Btn small onClick={load} title={t("ch.common.retry")}>⟳</Btn>
+        </span>
+      }
+    >
+      {!watch.available ? (
+        <div style={{ ...S.muted, padding: "2px 0" }}>{t("ch.rule.hookNoWatch", { reason: watch.reason || "" })}</div>
+      ) : watch.repos.length === 0 ? (
+        <div style={{ ...S.muted, padding: "2px 0" }}>{t("ch.rule.hookNoRepos")}</div>
+      ) : watch.repos.slice(0, 30).map((r) => {
+        const root = r.repoRoot || r.path;
+        const st = statuses[root];
+        const badge = badgeOf(st);
+        return (
+          <ItemRow key={r.path} onClick={undefined}>
+            <span style={{ fontFamily: "var(--font-mono)" }}>{r.path.split("/").pop() || r.path}</span>
+            <span style={{ color: badge.color, fontSize: 10.5 }}>{badge.text}</span>
+            <span style={{ flex: 1 }} />
+            {r.repoRoot ? (
+              st?.installed ? (
+                <Btn small onClick={() => void uninstallOne(root)} disabled={busy}>{t("ch.rule.hookRemove")}</Btn>
+              ) : (
+                <Btn small onClick={() => void installOne(root)} disabled={busy || st?.repo === false}>{t("ch.rule.hookAdd")}</Btn>
+              )
+            ) : (
+              <span style={{ ...S.dim, fontSize: 10 }}>{t("ch.rule.hookTrackOnly")}</span>
+            )}
+          </ItemRow>
+        );
+      })}
+    </Section>
+  );
+}
+
+/* ───────────────────────── floating faces (dialogs slot) ───────────────────────── */
+
+export function RuleFace(props: { onClose: () => void }) {
+  const [cwd, setCwd] = useState(ruleScopeCwd || currentSession().cwd);
+  useEffect(() => onRuleScopeChange(() => setCwd(ruleScopeCwd || currentSession().cwd)), []);
+  return (
+    <FloatShell title={t("ch.rule.panelTitle")} width={680} height={560} onClose={props.onClose}>
+      <div style={{ padding: "4px 2px" }}>
+        <BindingPanel compact />
+        <div style={{ borderTop: "1px solid var(--border)", margin: "6px 0" }} />
+        <RulePanel scopeCwd={cwd} compact />
+      </div>
+    </FloatShell>
+  );
+}

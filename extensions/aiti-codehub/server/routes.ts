@@ -27,6 +27,12 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { configView, recentScore } from "./store.ts";
 import { DEFAULT_TEMPLATES } from "./contract.ts";
+import * as sessionWorkitemsSvc from "./session-workitems.ts";
+import * as commitRuleSvc from "./commit-rule.ts";
+import { createCommitPolicyApi, createProjectSettingsApi } from "./commit-policy-service.ts";
+
+const commitPolicySvc = createCommitPolicyApi();
+const projectSettingsSvc = createProjectSettingsApi();
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -1087,6 +1093,97 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         });
         return json({ ok: true, recents });
       }
+    }
+
+    /* ───────── commit policy (work-item refs, rules, hooks) ───────── */
+    if (head === "session-workitems" && req.method === "GET") {
+      const sessionId = String(q.get("sessionId") || "");
+      if (!sessionId) throw new ForgeHttpError("sessionId is required", { status: 400, code: "bad_request" });
+      return json({ ok: true, binding: sessionWorkitemsSvc.get(sessionId) });
+    }
+    if (head === "session-workitems" && req.method === "POST") {
+      const body = await bodyJson(req);
+      const sessionId = String(body.sessionId || "");
+      if (!sessionId) throw new ForgeHttpError("sessionId is required", { status: 400, code: "bad_request" });
+      const svc = sessionWorkitemsSvc;
+      if (Array.isArray(body.add) && body.add.length) {
+        const binding = svc.bind(sessionId, String(body.cwd || ""), body.add as Record<string, unknown>[]);
+        return json({ ok: true, binding });
+      }
+      if (Array.isArray(body.remove) && body.remove.length) {
+        const binding = svc.unbind(sessionId, body.remove.map(String));
+        return json({ ok: true, binding });
+      }
+      if (Array.isArray(body.order) && body.order.length) {
+        const binding = svc.reorder(sessionId, body.order.map(String));
+        return json({ ok: true, binding });
+      }
+      if (body.touchRepo) {
+        svc.touchRepo(sessionId, String(body.touchRepo));
+        return json({ ok: true, binding: svc.get(sessionId) });
+      }
+      throw new ForgeHttpError("nothing to do: add / remove / order / touchRepo", { status: 400, code: "bad_request" });
+    }
+
+    if (head === "commit-rule") {
+      const scope = q.get("scope") || "";
+      if (req.method === "GET" && q.get("list") === "1") {
+        return json({ ok: true, rules: commitRuleSvc.all() });
+      }
+      if (req.method === "GET") {
+        if (!scope) throw new ForgeHttpError("scope is required", { status: 400, code: "bad_request" });
+        return json({ ok: true, rule: commitRuleSvc.get(scope) });
+      }
+      if (req.method === "POST") {
+        const body = await bodyJson(req);
+        const s = String(body.scope || "");
+        if (!s) throw new ForgeHttpError("scope is required", { status: 400, code: "bad_request" });
+        const saved = commitRuleSvc.save(s, body.kind === "meta" || body.kind === "workspace" ? body.kind : "repo", body.rule as never);
+        return json({ ok: true, rule: saved });
+      }
+      if (req.method === "DELETE" && scope) {
+        return json({ ok: true, removed: commitRuleSvc.remove(scope) });
+      }
+    }
+
+    if (head === "commit-policy" && req.method === "POST") {
+      const body = await bodyJson(req);
+      const action = String(body.action || second || "");
+      const svc = commitPolicySvc;
+      if (action === "resolve") return json({ ok: true, resolved: await svc.resolve(body) });
+      if (action === "prepare") return json({ ok: true, result: await svc.prepare(body) });
+      if (action === "validate") return json({ ok: true, result: await svc.validate(body) });
+      if (action === "preview") return json({ ok: true, result: await svc.preview(body) });
+      if (action === "get-rule") return json({ ok: true, rule: await svc.getRule({ scope: String(body.scope || "") }) });
+      if (action === "set-rule") return json(await svc.setRule(body));
+      throw new ForgeHttpError(`unknown commit-policy action: ${action}`, { status: 404, code: "not_found" });
+    }
+
+    if (head === "commit-preview" && req.method === "POST") {
+      const body = await bodyJson(req);
+      return json({ ok: true, result: await commitPolicySvc.preview(body) });
+    }
+    if (head === "commit-prepare" && req.method === "POST") {
+      const body = await bodyJson(req);
+      return json({ ok: true, result: await commitPolicySvc.prepare(body) });
+    }
+    if (head === "commit-validate" && req.method === "POST") {
+      const body = await bodyJson(req);
+      return json({ ok: true, result: await commitPolicySvc.validate(body) });
+    }
+
+    if (head === "project-settings" && req.method === "POST") {
+      const body = await bodyJson(req);
+      if (body.confirmPending && Array.isArray(body.confirmPending)) {
+        return json({ ok: true, ...projectSettingsSvc.confirmPending(body.confirmPending.map(String)) });
+      }
+      // Aggregate read: POST so local paths travel in the body, never the URL
+      // (url-filepath gate).
+      const payload = await projectSettingsSvc.aggregate({
+        cwd: String(body.cwd || ""),
+        sessionId: String(body.sessionId || ""),
+      });
+      return json({ ok: true, ...payload });
     }
 
     return json({ ok: false, code: "not_found", error: `unknown route: ${path.join("/")}` }, 404);

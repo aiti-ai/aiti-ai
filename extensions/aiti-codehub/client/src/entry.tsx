@@ -19,7 +19,11 @@ import { RepoWorkspaceContent, openRepoWorkspace } from "./repo-workspace";
 import { ensureReadOnlyEditor } from "./editor-provider";
 import { registerCommitAction } from "./commit-action";
 import { FloatShell, ICONS, toast } from "./ui";
-import { CODE_KEY, EXT, HUB_SOURCE_ID, PICK_DIALOG_ID, REPO_KEY, SETTINGS_KEY, WORKITEMS_KEY } from "./keys";
+import { openRulePanel, setRuleScopeCwd, RuleFace, BindingFace, BindingPanel, RulePanel } from "./rule-panel";
+import { ComposerRuleButton } from "./composer-tool";
+import { SessionInfoBindingSection } from "./session-info-binding";
+import { currentSession } from "./session-binding";
+import { CODE_KEY, EXT, HUB_SOURCE_ID, PICK_DIALOG_ID, REPO_KEY, SETTINGS_KEY, WORKITEMS_KEY, BINDING_KEY } from "./keys";
 
 function SettingsFace() {
   const gate = useGate(SETTINGS_KEY, "float");
@@ -105,7 +109,24 @@ export default function register(ctx: Record<string, any>) {
     { id: "settings", render: SettingsFace, meta: { label: t("ch.dlg.settings") } },
     { id: "mr", render: MRFace, meta: { label: t("ch.dlg.mr") } },
     { id: "clone", render: CloneFace, meta: { label: t("ch.dlg.clone") } },
+    { id: "commit-rule", render: RuleFace, meta: { label: t("ch.rule.panelTitle") } },
+    { id: "commit-binding", render: BindingFace, meta: { label: t("ch.rule.bindingTitle") } },
   ]);
+
+  // Commit work-item binding: composer row button (§9.1 ①) + session-info
+  // section (§9.1 ②). Faces above carry the two float surfaces.
+  try {
+    ctx.disposeItems?.("composerTools", ["commit-workitems"]);
+    ctx.registerItems?.("composerTools", [{
+      id: "commit-workitems",
+      render: ComposerRuleButton,
+      meta: { label: "#", title: t("ch.rule.buttonTitle", { count: 0 }) },
+    }]);
+  } catch { /* old host */ }
+  try {
+    ctx.disposeItems?.("sessionInfoPanel", ["commit-workitems"]);
+    ctx.registerItems?.("sessionInfoPanel", [{ id: "commit-workitems", render: SessionInfoBindingSection }]);
+  } catch { /* old host */ }
 
   // Toolbar entry (manifest static item takes over once materialized).
   ctx.registerItems?.("toolbar", [{
@@ -164,6 +185,22 @@ export default function register(ctx: Record<string, any>) {
           onClick: () => openSettings(),
         },
       },
+      {
+        id: "commit-rule",
+        meta: {
+          label: t("ch.appcmd.commitRule"),
+          icon: { svg: ICONS.gear },
+          onClick: () => openRulePanel(currentSession().cwd),
+        },
+      },
+      {
+        id: "bind-workitems",
+        meta: {
+          label: t("ch.appcmd.bindWorkitems"),
+          icon: { svg: ICONS.list },
+          onClick: () => openFloat(BINDING_KEY),
+        },
+      },
     ]);
   };
   registerCommands();
@@ -201,6 +238,30 @@ export default function register(ctx: Record<string, any>) {
   regSvc("aiti-codehub.pickWorkItem", { open: () => pickWorkItem() });
   // Register the "Work item" button into aiti-folder's commit-dialog action row.
   registerCommitAction();
+
+  // Project-settings topic (§9.4): the session-manager shell reads this topic at
+  // dialog-open time; codehub provides the commit rule + hooks + session items.
+  try {
+    ctx.disposeItems?.("project-settings.section", ["commit-policy"]);
+    ctx.registerItems?.("project-settings.section", [{
+      id: "commit-policy",
+      order: 20,
+      title: t("ch.rule.panelTitle"),
+      render: (props: { cwd: string }) => {
+        try {
+          // The shell passes the selected project; pin the panel scope to it.
+          setRuleScopeCwd(String(props?.cwd || ""));
+        } catch { /* ignore */ }
+        return (
+          <div>
+            <BindingPanel compact />
+            <div style={{ borderTop: "1px solid var(--border)", margin: "6px 0" }} />
+            <RulePanel compact />
+          </div>
+        );
+      },
+    }]);
+  } catch { /* old host without topics */ }
 
   try { console.log("[aiti-codehub] client mounted"); } catch { /* ignore */ }
 }

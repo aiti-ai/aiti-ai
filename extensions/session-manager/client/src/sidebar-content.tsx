@@ -28,6 +28,7 @@ import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { useBranchChip } from "./sidebar/branch-chip";
 import { DockBody, readBlockCollapsed, writeBlockCollapsed, seedBlockCollapsedDefault, present, readBlockDismissed, sidebarZoneOf, SIDEBAR_COLLAPSE_PREFIX, dockIconEl } from "@aiti-ai/ext-shared/ext-float-dock";
+import { ProjectSettingsDialog } from "./project-settings";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 // 跨扩展复用（构建期内联，DirectoryBrowser 先例）：aiti-folder 的文件夹多实例生命周期。
 // 区块 faces（左栏栈/浮窗/右栏）由 aiti-folder entry 动态注册（folder-dock v2）；
@@ -541,6 +542,10 @@ export function SidebarContentDock(props: Record<string, any>) {
     );
   }, [cwdState, store.sessions, runningSessionIds, unreadSessionIds, worktree.state]);
   const chip = useBranchChip({ cwd: cwdState, homeDir, worktree, onCwdChange: handleCwd });
+  // Project settings dialog (§9.4): Projects ⋮ gains "Project settings…"; the shell lives in project-settings.tsx,
+  // content comes from the project-settings.section topic (aiti-codehub / aiti-git-trace).
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openProjectSettingsFor = useCallback(() => { setSettingsOpen(true); }, []);
   // 蓝点点击 → 展开项目区块 + 弹出 workspace 下拉（看哪个项目有 ●）
   const pickerOpenerRef = useRef<() => void>(() => {});
   const bindPickerOpener = useCallback((fn: () => void) => { pickerOpenerRef.current = fn; }, []);
@@ -572,6 +577,7 @@ export function SidebarContentDock(props: Record<string, any>) {
           extraMenuItems={[
             // 折叠态 ⋮ 也有常用出口（2026-11-15）：「全部会话」面板 + 手动刷新。项目区块是
             // 常驻核心（无独立恢复入口），不提供「关闭」——折叠即收起，右端箭头同义。
+            { label: t("sm.projectSettings"), run: () => openProjectSettingsFor() },
             { label: t("sm.openAll"), icon: dockIconEl("float", 13), run: () => panelOpen.onOpen() },
             { label: t("sidebar.refresh"), run: () => { void doRefresh(); } },
           ]}>
@@ -611,6 +617,7 @@ export function SidebarContentDock(props: Record<string, any>) {
 
   return (
     <div data-sm-motion="" data-sm-session-surface="dock" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
+      {settingsOpen ? <ProjectSettingsDialog cwd={cwdState || ""} onClose={() => setSettingsOpen(false)} /> : null}
       {/* Header：Title + ToolbarDock + sidebar 扩展点（原宿主结构同构迁移） */}
       <div style={{ padding: "12px 10px 10px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>

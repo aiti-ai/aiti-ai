@@ -15,11 +15,15 @@ import { regSvc } from "./host-shim";
 export interface CommitActionCtx {
   /** Repo root the dialog commits in. */
   root: string;
+  /** Dialog shape: single message (CommitDialog) vs grouped plan (CommitPlanDialog). */
+  scope: "single" | "plan";
   getMessage: () => string;
   /** Update the message (functional updater, same semantics as setState). */
   setMessage: (updater: (m: string) => string) => void;
   /** Currently checked (to-be-committed) file paths. */
   getFiles: () => string[];
+  /** Prepend a header block idempotently: single = the one message; plan = EVERY group. */
+  applyHeader: (header: string, sep?: string) => void;
 }
 
 export interface CommitAction {

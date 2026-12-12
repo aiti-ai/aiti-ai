@@ -214,3 +214,18 @@ export function sessionDisplayEnvironment(
   env.GTK_MODULES = ["atk-bridge", gtk].filter(Boolean).join(":");
   return env;
 }
+/**
+ * The per-session command environment merged into every command subprocess
+ * (bash / PowerShell / stdio MCP): the display binding plus `AITI_SESSION_ID`,
+ * so hooks and scripts can identify which session is running them. This is the
+ * ONLY place the session id is written into a subprocess environment.
+ */
+export function sessionCommandEnvironment(
+  agentDir: string,
+  sessionId: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const env = sessionDisplayEnvironment(agentDir, sessionId, platform);
+  if (!sessionId) return env;
+  return { ...env, AITI_SESSION_ID: sessionId };
+}
