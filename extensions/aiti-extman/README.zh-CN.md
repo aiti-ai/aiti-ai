@@ -13,6 +13,8 @@
 
 分类: 系统工具 · tags: `extension` · `manager` · `registry`
 
+安装/更新前按扩展声明的 pi-web 版本下限（`piWeb.host`）预检：需要更新宿主的更新会被拦下，可显式「仍然安装」；绕过安装器的扩展在面板里标徽。
+
 ## 安装
 
 随 **aiti-agent**（`@aiti-ai/pi-web`）捆绑发行——在工作台内的扩展管理器（ExtMan / 应用中心）启用即可。
