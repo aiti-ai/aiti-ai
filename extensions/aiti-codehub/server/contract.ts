@@ -298,6 +298,8 @@ export interface PatField {
 
 export interface ProviderConfig {
   authType?: "pat" | "oauth" | "gh";
+  /** OAuth profile for providers with several app presets (GitLab: "read" shared app / "write" own app). */
+  oauthProfile?: string;
   /** PAT or OAuth access token (server only). gh mode resolves the token on demand. */
   token?: string;
   refreshToken?: string;
@@ -406,6 +408,8 @@ export interface ForgeOAuthDriver {
   /** device-code: one poll; the orchestrator handles interval / slow_down / expiry. */
   devicePoll?(cfg: ProviderConfig, meta: OAuthMeta, p: { clientId: string; deviceCode: string }): Promise<DevicePollResult>;
   scope?: string;
+  /** Scope for a user-configured app (e.g. a write-capable confidential app); falls back to `scope`. */
+  scopeFor?(cfg: ProviderConfig): string;
   authorizeUrl(cfg: ProviderConfig, meta: OAuthMeta, input: OAuthStartInput): string;
   exchange(cfg: ProviderConfig, meta: OAuthMeta, input: OAuthExchangeInput): Promise<OAuthTokens>;
   refresh?(cfg: ProviderConfig, meta: OAuthMeta, input: OAuthRefreshInput): Promise<OAuthTokens>;

@@ -156,7 +156,7 @@ export async function startOAuth(rt: OAuthRuntime, instanceId: string, input: OA
       throw new ForgeHttpError(`${instanceId}: fill in the shared app Client ID first (device-code sign-in)`, { status: 400, code: "bad_request" });
     }
     if (!driver.deviceStart) throw new ForgeHttpError(`${instanceId}: device-code driver is incomplete`, { status: 500, code: "server" });
-    const grant = await driver.deviceStart(cfg, meta, { clientId, scope: driver.scope });
+    const grant = await driver.deviceStart(cfg, meta, { clientId, scope: driver.scopeFor ? driver.scopeFor(cfg) : driver.scope });
     beginDevice(rt, provider, driver, cfg, meta, clientId, grant, instanceId);
     return { mode: "device-code", device: grant };
   }
@@ -345,6 +345,7 @@ export function oauthStatus(rt: OAuthRuntime, instanceId: string): Record<string
     hasToken: !!cfg.token,
     hasRefreshToken: !!cfg.refreshToken,
     hasClientSecret: !!cfg.clientSecret,
+    oauthProfile: cfg.oauthProfile || "read",
     needsLogin: !!cfg.needsLogin,
     expiry: cfg.expiry,
     clientId: cfg.clientId || "",
