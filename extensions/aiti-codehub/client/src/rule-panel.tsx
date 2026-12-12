@@ -264,6 +264,7 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
             { value: "require", label: "require" },
           ]} style={{ width: 110 }} />
         </div>
+        <div style={{ ...S.dim, fontSize: 10.5, padding: "2px 0 4px", lineHeight: 1.5 }}>{t("ch.rule.enabledHint")}</div>
         <div style={rowStyle()}>
           <span style={{ width: 76, ...S.label }}>{t("ch.rule.template")}</span>
           <Input value={rule.template} onChange={(v) => patch({ template: v })} style={{ flex: 1 }} />
