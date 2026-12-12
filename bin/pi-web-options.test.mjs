@@ -42,6 +42,7 @@ test("the other commands keep their parsing", () => {
     installCmd: undefined,
     distDir: undefined,
     buildEnv: undefined,
+    mode: undefined,
     registry: undefined,
     smoke: true,
     pkgDir: undefined,
@@ -65,6 +66,11 @@ test("the other commands keep their parsing", () => {
   assert.equal(spec.buildEnv, "PI_WEB_BASE_PATH=/win,PI_WEB_BUILD_BASEPATH=1");
   assert.equal(spec.build, "bun run build:turbopack");
   assert.equal(spec.ref, "v0.22.1-aiti.1");
+
+  // --mode decides how the commit moves HEAD; anything else is rejected here,
+  // not in the middle of the stop window.
+  assert.equal(parseCommandLine(["update", "--download", "--mode", "pin"]).mode, "pin");
+  assert.throws(() => parseCommandLine(["update", "--download", "--mode", "ffo"]), /must be one of/);
 });
 
 test("the help text lists the pi command and its runtime override", () => {

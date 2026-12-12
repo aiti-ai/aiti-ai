@@ -30,6 +30,8 @@ import {
   parseBuildEnv,
   distDirOf,
   DEFAULT_DIST_DIR,
+  createBackupBranch,
+  normalizeUpdateMode,
   readPackageVersion,
   readReleaseVersion,
   releaseSources,
@@ -930,4 +932,130 @@ test("commitGit/rollbackGit：按 state.distDir 换树（.next-prod 不被漏掉
   const rolled = rollbackGit({ pkgDir: repo, spawnSync: gitSpawn({ behind: 0, head: "bbbb222" }), out: quietOutput() });
   assert.equal(rolled.ok, true, rolled.message);
   assert.equal(fs.readFileSync(path.join(repo, ".next-prod", "BUILD_ID"), "utf8").trim(), "current-prod");
+});
+
+// ---- M2: the pre-update backup branch + pin commits on a detached HEAD ----
+
+function gitRecorder(options) {
+  const decide = fakeGitResult(options);
+  const calls = [];
+  const spawn = (_command, args) => {
+    calls.push(args.join(" "));
+    const result = decide(args);
+    return { status: result.code, stdout: result.stdout, stderr: result.stderr };
+  };
+  return { spawn, calls };
+}
+
+test("createBackupBranch：在动 HEAD 之前把旧提交留成分支；重名自动加后缀", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // A free ref name (for-each-ref prints nothing) is created directly.
+  const first = gitRecorder({});
+  const created = createBackupBranch({ repo, commit: "aaaa111", version: "0.1.0", spawnSync: first.spawn });
+  assert.equal(created.ok, true, created.message);
+  assert.match(created.name, /^update-backup\/.+Z-0\.1\.0$/);
+  assert.ok(first.calls.some((call) => call.startsWith(`branch ${created.name} aaaa111`)), first.calls.join(" | "));
+
+  // A taken name falls through to the numeric suffixes.
+  const taken = [];
+  const second = (command, args) => {
+    taken.push(args.join(" "));
+    if (args[0] === "for-each-ref") return { status: 0, stdout: args[2] === `refs/heads/${created.name}` ? `refs/heads/${created.name}\n` : "", stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const next = createBackupBranch({ repo, commit: "aaaa111", version: "0.1.0", spawnSync: second });
+  assert.equal(next.ok, true, next.message);
+  assert.equal(next.name, `${created.name}-2`);
+  assert.ok(taken.some((call) => call.startsWith(`branch ${created.name}-2 aaaa111`)));
+
+  // Refuse when there is no concrete commit to point at (never guess HEAD).
+  const bogus = createBackupBranch({ repo, commit: "HEAD", version: "0.1.0", spawnSync: first.spawn });
+  assert.equal(bogus.ok, false);
+  assert.match(bogus.message, /unknown commit/);
+});
+
+test("commitGit：游离 HEAD 自动走 pin（checkout --detach），并留下 update-backup 分支", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const staged = makeStagedBuild(repo);
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1, channel: "git", status: "done", version: "0.2.0", fromVersion: "0.1.0",
+    installDir: repo, ref: "v0.2.0", fromCommit: "aaaa111", toCommit: "bbbb222", stagedSrc: staged,
+    buildCmd: "npm run build",
+  }));
+  const { spawn, calls } = gitRecorder({ behind: 0, head: "aaaa111" });
+  // fakeGit: rev-parse --abbrev-ref HEAD → "HEAD" means detached
+  const detachedSpawn = (command, args) => {
+    if (args.join(" ") === "rev-parse --abbrev-ref HEAD") { calls.push("rev-parse --abbrev-ref HEAD"); return { status: 0, stdout: "HEAD", stderr: "" }; }
+    return spawn(command, args);
+  };
+  const committed = await commitGit({ pkgDir: repo, currentVersion: "0.1.0", spawnSync: detachedSpawn, out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.method, "checkout-detach+swap");
+  assert.match(committed.backupBranch, /^update-backup\//);
+  assert.ok(calls.some((call) => call === `branch ${committed.backupBranch} aaaa111`), "the old commit is parked before HEAD moves");
+  assert.ok(calls.some((call) => call === "checkout --detach bbbb222"), `pin mode must detach: ${calls.join(" | ")}`);
+  assert.equal(calls.some((call) => call.startsWith("merge --ff-only")), false, "pin mode must not merge");
+
+  const rolled = rollbackGit({ pkgDir: repo, spawnSync: gitSpawn({ behind: 0, head: "bbbb222" }), out: quietOutput() });
+  assert.equal(rolled.ok, true, rolled.message);
+  assert.equal(rolled.backupBranch, committed.backupBranch, "the rollback keeps pointing at the parked branch");
+});
+
+test("commitGit：分支上的 ff 也会留留存分支（所有 git 场景都留）", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const staged = makeStagedBuild(repo);
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1, channel: "git", status: "done", version: "0.2.0", fromVersion: "0.1.0",
+    installDir: repo, ref: "origin/main", fromCommit: "aaaa111", toCommit: "bbbb222", stagedSrc: staged,
+    buildCmd: "npm run build",
+  }));
+  const { spawn, calls } = gitRecorder({ behind: 0, head: "aaaa111" });
+  const branchSpawn = (command, args) => {
+    if (args.join(" ") === "rev-parse --abbrev-ref HEAD") { calls.push("rev-parse --abbrev-ref HEAD"); return { status: 0, stdout: "main", stderr: "" }; }
+    return spawn(command, args);
+  };
+  const committed = await commitGit({ pkgDir: repo, currentVersion: "0.1.0", spawnSync: branchSpawn, out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.method, "ff-merge+swap");
+  assert.match(committed.backupBranch, /^update-backup\//);
+  assert.ok(calls.some((call) => call === `branch ${committed.backupBranch} aaaa111`));
+  assert.ok(calls.some((call) => call === "merge --ff-only bbbb222"));
+});
+
+test("commitGit：建不出留存分支就拒绝移动 HEAD（安全优先）", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const staged = makeStagedBuild(repo);
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1, channel: "git", status: "done", version: "0.2.0", fromVersion: "0.1.0",
+    installDir: repo, fromCommit: "aaaa111", toCommit: "bbbb222", stagedSrc: staged, buildCmd: "npm run build",
+  }));
+  const spawn = (command, args) => {
+    const joined = args.join(" ");
+    if (joined.startsWith("branch ")) return { status: 128, stdout: "", stderr: "fatal: cannot lock ref" };
+    if (joined === "rev-parse --abbrev-ref HEAD") return { status: 0, stdout: "main", stderr: "" };
+    return gitSpawn({ behind: 0, head: "aaaa111" })(command, args);
+  };
+  const committed = await commitGit({ pkgDir: repo, currentVersion: "0.1.0", spawnSync: spawn, out: quietOutput() });
+  assert.equal(committed.ok, false);
+  assert.equal(committed.code, "backup");
+  assert.match(committed.message, /without a backup branch/);
+  assert.equal(fs.readFileSync(path.join(repo, ".next", "BUILD_ID"), "utf8").trim(), "current", "nothing swapped");
+});
+
+test("normalizeUpdateMode：只接受 auto/ff/pin", () => {
+  assert.equal(normalizeUpdateMode(undefined), "auto");
+  assert.equal(normalizeUpdateMode("FF"), "ff");
+  assert.equal(normalizeUpdateMode(" pin "), "pin");
+  assert.throws(() => normalizeUpdateMode("ffo"), /must be one of/);
 });
