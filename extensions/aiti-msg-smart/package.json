@@ -15,7 +15,7 @@
   "descriptionI18n": {
     "zh-CN": "消息点击识别 —— 段落/标题/代码行点击 → 引用/复制/选项弹层 + 子句/行高亮"
   },
-  "version": "0.1.21",
+  "version": "0.1.22",
   "piWeb": {
     "protocol": "1.0",
     "extensions": [
@@ -26,7 +26,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "f826de3f181de327",
+  "contentHash": "36051f68fe9de207",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
