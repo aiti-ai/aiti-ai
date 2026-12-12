@@ -44,6 +44,14 @@ on:
         description: "Comma-separated dir names to publish (empty = all)"
         required: false
         default: ""
+      debug_hash:
+        description: "Print every contentHash input file (drift hunts; no effect on the publish)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
       registry:
         description: "Target registry — staging first (default); npmjs promotes to official"
         required: false
@@ -242,6 +250,7 @@ jobs:
           ALIYUN_NPM_USERNAME: ${{ secrets.ALIYUN_NPM_USERNAME }}
           ALIYUN_NPM_PASSWORD: ${{ secrets.ALIYUN_NPM_PASSWORD }}
           ONLY: ${{ inputs.only }}
+          AITI_DEBUG_HASH: ${{ inputs.debug_hash == 'true' && '1' || '' }}
         run: |
           # staging (default) is the first hop — verify on the private registry, then
           # re-run with registry=npmjs to promote. "npmjs" maps to publish-all's

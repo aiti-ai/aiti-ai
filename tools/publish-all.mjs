@@ -90,6 +90,13 @@ function contentHash(pkgDir) {
   };
   collect(pkgDir);
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0)); // 字节序确定性排序 —— localeCompare 依赖 ICU locale，CI/本地排序不同会让同内容算出不同 hash（2026-11-18 实测）
+  // Hash-input dump for drift hunts: the published manifest's contentHash is the only record of
+  // what a runner hashed, and "same source, different hash" is otherwise unfalsifiable. Opt-in
+  // (AITI_DEBUG_HASH=1) because the list is long.
+  if (process.env.AITI_DEBUG_HASH) {
+    console.log(`[contentHash] ${pkgDir}: ${files.length} file(s)`);
+    for (const f of files) console.log(`[contentHash]   ${f.rel}`);
+  }
   for (const f of files) {
     hash.update(f.rel);
     try { hash.update(readFileSync(f.p)); } catch {}
