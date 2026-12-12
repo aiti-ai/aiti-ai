@@ -113,13 +113,13 @@ export function createCommitPolicyApi() {
       return { ...result, rule, items, resolvedFrom: resolved.resolvedFrom };
     },
     resolve: async (input: { cwd?: string; sessionId?: string }) => {
-      const { resolved, rule, repoKey, binding } = await resolveFor(input);
+      const { resolved, repoKey, binding } = await resolveFor(input);
       return {
         repoKey,
         resolvedFrom: resolved.resolvedFrom,
         chain: resolved.chain,
         kind: resolved.kind,
-        rule: rule ?? DEFAULT_COMMIT_RULE,
+        rule: resolved.rule ?? DEFAULT_COMMIT_RULE,
         items: (binding?.items as PolicyItem[]) || [],
         hasSession: Boolean(input.sessionId),
       };

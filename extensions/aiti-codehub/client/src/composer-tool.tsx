@@ -107,7 +107,9 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
         <div
           data-codehub-wi-popover="1"
           style={{
-            position: "fixed", left: Math.max(8, (anchor?.x ?? 16)), top: (anchor?.y ?? 48), zIndex: 320,
+            // Clamp to the viewport: the anchor is the button's left edge, which on
+            // narrow windows would push the whole popover off-screen.
+            position: "fixed", left: Math.min(Math.max(8, (anchor?.x ?? 16)), Math.max(8, window.innerWidth - 300)), top: (anchor?.y ?? 48), zIndex: 320,
             minWidth: 280, maxWidth: 360, maxHeight: "50vh", overflowY: "auto",
             background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
             boxShadow: "0 12px 30px color-mix(in srgb, var(--text) 18%, transparent)",

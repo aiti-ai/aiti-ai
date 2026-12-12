@@ -12,12 +12,12 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { apiUrl, t, getLocale } from "./host-shim";
-import { openFloat } from "../../../_shared/ext-float-dock";
+import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock";
 import { Btn, Input, Select, Section, S, FloatShell } from "./ui";
 import { currentSession, getBinding, unbindItems, bindItems, resolveRule, saveRule, previewCommit, hookInstall, hookUninstall, hookInstallMany, hookUninstallMany, loadProjectSettings, type SessionBinding, type CommitRule, type ResolvedRuleInfo } from "./session-binding";
 import { openWorkItem } from "./detail";
 import { pickWorkItem } from "./workitem-picker";
-import { RULE_KEY } from "./keys";
+import { RULE_KEY, BINDING_KEY } from "./keys";
 
 /* ───────────────────────── scope plumbing ───────────────────────── */
 
@@ -150,9 +150,12 @@ export function BindingPanel(p: { compact?: boolean }) {
   );
 }
 
-export function BindingFace(props: { onClose: () => void }) {
+export function BindingFace() {
+  // dialogs-slot faces are mounted always; the gate decides whether this one is open.
+  const gate = useGate(BINDING_KEY, "float");
+  if (!gate) return null;
   return (
-    <FloatShell title={t("ch.rule.bindingTitle")} width={520} height={380} onClose={props.onClose}>
+    <FloatShell title={t("ch.rule.bindingTitle")} width={520} height={380} onClose={() => closePanel(BINDING_KEY)}>
       <BindingPanel compact />
     </FloatShell>
   );
@@ -413,11 +416,15 @@ export function HookSection(p: { cwd: string; resolved?: ResolvedRuleInfo | null
 
 /* ───────────────────────── floating faces (dialogs slot) ───────────────────────── */
 
-export function RuleFace(props: { onClose: () => void }) {
+export function RuleFace() {
   const [cwd, setCwd] = useState(ruleScopeCwd || currentSession().cwd);
   useEffect(() => onRuleScopeChange(() => setCwd(ruleScopeCwd || currentSession().cwd)), []);
+  // dialogs-slot faces are mounted always; the gate decides whether this one is open.
+  // (All hooks run before the gate: conditional hooks would break the render order.)
+  const gate = useGate(RULE_KEY, "float");
+  if (!gate) return null;
   return (
-    <FloatShell title={t("ch.rule.panelTitle")} width={680} height={560} onClose={props.onClose}>
+    <FloatShell title={t("ch.rule.panelTitle")} width={680} height={560} onClose={() => closePanel(RULE_KEY)}>
       <div style={{ padding: "4px 2px" }}>
         <BindingPanel compact />
         <div style={{ borderTop: "1px solid var(--border)", margin: "6px 0" }} />
