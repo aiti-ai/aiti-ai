@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.ISO_PORT || 31234);
-const root = mkdtempSync(join(tmpdir(), "cw-demo-"));
+const root = process.env.DEMO_ROOT || mkdtempSync(join(tmpdir(), "cw-demo-"));
 const TEST_HOME = join(root, "home");
 const dirs = {
   agent: join(root, "agent"), data: join(root, "data"), extensions: join(root, "extensions"),
