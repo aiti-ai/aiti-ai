@@ -64,6 +64,20 @@ interface UpdaterSettings {
   piWebPort?: number;
   /** Running package dir (PI_WEB_PKG_DIR): the install the two-phase update acts on. */
   pkgDir?: string;
+  /** Git channel: dependency install command (default: the CLI's own `npm ci`). */
+  installCmd?: string;
+  /** Git channel: build command (default `npm run build`; Windows turbopack hosts pass
+   *  `node node_modules/next/dist/bin/next build --turbopack`). */
+  buildCmd?: string;
+  /** Git channel: build output dir (default `.next`; a DIST_DIR host passes `.next-prod`). */
+  distDir?: string;
+  /** Git channel: extra build env (`K=V,K=V`), forwarded to `--build-env`
+   *  (basePath / DIST_DIR / NODE_ENV); the CLI whitelists the accepted prefixes. */
+  buildEnv?: string;
+  /** Git channel: how the commit moves HEAD — auto | ff | pin. */
+  updateMode?: string;
+  /** Git channel: target ref (default `origin/main`; a tag-pinned host passes `vX.Y.Z`). */
+  updateRef?: string;
   /** Self-hosted bore server address for the tunnel expose (e.g. "192.0.2.10").
    *  Default: bore.pub (community server — may be unreachable from some networks).
    *  Kept for compatibility; `tunnelParams.bore.server` is the general form. */
@@ -305,6 +319,12 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
     stCli,
     upgradeConfig,
     pkgDir: fileCfg.pkgDir || process.env.PI_WEB_PKG_DIR || (npmCheck ? npmCheck.pkgDir : undefined),
+    installCmd: fileCfg.installCmd || process.env.AITI_UPDATER_INSTALL_CMD || undefined,
+    buildCmd: fileCfg.buildCmd || process.env.AITI_UPDATER_BUILD_CMD || undefined,
+    distDir: fileCfg.distDir || process.env.AITI_UPDATER_DIST_DIR || undefined,
+    buildEnv: fileCfg.buildEnv || process.env.AITI_UPDATER_BUILD_ENV || undefined,
+    updateMode: fileCfg.updateMode || process.env.AITI_UPDATER_MODE || undefined,
+    updateRef: fileCfg.updateRef || process.env.AITI_UPDATER_REF || undefined,
     exposeMode: fileCfg.exposeMode || process.env.AITI_UPDATER_EXPOSE_MODE || "proxy",
     upgradeGitDir: fileCfg.upgradeGitDir || process.env.AITI_UPDATER_GIT_DIR || "",
     npmCheck,
@@ -1791,8 +1811,19 @@ function upgradeCommandBlocks(settings: UpdaterSettings, status: PiWebUpdateStat
   if (!cli) return null;
   const node = process.execPath;
   const registry = settings.npmCheck?.registry ? ["--registry", settings.npmCheck.registry] : [];
+  // The git channel's build spec: without these the prefetch would stage a tree with
+  // the wrong install command / build engine / output dir (and a basePath-less build),
+  // which the commit window then swaps in over a working install.
+  const buildSpec = [
+    ...(settings.installCmd ? ["--install-cmd", settings.installCmd] : []),
+    ...(settings.buildCmd ? ["--build", settings.buildCmd] : []),
+    ...(settings.distDir ? ["--dist-dir", settings.distDir] : []),
+    ...(settings.buildEnv ? ["--build-env", settings.buildEnv] : []),
+    ...(settings.updateMode ? ["--mode", settings.updateMode] : []),
+    ...(settings.updateRef ? ["--ref", settings.updateRef] : []),
+  ];
   return {
-    prefetch: { cmd: node, args: [bin, "update", "--download", "--json", ...registry] },
+    prefetch: { cmd: node, args: [bin, "update", "--download", "--json", ...registry, ...buildSpec] },
     commit: { cmd: node, args: [cli, "update", "--commit", "--pkg-dir", installDir, "--json"] },
     rollback: { cmd: node, args: [cli, "update", "--rollback", "--pkg-dir", installDir, "--json"] },
   };
@@ -2134,6 +2165,9 @@ const ext = {
         "已就绪": "已就绪",
         "下载失败": "下载失败",
         "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）": "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）",
+        "本次将执行": "本次将执行",
+        "把这次失败交给 AI——已执行命令 / 意图 / 后续命令 / 错误都会附上（不自动发送）": "把这次失败交给 AI——已执行命令 / 意图 / 后续命令 / 错误都会附上（不自动发送）",
+        "当前窗口没有可用的 AI 输入框": "当前窗口没有可用的 AI 输入框",
         "当前是源码 / npx 部署，不支持两阶段升级 —— 停服后按部署方式更新（源码：git 更新后重新构建；npx：直接运行最新版）": "当前是 npx 缓存里运行，没有可安装目录 —— 直接运行最新版（npx @aiti-ai/pi-web@latest）",
         "未找到两阶段升级组件（service-tunnels 的 st CLI）": "未找到两阶段升级组件（service-tunnels 的 st CLI）",
         "无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort": "无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort",
@@ -2166,6 +2200,9 @@ const ext = {
         "已就绪": "Ready",
         "下载失败": "Download failed",
         "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）": "This install shape cannot prefetch yet (npx/dev or an older CLI)",
+        "本次将执行": "Will run",
+        "把这次失败交给 AI——已执行命令 / 意图 / 后续命令 / 错误都会附上（不自动发送）": "Hand this failure to the AI — command, intent, next steps and the error are appended (nothing is sent)",
+        "当前窗口没有可用的 AI 输入框": "no AI input box in this window",
         "当前是源码 / npx 部署，不支持两阶段升级 —— 停服后按部署方式更新（源码：git 更新后重新构建；npx：直接运行最新版）": "This pi-web runs from the npx cache, which has no install tree to stage into — run the latest version directly instead (npx @aiti-ai/pi-web@latest)",
         "未找到两阶段升级组件（service-tunnels 的 st CLI）": "The two-phase upgrade component (service-tunnels' st CLI) was not found",
         "无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort": "Cannot determine this instance's port (no run record and no launch -p/--port) — set piWebPort in updater-settings.json",
@@ -2863,6 +2900,19 @@ const ext = {
           configuredReason: capability.ok ? "ok" : capability.reason,
           ownPort: own?.port ?? null,
           ownPortSource: own?.source ?? null,
+          // Shown in the panel's "@ AI" report — the reader needs to know which install failed.
+          installDir: settings.pkgDir ?? null,
+          // The exact git-channel build spec the prefetch would run, so the panel can
+          // show it before anyone clicks (a wrong distDir or build engine otherwise
+          // only shows up ten minutes into a staged build).
+          buildSpec: {
+            installCmd: settings.installCmd ?? null,
+            buildCmd: settings.buildCmd ?? null,
+            distDir: settings.distDir ?? null,
+            buildEnv: settings.buildEnv ?? null,
+            mode: settings.updateMode ?? null,
+            ref: settings.updateRef ?? null,
+          },
           stagedReady: status?.stagedReady === true,
           target: state?.version ?? null,
           fromVersion: state?.fromVersion ?? null,
