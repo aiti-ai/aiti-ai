@@ -8,6 +8,7 @@ const fs = require("fs");
 const os = require("os");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
+const { join } = path;
 
 const NPM_LATEST_URL = "https://registry.npmjs.org/@aiti-ai%2Fpi-web/latest";
 const FETCH_TIMEOUT_MS = 10_000;
@@ -1988,6 +1989,54 @@ function createBackupBranch({ repo, commit, version, now = Date.now, spawnSync: 
   return { ok: false, message: `could not find a free backup branch name near ${base}` };
 }
 
+/** Turbopack externalizes `serverExternalPackages` as `<pkg>-<hash>` symlinks that point
+ *  at the absolute node_modules path **seen at build time**. A git update builds in a
+ *  staging tree and swaps the result in, so every one of those links dies with the staging
+ *  directory and the app answers 500 ("Cannot find module undici-<hash>"). Retarget them to
+ *  the install the trees now live in — the relative layout is identical by construction. */
+function relinkExternalShims(distRoot, fromPrefix, toPrefix, { exists = fs.existsSync, platform = process.platform } = {}) {
+  if (!exists(distRoot)) return { relinked: 0, skipped: 0 };
+  const normalizedFrom = path.resolve(fromPrefix);
+  let relinked = 0;
+  let skipped = 0;
+
+  const retarget = (linkPath) => {
+    let target = "";
+    try { target = fs.readlinkSync(linkPath); } catch { return; }
+    const absolute = path.isAbsolute(target) ? path.resolve(target) : path.resolve(path.dirname(linkPath), target);
+    const relativeTarget = path.relative(normalizedFrom, absolute);
+    if (!relativeTarget || relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget)) { skipped += 1; return; }
+    const newTarget = path.join(toPrefix, relativeTarget);
+    try {
+      // rmSync follows a link to a directory and refuses (EISDIR); unlink removes the link
+      // itself and Windows junctions need rmdir.
+      try { fs.unlinkSync(linkPath); } catch { fs.rmdirSync(linkPath); }
+      fs.symlinkSync(newTarget, linkPath, platform === "win32" ? "junction" : "dir");
+      relinked += 1;
+    } catch {
+      skipped += 1;
+    }
+  };
+
+  const walk = (dir, depth) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const entryPath = path.join(dir, entry.name);
+      let isLink = entry.isSymbolicLink();
+      if (!isLink) {
+        try { isLink = fs.lstatSync(entryPath).isSymbolicLink(); } catch { isLink = false; }
+      }
+      if (isLink) { retarget(entryPath); continue; }
+      // Scoped packages keep their shim one level deeper (<distDir>/node_modules/@scope/pkg-<hash>).
+      if (entry.isDirectory() && entry.name.startsWith("@") && depth < 2) walk(entryPath, depth + 1);
+    }
+  };
+
+  walk(distRoot, 1);
+  return { relinked, skipped };
+}
+
 function tarBinary(platform = process.platform, env = process.env) {
   return platform === "win32"
     ? path.join(env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
@@ -2058,6 +2107,46 @@ function normalizeUpdateMode(value) {
   return mode;
 }
 
+/** Resolve an explicitly configured command (--install-cmd) to something spawnable.
+ *
+ *  A service-started host (systemd / launchd / a Windows task) inherits a narrow PATH
+ *  that usually lacks the user toolchain directories — `bun`, `pnpm`, `yarn` live in
+ *  ~/.bun/bin and ~/.local/bin, not in the supervisor's PATH. Resolving here keeps the
+ *  setting portable ("bun install") instead of forcing every host to hard-code an
+ *  absolute path. A command that already carries a path separator is left untouched. */
+const TOOLCHAIN_DIRS = (env) => {
+  const home = env.HOME || env.USERPROFILE || "";
+  const dirs = [];
+  if (home) {
+    dirs.push(join(home, ".bun", "bin"));
+    dirs.push(join(home, ".local", "bin"));
+    dirs.push(join(home, ".cargo", "bin"));
+  }
+  if (env.APPDATA) dirs.push(join(env.APPDATA, "npm"));
+  return dirs;
+};
+
+function resolveCommandPath(command, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  const name = String(command ?? "");
+  if (!name) return null;
+  if (name.includes("/") || name.includes("\\")) return name;
+  // Only real executables: the process is spawned without a shell, so a .cmd/.bat
+  // shim (what npm/PATH often exposes for bun/pnpm) would fail with ENOENT/EINVAL.
+  const exts = platform === "win32" ? [".exe"] : [""];
+  const dirs = [];
+  const pathValue = env.PATH || env.Path || "";
+  const separator = platform === "win32" ? ";" : ":";
+  for (const dir of String(pathValue).split(separator)) if (dir) dirs.push(dir);
+  dirs.push(...TOOLCHAIN_DIRS(env));
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = join(dir, name + ext);
+      if (exists(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 /** Default dependency-install command for the git channel. */
 const DEFAULT_INSTALL_CMD = "npm ci --no-audit --no-fund --loglevel=error";
 /** Build output directory, relative to the staged tree (Next DIST_DIR layouts use .next-prod). */
@@ -2115,6 +2204,10 @@ function findFreePort({ net = require("node:net") } = {}) {
 async function smokeBoot({
   appDir,
   env = process.env,
+  // Extra environment the staged build was produced with (basePath / DIST_DIR / ...).
+  // buildEnvironment() keeps only the OS-ish whitelist, so a distDir host used to boot
+  // its staged tree without PI_WEB_DIST_DIR and Next answered "Build artifacts not found".
+  extraEnv = {},
   fetchImpl = fetch,
   sleep: wait = sleep,
   spawn = spawnProcess,
@@ -2128,6 +2221,7 @@ async function smokeBoot({
   const probeEnv = buildEnvironment({
     env,
     extra: {
+      ...extraEnv,
       PORT: String(port),
       PI_WEB_HOSTNAME: "127.0.0.1",
       PI_WEB_NO_OPEN: "1",
@@ -2235,6 +2329,19 @@ async function prefetchGit({
   const outDistDir = distDirOf({ distDir });
   try {
     install = buildCommand(typeof installCmd === "string" && installCmd.trim() ? installCmd.trim() : DEFAULT_INSTALL_CMD);
+    if (installCmd && install.command !== "npm") {
+      const resolved = resolveCommandPath(install.command, { env });
+      if (!resolved) {
+        return {
+          ok: false,
+          phase: "download",
+          channel: "git",
+          code: "config",
+          message: `--install-cmd ${install.command}: not found (PATH and the user toolchain dirs) — pass an absolute path`,
+        };
+      }
+      install = { ...install, command: resolved };
+    }
     extraBuildEnv = parseBuildEnv(buildEnv);
   } catch (setupError) {
     return { ok: false, phase: "download", channel: "git", code: "config", message: setupError.message };
@@ -2329,7 +2436,7 @@ async function prefetchGit({
     let smokeResult = { ok: true, skipped: true };
     if (smoke) {
       out.log("Booting the staged build once on a throwaway port ...");
-      smokeResult = await smokeFn({ appDir: stagedSrc, env: { ...env, ...extraBuildEnv }, out });
+      smokeResult = await smokeFn({ appDir: stagedSrc, env: { ...env, ...extraBuildEnv }, extraEnv: extraBuildEnv, out });
       if (!smokeResult.ok) throw new Error(`staged build does not boot: ${smokeResult.message}`);
       out.log(`Smoke boot OK (port ${smokeResult.port}).`);
     }
@@ -2501,6 +2608,10 @@ async function commitGit({
     };
   }
 
+  // The build's externalized packages point back into the staging tree; they must
+  // follow the trees into this install or the next boot fails on the first require.
+  const relink = relinkExternalShims(path.join(repo, distDir, "node_modules"), stagedSrc, repo);
+
   const record = {
     schemaVersion: 1,
     channel: "git",
@@ -2529,6 +2640,7 @@ async function commitGit({
     targetDir: repo,
     backupPath: backupDir,
     backupBranch: backup.name,
+    relinkedExternals: relink.relinked,
     method: mode === "pin" ? "checkout-detach+swap" : "ff-merge+swap",
     durationMs: now() - startedAt,
   };
@@ -3142,6 +3254,8 @@ module.exports = {
   buildEnvironment,
   createBackupBranch,
   isDetachedHead,
+  relinkExternalShims,
+  resolveCommandPath,
   normalizeUpdateMode,
   distDirOf,
   parseBuildEnv,

@@ -32,6 +32,9 @@ import {
   DEFAULT_DIST_DIR,
   createBackupBranch,
   normalizeUpdateMode,
+  resolveCommandPath,
+  relinkExternalShims,
+  smokeBoot,
   readPackageVersion,
   readReleaseVersion,
   releaseSources,
@@ -824,8 +827,8 @@ test("prefetchGit：--install-cmd/--build/--dist-dir/--build-env 进入暂存构
     pkgDir: repo,
     currentVersion: "0.1.0",
     ref: "origin/main",
-    installCmd: "bun install --frozen-lockfile",
-    buildCmd: "bun run build:turbopack",
+    installCmd: `${process.execPath} install --frozen-lockfile`,
+    buildCmd: `${process.execPath} run build:turbopack`,
     distDir: ".next-prod",
     buildEnv: "PI_WEB_BASE_PATH=/win,PI_WEB_BUILD_BASEPATH=1",
     spawnSync: spawn,
@@ -848,13 +851,13 @@ test("prefetchGit：--install-cmd/--build/--dist-dir/--build-env 进入暂存构
   });
   assert.equal(result.ok, true, result.message);
   assert.equal(result.distDir, ".next-prod");
-  assert.equal(result.installCmd, "bun install --frozen-lockfile");
+  assert.equal(result.installCmd, `${process.execPath} install --frozen-lockfile`);
 
-  const install = runs.find((r) => r.command === "bun" && r.args?.[0] === "install");
+  const install = runs.find((r) => r.command === process.execPath && r.args?.[0] === "install");
   assert.ok(install, `the explicit install command must run: ${JSON.stringify(runs.map((r) => r.command))}`);
   assert.deepEqual(install.args, ["install", "--frozen-lockfile"]);
   assert.equal(install.env.PI_WEB_BASE_PATH, "/win", "build env reaches the install");
-  const build = runs.find((r) => r.command === "bun" && r.args?.[0] === "run");
+  const build = runs.find((r) => r.command === process.execPath && r.args?.[0] === "run");
   assert.deepEqual(build.args, ["run", "build:turbopack"]);
   assert.equal(build.env.PI_WEB_BUILD_BASEPATH, "1", "build env reaches the build");
   const smoke = runs.find((r) => r.smoke);
@@ -863,8 +866,8 @@ test("prefetchGit：--install-cmd/--build/--dist-dir/--build-env 进入暂存构
   const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
   const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
   assert.equal(state.distDir, ".next-prod");
-  assert.equal(state.installCmd, "bun install --frozen-lockfile");
-  assert.equal(state.buildCmd, "bun run build:turbopack");
+  assert.equal(state.installCmd, `${process.execPath} install --frozen-lockfile`);
+  assert.equal(state.buildCmd, `${process.execPath} run build:turbopack`);
   assert.equal(state.buildEnvExtra.PI_WEB_BASE_PATH, "/win");
 });
 
@@ -1058,4 +1061,138 @@ test("normalizeUpdateMode：只接受 auto/ff/pin", () => {
   assert.equal(normalizeUpdateMode("FF"), "ff");
   assert.equal(normalizeUpdateMode(" pin "), "pin");
   assert.throws(() => normalizeUpdateMode("ffo"), /must be one of/);
+});
+
+test("runCommand('update') forwards every parsed flag (the git build spec must not be dropped)", async () => {
+  const { buildUpdateRunOptions } = await import("./pi-web-commands.js");
+  const { parseCommandLine } = await import("./pi-web-options.js");
+  const parsed = parseCommandLine([
+    "update", "--download",
+    "--install-cmd", "bun install",
+    "--build", "next build --turbopack",
+    "--dist-dir", ".next-prod",
+    "--build-env", "PI_WEB_BASE_PATH=/win",
+    "--mode", "pin",
+    "--ref", "origin/main",
+  ]);
+  const forwarded = buildUpdateRunOptions(parsed, { pkgDir: "/repo", log() {}, error() {} });
+  assert.equal(forwarded.installCmd, "bun install");
+  assert.equal(forwarded.build, "next build --turbopack");
+  assert.equal(forwarded.distDir, ".next-prod");
+  assert.equal(forwarded.buildEnv, "PI_WEB_BASE_PATH=/win");
+  assert.equal(forwarded.mode, "pin");
+  assert.equal(forwarded.ref, "origin/main");
+});
+
+test("resolveCommandPath：显式命令走 PATH + 用户工具链目录（服务进程 PATH 很窄）", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-path-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const binDir = path.join(root, "usr-bin");
+  const bunDir = path.join(root, ".bun", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(bunDir, { recursive: true });
+  fs.writeFileSync(path.join(binDir, "pnpm"), "");
+  fs.writeFileSync(path.join(bunDir, "bun"), "");
+
+  // PATH-only tool resolves; the user toolchain dir is not on PATH but still found
+  assert.equal(resolveCommandPath("pnpm", { env: { PATH: binDir }, platform: "linux" }), path.join(binDir, "pnpm"));
+  assert.equal(resolveCommandPath("bun", { env: { PATH: binDir, HOME: root }, platform: "linux" }), path.join(bunDir, "bun"));
+  // absolute / relative commands are left to the caller
+  assert.equal(resolveCommandPath("/opt/tool/bin/x", { env: {} }), "/opt/tool/bin/x");
+  assert.equal(resolveCommandPath("C:\\tools\\x.exe", { env: {}, platform: "win32" }), "C:\\tools\\x.exe");
+  assert.equal(resolveCommandPath("nope-not-here", { env: { PATH: binDir }, platform: "linux" }), null);
+  // Windows: only a real .exe is spawnable — a .cmd/.bat shim must not be picked
+  // (spawn without a shell fails on those).
+  fs.writeFileSync(path.join(binDir, "bun.cmd"), "");
+  assert.equal(resolveCommandPath("bun", { env: { PATH: binDir }, platform: "win32" }), null);
+  fs.writeFileSync(path.join(binDir, "bun.exe"), "");
+  assert.equal(resolveCommandPath("bun", { env: { PATH: binDir }, platform: "win32" }), path.join(binDir, "bun.exe"));
+});
+
+test("prefetchGit：--install-cmd 找不到时给出可执行的报错（不静默回退 npm）", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const spawn = (command, args) => {
+    if (String(args[0] ?? "").endsWith("pi-web.js")) return { status: 0, stdout: "0.2.0\n", stderr: "" };
+    return gitSpawn({ head: "aaaa111" })(command, args);
+  };
+  const result = await prefetchGit({
+    pkgDir: repo, currentVersion: "0.1.0",
+    installCmd: "definitely-not-a-real-bundler install",
+    buildCmd: "true",
+    spawnSync: spawn,
+    extract: async () => ({ ok: true }),
+    runStreaming: async () => ({ code: 0, tail: "" }),
+    smokeFn: async () => ({ ok: true, port: 1 }),
+    out: quietOutput(),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /not found .*absolute path/);
+});
+
+test("smokeBoot：构建期环境（DIST_DIR/basePath）必须进暂存启动，否则 dist 目录机启动即失败", async () => {
+  const { smokeBoot } = await import("./pi-web-update.js");
+  let spawnedEnv = null;
+  let killed = false;
+  const fakeChild = {
+    stdout: { setEncoding() {}, on() {} },
+    stderr: { setEncoding() {}, on() {} },
+    kill() { killed = true; },
+    exitCode: 0,
+  };
+  const result = await smokeBoot({
+    appDir: "/tmp/staged",
+    env: { PATH: process.env.PATH, PI_WEB_DIST_DIR: "should-not-leak" },
+    extraEnv: { PI_WEB_DIST_DIR: ".next-prod", PI_WEB_BASE_PATH: "/win" },
+    spawn: (_cmd, _args, options) => { spawnedEnv = options.env; return fakeChild; },
+    fetchImpl: async () => ({ status: 200 }),
+    timeoutMs: 500,
+    out: quietOutput(),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(spawnedEnv.PI_WEB_DIST_DIR, ".next-prod", "the build dist dir must reach the staged boot");
+  assert.equal(spawnedEnv.PI_WEB_BASE_PATH, "/win", "the basePath must reach the staged boot");
+  assert.equal(killed, true, "the probe process is always reaped");
+});
+
+test("commitGit：换树后把 turbopack 的外部包 shim 重指到安装目录（否则 500）", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const staged = makeStagedBuild(repo);
+  // The build leaves <distDir>/node_modules/<pkg>-<hash> -> <staged>/node_modules/<pkg>
+  const pkgDir = path.join(staged, "node_modules", "undici");
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, "package.json"), "{}");
+  const shimDir = path.join(staged, ".next", "node_modules");
+  fs.mkdirSync(shimDir, { recursive: true });
+  // scoped packages keep their shim one level deeper
+  const scopedPkg = path.join(staged, "node_modules", "@earendil-works", "pi-coding-agent");
+  fs.mkdirSync(scopedPkg, { recursive: true });
+  fs.writeFileSync(path.join(scopedPkg, "package.json"), "{}");
+  const scopedShimDir = path.join(shimDir, "@earendil-works");
+  fs.mkdirSync(scopedShimDir, { recursive: true });
+  const shimName = "undici-43b6dae3674542ed";
+  try {
+    fs.symlinkSync(pkgDir, path.join(shimDir, shimName), "dir");
+    fs.symlinkSync(scopedPkg, path.join(scopedShimDir, "pi-coding-agent-4cdde81112ef3dc5"), "dir");
+  } catch {
+    t.skip("symlinks unavailable on this host");
+    return;
+  }
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1, channel: "git", status: "done", version: "0.2.0", fromVersion: "0.1.0",
+    installDir: repo, fromCommit: "aaaa111", toCommit: "bbbb222", stagedSrc: staged, buildCmd: "npm run build",
+  }));
+  const { spawn } = gitRecorder({ behind: 0, head: "aaaa111" });
+  const committed = await commitGit({ pkgDir: repo, currentVersion: "0.1.0", spawnSync: spawn, out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.relinkedExternals, 2, "top-level and scoped shims are both retargeted");
+  const movedShim = path.join(repo, ".next", "node_modules", shimName);
+  assert.equal(fs.existsSync(path.join(movedShim, "package.json")), true, "the shim must resolve inside the install");
+  const target = fs.readlinkSync(movedShim);
+  assert.equal(path.resolve(target).startsWith(path.resolve(repo)), true, `shim retargeted to the install: ${target}`);
+  const scopedShim = path.join(repo, ".next", "node_modules", "@earendil-works", "pi-coding-agent-4cdde81112ef3dc5");
+  assert.equal(fs.existsSync(path.join(scopedShim, "package.json")), true, "the scoped shim must resolve inside the install");
 });
