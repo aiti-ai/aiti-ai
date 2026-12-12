@@ -488,15 +488,13 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
     continue;
   }
   if (!FORCE && !BUMP && versionOnRegistry) {
-    version = bump(p.version, "patch");
-    p.version = version;
-    // dry-run must not write back: an unbumped-but-never-published higher version would
-    // make the next run take the "local higher version not on registry → publish as-is"
-    // branch and ship an empty bump (2026-11-14 incident)
-    if (!DRY) writeFileSync(pjPath, JSON.stringify(p, null, 2) + "\n");
-    report.push(publishedHash === null
-      ? `^  ${dir}: contentHash 不可用（旧包），视为变更，版本自动 bump → ${version}`
-      : `^  ${dir}: 内容变更，版本自动 bump → ${version}`);
+    // Content changed but this version is already on the registry. The patch bump is
+    // part of the LOCAL release flow (bump → test → commit → publish); bumping here
+    // wrote a version into the working tree that nobody committed, leaving the repo
+    // one patch behind npm after every release (2026-12-12). Refuse instead.
+    failed++;
+    report.push(`✗  ${dir}@${version}: 内容已变更但版本已在源上${publishedHash === null ? "（contentHash 不可用）" : ""}——拒绝自动 bump；请本地 bump、测试并提交后再发布`);
+    continue;
   }
   // else：版本未被占用（首次发布/新版本）→ 按当前版本直接发布
   // 构建（门禁前）：official 门禁含 C9（dist 存在性）——构建必须先于门禁，否则首次发布
@@ -661,6 +659,7 @@ if (TARGET === "official" && publishedPkgs.length) {
 console.log("\n===== 发布报告 =====");
 for (const r of report) console.log(r);
 console.log(`\n发布 ${published} / 最新跳过 ${skippedUpToDate} / private 跳过 ${skippedPrivate} / 协议跳过 ${skippedProtocol} / 失败 ${failed}`);
+if (failed > 0) process.exitCode = 1;
 
 
 function semLt(a, b) {

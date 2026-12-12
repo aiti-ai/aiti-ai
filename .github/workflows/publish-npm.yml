@@ -21,8 +21,10 @@
 # Publish scope: extensions/ (63+ extensions) + pi-plugins/ + packages/ (the aiti-devtools family)
 # + integrations/ (external-agent carriers: integrations/<repo>/<pkg>, e.g. DSH plugins —
 #   @aiti-ai/aiti-devtools-dsh, @aiti-ai/dsh-secret-mask; no CI build needed, the mirror carries lib/).
-# Decision matrix (tools/publish-all.mjs): unchanged content skips; changed content auto-bumps the patch version; official-registry versions
-# without a contentHash count as changed and converge; every official publish is gated by release-audit, FAIL blocks it.
+# Decision matrix (tools/publish-all.mjs): unchanged content skips; changed content with an
+# already-published version FAILS (bump locally, test, commit, then publish); official-registry
+# versions without a contentHash count as changed and converge; every official publish is gated by
+# release-audit, FAIL blocks it.
 #
 # Required secrets: NPM_TOKEN (npmjs), AITI_STAGING_NPM_TOKEN (staging publish),
 # AITI_RELEASE_REDACT (redact rules + stagingRegistry URL).

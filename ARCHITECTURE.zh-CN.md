@@ -145,7 +145,7 @@ release.yml       →  通用归档（aiti-web-v<ver>-universal.tar.xz + .sha256
 docker/           →  core/full 镜像；安装主包 + pi 插件
 ```
 
-扩展依赖发布由 `extensions/_shared/shared-copy-sync.test.mjs` + `tools/release-audit.mjs`（15 项审计：脱敏、lock 重写、LICENSE、dist 存在性、依赖解析、安装冒烟）把关。`tools/publish-all.mjs` 的决策矩阵用**内容哈希**（写进已发布 `package.json` 的 `contentHash`）与 registry 比对——registry 是“这个包是否变化”的唯一事实源，所以 CI 与本地行为一致：未变 → 跳过；已变 → 自动 bump patch → 发布；本地版本低于 registry latest → 跳过（停滞的 WIP）；本地更高 → 原样发布。
+扩展依赖发布由 `extensions/_shared/shared-copy-sync.test.mjs` + `tools/release-audit.mjs`（15 项审计：脱敏、lock 重写、LICENSE、dist 存在性、依赖解析、安装冒烟）把关。`tools/publish-all.mjs` 的决策矩阵用**内容哈希**（写进已发布 `package.json` 的 `contentHash`）与 registry 比对——registry 是“这个包是否变化”的唯一事实源，所以 CI 与本地行为一致：未变 → 跳过；已变但版本已在源上 → 报错（本地 bump、测试、提交后再发布）；本地版本低于 registry latest → 跳过（停滞的 WIP）；本地更高 → 原样发布。
 
 ---
 

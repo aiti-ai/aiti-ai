@@ -202,7 +202,8 @@ redaction, lock rewrite, LICENSE, dist presence, dependency resolution, install 
 The decision matrix in `tools/publish-all.mjs` compares a **content hash** (written into
 each published `package.json` as `contentHash`) against the registry — the registry is
 the single source of truth for "did this package change", so CI and local behave
-identically: unchanged → skip; changed → auto-bump patch → publish; local version below
+identically: unchanged → skip; changed with an already-published version → error
+(bump locally, test, commit, then publish); local version below
 registry latest → skip (stale WIP); local above → publish as-is.
 
 ---
