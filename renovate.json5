@@ -24,7 +24,7 @@
   "labels": ["dependencies"],
 
   // Cooldown against freshly published (potentially compromised) releases.
-  "minimumReleaseAge": "3 days",
+  "minimumReleaseAge": "1 day",
 
   // Build artifacts and vendored trees are never dependency sources.
   "ignorePaths": [
