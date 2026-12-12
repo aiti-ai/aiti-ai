@@ -60,11 +60,12 @@ export async function ensureDirs(): Promise<void> {
 }
 
 // ── live registry: what is running right now ────────────────────────────────
-// One JSON file per in-flight bash call, written on tool_call and removed on
-// tool_execution_end. Readers (the aiti-cmd viewer) resolve the file by the
-// same hash, so a running command's tee logs are discoverable before any
-// index line exists. A crashed process leaves the file behind; cleanup drops
-// stale ones after LIVE_TTL_MS.
+// One JSON file per in-flight bash call, written on tool_call. It is NOT
+// removed on tool_execution_end: the same TTL cleanup that drops crashed
+// leftovers also drops finished ones, so there is exactly one reclamation
+// path (a reader only consults it while the command is running).
+// Readers (the aiti-cmd viewer) resolve the file by the same hash, so a
+// running command's tee logs are discoverable before any index line exists.
 
 export interface LiveEntry {
   ts: string;
@@ -89,10 +90,6 @@ export function livePath(toolCallId: string): string {
 export async function writeLive(entry: LiveEntry): Promise<void> {
   await ensureDirs();
   await fsp.writeFile(livePath(entry.toolCallId), JSON.stringify(entry), { mode: FILE_MODE });
-}
-
-export async function removeLive(toolCallId: string): Promise<void> {
-  await fsp.rm(livePath(toolCallId), { force: true });
 }
 
 /** New tee log path for one insertion. */

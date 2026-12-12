@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -184,7 +184,7 @@ test("cmd_log_read: id forms, readback and pagination", async () => {
   }
 });
 
-test("live registry: write, resolve by hash, remove", async () => {
+test("live registry: write, resolve by hash, TTL cleanup", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
   process.env.PI_CMD_LOG_DIR = dir;
   try {
@@ -195,7 +195,10 @@ test("live registry: write, resolve by hash, remove", async () => {
     assert.equal(store.livePath(id), file);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).teePaths[0], "/tmp/x.log");
     assert.equal(JSON.parse(readFileSync(file, "utf8")).toolCallId, id);
-    await store.removeLive(id);
+    // no explicit removal: the one reclamation path is the TTL cleanup
+    const past = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    utimesSync(file, past, past);
+    await store.cleanupIfDue();
     assert.throws(() => readFileSync(file));
   } finally {
     delete process.env.PI_CMD_LOG_DIR;

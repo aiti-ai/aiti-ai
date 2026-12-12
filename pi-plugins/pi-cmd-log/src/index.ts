@@ -21,7 +21,6 @@ import {
   plannedPersistPath,
   readIndex,
   readback,
-  removeLive,
   statTeeLogs,
   writeLive,
   type CmdLogEntry,
@@ -113,7 +112,6 @@ export default function piCmdLog(pi: any) {
     const rec = pending.get(event.toolCallId);
     pending.delete(event.toolCallId);
     if (!rec) return; // no tool_call seen (invalid args / blocked): nothing to index
-    void removeLive(String(event.toolCallId)).catch(() => {});
 
     try {
       const result = event.result ?? {};

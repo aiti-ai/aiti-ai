@@ -10,15 +10,15 @@
  *   2. index line     (tee captures → persisted pi temp file → pi's temp file)
  *   3. memory         (the rolling window held by pi-commands, last resort)
  *
- * The watcher turns a running command's tee files into event-bus append frames
- * (`cmd-fulllog-<id>`), so the viewer can follow like `tail -f` and stop when the
- * command ends. fs.watch is event-driven; there is no polling anywhere.
+ * Follow mode reuses aiti-cmd's existing `cmd-{id}` event stream: whenever an
+ * output event arrives, readIncrement() returns what grew in the tee files and
+ * the caller publishes it on that same topic (no extra watcher, no new topic).
  *
  * Directory resolution: PI_CMD_LOG_DIR wins, else <pi agent dir>/cmd-logs. This
  * file is the single resolution point on the aiti-cmd side.
  */
 import { createHash } from "node:crypto";
-import { createReadStream, promises as fsp, watch, type FSWatcher } from "node:fs";
+import { createReadStream, promises as fsp } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
@@ -52,7 +52,7 @@ export interface FullLogRef {
   sessionId: string;
   /** In-memory rolling window (fallback source). */
   memoryText: string;
-  /** Still running: start the tail watcher when the viewer asks. */
+  /** Still running (only then is the live registry consulted first). */
   running: boolean;
 }
 
@@ -70,7 +70,7 @@ export interface FullLogWindow {
   total: number;
   offset: number;
   nextOffset: number | null;
-  /** Per-file read position after this window (the watcher starts there). */
+  /** Per-file read position after this window (follow mode starts there). */
   offsets: Record<string, number>;
 }
 
@@ -183,94 +183,6 @@ export async function readWindow(
   return { source: paths.length ? source.kind : "memory", paths, content, total, offset, nextOffset: read < total ? read : null, offsets };
 }
 
-// ── tail watcher ────────────────────────────────────────────────────────────
-
-interface WatchState {
-  offsets: Map<string, number>;
-  watchers: Map<string, FSWatcher>;
-  stopped: boolean;
-}
-
-const CHUNK = 64 * 1024;
-
-export interface FullLog {
-  ensureWatcher(id: string, paths: string[], offsets: Record<string, number>): void;
-  stop(id: string): void;
-  dispose(): void;
-}
-
-export function createFullLog(deps: { publish: (type: string, data: Record<string, unknown>) => void }): FullLog {
-  const states = new Map<string, WatchState>();
-  const topic = (id: string) => `cmd-fulllog-${id}`;
-
-  async function drain(id: string, path: string): Promise<void> {
-    const state = states.get(id);
-    if (!state || state.stopped) return;
-    const from = state.offsets.get(path) ?? 0;
-    const fh = await fsp.open(path, "r").catch(() => null);
-    if (!fh) return;
-    try {
-      const st = await fh.stat();
-      let pos = from;
-      while (pos < st.size) {
-        const len = Math.min(st.size - pos, CHUNK);
-        const buf = Buffer.alloc(len);
-        const { bytesRead } = await fh.read(buf, 0, len, pos);
-        if (!bytesRead) break;
-        deps.publish(topic(id), { evt: "append", path, offset: pos, data: buf.subarray(0, bytesRead).toString("utf8") });
-        pos += bytesRead;
-      }
-      state.offsets.set(path, pos);
-    } finally {
-      await fh.close();
-    }
-  }
-
-  function ensureWatcher(id: string, paths: string[], offsets: Record<string, number>): void {
-    let state = states.get(id);
-    if (!state) {
-      state = { offsets: new Map(), watchers: new Map(), stopped: false };
-      states.set(id, state);
-    }
-    if (state.stopped) return;
-    for (const path of paths) {
-      if (!state.offsets.has(path)) state.offsets.set(path, offsets[path] ?? 0);
-      if (state.watchers.has(path)) continue;
-      try {
-        const watcher = watch(path, { persistent: false }, () => {
-          void drain(id, path).catch(() => {});
-        });
-        watcher.on("error", () => {});
-        state.watchers.set(path, watcher);
-      } catch {
-        /* file vanished between resolve and watch */
-      }
-    }
-  }
-
-  function stop(id: string): void {
-    const state = states.get(id);
-    if (!state) return;
-    state.stopped = true;
-    for (const watcher of state.watchers.values()) {
-      try {
-        watcher.close();
-      } catch {
-        /* already closed */
-      }
-    }
-    state.watchers.clear();
-    states.delete(id);
-    deps.publish(topic(id), { evt: "end" });
-  }
-
-  function dispose(): void {
-    for (const id of [...states.keys()]) stop(id);
-  }
-
-  return { ensureWatcher, stop, dispose };
-}
-
 /** Whole logs as a lazy stream (download endpoint; no full-file buffering). */
 export function fullLogStream(paths: string[]): ReadableStream<Uint8Array> {
   async function* chunks() {
@@ -280,4 +192,43 @@ export function fullLogStream(paths: string[]): ReadableStream<Uint8Array> {
     }
   }
   return Readable.toWeb(Readable.from(chunks())) as ReadableStream<Uint8Array>;
+}
+
+const CHUNK = 64 * 1024;
+
+/**
+ * What grew in `paths` since `offsets` (follow mode). Returns the new per-file
+ * positions and one frame per file that has fresh bytes; a file that shrank or
+ * vanished (rotation) restarts from 0.
+ */
+export async function readIncrement(
+  paths: string[],
+  offsets: Map<string, number>,
+): Promise<{ path: string; offset: number; data: string }[]> {
+  const frames: { path: string; offset: number; data: string }[] = [];
+  for (const path of paths) {
+    const st = await fsp.stat(path).catch(() => null);
+    if (!st?.isFile()) continue;
+    const from = st.size < (offsets.get(path) ?? 0) ? 0 : (offsets.get(path) ?? st.size);
+    if (st.size <= from) {
+      offsets.set(path, st.size);
+      continue;
+    }
+    const fh = await fsp.open(path, "r");
+    try {
+      let pos = from;
+      while (pos < st.size) {
+        const len = Math.min(st.size - pos, CHUNK);
+        const buf = Buffer.alloc(len);
+        const { bytesRead } = await fh.read(buf, 0, len, pos);
+        if (!bytesRead) break;
+        frames.push({ path, offset: pos, data: buf.subarray(0, bytesRead).toString("utf8") });
+        pos += bytesRead;
+      }
+      offsets.set(path, pos);
+    } finally {
+      await fh.close();
+    }
+  }
+  return frames;
 }
