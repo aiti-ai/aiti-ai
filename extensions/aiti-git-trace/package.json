@@ -20,7 +20,8 @@
   },
   "aitiConfigs": {
     "configFiles": [
-      "config.json"
+      "config.json",
+      "workspaces"
     ]
   },
   "piWeb": {

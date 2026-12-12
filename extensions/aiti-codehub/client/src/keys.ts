@@ -10,6 +10,8 @@ export const HUB_SOURCE_ID = "codehub";
 export const CHANGE_EVENT = "aiti-codehub:changed";
 /** id of the work-item pick overlay in the dialogs slot (cross-extension service face). */
 export const PICK_DIALOG_ID = "workitem-pick";
+export const RULE_KEY = `${EXT}:commit-rule`;
+export const BINDING_KEY = `${EXT}:commit-binding`;
 
 /* localStorage keys: selected account (instance id) per surface */
 export const PROVIDER_KEY = "pi-codehub:provider";

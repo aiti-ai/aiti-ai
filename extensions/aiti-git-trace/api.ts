@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 /**
  * aiti-git-trace · API 处理层（纯 ESM，node:test 直接可测）
@@ -358,6 +358,24 @@ export async function handleApi(req, ctx, env) {
       if (!path) return json({ ok: false, error: "缺少 path" }, 400);
       const r = resolveWatchPath(path);
       return json({ ok: true, ...r, isGit: !!r.repoRoot });
+    }
+
+    // watch/scan (fusion §9.4): direct-child repo scan (one level, no symlinks),
+    // backs the project-settings "scan child dirs" suggestion — suggests, never auto-adds.
+    if (p[0] === "watch" && p[1] === "scan" && req.method === "POST") {
+      const body = await readBody(req);
+      const root = String(body?.cwd || "");
+      if (!root) return json({ ok: false, error: "缺少 cwd" }, 400);
+      const repos: string[] = [];
+      try {
+        for (const name of readdirSync(root, { withFileTypes: true })) {
+          if (!name.isDirectory() || name.isSymbolicLink()) continue;
+          const child = join(root, name.name);
+          if (existsSync(join(child, ".git", "HEAD")) || existsSync(join(child, ".git"))) repos.push(child);
+          if (repos.length >= 200) break;
+        }
+      } catch { /* unreadable root */ }
+      return json({ ok: true, repos: repos.sort() });
     }
 
     // ── @到新会话 CWD 判定 v2（docs/pi-web-at-new-session-cwd-plan.md + …-v2-plan.md）：

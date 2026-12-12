@@ -474,18 +474,40 @@ export function forkPreviewOps(configDir, sessionId, entryId) {
   return last >= 0 ? ops.slice(last + 1) : ops;
 }
 
-// ---------- workspace 关注路径配置（§7.2，configDir/workspaces/<key>.json） ----------
+// ---------- workspace watch paths (R20 promotion: config/workspaces/<key>.json; legacy cache file migrated on first read) ----------
 
 export const DEFAULT_WORKSPACE = { enabled: true, autoDiscover: true, paths: [] };
 
 export function workspaceFile(configDir, key) {
+  const safe = String(key || "").replace(/[^A-Za-z0-9_-]/g, "");
+  return pathJoin(configDir, "workspaces", safe + ".json");
+}
+
+/** Legacy cache/workspaces location (migration source for one release cycle) */
+function legacyWorkspaceFile(configDir, key) {
   const safe = String(key || "").replace(/[^A-Za-z0-9_-]/g, "");
   return pathJoin(extRootOf(configDir), "cache", "workspaces", safe + ".json");
 }
 
 export function loadWorkspace(configDir, key) {
   const f = workspaceFile(configDir, key);
-  if (!existsSync(f)) return { ...DEFAULT_WORKSPACE, paths: [] };
+  if (!existsSync(f)) {
+    // R20 migration: a legacy cache file is copied into the config layer (the old file stays for one release cycle)
+    const legacy = legacyWorkspaceFile(configDir, key);
+    if (existsSync(legacy)) {
+      try {
+        const cfg = JSON.parse(readFileSync(legacy, "utf8"));
+        const clean = {
+          enabled: cfg.enabled !== false,
+          autoDiscover: cfg.autoDiscover !== false,
+          paths: Array.isArray(cfg.paths) ? cfg.paths : [],
+        };
+        atomicWrite(f, JSON.stringify(clean, null, 2));
+        return clean;
+      } catch { /* corrupt legacy file: treat as absent */ }
+    }
+    return { ...DEFAULT_WORKSPACE, paths: [] };
+  }
   try {
     const cfg = JSON.parse(readFileSync(f, "utf8"));
     return {
@@ -502,7 +524,7 @@ export function saveWorkspace(configDir, key, cfg) {
     autoDiscover: cfg?.autoDiscover !== false,
     paths: (Array.isArray(cfg?.paths) ? cfg.paths : []).map((p) => ({
       path: String(p.path || ""),
-      origin: p.origin === "user" ? "user" : "user",
+      origin: p.origin === "session" ? "session" : "user",
       repoRoot: p.repoRoot ? String(p.repoRoot) : null,
       addedAt: Number(p.addedAt) || Date.now(),
     })).filter((p) => p.path),
@@ -515,6 +537,46 @@ export function deleteWorkspace(configDir, key) {
   const f = workspaceFile(configDir, key);
   if (existsSync(f)) rmSync(f, { force: true });
   return true;
+}
+
+// ---------- watch service (fusion §7.5: the single write entry for the watched-repos list) ----------
+
+/** cwd → workspace key (anchored at the main repo root, same as REST workspace/resolve) */
+function watchKeyOf(configDir, cwd) {
+  const root = repoRootOf(cwd);
+  return workspaceKey(root || cwd);
+}
+
+/** Watched repos in normalized shape (path/repoRoot/origin) */
+export function watchList(configDir, cwd) {
+  return loadWorkspace(configDir, watchKeyOf(configDir, cwd)).paths.map((p) => ({
+    path: p.path,
+    repoRoot: p.repoRoot || null,
+    origin: p.origin || "user",
+  }));
+}
+
+/** Register a watched repo (origin:"session" for auto-registration; idempotent dedupe) */
+export function watchAdd(configDir, cwd, path) {
+  const key = watchKeyOf(configDir, cwd);
+  const cfg = loadWorkspace(configDir, key);
+  const entry = {
+    path: String(path || ""),
+    repoRoot: repoRootOf(String(path || "")) || null,
+    origin: "session",
+    addedAt: Date.now(),
+  };
+  if (!entry.path) return watchList(configDir, cwd);
+  const rest = cfg.paths.filter((p) => p.path !== entry.path);
+  saveWorkspace(configDir, key, { ...cfg, paths: [...rest, entry] });
+  return watchList(configDir, cwd);
+}
+
+export function watchRemove(configDir, cwd, path) {
+  const key = watchKeyOf(configDir, cwd);
+  const cfg = loadWorkspace(configDir, key);
+  saveWorkspace(configDir, key, { ...cfg, paths: cfg.paths.filter((p) => p.path !== String(path || "")) });
+  return watchList(configDir, cwd);
 }
 
 /** 归属解析：路径向上走查最近 .git（§3.7）；目录无归属时向下扫一层找嵌套仓 */

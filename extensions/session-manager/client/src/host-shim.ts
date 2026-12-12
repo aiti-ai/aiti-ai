@@ -167,3 +167,11 @@ export function ensureMaterialized(id: string): Promise<boolean> {
   const fn = _ctx?.ensureMaterialized as ((id: string) => Promise<boolean>) | undefined;
   return typeof fn === "function" ? fn(id) : Promise.resolve(false);
 }
+
+/** getTopicItems(topic): synchronous cross-extension topic providers snapshot
+ * (project-settings.section consumers read at dialog-open time — the topic
+ * contract is "read on interaction", never subscribed). */
+export function getTopicItems<T = unknown>(topic: string): T[] {
+  const fn = _ctx?.getTopicItems as ((topic: string) => T[]) | undefined;
+  try { return typeof fn === "function" ? fn(topic) : []; } catch { return []; }
+}

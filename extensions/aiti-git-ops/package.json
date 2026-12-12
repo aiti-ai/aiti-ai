@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-git-ops",
-  "version": "0.1.24",
+  "version": "0.2.0",
   "description": "Whitelisted git write engine — checkout precheck / stash / plan breakpoints / audit / changed topic, consumed by folder and session-manager",
   "displayNameI18n": {
     "en": "Git Ops (shared git operations engine)"
@@ -22,7 +22,7 @@
     ]
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12"
+    "@aiti-ai/ext-shared": "^0.1.47"
   },
   "license": "MIT",
   "contentHash": "634166be2f527559",

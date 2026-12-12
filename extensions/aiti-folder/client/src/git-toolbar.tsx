@@ -25,6 +25,7 @@ import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { CommitPlanDialog } from "./git-plan";
 import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./commit-actions";
+import { prependHeader } from "./wi-pick-core";
 
 export interface FolderGitRefs {
   current: string | null;
@@ -365,15 +366,41 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
   const [amend, setAmend] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Commit-rule (aiti-codehub) state: session binding drives prefill + final check.
+  const [ruleBlocked, setRuleBlocked] = useState<string | null>(null); // require-level reason
+  const [ruleNote, setRuleNote] = useState<string | null>(null); // warn-level reason
+  const sessionId = useMemo(() => {
+    try {
+      const snap = extSvc<{ get?(): { sessionId?: string | null } }>("pi-web.session")?.get?.();
+      return snap?.sessionId ? String(snap.sessionId) : "";
+    } catch { return ""; }
+  }, []);
+  // Prefill from the session's bound work items once, when the message is still empty.
+  useEffect(() => {
+    if (message.trim()) return;
+    let cancelled = false;
+    void fetch(apiUrl("/api/extensions/aiti-codehub/commit-prepare"), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: p.root, sessionId, message: "" }),
+    }).then((r) => r.json()).then((d) => {
+      if (cancelled) return;
+      const res = d?.result;
+      if (res?.changed && res?.message) setMessage((m: string) => (m.trim() ? m : String(res.message)));
+    }).catch(() => { /* codehub absent: keep the dialog as-is */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Cross-extension action slot (docs: commit-actions.ts) — other extensions
   // register buttons into the message action row (first consumer: aiti-codehub
   // "Work item"); the built-in AI Generate stays the last button.
   const extActions = useCommitActions();
   const actionCtx = useMemo<CommitActionCtx>(() => ({
     root: p.root,
+    scope: "single",
     getMessage: () => message,
     setMessage: (updater) => setMessage((m: string) => updater(m)),
     getFiles: () => [...checked],
+    applyHeader: (header: string, sep: "\n\n" | " " = "\n\n") => setMessage((m: string) => prependHeader(header, m, sep)),
   }), [message, checked, p.root]);
   // AI commit message (docs/aiti-folder-commit-ai-message-plan.md): availability probe +
   // generation state
@@ -445,6 +472,22 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
     if (busy || (!message.trim() && !amend)) return;
     setBusy(true); setError(null);
     try {
+      // Final rule check (read-only, rev 5.5): require blocks with an inline reason;
+      // warn only annotates. codehub absent → the check is skipped entirely.
+      let ruleError: string | null = null;
+      let ruleWarn: string | null = null;
+      try {
+        const v = await fetch(apiUrl("/api/extensions/aiti-codehub/commit-validate"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cwd: p.root, sessionId, message }),
+        }).then((x) => x.json());
+        const res = v?.result;
+        if (res?.blocked) ruleError = String(res.reason || ct("git.ruleBlocked"));
+        else if (res?.reason) ruleWarn = String(res.reason);
+      } catch { /* codehub absent */ }
+      if (ruleError) { setRuleBlocked(ruleError); setRuleNote(null); return; }
+      setRuleBlocked(null);
+      setRuleNote(ruleWarn);
       // Checked but not yet staged → add; unchecked but already staged → restore --staged
       const toStage = [...checked].filter((f) => !staged0.has(f));
       const toUnstage = [...staged0].filter((f) => !checked.has(f));
@@ -462,7 +505,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
     } finally {
       setBusy(false);
     }
-  }, [busy, message, amend, checked, staged0, api, p.root, p.onDone]);
+  }, [busy, message, amend, checked, staged0, api, p.root, p.onDone, sessionId]);
 
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
@@ -541,10 +584,12 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
             ) : null}
           </div>
           {error ? <div style={{ fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "4px 8px", overflowWrap: "anywhere" as const }}>⚠ {error}</div> : null}
+          {ruleBlocked ? <div style={{ fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 8%, transparent)", borderRadius: 5, padding: "4px 8px", overflowWrap: "anywhere" as const }}>⛔ {ruleBlocked}</div> : null}
+          {!ruleBlocked && ruleNote ? <div style={{ fontSize: 10.5, color: "var(--text-dim)", borderRadius: 5, padding: "2px 8px", overflowWrap: "anywhere" as const }}>⚠ {ruleNote}</div> : null}
           <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" disabled={busy || (!message.trim() && !amend) || checked.size === 0} onClick={() => void submit()} style={{
-              flex: 1, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
-              background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy || (!message.trim() && !amend) || checked.size === 0 ? 0.6 : 1,
+            <button type="button" disabled={busy || (!message.trim() && !amend) || checked.size === 0 || Boolean(ruleBlocked)} onClick={() => void submit()} style={{
+              flex: 1, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy || (!message.trim() && !amend) || checked.size === 0 || Boolean(ruleBlocked) ? "not-allowed" : "pointer",
+              background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy || (!message.trim() && !amend) || checked.size === 0 || Boolean(ruleBlocked) ? 0.6 : 1,
             }}>{busy ? "…" : ct("git.commitBtn")}</button>
             <button type="button" onClick={p.onClose} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
           </div>

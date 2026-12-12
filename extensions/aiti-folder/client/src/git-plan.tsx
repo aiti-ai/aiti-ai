@@ -15,6 +15,7 @@ import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import type { FolderGit } from "./git-toolbar";
 import { pickWorkItemHeader, prependHeader } from "./wi-pick";
+import { useCommitActions, type CommitActionCtx } from "./commit-actions";
 import { buildPlanFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
 interface PlanGroupEdit { key: string; message: string; files: string[]; note?: string }
@@ -41,6 +42,47 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
   const [result, setResult] = useState<{ completed: number; failedGroup: number | null; shas: string[] } | null>(null);
   const [rolled, setRolled] = useState(false);
   const [handoffNote, setHandoffNote] = useState<string | null>(null);
+  // Commit-rule (aiti-codehub) hint: warn-level only (R7 — a multi-group plan must
+  // not hard-block); require violations surface in the confirm dialog text.
+  const [ruleNote, setRuleNote] = useState<string | null>(null);
+  const sessionId = useMemo(() => {
+    try {
+      const snap = extSvc<{ get?(): { sessionId?: string | null } }>("pi-web.session")?.get?.();
+      return snap?.sessionId ? String(snap.sessionId) : "";
+    } catch { return ""; }
+  }, []);
+  // Cross-extension action row (same slot as CommitDialog, scope="plan":
+  // applyHeader writes EVERY group message).
+  const extActions = useCommitActions();
+  const applyHeaderAll = useCallback((header: string, sep: string = " ") => {
+    setGroups((prev) => prev ? prev.map((g) => ({ ...g, message: prependHeader(header, g.message, (sep === " " ? " " : "\n\n")) })) : prev);
+  }, []);
+  const actionCtx = useMemo<CommitActionCtx>(() => ({
+    root: p.root,
+    scope: "plan",
+    getMessage: () => (groups ?? []).map((g) => g.message).join("\n---\n"),
+    setMessage: (updater) => setGroups((prev) => prev ? prev.map((g) => ({ ...g, message: updater(g.message) })) : prev),
+    getFiles: () => [...(groups ?? []).flatMap((g) => g.files)],
+    applyHeader: applyHeaderAll,
+  }), [groups, p.root, applyHeaderAll]);
+  // Prefill from the session's bound work items (same API as CommitDialog; the
+  // plan applies the header to every group via the same lines block).
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(apiUrl("/api/extensions/aiti-codehub/commit-prepare"), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: p.root, sessionId, message: "" }),
+    }).then((r) => r.json()).then((d) => {
+      if (cancelled) return;
+      const res = d?.result;
+      if (res?.changed && res?.message) {
+        const header = String(res.message).split("\n")[0];
+        applyHeaderAll(header, " ");
+      }
+    }).catch(() => { /* codehub absent */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.root, sessionId]);
 
   // 打开：重探 refs → 启发式 → 与已存 plan 合并（组文件仍 ⊆ 当前脏集才恢复）
   useEffect(() => {
@@ -162,6 +204,15 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
       if (!ok) return;
       setBusy(true); setError(null); setResult(null); setRolled(false);
       (async () => {
+        // Commit-rule check before the plan fires: warn-level only for plans (R7) —
+        // annotate the dialog but never block the group-by-group execution.
+        try {
+          const v = await fetch(apiUrl("/api/extensions/aiti-codehub/commit-validate"), {
+            method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ cwd: p.root, sessionId, message: groups.map((g) => g.message).join("\n") }),
+          }).then((x) => x.json());
+          setRuleNote(v?.result?.reason ? String(v.result.reason) : null);
+        } catch { /* codehub absent */ }
         // Persist the plan (state layer), then let the engine commit group by group.
         await fetch(apiUrl("/api/extensions/aiti-folder/git-plan-save"), {
           method: "POST", headers: { "content-type": "application/json" },
@@ -249,6 +300,16 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
                 </div>
               ))}
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {extActions.map((a) => {
+                  const act = a.factory(actionCtx);
+                  if (!act) return null;
+                  return (
+                    <button key={a.id} type="button" title={act.title} onClick={() => void act.onClick(actionCtx)}
+                      style={{ border: "none", background: "none", color: "var(--accent)", cursor: "pointer", fontSize: 11, padding: "2px 0" }}>
+                      {act.label}
+                    </button>
+                  );
+                })}
                 <button type="button" onClick={addGroup} disabled={totalFiles === 0}
                   style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: totalFiles === 0 ? "default" : "pointer", fontSize: 11, padding: "2px 0" }}>
                   {ct("git.planAddGroup")}
@@ -289,6 +350,7 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
             </div>
           ) : null}
           {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
+          {ruleNote ? <div style={{ fontSize: 10.5, color: "var(--text-dim)", borderRadius: 5, padding: "2px 0", overflowWrap: "anywhere" as const }}>⚠ {ruleNote}</div> : null}
           <div style={{ display: "flex", gap: 6 }}>
             {result && result.failedGroup != null && baseHEAD ? (
               <button type="button" disabled={busy} onClick={() => void rollback()} style={planSecBtn(busy)}>{ct("git.planRollback")}</button>

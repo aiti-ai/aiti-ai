@@ -76,7 +76,7 @@ test("workspace config: 默认值 / 保存 / 删除", async () => {
   assert.equal(saved.autoDiscover, false);
   assert.equal(saved.paths[0].origin, "user"); // origin 归一为 user
   assert.equal(loadWorkspace(configDir, key).autoDiscover, false);
-  assert.ok(existsSync(join(extRootOf(configDir), "cache", "workspaces", key + ".json")));
+  assert.ok(existsSync(join(configDir, "workspaces", key + ".json")), "workspace config promoted to the config layer");
   deleteWorkspace(configDir, key);
   assert.equal(loadWorkspace(configDir, key).paths.length, 0);
 });
@@ -1117,4 +1117,40 @@ test("api: SSE /events reader.cancel → 退订 op 监听（正常关闭路）",
   await reader.cancel();
   await tick();
   assert.equal(live, 0, "cancel 后监听必须退订");
+});
+
+// ---------- watch service (fusion §7.5: the list aiti-codehub consumes read-only) ----------
+test("watch: list/add/remove idempotent dedupe, origin=session, worktree folds", async () => {
+  const { watchList, watchAdd, watchRemove } = await import("./trace-core.ts");
+  const configDir = freshDir("watch");
+  const repo = join(freshDir("watch-repo"), "r");
+  mkdirSync(repo, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  execFileSync("git", ["config", "user.email", "t@t"], { cwd: repo });
+  execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
+  writeFileSync(join(repo, "f.txt"), "x\n");
+  execFileSync("git", ["add", "."], { cwd: repo });
+  execFileSync("git", ["commit", "-qm", "i", "--no-verify"], { cwd: repo });
+  // subdirectory cwd resolves to the same workspace as the repo root
+  const sub = join(repo, "sub");
+  mkdirSync(sub, { recursive: true });
+
+  assert.deepEqual(watchList(configDir, repo), []);
+  watchAdd(configDir, sub, repo);
+  const l1 = watchList(configDir, repo);
+  assert.equal(l1.length, 1);
+  assert.equal(l1[0].path, repo);
+  assert.equal(l1[0].repoRoot, repo);
+  assert.equal(l1[0].origin, "session");
+  // duplicate add → still one entry
+  watchAdd(configDir, repo, repo);
+  assert.equal(watchList(configDir, repo).length, 1);
+  // remove
+  watchRemove(configDir, repo, repo);
+  assert.deepEqual(watchList(configDir, repo), []);
+  // non-git target still listable as tracked-only (repoRoot null)
+  const plain = freshDir("watch-plain");
+  watchAdd(configDir, repo, plain);
+  const l2 = watchList(configDir, repo);
+  assert.equal(l2[0].repoRoot, null);
 });

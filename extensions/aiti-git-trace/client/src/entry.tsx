@@ -15,6 +15,7 @@ import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
 // 薄壳版：面板组件名保持不变（内部是懒加载包装），新增 requestForkDialog（用到才拉重 chunk）
 import { WatchToolbarButton, TimelineToolbarButton, TimelineComposerButton, WatchPanelSlot, WatchDockLeft, WatchDockRight, TimelineSlot, TimelineDockRight, TimelineDockLeft, ForkDialogSlot, BannerSlot, MessageBadge, installSessionService, requestForkDialog } from "./trace-app";
 import { TraceFilesRow } from "./trace-files-row";
+import { ProjectWatchSection } from "./project-watch-section";
 
 export default function register(ctx: Record<string, any>) {
   __setCtx(ctx);
@@ -54,6 +55,16 @@ export default function register(ctx: Record<string, any>) {
   ]);
   ctx.registerItems?.("banners", [{ id: "aiti-git-trace-banner", render: BannerSlot }]);
   ctx.registerItems?.("userMessageActions", [{ id: "aiti-git-trace-badge", render: MessageBadge }]);
+  // project-settings "watched repos" section (fusion §9.4: shell in session-manager, list owned here)
+  try {
+    ctx.disposeItems?.("project-settings.section", ["watched-repos"]);
+    ctx.registerItems?.("project-settings.section", [{
+      id: "watched-repos",
+      order: 10,
+      title: "i18n:gt.watch.title",
+      render: (props: { cwd?: string }) => <ProjectWatchSection cwd={props?.cwd} />,
+    }]);
+  } catch { /* old host without topics */ }
   // assistantMessageFooter（2026-09-17）：assistant 消息底部 trace 变更文件行
   // （方案 docs/aiti-git-trace-message-files-ext-plan.md）。旧宿主无此插槽 →
   // registerItems 可能抛错/无渲染点，try/catch 静默降级（aiti-ctx-meter 先例）。

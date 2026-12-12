@@ -558,7 +558,9 @@ export interface ForgeProvider {
     repo?(repo: ForgeRepo): string | null;
   };
   format?: {
-    defaults: { branch: string; paste: string; ai: string };
+    defaults: { branch: string; paste: string; ai: string; commit?: string };
+    /** Platform-native ref style override (§3.1): "hash" forces `#id`, "key" forces bare. */
+    refStyle?: "hash" | "key";
     branchVars?(item: ForgeWorkItem): Record<string, string>;
   };
   /** Default API base when no explicit baseUrl is configured. */
@@ -586,13 +588,15 @@ export interface ProviderDescriptor {
     gh?: { label?: string; helpUrl?: string };
   };
   defaultBaseUrl?: string;
-  defaults: { branch: string; paste: string; ai: string };
+  defaults: { branch: string; paste: string; ai: string; commit: string };
+  refStyle: "hash" | "key";
 }
 
 export const DEFAULT_TEMPLATES = {
   branch: "{type}_{id}",
   paste: "#{id} {type} {title}\n{description}",
   ai: "#{id} {type} {title}\n{description}",
+  commit: "{ref}",
 } as const;
 
 export function describeProvider(p: ForgeProvider): ProviderDescriptor {
@@ -632,8 +636,17 @@ export function describeProvider(p: ForgeProvider): ProviderDescriptor {
         : {}),
     },
     defaultBaseUrl: p.defaultBaseUrl,
-    defaults: p.format?.defaults ?? DEFAULT_TEMPLATES,
+    defaults: { ...DEFAULT_TEMPLATES, ...(p.format?.defaults ?? {}) } as ProviderDescriptor["defaults"],
+    refStyle: p.format?.refStyle ?? (numericKeyProvider(p) ? "hash" : "key"),
   };
+}
+
+/** Numeric-key platforms (GitHub/Gitee/GitLab/CODING/...) default to `#123`. */
+function numericKeyProvider(p: ForgeProvider): boolean {
+  const id = String(p.id || "").toLowerCase();
+  return ![
+    "jira", "linear", "azureboards", "azure", "tapd", "youtrack", "feishu-project", "feishuproject",
+  ].some((k) => id.includes(k));
 }
 
 /* ───────────────────────────── helpers ───────────────────────────── */

@@ -71,6 +71,14 @@ export default {
       { id: "mr", label: "i18n:ch.dlg.mr" },
       { id: "clone", label: "i18n:ch.dlg.clone" },
       { id: "repo-workspace", label: "i18n:ch.dlg.repo" },
+      { id: "commit-rule", label: "i18n:ch.rule.panelTitle" },
+      { id: "commit-binding", label: "i18n:ch.rule.bindingTitle" },
+    ],
+    // composerTools is an always-mounted host slot: the statically declared
+    // button exists before the client bundle materializes (R13 composer
+    // fallback entry for the binding popover).
+    composerTools: [
+      { id: "commit-workitems", label: "#", title: "i18n:ch.rule.buttonTitleStatic" },
     ],
     i18n: UI_I18N,
   },

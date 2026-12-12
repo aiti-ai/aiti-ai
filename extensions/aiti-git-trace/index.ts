@@ -13,6 +13,7 @@ import { handleApi } from "./api.ts";
 import {
   ensureExcludesFile, readOps, sessionRepoRoots, sanitizeSession,
   repoRootOf, workspaceKey, loadWorkspace, storeOf, storeOk, runGit,
+  watchList, watchAdd, watchRemove,
   opsDirFor,
   setAppendListener } from "./trace-core.ts";
 
@@ -315,7 +316,13 @@ export default {
         "gt.watch.traceOff": "Tracking fully disabled for this workspace (stops before the next op).",
         "gt.watch.traceOffHint": "Disable for very large repos if tracking overhead hurts AI responsiveness. Re-enable anytime.",
         "gt.watch.experimental": "Experimental: tracking records file changes on a best-effort basis and does NOT guarantee every file is captured (exclude rules, size limits, permissions, etc. are skipped).",
-        "gt.watch.title": "Watch paths",
+        "gt.watch.title": "Watched repos",
+        "gt.watch.projectEmpty": "No watched repos yet in this project",
+        "gt.watch.projectAdd": "Add path",
+        "gt.watch.projectAddPlaceholder": "/absolute/path/to/repo",
+        "gt.watch.projectScan": "Scan child dirs",
+        "gt.watch.projectScanNogit": "Project root is not a git repo",
+        "gt.watch.trackOnly": "tracked only",
         "gt.watch.auto": "Auto-discover",
         "gt.watch.add": "Add path",
         "gt.watch.placeholder": "/abs/path or repo root…",
@@ -470,14 +477,20 @@ export default {
         "it.aiti-git-trace-fork-dialog.label": "aiti-git-trace · 回撤",
         "ext.displayName": "AI 变更追踪",        "gt.timeline.short": "时间线",
         "gt.sch.compact": "影子仓按时间瘦身（默认保 30 天，删旧分支+回收对象+清无主台账）",
-        "gt.watch.app.title": "aiti-git-trace：关注路径管理（workspace 持久 + 本会话识别；只追 git 仓）",
+        "gt.watch.app.title": "aiti-git-trace：关注仓管理（workspace 持久 + 本会话识别；只追 git 仓）",
         "gt.timeline.app.title": "aiti-git-trace：本会话 ops 时间线（回滚/看 diff）",
         "gt.watch.short": "关注路径",
         "gt.watch.traceEnabled": "文件变更追踪（本工作区）",
         "gt.watch.traceOff": "已彻底关闭本工作区的文件变更追踪（当前会话下一个操作前即停止）。",
         "gt.watch.traceOffHint": "特大项目若追踪影响 AI 流畅度，建议关闭；随时可重新开启。",
         "gt.watch.experimental": "实验性功能：文件追踪尽力记录 AI 会话的文件变更，不保证追踪到所有文件（排除规则、大小上限、权限等均会跳过）。",
-        "gt.watch.title": "关注路径",
+        "gt.watch.title": "关注仓",
+        "gt.watch.projectEmpty": "本项目还没有关注仓",
+        "gt.watch.projectAdd": "添加路径",
+        "gt.watch.projectAddPlaceholder": "/绝对路径/到/仓库",
+        "gt.watch.projectScan": "扫描子目录",
+        "gt.watch.projectScanNogit": "项目根不是 git 仓",
+        "gt.watch.trackOnly": "仅追踪",
         "gt.watch.auto": "自动识别（识别 tool/bash 写路径）",
         "gt.watch.add": "添加路径",
         "gt.watch.placeholder": "/绝对路径 或 仓根…",
@@ -632,7 +645,13 @@ export default {
         "gt.watch.traceOff": "已徹底關閉本工作區的檔案變更追蹤（當前會話下一個操作前即停止）。",
         "gt.watch.traceOffHint": "特大專案若追蹤影響 AI 流暢度，建議關閉；隨時可重新開啟。",
         "gt.watch.experimental": "實驗性功能：檔案追蹤盡力記錄 AI 會話的檔案變更，不保證追蹤到所有檔案（排除規則、大小上限、權限等均會跳過）。",
-        "gt.watch.title": "關注路徑",
+        "gt.watch.title": "關注倉",
+        "gt.watch.projectEmpty": "本項目還沒有關注倉",
+        "gt.watch.projectAdd": "添加路徑",
+        "gt.watch.projectAddPlaceholder": "/絕對路徑/到/倉庫",
+        "gt.watch.projectScan": "掃描子目錄",
+        "gt.watch.projectScanNogit": "項目根不是 git 倉",
+        "gt.watch.trackOnly": "僅追蹤",
         "gt.watch.auto": "自動識別（識別 tool/bash 寫路徑）",
         "gt.watch.add": "新增路徑",
         "gt.watch.placeholder": "/絕對路徑 或 倉根…",
@@ -800,6 +819,13 @@ export default {
       // 跨扩展服务出口（DI 方案 P1）：ctx.services 通道。traceService 方法全部惰性读盘，
       // provide 时固化实例安全；旧通道（__piWebExt.byId 穿透）双轨保留至消费方迁完。
       ctx.services?.provide?.("aiti-git-trace.trace", traceService(configDir));
+      // watch service (fusion §7.5): the single write entry for the watched-repos list —
+      // read by codehub + session auto-registration (origin:"session"). Same store as REST workspace/*.
+      ctx.services?.provide?.("aiti-git-trace.watch", {
+        list: (cwd) => watchList(configDir, cwd),
+        add: (cwd, path) => watchAdd(configDir, cwd, path),
+        remove: (cwd, path) => watchRemove(configDir, cwd, path),
+      });
       // 事件 sink：链式安装（保留前任），shutdown 时恢复——防热重载逐层堆旧 wrapper
       sinkPrev = (globalThis as any).__aitiTraceEmit;
       (globalThis as any).__aitiTraceEmit = traceSink;

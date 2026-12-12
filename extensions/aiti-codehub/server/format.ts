@@ -39,6 +39,7 @@ export function templateVars(item: ForgeWorkItem, provider: string, account = ""
   return {
     provider,
     account,
+    ref: workItemRefOf(item),
     id: item.key || item.id || "",
     key: item.key || item.id || "",
     number: item.number !== undefined ? String(item.number) : item.key || "",
@@ -65,6 +66,18 @@ export function formatWorkItemText(item: ForgeWorkItem, provider: string, templa
   return replaceTemplate(template, vars)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/**
+ * Platform-native reference (§3.1): numeric keys render `#123`, non-numeric
+ * keys render `PROJ-123` — consistent with each platform's own linking syntax.
+ * `refStyle` (from the provider's `format.refStyle`) overrides the derivation.
+ */
+export function workItemRefOf(item: ForgeWorkItem, refStyle?: "hash" | "key"): string {
+  const key = String(item.key || item.id || "").trim();
+  if (!key) return "";
+  const style = refStyle ?? (/^[0-9]+$/.test(key) ? "hash" : "key");
+  return style === "hash" ? `#${key}` : key;
 }
 
 export function formatBranchName(item: ForgeWorkItem, provider: string, template: string, account = ""): string {
