@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.45",
+  "version": "0.1.46",
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
@@ -37,6 +37,7 @@
     "./ext-lazy": "./ext-lazy.tsx",
     "./ext-model-state": "./ext-model-state.ts",
     "./ext-protocol": "./ext-protocol.mjs",
+    "./host-compat": "./host-compat.mjs",
     "./ext-session-usage": "./ext-session-usage.ts",
     "./external-cli-governance": "./external-cli-governance.ts",
     "./file-name": "./file-name.ts",
@@ -83,7 +84,7 @@
   },
   "license": "MIT",
   "aitiExtProtocol": "1.0",
-  "contentHash": "cb1ffcc57edc3f01",
+  "contentHash": "9de362a7d1c51136",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
