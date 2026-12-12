@@ -35,6 +35,8 @@ import { parseKeybindingDeclarations, readPiWebManifest, readProtocolDeclaration
 import { healCandidate, syncSharedLayerFromRepo } from "./shared-layer-heal.ts";
 import { bundledReconcileFailure, readBundledReconcileStatus } from "./bundled-reconcile.ts";
 import { extProtocolInfo, EXT_PROTOCOL_VERSION, EXT_PROTOCOL_MIN_MAJOR, EXT_PROTOCOL_STRICT_BLOCKED, type ExtProtocolInfo } from "./protocol.ts";
+import { hostCompatInfo, HOST_COMPAT_STRICT_BLOCKED, type HostCompatInfo } from "./host-compat.ts";
+import { APP_VERSION } from "../app-version.ts";
 import { buildBootGraph, type PiWebBootGraph } from "./client-modules.ts";
 import { buildClientBundle, emptyClientBundleCode, usesImportMeta, type ClientBundleEntry } from "./client-bundle.ts";
 import { ExtServicesRegistry } from "./services.ts";
@@ -133,10 +135,12 @@ export interface ExtStatusEntry {
   agentHooks?: string[];
   /** Feature management: declarations + current on/off state (only when the extension declares features). */
   features?: ExtStatusFeature[];
-  /** Static info from the directory's package.json (no code executed). homepage = source/docs URL (written at install time or declared by the author); soul = tagline (shown by the extension manager) with optional soulI18n locale overrides; description = extension description (app-center info sheet fallback) with optional descriptionI18n locale overrides; protocol = raw aitiExtProtocol declaration. */
-  packageInfo?: { name?: string; version?: string; displayNameI18n?: Record<string, string>; description?: string; descriptionI18n?: Record<string, string>; dependencies?: string[]; homepage?: string; soul?: string; soulI18n?: Record<string, string>; protocol?: string };
+  /** Static info from the directory's package.json (no code executed). homepage = source/docs URL (written at install time or declared by the author); soul = tagline (shown by the extension manager) with optional soulI18n locale overrides; description = extension description (app-center info sheet fallback) with optional descriptionI18n locale overrides; protocol = raw aitiExtProtocol declaration; host/hostFeatures = required pi-web version declaration. */
+  packageInfo?: { name?: string; version?: string; displayNameI18n?: Record<string, string>; description?: string; descriptionI18n?: Record<string, string>; dependencies?: string[]; homepage?: string; soul?: string; soulI18n?: Record<string, string>; protocol?: string; host?: string; hostFeatures?: Record<string, string> };
   /** Protocol declaration and compatibility state (adjudicated by the host; docs/pi-web-ext-protocol.md). */
   protocol?: ExtProtocolInfo;
+  /** Required pi-web host version and compatibility state (piWeb.host / piWeb.hostFeatures; plan docs/pi-web-ext-host-version-requirement-plan.md). */
+  hostCompat?: HostCompatInfo;
   /** Hard dependency declarations (dependency & capability model: elements are extension ids or capability names). */
   dependsOn?: string[];
   /** Optional dependency declarations (declarative only; absence has no effect and is not warned about). */
@@ -171,6 +175,14 @@ export interface MultiSourceGroup {
 /** Dedupe set for protocol-declaration warnings (process-wide: reloads don't re-spam non-ok states). */
 const protocolWarned = new Set<string>();
 
+/** Dedupe set for host-version requirement warnings (same policy as protocolWarned). */
+const hostCompatWarned = new Set<string>();
+
+/** Strict refusal-to-load switch for host-version requirements (default off: warn + badge). */
+function hostCompatStrict(): boolean {
+  return process.env.PI_WEB_EXT_HOST_STRICT === "1";
+}
+
 /** Strict refusal-to-load switch (default off; stale is not in the refuse set — the host keeps a compat layer). */
 function protocolStrict(): boolean {
   return process.env.PI_WEB_EXT_PROTOCOL_STRICT === "1";
@@ -194,7 +206,7 @@ function readLocaleMap(value: unknown): Record<string, string> | undefined {
 }
 
 /** Read an extension directory's package.json without executing code (disabled entries still get name/version/deps/source URL). */
-function readPackageInfo(dir?: string): { name?: string; version?: string; displayNameI18n?: Record<string, string>; description?: string; descriptionI18n?: Record<string, string>; dependencies?: string[]; homepage?: string; soul?: string; soulI18n?: Record<string, string>; protocol?: string; keybindings?: ExtKeybindingDeclaration[] } {
+function readPackageInfo(dir?: string): { name?: string; version?: string; displayNameI18n?: Record<string, string>; description?: string; descriptionI18n?: Record<string, string>; dependencies?: string[]; homepage?: string; soul?: string; soulI18n?: Record<string, string>; protocol?: string; host?: string; hostFeatures?: Record<string, string>; keybindings?: ExtKeybindingDeclaration[] } {
   if (!dir) return {};
   try {
     const p = join(dir, "package.json");
@@ -250,6 +262,20 @@ function readPackageInfo(dir?: string): { name?: string; version?: string; displ
       // raw protocol declaration: piWeb.protocol first, legacy aitiExtProtocol fallback
       // (string validation left to extProtocolInfo — non-string types count as invalid)
       protocol: readProtocolDeclaration(parsed),
+      // Host-version requirement (piWeb.host / piWeb.hostFeatures): static declaration only,
+      // adjudicated by hostCompatInfo at load time and by the installer's preflight.
+      host: typeof (parsed.piWeb as Record<string, unknown> | undefined)?.host === "string"
+        ? String((parsed.piWeb as Record<string, unknown>).host).trim() || undefined
+        : undefined,
+      hostFeatures: (() => {
+        const raw = (parsed.piWeb as Record<string, unknown> | undefined)?.hostFeatures;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+        const out: Record<string, string> = {};
+        for (const [name, since] of Object.entries(raw as Record<string, unknown>)) {
+          if (typeof since === "string" && since.trim()) out[name] = since.trim();
+        }
+        return Object.keys(out).length > 0 ? out : undefined;
+      })(),
     };
   } catch {
     return {};
@@ -907,7 +933,8 @@ export class ExtRegistryImpl {
         // (stale still loads — the host keeps a compat layer). pi-plugin
         // candidates declare the protocol in piWeb.protocol (aitiExtProtocol is
         // the in-repo extension package convention and stays the fallback).
-        const protoInfo = extProtocolInfo(winner.presetProtocol ?? readPackageInfo(packageRoot ?? dir).protocol);
+        const pkgInfo = readPackageInfo(packageRoot ?? dir);
+        const protoInfo = extProtocolInfo(winner.presetProtocol ?? pkgInfo.protocol);
         if (protoInfo.state !== "ok" || protoInfo.minorAhead) {
           const warnKey = `${id}@${protoInfo.state}@${protoInfo.declared ?? ""}@${protoInfo.current}`;
           if (!protocolWarned.has(warnKey)) {
@@ -920,6 +947,21 @@ export class ExtRegistryImpl {
           this.errors.set(id, `Protocol incompatible (${protoInfo.state}: declared ${protoInfo.declared ?? "—"} vs current ${protoInfo.current}) — PI_WEB_EXT_PROTOCOL_STRICT=1`);
           continue;
         }
+        // Host-version requirement (piWeb.host / piWeb.hostFeatures): the installer already
+        // screened this, but manual copies and pi-web downgrades bypass it. Default = warn +
+        // status badge (the extension may still work partially); PI_WEB_EXT_HOST_STRICT=1 refuses.
+        const hostInfo = hostCompatInfo({ piWeb: { host: pkgInfo.host, hostFeatures: pkgInfo.hostFeatures } }, APP_VERSION);
+        if (hostInfo.state !== "ok" && hostInfo.state !== "missing") {
+          const warnKey = `${id}@${hostInfo.state}@${hostInfo.declared ?? ""}@${hostInfo.current ?? ""}@${hostInfo.effectiveMin ?? ""}`;
+          if (!hostCompatWarned.has(warnKey)) {
+            hostCompatWarned.add(warnKey);
+            console.warn(`[ext] ${id} host requirement ${hostInfo.declared ?? "(none)"} vs pi-web ${hostInfo.current ?? "unknown"}: ${hostInfo.state}${hostInfo.detail ? " (" + hostInfo.detail + ")" : ""}`);
+          }
+        }
+        if (hostCompatStrict() && HOST_COMPAT_STRICT_BLOCKED.includes(hostInfo.state)) {
+          this.errors.set(id, `Incompatible with this pi-web (${hostInfo.state}: requires ${hostInfo.effectiveMin ?? hostInfo.declared ?? "?"}, current ${hostInfo.current ?? "unknown"}) — PI_WEB_EXT_HOST_STRICT=1`);
+          continue;
+        }
         const ext = winner.entry
           ? await loadExtensionFromEntry(winner.entry, { dir, packageRoot, sharedFallbackDir: hostSharedLayerDir() ?? undefined })
           : await loadExtensionFromDir(dir);
@@ -930,7 +972,7 @@ export class ExtRegistryImpl {
         // Default keybindings: package.json `piWeb.keybindings` is the declarative
         // route (the entry may declare them instead; the entry wins when both exist).
         if (!ext.keybindings?.length) {
-          const fromPackage = readPackageInfo(packageRoot ?? dir).keybindings;
+          const fromPackage = pkgInfo.keybindings;
           if (fromPackage?.length) ext.keybindings = fromPackage;
         }
         if (ext.id !== id) {
@@ -1198,6 +1240,7 @@ export class ExtRegistryImpl {
             version: packageInfo.version ?? winner.presetVersion,
             packageInfo,
             protocol: extProtocolInfo(winner.presetProtocol ?? packageInfo.protocol),
+            hostCompat: hostCompatInfo({ piWeb: { host: packageInfo.host, hostFeatures: packageInfo.hostFeatures } }, APP_VERSION),
           };
         }
       } else if (this.dirCandidates.length > 0) {
@@ -1216,6 +1259,7 @@ export class ExtRegistryImpl {
             version: packageInfo.version ?? candidate.presetVersion,
             packageInfo,
             protocol: extProtocolInfo(candidate.presetProtocol ?? packageInfo.protocol),
+            hostCompat: hostCompatInfo({ piWeb: { host: packageInfo.host, hostFeatures: packageInfo.hostFeatures } }, APP_VERSION),
           };
         }
       } else {
@@ -1234,6 +1278,7 @@ export class ExtRegistryImpl {
               version: packageInfo.version,
               packageInfo,
               protocol: extProtocolInfo(packageInfo.protocol),
+              hostCompat: hostCompatInfo({ piWeb: { host: packageInfo.host, hostFeatures: packageInfo.hostFeatures } }, APP_VERSION),
             };
           }
         }
@@ -1288,6 +1333,7 @@ export class ExtRegistryImpl {
           : undefined,
         packageInfo,
         protocol: extProtocolInfo(ext.protocolDeclaration ?? packageInfo.protocol),
+        hostCompat: hostCompatInfo({ piWeb: { host: packageInfo.host, hostFeatures: packageInfo.hostFeatures } }, APP_VERSION),
         ...(dependsOn ? { dependsOn } : {}),
         ...(optionalDependsOn ? { optionalDependsOn } : {}),
         ...(capsProvides ? { capsProvides } : {}),
@@ -1321,6 +1367,8 @@ export class ExtRegistryImpl {
     pins: { devPriority: boolean; pins: Record<string, string> };
     /** Protocol version baseline (docs/pi-web-ext-protocol.md; consumed by the extension manager/frontend). */
     protocol: { current: string; minMajor: number; minSupported: string };
+    /** Running pi-web version (host-version requirements: piWeb.host adjudication; null when unreadable). */
+    host: { version: string | null };
     /** Last bundled-extension dependency reconcile run (marker read; null when it never ran). */
     bundledReconcile: ReturnType<typeof readBundledReconcileStatus>;
     /** pi-plugin tier discovery (installed pi packages declaring piWeb); read-only summary, never code. */
@@ -1345,6 +1393,7 @@ export class ExtRegistryImpl {
       multiSource: this.multiSourceView(),
       pins: { devPriority: this.devPriorityEnabled(), pins: { ...(this.extPins().pins ?? {}) } },
       protocol: { current: EXT_PROTOCOL_VERSION, minMajor: EXT_PROTOCOL_MIN_MAJOR, minSupported: `${EXT_PROTOCOL_MIN_MAJOR}.0` },
+      host: { version: APP_VERSION },
       bundledReconcile: readBundledReconcileStatus(),
       piPlugins: {
         enabled: piScan?.enabled ?? false,

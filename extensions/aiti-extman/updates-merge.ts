@@ -30,6 +30,15 @@ export interface UpdateEntry {
   localAhead: boolean;
   /** Install source for the update action (`npm:<pkg>` / `git:<url>`); null = hint only. */
   installable: string | null;
+  /** Host-version requirement of the installed version (piWeb.host); host_too_old = upgrade pi-web first. */
+  hostCompat?: {
+    state: string;
+    declared: string | null;
+    current: string | null;
+    effectiveMin: string | null;
+    features: Array<{ name: string; since: string }>;
+    detail?: string;
+  };
   message?: string;
 }
 
