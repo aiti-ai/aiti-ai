@@ -15,7 +15,8 @@ import { readFileSync as fsRead, writeFileSync as fsWrite, existsSync as fsExist
 import { execFileSync as execSyncFile } from "node:child_process";
 import { pathToFileURL as pathToUrl } from "node:url";
 import { resolve as pathResolve } from "node:path";
-const DEFAULT_STORE = "@@AITI_COMMIT_STORE@@";
+const DEFAULT_STORE = "@@AITI_COMMIT_STORE@@"; // rules (config layer)
+const DEFAULT_STORE_STATE = "@@AITI_COMMIT_STORE_STATE@@"; // sessions/projects/pending (state layer; sibling of config in the host layout)
 /**
  * Commit work-item policy — the single-source pure core shared by:
  *
@@ -96,7 +97,7 @@ import { createHash } from "node:crypto";
                   
                                                                      
                 
-                                                             
+                                                                 
                         
  
 
@@ -575,9 +576,13 @@ function runnerScopeExistsAt(store, scope) {
   return false;
 }
 
+function runnerStateStore(store) {
+  return process.env.AITI_COMMIT_STORE_STATE || DEFAULT_STORE_STATE || (store + "/state");
+}
+
 function runnerReadSessionBinding(store, sessionId) {
   if (!sessionId) return null;
-  const data = runnerReadJson(store + "/state/commit-policy/sessions/" + encodeSessionId(sessionId) + ".json");
+  const data = runnerReadJson(runnerStateStore(store) + "/commit-policy/sessions/" + encodeSessionId(sessionId) + ".json");
   if (!data || !Array.isArray(data.items)) return null;
   return {
     cwd: typeof data.cwd === "string" ? data.cwd : "",
@@ -591,8 +596,9 @@ function runnerIsManaged(store, repoKey, metaRoot, sessionRepos) {
   const key = String(repoKey || "");
   if (Array.isArray(sessionRepos) && sessionRepos.some((r) => String(r) === key)) return true;
   if (!metaRoot) return false;
+  const stateStore = runnerStateStore(store);
   for (const name of scopeFileCandidates(metaRoot)) {
-    const project = runnerReadJson(store + "/state/commit-policy/projects/" + name);
+    const project = runnerReadJson(stateStore + "/commit-policy/projects/" + name);
     if (project && project.meta === metaRoot && Array.isArray(project.repos)) {
       if (project.repos.some((r) => String(r) === key)) return true;
     }

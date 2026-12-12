@@ -1099,7 +1099,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
     if (head === "session-workitems" && req.method === "GET") {
       const sessionId = String(q.get("sessionId") || "");
       if (!sessionId) throw new ForgeHttpError("sessionId is required", { status: 400, code: "bad_request" });
-      return json({ ok: true, binding: sessionWorkitemsSvc.get(sessionId) });
+      return json({ ok: true, binding: sessionWorkitemsSvc.getBinding(sessionId) });
     }
     if (head === "session-workitems" && req.method === "POST") {
       const body = await bodyJson(req);
@@ -1107,20 +1107,23 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
       if (!sessionId) throw new ForgeHttpError("sessionId is required", { status: 400, code: "bad_request" });
       const svc = sessionWorkitemsSvc;
       if (Array.isArray(body.add) && body.add.length) {
-        const binding = svc.bind(sessionId, String(body.cwd || ""), body.add as Record<string, unknown>[]);
+        const binding = svc.bindItems(sessionId, String(body.cwd || ""), body.add as Record<string, unknown>[]);
+        publish("aiti-codehub.session-workitems", {});
         return json({ ok: true, binding });
       }
       if (Array.isArray(body.remove) && body.remove.length) {
-        const binding = svc.unbind(sessionId, body.remove.map(String));
+        const binding = svc.unbindItem(sessionId, body.remove.map(String));
+        publish("aiti-codehub.session-workitems", {});
         return json({ ok: true, binding });
       }
       if (Array.isArray(body.order) && body.order.length) {
-        const binding = svc.reorder(sessionId, body.order.map(String));
+        const binding = svc.reorderItems(sessionId, body.order.map(String));
+        publish("aiti-codehub.session-workitems", {});
         return json({ ok: true, binding });
       }
       if (body.touchRepo) {
         svc.touchRepo(sessionId, String(body.touchRepo));
-        return json({ ok: true, binding: svc.get(sessionId) });
+        return json({ ok: true, binding: svc.getBinding(sessionId) });
       }
       throw new ForgeHttpError("nothing to do: add / remove / order / touchRepo", { status: 400, code: "bad_request" });
     }
@@ -1128,21 +1131,21 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
     if (head === "commit-rule") {
       const scope = q.get("scope") || "";
       if (req.method === "GET" && q.get("list") === "1") {
-        return json({ ok: true, rules: commitRuleSvc.all() });
+        return json({ ok: true, rules: commitRuleSvc.allRules() });
       }
       if (req.method === "GET") {
         if (!scope) throw new ForgeHttpError("scope is required", { status: 400, code: "bad_request" });
-        return json({ ok: true, rule: commitRuleSvc.get(scope) });
+        return json({ ok: true, rule: commitRuleSvc.getRule(scope) });
       }
       if (req.method === "POST") {
         const body = await bodyJson(req);
         const s = String(body.scope || "");
         if (!s) throw new ForgeHttpError("scope is required", { status: 400, code: "bad_request" });
-        const saved = commitRuleSvc.save(s, body.kind === "meta" || body.kind === "workspace" ? body.kind : "repo", body.rule as never);
+        const saved = commitRuleSvc.saveRule(s, body.kind === "meta" || body.kind === "workspace" ? body.kind : "repo", body.rule as never);
         return json({ ok: true, rule: saved });
       }
       if (req.method === "DELETE" && scope) {
-        return json({ ok: true, removed: commitRuleSvc.remove(scope) });
+        return json({ ok: true, removed: commitRuleSvc.removeRule(scope) });
       }
     }
 

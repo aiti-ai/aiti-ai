@@ -34,13 +34,16 @@ async function runE2e() {
   git(["add", "."]);
   git(["commit", "-m", "init", "--no-verify"]);
 
-  const store = join(dataDir, "aiti-codehub", "config");
+  const { codehubStore } = await import("../commit-hook.ts");
+  const storeDirs = codehubStore();
+  const store = storeDirs.config;
+  const stateStore = storeDirs.state;
   const seed = ({ rule, sid = "s-e2e", cwd = repo, items }) => {
     mkdirSync(join(store, "commit-policy/rules"), { recursive: true });
-    mkdirSync(join(store, "state/commit-policy/sessions"), { recursive: true });
+    mkdirSync(join(stateStore, "commit-policy/sessions"), { recursive: true });
     writeFileSync(join(store, "commit-policy/rules", repo.replace(/[/\\:]/g, "-") + ".json"),
       JSON.stringify({ version: 1, scope: repo, kind: "meta", rule }));
-    writeFileSync(join(store, "state/commit-policy/sessions", sid + ".json"),
+    writeFileSync(join(stateStore, "commit-policy/sessions", sid + ".json"),
       JSON.stringify({ version: 1, sessionId: sid, cwd, items, repos: [] }));
   };
   const baseRule = { enabled: true, mode: "warn", template: "{ref}", layout: "auto", pattern: "", skipSources: ["merge", "squash"], requireNeedsSession: true };
