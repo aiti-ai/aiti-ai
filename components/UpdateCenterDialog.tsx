@@ -639,6 +639,14 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
       }}
     >
       <div
+        // Float contract: aiti-float takes over drag / resize / position persistence;
+        // "1" on data-ext-float-full = fullscreen on small screens. The header below is
+        // the drag handle (first child), its buttons are exempt from dragging.
+        data-ext-float="1"
+        data-ext-float-key="host:update-center"
+        data-ext-float-full="1"
+        data-ext-float-min-w="360"
+        data-ext-float-min-h="240"
         style={{
           background: "var(--bg)",
           border: "1px solid var(--border)",
@@ -652,7 +660,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
           overflow: "hidden",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid var(--border)" }}>
+        <div data-ext-float-drag="1" style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid var(--border)" }}>
           <span style={{ fontWeight: 600, fontSize: 14 }}>{t("updateCenter.title")}</span>
           <button
             type="button"
@@ -667,7 +675,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
           </button>
         </div>
 
-        <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 14, overflow: "auto" }}>
+        <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 14, overflow: "auto", flex: 1, minHeight: 0 }}>
           {busyAny && (
             <div style={{ ...META_STYLE, color: "var(--accent)" }} aria-live="polite">
               {progress ?? t("updateCenter.checking")}
