@@ -34,14 +34,13 @@ A single upstream commit can be cherry-picked instead of running the whole merge
 - `README.md` keeps its absolute `github.com/aiti-ai/aiti-ai` link for the worktrees line; `docs/README.zh-CN.md`, `docs/README.ja.md` and `docs/README.ru.md` use absolute links throughout.
 - Card theme variables and the startup-notice replay in `lib/agent-session-wrapper.ts` / `lib/web-card-shell.ts` are fork behavior the example cards rely on; a merge that drops them fails the web-plugin integration tests.
 
-### Releases & version scheme (MUST READ before tagging/publishing)
+### Version scheme
 
-Fork releases use the Debian/Ubuntu-style build suffix, never bare versions:
+Fork builds use the Debian/Ubuntu-style build suffix, never bare versions:
 
 - Fork version = `X.Y.Z-aiti.N` where `X.Y.Z` is the **upstream core version** the build is based on; rebuilds increment `N`. Bare `X.Y.Z` is legacy and rejected by the release guard.
 - Ordering is dpkg semantics, not semver: the upstream core dominates and the suffix only breaks ties (`0.16.0-aiti.2 > 0.16.0-aiti.1 > 0.16.0`; `0.16.1 > 0.16.0-aiti.3`). All consumers implement this ordering — do not "fix" it to strict semver.
 - tag = `v<version>`; the npm package version and the `latest` dist-tag carry the same string.
-- Releases are cut from a `v<version>` tag; publishing runs in CI only (workflow dispatch), and `latest` moves after the release is verified. Do not publish this package locally.
 
 ---
 

@@ -23,8 +23,8 @@ areas that have regressed after past merges.
 
 - Versions are `X.Y.Z-aiti.N`: `X.Y.Z` is the upstream core version the build is based on and `N`
   counts fork rebuilds. Ordering is dpkg-style, not strict semver.
-- Publishing is CI-only and staged: npm goes out under the `next` dist-tag, Docker images are
-  pushed without `latest`, GitHub Releases are created with `--latest=false`; a final
+- Publishing is staged: npm goes out under the `next` dist-tag, Docker images are pushed
+  without `latest`, GitHub Releases are created with `--latest=false`; a final
   `promote-release.yml` run moves `latest` for npm, Docker and the GitHub Release. Upstream
   publishes straight to `latest`.
 - The public release notes never describe security incidents, leaked hosts, withdrawn builds or
