@@ -45,6 +45,7 @@ import { cpus, totalmem } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDir, devWebRoot, prodWebRoot } from "../extensions/_shared/paths.ts";
+import { webpackHeapMb } from "./next-build.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EXT_ROOT = join(REPO, "extensions");
@@ -866,13 +867,14 @@ async function start() {
     step(5, `next build (${WEBPACK ? "webpack" : "turbopack"})`);
     // webpack needs far more than the ~4 GB default V8 heap on this repo; size
     // the build child from physical memory unless the caller manages NODE_OPTIONS.
+    // Same policy as `npm run build` (scripts/next-build.mjs).
     const buildEnv = { ...env };
+    const totalGb = totalmem() / 2 ** 30;
     if (!/max-old-space-size/.test(process.env.NODE_OPTIONS ?? "")) {
-      const totalGb = totalmem() / 2 ** 30;
-      const heapGb = Math.max(6, Math.min(24, Math.round(totalGb * 0.6)));
-      buildEnv.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=${heapGb * 1024}`.trim();
+      const heapMb = webpackHeapMb();
+      buildEnv.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=${heapMb}`.trim();
       if (WEBPACK && totalGb < 16) {
-        warn(`webpack build with ~${heapGb} GB heap on a ${Math.round(totalGb)} GB machine — if it runs out of memory, rerun without --webpack (turbopack is much lighter)`);
+        warn(`webpack build with ~${heapMb / 1024} GB heap on a ${Math.round(totalGb)} GB machine — if it runs out of memory, rerun without --webpack (turbopack is much lighter)`);
       }
     }
     // Output is captured (and teed through) so an ext-shared staleness failure can
