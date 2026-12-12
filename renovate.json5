@@ -12,6 +12,10 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":dependencyDashboard"],
 
+  // This repository is a fork (upstream: pi-web). Renovate skips forked
+  // repositories in autodiscover mode unless the fork opts in explicitly.
+  "forkProcessing": "enabled",
+
   "timezone": "Asia/Shanghai",
   "schedule": ["before 9am on monday"],
   "prCreation": "approval",
