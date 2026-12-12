@@ -2312,6 +2312,68 @@ test("GET /preflight：git 检出是受支持的渠道（pi-web 自带 git 预�
   assert.equal(body.configuredReason, "ok");
 });
 
+test("GET /preflight + 生成配置：git 构建规格（install/build/distDir/env/mode/ref）原样透传", async () => {
+  cleanSelfRunRecord();
+  const cfgDir = path.join(sandbox, "preflight-spec");
+  fs.mkdirSync(cfgDir, { recursive: true });
+  const stCli = path.join(cfgDir, "st.js");
+  fs.writeFileSync(stCli, "");
+  fs.writeFileSync(path.join(cfgDir, "updater-settings.json"), JSON.stringify({
+    stCli,
+    pkgDir: fakePiWebInstall(),
+    piWebPort: 20341,
+    installCmd: "bun install",
+    buildCmd: "node node_modules/next/dist/bin/next build --turbopack",
+    distDir: ".next-prod",
+    buildEnv: "PI_WEB_BUILD_BASEPATH=1,PI_WEB_BASE_PATH=/win,PI_WEB_DIST_DIR=.next-prod",
+    updateMode: "pin",
+    updateRef: "origin/main",
+  }));
+  const seen = [];
+  setSpawnRunner(async (_st, args) => {
+    seen.push(args.join(" "));
+    if (args.includes("--prefetch-status")) return { code: 0, stdout: JSON.stringify({ channel: "git" }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const api = await import("./index.ts");
+  const pre = await (await api.default.server.api(
+    new Request("http://h/api/extensions/aiti-updater/preflight"),
+    { ...apiCtx("GET", "preflight"), configDir: cfgDir },
+  )).json();
+  assert.equal(pre.configured, true);
+  assert.deepEqual(pre.buildSpec, {
+    installCmd: "bun install",
+    buildCmd: "node node_modules/next/dist/bin/next build --turbopack",
+    distDir: ".next-prod",
+    buildEnv: "PI_WEB_BUILD_BASEPATH=1,PI_WEB_BASE_PATH=/win,PI_WEB_DIST_DIR=.next-prod",
+    mode: "pin",
+    ref: "origin/main",
+  });
+
+  // The generated assistant config carries the same flags in its prefetch command.
+  let configPath = null;
+  setSpawnRunner(async (_st, args) => {
+    if (args[0] === "upgrade" && args[1] === "prefetch" && args[2] === "--config") { configPath = args[3]; return { code: 0, stdout: "started", stderr: "" }; }
+    if (args.includes("--prefetch-status")) return { code: 0, stdout: JSON.stringify({ channel: "git" }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const started = await api.default.server.api(
+    new Request("http://h/api/extensions/aiti-updater/prefetch", { method: "POST", body: JSON.stringify({}) }),
+    { ...apiCtx("POST", "prefetch"), configDir: cfgDir },
+  );
+  assert.equal(started.status, 200);
+  assert.ok(configPath && fs.existsSync(configPath), "the prefetch must reference a generated config");
+  const generated = JSON.parse(fs.readFileSync(configPath, "utf8"));
+  const argv = generated.upgrade.prefetchCommands[0].args.join(" ");
+  assert.match(argv, /update --download --json/);
+  assert.match(argv, /--install-cmd bun install/);
+  assert.match(argv, /--dist-dir \.next-prod/);
+  assert.match(argv, /--mode pin/);
+  assert.match(argv, /--ref origin\/main/);
+  assert.match(argv, /--build-env PI_WEB_BUILD_BASEPATH=1/);
+  assert.match(argv, /--build node node_modules\/next\/dist\/bin\/next build --turbopack/);
+});
+
 test("stCli 自动发现：共享扩展根 <webRoot>/node_modules（扩展自身没有 node_modules 时）", () => {
   const webRoot = path.join(sandbox, "webroot");
   const updaterDir = path.join(webRoot, "extensions", "aiti-updater");
