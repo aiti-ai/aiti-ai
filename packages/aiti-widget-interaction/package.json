@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/widget-interaction",
-  "version": "0.1.8",
+  "version": "0.1.10",
   "description": "Host-owned async user interaction for aiti widgets: confirm/choose/input via SSE + HTTP, with queued pending requests and a browser renderer.",
   "type": "module",
   "main": "dist/index.js",

@@ -23,7 +23,7 @@
   "soulI18n": {
     "en": "Leave thinking to the brain; hand commands to the favorites."
   },
-  "version": "0.3.15",
+  "version": "0.3.16",
   "aitiConfigs": {
     "configFiles": [
       "commands.json",
