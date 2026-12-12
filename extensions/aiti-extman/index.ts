@@ -39,7 +39,8 @@
  *
  * Usage: deploy to ~/.pi/web/extensions/aiti-extman/ (tools/deploy.mjs), then reload.
  */
-import { installExtension, removeExtension, installFromZipBuffer, extractZipToTemp, writePublisher, parseInstallSource, runNpm, readInstallMeta, gitUpdateInfo, type InstallMeta } from "./installer.js";
+import { installExtension, removeExtension, installFromZipBuffer, extractZipToTemp, writePublisher, parseInstallSource, runNpm, readInstallMeta, gitUpdateInfo, HostIncompatibleError, type InstallMeta } from "./installer.js";
+import { hostCompatInfo } from "./host-compat.mjs";
 import { reconcile, depsState, extDepStates, collectDeps, extensionsRootPath } from "./shared-deps.js";
 import {
   resolvePublisherForSource,
@@ -92,6 +93,8 @@ function statusPayload(): any {
     devExtensionsRoot: null,
     bundledExtensionsRoot: reg?.bundledExtensionsRoot?.() ?? "",
     dataRoot: reg?.dataRoot?.() ?? "",
+    // Older hosts have no host-version adjudication: unknown (never blocks, no badges).
+    host: { version: null },
     extensions: exts,
   };
 }
@@ -145,6 +148,25 @@ function attachPackageI18n(entry: any, dir: string): void {
   };
 }
 
+/** Running pi-web version (host payload first; env fallback for older hosts). null = unknown → no host-version blocking. */
+function hostVersion(): string | null {
+  try {
+    const v = (statusPayload() as any)?.host?.version;
+    if (typeof v === "string" && v.trim()) return v.trim();
+  } catch {}
+  const env = process.env.PI_WEB_VERSION;
+  return typeof env === "string" && env.trim() ? env.trim() : null;
+}
+
+/** Read `<dir>/package.json` once (null when missing/unreadable). */
+function readPkgJson(dir: string | undefined): unknown {
+  try {
+    return dir ? JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read an extension directory's protocol declaration and compute its compatibility state (shared by install results and status enrichment). */
 function protocolOfDir(dir: string | undefined, opts?: { current?: string; minMajor?: number }): any {
   let declared: unknown;
@@ -159,9 +181,11 @@ function protocolOfDir(dir: string | undefined, opts?: { current?: string; minMa
 }
 
 /**
- * Attach the protocol declaration and compatibility state to every entry (docs/pi-web-ext-protocol.md).
- * The current version prefers the host-provided `payload.protocol` (current/minMajor); older hosts fall back to local constants.
- * Declarations come from the deployed package.json (no code execution); `needsUpgrade` surfaces the 🤖 AI upgrade entry in the UI.
+ * Attach the protocol declaration + compatibility state (docs/pi-web-ext-protocol.md) and the
+ * host-version requirement state (piWeb.host, plan docs/pi-web-ext-host-version-requirement-plan.md)
+ * to every entry. Both come from the deployed package.json — no code execution.
+ * Protocol prefers the host-provided `payload.protocol`; host compat prefers `payload.host.version`
+ * (older hosts lack it → state unknown, which never blocks).
  */
 function withProtocol(payload: any): any {
   const extensions = payload?.extensions;
@@ -171,10 +195,15 @@ function withProtocol(payload: any): any {
     current: typeof host?.current === "string" ? host.current : EXT_PROTOCOL_VERSION,
     minMajor: Number.isInteger(host?.minMajor) ? host.minMajor : EXT_PROTOCOL_MIN_MAJOR,
   };
+  const version = typeof payload?.host?.version === "string" ? payload.host.version : null;
   for (const id of Object.keys(extensions)) {
     const e = extensions[id];
     if (!e || typeof e !== "object") continue;
-    e.protocol = { ...protocolOfDir(typeof e.dir === "string" ? e.dir : undefined, opts), source: host ? "host" : "local" };
+    // pi-plugin entries describe themselves with the package root's package.json (code dir may be a subdirectory).
+    const dir = typeof e.packageRoot === "string" ? e.packageRoot : typeof e.dir === "string" ? e.dir : undefined;
+    const pkg = readPkgJson(dir) as any;
+    e.protocol = { ...extProtocolInfo(pkg?.piWeb?.protocol ?? pkg?.aitiExtProtocol, opts), source: host ? "host" : "local" };
+    e.hostCompat = hostCompatInfo(pkg, version);
   }
   return payload;
 }
@@ -687,6 +716,10 @@ async function computeUpdates(phase: "registry" | "all" = "all"): Promise<any> {
       // Partial verdict: never offer an install source before the npm/git half is known.
       entry.installable = null;
     }
+    // Host-version requirement of the currently installed version (new columns in the update
+    // list: "requires pi-web ≥ X"). The installer still re-screens the incoming package.
+    const hostCompat = (extensions as any)[l.id]?.hostCompat;
+    if (hostCompat) entry.hostCompat = hostCompat;
     updates[l.id] = entry;
   }
 
@@ -895,6 +928,17 @@ export default {
         "ext.protocolMinorAhead": "host can upgrade",
         "ext.protocolInstallWarn": "installed; protocol {declared} → {current} ({state}) — open detail to AI-upgrade",
         "ext.protocolInstallTooNew": "installed; extension protocol {declared} is newer than host {current} — please upgrade pi-web",
+        "ext.hostCompat": "pi-web",
+        "ext.hostCompatTooOld": "needs pi-web ≥ {min}",
+        "ext.hostCompatTooNew": "unsupported on this pi-web",
+        "ext.hostCompatInvalid": "invalid pi-web range",
+        "ext.hostCompatFeatures": "requires {list}",
+        "ext.hostCompatDialogTitle": "This extension needs a different pi-web",
+        "ext.hostCompatDialogBody": "The extension {id} requires pi-web ≥ {required}, but this instance runs {current} (declared range: {declared}). Installing it now may break its panels or leave it half-loaded.",
+        "ext.hostCompatTooNewHint": "The declared range excludes this pi-web version — upgrade the extension, or install it anyway if you know it works.",
+        "ext.hostCompatUpgradeHint": "Recommended: upgrade pi-web in the update center first, then install.",
+        "ext.hostCompatInstallAnyway": "Install anyway",
+        "ext.hostCompatInstallInvalid": "installed; the piWeb.host declaration is invalid ({declared}) — fix it before publishing",
         "ext.slots": "Insertion points",
         "ext.slotSummary": "{slots} slots · {items} items",
         "ext.noSlots": "No UI slots",
@@ -992,6 +1036,7 @@ export default {
         "ext.updatingAll": "Updating all extensions…",
         "ext.msgUpdatedAll": "{count} extension(s) updated.",
         "ext.msgUpdatedSome": "{ok} updated, {failed} failed — see details per extension.",
+        "ext.msgUpdatedSkippedHost": "skipped {count}: requires a newer pi-web",
         "ext.noSource": "no online source",
         "ext.detail": "Details",
         "ext.docs": "Docs",
@@ -1123,6 +1168,17 @@ export default {
         "ext.protocolMinorAhead": "宿主可升级",
         "ext.protocolInstallWarn": "安装完成；协议 {declared} → 当前 {current}（{state}）——详情页可 🤖 AI 升级",
         "ext.protocolInstallTooNew": "安装完成；扩展协议 {declared} 高于宿主 {current}——请升级 pi-web",
+        "ext.hostCompat": "pi-web 版本",
+        "ext.hostCompatTooOld": "需 pi-web ≥ {min}",
+        "ext.hostCompatTooNew": "当前 pi-web 不支持",
+        "ext.hostCompatInvalid": "pi-web 版本范围非法",
+        "ext.hostCompatFeatures": "需要 {list}",
+        "ext.hostCompatDialogTitle": "该扩展需要不同的 pi-web 版本",
+        "ext.hostCompatDialogBody": "扩展 {id} 需要 pi-web ≥ {required}，当前实例为 {current}（声明范围：{declared}）。现在安装可能导致面板异常或半加载。",
+        "ext.hostCompatTooNewHint": "声明的版本上限不包含当前 pi-web——请升级扩展；确认可用时可仍然安装。",
+        "ext.hostCompatUpgradeHint": "建议先在更新中心把 pi-web 升级到该版本，然后再安装。",
+        "ext.hostCompatInstallAnyway": "仍然安装",
+        "ext.hostCompatInstallInvalid": "安装完成；piWeb.host 声明非法（{declared}）——发布前请修正",
         "ext.slots": "插入点",
         "ext.slotSummary": "{slots} 个插槽 · {items} 项",
         "ext.noSlots": "未声明 UI 插入点",
@@ -1220,6 +1276,7 @@ export default {
         "ext.updatingAll": "正在更新全部扩展…",
         "ext.msgUpdatedAll": "已更新 {count} 个扩展。",
         "ext.msgUpdatedSome": "更新成功 {ok} 个，失败 {failed} 个——详见各扩展详情。",
+        "ext.msgUpdatedSkippedHost": "已跳过 {count} 个：需要更新的 pi-web",
         "ext.noSource": "暂无在线安装源",
         "ext.detail": "详情",
         "ext.docs": "文档",
@@ -1426,10 +1483,10 @@ export default {
           const targets = Object.values(data.updates as Record<string, UpdateEntry>)
             .filter((u) => u.hasUpdate && typeof u.installable === "string" && u.installable);
           if (!targets.length) return json({ ok: true, updated: [], message: "nothing to update" });
-          const updated: Array<{ id: string; ok: boolean; from: string | null; to?: string | null; source: string; error?: string }> = [];
+          const updated: Array<{ id: string; ok: boolean; from: string | null; to?: string | null; source: string; error?: string; code?: string; skipped?: boolean; hostCompat?: any }> = [];
           for (const target of targets) {
             try {
-              const result = await installExtension(target.installable as string, target.id);
+              const result = await installExtension(target.installable as string, target.id, undefined, { hostVersion: hostVersion() });
               let to: string | null = null;
               try {
                 const pj = JSON.parse(readFileSync(join(result.dir, "package.json"), "utf8")) as { version?: unknown };
@@ -1437,6 +1494,20 @@ export default {
               } catch {}
               updated.push({ id: target.id, ok: true, from: target.installed, to, source: target.installable as string });
             } catch (e) {
+              if (e instanceof HostIncompatibleError) {
+                // Not an update failure: the new version requires a newer pi-web. Old version stays,
+                // the batch continues and the UI shows "upgrade pi-web first".
+                updated.push({
+                  id: target.id,
+                  ok: false,
+                  skipped: true,
+                  code: "host_incompatible",
+                  from: target.installed,
+                  source: target.installable as string,
+                  hostCompat: e.check,
+                });
+                continue;
+              }
               logServerError(`update ${target.id}`, e);
               updated.push({ id: target.id, ok: false, from: target.installed, source: target.installable as string, error: "update failed" });
             }
@@ -1462,6 +1533,7 @@ export default {
         const id = typeof form.get("id") === "string" ? String(form.get("id")) : undefined;
         const docsUrl = typeof form.get("docsUrl") === "string" ? String(form.get("docsUrl")) : undefined;
         const trust = form.get("trust") === "1" || form.get("trust") === "true";
+        const allowIncompatibleHost = form.get("allowIncompatibleHost") === "1" || form.get("allowIncompatibleHost") === "true";
         const reg = registry();
         if (!reg) return json({ error: "extension registry unavailable" }, 500);
 
@@ -1487,7 +1559,18 @@ export default {
         if (trust) addTrusted(publisher);
 
         try {
-          const result = await installFromZipBuffer(buf, id, docsUrl);
+          let result: Awaited<ReturnType<typeof installFromZipBuffer>>;
+          try {
+            result = await installFromZipBuffer(buf, id, docsUrl, {
+              hostVersion: hostVersion(),
+              allowIncompatibleHost,
+            });
+          } catch (e) {
+            if (e instanceof HostIncompatibleError) {
+              return json({ ok: false, code: "host_incompatible", id: e.id, hostCompat: e.check, kind: "zip", docsUrl }, 409);
+            }
+            throw e;
+          }
           try {
             writePublisher(result.dir, publisher);
           } catch {}
@@ -1498,7 +1581,7 @@ export default {
           const protocolCheck = protocolOfDir(result.dir);
           const screening = await screenAndMigrateOnInstall({ id: result.id, dir: result.dir, kind: "zip", fromProtocol: protocolCheck.declared, toProtocol: protocolCheck.current });
           invalidateUpdatesCache(); // Version may have changed after install/overwrite; force a refresh on the next update check
-          return json({ ok: true, id: result.id, deps, protocolCheck, screening, ...enrichedStatus() });
+          return json({ ok: true, id: result.id, deps, protocolCheck, hostCompat: result.hostCompat, hostCompatOverride: result.hostCompatOverride === true, screening, ...enrichedStatus() });
         } catch (e) {
           logServerError(`zip install ${id}`, e);
           return json({ error: "install failed" }, 500);
@@ -1521,6 +1604,8 @@ export default {
           key?: string;
           /** set-dev-priority: toggle value */
           trust?: boolean;
+          /** install / install-zip: explicit override of the host-version requirement refusal */
+          allowIncompatibleHost?: boolean;
           publisherHint?: string;
           fingerprint?: string;
           publisher?: {
@@ -1578,7 +1663,18 @@ export default {
               });
             }
             if (body.trust === true) addTrusted(publisher);
-            const result = await installExtension(body.source, body.id, body.docsUrl);
+            let result: Awaited<ReturnType<typeof installExtension>>;
+            try {
+              result = await installExtension(body.source, body.id, body.docsUrl, {
+                hostVersion: hostVersion(),
+                allowIncompatibleHost: body.allowIncompatibleHost === true,
+              });
+            } catch (e) {
+              if (e instanceof HostIncompatibleError) {
+                return json({ ok: false, code: "host_incompatible", id: e.id, hostCompat: e.check }, 409);
+              }
+              throw e;
+            }
             try {
               writePublisher(result.dir, publisher);
             } catch {}
@@ -1590,7 +1686,7 @@ export default {
             const protocolCheck = protocolOfDir(result.dir);
             const screening = await screenAndMigrateOnInstall({ id: result.id, dir: result.dir, kind: plan.kind, fromProtocol: protocolCheck.declared, toProtocol: protocolCheck.current });
             invalidateUpdatesCache(); // Version may have changed after install/update; force a refresh on the next update check
-            return json({ ok: true, id: result.id, deps, protocolCheck, screening, ...enrichedStatus() });
+            return json({ ok: true, id: result.id, deps, protocolCheck, hostCompat: result.hostCompat, hostCompatOverride: result.hostCompatOverride === true, screening, ...enrichedStatus() });
           }
           if (body.action === "remove") {
             if (!body.id?.trim()) return json({ error: "id required" }, 400);

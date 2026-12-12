@@ -149,6 +149,8 @@ export const state = {
   isMobile: false,
   // VSCode 式 trust：待确认的发行者（{kind:"source"|"zip", source, docsUrl?, id?, publisher, file?, zipName?}）
   pendingTrust: null as any,
+  // Host-version requirement dialog payload ({kind:"source"|"zip", source?, docsUrl?, id, file?, hostCompat})
+  pendingHostCompat: null as any,
   // 已信任发行者列表 [{name,url,source,trustedAt}]（管理 UI + 信任状态展示）
   trustedPublishers: [] as any[],
   trustedLoaded: false,
@@ -813,6 +815,21 @@ export async function execOp(action: string, extra: Record<string, unknown>) {
       body: JSON.stringify({ action, ...extra }),
     });
     const d = await r.json();
+    // Host-version requirement: the server refused an install that needs a newer pi-web.
+    // Not an error — show the actionable dialog and let the user override explicitly.
+    if (d && d.code === "host_incompatible") {
+      setState({
+        pendingHostCompat: {
+          kind: "source",
+          source: (extra as any)?.source,
+          docsUrl: (extra as any)?.docsUrl,
+          id: d.id,
+          hostCompat: d.hostCompat,
+        },
+        busyKey: null, applying: null, error: null, message: null,
+      });
+      return;
+    }
     if (!r.ok && !d.needsTrust) throw new Error(d.error || "HTTP " + r.status);
     // VSCode 式 trust：发行者未信任 → 弹信任确认（不视为错误），确认后带 trust:true 重发。
     if (d.needsTrust) {
@@ -859,7 +876,7 @@ export async function execOp(action: string, extra: Record<string, unknown>) {
       "set-pin": "ext.msgPinned", "set-dev-priority": "ext.msgPinned",
       trust: "ext.msgTrusted", untrust: "ext.msgUntrusted",
     };
-    setState({ message: installProtocolHint(t(msgs[action] || "ext.msgReloaded"), action === "install" ? (d as any)?.protocolCheck : null), busyKey: null, applying: null });
+    setState({ message: installResultHint(t(msgs[action] || "ext.msgReloaded"), action === "install" ? (d as any)?.protocolCheck : null, action === "install" ? (d as any)?.hostCompat : null), busyKey: null, applying: null });
     if (action === "trust" || action === "untrust" || action === "install") void refreshTrusted();
     // 安装/卸载改变了本地版本 → 强制重查 npm 更新（服务端缓存已随 install/remove 作废，这里 force 拉新）
     if (action === "install" || action === "remove") void loadUpdates(true);
@@ -894,11 +911,16 @@ export async function updateAll() {
       }
       await syncClient();
       const list = Array.isArray(d.updated) ? d.updated : [];
-      const failed = list.filter((u: any) => !u.ok);
+      const skipped = list.filter((u: any) => u.ok === false && u.skipped && u.code === "host_incompatible");
+      const failed = list.filter((u: any) => !u.ok && !(u.skipped && u.code === "host_incompatible"));
+      const okCount = list.filter((u: any) => u.ok).length;
+      const skippedNote = skipped.length ? t("ext.msgUpdatedSkippedHost", { count: String(skipped.length) }) : "";
       setState({
         message: failed.length
-          ? t("ext.msgUpdatedSome", { ok: String(list.length - failed.length), failed: String(failed.length) })
-          : t("ext.msgUpdatedAll", { count: String(list.length) }),
+          ? t("ext.msgUpdatedSome", { ok: String(okCount), failed: String(failed.length) })
+          : skipped.length
+            ? skippedNote
+            : t("ext.msgUpdatedAll", { count: String(okCount) }),
         busyKey: null,
         applying: null,
       });
@@ -930,14 +952,22 @@ export function syncLoader() {
 }
 
 /** zip 上传安装：multipart POST install-zip（与 runOp 同响应处理）。trust=true 表示已确认信任发行者。 */
-export async function runInstallZip(file: File, trust?: boolean) {
+export async function runInstallZip(file: File, trust?: boolean, allowIncompatibleHost?: boolean) {
   setState({ busyKey: "install:zip:" + file.name, applying: t("ext.applying"), error: null, message: null });
   try {
     const fd = new FormData();
     fd.append("file", file, file.name);
     if (trust) fd.append("trust", "1");
+    if (allowIncompatibleHost) fd.append("allowIncompatibleHost", "1");
     const r = await fetch(apiUrl("/api/extensions/aiti-extman/install-zip"), { method: "POST", body: fd });
     const d = await r.json();
+    if (d && d.code === "host_incompatible") {
+      setState({
+        pendingHostCompat: { kind: "zip", file, id: d.id, docsUrl: d.docsUrl, hostCompat: d.hostCompat },
+        busyKey: null, applying: null, error: null, message: null,
+      });
+      return;
+    }
     if (!r.ok && !d.needsTrust) throw new Error(d.error || "HTTP " + r.status);
     // 发行者未信任 → 弹信任确认（保留 File 以便确认后重发）。
     if (d.needsTrust) {
@@ -960,13 +990,33 @@ export async function runInstallZip(file: File, trust?: boolean) {
       await refreshStatus();
     }
     await syncClient();
-    setState({ message: installProtocolHint(t("ext.msgInstalled"), (d as any)?.protocolCheck), busyKey: null, applying: null });
+    setState({ message: installResultHint(t("ext.msgInstalled"), (d as any)?.protocolCheck, (d as any)?.hostCompat), busyKey: null, applying: null });
     void refreshTrusted();
     void loadUpdates(true); // zip 覆盖安装后版本可能已变
   } catch (e) {
     setState({ error: String((e as any) && (e as any).message || e), busyKey: null, applying: null });
     console.error('[aiti-extman] ❌ ' + String((e as any) && (e as any).message || e))
   }
+}
+
+/**
+ * "Install anyway" in the host-version dialog: re-send the same install with allowIncompatibleHost.
+ * The server screens BEFORE removing the old directory, so the refusal left the installed version
+ * untouched; an override is recorded in the install meta.
+ */
+export function installAnywayHostCompat() {
+  const p = state.pendingHostCompat;
+  if (!p) return;
+  setState({ pendingHostCompat: null });
+  if (p.kind === "zip") void runInstallZip(p.file, true, true);
+  else void runOp("install", { source: p.source, docsUrl: p.docsUrl, trust: true, allowIncompatibleHost: true });
+}
+
+/** Install-result hint: protocol state (pi-web-ext-protocol.md) and an invalid host-version declaration. */
+function installResultHint(base: string, protocolCheck: any, hostCompat: any): string {
+  const withProtocol = installProtocolHint(base, protocolCheck);
+  if (!hostCompat || hostCompat.state !== "invalid") return withProtocol;
+  return withProtocol + " · " + t("ext.hostCompatInstallInvalid", { declared: String(hostCompat.declared ?? "?") });
 }
 
 /** 安装结果附协议检查提示（docs/pi-web-ext-protocol.md；仅非 ok 时追加，纯增项不 bump 无提示）。 */
