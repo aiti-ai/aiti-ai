@@ -61,6 +61,7 @@ export default {
 };
 ```
 
+> **宿主版本下限**：若扩展调用了某个较新 pi-web 才有的 core API（如 `ctx.core.stopAliveSession`、图片 provider、会话重启），在 `piWeb.host` 声明范围（如 `">=0.22.0"`），必要时用 `piWeb.hostFeatures` 标注功能名→引入版本；安装器会据此拦截旧宿主（规范 `docs/extensions.md` §2）。
 > **package.json**（协议声明 + 依赖声明）：模板已带 `"aitiExtProtocol": "1.0"`——新扩展**必须保留**（协议版本声明；规范 `docs/pi-web-ext-protocol.md`）。`name` 用 `@aiti-ai/<your-ext>`、`version` 与 index.ts 一致；server 端 npm 依赖写 `dependencies`（extman reconcile 进共享根）、client 端依赖写 `dependencies`（vite 内联）、vite 写 `devDependencies`；**部署脚本必须拷 package.json 到部署目录**（协议检测/版本仲裁/依赖 reconcile 都读它）。
 
 ### 3. 改 `vite.config.ts`

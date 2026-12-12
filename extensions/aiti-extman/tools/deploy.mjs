@@ -42,7 +42,7 @@ const homepage = 'https://aiti.pw/extensions/aiti-extman.html';
 for (const extDir of targets) {
   // client/ is populated by the bundle copy below; a deploy dir may be an old layout (dist/ only) — create both
   for (const sub of ['dist', 'client']) mkdirSync(resolve(extDir, sub), { recursive: true });
-  for (const f of ['index.ts', 'icon.svg', 'installer.ts', 'publisher.ts', 'shared-deps.ts', 'protocol-screen.mjs', 'pinyin-index.mjs', 'updates-merge.ts']) copyFileSync(resolve(root, f), resolve(extDir, f));
+  for (const f of ['index.ts', 'icon.svg', 'installer.ts', 'host-compat.mjs', 'publisher.ts', 'shared-deps.ts', 'protocol-screen.mjs', 'pinyin-index.mjs', 'updates-merge.ts']) copyFileSync(resolve(root, f), resolve(extDir, f));
   copyFileSync(resolve(root, 'dist/aiti-extman-client.mjs'), resolve(extDir, 'dist/aiti-extman-client.mjs'));
   // The manifest (index.ts client field) points at dist/aiti-extman-client.mjs, which is what the
   // host assets route serves. The extra copy into client/ is a compatibility fallback for hosts

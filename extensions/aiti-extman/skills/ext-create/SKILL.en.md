@@ -53,6 +53,7 @@ export default {
 };
 ```
 
+> **Host version floor**: if the extension calls a core API that only exists in a newer pi-web (e.g. `ctx.core.stopAliveSession`, image providers, session restart), declare `piWeb.host` (e.g. `">=0.22.0"`) and optionally `piWeb.hostFeatures` (feature → since version). The installer refuses older hosts accordingly (see `docs/extensions.md` §2).
 > **package.json** (protocol declaration + dependency declarations): the template already carries `"aitiExtProtocol": "1.0"` — a new extension **must keep it** (the protocol version declaration; spec `docs/pi-web-ext-protocol.md`). Use `@aiti-ai/<your-ext>` as `name` and keep `version` in sync with index.ts; server-side npm dependencies go in `dependencies` (extman reconciles them into the shared root), client-side dependencies also go in `dependencies` (vite inlines them), vite goes in `devDependencies`; **the deploy script must copy package.json into the deploy directory** (protocol detection, version arbitration and dependency reconcile all read it).
 
 ### 3. Edit `vite.config.ts`

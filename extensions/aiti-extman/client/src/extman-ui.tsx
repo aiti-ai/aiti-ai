@@ -15,6 +15,7 @@ import {
   shortenPath, statusDotColor, statusDotTitle, looksLikeSource, publisherTrusted,
   publisherSourceLabel, findButtonByLabel, openSlotItem, dropToBack,
   refreshTrusted, refreshStatus, sortedLocalIds, loadRegistry, loadUpdates, runOp, runInstallZip, updateAll,
+  installAnywayHostCompat,
   localMatches, onlineMatches, registryDocUrl, registryInstallSource, onlinePublisher, syncLoader, semverGt,
   extDisplayName, subscribeAll, dependentsOf, execOp, depEdges, hardDependents, clientDependents,
   invokeHelper, extUi18nExact, extSoulText, extDescriptionText, onlineName, featureGroupText,
@@ -104,6 +105,20 @@ function protocolChipSpec(proto: any): { icon: string; label: string; color: str
     case "invalid": return { icon: "⚠", label: t("ext.protocolInvalid"), ...warn };
     case "stale": return { icon: "⚠", label: t("ext.protocolStale"), ...warn };
     default: return { icon: "⚠", label: String(state), ...warn };
+  }
+}
+
+/** Host-version requirement → chip (ok / missing / unknown → null; those need no attention). */
+function hostCompatChipSpec(hc: any): { icon: string; label: string; color: string; bg: string; title: string } | null {
+  if (!hc || !hc.state) return null;
+  const min = hc.effectiveMin || hc.min || "?";
+  const danger = { color: "var(--danger, #ef4444)", bg: "color-mix(in srgb, var(--danger, #ef4444) 12%, transparent)" };
+  const warn = { color: "#d97706", bg: "rgba(217,119,6,0.12)" };
+  switch (hc.state) {
+    case "host_too_old": return { icon: "⛔", label: t("ext.hostCompatTooOld", { min }), title: hc.detail || "", ...danger };
+    case "host_too_new": return { icon: "⛔", label: t("ext.hostCompatTooNew"), title: hc.detail || "", ...danger };
+    case "invalid": return { icon: "⚠", label: t("ext.hostCompatInvalid"), title: hc.detail || "", ...warn };
+    default: return null;
   }
 }
 
@@ -406,6 +421,74 @@ function TrustDialog() {
           <button type="button" onClick={confirm} disabled={busy}
             style={{ ...btnStyle, background: "var(--accent)", color: "white", borderColor: "var(--accent)", fontWeight: 600 } as React.CSSProperties}>
             {busy ? "…" : t("ext.trustAndInstall")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Host-version requirement dialog (same look as TrustDialog): the installer refused because the extension
+ * needs a different pi-web (piWeb.host). Two exits: upgrade pi-web first (recommended), or install
+ * anyway (explicit override, recorded in the install meta).
+ */
+function HostCompatDialog() {
+  const [, force] = useState(0);
+  useEffect(() => subscribeAll(() => force((v) => v + 1)), []);
+  const ph = state.pendingHostCompat;
+  if (!ph) return null;
+  const hc = ph.hostCompat || {};
+  const busy = state.busyKey !== null;
+  const required = hc.effectiveMin || hc.min || hc.declared || "?";
+  const features: Array<{ name: string; since: string }> = Array.isArray(hc.features) ? hc.features : [];
+  const tooNew = hc.state === "host_too_new";
+  return (
+    <div style={{
+      position: "fixed", inset: 0, zIndex: 2147483645,
+      background: "rgba(0,0,0,0.45)",
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+    }}
+      onClick={(e) => { if (e.target === e.currentTarget) setState({ pendingHostCompat: null }); }}>
+      <div style={{
+        width: 440, maxWidth: "100%",
+        background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
+        boxShadow: "0 12px 40px rgba(0,0,0,0.25)", padding: "18px 20px",
+        display: "flex", flexDirection: "column", gap: 14,
+      }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: 16, display: "inline-flex", color: "var(--danger, #ef4444)" }}>
+            <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+          </span>
+          <span style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>{t("ext.hostCompatDialogTitle")}</span>
+        </div>
+        <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.6 }}>
+          {t("ext.hostCompatDialogBody", {
+            id: String(ph.id || ""),
+            required: String(required),
+            current: String(hc.current ?? "?"),
+            declared: String(hc.declared ?? "?"),
+          })}
+        </div>
+        {features.length > 0 && (
+          <div style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+            {t("ext.hostCompatFeatures", { list: features.map((f) => `${f.name}@${f.since}`).join(", ") })}
+          </div>
+        )}
+        <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
+          {tooNew ? t("ext.hostCompatTooNewHint") : t("ext.hostCompatUpgradeHint")}
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 2 }}>
+          <button type="button" onClick={() => setState({ pendingHostCompat: null })} disabled={busy} style={btnStyle as React.CSSProperties}>
+            {t("ext.cancel")}
+          </button>
+          <button type="button" onClick={() => installAnywayHostCompat()} disabled={busy}
+            style={{ ...btnStyle, color: "var(--danger, #ef4444)", borderColor: "color-mix(in srgb, var(--danger, #ef4444) 45%, transparent)" } as React.CSSProperties}>
+            {busy ? "…" : t("ext.hostCompatInstallAnyway")}
           </button>
         </div>
       </div>
@@ -1206,6 +1289,7 @@ function ExtManContent(): any {
                     const upVer = upd ? upd.latest : (reg && reg.version) || "";
                     const upSource = upd ? updateSourceLabel(upd.source) : "site";
                     const protoChip = protocolChipSpec(e.protocol);
+                    const hostChip = hostCompatChipSpec(e.hostCompat);
                     const showDivider = !hasQuery && e.enabled === false && (i === 0 || status.extensions[localIds[i - 1]].enabled !== false);
                     // Section header for the updatable block at the top (hidden in updateFilter — the whole list is updates).
                     const showUpdHeader = !hasQuery && !state.updateFilter && updatable && (i === 0 || !isUpdatable(localIds[i - 1]));
@@ -1235,6 +1319,7 @@ function ExtManContent(): any {
                               {extIconSpan(e, 12, id)}
                               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flex: 1 }}>{extDisplayName(id, e.name) + (e.version ? " · v" + e.version : "")}</span>
                             {protoChip && <span key="proto" title={e.protocol?.detail || ""} style={chipStyle(protoChip.color, protoChip.bg)}>{protoChip.icon} {protoChip.label}</span>}
+                            {hostChip && <span key="host" title={hostChip.title} style={chipStyle(hostChip.color, hostChip.bg)}>{hostChip.icon} {hostChip.label}</span>}
                             {e.enabled === false && <span key="off-chip" style={chipStyle("var(--danger, #ef4444)", "color-mix(in srgb, var(--danger, #ef4444) 14%, transparent)")}>{t("ext.disabled")}</span>}
                             </div>
                             {/* 第二行：纯英文包名（名字与包名相同时不重复显示） */}
@@ -1387,6 +1472,7 @@ function ExtManContent(): any {
           </div>
         )}
       <TrustDialog />
+      <HostCompatDialog />
       <DependentsDialog />
     </>
   );
@@ -1671,6 +1757,23 @@ function LocalDetail({ id, entry }: { id: string; entry: any }) {
                     🤖 {t("ext.protocolUpgradeAi")}
                   </button>
                 )}
+              </span>
+            </InfoRow>
+          );
+        })()}
+        {entry.hostCompat && (entry.hostCompat.declared || ["host_too_old", "host_too_new", "invalid"].includes(entry.hostCompat.state)) && (() => {
+          const c = hostCompatChipSpec(entry.hostCompat);
+          const features = Array.isArray(entry.hostCompat.features) ? entry.hostCompat.features : [];
+          return (
+            <InfoRow label={t("ext.hostCompat")}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span style={{ fontFamily: "var(--font-mono)" }}>
+                  {(entry.hostCompat.declared ?? "—") + " / " + t("ext.protocolCurrent") + " " + (entry.hostCompat.current ?? "—")}
+                </span>
+                {c
+                  ? <span style={chipStyle(c.color, c.bg)} title={c.title}>{c.icon} {c.label}</span>
+                  : <span style={chipStyle("var(--ok, #10b981)", "color-mix(in srgb, var(--ok, #10b981) 12%, transparent)")}>✓ {t("ext.protocolOk")}</span>}
+                {features.length > 0 && <span style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("ext.hostCompatFeatures", { list: features.map((f: any) => `${f.name}@${f.since}`).join(", ") })}</span>}
               </span>
             </InfoRow>
           );

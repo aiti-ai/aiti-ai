@@ -20,9 +20,12 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { extProtocolInfo } from "../extensions/_shared/ext-protocol.mjs";
+import { readHostCompatDeclaration, parseHostRange, rangeFloor, compareHostVersions } from "../extensions/_shared/host-compat.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "extensions");
 const REPO = resolve(ROOT, "..");
+// The pi-web version this checkout builds — an extension may not demand a newer host.
+const HOST_VERSION = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version;
 const SCOPE = "@aiti-ai";
 // 示例/模板目录不对外发布
 // v3：_shared（@aiti-ai/ext-shared 共享层）纳入发布——4 个扩展 package.json 声明依赖它，
@@ -384,6 +387,29 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
       }
     } else if (proto.state !== "ok") {
       console.log(`[协议警告] ${dir}: 声明=${declaredProto} state=${proto.state}${proto.upgradeRefs.length ? "（迁移手册 " + proto.upgradeRefs.join(" → ") + "）" : ""}`);
+    }
+  }
+  // Host-version requirement (piWeb.host / hostFeatures): valid syntax + floor <= this checkout's
+  // pi-web version. Publishing an extension that already requires an unreleased host is exactly the
+  // "extension update ships before the host" failure this mechanism exists to prevent.
+  if (pkgDir.startsWith(ROOT + sep)) {
+    const decl = readHostCompatDeclaration(p);
+    const hostProblems = [...decl.errors];
+    if (decl.host && !parseHostRange(decl.host)) hostProblems.push(`piWeb.host is not a valid range: ${decl.host}`);
+    const floor = decl.host ? rangeFloor(decl.host) : null;
+    if (floor) {
+      const cmp = compareHostVersions(floor.version, HOST_VERSION);
+      if (cmp === null || cmp > 0 || (floor.exclusive && cmp === 0)) {
+        hostProblems.push(`piWeb.host floor ${floor.exclusive ? ">" : ">="} ${floor.version} is above this checkout's pi-web ${HOST_VERSION}`);
+      }
+    }
+    for (const feature of decl.features) {
+      const cmp = compareHostVersions(feature.since, HOST_VERSION);
+      if (cmp === null || cmp > 0) hostProblems.push(`piWeb.hostFeatures.${feature.name} needs ${feature.since}, above this checkout's pi-web ${HOST_VERSION}`);
+    }
+    if (hostProblems.length > 0) {
+      report.push(`✗  ${dir}@${p.version}: 宿主版本要求不合法（${hostProblems.join("；")}）——跳过发布（扩展不得先于宿主发版；见 docs/pi-web-ext-host-version-requirement-plan.md）`);
+      continue;
     }
   }
   const fullName = p.name.startsWith(SCOPE + "/") ? p.name : `${SCOPE}/${p.name}`;

@@ -52,6 +52,26 @@ An extension is an ordinary npm package with a `piWeb` block:
 - `piWeb.protocol` is the extension protocol (`1.0` today). `aitiExtProtocol` is accepted as a
   legacy fallback. With `PI_WEB_EXT_PROTOCOL_STRICT=1` the host refuses incompatible, missing,
   invalid or too-new declarations; otherwise it logs one warning and keeps a compatibility layer.
+- `piWeb.host` declares which pi-web version the extension needs (a version range; optional
+  `piWeb.hostFeatures` names the core features that set the floor):
+
+  ```json
+  "piWeb": {
+    "protocol": "1.0",
+    "host": ">=0.22.0",
+    "hostFeatures": { "session-restart": "0.22.0" },
+    "extensions": [{ "id": "aiti-example", "entry": "./index.ts" }]
+  }
+  ```
+
+  Ranges accept `>=` `>` `<=` `<` `=` `^` `~`, partial versions (`0.22` / `0.22.x`), `*`, `||` and
+  hyphen ranges. Ordering follows the fork version scheme (`0.22.1-aiti.2 > 0.22.1 > 0.22.0`),
+  not npm semver prerelease order. The extension manager screens the declaration **before**
+  replacing an installed version and refuses a floor above the running pi-web (an explicit
+  "install anyway" override exists and is recorded in the install meta); the host warns and badges
+  extensions that bypassed the installer and refuses them only with `PI_WEB_EXT_HOST_STRICT=1`.
+  Publishing is blocked when the declared floor is newer than the checkout's own pi-web version.
+  Undeclared = legacy: no prompt, no badge.
 - String entries (`["./index.ts"]`) derive the id from the package name: the `@aiti-ai/` scope is
   dropped, other scopes are kept verbatim (`@scope/thing`). Object entries set the id explicitly.
   Ids may contain one `/`; they are URL and directory segments, so they are validated.

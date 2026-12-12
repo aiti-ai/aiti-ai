@@ -30,6 +30,8 @@ const execFileAsync = promisify(execFile);
 // runtime" patterns; FAIL aborts the install (old version stays in place —
 // removal happens only after a successful install).
 import { lintExtensionDir } from "@aiti-ai/ext-shared/check-client";
+// Local copy: the deployed/npm layout has no extensions/_shared (see the file header).
+import { hostCompatInfo } from "./host-compat.mjs";
 
 import { webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
 
@@ -44,6 +46,75 @@ function checkEntryClient(entryDir: string): void {
     `client 检查未通过：${files} 个文件中 ${fails.length} 处 TS 残留（.mjs 里是合法 JS，语法检查不报，运行时必炸），已中止安装（旧版本保留）：\n${lines}\n` +
       `修复后重装，或在该行加注释 // check-client:allow 豁免。`,
   );
+}
+
+// ── host-version requirement preflight ──
+// An extension declares the pi-web host it needs in package.json ("piWeb.host" range +
+// optional "piWeb.hostFeatures" map). The check runs on the freshly fetched/unpacked copy,
+// BEFORE the installed directory is replaced: a rejected install leaves the old version in place.
+// Plan: docs/pi-web-ext-host-version-requirement-plan.md (canonical matcher: _shared/host-compat.mjs).
+
+export interface HostCompatCheck {
+  state: "ok" | "host_too_old" | "host_too_new" | "invalid" | "missing" | "unknown";
+  declared: string | null;
+  current: string | null;
+  effectiveMin: string | null;
+  min: string | null;
+  minExclusive: boolean;
+  max: string | null;
+  maxExclusive: boolean;
+  features: Array<{ name: string; since: string }>;
+  detail?: string;
+}
+
+export interface InstallOptions {
+  /** Version of the running pi-web (caller resolves it; null = unknown → no blocking). */
+  hostVersion?: string | null;
+  /** Explicit user override: install although the host is below the declared minimum. */
+  allowIncompatibleHost?: boolean;
+}
+
+/** Install refused because the extension requires a different pi-web host version. */
+export class HostIncompatibleError extends Error {
+  readonly code = "host_incompatible";
+  readonly id: string;
+  readonly check: HostCompatCheck;
+
+  constructor(id: string, check: HostCompatCheck) {
+    super(
+      check.state === "host_too_new"
+        ? `扩展 ${id} 不支持当前 pi-web ${check.current ?? "?"}（声明范围 ${check.declared ?? "?"}）`
+        : `扩展 ${id} 需要 pi-web ≥ ${check.effectiveMin ?? check.declared ?? "?"}，当前为 ${check.current ?? "?"}`,
+    );
+    this.name = "HostIncompatibleError";
+    this.id = id;
+    this.check = check;
+  }
+}
+
+function readPackageJsonOf(dirs: string[]): unknown {
+  for (const dir of dirs) {
+    try {
+      return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as unknown;
+    } catch {
+      // try the next candidate (nested package layout: entry dir != package root)
+    }
+  }
+  return null;
+}
+
+/**
+ * Adjudicate `<dir>/package.json` against the running host. Throws HostIncompatibleError for
+ * host_too_old / host_too_new unless the caller passed allowIncompatibleHost: true.
+ * invalid / missing / unknown never block here (invalid is an authoring bug; it is warned about
+ * in the result and refused by publish gates).
+ */
+export function preflightHostCompat(dir: string, id: string, opts: InstallOptions = {}, fallbackDirs: string[] = []): HostCompatCheck {
+  const check = hostCompatInfo(readPackageJsonOf([dir, ...fallbackDirs]), opts.hostVersion ?? null) as HostCompatCheck;
+  if ((check.state === "host_too_old" || check.state === "host_too_new") && opts.allowIncompatibleHost !== true) {
+    throw new HostIncompatibleError(id, check);
+  }
+  return check;
 }
 
 // yauzl：纯 JS zip 读取（npm 依赖，扩展目录自带 node_modules；勿用系统 unzip）。
@@ -173,6 +244,8 @@ export interface InstallMeta {
   branch?: string;
   /** Version recorded at install time (from the installed package.json). */
   version: string | null;
+  /** True when the user installed despite the extension requiring a different host version (support trace). */
+  hostCompatOverride?: boolean;
   installedAt: string;
 }
 
@@ -226,6 +299,7 @@ export function readInstallMeta(dir: string): InstallMeta | null {
       ref: typeof parsed.ref === "string" ? parsed.ref : "",
       ...(typeof parsed.branch === "string" ? { branch: parsed.branch } : {}),
       version: typeof parsed.version === "string" ? parsed.version : null,
+      ...(parsed.hostCompatOverride === true ? { hostCompatOverride: true } : {}),
       installedAt: typeof parsed.installedAt === "string" ? parsed.installedAt : "",
     };
   } catch {
@@ -329,6 +403,10 @@ export interface InstallResult {
   kind: InstallKind;
   /** 已存在并覆盖更新（旧代码目录被替换；数据目录不受影响）。 */
   replaced: boolean;
+  /** Host-version requirement adjudication of the installed package (missing = legacy). */
+  hostCompat?: HostCompatCheck;
+  /** True when the user explicitly installed despite an incompatible host version. */
+  hostCompatOverride?: boolean;
 }
 
 /** 把解析出的发行者写进扩展目录的 package.json（存在则合并字段，不存在则新建）。 */
@@ -419,7 +497,7 @@ export async function extractZipToTemp(buf: Buffer): Promise<string> {
 }
 
 /** 安装（或覆盖更新）一个扩展到用户扩展根。docsUrl：来源/文档地址，写入 package.json homepage。 */
-export async function installExtension(source: string, explicitId?: string, docsUrl?: string): Promise<InstallResult> {
+export async function installExtension(source: string, explicitId?: string, docsUrl?: string, opts: InstallOptions = {}): Promise<InstallResult> {
   const plan = parseInstallSource(source);
   if (!plan) throw new Error(`无法识别的扩展来源：${source}`);
 
@@ -461,6 +539,11 @@ export async function installExtension(source: string, explicitId?: string, docs
     const id = explicitId?.trim() || declaredExtensionId(entryDir) || plan.id;
     if (!ID_RE.test(id)) throw new Error(`非法扩展 id："${id}"（仅限字母数字 . _ -）`);
 
+    // Host-version requirement: screen the fresh copy before the installed directory is touched.
+    // Throws HostIncompatibleError (host_too_old / host_too_new) unless the user overrode it.
+    const hostCompat = preflightHostCompat(entryDir, id, opts, [srcDir]);
+    const hostCompatOverride = hostCompat.state === "host_too_old" || hostCompat.state === "host_too_new";
+
     const target = join(root, id);
     const replaced = existsSync(target);
     if (replaced) rmSync(target, { recursive: true, force: true });
@@ -472,15 +555,16 @@ export async function installExtension(source: string, explicitId?: string, docs
       kind: plan.kind,
       ref: plan.ref,
       ...(plan.branch ? { branch: plan.branch } : {}),
+      ...(hostCompatOverride ? { hostCompatOverride: true } : {}),
     });
-    return { id, dir: target, kind: plan.kind, replaced };
+    return { id, dir: target, kind: plan.kind, replaced, hostCompat, ...(hostCompatOverride ? { hostCompatOverride: true } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
 
 /** 从 zip 包内容安装（浏览器上传，纯 JS 解包无系统依赖）：入口探测（根/嵌套一层）→ 拷贝到用户根。 */
-export async function installFromZipBuffer(buf: Buffer, explicitId?: string, docsUrl?: string): Promise<InstallResult> {
+export async function installFromZipBuffer(buf: Buffer, explicitId?: string, docsUrl?: string, opts: InstallOptions = {}): Promise<InstallResult> {
   const root = extensionsRoot();
   mkdirSync(root, { recursive: true });
   const tmp = mkdtempSync(join(tmpdir(), "pi-web-ext-zip-"));
@@ -499,13 +583,17 @@ export async function installFromZipBuffer(buf: Buffer, explicitId?: string, doc
     const id = explicitId?.trim() || defaultId;
     if (!ID_RE.test(id)) throw new Error(`非法扩展 id："${id}"（仅限字母数字 . _ -）`);
 
+    // Same pre-install screen as installExtension (old directory stays in place on refusal).
+    const hostCompat = preflightHostCompat(entryDir, id, opts, [extract]);
+    const hostCompatOverride = hostCompat.state === "host_too_old" || hostCompat.state === "host_too_new";
+
     const target = join(root, id);
     const replaced = existsSync(target);
     if (replaced) rmSync(target, { recursive: true, force: true });
     cpSync(entryDir, target, { recursive: true });
     if (docsUrl && /^https?:\/\//.test(docsUrl)) writeHomepage(target, docsUrl);
-    writeInstallMeta(target, { id, source: "zip", kind: "zip", ref: "" });
-    return { id, dir: target, kind: "zip", replaced };
+    writeInstallMeta(target, { id, source: "zip", kind: "zip", ref: "", ...(hostCompatOverride ? { hostCompatOverride: true } : {}) });
+    return { id, dir: target, kind: "zip", replaced, hostCompat, ...(hostCompatOverride ? { hostCompatOverride: true } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
