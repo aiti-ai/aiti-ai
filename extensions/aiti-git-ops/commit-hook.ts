@@ -115,12 +115,14 @@ function readRunnerSource(): string {
   return readFileSync(join(here, RUNNER_SOURCE), "utf8");
 }
 
-/** The committed runner carries a neutral placeholder — embed the real store at install time.
- *  Two shapes: the quoted JS constant gets a proper string literal, the doc comment gets the bare path. */
-function renderRunner(store: string): string {
+/** The committed runner carries neutral placeholders — embed the real roots at install time.
+ *  configDir holds the rules; stateDir (its sibling in the host layout) holds sessions/projects/pending. */
+function renderRunner(store: string, storeState: string): string {
   return readRunnerSource()
     .replace(/"@@AITI_COMMIT_STORE@@"/g, jsStringLiteral(store))
-    .replace(/@@AITI_COMMIT_STORE@@/g, store);
+    .replace(/"@@AITI_COMMIT_STORE_STATE@@"/g, jsStringLiteral(storeState))
+    .replace(/@@AITI_COMMIT_STORE@@/g, store)
+    .replace(/@@AITI_COMMIT_STORE_STATE@@/g, storeState);
 }
 
 function renderHookScript(opts: { store: string; order: "pre" | "post"; chained: string }): string {
@@ -372,7 +374,7 @@ export async function hookInstall(cwd: string, opts: { order?: "pre" | "post"; f
   }
 
   mkdirSync(join(commonDir, RUNNER_REL_DIR), { recursive: true });
-  writeFileSync(join(commonDir, RUNNER_REL_DIR, RUNNER_FILE), renderRunner(store));
+  writeFileSync(join(commonDir, RUNNER_REL_DIR, RUNNER_FILE), renderRunner(store, codehubStore().state));
   writeFileSync(script, renderHookScript({ store, order, chained: chained || "" }));
   try {
     const st = statSync(script);

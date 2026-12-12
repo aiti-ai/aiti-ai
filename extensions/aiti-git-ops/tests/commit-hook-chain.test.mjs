@@ -34,11 +34,16 @@ const hooksDir = (repo) => join(repo, git(repo, ["rev-parse", "--git-path", "hoo
 const hookPath = (repo) => join(hooksDir(repo), "prepare-commit-msg");
 const runnerPath = (repo) => join(repo, git(repo, ["rev-parse", "--git-common-dir"]).trim(), "aiti", "commit-msg.mjs");
 
-/** Write one rule scope + one session binding into the isolated codehub store. */
-async function seedPolicy({ store, scope, rule, sessionId, cwd, items, repos }) {
+/** Write one rule scope + one session binding into the isolated codehub store
+ *  (real host layout: rules in <configDir>/commit-policy, sessions in <stateDir>/commit-policy). */
+async function seedPolicy({ scope, rule, sessionId, cwd, items, repos }) {
+  const { codehubStore } = await import("../commit-hook.ts");
+  const dirs = codehubStore();
+  const store = dirs.config;
+  const stateStore = dirs.state;
   const { mkdirSync: mk } = await import("node:fs");
   const rulesDir = join(store, "commit-policy", "rules");
-  const sessDir = join(store, "state", "commit-policy", "sessions");
+  const sessDir = join(stateStore, "commit-policy", "sessions");
   mk(rulesDir, { recursive: true });
   mk(sessDir, { recursive: true });
   const encoded = String(scope).replace(/[/\\:]/g, "-");
@@ -49,7 +54,7 @@ async function seedPolicy({ store, scope, rule, sessionId, cwd, items, repos }) 
 }
 
 const store = () => {
-  // commit-hook resolves extDir("aiti-codehub").config from PI_WEB_DATA_DIR.
+  // commit-hook resolves extDir("aiti-codehub") from PI_WEB_DATA_DIR.
   return join(dataDir, "aiti-codehub", "config");
 };
 
@@ -86,7 +91,7 @@ test("pre order: foreign hook generates a footer, our runner adds refs after it"
   assert.equal(r.chained, "prepare-commit-msg-post-aiti");
 
   await seedPolicy({
-    store: store(), scope: repo, sessionId: "s-pre", cwd: repo,
+    scope: repo, sessionId: "s-pre", cwd: repo,
     items: [{ ref: "#11", key: "11", title: "t" }],
     rule: { enabled: true, mode: "warn", template: "{ref}", layout: "auto", pattern: "", skipSources: ["merge"], requireNeedsSession: true },
   });
@@ -107,7 +112,7 @@ test("post order: our refs first, foreign hook rewrites them away → warn notes
   chmodSync(hookPath(repo), 0o755);
 
   await seedPolicy({
-    store: store(), scope: repo, sessionId: "s-post", cwd: repo,
+    scope: repo, sessionId: "s-post", cwd: repo,
     items: [{ ref: "#22", key: "22", title: "t" }],
     rule: { enabled: true, mode: "warn", template: "{ref}", layout: "auto", pattern: "", skipSources: [], requireNeedsSession: true },
   });
@@ -126,7 +131,7 @@ test("post order: our refs first, foreign hook rewrites them away → warn notes
   writeFileSync(hookPath(repo2), rewriter);
   chmodSync(hookPath(repo2), 0o755);
   await seedPolicy({
-    store: store(), scope: repo2, sessionId: "s-post2", cwd: repo2,
+    scope: repo2, sessionId: "s-post2", cwd: repo2,
     items: [{ ref: "#23", key: "23", title: "t" }],
     rule: { enabled: true, mode: "require", template: "{ref}", layout: "auto", pattern: "", skipSources: [], requireNeedsSession: true },
   });
@@ -143,7 +148,7 @@ test("reinsert: post order puts dropped refs back when rule.reinsert=true", asyn
   writeFileSync(hookPath(repo), "#!/bin/sh\nsed -i 's/^#[0-9][0-9]* //' \"$1\"\nexit 0\n");
   chmodSync(hookPath(repo), 0o755);
   await seedPolicy({
-    store: store(), scope: repo, sessionId: "s-ri", cwd: repo,
+    scope: repo, sessionId: "s-ri", cwd: repo,
     items: [{ ref: "#31", key: "31", title: "t" }],
     rule: { enabled: true, mode: "warn", template: "{ref}", layout: "auto", pattern: "", skipSources: [], requireNeedsSession: true, reinsert: true },
   });
@@ -160,7 +165,7 @@ test("foreign hook exit 1 → commit fails, our injection never happens (pre ord
   writeFileSync(hookPath(repo), "#!/bin/sh\nexit 1\n");
   chmodSync(hookPath(repo), 0o755);
   await seedPolicy({
-    store: store(), scope: repo, sessionId: "s-fp", cwd: repo,
+    scope: repo, sessionId: "s-fp", cwd: repo,
     items: [{ ref: "#41", key: "41", title: "t" }],
     rule: { enabled: true, mode: "warn", template: "{ref}", layout: "auto", pattern: "", skipSources: [], requireNeedsSession: true },
   });
@@ -202,7 +207,7 @@ test("R33: deleting the runner/store must NOT skip the foreign hook (both orders
 test("C4: require rule without AITI_SESSION_ID never blocks a plain terminal commit", async () => {
   const repo = initRepo("nosession");
   await seedPolicy({
-    store: store(), scope: repo, sessionId: "s-ns", cwd: repo,
+    scope: repo, sessionId: "s-ns", cwd: repo,
     items: [{ ref: "#51", key: "51", title: "t" }],
     rule: { enabled: true, mode: "require", template: "{ref}", layout: "auto", pattern: "", skipSources: [], requireNeedsSession: true },
   });
@@ -217,7 +222,7 @@ test("C4: require rule without AITI_SESSION_ID never blocks a plain terminal com
 test("merge source is skipped (no refs, no block)", async () => {
   const repo = initRepo("mergesrc");
   await seedPolicy({
-    store: store(), scope: repo, sessionId: "s-mg", cwd: repo,
+    scope: repo, sessionId: "s-mg", cwd: repo,
     items: [{ ref: "#61", key: "61", title: "t" }],
     rule: { enabled: true, mode: "require", template: "{ref}", layout: "auto", pattern: "", skipSources: ["merge", "squash"], requireNeedsSession: true },
   });

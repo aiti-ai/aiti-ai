@@ -26,6 +26,7 @@ const repo = resolve(import.meta.dirname, "..", "..");
 const shared = join(repo, "_shared", "commit-policy.ts");
 const out = join(repo, "aiti-git-ops", "hook", "commit-msg.mjs");
 export const STORE_PLACEHOLDER = "@@AITI_COMMIT_STORE@@";
+export const STORE_STATE_PLACEHOLDER = "@@AITI_COMMIT_STORE_STATE@@";
 export const NODE_FALLBACK_PLACEHOLDER = "@@AITI_NODE_FALLBACK@@";
 
 const sharedTs = readFileSync(shared, "utf8");
@@ -72,9 +73,13 @@ function runnerScopeExistsAt(store, scope) {
   return false;
 }
 
+function runnerStateStore(store) {
+  return process.env.AITI_COMMIT_STORE_STATE || DEFAULT_STORE_STATE || (store + "/state");
+}
+
 function runnerReadSessionBinding(store, sessionId) {
   if (!sessionId) return null;
-  const data = runnerReadJson(store + "/state/commit-policy/sessions/" + encodeSessionId(sessionId) + ".json");
+  const data = runnerReadJson(runnerStateStore(store) + "/commit-policy/sessions/" + encodeSessionId(sessionId) + ".json");
   if (!data || !Array.isArray(data.items)) return null;
   return {
     cwd: typeof data.cwd === "string" ? data.cwd : "",
@@ -88,8 +93,9 @@ function runnerIsManaged(store, repoKey, metaRoot, sessionRepos) {
   const key = String(repoKey || "");
   if (Array.isArray(sessionRepos) && sessionRepos.some((r) => String(r) === key)) return true;
   if (!metaRoot) return false;
+  const stateStore = runnerStateStore(store);
   for (const name of scopeFileCandidates(metaRoot)) {
-    const project = runnerReadJson(store + "/state/commit-policy/projects/" + name);
+    const project = runnerReadJson(stateStore + "/commit-policy/projects/" + name);
     if (project && project.meta === metaRoot && Array.isArray(project.repos)) {
       if (project.repos.some((r) => String(r) === key)) return true;
     }
@@ -253,7 +259,8 @@ import { readFileSync as fsRead, writeFileSync as fsWrite, existsSync as fsExist
 import { execFileSync as execSyncFile } from "node:child_process";
 import { pathToFileURL as pathToUrl } from "node:url";
 import { resolve as pathResolve } from "node:path";
-const DEFAULT_STORE = "${STORE_PLACEHOLDER}";
+const DEFAULT_STORE = "${STORE_PLACEHOLDER}"; // rules (config layer)
+const DEFAULT_STORE_STATE = "${STORE_STATE_PLACEHOLDER}"; // sessions/projects/pending (state layer; sibling of config in the host layout)
 `;
 
 const full = preamble + core + glue;
