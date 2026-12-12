@@ -63,9 +63,8 @@ const ALLOW_MISSING_PROTOCOL = has("--allow-missing-protocol");
 // （本地/GHA/docker 均通过 npm view 查询，零本地状态文件）。
 // --force 覆盖哈希检测强发。
 const FORCE = has("--force");
-function contentHash(pkgDir) {
-  
-  const hash = createHash("sha256");
+/** Collect the files the hash covers (source only: dist/node_modules/vendor and logs are out). */
+function collectHashFiles(pkgDir) {
   const files = [];
   const collect = (d) => {
     let entries;
@@ -78,23 +77,40 @@ function contentHash(pkgDir) {
       // than in a checkout (2026-12-12: local 10291751… vs CI 51aaf4e0… for aiti-extman 0.1.27).
       // The same guard covers a symlinked dist/ and any dangling link.
       if (["node_modules", ".git", "__pycache__", "vendor", "dist", ".aiti-trace"].includes(e.name)) continue;
-      if (e.isDirectory()) {
-        // dist 排除：构建产物是源码的派生物（vite 确定性构建），哈希只算源码——
-        // 否则「哈希先于构建计算 + 构建刷新 dist」会导致每次发布哈希漂移、永远追不平
-        // .aiti-trace 排除：本机 git-trace 运行时写入的 git 元数据副本（gitignored），
-        // 只存在于有 git 活动的机器上 —— 算进哈希会让本地与 CI 永远不一致
-        // （2026-12-11 实测：本地 ac6945b5 vs CI e6c3965a，同一份源码）
-        collect(p);
-      } else {
-        if (/\.tgz$|\.log$|\.tsbuildinfo$/.test(e.name)) continue;
-        // package.json 排除出 contentHash——contentHash 自身写入 package.json 后不参与计算
-        if (d === pkgDir && e.name === "package.json") continue;
+      if (e.isDirectory()) collect(p);
+      else if (!/\.tgz$|\.log$|\.tsbuildinfo$/.test(e.name) && !(d === pkgDir && e.name === "package.json")) {
         files.push({ rel: p.slice(pkgDir.length + 1).replace(/\\/g, "/"), p });
       }
     }
   };
   collect(pkgDir);
-  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0)); // 字节序确定性排序 —— localeCompare 依赖 ICU locale，CI/本地排序不同会让同内容算出不同 hash（2026-11-18 实测）
+  // 字节序确定性排序 —— localeCompare 依赖 ICU locale，CI/本地排序不同会让同内容算出不同 hash（2026-11-18 实测）
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return files;
+}
+
+/**
+ * The hash recorded on the registry for "source unchanged" comparisons.
+ *
+ * publishedHashOf() also accepts the pre-2026-12-12 contaminated form, where `node_modules` was a
+ * symlink in the runner's tree and only its NAME was hashed. 72 packages carry that value; without
+ * this tolerance every one of them would bump a patch version on its next publish.
+ */
+function hashOfFiles(files, extraNames = []) {
+  const hash = createHash("sha256");
+  const list = extraNames.length === 0
+    ? files
+    : [...files, ...extraNames.map((rel) => ({ rel, p: null }))].sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  for (const f of list) {
+    hash.update(f.rel);
+    if (!f.p) continue;
+    try { hash.update(readFileSync(f.p)); } catch {}
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+function contentHash(pkgDir) {
+  const files = collectHashFiles(pkgDir);
   // Hash-input dump for drift hunts: the published manifest's contentHash is the only record of
   // what a runner hashed, and "same source, different hash" is otherwise unfalsifiable. Opt-in
   // (AITI_DEBUG_HASH=1) because the list is long.
@@ -102,12 +118,16 @@ function contentHash(pkgDir) {
     console.log(`[contentHash] ${pkgDir}: ${files.length} file(s)`);
     for (const f of files) console.log(`[contentHash]   ${f.rel}`);
   }
-  for (const f of files) {
-    hash.update(f.rel);
-    try { hash.update(readFileSync(f.p)); } catch {}
-  }
-  return hash.digest("hex").slice(0, 16);
+  return hashOfFiles(files);
 }
+
+/** True when a registry contentHash describes the current source (clean, or the legacy symlink form). */
+function publishedHashMatches(publishedHash, files) {
+  if (!publishedHash) return false;
+  if (publishedHash === hashOfFiles(files)) return true;
+  return publishedHash === hashOfFiles(files, ["node_modules"]);
+}
+
 // v3 双目标源：AITI_NPM_TARGET=official|staging（env）或 --target <t>（CLI 覆盖）
 //   official（默认）：registry.npmjs.org —— 正式发布主渠道；每包发布前强制跑审核门禁
 //     （release-audit.mjs 机械项，FAIL 即拒发——公开不可撤回）
@@ -447,6 +467,7 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
   // （本地/GHA/docker 均通过 npm view 查询，零本地状态文件）。
   // **contentHash 不可用（旧包无字段/包不存在）视为变更** → auto bump（版本被占时）→
   // 发布带 contentHash 的新版本，全量包一次收敛进新体系。--force 覆盖强发。
+  const hashFiles = collectHashFiles(pkgDir);
   const curHash = contentHash(pkgDir);
   // Per-version contentHash (NOT the latest-tag version's): the staged-channels
   // release publishes official under the `next` dist-tag and latest only moves at
@@ -472,7 +493,7 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
     }).trim().replace(/^"/, "").replace(/"$/, "");
   } catch { metaOnRegistry = ""; }
   const metaOk = metaOnRegistry.includes("github.com/aiti-ai/aiti-ai");
-  if (!FORCE && !BUMP && publishedHash !== null && publishedHash === curHash && versionOnRegistry && metaOk) {
+  if (!FORCE && !BUMP && publishedHash !== null && publishedHashMatches(publishedHash, hashFiles) && versionOnRegistry && metaOk) {
     // registry 有 contentHash 且与当前内容一致、且本地版本就是源上版本 → 跳过。
     // 本地版本高于源上（版本未注册）时不走此分支：内容即使一致也照发该高版本
     //（staging 测试发了多版 → 上官方直接用高版本，不 bump 不跳过）
