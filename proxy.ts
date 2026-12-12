@@ -73,9 +73,30 @@ function isApiPath(pathname: string): boolean {
 // extension code). Extensions own their host/path namespaces; unhandled
 // requests fall through to the core gates. A throwing hook is fail-closed.
 
+// UI-locale passthrough: the browser syncs its i18n choice into the `pi-locale` cookie
+// (hooks/useI18n). Stash the latest value server-side (below, per request) so spawned agent
+// processes can follow the language the operator actually looks at — the generic PI_WEB_LOCALE
+// spawn env (read by e.g. pi-subagents' dialog strings). Last browser wins: fine for the
+// single-operator instances pi-web targets, and a stale value only costs spawn-time language.
+const UI_LOCALE_COOKIE = "pi-locale";
+
+export function readUiLocale(): string {
+  const g = globalThis as Record<string, unknown>;
+  return typeof g.__piWebUiLocale === "string" ? g.__piWebUiLocale : "";
+}
+
 export async function proxy(request: NextRequest) {
   const basePath = request.nextUrl.basePath || "";
   const pathname = request.nextUrl.pathname;
+
+  const uiLocale = request.cookies.get(UI_LOCALE_COOKIE)?.value;
+  if (uiLocale) {
+    (globalThis as Record<string, unknown>).__piWebUiLocale = uiLocale;
+    // Mirror onto the server env: the in-process pi runtime reads process.env directly (there is
+    // no spawned child to inherit a stash), and pi-side i18n resolves at dialog time so a
+    // mid-session language switch lands on the next dialog.
+    process.env.PI_WEB_LOCALE = uiLocale;
+  }
 
   // Embedder self-service redirect: `<piWeb>/?allow=<origin>` — the link the launcher offers when
   // its AI window cannot load because frame-ancestors refuses the embedding page. Bounce it to the
