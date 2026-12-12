@@ -24,8 +24,12 @@ import {
   planGitUpdate,
   prefetchArchive,
   prefetchHandlerOptions,
+  prefetchGit,
   prefetchNpm,
   prefetchPaths,
+  parseBuildEnv,
+  distDirOf,
+  DEFAULT_DIST_DIR,
   readPackageVersion,
   readReleaseVersion,
   releaseSources,
@@ -776,4 +780,154 @@ test("prefetchNpm refuses to claim 'up to date' for an unparsable local version"
   assert.equal(result.code, "version-unparsable");
   assert.match(result.message, /0\.19\.9-uptest\.1/);
   assert.ok(!lines.join("\n").includes("up to date"), "must not claim up to date");
+});
+
+// ---- git channel build spec: --install-cmd / --dist-dir / --build-env --------
+
+test("parseBuildEnv：只收构建型前缀，格式错误/注入型变量拒收", () => {
+  assert.deepEqual(parseBuildEnv(undefined), {});
+  assert.deepEqual(parseBuildEnv(""), {});
+  assert.deepEqual(
+    parseBuildEnv("PI_WEB_BASE_PATH=/win, PI_WEB_BUILD_BASEPATH=1,NODE_ENV=production"),
+    { PI_WEB_BASE_PATH: "/win", PI_WEB_BUILD_BASEPATH: "1", NODE_ENV: "production" },
+  );
+  assert.deepEqual(parseBuildEnv("NEXT_TELEMETRY_DISABLED=1,TURBOPACK=1,BUN_INSTALL_CACHE_DIR=/tmp/c"), {
+    NEXT_TELEMETRY_DISABLED: "1", TURBOPACK: "1", BUN_INSTALL_CACHE_DIR: "/tmp/c",
+  });
+  assert.throws(() => parseBuildEnv("PATH=/evil"), /not allowed/);
+  assert.throws(() => parseBuildEnv("LD_PRELOAD=/evil.so"), /not allowed/);
+  assert.throws(() => parseBuildEnv("NOEQUALS"), /not KEY=VALUE/);
+  assert.throws(() => parseBuildEnv("1BAD=1"), /not a valid environment name/);
+  assert.throws(() => parseBuildEnv("PI_WEB_A=a\nb"), /newline/);
+});
+
+test("distDirOf：默认 .next，绝对路径/穿越路径回退", () => {
+  assert.equal(DEFAULT_DIST_DIR, ".next");
+  assert.equal(distDirOf({}), ".next");
+  assert.equal(distDirOf({ distDir: ".next-prod" }), ".next-prod");
+  assert.equal(distDirOf({ distDir: "build/out" }), "build/out");
+  assert.equal(distDirOf({ distDir: "/abs/path" }), ".next");
+  assert.equal(distDirOf({ distDir: "../escape" }), ".next");
+});
+
+test("prefetchGit：--install-cmd/--build/--dist-dir/--build-env 进入暂存构建并落盘", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const spawn = (command, args) => {
+    if (String(args[0] ?? "").endsWith("pi-web.js")) return { status: 0, stdout: "0.2.0\n", stderr: "" };
+    return gitSpawn({ head: "aaaa111" })(command, args);
+  };
+  const runs = [];
+  const result = await prefetchGit({
+    pkgDir: repo,
+    currentVersion: "0.1.0",
+    ref: "origin/main",
+    installCmd: "bun install --frozen-lockfile",
+    buildCmd: "bun run build:turbopack",
+    distDir: ".next-prod",
+    buildEnv: "PI_WEB_BASE_PATH=/win,PI_WEB_BUILD_BASEPATH=1",
+    spawnSync: spawn,
+    extract: async (_repo, _commit, destDir) => {
+      fs.mkdirSync(path.join(destDir, "node_modules", "a"), { recursive: true });
+      fs.writeFileSync(path.join(destDir, "node_modules", "a", "index.js"), "// new\n");
+      fs.mkdirSync(path.join(destDir, ".next-prod"), { recursive: true });
+      fs.writeFileSync(path.join(destDir, ".next-prod", "BUILD_ID"), "build-0.2.0\n");
+      fs.writeFileSync(path.join(destDir, "package.json"), JSON.stringify({ version: "0.2.0" }));
+      fs.mkdirSync(path.join(destDir, "bin"), { recursive: true });
+      fs.writeFileSync(path.join(destDir, "bin", "pi-web.js"), "// staged\n");
+      return { ok: true };
+    },
+    runStreaming: async (command, args, options) => {
+      runs.push({ command, args, env: options.env });
+      return { code: 0, tail: "" };
+    },
+    smokeFn: async ({ env }) => { runs.push({ smoke: true, env }); return { ok: true, port: 4567 }; },
+    out: quietOutput(),
+  });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.distDir, ".next-prod");
+  assert.equal(result.installCmd, "bun install --frozen-lockfile");
+
+  const install = runs.find((r) => r.command === "bun" && r.args?.[0] === "install");
+  assert.ok(install, `the explicit install command must run: ${JSON.stringify(runs.map((r) => r.command))}`);
+  assert.deepEqual(install.args, ["install", "--frozen-lockfile"]);
+  assert.equal(install.env.PI_WEB_BASE_PATH, "/win", "build env reaches the install");
+  const build = runs.find((r) => r.command === "bun" && r.args?.[0] === "run");
+  assert.deepEqual(build.args, ["run", "build:turbopack"]);
+  assert.equal(build.env.PI_WEB_BUILD_BASEPATH, "1", "build env reaches the build");
+  const smoke = runs.find((r) => r.smoke);
+  assert.equal(smoke.env.PI_WEB_BASE_PATH, "/win", "the smoke boot sees the same basePath");
+
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  assert.equal(state.distDir, ".next-prod");
+  assert.equal(state.installCmd, "bun install --frozen-lockfile");
+  assert.equal(state.buildCmd, "bun run build:turbopack");
+  assert.equal(state.buildEnvExtra.PI_WEB_BASE_PATH, "/win");
+});
+
+test("prefetchGit：dist 目录不匹配时不再误报通过（.next-prod 主机）", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const spawn = (command, args) => {
+    if (String(args[0] ?? "").endsWith("pi-web.js")) return { status: 0, stdout: "0.2.0\n", stderr: "" };
+    return gitSpawn({ head: "aaaa111" })(command, args);
+  };
+  const result = await prefetchGit({
+    pkgDir: repo,
+    currentVersion: "0.1.0",
+    installCmd: "true",
+    buildCmd: "true",
+    distDir: ".next-prod",
+    spawnSync: spawn,
+    extract: async (_repo, _commit, destDir) => {
+      fs.mkdirSync(path.join(destDir, "node_modules"), { recursive: true });
+      fs.mkdirSync(path.join(destDir, ".next"), { recursive: true });
+      fs.writeFileSync(path.join(destDir, ".next", "BUILD_ID"), "wrong-dir\n");
+      fs.writeFileSync(path.join(destDir, "package.json"), JSON.stringify({ version: "0.2.0" }));
+      return { ok: true };
+    },
+    runStreaming: async () => ({ code: 0, tail: "" }),
+    smokeFn: async () => ({ ok: true, port: 4567 }),
+    out: quietOutput(),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /no \.next-prod\/BUILD_ID/);
+});
+
+test("commitGit/rollbackGit：按 state.distDir 换树（.next-prod 不被漏掉）", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, ".next-prod"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".next-prod", "BUILD_ID"), "current-prod\n");
+  const staged = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "git-bbbb222", "src");
+  fs.mkdirSync(path.join(staged, "node_modules", "a"), { recursive: true });
+  fs.mkdirSync(path.join(staged, ".next-prod"), { recursive: true });
+  fs.writeFileSync(path.join(staged, ".next-prod", "BUILD_ID"), "build-0.2.0\n");
+  fs.writeFileSync(path.join(staged, "package.json"), JSON.stringify({ version: "0.2.0" }));
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1,
+    channel: "git",
+    status: "done",
+    version: "0.2.0",
+    fromVersion: "0.1.0",
+    installDir: repo,
+    ref: "v0.2.0",
+    fromCommit: "aaaa111",
+    toCommit: "bbbb222",
+    stagedSrc: staged,
+    buildCmd: "bun run build",
+    distDir: ".next-prod",
+  }));
+  const spawn = (command, args) => gitSpawn({ behind: 0, head: "aaaa111" })(command, args);
+  const committed = await commitGit({ pkgDir: repo, currentVersion: "0.1.0", spawnSync: spawn, out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(fs.readFileSync(path.join(repo, ".next-prod", "BUILD_ID"), "utf8").trim(), "build-0.2.0");
+  assert.equal(fs.readFileSync(path.join(repo, ".next", "BUILD_ID"), "utf8").trim(), "current", "the untouched .next is left alone");
+
+  const rolled = rollbackGit({ pkgDir: repo, spawnSync: gitSpawn({ behind: 0, head: "bbbb222" }), out: quietOutput() });
+  assert.equal(rolled.ok, true, rolled.message);
+  assert.equal(fs.readFileSync(path.join(repo, ".next-prod", "BUILD_ID"), "utf8").trim(), "current-prod");
 });

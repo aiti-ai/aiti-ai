@@ -87,7 +87,11 @@ async function fetchLatestVersion() {
 
 // npm's own CLI script run through this node, so no shell is needed on
 // Windows (same lookup as lib/node-cli.ts). null: no way to run npm safely.
-function findNpmInvocation(args, nodeDir = path.dirname(resolveNodeBinary()), platform = process.platform, exists = fs.existsSync) {
+function findNpmInvocation(args, opts = {}, platform = process.platform, exists = fs.existsSync) {
+  // Explicit command (--install-cmd): run it as given, resolved through PATH.
+  const explicit = opts && typeof opts === "object" ? opts.command : undefined;
+  if (explicit && explicit !== "npm") return { command: explicit, args };
+  const nodeDir = (opts && typeof opts === "object" && opts.nodeDir) || path.dirname(resolveNodeBinary());
   for (const script of [
     path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
     path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
@@ -1190,7 +1194,7 @@ function describePrefetch({ pkgDir, realpath = fs.realpathSync, exists = fs.exis
       && readPackageVersion(state.stagedAppDir) === state.version;
   } else if (state?.channel === "git") {
     stagedReady = Boolean(state.stagedSrc)
-      && exists(path.join(state.stagedSrc, ".next", "BUILD_ID"))
+      && exists(path.join(state.stagedSrc, distDirOf(state), "BUILD_ID"))
       && exists(path.join(state.stagedSrc, "node_modules"));
   }
   return {
@@ -2003,6 +2007,46 @@ function buildCommand(buildCmd) {
   return { command, args, spec };
 }
 
+/** Default dependency-install command for the git channel. */
+const DEFAULT_INSTALL_CMD = "npm ci --no-audit --no-fund --loglevel=error";
+/** Build output directory, relative to the staged tree (Next DIST_DIR layouts use .next-prod). */
+const DEFAULT_DIST_DIR = ".next";
+
+/** Dist directory recorded by a prefetch; older states predate the field. */
+function distDirOf(state, fallback = DEFAULT_DIST_DIR) {
+  const value = state && typeof state.distDir === "string" ? state.distDir.trim() : "";
+  return value && !path.isAbsolute(value) && !value.split(/[\\/]/).includes("..") ? value : fallback;
+}
+
+/** Extra build environment (--build-env KEY=VALUE,KEY=VALUE).
+ *
+ *  Only build-shaped prefixes are accepted: the staged build runs as a subprocess of
+ *  a live server, and letting it inject arbitrary variables (PATH, LD_PRELOAD, ...)
+ *  would be a privilege-escalation footgun rather than a build knob. */
+const BUILD_ENV_PREFIXES = ["PI_WEB_", "NEXT_", "TURBOPACK", "BUN_"];
+const BUILD_ENV_EXACT = new Set(["NODE_ENV", "NODE_PATH"]);
+function parseBuildEnv(spec) {
+  const out = {};
+  if (spec === undefined || spec === null || spec === "") return out;
+  if (typeof spec !== "string") throw new Error("--build-env expects KEY=VALUE pairs");
+  for (const pair of spec.split(",")) {
+    const entry = pair.trim();
+    if (!entry) continue;
+    const eq = entry.indexOf("=");
+    if (eq <= 0) throw new Error(`--build-env entry "${entry}" is not KEY=VALUE`);
+    const key = entry.slice(0, eq).trim();
+    const value = entry.slice(eq + 1);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`--build-env key "${key}" is not a valid environment name`);
+    if (/[\r\n]/.test(value)) throw new Error(`--build-env value for ${key} contains a newline`);
+    const allowed = BUILD_ENV_EXACT.has(key) || BUILD_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+    if (!allowed) {
+      throw new Error(`--build-env ${key} is not allowed (build-shaped keys only: ${BUILD_ENV_PREFIXES.join(", ")}, or ${[...BUILD_ENV_EXACT].join("/")})`);
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
 function findFreePort({ net = require("node:net") } = {}) {
   return new Promise((resolve) => {
     const server = net.createServer();
@@ -2101,6 +2145,9 @@ async function prefetchGit({
   currentVersion,
   ref = "origin/main",
   buildCmd,
+  installCmd,
+  distDir,
+  buildEnv,
   smoke = true,
   env = process.env,
   platform = process.platform,
@@ -2131,6 +2178,15 @@ async function prefetchGit({
   } catch (buildError) {
     return { ok: false, phase: "download", channel: "git", code: "build", message: buildError.message };
   }
+  let install;
+  let extraBuildEnv;
+  const outDistDir = distDirOf({ distDir });
+  try {
+    install = buildCommand(typeof installCmd === "string" && installCmd.trim() ? installCmd.trim() : DEFAULT_INSTALL_CMD);
+    extraBuildEnv = parseBuildEnv(buildEnv);
+  } catch (setupError) {
+    return { ok: false, phase: "download", channel: "git", code: "config", message: setupError.message };
+  }
   const stagedSrc = path.join(paths.stageRoot, `git-${plan.toCommit.slice(0, 12)}`, "src");
   const cliPath = stageUpdaterCli({ pkgDir, paths, out });
   const previous = readJsonFile(paths.statePath);
@@ -2140,8 +2196,9 @@ async function prefetchGit({
     && previous.fromCommit === plan.fromCommit
     && previous.stagedSrc === stagedSrc
     && previous.buildSpec === build.spec
+    && distDirOf(previous) === outDistDir
     && exists(path.join(stagedSrc, "node_modules"))
-    && exists(path.join(stagedSrc, ".next", "BUILD_ID"));
+    && exists(path.join(stagedSrc, outDistDir, "BUILD_ID"));
   if (reuse && reusable) {
     out.log(`Update ${plan.toVersion} is already built at ${stagedSrc} — reusing it.`);
     return {
@@ -2161,7 +2218,7 @@ async function prefetchGit({
   }
 
   const startedAt = now();
-  const buildEnv = buildEnvironment({ env });
+  const buildEnvResolved = buildEnvironment({ env, extra: extraBuildEnv });
   const free = freeBytes(paths.installRoot);
   const required = 4 * 1024 * 1024 * 1024;
   if (free !== null && free < required) {
@@ -2178,26 +2235,26 @@ async function prefetchGit({
   try {
     fs.rmSync(path.dirname(stagedSrc), { recursive: true, force: true });
     out.log(`Snapshotting ${ref} (${plan.toCommit.slice(0, 12)}) into ${stagedSrc} ...`);
-    const extracted = await extract(repo, plan.toCommit, stagedSrc, { platform, env: buildEnv });
+    const extracted = await extract(repo, plan.toCommit, stagedSrc, { platform, env: buildEnvResolved });
     if (!extracted.ok) throw new Error(extracted.message);
 
-    const npmInvocation = findNpmInvocation(["ci", "--no-audit", "--no-fund", "--loglevel=error"]);
-    if (!npmInvocation) throw new Error("could not find npm");
-    out.log("Installing dependencies (npm ci) in the staged snapshot ...");
-    const install = await stream(npmInvocation.command, npmInvocation.args, {
+    const npmInvocation = findNpmInvocation(install.args, { command: install.command });
+    if (!npmInvocation) throw new Error(`could not run the install command (${install.spec})`);
+    out.log(`Installing dependencies (${install.spec}) in the staged snapshot ...`);
+    const installed = await stream(npmInvocation.command, npmInvocation.args, {
       cwd: stagedSrc,
-      env: buildEnv,
+      env: buildEnvResolved,
       timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
       onLine: (line) => out.log(`  ${line}`),
     });
-    if (install.code !== 0) {
-      throw new Error(`npm ci exited ${install.code}: ${install.tail.trim().split("\n").slice(-4).join(" | ").slice(-400)}`);
+    if (installed.code !== 0) {
+      throw new Error(`install command exited ${installed.code}: ${installed.tail.trim().split("\n").slice(-4).join(" | ").slice(-400)}`);
     }
 
     out.log(`Building: ${build.spec}`);
     const built = await stream(build.command, build.args, {
       cwd: stagedSrc,
-      env: buildEnv,
+      env: buildEnvResolved,
       timeoutMs: GIT_BUILD_TIMEOUT_MS,
       onLine: (line) => out.log(`  ${line}`),
     });
@@ -2209,8 +2266,8 @@ async function prefetchGit({
     if (stagedVersion !== plan.toVersion) {
       throw new Error(`staged package.json says ${stagedVersion ?? "nothing"}, expected ${plan.toVersion}`);
     }
-    if (!exists(path.join(stagedSrc, ".next", "BUILD_ID"))) {
-      throw new Error("the build produced no .next/BUILD_ID");
+    if (!exists(path.join(stagedSrc, outDistDir, "BUILD_ID"))) {
+      throw new Error(`the build produced no ${outDistDir}/BUILD_ID (--dist-dir defaulted to ${DEFAULT_DIST_DIR})`);
     }
     const probe = stagedVersionProbe(stagedSrc, { spawnSync: spawn });
     if (!probe.ok || probe.version !== plan.toVersion) {
@@ -2220,7 +2277,7 @@ async function prefetchGit({
     let smokeResult = { ok: true, skipped: true };
     if (smoke) {
       out.log("Booting the staged build once on a throwaway port ...");
-      smokeResult = await smokeFn({ appDir: stagedSrc, env, out });
+      smokeResult = await smokeFn({ appDir: stagedSrc, env: { ...env, ...extraBuildEnv }, out });
       if (!smokeResult.ok) throw new Error(`staged build does not boot: ${smokeResult.message}`);
       out.log(`Smoke boot OK (port ${smokeResult.port}).`);
     }
@@ -2241,7 +2298,10 @@ async function prefetchGit({
       stagedSrc,
       buildCmd: build.spec,
       buildSpec: build.spec,
-      buildEnvKeys: Object.keys(buildEnv),
+      installCmd: install.spec,
+      distDir: outDistDir,
+      buildEnvKeys: Object.keys(buildEnvResolved),
+      buildEnvExtra: extraBuildEnv,
       smokeOk: smokeResult.ok === true,
       createdAt: new Date().toISOString(),
       durationMs: now() - startedAt,
@@ -2258,6 +2318,8 @@ async function prefetchGit({
       behind: plan.behind,
       stagedSrc,
       buildCmd: build.spec,
+      installCmd: install.spec,
+      distDir: outDistDir,
       smokeOk: state.smokeOk,
       durationMs: state.durationMs,
       reused: false,
@@ -2305,7 +2367,8 @@ async function commitGit({
   }
 
   const stagedSrc = state.stagedSrc;
-  if (!exists(path.join(stagedSrc, "node_modules")) || !exists(path.join(stagedSrc, ".next", "BUILD_ID"))) {
+  const distDir = distDirOf(state);
+  if (!exists(path.join(stagedSrc, "node_modules")) || !exists(path.join(stagedSrc, distDir, "BUILD_ID"))) {
     return {
       ok: false,
       phase: "commit",
@@ -2337,16 +2400,16 @@ async function commitGit({
   const backupDir = path.join(paths.stageRoot, `commit-${timestampSlug()}`);
   fs.mkdirSync(backupDir, { recursive: true });
   const backupNodeModules = path.join(backupDir, "node_modules");
-  const backupNext = path.join(backupDir, ".next");
+  const backupNext = path.join(backupDir, distDir);
   try {
     if (exists(path.join(repo, "node_modules"))) fs.renameSync(path.join(repo, "node_modules"), backupNodeModules);
     moveTree(path.join(stagedSrc, "node_modules"), path.join(repo, "node_modules"));
-    if (exists(path.join(repo, ".next"))) fs.renameSync(path.join(repo, ".next"), backupNext);
-    moveTree(path.join(stagedSrc, ".next"), path.join(repo, ".next"));
+    if (exists(path.join(repo, distDir))) fs.renameSync(path.join(repo, distDir), backupNext);
+    moveTree(path.join(stagedSrc, distDir), path.join(repo, distDir));
   } catch (swapError) {
     try {
       if (exists(backupNodeModules) && !exists(path.join(repo, "node_modules"))) fs.renameSync(backupNodeModules, path.join(repo, "node_modules"));
-      if (exists(backupNext) && !exists(path.join(repo, ".next"))) fs.renameSync(backupNext, path.join(repo, ".next"));
+      if (exists(backupNext) && !exists(path.join(repo, distDir))) fs.renameSync(backupNext, path.join(repo, distDir));
     } catch {
       // the rollback record below still names every backup
     }
@@ -2367,6 +2430,7 @@ async function commitGit({
     toVersion: state.version,
     fromCommit: state.fromCommit,
     toCommit: state.toCommit,
+    distDir,
     backupNodeModules,
     backupNext,
     committedAt: new Date().toISOString(),
@@ -2407,12 +2471,13 @@ function rollbackGit({
   const clean = runGitSync(repo, ["status", "--porcelain", "--untracked-files=no"], { spawnSync: spawn, env });
   const gitSafe = head.stdout === record.toCommit && clean.stdout === "";
   const failedDir = path.join(paths.stageRoot, `rolled-back-${timestampSlug()}`);
+  const distDir = distDirOf(record);
   fs.mkdirSync(failedDir, { recursive: true });
   try {
     if (exists(path.join(repo, "node_modules"))) fs.renameSync(path.join(repo, "node_modules"), path.join(failedDir, "node_modules"));
     if (exists(record.backupNodeModules)) fs.renameSync(record.backupNodeModules, path.join(repo, "node_modules"));
-    if (exists(path.join(repo, ".next"))) fs.renameSync(path.join(repo, ".next"), path.join(failedDir, ".next"));
-    if (exists(record.backupNext)) fs.renameSync(record.backupNext, path.join(repo, ".next"));
+    if (exists(path.join(repo, distDir))) fs.renameSync(path.join(repo, distDir), path.join(failedDir, distDir));
+    if (exists(record.backupNext)) fs.renameSync(record.backupNext, path.join(repo, distDir));
   } catch (restoreError) {
     return {
       ok: false,
@@ -2737,9 +2802,16 @@ function prefetchHandler(channel, phase) {
 }
 
 /** Handler options: the CLI spells the build override `--build`; the staged state and the
- *  handlers use `buildCmd` (the git channel's recorded command). */
+ *  handlers use `buildCmd` (the git channel's recorded command). The install command,
+ *  dist dir and extra build env follow the same rule so one prefetch records one spec. */
 function prefetchHandlerOptions(options) {
-  return { ...options, buildCmd: options.buildCmd ?? options.build };
+  return {
+    ...options,
+    buildCmd: options.buildCmd ?? options.build,
+    installCmd: options.installCmd ?? options["install-cmd"],
+    distDir: options.distDir ?? options["dist-dir"],
+    buildEnv: options.buildEnv ?? options["build-env"],
+  };
 }
 
 async function runDownloadMode(options) {
@@ -2981,6 +3053,10 @@ module.exports = {
   archiveAssetName,
   buildCommand,
   buildEnvironment,
+  distDirOf,
+  parseBuildEnv,
+  DEFAULT_DIST_DIR,
+  DEFAULT_INSTALL_CMD,
   channelPaths,
   cleanPrefetch,
   commitArchive,

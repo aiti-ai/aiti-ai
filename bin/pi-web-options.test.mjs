@@ -39,6 +39,9 @@ test("the other commands keep their parsing", () => {
     keep: undefined,
     ref: undefined,
     build: undefined,
+    installCmd: undefined,
+    distDir: undefined,
+    buildEnv: undefined,
     registry: undefined,
     smoke: true,
     pkgDir: undefined,
@@ -47,6 +50,21 @@ test("the other commands keep their parsing", () => {
   // A bare launch still starts the server (and rejects unknown flags as before).
   assert.equal(parseCommandLine(["start", "--port", "4000"]).port, "4000");
   assert.throws(() => parseCommandLine(["start", "--nope"]), /Use --help/);
+
+  // git-channel build spec flags reach the handler as installCmd/distDir/buildEnv
+  const spec = parseCommandLine([
+    "update", "--download",
+    "--install-cmd", "bun install --frozen-lockfile",
+    "--dist-dir", ".next-prod",
+    "--build-env", "PI_WEB_BASE_PATH=/win,PI_WEB_BUILD_BASEPATH=1",
+    "--build", "bun run build:turbopack",
+    "--ref", "v0.22.1-aiti.1",
+  ]);
+  assert.equal(spec.installCmd, "bun install --frozen-lockfile");
+  assert.equal(spec.distDir, ".next-prod");
+  assert.equal(spec.buildEnv, "PI_WEB_BASE_PATH=/win,PI_WEB_BUILD_BASEPATH=1");
+  assert.equal(spec.build, "bun run build:turbopack");
+  assert.equal(spec.ref, "v0.22.1-aiti.1");
 });
 
 test("the help text lists the pi command and its runtime override", () => {

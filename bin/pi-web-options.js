@@ -51,6 +51,9 @@ const COMMAND_OPTIONS = {
     keep: { type: "string" },
     ref: { type: "string" },
     build: { type: "string" },
+    "install-cmd": { type: "string" },
+    "dist-dir": { type: "string" },
+    "build-env": { type: "string" },
     registry: { type: "string" },
     "no-smoke": { type: "boolean" },
     "pkg-dir": { type: "string" },
@@ -84,6 +87,9 @@ Commands:
          [--registry <url>]    npm installs: registry override (default: npm config get registry)
          [--ref <git-ref>]     Git checkouts: target ref (default: origin/main)
          [--build <command>]   Git checkouts: build command (default: npm run build)
+         [--install-cmd <cmd>] Git checkouts: dependency install (default: npm ci)
+         [--dist-dir <name>]   Git checkouts: build output dir (default: .next)
+         [--build-env <K=V,..>] Git checkouts: extra build env (PI_WEB_*/NEXT_*/TURBOPACK*/BUN_*)
          [--no-smoke]          Git checkouts: skip the throwaway boot of the staged build
          [--wait]              Wait for a prefetch that is already running
   update --commit            Apply the prefetched update (the server must be stopped)
@@ -171,6 +177,9 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
     keep: values.keep === undefined ? undefined : normalizeKeep(values.keep),
     ref: values.ref,
     build: values.build,
+    installCmd: values["install-cmd"],
+    distDir: values["dist-dir"],
+    buildEnv: values["build-env"],
     registry: values.registry,
     smoke: values["no-smoke"] !== true,
     pkgDir: values["pkg-dir"],
