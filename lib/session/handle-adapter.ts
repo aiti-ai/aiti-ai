@@ -221,6 +221,9 @@ export class HandleSessionAdapter implements WrappedSessionLike {
    */
   private persistBackendQueue(snapshot: { steering: string[]; followUp: string[] }): void {
     if (!this.sidecarPath()) return;
+    // Last queue state seen on a frame — the exit sync (below) needs it even after
+    // the coalesced write consumed pendingQueueSnapshot.
+    this.lastKnownQueue = snapshot;
     this.pendingQueueSnapshot = snapshot;
     if (this.queueSnapshotWriting) return;
     this.queueSnapshotWriting = true;
@@ -282,6 +285,44 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   /** Session file learned from a queue_update frame (the backend knows it best). */
   private sidecarFromEvent?: string;
   private queueSnapshotWriting = false;
+  /** Last queue snapshot seen on a queue_update frame (null = no frame yet). Feeds the
+   *  backend-exit sidecar sync — the frames that keep the sidecar fresh stop the moment
+   *  the backend dies, so this is the freshest queue knowledge we will ever have. */
+  private lastKnownQueue: { steering: string[]; followUp: string[] } | null = null;
+
+  /**
+   * Backend exit → sidecar sync (2026-12-12 boundary patch).
+   *
+   * The sidecar mirrors a backend-owned queue, but the frames that keep it fresh stop
+   * when the backend dies. When the backend exits with a last-KNOWN-empty queue — a
+   * recent empty frame, or a spawn/attach-time get_state that reported zero pending
+   * (handle.initialQueueEmpty) with no non-empty frame since — the queue was drained
+   * before death: the sidecar's live entries are stale copies of already-delivered
+   * messages and would resurface as a false recovery dialog once the wrapper is
+   * relaunched (its new registry createdAt no longer covers their queuedAt). An unknown
+   * or non-empty last-known queue leaves the sidecar untouched: those entries may
+   * really be lost, which is exactly what recovery is for. Trash is never touched.
+   */
+  private syncSidecarOnBackendExit(): void {
+    const file = this.sidecarPath();
+    if (!file) return;
+    const knownEmpty = this.lastKnownQueue !== null
+      ? this.lastKnownQueue.steering.length === 0 && this.lastKnownQueue.followUp.length === 0
+      : this.readInitialQueueEmpty() === true;
+    if (!knownEmpty) return;
+    const { trash } = loadQueueFile(file);
+    saveQueue(file, [], trash);
+    console.log(`[handle-adapter] backend exited with an empty last-known queue — cleared stale sidecar entries (${file})`);
+  }
+
+  private readInitialQueueEmpty(): boolean | undefined {
+    try {
+      const value = (this.handle as unknown as { initialQueueEmpty?: unknown }).initialQueueEmpty;
+      return typeof value === "boolean" ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   constructor(handle: SessionHandle, sessionFile?: string) {
     this.handle = handle;
@@ -410,6 +451,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       // the user) what happened instead of a bare "not running".
       const reason = String((event as { reason?: unknown }).reason ?? "").trim();
       if (reason) this.backendDeadReason = reason;
+      this.syncSidecarOnBackendExit();
     }
 
     // Rebuild a partial assistant message from deltas (snapshot source). The
