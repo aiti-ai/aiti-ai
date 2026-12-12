@@ -114,16 +114,25 @@ function collectTargets() {
 }
 
 /**
- * `path(line,col): error TSxxxx: message` → `<path from extensions/>:TSxxxx`.
+ * `path(line,col): error TSxxxx: message` → `<path from extensions/>:TSxxxx`, or `null` when the
+ * file is NOT one of this extension's own sources.
  *
- * tsc prints paths relative to the directory it ran in (the extension dir), so they must be
- * resolved against that directory — resolving against the gate's own cwd yields a different key
- * per invocation and makes every existing error look new.
+ * Two path problems, both fixed here:
+ *   1. tsc prints paths relative to the directory it ran in (the extension dir) — resolving them
+ *      against the gate's own cwd yields a different key per invocation;
+ *   2. a shared library resolves through whatever node_modules chain the runner has — the repo
+ *      checkout locally, `/tmp/aiti-build-root/...` in CI — so the same error would carry a
+ *      different path per machine and every run would look like "all new".
+ *
+ * The gate is about the extension's own client code (that is where a missing import lives), so
+ * errors outside `extensions/<dir>/` are counted separately and never compared with the baseline.
  */
 function keyOf(line, extDir) {
   const m = /^(.+?)\((\d+),(\d+)\): error (TS\d+):/.exec(line.trim());
   if (!m) return null;
   const abs = resolve(join(ROOT, "extensions", extDir), m[1]);
+  const ownRoot = join(ROOT, "extensions", extDir) + sep;
+  if (!abs.startsWith(ownRoot)) return { foreign: true };
   const rel = relative(join(ROOT, "extensions"), abs).split(sep).join("/");
   return { key: `${rel}:${m[4]}`, message: m[0].replace(/^.+?: error /, "") };
 }
@@ -151,6 +160,7 @@ if (has("--list")) {
 const baseline = loadBaseline();
 const next = {};
 const failures = [];
+let foreignTotal = 0;
 
 /** One tsc run; resolves with its combined output (a non-zero exit is a normal "has errors"). */
 function runTsc(target) {
@@ -187,10 +197,14 @@ for (let i = 0; i < targets.length; i++) {
   const target = targets[i];
   const out = outputs[i] ?? "";
   const keys = new Set();
+  let foreign = 0;
   for (const line of String(out).split("\n")) {
     const parsed = keyOf(line, target.dir);
-    if (parsed) keys.add(parsed.key);
+    if (!parsed) continue;
+    if (parsed.foreign) foreign++;
+    else keys.add(parsed.key);
   }
+  if (foreign > 0) foreignTotal += foreign;
   const sorted = [...keys].sort();
   if (sorted.length > 0) next[target.dir] = sorted;
   const known = new Set(baseline[target.dir] ?? []);
@@ -223,5 +237,6 @@ if (failures.length > 0) {
 const shrank = Object.entries(baseline).filter(([dir, keys]) => (next[dir] ?? []).length < keys.length);
 console.log(
   `[ext-client-types] ✓ ${targets.length} extension(s) checked, no new type errors` +
+    (foreignTotal > 0 ? ` · ${foreignTotal} error(s) in shared/other files (not gated)` : "") +
     (shrank.length > 0 ? ` · ${shrank.length} baseline entr(ies) can shrink (run --update-baseline)` : ""),
 );
