@@ -28,6 +28,14 @@
  *    symlink landed in ~/.pi/web-dev/node_modules and resolved to nothing). An
  *    equivalent but relative existing link is re-created as absolute too, so one
  *    run converges the whole machine.
+ *  - Physical ownership: a run only rewrites links into node_modules trees that
+ *    physically live inside THIS checkout (realpath containment). Worktrees may share
+ *    a node_modules root with the main checkout via symlink; before this guard a
+ *    worktree run wrote the repo-root link through that shared root and repointed the
+ *    OWNER's link at the worktree _shared — the owner's host build then resolved
+ *    ext-shared to an out-of-project path and Turbopack failed every import with
+ *    Module not found (2026-12-12). Non-owned trees are skipped with a note; the
+ *    owner converges them on its own runs.
  *  - Windows link type: a real directory symlink is preferred, with a junction as the
  *    fallback when SeCreateSymbolicLinkPrivilege is unavailable. Junctions are free to
  *    create but esbuild's Go runtime refuses to traverse IO_REPARSE_TAG_MOUNT_POINT
@@ -79,6 +87,15 @@ function isRelativeLink(link) {
   } catch {
     return false;
   }
+}
+
+/** Ownership test for node_modules trees: `p` (already realpath-resolved) physically
+ *  lives inside `root` (also realpath-resolved). A checkout must only rewrite
+ *  ext-shared links into trees it physically owns — a symlinked tree owned by
+ *  ANOTHER checkout (worktree shared root) would receive this checkout's _shared
+ *  target and silently feed the owner foreign code. */
+function physicallyInside(p, root) {
+  return p === root || p.startsWith(root + sep);
 }
 
 /** True when `p` lives inside the pi runtime tree (~/.pi/…), which is owned by the
@@ -205,10 +222,22 @@ try {
   let linked = 0;
 
   // 1) Repo root: node_modules/@aiti-ai/ext-shared -> extensions/_shared
-  try {
-    if (linkOne(join(repo, "node_modules", "@aiti-ai", "ext-shared"), expectedReal)) linked++;
-  } catch (e) {
-    console.warn(`[link-shared-deps] repo root link failed: ${e && e.message}`);
+  //    Ownership guard: when this checkout's node_modules is itself a symlink into
+  //    ANOTHER checkout's tree (worktree shared root), writing through it repoints
+  //    the OWNER's root link at this checkout's _shared (see header). Only the
+  //    tree's physical owner converges the root link; everyone else skips.
+  const repoReal = realpathSync(repo);
+  const rootNm = join(repo, "node_modules");
+  let rootNmReal = rootNm;
+  try { rootNmReal = realpathSync(rootNm); } catch { /* absent — linkOne creates it */ }
+  if (!physicallyInside(rootNmReal, repoReal)) {
+    console.log(`[link-shared-deps] skip: node_modules resolves to ${rootNmReal} — owned by another checkout; repo-root link left for the owner (run this script there)`);
+  } else {
+    try {
+      if (linkOne(join(rootNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+    } catch (e) {
+      console.warn(`[link-shared-deps] repo root link failed: ${e && e.message}`);
+    }
   }
 
   // 1.5) Shared BUILD root: extensions/node_modules (npm-installed dev deps) may hold a
@@ -227,6 +256,8 @@ try {
     console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} is a dangling link — nothing to write through until the shared build root is restored`);
   } else if (await insideRuntimeRoot(extsNmReal)) {
     console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} resolves into ${extsNmReal} (pi runtime tree) — left to the deployment that owns it`);
+  } else if (!physicallyInside(extsNmReal, repoReal)) {
+    console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} resolves to ${extsNmReal} (outside this checkout) — shared build root left to its owner`);
   } else {
     try {
       if (linkOne(join(extsNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
@@ -256,6 +287,7 @@ try {
       nmReal = realpathSync(nmDir);
     } catch { continue; } // no node_modules yet — the root-level link covers resolution
     if (await insideRuntimeRoot(nmReal)) { foreign.push(dir); continue; }
+    if (!physicallyInside(nmReal, repoReal)) { foreign.push(dir); continue; }
     try {
       if (linkOne(join(nmReal, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
     } catch (e) {
@@ -263,7 +295,7 @@ try {
     }
   }
   if (foreign.length > 0) {
-    console.log(`[link-shared-deps] skip: ${foreign.length} extension node_modules resolve into the pi runtime tree (${foreign.slice(0, 3).join(", ")}${foreign.length > 3 ? ", …" : ""})`);
+    console.log(`[link-shared-deps] skip: ${foreign.length} extension node_modules resolve outside this checkout (pi runtime tree or another checkout's shared root): ${foreign.slice(0, 3).join(", ")}${foreign.length > 3 ? ", …" : ""}`);
   }
 
   console.log(`[link-shared-deps] done: ${linked} link(s) in place`);
