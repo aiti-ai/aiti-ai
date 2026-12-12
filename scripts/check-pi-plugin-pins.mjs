@@ -153,8 +153,8 @@ export function planUpdates(plugins, registryInfo, localVersions) {
     else if (published === false) status = "unpublished";
     else if (local && !localPublished) {
       // A local version that is not published yet is either ahead of the registry (bump in
-      // flight — publish it before raising the pin) or behind it (the registry moved ahead,
-      // which happens when CI auto-bumps during publish without committing the bump back).
+      // flight — publish it before raising the pin) or behind it (the registry moved ahead
+      // because a publish bumped the version without committing the bump back).
       if (latest && semverCmp(local, latest) >= 0) {
         status = "pending-release";
         nextPin = pin;
@@ -241,7 +241,7 @@ const LABEL = {
   drift: "drift (pin != newest installable)",
   unpublished: "pin is NOT on the registry",
   "pending-release": "local version ahead of the registry — publish first",
-  "local-stale": "repo version behind the registry (CI auto-bump not committed)",
+  "local-stale": "repo version behind the registry (uncommitted publish bump)",
   unknown: "registry lookup failed",
 };
 
