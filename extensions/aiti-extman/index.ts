@@ -52,12 +52,14 @@ import {
   listTrusted,
   type Publisher,
 } from "./publisher.js";
-import { rmSync, readFileSync, existsSync, mkdirSync, writeFileSync, renameSync, unlinkSync } from "fs";
+import { rmSync, readFileSync, existsSync, mkdirSync, writeFileSync, renameSync, unlinkSync, cpSync, readdirSync } from "fs";
 import { join, resolve, dirname } from "path";
+import { fileURLToPath } from "node:url";
 import { EXT_PROTOCOL_VERSION, EXT_PROTOCOL_MIN_MAJOR, extProtocolInfo } from "@aiti-ai/ext-shared/ext-protocol";
 import { screenAndMigrateOnInstall } from "./protocol-screen.mjs";
 import { extPinyin } from "./pinyin-index.mjs"; // 独立文件名即版本：.mjs 经宿主走原生 ESM（缓存不可清），改内容不换名不会重新加载
 import { semverGt, isSemver, mergeUpdateSources, type UpdateEntry, type UpdateState } from "./updates-merge.js";
+import { planHeal, recordsFromCatalog, mergeRecords, parseState, recordTried, runHeal, type HealAction, type RevokedRecord } from "./revoked.js";
 
 // Pure merge/state-machine helpers live in updates-merge.ts so they can be unit-tested
 // without loading this entry (npm/git side effects stay here).
@@ -766,6 +768,142 @@ async function fetchRegistry(): Promise<Response> {
   return new Response(JSON.stringify(doc), { headers: { "content-type": "application/json; charset=utf-8" } });
 }
 
+// ── Auto-heal: replace a known-broken installed version at startup ──
+// A published version can be broken the moment it ships (0.1.6 of aiti-codehub threw ReferenceError
+// on panel open). The shared-deps reconcile only satisfies version RANGES, so an install that already
+// satisfies its range is never replaced — this block is that missing path. See revoked.ts for the
+// data contract (catalog = batch source, snapshot = offline, npm deprecate = per-install check).
+const AUTOHEAL_DELAY_MS = 8_000; // after boot: the first paint never waits for a heal
+const AUTOHEAL_STATE_FILE = "autoheal-state.json";
+const AUTOHEAL_CACHE_FILE = "revoked-cache.json";
+
+/** Kill switch for operators who do not want the manager to install anything on its own. */
+function autoHealEnabled(): boolean {
+  const raw = String(process.env.PI_WEB_EXT_AUTOHEAL ?? "").trim().toLowerCase();
+  return raw !== "0" && raw !== "false" && raw !== "off";
+}
+
+function readJsonQuiet(path: string): any {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonQuiet(path: string, value: unknown): void {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+    writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
+    renameSync(tmp, path);
+  } catch { /* best effort: a failed write only costs a retry next boot */ }
+}
+
+/** Revoked records shipped with this extension (offline fallback). */
+function snapshotRevokedRecords(): RevokedRecord[] {
+  const doc = readJsonQuiet(join(dirname(fileURLToPath(import.meta.url)), "revoked-extensions.json"));
+  return recordsFromCatalog(doc);
+}
+
+/**
+ * Records for this boot: snapshot ∪ last good catalog (cache) ∪ live catalog. A failed fetch keeps
+ * the cached copy, so an offline machine still heals what it knew about last time.
+ */
+async function collectRevokedRecords(cacheDir: string): Promise<RevokedRecord[]> {
+  const snapshot = snapshotRevokedRecords();
+  const cachePath = join(cacheDir, AUTOHEAL_CACHE_FILE);
+  const cached = Array.isArray(readJsonQuiet(cachePath)?.records) ? (readJsonQuiet(cachePath).records as RevokedRecord[]) : [];
+  let live: RevokedRecord[] = [];
+  try {
+    live = recordsFromCatalog(await getRegistryData());
+    writeJsonQuiet(cachePath, { at: new Date().toISOString(), records: live });
+  } catch { /* offline or docs site down: snapshot + cache still apply */ }
+  return mergeRecords(snapshot, cached, live);
+}
+
+/** Copy the current extension directory aside so a bad heal can be rolled back by hand. */
+function backupExtensionDir(id: string, from: string, dir: string | undefined, cacheDir: string): void {
+  if (!dir || !existsSync(dir)) return;
+  const root = join(cacheDir, "autoheal-backup");
+  try {
+    mkdirSync(root, { recursive: true });
+    // One backup per id keeps the cache small; the previous round's copy is the one we would have
+    // needed, so replace it after a new one is fully written.
+    for (const name of readdirSyncSafe(root)) {
+      if (name.startsWith(`${id}@`)) rmSync(join(root, name), { recursive: true, force: true });
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    cpSync(dir, join(root, `${id}@${from}-${stamp}`), { recursive: true });
+  } catch (e) {
+    console.error(`[aiti-extman] auto-heal backup failed for ${id}:`, e);
+  }
+}
+
+function readdirSyncSafe(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+function readPackageName(dir: string | undefined): string | null {
+  if (!dir) return null;
+  const pkg = readJsonQuiet(join(dir, "package.json"));
+  return typeof pkg?.name === "string" && pkg.name ? pkg.name : null;
+}
+
+/**
+ * Only registry installs of an enabled extension are healable. A development copy, a bundled image
+ * copy or a pi-plugin is produced by someone else's build — replacing it would fight that owner —
+ * and an explicit source pin means the user already chose the winner for this id.
+ */
+function healableEntry(id: string, entry: { version?: string; source?: string; enabled?: boolean }): boolean {
+  if (entry.source !== "user" || entry.enabled === false) return false;
+  const pins = statusPayload()?.pins?.pins ?? null;
+  if (pins && typeof pins === "object" && pins[`source:${id}`]) return false;
+  return true;
+}
+
+async function runAutoHeal(ctx: any): Promise<void> {
+  const cacheDir = String(ctx?.cacheDir || ctx?.configDir || "");
+  if (!cacheDir) return;
+  const statePath = join(cacheDir, AUTOHEAL_STATE_FILE);
+  let state = parseState(readJsonQuiet(statePath));
+  const records = await collectRevokedRecords(cacheDir);
+  if (records.length === 0) return;
+  const reg = registry();
+  const installed = (reg?.status?.() ?? {}) as Record<string, { version?: string; source?: string; enabled?: boolean; dir?: string }>;
+  const actions = planHeal({ records, installed, tried: state.tried, healable: healableEntry });
+  if (actions.length === 0) return;
+  await runHeal({
+    actions,
+    backup: (action: HealAction) => backupExtensionDir(action.id, action.from, installed[action.id]?.dir, cacheDir),
+    persist: (action: HealAction) => {
+      state = recordTried(state, action.id, action.from);
+      writeJsonQuiet(statePath, state);
+    },
+    install: async (action: HealAction) => {
+      const name = readPackageName(installed[action.id]?.dir) ?? `@aiti-ai/${action.id}`;
+      await installExtension(`${name}@${action.to}`);
+      await reconcile(`auto-heal:${action.id}`);
+      await reg?.reload?.();
+    },
+    log: (line) => console.log(`[aiti-extman] ${line}`),
+  });
+}
+
+/** Schedule the heal a few seconds after boot: the first paint must not wait for an install. */
+function scheduleAutoHeal(ctx: any): void {
+  if (!autoHealEnabled()) return;
+  const timer = setTimeout(() => {
+    runAutoHeal(ctx).catch((e) => console.error("[aiti-extman] auto-heal failed:", e));
+  }, AUTOHEAL_DELAY_MS);
+  // Never keep the process alive on this timer (the host owns the lifetime).
+  if (typeof timer === "object" && timer && typeof (timer as any).unref === "function") (timer as any).unref();
+}
+
 // ── Per-extension settings: declarative form declared in package.json `aitiConfigs.settings` ──
 // Only files listed in `aitiConfigs.configFiles` are writable, and only inside the extension's
 // own configDir. Values are merged into the JSON file (other keys preserved), atomically.
@@ -1362,7 +1500,9 @@ export default {
 
   server: {
     startup(ctx) {
-      // Help points are declared in ai.helpers and aggregated by ai-helper — nothing to register here
+      // Help points are declared in ai.helpers and aggregated by ai-helper — nothing to register here.
+      // Auto-heal: replace a known-broken installed version (async, after boot; see revoked.ts).
+      scheduleAutoHeal(ctx);
     },
     async api(req, ctx) {
       const [route] = ctx.path;
@@ -1616,6 +1756,8 @@ export default {
           };
           name?: string;
           url?: string;
+          /** force-upgrade: exact version to install (empty = newest inside the declared range) */
+          version?: string;
         };
         try {
           body = (await req.json()) as typeof body;
@@ -1769,6 +1911,16 @@ export default {
           if (body.action === "reconcile-deps") {
             const deps = await reconcile(body.source?.trim() || "manual");
             return json({ ok: deps.ok, deps, ...enrichedStatus() });
+          }
+          // Force a shared dependency onto the newest version its declared range allows. The floor
+          // rule keeps a satisfied range untouched, so this is the explicit "upgrade it anyway" path.
+          if (body.action === "force-upgrade") {
+            const name = typeof body.name === "string" ? body.name.trim() : "";
+            if (!name) return json({ error: "name required" }, 400);
+            const version = typeof body.version === "string" && body.version.trim() ? body.version.trim() : undefined;
+            const { forceUpgrade } = await import("./shared-deps.js");
+            const out = await forceUpgrade(name, version);
+            return json({ ...out, ...enrichedStatus() });
           }
           return json({ error: "unknown action (install|remove|enable|disable|reload|set-feature|set-pin|set-dev-priority|reconcile-deps|trust|untrust)" }, 400);
         } catch (e) {
