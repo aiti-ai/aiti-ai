@@ -40,7 +40,7 @@ export function MRFace() {
   const tgt = useTarget();
   if (!gate || !tgt) return null;
   return (
-    <FloatShell title={`${t("ch.dlg.mr")} · ${tgt.repo.displayPath || tgt.repo.path}`} width={560} height={520} onClose={() => closePanel(MR_KEY)}>
+    <FloatShell title={`${t("ch.dlg.mr")} · ${tgt.repo.displayPath || tgt.repo.path}`} floatKey={MR_KEY} width={560} height={520} onClose={() => closePanel(MR_KEY)}>
       <MRForm key={`${tgt.provider}:${tgt.repo.id}`} target={tgt} onDone={() => closePanel(MR_KEY)} />
     </FloatShell>
   );

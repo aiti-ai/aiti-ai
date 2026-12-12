@@ -155,7 +155,7 @@ export function BindingFace() {
   const gate = useGate(BINDING_KEY, "float");
   if (!gate) return null;
   return (
-    <FloatShell title={t("ch.rule.bindingTitle")} width={520} height={380} onClose={() => closePanel(BINDING_KEY)}>
+    <FloatShell title={t("ch.rule.bindingTitle")} floatKey={BINDING_KEY} width={520} height={380} onClose={() => closePanel(BINDING_KEY)}>
       <BindingPanel compact />
     </FloatShell>
   );
@@ -424,7 +424,7 @@ export function RuleFace() {
   const gate = useGate(RULE_KEY, "float");
   if (!gate) return null;
   return (
-    <FloatShell title={t("ch.rule.panelTitle")} width={680} height={560} onClose={() => closePanel(RULE_KEY)}>
+    <FloatShell title={t("ch.rule.panelTitle")} floatKey={RULE_KEY} width={680} height={560} onClose={() => closePanel(RULE_KEY)}>
       <div style={{ padding: "4px 2px" }}>
         <BindingPanel compact />
         <div style={{ borderTop: "1px solid var(--border)", margin: "6px 0" }} />

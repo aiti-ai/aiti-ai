@@ -40,7 +40,7 @@ export function CloneFace() {
   const tgt = useTarget();
   if (!gate || !tgt) return null;
   return (
-    <FloatShell title={t("ch.clone.title", { name: tgt.repo.displayPath || tgt.repo.path })} width={520} height={480} onClose={() => closePanel(CLONE_KEY)}>
+    <FloatShell title={t("ch.clone.title", { name: tgt.repo.displayPath || tgt.repo.path })} floatKey={CLONE_KEY} width={520} height={480} onClose={() => closePanel(CLONE_KEY)}>
       <CloneForm key={`${tgt.provider}:${tgt.repo.id}`} target={tgt} onDone={() => closePanel(CLONE_KEY)} />
     </FloatShell>
   );
