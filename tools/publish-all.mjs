@@ -72,13 +72,18 @@ function contentHash(pkgDir) {
     try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       const p = join(d, e.name);
+      // Skip by NAME before looking at the type: CI symlinks each extension's node_modules to the
+      // shared build root, and a symlink reports isDirectory() === false — the name then fell into
+      // the file branch and entered the hash, so the same source hashed differently on the runner
+      // than in a checkout (2026-12-12: local 10291751… vs CI 51aaf4e0… for aiti-extman 0.1.27).
+      // The same guard covers a symlinked dist/ and any dangling link.
+      if (["node_modules", ".git", "__pycache__", "vendor", "dist", ".aiti-trace"].includes(e.name)) continue;
       if (e.isDirectory()) {
         // dist 排除：构建产物是源码的派生物（vite 确定性构建），哈希只算源码——
         // 否则「哈希先于构建计算 + 构建刷新 dist」会导致每次发布哈希漂移、永远追不平
         // .aiti-trace 排除：本机 git-trace 运行时写入的 git 元数据副本（gitignored），
         // 只存在于有 git 活动的机器上 —— 算进哈希会让本地与 CI 永远不一致
         // （2026-12-11 实测：本地 ac6945b5 vs CI e6c3965a，同一份源码）
-        if (["node_modules", ".git", "__pycache__", "vendor", "dist", ".aiti-trace"].includes(e.name)) continue;
         collect(p);
       } else {
         if (/\.tgz$|\.log$|\.tsbuildinfo$/.test(e.name)) continue;
