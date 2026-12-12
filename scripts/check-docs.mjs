@@ -231,7 +231,6 @@ export const DOC_PAIRS = [
   ["docs/index.md", "docs/index.zh-CN.md"],
   ["docs/extensions.md", "docs/extensions.zh-CN.md"],
   ["docs/fork-divergences.md", "docs/fork-divergences.zh-CN.md"],
-  ["docs/release.md", "docs/release.zh-CN.md"],
 ];
 
 export function structureWarnings(root, pairs = DOC_PAIRS) {

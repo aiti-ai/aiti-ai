@@ -183,6 +183,7 @@ npx @aiti-ai/pi-web@latest
 
 ## Notes
 
+- **Versions**: releases carry a Debian-style build suffix — `X.Y.Z-aiti.N`, where `X.Y.Z` is the upstream core version the build is based on and `N` counts fork rebuilds. Ordering follows dpkg semantics, not strict semver (`0.22.1-aiti.2 > 0.22.1-aiti.1 > 0.22.1`; `0.22.2 > 0.22.1-aiti.3`).
 - **Agent data**: Pi Web reads pi data from `~/.pi/agent` by default, including session files under `sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`. Set `PI_CODING_AGENT_DIR` to use another pi agent directory.
 - **Filesystem access**: Pi Web must be able to read the agent data directory and the working directories recorded by its sessions. Run Pi Web in the same filesystem environment as pi when sharing existing sessions.
 - **Shared configuration**: the Models panel uses pi's model, settings, and credential storage, so changes are visible to both interfaces. An open session applies a saved edit of its model when you select the model again.
@@ -300,7 +301,7 @@ The bundled extension tier is this fork's main addition: read [docs/extensions.m
 
 Before starting on a feature, read [Contributing](https://github.com/aiti-ai/aiti-ai/blob/main/CONTRIBUTING.md) for what is in scope and the pull request checklist.
 
-Contributor guides: [Documentation index](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.md), [Extensions](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.md), [Fork divergences](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.md), [Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md) and [Release process](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.md).
+Contributor guides: [Documentation index](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.md), [Extensions](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.md), [Fork divergences](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.md), [Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md).
 
 ## Repository Layout
 

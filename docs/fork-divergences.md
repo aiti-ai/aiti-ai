@@ -22,17 +22,13 @@ areas that have regressed after past merges.
 ## 2. Versioning and releases
 
 - Versions are `X.Y.Z-aiti.N`: `X.Y.Z` is the upstream core version the build is based on and `N`
-  counts fork rebuilds. Ordering is dpkg-style, not strict semver; bare `X.Y.Z` is rejected by
-  `scripts/release-tag.mjs`.
-- Release notes are written and user-confirmed **before** the version bump, and carry bilingual
-  Highlights (`### 中文` + `### English`). `scripts/release-tag.mjs` refuses to tag without the
-  confirmation marker.
+  counts fork rebuilds. Ordering is dpkg-style, not strict semver.
 - Publishing is CI-only and staged: npm goes out under the `next` dist-tag, Docker images are
   pushed without `latest`, GitHub Releases are created with `--latest=false`; a final
   `promote-release.yml` run moves `latest` for npm, Docker and the GitHub Release. Upstream
   publishes straight to `latest`.
 - The public release notes never describe security incidents, leaked hosts, withdrawn builds or
-  vulnerability details. See [docs/release.md](./release.md).
+  vulnerability details.
 
 ## 3. Extension runtime
 

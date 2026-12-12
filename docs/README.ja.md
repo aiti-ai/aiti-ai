@@ -174,7 +174,7 @@ npm run lint
 
 新機能に取りかかる前に、[Contributing](https://github.com/aiti-ai/aiti-ai/blob/main/CONTRIBUTING.md) で対象範囲とプルリクエスト前のチェック項目を確認してください。
 
-コントリビューター向けガイド：[Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md) と [Release process](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.md)。
+コントリビューター向けガイド：[Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)。
 
 ## リポジトリ構成
 

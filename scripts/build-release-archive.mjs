@@ -18,7 +18,7 @@
 // 两种模式：
 //   --from-tgz <path>  复用已打好的 npm tgz（CI：prepare job 的平台无关构建产物）
 //   （无参）            本地自包含：git archive HEAD → 隔离 staging 完整构建 → pack → 闭包
-//                      （同 build-bundled-package.mjs 的隔离语义，工作树状态无关）
+//                      (isolated: built from a HEAD snapshot, independent of the work tree)
 //
 // 用法：
 //   node scripts/build-release-archive.mjs                     # 完整构建，输出双格式资产 + .sha256
@@ -237,7 +237,7 @@ if (!POSTPROCESS_ONLY) {
     if (!lockPath) throw new Error("--from-tgz 模式必须配 --lock（npm pack 硬排除 lock）");
     console.log(`[release] 复用 npm tgz: ${tgzPath}`);
   } else {
-    // 隔离完整构建（build-bundled-package.mjs 同语义）：HEAD 快照 → 构建 → pack
+    // Isolated full build: HEAD snapshot → build → pack
     run(`git archive HEAD | tar -x -C ${JSON.stringify(stage)}`, REPO, "git archive HEAD → staging");
     if (!lockPath) lockPath = join(stage, "package-lock.json");
     // --include=dev：build 需要 devDeps（typescript —— next 用它把 tsconfig paths 变成

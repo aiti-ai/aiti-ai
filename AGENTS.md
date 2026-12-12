@@ -41,11 +41,7 @@ Fork releases use the Debian/Ubuntu-style build suffix, never bare versions:
 - Fork version = `X.Y.Z-aiti.N` where `X.Y.Z` is the **upstream core version** the build is based on; rebuilds increment `N`. Bare `X.Y.Z` is legacy and rejected by the release guard.
 - Ordering is dpkg semantics, not semver: the upstream core dominates and the suffix only breaks ties (`0.16.0-aiti.2 > 0.16.0-aiti.1 > 0.16.0`; `0.16.1 > 0.16.0-aiti.3`). All consumers implement this ordering — do not "fix" it to strict semver.
 - tag = `v<version>`; the npm package version and the `latest` dist-tag carry the same string.
-- The **sole release entry point** is `node scripts/release-tag.mjs` (guard: version must be `X.Y.Z-aiti.N`, tag must not exist anywhere, working tree must be clean; `--dry-run` / `--suggest` / `--force` to exempt a dirty tree). Never `git tag` by hand.
-- Full design and rationale: [docs/release.md](docs/release.md) and [docs/fork-divergences.md](docs/fork-divergences.md).
-- **Release notes come first, user-confirmed** (2026-11-29): draft `releases/v<version>.md` before bumping the version, show it to the user, and add `<!-- release-notes-confirmed-by-user -->` only after explicit confirmation. `scripts/release-tag.mjs` refuses to tag without that marker and without bilingual Highlights (`### 中文` + `### English`). GitHub/Gitee Release bodies open with those bilingual Highlights; the change lists below stay English.
-- **Release notes are public**: write user-facing capability text only. Never describe security incidents (leaked hosts, redaction events, rewritten history), withdrawn/unpublished builds, or vulnerability details (`fix(security)`, CVE ids, bypasses). `scripts/draft-release-notes.mjs` drops such commits automatically, and a release-notes gate fails the build when a published note file mentions them.
-- npm publishing: CI-only. `publish-npm.yml` (all `@aiti-ai/*`, `next` dist-tag) and `publish.yml` (main package, `next`) run on GitHub Actions with OIDC trusted publishing; `promote-release.yml` is the only path to `latest`. There is no local publish script — the old `npm run release` was removed.
+- Releases are cut from a `v<version>` tag; publishing runs in CI only (workflow dispatch), and `latest` moves after the release is verified. Do not publish this package locally.
 
 ---
 

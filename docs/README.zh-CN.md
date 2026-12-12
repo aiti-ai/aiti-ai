@@ -225,7 +225,7 @@ npm run lint
 
 开始做新功能之前，请先阅读[参与贡献](https://github.com/aiti-ai/aiti-ai/blob/main/docs/CONTRIBUTING.zh-CN.md)，了解哪些改动在范围内以及提交 PR 前的检查项。
 
-贡献者文档：[文档索引](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.zh-CN.md)、[扩展](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)、[与上游的差异](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)、[国际化](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)和[发布流程](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.zh-CN.md)。
+贡献者文档：[文档索引](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.zh-CN.md)、[扩展](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)、[与上游的差异](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)和[国际化](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)。
 
 ## 仓库结构
 

@@ -15,10 +15,9 @@
 
 ## 2. 版本与发布
 
-- 版本号是 `X.Y.Z-aiti.N`：`X.Y.Z` 是所基于的上游核心版本，`N` 是 fork 重建序号。排序按 dpkg 语义而非严格 semver；裸 `X.Y.Z` 会被 `scripts/release-tag.mjs` 拒绝。
-- 发布说明在 bump 版本**之前**写好并经用户确认，含中英双语 Highlights（`### 中文` + `### English`）。缺少确认标记时 `scripts/release-tag.mjs` 拒绝打 tag。
+- 版本号是 `X.Y.Z-aiti.N`：`X.Y.Z` 是所基于的上游核心版本，`N` 是 fork 重建序号。排序按 dpkg 语义而非严格 semver。
 - 发布只走 CI，且分步：npm 先发 `next` dist-tag，Docker 推送不带 `latest`，GitHub Release 以 `--latest=false` 创建；最后由 `promote-release.yml` 统一把 npm、Docker、GitHub Release 的 `latest` 移过去。上游是直接发 `latest`。
-- 公开面发布说明不写安全事件、泄露主机、撤版或漏洞细节。见 [docs/release.md](./release.md)。
+- 公开面发布说明不写安全事件、泄露主机、撤版或漏洞细节。
 
 ## 3. 扩展运行时
 

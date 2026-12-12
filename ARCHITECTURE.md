@@ -191,7 +191,7 @@ npm pack          →  @aiti-ai/pi-web-<ver>.tgz (~16 MB)
                   files whitelist: bin, extensions (+dist, −node_modules), .next,
                   public, patches, next.config.ts
 CI publish        →  registry.npmjs.org under the `next` dist-tag; `latest` moves only
-                  when promote-release.yml runs (see docs/release.md)
+                  when promote-release.yml runs
 release.yml       →  universal archive (aiti-web-v<ver>-universal.tar.xz + .sha256)
 docker/           →  core/full images; install the main package + pi plugins
 ```

@@ -150,7 +150,7 @@ Official images are published by the release workflows, not by pushing a tag:
 - `publish.yml` publishes the thin `ghcr.io/aiti-ai/aiti-ai:<version>` and `<major>.<minor>` image, built `FROM aitiai/pi-web:v<version>-core`.
 - `promote-release.yml` moves `latest` after the release has been verified.
 
-See [docker/README.md](../docker/README.md) for ports, volumes and phases of the `core` / `full` images, and [release.md](./release.md) for the promotion chain. To run a released image instead of building one, replace the `build:` section in `compose.yaml` with:
+See [docker/README.md](../docker/README.md) for ports, volumes and phases of the `core` / `full` images. To run a released image instead of building one, replace the `build:` section in `compose.yaml` with:
 
 ```yaml
     image: aitiai/pi-web:core

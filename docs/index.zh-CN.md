@@ -33,7 +33,6 @@
 |---|---|
 | [docs/fork-divergences.md](./fork-divergences.md) | 与上游有意差异的权威清单，标注每项的实现归属。合并上游或“修正” fork 行为前必读。 |
 | [docs/extensions.md](./extensions.md) | 扩展体系：来源分层、`piWeb` manifest、server/client 拆分、slots 与 services、数据分层、共享库、reconcile、开发循环、发布。 |
-| [docs/release.md](./release.md) | 版本方案、发布产物、notes 政策、仅由 CI 执行的发布链与 `next` → `latest` 晋升。 |
 | [docker/README.md](../docker/README.md) | 官方 `core` / `full` 镜像：快速开始、端口、卷、阶段、构建与发布。另有[中文](../docker/README.zh-CN.md)、[日本語](../docker/README.ja.md)、[Русский](../docker/README.ru.md)。 |
 | [docs/docker.md](./docker.md) | 从本检出构建应用镜像并用 Compose 运行。 |
 

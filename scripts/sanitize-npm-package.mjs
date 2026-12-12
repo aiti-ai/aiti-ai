@@ -7,7 +7,6 @@
 // repo-level sanitization (dev home → /home/pi). Runs as part of `prepack`, so both
 // release paths are covered:
 //   - in-place `npm publish` at the repo root (paths: the repo tree itself)
-//   - scripts/build-bundled-package.mjs (git-archive staging dir under /tmp)
 // Neutral replacement target is /home/pi/workspace/aiti-ai — the same fictional path the
 // docs and the fork-sync sanitization already use.
 //
