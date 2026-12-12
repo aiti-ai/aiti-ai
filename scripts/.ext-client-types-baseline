@@ -1,10 +1,5 @@
 {
   "aiti-acp-agent": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/ext-lazy.tsx:TS2339",
     "aiti-acp-agent/client/src/entry.tsx:TS2322",
     "aiti-acp-agent/client/src/entry.tsx:TS2345",
     "aiti-acp-agent/client/src/entry.tsx:TS2349",
@@ -15,11 +10,6 @@
     "aiti-agent-badge/client/src/agent-meta.ts:TS7053"
   ],
   "aiti-ai-input": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/ext-lazy.tsx:TS2339",
     "aiti-ai-input/client/src/asr-panel.tsx:TS2322",
     "aiti-ai-input/client/src/asr-panel.tsx:TS2352",
     "aiti-ai-input/client/src/components.tsx:TS2322",
@@ -55,10 +45,6 @@
     "aiti-ai-input/client/src/voice-l2.ts:TS2345"
   ],
   "aiti-ai-schedule": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-ai-schedule/client/src/host-shim.ts:TS2322",
     "aiti-ai-schedule/client/src/host-shim.ts:TS2345",
     "aiti-ai-schedule/client/src/schedule-app.tsx:TS2322"
@@ -85,10 +71,6 @@
     "aiti-ai-speek/client/src/host-shim.ts:TS2345"
   ],
   "aiti-ai-usage": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-ai-usage/client/src/entry.tsx:TS2349",
     "aiti-ai-usage/client/src/host-shim.ts:TS2322",
     "aiti-ai-usage/client/src/host-shim.ts:TS2345"
@@ -103,10 +85,6 @@
     "aiti-app-center/client/src/host-shim.ts:TS2345"
   ],
   "aiti-channels": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-channels/client/src/bots.tsx:TS2304",
     "aiti-channels/client/src/bots.tsx:TS2345",
     "aiti-channels/client/src/bots.tsx:TS2353",
@@ -124,10 +102,6 @@
     "aiti-channels/client/src/mgmt-tabs.tsx:TS2554"
   ],
   "aiti-codehub": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-codehub/client/src/clone.tsx:TS2783",
     "aiti-codehub/client/src/scope-tree.tsx:TS2322",
     "aiti-codehub/client/src/scope-tree.tsx:TS2339",
@@ -148,22 +122,12 @@
     "aiti-containers/client/src/entry.ts:TS7006"
   ],
   "aiti-doc-center": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/new-session-cwd.ts:TS2339",
     "aiti-doc-center/client/src/doc-center-app.tsx:TS2322",
     "aiti-doc-center/client/src/doc-center-app.tsx:TS7006",
     "aiti-doc-center/client/src/host-shim.ts:TS2322",
     "aiti-doc-center/client/src/host-shim.ts:TS2345"
   ],
   "aiti-editor": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/new-session-cwd.ts:TS2339",
     "aiti-editor/client/src/editor-app.tsx:TS2786",
     "aiti-editor/client/src/file-dock.tsx:TS2786",
     "aiti-editor/client/src/file-toolbar.tsx:TS2322",
@@ -181,10 +145,6 @@
     "aiti-editor/client/src/move-dialog.tsx:TS2322"
   ],
   "aiti-extman": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-extman/client/src/extman-core.ts:TS7016",
     "aiti-extman/client/src/extman-ui.tsx:TS2783",
     "aiti-extman/client/src/host-shim.ts:TS2322",
@@ -202,26 +162,6 @@
     "aiti-float/client/src/float.ts:TS2774"
   ],
   "aiti-folder": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/git-ops-client/branch-panel.tsx:TS2322",
-    "_shared/git-ops-client/branch-panel.tsx:TS2345",
-    "_shared/git-ops-client/branch-panel.tsx:TS7006",
-    "_shared/git-ops-client/branch-panel.tsx:TS7016",
-    "_shared/git-ops-client/commit-card.tsx:TS7016",
-    "_shared/git-ops-client/git-menu.tsx:TS2345",
-    "_shared/git-ops-client/git-menu.tsx:TS7006",
-    "_shared/git-ops-client/git-menu.tsx:TS7016",
-    "_shared/git-ops-client/graph-art.tsx:TS7016",
-    "_shared/git-ops-client/graph-view.tsx:TS2322",
-    "_shared/git-ops-client/graph-view.tsx:TS2345",
-    "_shared/git-ops-client/graph-view.tsx:TS7006",
-    "_shared/git-ops-client/graph-view.tsx:TS7016",
-    "_shared/git-ops-client/row-menu.tsx:TS2345",
-    "_shared/git-ops-client/row-menu.tsx:TS7016",
-    "_shared/new-session-cwd.ts:TS2339",
     "aiti-folder/client/src/entry.tsx:TS2349",
     "aiti-folder/client/src/entry.tsx:TS2786",
     "aiti-folder/client/src/folder-browser.tsx:TS2322",
@@ -244,9 +184,6 @@
     "aiti-folder/client/src/lib.ts:TS2532"
   ],
   "aiti-git-history": [
-    "_shared/git-ops-client/commit-card.tsx:TS7016",
-    "_shared/git-ops-client/graph-art.tsx:TS7016",
-    "_shared/new-session-cwd.ts:TS2339",
     "aiti-git-history/client/src/app.tsx:TS2322",
     "aiti-git-history/client/src/app.tsx:TS7016",
     "aiti-git-history/client/src/entry.tsx:TS7016",
@@ -254,25 +191,11 @@
     "aiti-git-history/client/src/host-shim.ts:TS2345"
   ],
   "aiti-git-review": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "aiti-folder/client/src/host-shim.ts:TS2322",
-    "aiti-folder/client/src/host-shim.ts:TS2345",
-    "aiti-folder/client/src/lib.ts:TS18048",
-    "aiti-folder/client/src/lib.ts:TS2345",
-    "aiti-folder/client/src/lib.ts:TS2532",
     "aiti-git-review/client/src/host-shim.ts:TS2322",
     "aiti-git-review/client/src/host-shim.ts:TS2345",
     "aiti-git-review/client/src/review-app.tsx:TS18047"
   ],
   "aiti-git-trace": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/new-session-cwd.ts:TS2339",
     "aiti-git-trace/client/src/host-shim.ts:TS2322",
     "aiti-git-trace/client/src/host-shim.ts:TS2345",
     "aiti-git-trace/client/src/panels.tsx:TS18047",
@@ -292,10 +215,6 @@
     "aiti-hotkeys/client/src/panel.tsx:TS2345"
   ],
   "aiti-model-check": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-model-check/client/src/host-shim.ts:TS2322",
     "aiti-model-check/client/src/host-shim.ts:TS2345",
     "aiti-model-check/client/src/model-check-app.tsx:TS18046"
@@ -307,10 +226,6 @@
     "aiti-model-recent/client/src/host-shim.ts:TS2345"
   ],
   "aiti-model-wizard": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-model-wizard/client/src/entry.tsx:TS2349",
     "aiti-model-wizard/client/src/host-shim.ts:TS2322",
     "aiti-model-wizard/client/src/host-shim.ts:TS2345",
@@ -346,10 +261,6 @@
     "aiti-plan-first/client/src/host-shim.ts:TS2345"
   ],
   "aiti-proc-tree": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-proc-tree/client/src/app.tsx:TS2554",
     "aiti-proc-tree/client/src/host-shim.ts:TS2322",
     "aiti-proc-tree/client/src/host-shim.ts:TS2345",
@@ -362,10 +273,6 @@
     "aiti-proc-tree/core.ts:TS7053"
   ],
   "aiti-prompts": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-prompts/client/src/export-dialog.tsx:TS2345",
     "aiti-prompts/client/src/host-shim.ts:TS2322",
     "aiti-prompts/client/src/host-shim.ts:TS2345",
@@ -420,10 +327,6 @@
     "aiti-sheet-univer/client/src/vendor-loader.ts:TS2801"
   ],
   "aiti-subagents": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-subagents/client/src/entry.tsx:TS2322",
     "aiti-subagents/client/src/entry.tsx:TS2339",
     "aiti-subagents/client/src/entry.tsx:TS2345",
@@ -435,10 +338,6 @@
     "aiti-subagents/client/src/host-shim.ts:TS2345"
   ],
   "aiti-sysmon": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-sysmon/client/src/host-shim.ts:TS2322",
     "aiti-sysmon/client/src/host-shim.ts:TS2345",
     "aiti-sysmon/client/src/sysmon-app.tsx:TS2322",
@@ -446,19 +345,11 @@
     "aiti-sysmon/client/src/topchips.tsx:TS7016"
   ],
   "aiti-testagent": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-testagent/client/src/entry.tsx:TS2322",
     "aiti-testagent/client/src/host-shim.ts:TS2322",
     "aiti-testagent/client/src/host-shim.ts:TS2345"
   ],
   "aiti-testagent-native": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-testagent-native/client/src/host-shim.ts:TS2322",
     "aiti-testagent-native/client/src/host-shim.ts:TS2345"
   ],
@@ -471,10 +362,6 @@
     "aiti-toolbox/client/src/toolbox-app.tsx:TS7053"
   ],
   "aiti-ui-env": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "aiti-ui-env/client/src/entry.tsx:TS2349",
     "aiti-ui-env/client/src/host-shim.ts:TS2322",
     "aiti-ui-env/client/src/host-shim.ts:TS2345"
@@ -500,20 +387,12 @@
     "aiti-zcode-agent/client/src/host-shim.ts:TS2345"
   ],
   "demo": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "demo/client/src/entry.tsx:TS2349",
     "demo/client/src/entry.tsx:TS7016",
     "demo/client/src/host-shim.ts:TS2322",
     "demo/client/src/host-shim.ts:TS2345"
   ],
   "service-tunnels": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
     "service-tunnels/client/src/LaunchCard.tsx:TS2322",
     "service-tunnels/client/src/MobileAccessCard.tsx:TS2339",
     "service-tunnels/client/src/MobileAccessCard.tsx:TS7006",
@@ -539,46 +418,6 @@
     "service-tunnels/server/i18n.ts:TS1117"
   ],
   "session-manager": [
-    "_shared/ext-float-dock.ts:TS2304",
-    "_shared/ext-float-dock.ts:TS2339",
-    "_shared/ext-float-dock.ts:TS2724",
-    "_shared/ext-float-dock.ts:TS2769",
-    "_shared/ext-lazy.tsx:TS2339",
-    "_shared/git-ops-client/branch-panel.tsx:TS2322",
-    "_shared/git-ops-client/branch-panel.tsx:TS2345",
-    "_shared/git-ops-client/branch-panel.tsx:TS7006",
-    "_shared/git-ops-client/branch-panel.tsx:TS7016",
-    "_shared/git-ops-client/commit-card.tsx:TS7016",
-    "_shared/git-ops-client/git-menu.tsx:TS2345",
-    "_shared/git-ops-client/git-menu.tsx:TS7006",
-    "_shared/git-ops-client/git-menu.tsx:TS7016",
-    "_shared/git-ops-client/graph-art.tsx:TS7016",
-    "_shared/git-ops-client/graph-view.tsx:TS2322",
-    "_shared/git-ops-client/graph-view.tsx:TS2345",
-    "_shared/git-ops-client/graph-view.tsx:TS7006",
-    "_shared/git-ops-client/graph-view.tsx:TS7016",
-    "_shared/git-ops-client/row-menu.tsx:TS2345",
-    "_shared/git-ops-client/row-menu.tsx:TS7016",
-    "_shared/new-session-cwd.ts:TS2339",
-    "aiti-folder/client/src/folder-browser.tsx:TS2322",
-    "aiti-folder/client/src/folder-browser.tsx:TS2345",
-    "aiti-folder/client/src/folder-browser.tsx:TS2722",
-    "aiti-folder/client/src/folder-browser.tsx:TS2786",
-    "aiti-folder/client/src/folder-browser.tsx:TS7016",
-    "aiti-folder/client/src/folder-dock.tsx:TS2345",
-    "aiti-folder/client/src/folder-dock.tsx:TS2786",
-    "aiti-folder/client/src/git-plan.tsx:TS18004",
-    "aiti-folder/client/src/git-plan.tsx:TS2304",
-    "aiti-folder/client/src/git-plan.tsx:TS7016",
-    "aiti-folder/client/src/git-sync-dialog.tsx:TS2322",
-    "aiti-folder/client/src/git-sync-dialog.tsx:TS7016",
-    "aiti-folder/client/src/git-toolbar.tsx:TS2322",
-    "aiti-folder/client/src/git-toolbar.tsx:TS7016",
-    "aiti-folder/client/src/host-shim.ts:TS2322",
-    "aiti-folder/client/src/host-shim.ts:TS2345",
-    "aiti-folder/client/src/lib.ts:TS18048",
-    "aiti-folder/client/src/lib.ts:TS2345",
-    "aiti-folder/client/src/lib.ts:TS2532",
     "session-manager/client/src/entry.tsx:TS2349",
     "session-manager/client/src/helpers.tsx:TS2322",
     "session-manager/client/src/helpers.tsx:TS2339",
