@@ -67,6 +67,12 @@
       "groupName": "next"
     },
 
+    // TypeScript 7 ships a native compiler whose API is still unstable (no
+    // tsserver, no stable TypeChecker), so typescript-eslint — and everything
+    // built on it, including eslint-config-next — caps the peer range at
+    // <6.1.0. Keep typescript majors out of bot scope until that lands.
+    { "matchPackageNames": ["typescript"], "matchUpdateTypes": ["major"], "enabled": false },
+
     // tts-polyphone crate (Cargo) and Maven package versions move with their
     // own tag-driven release trains; leave them out of bot scope for now.
     { "matchManagers": ["cargo", "maven"], "enabled": false }
