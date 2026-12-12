@@ -80,7 +80,10 @@ function extractText(payload: unknown): string {
 const piTopic = (id: string) => "cmd-" + id;
 const TOPIC_PILIST = "cmd-pilist";
 
-export function createPiCommands(publish?: (type: string, data: Record<string, unknown>) => void) {
+export function createPiCommands(
+  publish?: (type: string, data: Record<string, unknown>) => void,
+  hooks?: { onEntryEnd?: (id: string) => void },
+) {
   const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void; abortBash?: () => void }>();
   const entries = new Map<string, PiCmdEntry>();
   let lastListPublishAt = 0;
@@ -140,6 +143,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     e.endTs = Date.now();
     e.isError = isError;
     pub(piTopic(e.id), { evt: "exit", isError, durationMs: e.endTs - e.startedTs, truncated: e.truncated });
+    try { hooks?.onEntryEnd?.(e.id); } catch { /* viewer teardown must not break the exit path */ }
     publishList();
   }
 

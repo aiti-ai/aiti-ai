@@ -25,6 +25,10 @@ export function indexDir(): string {
   return join(cmdLogsDir(), "index");
 }
 
+export function liveDir(): string {
+  return join(cmdLogsDir(), "live");
+}
+
 export function outputsDir(): string {
   return join(cmdLogsDir(), "outputs");
 }

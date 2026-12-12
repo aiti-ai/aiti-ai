@@ -21,7 +21,9 @@ import {
   plannedPersistPath,
   readIndex,
   readback,
+  removeLive,
   statTeeLogs,
+  writeLive,
   type CmdLogEntry,
 } from "./store.ts";
 
@@ -77,7 +79,7 @@ function resolveEntryId(entries: CmdLogEntry[], id: string): CmdLogEntry | undef
 export default function piCmdLog(pi: any) {
   const pending = new Map<string, PendingCall>();
 
-  pi.on("tool_call", async (event: any) => {
+  pi.on("tool_call", async (event: any, ctx: any) => {
     if (event.toolName !== "bash") return;
     const command = event.input?.command;
     if (typeof command !== "string" || !command) return;
@@ -91,6 +93,16 @@ export default function piCmdLog(pi: any) {
     if (result) {
       event.input.command = result.wrapped;
       pending.set(event.toolCallId, { command, wrapped: result.wrapped, teePaths: result.teeLogs, ts: Date.now() });
+      // Live registry: lets the pi-web viewer tail a running command's tee logs
+      // before the index line exists. Best effort, never blocks the call.
+      void writeLive({
+        ts: new Date().toISOString(),
+        sessionId: String(ctx?.sessionManager?.getSessionId?.() ?? "unknown"),
+        toolCallId: String(event.toolCallId),
+        command,
+        wrapped: result.wrapped,
+        teePaths: result.teeLogs,
+      }).catch(() => {});
     } else {
       pending.set(event.toolCallId, { command, wrapped: command, teePaths: [], ts: Date.now() });
     }
@@ -101,6 +113,7 @@ export default function piCmdLog(pi: any) {
     const rec = pending.get(event.toolCallId);
     pending.delete(event.toolCallId);
     if (!rec) return; // no tool_call seen (invalid args / blocked): nothing to index
+    void removeLive(String(event.toolCallId)).catch(() => {});
 
     try {
       const result = event.result ?? {};

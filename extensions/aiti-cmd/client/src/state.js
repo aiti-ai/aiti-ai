@@ -8,7 +8,7 @@
  * No polling: mutations call notify(); components subscribe and re-render.
  */
 
-export const APPS = /** @type {const} */ (["favorites", "running", "terminal"]);
+export const APPS = /** @type {const} */ (["favorites", "running", "terminal", "fulllog"]);
 
 /** Old single-panel float geometry key (aiti-float persists by `extId:itemId`). */
 const FLOAT_LS_PREFIX = "pi-web:ext-float:v1:";
@@ -28,7 +28,7 @@ function migrateFloatGeometry() {
 export function createStore() {
   const state = {
     /** per-app window open flag (apps coexist; the title-bar switcher only raises the target) */
-    open: { favorites: false, running: false, terminal: false },
+    open: { favorites: false, running: false, terminal: false, fulllog: false },
     /** message-recognition command card (aiti-cmd-detail) */
     detail: null,
     detailBusy: false,
@@ -38,6 +38,8 @@ export function createStore() {
     running: { filter: "live", piView: null },
     /** terminal app: the PTY session currently rendered (a dead session keeps its tail output) */
     terminal: { sessionId: null, title: null },
+    /** fulllog app: the agent bash command followed like tail -f (independent window) */
+    fulllog: { cmdId: null, title: null },
   };
   const listeners = new Set();
   const notify = () => { for (const fn of listeners) { try { fn(); } catch { /* one bad listener must not break the rest */ } } };
@@ -61,6 +63,9 @@ export function createStore() {
       if (payload.focus !== undefined || payload.create !== undefined) {
         state.favorites = { focus: payload.focus ?? null, create: payload.create ?? null };
       }
+    }
+    if (app === "fulllog" && payload.cmdId !== undefined) {
+      state.fulllog = { cmdId: payload.cmdId ? String(payload.cmdId) : null, title: payload.title || null };
     }
     state.open = next;
     notify();

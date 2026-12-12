@@ -6,12 +6,13 @@
  * Layout (all under cmdLogsDir(), 0700 dirs / 0600 files):
  *   index/<sessionId>.jsonl   one JSON line per finalized bash call
  *   outputs/<id>.log          tee captures and persisted pi temp files
+ *   live/<hash>.json          in-flight bash calls (tee paths, removed on end)
  *   .last-clean               cleanup marker (epoch ms)
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, promises as fsp } from "node:fs";
 import { join } from "node:path";
-import { cmdLogsDir, indexDir, outputsDir } from "./paths.ts";
+import { cmdLogsDir, indexDir, liveDir, outputsDir } from "./paths.ts";
 
 export interface TeeLog {
   path: string;
@@ -55,6 +56,43 @@ function safeSegment(value: string): string {
 export async function ensureDirs(): Promise<void> {
   await fsp.mkdir(indexDir(), { recursive: true, mode: DIR_MODE });
   await fsp.mkdir(outputsDir(), { recursive: true, mode: DIR_MODE });
+  await fsp.mkdir(liveDir(), { recursive: true, mode: DIR_MODE });
+}
+
+// ── live registry: what is running right now ────────────────────────────────
+// One JSON file per in-flight bash call, written on tool_call and removed on
+// tool_execution_end. Readers (the aiti-cmd viewer) resolve the file by the
+// same hash, so a running command's tee logs are discoverable before any
+// index line exists. A crashed process leaves the file behind; cleanup drops
+// stale ones after LIVE_TTL_MS.
+
+export interface LiveEntry {
+  ts: string;
+  sessionId: string;
+  toolCallId: string;
+  command: string;
+  wrapped: string;
+  teePaths: string[];
+}
+
+const LIVE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Stable file name for a toolCallId (readers compute the same hash). */
+export function liveFileName(toolCallId: string): string {
+  return `${createHash("sha1").update(String(toolCallId)).digest("hex").slice(0, 16)}.json`;
+}
+
+export function livePath(toolCallId: string): string {
+  return join(liveDir(), liveFileName(toolCallId));
+}
+
+export async function writeLive(entry: LiveEntry): Promise<void> {
+  await ensureDirs();
+  await fsp.writeFile(livePath(entry.toolCallId), JSON.stringify(entry), { mode: FILE_MODE });
+}
+
+export async function removeLive(toolCallId: string): Promise<void> {
+  await fsp.rm(livePath(toolCallId), { force: true });
 }
 
 /** New tee log path for one insertion. */
@@ -185,6 +223,13 @@ export async function cleanupIfDue(now = Date.now()): Promise<boolean> {
     const path = join(indexDir(), name);
     const st = await fsp.stat(path).catch(() => null);
     if (st && now - st.mtimeMs > INDEX_TTL_MS) await fsp.rm(path, { force: true });
+  }
+
+  // Stale live entries (crashed processes never removed them).
+  for (const name of await fsp.readdir(liveDir()).catch(() => [] as string[])) {
+    const path = join(liveDir(), name);
+    const st = await fsp.stat(path).catch(() => null);
+    if (st && now - st.mtimeMs > LIVE_TTL_MS) await fsp.rm(path, { force: true });
   }
 
   // Outputs over the size budget: oldest first, always keep the newest N.
