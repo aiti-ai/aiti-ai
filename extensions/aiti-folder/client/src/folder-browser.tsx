@@ -1080,6 +1080,29 @@ function NestedGitBar(p: {
     } finally { setSyncBusy(false); }
   }, [syncBusy, api, dir, p.onChanged]);
 
+  /** Force push (history rewrite): fetch → backup/<date> at the upstream tip → push it → force. */
+  const runForcePush = useCallback(async (backupName: string): Promise<string | null> => {
+    if (syncBusy) return null;
+    setSyncBusy(true); setToast(null);
+    try {
+      const f = await api.fetch(dir, "origin");
+      if (f.status !== 200) return f.data?.error ?? "HTTP " + f.status;
+      const r0 = await api.refs(dir);
+      const up = String(r0.data?.branchMeta?.[String(r0.data?.current || "")]?.up || "");
+      if (!up) return ct("git.forcePushNoUpstream");
+      const mk = await api.branchCreate(dir, backupName, up, false);
+      if (mk.status !== 200) return mk.data?.error ?? "HTTP " + mk.status;
+      const bp = await api.push(dir, { remote: "origin", branch: backupName });
+      if (bp.status !== 200) return bp.data?.error ?? "HTTP " + bp.status;
+      const fp = await api.push(dir, { force: true });
+      if (fp.status !== 200) return fp.data?.error ?? "HTTP " + fp.status;
+      setToast({ ok: ct("git.forcePushDone", { backup: backupName }) });
+      git.refresh();
+      p.onChanged();
+      return null;
+    } finally { setSyncBusy(false); }
+  }, [syncBusy, api, dir, p.onChanged]);
+
   const toggleMenu = (e: any) => {
     e.stopPropagation();
     if (menuOpen) { setMenuOpen(false); return; }
@@ -1171,7 +1194,7 @@ function NestedGitBar(p: {
         <CommitPlanDialog root={dir} git={git} onClose={() => setPlanOpen(false)} />
       ) : null}
       {syncOpen ? (
-        <SyncDialog root={dir} onRun={runSyncPlan} onClose={() => setSyncOpen(false)} />
+        <SyncDialog root={dir} onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncOpen(false)} />
       ) : null}
     </div>
   );

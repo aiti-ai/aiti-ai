@@ -789,3 +789,54 @@ test("merge-base: common ancestor / <2 refs 400 / injection ref rejected", async
   const bad = await call(["git", "merge-base"], { cwd: repo, refs: ["main", "HEAD;rm -rf /"] });
   assert.ok(bad.status >= 400, "injection-looking ref rejected");
 });
+
+// ── force push (history rewrite): rejected fast-forward → dated backup branch → overwrite ──
+
+test("push: 分叉被拒 → force-with-lease 覆盖（fetch 后），备份分支保留旧上游", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-force-"));
+  const bare = join(dir, "origin.git");
+  execFileSync("git", ["init", "--bare", "-b", "main", bare]);
+  const work = join(dir, "w");
+  execFileSync("git", ["clone", bare, work]);
+  const g = (args, cwd = work) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  g(["config", "user.email", "p@t.local"]);
+  g(["config", "user.name", "p"]);
+  writeFileSync(join(work, "f.txt"), "1\n");
+  g(["add", "-A"]);
+  g(["commit", "-m", "c1"]);
+  g(["push", "-u", "origin", "main"]);
+
+  // Upstream moves on from another clone (the commit our rewritten history drops).
+  const other = join(dir, "o");
+  execFileSync("git", ["clone", bare, other]);
+  const go = (args) => execFileSync("git", args, { cwd: other, encoding: "utf8" });
+  go(["config", "user.email", "o@t.local"]);
+  go(["config", "user.name", "o"]);
+  writeFileSync(join(other, "o.txt"), "o\n");
+  go(["add", "-A"]);
+  go(["commit", "-m", "upstream-only"]);
+  go(["push", "origin", "main"]);
+  const upstreamTip = go(["rev-parse", "HEAD"]).trim();
+
+  // Local rewrite (amend) → diverged; fetch updates origin/main for the lease.
+  writeFileSync(join(work, "f.txt"), "1-rewritten\n");
+  g(["commit", "-a", "--amend", "-m", "c1 (rewritten)"]);
+  const rewritten = g(["rev-parse", "HEAD"]).trim();
+  await call(["git", "fetch"], { cwd: work });
+
+  const plain = await call(["git", "push"], { cwd: work });
+  assert.equal(plain.status, 500, "non-fast-forward push is rejected");
+  assert.match(String(plain.body?.error || ""), /push 失败/);
+
+  const mk = await call(["git", "branch-create"], { cwd: work, name: "backup/2026-12-12-0751", from: "origin/main", checkout: false });
+  assert.equal(mk.status, 200);
+  const bp = await call(["git", "push"], { cwd: work, remote: "origin", branch: "backup/2026-12-12-0751" });
+  assert.equal(bp.status, 200, "backup branch reaches the remote");
+
+  const fp = await call(["git", "push"], { cwd: work, force: true });
+  assert.equal(fp.status, 200, "force push overwrites upstream");
+  assert.equal(g(["rev-parse", "refs/remotes/origin/main"]).trim(), rewritten);
+  // The dropped upstream commit is recoverable from the pushed backup branch.
+  assert.equal(g(["rev-parse", "refs/remotes/origin/backup/2026-12-12-0751"]).trim(), upstreamTip);
+  rmSync(dir, { recursive: true, force: true });
+});
