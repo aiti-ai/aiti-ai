@@ -411,3 +411,41 @@ export function extDepStates(dir: string, depNames: string[]): Record<string, De
   }
   return out;
 }
+
+/**
+ * Argv for the explicit "upgrade a satisfied dependency anyway" path.
+ *
+ * `npm install` keeps whatever version the lockfile already satisfies, which is why a range that
+ * is merely satisfied (say `^0.1.39` with 0.1.44 on disk) never moves to 0.1.46. `npm update`
+ * re-resolves WITHIN the declared range and rewrites the lock — that is the correct primitive for
+ * "there is a newer version inside the range we already promised". When the caller names a version
+ * the range cannot express, we install that exact spec and save it as the floor for this boot.
+ */
+export function forceUpgradeArgs(name: string, version?: string): string[] {
+  const root = sharedRoot();
+  const base = ["--prefix", root, "--omit=dev", "--legacy-peer-deps", "--no-audit", "--no-fund"];
+  if (!version) return ["update", name, ...base];
+  return ["install", `${name}@${version}`, ...base, "--save-exact"];
+}
+
+/** Newest version inside the declared range (default), or an exact override. */
+export async function forceUpgrade(name: string, version?: string): Promise<{ ok: boolean; name: string; version?: string; output?: string; error?: string }> {
+  try {
+    const { stdout, stderr } = await runNpm(forceUpgradeArgs(name, version), sharedRoot());
+    lastResult = null;
+    return {
+      ok: true,
+      name,
+      ...(version ? { version } : {}),
+      output: (stderr || stdout || "").split("\n").filter(Boolean).slice(-6).join("\n"),
+    };
+  } catch (e) {
+    const err = e as { stderr?: string; stdout?: string; message?: string };
+    return {
+      ok: false,
+      name,
+      ...(version ? { version } : {}),
+      error: (err.stderr || err.stdout || err.message || String(e)).split("\n").filter(Boolean).slice(-6).join("\n"),
+    };
+  }
+}
