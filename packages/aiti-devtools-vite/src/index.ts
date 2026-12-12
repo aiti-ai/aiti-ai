@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Plugin, ViteDevServer, IndexHtmlTransformContext } from "vite";
-import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets, htmlInjectMiddleware, bridgeDataDir, type ResolvedEndpoints, type StaticFile } from "@aiti-ai/aiti-devtools-core";
+import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets, htmlInjectMiddleware, bridgeDataDir, type ResolvedEndpoints, type StaticFile } from "../../aiti-devtools-core/src/index.ts";
 
 export interface AitiDevtoolsMcpOptions {
   /** 启动自动注册 MCP 到 agent 工具（默认 true） */
@@ -98,7 +98,8 @@ export function aitiDevtools(opts: AitiDevtoolsOptions = {}): Plugin {
     const r = registerMcp({
       url: e.mcpUrl,
       serverName: name,
-      targets: m.targets === false ? undefined : (m.targets || "auto"),
+      // unreachable-`false` case already returned above
+      targets: m.targets || "auto",
       configPaths: m.configPaths || [],
       projectDir: server.config.root,
       dryRun: !!m.dryRun,
@@ -139,8 +140,10 @@ export function aitiDevtools(opts: AitiDevtoolsOptions = {}): Plugin {
       mount(server);
     },
     configurePreviewServer(server) {
-      injectHtml(server);
-      mount(server);
+      // preview only needs the middleware surface the two helpers touch
+      const dev = server as unknown as ViteDevServer;
+      injectHtml(dev);
+      mount(dev);
     },
     transformIndexHtml(html, ctx) {
       const inject = opts.inject === false ? false : true;

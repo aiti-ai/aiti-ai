@@ -48,7 +48,7 @@ import { createTaskListMirror, type TaskEntry } from "@aiti-ai/ext-shared/task-l
 // kind 裁决 + pending 账本（sidecar 落盘/重建重发）+ 答案→CC 线协议换算。
 import {
   createInteractionLedger, deriveAskKind,
-  type InteractionAnswer, type InteractionRecord,
+  type InteractionAnswer, type InteractionQuestion, type InteractionRecord,
 } from "@aiti-ai/ext-shared/agent-interaction";
 // 冷恢复工具行回放共享口径（权威源 _shared/seed-tool.ts；D18 四家归一，含空结果占位文案）
 import { createSeedToolReplay, EMPTY_TOOL_ERROR, EMPTY_TOOL_OUTPUT } from "@aiti-ai/ext-shared/seed-tool";
@@ -213,7 +213,8 @@ async function parseExternalSession(
 // ============================================================================
 
 type Listener = (event: Record<string, unknown>) => void;
-interface SessionCapabilitiesLike extends Record<string, boolean> {}
+// capability values also carry string payloads (e.g. gateway: "env-restart")
+interface SessionCapabilitiesLike extends Record<string, boolean | string> {}
 
 /** 按 \n 切行的字节级 reader（跨 chunk 多字节字符安全）。⚠ 导出仅为单测可达（qoder-hardening）。 */
 export function lineReader(
@@ -1155,6 +1156,8 @@ export class QoderHandle {
   /** initialize→session/new|load 完成前不受理 prompt：等待者挂 Promise（事件驱动，非轮询）。 */
   private sessionReady = false;
   private readyWaiters: Array<() => void> = [];
+  /** Host-index seed for an adopted session; mergeSourceHistory consumes it once. */
+  sourceHistory: unknown[] | null = null;
   /** Hosting restart: replace partial live history with the previous handle's full copy. */
   restoreHistory(messages: unknown[]): void {
     if (!Array.isArray(messages) || messages.length <= this.liveHistory.length) return;
@@ -1834,10 +1837,10 @@ export class QoderHandle {
         if (this.desiredPermissionMode && this.permissionMode !== this.desiredPermissionMode) {
           this.noteDesiredModeDrift(String(this.permissionMode ?? ""));
         }
-        return { outcome: { outcome: "selected", optionId } };
+        return Promise.resolve({ outcome: { outcome: "selected", optionId } });
       }
     }
-    this.interactions.open({ requestId, kind, toolName, input, ...(questions ? { questions } : {}), ...(plan ? { plan } : {}) });
+    this.interactions.open({ requestId, kind, toolName, input, ...(questions ? { questions: questions as InteractionQuestion[] } : {}), ...(plan ? { plan } : {}) });
     const waiterEntry = { rawId, allowOpt, denyOpt };
     this.permissionWire.set(requestId, waiterEntry);
     this.flushWire();

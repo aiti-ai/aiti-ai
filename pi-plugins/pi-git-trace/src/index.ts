@@ -20,6 +20,8 @@ interface MinimalSessionManager {
   getSessionId?(): string;
   getSessionFile?(): string | undefined;
   getLeafEntry?(): { id?: string } | undefined;
+  /** Session history entries (extension event subscription path). */
+  getEntries?(): Array<{ id?: string; message?: unknown }>;
 }
 
 interface MinimalCtx {
@@ -114,8 +116,8 @@ export default function piGitTrace(pi: MinimalPi): void {
       autoInit: cfg.autoInit !== false,
       autoInitMaxFiles: Number(cfg.autoInitMaxFiles) || 2000,
       seedCommonIgnores: cfg.seedCommonIgnores === true,
-      // [P2-3] 接通 config.json 的 5 个此前死开关
-      excludeExtra: cfg.excludeExtra,
+      // [P2-3] wire up the 5 previously dead config.json switches (config key trace.excludeExtra → engine extraExcludes)
+      extraExcludes: cfg.excludeExtra,
       includeExtra: cfg.includeExtra,
       builtinExcludes: cfg.builtinExcludes,
       maxFileKB: cfg.maxFileKB,
@@ -185,10 +187,10 @@ export default function piGitTrace(pi: MinimalPi): void {
         return null;
       }
     },
-    async end(recordId: string | null, info: { outcome: "accepted" | "rolledback"; projectDir?: string; sandboxDir?: string; summary?: string; files?: string[]; deletions?: string[]; conflicts?: string[]; mission?: string | null }): Promise<void> {
+    async end(recordId: string | null, info: { outcome: "accepted" | "rolledback"; summary?: string; sandbox?: string; files?: string[]; deletions?: string[]; conflicts?: string[]; mission?: string | null }): Promise<void> {
       try {
         const e = await ensureEngine();
-        await e?.planRecordEnd(recordId, info ?? {});
+        await e?.planRecordEnd(recordId, info);
       } catch { /* 记账失败不影响采认主流程 */ }
     },
     async note(info: { outcome?: "discarded"; projectDir?: string; sandboxDir?: string; summary?: string }): Promise<void> {

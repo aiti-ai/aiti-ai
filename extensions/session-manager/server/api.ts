@@ -65,6 +65,10 @@ export interface ExtApiCtx {
   services?: {
     get?: <T = unknown>(key: string) => T | undefined;
   };
+  /** Cross-extension session backend registry (framework ctx.sessionProviders; used to open external agent sessions). */
+  sessionProviders: {
+    open(id: string, opts?: { cwd?: string; name?: string }): Promise<unknown>;
+  };
 }
 
 /**
@@ -1070,8 +1074,8 @@ async function buildJsonExportPayload(ctx: ExtApiCtx, id: string): Promise<
   const { agent } = splitExtId(id);
   if (agent !== "pi") {
     const ext = await parseExtSession(ctx, id);
-    if (!ext.ok) return ext;
-    return { ok: true, kind: "ext", agent: ext.agent, label: ext.agentLabel, file: ext.file, meta: ext.meta, messages: ext.messages };
+    if (ext.ok === false) return ext;
+    return { ok: true as const, kind: "ext" as const, agent: ext.agent, label: ext.agentLabel, file: ext.file, meta: ext.meta, messages: ext.messages };
   }
   const row = runtime(ctx.configDir).index.getSession(id);
   if (!row) return { ok: false, status: 404, error: "not found" };
@@ -1619,7 +1623,7 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       // read-only viewer payload for one external session (?id=claude:<uuid>)
       const id = ctx.searchParams.get("id") ?? "";
       const ext = await parseExtSession(ctx, id);
-      if (!ext.ok) return json({ error: ext.error }, ext.status);
+      if (ext.ok === false) return json({ error: ext.error }, ext.status);
       const imported = runtime(ctx.configDir).settings.extImports?.[id] ?? null;
       return json({ id, agent: ext.agent, label: ext.agentLabel, meta: ext.meta, messages: ext.messages, importedSessionId: imported?.sessionId ?? null });
     }
@@ -1642,7 +1646,7 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       try { dirStat = await fsp.stat(dirAbs); } catch { return json({ error: "directory not found" }, 400); }
       if (!dirStat.isDirectory()) return json({ error: "not a directory" }, 400);
       const built = await buildJsonExportPayload(ctx, id);
-      if (!built.ok) return json({ error: built.error }, built.status);
+      if (built.ok === false) return json({ error: built.error }, built.status);
       const payload = {
         format: "pi-web/session-export@1",
         exportedAt: new Date().toISOString(),
@@ -1677,7 +1681,7 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       const id = typeof body?.id === "string" ? body.id : "";
       const resolved = resolveExtId(ctx.configDir, id);
       if (!resolved) return json({ ok: false, reason: "unknown_agent" }, 400);
-      const cwd = typeof body?.cwd === "string" && body.cwd ? body.cwd : "";
+      let cwd = typeof body?.cwd === "string" && body.cwd ? body.cwd : "";
       if (!cwd) {
         // 尊重会话原 cwd：调用方未带时从适配器元数据取（避免后端回退到
         // pi-web 进程 cwd —— 对 cursor 这类按工作区隔离历史的 CLI 会造成分叉）

@@ -31,7 +31,7 @@ export interface GatewayUsageRow {
 }
 
 type IngestService = { ingestGateway(rows: GatewayUsageRow[]): unknown };
-let servicesLookup: (() => any) | null = null;
+let servicesLookup: ((key: string) => any) | null = null;
 
 /** Called from startup with ctx.services (lazy lookup each call — reload-safe). */
 export function setIngestSource(services: unknown): void {

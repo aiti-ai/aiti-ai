@@ -81,7 +81,10 @@ let hostSvc: any = null; // DI 方案 P1：startup 捕获 ctx.services（session
 // ============================================================================
 
 type Listener = (event: Record<string, unknown>) => void;
-interface SessionCapabilitiesLike extends Record<string, boolean> {}
+interface SessionCapabilitiesLike {
+  [key: string]: boolean | "none" | "env-restart" | "rpc";
+  gateway?: "none" | "env-restart" | "rpc";
+}
 
 /** ~/.codex/config.toml 的 model 键（CLI 不带 -m 时的真实默认；读不到→null）。 */
 function codexConfiguredDefault(): string | null {
@@ -977,12 +980,18 @@ export default {
           label: string;
           agentKey?: string;
           priority?: number;
+          /** CLI process spawned by pi-web → core may idle-reap it (E6). */
+          reapable?: boolean;
+          /** Availability snapshot: false = CLI missing (dropdown greys the entry out). */
+          available?: boolean;
+          installHint?: string;
           maxCapabilities: SessionCapabilitiesLike;
+          listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
+          refreshModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           createSession(options: {
             sessionId?: string;
             cwd?: string;
             model?: { provider: string; id: string };
-            listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           }): Promise<CodexHandle>;
         }): string;
       };

@@ -56,14 +56,17 @@ try {
 // 自暴露告警按事件驱动（mount + focus/visibility/online），无需脉冲。
 
 export default function register(ctx: {
-  h: unknown;
-  useState: unknown;
-  useEffect: unknown;
-  useRef: unknown;
-  useCallback: unknown;
-  useMemo: unknown;
+  // Host render primitives: typed here so destructured locals stay callable (the other
+  // extensions type ctx as Record<string, any>; this file spells the fields out instead).
+  h: (...args: any[]) => any;
+  useState: <T>(initial: T | (() => T)) => [T, (v: T | ((prev: T) => T)) => void];
+  useEffect: (fn: () => unknown, deps?: unknown[]) => void;
+  useRef: <T>(v: T) => { current: T };
+  useCallback: <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => T;
+  useMemo: <T>(fn: () => T, deps?: unknown[]) => T;
   apiUrl: (p: string) => string;
-  registerItems: (slot: string, items: Array<{ id: string; render: (props: Record<string, unknown>) => unknown; meta?: Record<string, unknown> }>) => void;
+  // render is optional: declarative (pre-materialization) items register meta only.
+  registerItems: (slot: string, items: Array<{ id: string; render?: (props: Record<string, unknown>) => unknown; meta?: Record<string, unknown> }>) => void;
   [key: string]: unknown;
 }) {
   // 1) 先把 ctx 交给 shim（react hooks / apiUrl / i18n 委托）

@@ -156,7 +156,7 @@ function renderWatch(props?: any, face?: string): any { bindSession(props);
         <button style={{ ...btnStyle, padding: "3px 8px" }} title={t("directoryPicker.selectDirectory")} aria-label={t("directoryPicker.selectDirectory")} onClick={() => setPickerFor("cwd")}>
           <FolderSvg/>
         </button>
-        <button style={btnStyle} onClick={resolve}>resolve</button>
+        <button style={btnStyle} onClick={() => resolve()}>resolve</button>
       </div>
       {config ? (
         <div>

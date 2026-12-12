@@ -72,14 +72,14 @@ function App({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [tagList, setTagList] = useState<any>(null);
   const [encStatus, setEncStatus] = useState<any>(null);
 
-  const load = useCallback(async (t: string) => {
+  const load = useCallback(async (tab: string) => {
     if (!open) return;
     setBusy(true); setMsg("");
     try {
-      const ep = t === "status" ? "/status" : t === "log" ? "/log?n=15" : t === "selfcheck" ? "/selfcheck" : "/config";
+      const ep = tab === "status" ? "/status" : tab === "log" ? "/log?n=15" : tab === "selfcheck" ? "/selfcheck" : "/config";
       const r = await api(ep);
       setData(await r.json());
-      if (t === "config") { try { setEncStatus(await (await api("/key")).json()); } catch {} }
+      if (tab === "config") { try { setEncStatus(await (await api("/key")).json()); } catch {} }
     } catch (e: any) { setMsg(t("加载失败：") + (e.message || e)); }
     setBusy(false);
   }, [open]);

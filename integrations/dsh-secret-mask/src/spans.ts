@@ -6,8 +6,18 @@
  * entering a step (the aiti-devtools-dsh pre-step pattern).
  */
 
-import { applyFixedRules, registerRuleMatches, registerWeakCandidates, type WeakCandidate } from "@aiti-ai/secret-mask-core";
+import { applyFixedRules, registerRuleMatches, registerWeakCandidates } from "@aiti-ai/secret-mask-core";
 import type { ContentBlock, Message, SessionState, TextBlock, UserMessage } from "./dsh-types.ts";
+
+/** Local mirror of core's WeakCandidate (declared type-only in the core source). */
+interface WeakCandidate {
+  key: string;
+  value: string;
+  /** Value is in the common weak-password dictionary. */
+  dictionary: boolean;
+  /** Registered automatically (dictionary hit or auto mode). */
+  registered?: boolean;
+}
 
 export interface TextSpan {
   block: TextBlock;
@@ -25,7 +35,9 @@ export function isTextBlock(block: unknown): block is TextBlock {
 /** All text blocks of one message (the only spans we ever read or rewrite). */
 export function textBlocks(message: Message): TextBlock[] {
   if (!message || !Array.isArray(message.content)) return [];
-  return message.content.filter(isTextBlock);
+  // TextBlock (an interface) has no implicit index signature, so the isTextBlock guard
+  // does not satisfy Array.filter's `S extends T` constraint; every hit is a TextBlock.
+  return message.content.filter(isTextBlock) as unknown as TextBlock[];
 }
 
 export interface BlockRewrite {

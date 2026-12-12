@@ -25,7 +25,9 @@ import {
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { ImageViewer } from "./image-viewer";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
-import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
+import { FileTypeIcon as FileTypeIconBase } from "@aiti-ai/ext-shared/file-type-icons";
+// FileTypeIconBase is typed `unknown`-returning (host h() flavor); retype so TSX accepts it.
+const FileTypeIcon = FileTypeIconBase as (props: { name: string; size?: number; dir?: boolean; tint?: boolean }) => any;
 import { estimateDataUrlBytes, guessImageExt } from "./lib";
 
 const FLOAT_KEY = "aiti-editor:image-preview";

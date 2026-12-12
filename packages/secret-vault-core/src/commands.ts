@@ -18,7 +18,7 @@ import { formatEntryLine, mountAlias } from "./tools.ts";
 
 export interface VaultCommandState {
   store: VaultStore;
-  registry: Registry;
+  registry: InstanceType<typeof Registry>; // bundle class: no direct instance type (TS2749)
   sessionId: string;
   cwd: string;
 }

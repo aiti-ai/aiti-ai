@@ -326,7 +326,8 @@ export async function spawnHost(opts: SpawnHostOptions): Promise<HostEntry> {
         sock.once("error", (err) => { clearTimeout(timer); reject(err); });
         // Do not keep this probe socket: we only need the pid backfill. Read one frame.
         let buf = Buffer.alloc(0);
-        sock.on("data", (chunk) => {
+        // Socket encoding is never set → frames arrive as Buffers (typed string|Buffer by @types/node).
+        sock.on("data", (chunk: Buffer) => {
           buf = Buffer.concat([buf, chunk]);
           while (buf.length >= 5) {
             const len = buf.readUInt32BE(1);
@@ -369,12 +370,13 @@ export type HostHandlers = {
 /** Connect to a live host. Throws when the socket is gone (session lost). */
 export function attachHost(entry: HostEntry, handlers: HostHandlers) {
   const sock = connect(entry.socket);
-  let pending = Buffer.alloc(0);
+  let pending: Buffer = Buffer.alloc(0);
   let closed = false;
   const close = () => { if (!closed) { closed = true; try { sock.destroy(); } catch (_e) { /* ignore */ } } };
 
   sock.on("connect", () => { /* frames follow */ });
-  sock.on("data", (chunk) => {
+  // Socket encoding is never set → frames arrive as Buffers (typed string|Buffer by @types/node).
+  sock.on("data", (chunk: Buffer) => {
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
     let offset = 0;
     while (pending.length - offset >= 5) {

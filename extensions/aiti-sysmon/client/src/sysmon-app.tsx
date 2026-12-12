@@ -8,6 +8,7 @@
  * no timers; the client cadence is the only sampling driver.
  */
 import { useState, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { apiUrl, t, extFeatures, onFeatureChange } from "./host-shim";
 import { usePresent, useBlockCollapsed, DockBody, isSidebarDockState, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
 import { fmtBytes, fmtRate, fmtUptime, histPush } from "../../core.cjs";
@@ -45,7 +46,7 @@ function Bars(props: { values: number[]; height: number }) {
   );
 }
 
-function SectionLabel(props: { children?: unknown }) {
+function SectionLabel(props: { children?: ReactNode }) {
   return <div style={{ fontSize: 10, letterSpacing: 0.5, color: "var(--text-dim,#888)", marginTop: 10, marginBottom: 3, textTransform: "uppercase" }}>{props.children}</div>;
 }
 

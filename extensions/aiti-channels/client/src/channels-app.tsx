@@ -15,11 +15,12 @@
  * ——与手写版一致（configForm 等跨 tab 状态保留语义不变），仅渲染层 h() → JSX。
  */
 import { useState, useEffect, useRef } from "react";
+import type { CSSProperties } from "react";
 import { apiUrl, t, setHostCwd } from "./host-shim";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { present, closePanel, usePresent } from "@aiti-ai/ext-shared/ext-float-dock";
 import { PLATFORM_SCHEMAS, platformSchema } from "../../lib/platform-schema.ts";
-import { TabBots, RemoteView } from "./bots";
+import { TabBots, RemoteView, openWizard } from "./bots";
 import { TabCron, TabProviders, TabSkills, TabSystem, ProjectDetailPanel } from "./mgmt-tabs";
 import { TabChat } from "./chat";
 import { qrDataUrl } from "./qr";
@@ -783,7 +784,9 @@ function TabConfig() {
             {(pj.platforms || []).map((pl: any, pli: number) => {
               const sch = platformSchema(pl.type);
               const wiz: any = state.setupWiz;
-              const wizHere = wiz && sch?.wizard && wiz.platform === sch.wizard;
+              // the wizard object itself when it targets this platform (not a boolean —
+              // the QR/status UI below reads .status/.qrImg/.qrUrl off it)
+              const wizHere = wiz && sch?.wizard && wiz.platform === sch.wizard ? wiz : null;
               return (
               <div key={pli} style={{ display: "flex", flexDirection: "column", gap: 4, border: "1px dashed var(--border, rgba(127,127,127,0.25))", borderRadius: 8, padding: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -846,7 +849,7 @@ function TabConfig() {
       {/* 操作 */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button style={{ ...btnStyle, background: "var(--ok, #22c55e)", color: "#fff", border: "none" }} disabled={state.busy} onClick={genStart}><Ic size={13} paths={ICON.play} />{t("生成并启动（配置写入 + 拉起实例）")}</button>
-        <button style={btnStyle} disabled={state.busy} onClick={genAndSave}><Ic size={13} paths={ICON.save} />{t("仅生成配置")}</button>
+        <button style={btnStyle} disabled={state.busy} onClick={() => genAndSave()}><Ic size={13} paths={ICON.save} />{t("仅生成配置")}</button>
         <button style={btnStyle} onClick={() => setState({ tab: "log" })}><Ic size={13} paths={ICON.list} />{t("查看日志")}</button>
       </div>
       {/* current config reality: actual projects already in this instance's config.toml */}
@@ -1012,7 +1015,7 @@ function TabChannels() {
           const af = (allowFrom[pj] || {})[type];
           return (
             <div key={`${pj}/${type}`} style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: h?.ok ? "var(--ok, #22c55e)" : "var(--text-muted)", flexShrink: 0 }} />
+              <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: h?.connected ? "var(--ok, #22c55e)" : "var(--text-muted)", flexShrink: 0 }} />
               <span style={{ fontSize: 13, fontWeight: 700 }}>{type}</span>
               <span style={chip("rgba(99,102,241,0.12)", C.accent)}>{pj}</span>
               {h ? (
@@ -1434,7 +1437,7 @@ function ChannelsPanel({ face = "float" }: { face?: string }) {
   return null;
 }
 
-function panelBox(_s: Record<string, unknown>) {
+function panelBox(_s: Record<string, unknown>): CSSProperties {
   return { width: "min(1100px, 94vw)", height: "min(760px, 90vh)", maxWidth: "94vw", maxHeight: "90vh", display: "flex", flexDirection: "column", background: C.panelBg, overflow: "hidden", borderRadius: 12 };
 }
 

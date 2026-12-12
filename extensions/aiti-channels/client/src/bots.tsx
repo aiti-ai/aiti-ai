@@ -316,7 +316,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
         const d = await r.json();
         if (!alive) return;
         setModelList(Array.isArray(d.modelList) ? d.modelList : []);
-        setThinkingLevelsTop(d.thinkingLevels && typeof d.thinkingLevels === "object" ? d.thinkingLevels : {});
+        thinkingLevelsTop = d.thinkingLevels && typeof d.thinkingLevels === "object" ? d.thinkingLevels : {};
         // prefill from the stored pref for this wizard's work_dir (if already set)
         const wd = (base.workDir || cwd || "").trim();
         if (wd) {
@@ -765,9 +765,9 @@ export function TabBots({ instance }: { instance: string }) {
     finally { setBusy(false); }
   };
 
-  const startCreate = (type?: string, opts?: { skipPlatform?: boolean; chooseType?: boolean }) => {
+  const startCreate = (type?: string, opts?: { skipPlatform?: boolean; chooseType?: boolean; addToProject?: string }) => {
     setSel(null);
-    setWizard(type ? { platform: type } : opts?.chooseType ? { chooseType: true } : { skipPlatform: !!opts?.skipPlatform });
+    setWizard(type ? { platform: type } : opts?.chooseType ? { chooseType: true } : { skipPlatform: !!opts?.skipPlatform, ...(opts?.addToProject ? { project: opts.addToProject } : {}) });
   };
 
   const granSupported = selBot ? selBot.platforms.some((p) => RICH_CARD_PLATFORMS.includes(p)) : false;

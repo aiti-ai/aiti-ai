@@ -15,7 +15,7 @@ export interface MemberResolutionError { modelId: string; error: string }
 
 /** 扁平化后的组合槽位：一把 key + 各自目标地址（成员上游 + 真实模型）。 */
 export type ComboSlot = {
-  name: string; key: string; rpm?: number;
+  name: string; key: string; rpm?: number; minIntervalMs?: number;
   upstream: string; model: string; vision: boolean;
   api: string; group: string; member: string;
   weight: number;
@@ -32,7 +32,7 @@ export type ComboSlot = {
 export function flattenComboSlots(
   models: any[],
   providers: Record<string, any>,
-  normalizeApiKeys: (raw: any[], providerId: string) => { name: string; key: string; rpm?: number }[],
+  normalizeApiKeys: (raw: any[], providerId: string) => { name: string; key: string; rpm?: number; minIntervalMs?: number }[],
   store?: Record<string, any> | null,
   runtimeModelsOrProviders?: Array<{ provider: string; id: string; api?: string; baseUrl?: string; reasoning?: boolean; input?: string[] }> | Record<string, any> | null,
 ): { slots: ComboSlot[]; api: string; errors: MemberResolutionError[] } {
@@ -164,8 +164,8 @@ export function flattenComboSlots(
       let types: string[] | undefined;
       const rawTypes = (ref as any)?.types;
       if (Array.isArray(rawTypes) && rawTypes.length > 0) {
-        const valid = rawTypes.filter((x: any) => CONTENT_CLASSES.includes(String(x)));
-        const bad = rawTypes.filter((x: any) => !CONTENT_CLASSES.includes(String(x)));
+        const valid = rawTypes.filter((x: any) => ([...CONTENT_CLASSES] as string[]).includes(String(x)));
+        const bad = rawTypes.filter((x: any) => !([...CONTENT_CLASSES] as string[]).includes(String(x)));
         if (bad.length > 0) console.warn(t("combo.badTypes", { id, member: `${pid}/${mid}`, v: bad.join(",") }));
         if (valid.length > 0) types = [...new Set(valid)];
       }

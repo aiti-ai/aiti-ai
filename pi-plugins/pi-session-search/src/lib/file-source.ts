@@ -255,7 +255,8 @@ export interface MessageRowFile {
   role: string;
   ts: string | null;
   text: string;
-  truncated: boolean;
+  /** Set when the row is paged out (maxChars cut); un-paged rows carry it unset. */
+  truncated?: boolean;
 }
 
 /** Read the CURRENT session straight from the live session manager — the

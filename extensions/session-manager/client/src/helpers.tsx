@@ -2,6 +2,7 @@
  * session-manager · 纯函数/样式助手（自手写版迁移，逻辑一比一）。
  */
 import { createElement, t } from "./host-shim";
+import type { ReactNode } from "react";
 
 /* ── 面板内线图标（lucide 同款 24×24 stroke 线稿）：替代彩色 emoji 控件符，currentColor 继承主题 ── */
 type SvgNode = { tag: "path" | "rect" | "circle" | "line" | "polyline"; attrs: Record<string, string | number> };
@@ -38,7 +39,7 @@ export const SM_ICONS: Record<string, SvgNode[]> = {
 export const SIc = ({ name, size = 13 }: { name: keyof typeof SM_ICONS | string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
     strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flexShrink: 0, display: "inline-block", verticalAlign: "-2px" }}>
-    {(SM_ICONS[name] || []).map((n, i) => createElement(n.tag, { key: i, ...n.attrs }))}
+    {(SM_ICONS[name] || []).map((n, i) => createElement(n.tag, { key: i, ...n.attrs })) as unknown as ReactNode}
   </svg>
 );
 
@@ -142,8 +143,9 @@ export function fmtRelative(iso: string) {
   return new Date(iso).toLocaleDateString();
 }
 
-export function byIdMap(data: any) {
-  return new Map((data?.tags ?? []).map((n: any) => [n.id, n]));
+export type TagNode = { id: string; name?: string; parentId?: string | null; color?: string };
+export function byIdMap(data: any): Map<string, TagNode> {
+  return new Map((data?.tags ?? []).map((n: any) => [n.id as string, n as TagNode]));
 }
 
 /** node → "a/b/c" path (display form). */
@@ -152,7 +154,7 @@ export function tagPath(nodeId: string, data: any) {
   const segs: string[] = [];
   let cur = byId.get(nodeId);
   while (cur) {
-    segs.unshift(cur.name);
+    segs.unshift(cur.name ?? "");
     cur = cur.parentId ? byId.get(cur.parentId) : undefined;
   }
   return segs.join("/");

@@ -39,7 +39,7 @@ export async function bootSheetEngine(
   });
   try {
     const pluginTuples = UniverSheetsCorePreset({ container: mountId }).plugins.map(
-      (p: any) => (Array.isArray(p) ? p : [p, undefined]),
+      (p: any): [any, unknown] => (Array.isArray(p) ? (p as [any, unknown]) : [p, undefined]),
     );
     univer.registerPlugins(pluginTuples);
   } catch (e) {
@@ -56,7 +56,7 @@ export async function bootSheetEngine(
   }
   try { fWorkbook.setEditable(!!opts.editable); } catch { /* 忽略 */ }
 
-  let onMutation = opts.onMutation;
+  let onMutation: ((id?: string) => void) | undefined = opts.onMutation;
   const disposable = univerAPI.addEvent(univerAPI.Event.CommandExecuted, (ev: any) => {
     if (!onMutation) return;
     const id = String(ev?.params?.command?.id || "");

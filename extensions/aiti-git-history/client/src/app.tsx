@@ -209,7 +209,9 @@ export function GitHistoryApp() {
   }), [run, api, repo, fhPath]);
 
   const loadBlameWindow = useCallback((path: string, from: number) => run(async () => {
-    const r = await api.blame(repo, path, "HEAD", from, from + 399);
+    // Fix: the shared client shim forwards only (cwd, path, opts-object) — the old positional
+    // "HEAD"/from/to args were dropped, so every window requested the whole-file blame.
+    const r = await api.blame(repo, path, { rev: "HEAD", startLine: from, endLine: from + 399 });
     if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
     const got = r.data?.lines ?? [];
     setBlameState((prev) => {

@@ -23,12 +23,13 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createBridge, auditMcpServers, normalizeMcpUrl } from "../../aiti-devtools-core/src/index.ts";
-import { AgentBridgeClient, wrapToolResult } from "../../aiti-devtools-agent/src/index.ts";
+import { AgentBridgeClient, wrapToolResult, type AgentCallResult } from "../../aiti-devtools-agent/src/index.ts";
 import { jsonSchemaToTypeBox } from "../../aiti-devtools-agent/src/schema.ts";
 import { normalizeBridgeBase, PI_WEB_EXT_PATH_SIG, isHostedBridge } from "./bridge-url.ts";
 import { checkDuplicateRegistration } from "../../../extensions/aiti-attach-agent/registration-guard.mjs";
 
-function logFile(msg: string) {
+// extra call arguments are tolerated but not logged (historical behavior of this file)
+function logFile(msg: string, ..._ignored: unknown[]) {
   try {
     // 日志目录跟随 pi agent 根（getAgentDir 内部读 PI_CODING_AGENT_DIR；未设 = ~/.pi/agent 原行为）
     const logDir = join(getAgentDir(), "logs");
@@ -439,11 +440,13 @@ function registerBridgeTools(pi: ExtensionAPI) {
     const prefixed = "aiti_" + t.name;
     pi.registerTool({
       name: prefixed,
+      label: prefixed,
       description: t.description + " (direct from the aiti-devtools-pi extension to the standalone bridge — prefer this prefixed variant if an MCP tool of the same name exists)",
       parameters: jsonSchemaToTypeBox(t.inputSchema || { type: "object", properties: {} }),
       async execute(toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) {
-        const r = await callBridgeTool(t.name, params || {}, signal, toolCallId);
-        return wrapToolResult(r);
+        const r = (await callBridgeTool(t.name, params as Record<string, unknown>, signal, toolCallId)) as AgentCallResult;
+        // wrapToolResult widens content[].type to `string`; the SDK wants the literal "text"
+        return wrapToolResult(r) as never;
       },
     });
   }

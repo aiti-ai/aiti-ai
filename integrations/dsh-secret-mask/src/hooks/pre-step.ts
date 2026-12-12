@@ -20,7 +20,7 @@ export function registerPreStep(ctx: PluginContext, cfg: PluginConfig): void {
       ? undefined
       : {
           auto: st.weakMode === "auto",
-          onCandidate: (c: { value: string }) => {
+          onCandidate: (c: { value: string; registered?: boolean }) => {
             if (st.weakMode !== "notify") return;
             const hash = fnv1a(c.value);
             if (notified.has(hash)) return;

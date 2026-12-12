@@ -104,7 +104,7 @@ export async function ensureStore(opts: {
   builtinExcludes?: boolean;
   extraExcludes?: string[];
   includeExtra?: string[];
-}): StoreHandle {
+}): Promise<StoreHandle> {
   const repoRoot = path.resolve(opts.repoRoot);
   const gitDir = storeGitDir(repoRoot);
   const isNew = !isValidGitDir(gitDir);

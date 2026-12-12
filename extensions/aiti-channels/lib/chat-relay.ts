@@ -23,7 +23,7 @@
  * connections. Reconnect uses exponential-ish backoff capped at 5s while
  * clients remain. Event-driven throughout; no polling.
  */
-import { readConfigFile } from "./config.ts";
+import { readConfigFile, type CcConfig } from "./config.ts";
 import * as managerLib from "./manager.js";
 
 export type BridgeFrame = Record<string, any>;
@@ -53,7 +53,7 @@ function relaysMap(): Map<string, Relay> {
 
 export function bridgeInfo(mOpts: { config?: string }): { enabled: boolean; listening: boolean; port: number; path: string; lastError: string | null } & Record<string, any> {
   const cfg = readConfigFile(mOpts.config || managerLib.DEFAULTS.config);
-  const b = cfg?.bridge || {};
+  const b = cfg?.bridge || ({} as CcConfig["bridge"]);
   return { enabled: !!b.enabled, listening: true, port: Number(b.port) || 9810, path: String(b.path || "/bridge/ws"), lastError: null };
 }
 

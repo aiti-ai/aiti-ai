@@ -6,11 +6,11 @@
  * session transcript at all.
  */
 
-import type { CommandDefinition, PluginConfig, PluginContext } from "../dsh-types.ts";
+import type { CommandDefinition, Ctx, PluginConfig } from "../dsh-types.ts";
 import { handleSecretCommand } from "@aiti-ai/secret-mask-core";
 import { refreshRules, reloadRules, stateFor } from "../state.ts";
 
-export function registerSecretCommand(ctx: PluginContext, cfg: PluginConfig): void {
+export function registerSecretCommand(ctx: Ctx, cfg: PluginConfig): void {
   const definition: CommandDefinition = {
     name: "secret",
     description:

@@ -11,7 +11,7 @@ import type { VaultStore } from "./store.ts";
 
 export interface VaultLandingState {
   store: VaultStore;
-  registry: Registry;
+  registry: InstanceType<typeof Registry>; // bundle class: no direct instance type (TS2749)
 }
 
 export interface LandingResult {

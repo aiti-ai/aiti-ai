@@ -205,7 +205,7 @@ export default {
 const JSON_HEADERS = { "content-type": "application/json", "cache-control": "no-store" };
 const jsonResp = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
 
-async function askAi(req: Request, ctx: { searchParams: URLSearchParams }) {
+async function askAi(req: Request, ctx: { searchParams: URLSearchParams; dir: string; cacheDir?: string }) {
   let body: Record<string, unknown> = {};
   if (req.method === "POST") {
     body = await req.json().catch(() => ({}));

@@ -199,14 +199,14 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
     if (!error) return;
     const text = buildPlanFailureText({
       repo: p.root,
-      baseHead,
+      baseHead: baseHEAD,
       completed: result?.completed ?? 0,
       failedGroup: result?.failedGroup ?? null,
       error,
     }, escalateLang(getLocale()));
     if (handoffToComposer(text, extSvc)) p.onClose();
     else setHandoffNote(ct("git.aiHandoffFail"));
-  }, [error, p, baseHead, result]);
+  }, [error, p, baseHEAD, result]);
 
   const totalFiles = (groups ?? []).reduce((t, g) => t + g.files.length, 0);
 

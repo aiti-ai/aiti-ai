@@ -39,6 +39,8 @@ export interface QueueEntryView {
   id: string;
   kind: QueueKind;
   text: string;
+  /** Attached images (steer/followUp payloads render them; optional for old snapshots). */
+  images?: QueueImage[];
   hasImages: boolean;
   /** 前向兼容：队列链路尚不支持文件附件（pi steer/followUp 仅图片），恒 false。 */
   hasFiles?: boolean;

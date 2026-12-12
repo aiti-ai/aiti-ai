@@ -423,7 +423,13 @@ function ToolbarButton() {
 
 // ---------- panel ----------
 function Panel() {
-  const { h, useState, useEffect } = H;
+  // H is the `any` host handle; give the destructured primitives signatures so
+  // useState<T>(...) keeps its type argument (an untyped callee rejects type args).
+  const { h, useState, useEffect } = H as {
+    h: any;
+    useState: <T>(initial: T | (() => T)) => [T, (v: T | ((prev: T) => T)) => void];
+    useEffect: (fn: () => unknown, deps?: unknown[]) => void;
+  };
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -452,7 +458,7 @@ function Panel() {
   const [pruneNote, setPruneNote] = useState("");
   const [stats, setStats] = useState<Record<string, any>>({});
   const [usage, setUsage] = useState<any[]>([]);
-  const subRef = H.useRef<any>(null);
+  const subRef = H.useRef(null); // (no type arg on an untyped callee; the ref is used as any)
 
   const load = (force: boolean) => {
     setLoading(true);
@@ -783,7 +789,7 @@ function Panel() {
     const { parsed, spec } = runSpec(interactive);
     if (!parsed.ok) return { ok: false as const, error: t("ac.form.invalidPort", { value: String(parsed.bad || "") }) };
     const built = buildRunArgs(spec, { interactive, defaultRm: interactive });
-    if (!built.ok) return { ok: false as const, error: built.error };
+    if (built.ok === false) return { ok: false as const, error: built.error }; // (=== false: boolean-literal unions do not narrow by truthiness under TS6 strict:false)
     return { ok: true as const, text: formatArgv(binName(), built.argv) };
   };
 
@@ -796,7 +802,7 @@ function Panel() {
       return;
     }
     const built = buildRunArgs(spec, { interactive, defaultRm: interactive });
-    if (!built.ok) {
+    if (built.ok === false) {
       setError(built.error);
       return;
     }
@@ -1730,7 +1736,7 @@ function DialogsSlot() {
   return isOpen ? h(Panel, null) : null;
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   H = ctx;
   hostCtx = ctx as Record<string, any>;
   apiUrlFn = (ctx.apiUrl as ((p: string) => string) | undefined) || null;

@@ -326,7 +326,6 @@ export default {
         "share.cfg.ready": "已配置",
         "share.cfg.needs": "需配置",
         "share.cfg.dead": "不可用",
-        "share.cfg.legacy": "已過時（上傳通道異常）",
         "share.cfg.legacy": "已过时（上传通道异常）",
         "share.container.label": "笔记本",
         "share.container.default": "默认位置",

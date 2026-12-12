@@ -66,7 +66,7 @@ export function gitPrefix(store) {
 }
 
 /** 执行追踪仓 git（cwd=workTree 仓根；异步，不阻塞事件循环）。抛错时带 stderr 首行。 */
-export async function runGit(store, args, opts = {}) {
+export async function runGit(store, args, opts: { input?: string; allowFail?: boolean } = {}) {
   const { args: prefix, env } = gitPrefix(store);
   try {
     const stdout = await execFileAsync("git", [...prefix, ...args], {
@@ -603,7 +603,7 @@ export function countFilesWithBudget(dir, budget) {
 }
 
 /** loose 决策（与引擎同链）：返回 { allowed, reason } */
-export function looseDecision(cwd, opts = {}) {
+export function looseDecision(cwd, opts: { autoInit?: boolean; maxFiles?: number } = {}) {
   if (opts.autoInit === false) return { allowed: false, reason: "no-git-disabled" };
   if (looseDenied(cwd)) return { allowed: false, reason: "no-git-denylist" };
   const budget = Number(opts.maxFiles) || 2000;
@@ -847,7 +847,7 @@ function parseNumstatZ(stdout) {
   const parts = String(stdout || "").split("\0");
   const out = [];
   for (let i = 0; i < parts.length;) {
-    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(parts[i] || "");
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(parts[i] || "");
     if (!m) { i++; continue; }
     const binary = m[1] === "-" || m[2] === "-";
     const adds = m[1] === "-" ? 0 : parseInt(m[1], 10) || 0;
@@ -880,7 +880,7 @@ function parseNumstatZ(stdout) {
  * @param opts.allowRoot (root) => Promise<boolean>，缺省放行
  * @param opts.opSet op 号 Set（GET fork-preview 圈定范围用；与 entryIds 二选一场景）
  */
-export async function sessionFileSummary(configDir, sessionId, entryIds, opts = {}) {
+export async function sessionFileSummary(configDir, sessionId, entryIds, opts: { opSet?: Set<number>; allowRoot?: (root: string) => Promise<boolean> } = {}) {
   const rows = readOps(configDir, sessionId);
   const idSet = Array.isArray(entryIds) && entryIds.length ? new Set(entryIds.map(String)) : null;
   const opSet = opts.opSet instanceof Set ? opts.opSet : null;
@@ -974,10 +974,10 @@ export async function sessionFileSummary(configDir, sessionId, entryIds, opts = 
   const allowRoot = typeof opts.allowRoot === "function" ? opts.allowRoot : null;
   for (const root of storesOrder) {
     const b = buckets.get(root);
-    const entry = {
+    const entry: Record<string, any> = {
       root,
       // base = op 行最早（t0）非空 before；全空（首触）→ 最早 after（回撤行不参与 base）
-      base: (b.bases.slice().sort((x, y) => x.t - y.t)[0]?.c ?? null)
+      base: b.bases.slice().sort((x, y) => x.t - y.t)[0]?.c
         ?? (b.baseAfters.slice().sort((x, y) => x.t - y.t)[0]?.c ?? null),
       // target = 所有行（含归一回撤行）最新（t1 ?? t）非空 after/commit
       target: (b.targets.slice().sort((x, y) => x.t - y.t).filter((x) => x.c).pop()?.c ?? null),

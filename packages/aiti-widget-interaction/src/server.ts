@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import type { InteractionBroker } from "./broker.ts";
-import type { InteractionBrokerEvent } from "./types.ts";
+import type { InteractionBrokerEvent, InteractionRequest } from "./types.ts";
 
 export interface InteractionServerOptions {
   broker: InteractionBroker;
@@ -14,6 +14,10 @@ export interface InteractionServerOptions {
   token?: string
   /** Let the built-in page auto-size to its content (default true). Pinned geometry sets false. */
   autosize?: boolean
+  /** Allow POST /interactions to open a request from the HTTP API (default off). */
+  allowCreate?: boolean
+  /** Called after a request is opened through the HTTP API (best effort). */
+  onCreate?: (request: InteractionRequest) => void;
   /** Directory containing interaction.html + interaction-client.js. */
   pageDir?: string
   pageFile?: string

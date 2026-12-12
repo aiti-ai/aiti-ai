@@ -140,7 +140,7 @@ async function saveAsWord(host: any, filePath: string, notify: (msg: string, kin
     body: JSON.stringify({ filePath: newPath, dataBase64: arrayBufferToBase64(buf) }),
   }).then((x) => x.json());
   if (!save.ok) throw new Error(save.error || "另存失败");
-  notify("已另存为 " + (newPath.split("/").pop() || newPath));
+  notify("已另存为 " + (newPath.split("/").pop() || newPath), "ok");
   try { (window as any).__aitiEditor?.openFile(newPath); } catch { /* 打开失败静默 */ }
 }
 

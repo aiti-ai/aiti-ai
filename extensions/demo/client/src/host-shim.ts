@@ -23,7 +23,7 @@
 let _ctx: Record<string, unknown> | null = null;
 export function __setCtx(ctx: Record<string, unknown>): void { _ctx = ctx; }
 function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+  return ((_ctx?.[name] ?? (() => undefined as never))) as T; // cast: the ctx bag is untyped at rest
 }
 
 // ---------- react 兼容导出（esbuild alias react → 本 shim） ----------
@@ -80,7 +80,7 @@ export const jsxs = (...args: unknown[]) => {
 
 // ---------- React hooks 委托 ----------
 export const useState = <T>(init: T | (() => T)) => c<(...a: unknown[]) => [T, (v: T | ((prev: T) => T)) => void]>("useState")(init);
-export const useEffect = (fn: () => unknown, deps?: unknown[]) => c("useEffect")(fn, deps);
+export const useEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => unknown>("useEffect")(fn, deps);
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
 
 // ---------- 宿主工具委托 ----------

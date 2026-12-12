@@ -290,7 +290,7 @@ async function mdCandidates(
   sessionId: string,
   cwd: string,
   opts: { q?: string; tag?: string } = {},
-): { abs: string; rel: string; session?: boolean; tags?: string[] }[] {
+): Promise<{ abs: string; rel: string; session?: boolean; tags?: string[] }[]> {
   const q = String(opts?.q ?? "").trim().toLowerCase();
   const tag = String(opts?.tag ?? "").trim();
   const out: { abs: string; rel: string; session?: boolean; tags?: string[] }[] = [];

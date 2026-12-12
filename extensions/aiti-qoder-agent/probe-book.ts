@@ -143,7 +143,7 @@ export function mergeProbeRecord(book: ProbeBook, cliPath: string, record: Probe
 }
 
 /** Base capability table + one gate result (only the named capability moves; the rest is untouched). */
-export function withCapabilityGate<T extends Record<string, boolean>>(
+export function withCapabilityGate<T extends Record<string, boolean | string>>(
   base: T,
   capability: string,
   enabled: boolean,

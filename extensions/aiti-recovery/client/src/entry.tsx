@@ -14,16 +14,19 @@ import { RestartRecoveryWizard } from "./RestartRecoveryWizard";
 
 export default function register(ctx: Record<string, unknown>) {
   __setCtx(ctx);
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
+  const disposeItems = ctx.disposeItems as ((slot: string, ids: string[]) => void) | undefined;
+  const onFeatureChange = ctx.onFeatureChange as ((fn: () => void) => void) | undefined;
   const applyFeature = () => {
     const features = (ctx.getFeatures as (() => Record<string, boolean | string>) | undefined)?.() ?? {};
     const enabled = features["recovery.enabled"] !== false;
-    ctx.disposeItems?.("recoveryDialog", ["dialog"]);
-    ctx.disposeItems?.("dialogs", ["wizard"]);
+    disposeItems?.("recoveryDialog", ["dialog"]);
+    disposeItems?.("dialogs", ["wizard"]);
     if (enabled) {
-      ctx.registerItems?.("recoveryDialog", [{ id: "dialog", render: (p: Record<string, unknown>) => <QueueRecoveryDialog {...p} /> }]);
-      ctx.registerItems?.("dialogs", [{ id: "wizard", render: () => <RestartRecoveryWizard /> }]);
+      registerItems?.("recoveryDialog", [{ id: "dialog", render: (p: any) => <QueueRecoveryDialog {...p} /> }]);
+      registerItems?.("dialogs", [{ id: "wizard", render: () => <RestartRecoveryWizard /> }]);
     }
   };
   applyFeature();
-  ctx.onFeatureChange?.(applyFeature);
+  onFeatureChange?.(applyFeature);
 }

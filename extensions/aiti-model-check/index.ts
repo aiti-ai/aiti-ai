@@ -289,7 +289,8 @@ async function probeAndRecord(filter: { provider?: string; model?: string } = {}
     const byProv: any = {};
     for (const e of subEntries) if (!byProv[e.provider]) byProv[e.provider] = e;
     const subs = state.subscriptions || (state.subscriptions = {});
-    for (const e of Object.values(byProv)) {
+    // TS6: Object.values(any) resolves to the unknown-valued overload; pin the record shape.
+    for (const e of Object.values(byProv as Record<string, any>)) {
       const r = await core.checkSubscription(e, cfg, opts);
       subs[e.provider] = r;
       subResults.push(r);
@@ -352,7 +353,7 @@ async function runTool(name: string, args: any): Promise<any> {
         if (!keys.length) continue;
         any = true;
         const kTxt = keys.map((k: any) => {
-          const km = state.models && Object.values(state.models).find((m: any) => m.provider === p && m.keys && m.keys[k.name]);
+          const km = state.models && Object.values(state.models as Record<string, any>).find((m: any) => m.provider === p && m.keys && m.keys[k.name]);
           const kk = km && km.keys[k.name];
           const st = !kk ? "⚪ 未检" : kk.ok ? "OK" : kk.status === 429 ? "🔴 429" + (kk.predictedAvailableAt ? " ~" + core.fmtPredict(kk.predictedAvailableAt) : "") : "⚠️ " + (kk.status || "err");
           return k.name + "=" + core.maskKey(k.key) + (k.rpm ? "(rpm" + k.rpm + ")" : "") + " " + st + (kk && kk.latencyMs != null ? " " + core.fmtDuration(kk.latencyMs) : "");
@@ -1247,7 +1248,8 @@ export default {
         const balances = state.balances || {};
         const refresh = ctx.searchParams.get("refresh") === "1";
         const TTL = 10 * 60 * 1000;
-        const needCheck = refresh || !Object.values(balances).length || Object.values(balances).some((b) => !b.checkedAt || Date.now() - b.checkedAt > TTL);
+        const balancesList = Object.values(balances as Record<string, any>);
+        const needCheck = refresh || !balancesList.length || balancesList.some((b) => !b.checkedAt || Date.now() - b.checkedAt > TTL);
         if (needCheck) {
           const lm = core.loadModels(cfg);
           if (!lm.ok) return json({ ok: false, error: lm.error }, 500);
@@ -1255,10 +1257,10 @@ export default {
           core.applyBalancesToState(state, results);
           core.saveState(configDir, state);
           const nb = core.normalizeBalanceDisplay(state.balances || {});
-          return json({ ok: true, refreshed: true, balances: Object.values(nb).sort((a, b) => a.provider.localeCompare(b.provider)), summary: core.buildBalanceSummary(nb) });
+          return json({ ok: true, refreshed: true, balances: Object.values(nb as Record<string, any>).sort((a, b) => a.provider.localeCompare(b.provider)), summary: core.buildBalanceSummary(nb) });
         }
         const nb = core.normalizeBalanceDisplay(balances);
-        return json({ ok: true, refreshed: false, balances: Object.values(nb).sort((a, b) => a.provider.localeCompare(b.provider)), summary: core.buildBalanceSummary(nb) });
+        return json({ ok: true, refreshed: false, balances: Object.values(nb as Record<string, any>).sort((a, b) => a.provider.localeCompare(b.provider)), summary: core.buildBalanceSummary(nb) });
       }
       // GET /status → 状态总览（不探测）
       if (p[0] === "status" && req.method === "GET") {

@@ -864,8 +864,8 @@ function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) 
   // 引用区（集成方案 §4.1）：📌 收藏 / ⚡ 命令 / 📄 文档 搜索选择浮层
   const [picker, setPicker] = useState<null | "prompt" | "cmd" | "doc">(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const refBtnRef = useRef<HTMLButtonElement>(null);
-  const ccBtnRef = useRef<HTMLButtonElement>(null);
+  const refBtnRef = useRef<HTMLDivElement>(null);
+  const ccBtnRef = useRef<HTMLDivElement>(null);
   const promptsCache = useRef<any[] | null>(null);
   const cmdsCache = useRef<any[] | null>(null);
   // 结果送达（集成方案 §4.2）：cc 两级选择 + 邮箱 + 发送条件

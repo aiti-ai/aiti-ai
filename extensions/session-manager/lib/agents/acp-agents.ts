@@ -862,4 +862,3 @@ export function createVibeAdapter(): AgentAdapter {
 }
 
 // docSingle is reserved for future per-document metadata extraction (createdAt/title)
-void 0 as unknown as boolean extends typeof docSingle ? never : never;

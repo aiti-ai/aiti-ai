@@ -19,12 +19,11 @@
 
 import { redactDeep, type Registry, type ScanMaxOptions } from "./mask.ts";
 import { applyFixedRules, type CustomRule } from "./rules.ts";
-import { redactTextSpans, type SpanRedactOptions } from "./spans.ts";
+import { redactTextSpans, type SpanRedactOptions, type TextSpan } from "./spans.ts";
 
-export interface TextSpan {
-  get(): string;
-  set(text: string): void;
-}
+// Canonical TextSpan lives in spans.ts; re-exported here so message-shape consumers keep a
+// single import site (a second local declaration would make `export *` ambiguous in index.ts).
+export type { TextSpan };
 
 export interface MessageRedactOptions extends ScanMaxOptions, Pick<SpanRedactOptions, "onDetected" | "weak"> {
   rules?: CustomRule[];

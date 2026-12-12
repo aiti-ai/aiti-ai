@@ -254,8 +254,8 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
       if (!idMod || typeof idMod.enrichWithIdentity !== "function") throw new Error("enrich unavailable");
       const st = getServiceTunnels() as unknown as { state(): { serviceLabels?: Record<string, string> } };
       const labels = st.state?.()?.serviceLabels ?? {};
-      const ports = getServicePorts(refresh) as Array<{ port: number } & Record<string, unknown>>;
-      services = (await enrichWithIdentity(ports)).map((s: { port: number; identity?: Record<string, unknown> }) => {
+      const ports = getServicePorts(refresh) as unknown as Array<{ port: number } & Record<string, unknown>>;
+      services = (await idMod.enrichWithIdentity(ports)).map((s: { port: number; identity?: Record<string, unknown> }) => {
         const label = labels[String(s.port)];
         return label ? { ...s, identity: { ...(s.identity ?? {}), label } } : s;
       });
@@ -287,7 +287,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         else portUrlTokens.delete(port);
       }
       if (!Number.isInteger(port) || port <= 0 || port > 65535) return json({ error: "invalid port" }, 400);
-      const st = getServiceTunnels() as { proxy: { enroll?: (p: number, o?: { serviceBasePath?: string }) => void; unenroll?: (p: number) => void; addBinding: (b: Record<string, unknown>) => void; removeBinding: (p: number, l: string) => void } };
+      const st = getServiceTunnels() as unknown as { proxy: { enrolled?: () => Array<{ port: number; serviceBasePath?: string }>; bindings: () => Array<{ port: number; label: string; site: string; provider: string; serviceBasePath?: string }>; enroll?: (p: number, o?: { serviceBasePath?: string }) => void; unenroll?: (p: number) => void; addBinding: (b: Record<string, unknown>) => void; removeBinding: (p: number, l: string) => void } };
       if (body.remove) {
         if (typeof st.proxy.unenroll === "function") st.proxy.unenroll(port);
         else st.proxy.removeBinding(port, "");
@@ -311,7 +311,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
     try {
       const body = (await req.json().catch(() => ({}))) as { ports?: Array<{ port: number; basePath?: string }> };
       const entries = Array.isArray(body.ports) ? body.ports.filter((e) => Number.isInteger(e?.port) && e.port > 0 && e.port <= 65535) : [];
-      const st = getServiceTunnels() as { proxy: { enrolled?: () => Array<{ port: number; serviceBasePath?: string }>; bindings: () => Array<{ port: number; label: string; site: string; provider: string; serviceBasePath?: string }>; enroll?: (p: number, o?: { serviceBasePath?: string }) => void; unenroll?: (p: number) => void; addBinding: (b: Record<string, unknown>) => void; removeBinding: (p: number, l: string) => void } };
+      const st = getServiceTunnels() as unknown as { proxy: { enrolled?: () => Array<{ port: number; serviceBasePath?: string }>; bindings: () => Array<{ port: number; label: string; site: string; provider: string; serviceBasePath?: string }>; enroll?: (p: number, o?: { serviceBasePath?: string }) => void; unenroll?: (p: number) => void; addBinding: (b: Record<string, unknown>) => void; removeBinding: (p: number, l: string) => void } };
       const cur = new Set(enrolledPorts(st).map((e) => e.port));
       const wanted = new Set(entries.map((e) => e.port));
       for (const port of cur) {
@@ -380,7 +380,8 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         // Field names match the full exposes map; noAuth check mirrors the
         // PortsTab active list (empty provider = unauthenticated). loginUrl is
         // returned for display only — the client never QR-encodes it.
-        const exposes = st.exposes().map((e) => {
+        const exposes = st.exposes().map((e0) => {
+          const e = e0 as typeof e0 & { mode?: string | null }; // exposes() runtime rows carry `mode`
           let running = effectiveRunning(e);
           if ((e.name ?? "").startsWith("proxy:") && e.label !== undefined) {
             running = Boolean(st.proxy.bindings().some((b) => b.port === e.port && (b.label ?? "") === (e.label ?? "")));
@@ -455,7 +456,8 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
       const p2 = {
         // Only live exposes are listed: a dead record kept the UI offering 停止 for something
         // that no longer exists (and cluttered the list with rows nobody can act on).
-        exposes: st.exposes().filter((e) => effectiveRunning(e)).map((e) => {
+        exposes: st.exposes().filter((e0) => effectiveRunning(e0)).map((e0) => {
+          const e = e0 as typeof e0 & { mode?: string | null }; // exposes() runtime rows carry `mode`
           const cfg = st.tunnels.configs().find((c) => c.name === e.name);
           let running = effectiveRunning(e);
           if ((e.name ?? "").startsWith("proxy:") && e.label !== undefined) {
@@ -619,12 +621,12 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         } as ExposePresetConfig);
         // 与 /status 一致：proxy/both 模式附 localhost 域名 vhost URL（带真实端口）
         if (res && !res.error && (res.mode === "proxy" || res.mode === "both")) {
-          (res as Record<string, unknown>).altUrls = getLocalhostVhostUrls(port, res.label);
+          (res as unknown as Record<string, unknown>).altUrls = getLocalhostVhostUrls(port, res.label);
         }
         // Tokened ports (the assistant) get openable URLs from here on, so no caller and no
         // shared component has to append anything.
         if (res && !res.error) {
-          const r = res as Record<string, unknown>;
+          const r = res as unknown as Record<string, unknown>;
           for (const k of ["url", "localUrl", "baseUrl", "domainUrl", "loginUrl"]) {
             if (typeof r[k] === "string") r[k] = withPortToken(port, r[k] as string);
           }

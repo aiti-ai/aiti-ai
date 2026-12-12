@@ -140,8 +140,10 @@ async function ensurePortable7z(): Promise<string | null> {
           // 异步下载（性能红线：execFileSync 同步跑网络下载 timeout 100s 冻结主线程）
           await new Promise<void>((resolve, reject) => {
             const { execFile } = require("node:child_process") as typeof import("node:child_process");
-            execFile(base[0], [...base.slice(1), ...jgArgs], {
- windowsHide: true, stdio: ["ignore", "ignore", "inherit"], timeout: 100000 }, (err) => (err ? reject(err) : resolve()));
+            // (variable defeats the excess-property check: execFile forwards stdio to spawn at runtime,
+            // but its ExecFileOptions type does not declare stdio)
+            const execOpts = { windowsHide: true, stdio: ["ignore", "ignore", "inherit"], timeout: 100000 };
+            execFile(base[0], [...base.slice(1), ...jgArgs], execOpts, (err) => (err ? reject(err) : resolve()));
           });
           done = true;
         } catch (e) {
@@ -498,7 +500,7 @@ async function gitRun(repo: string, args: string[], maxBuffer = 1024 * 1024): Pr
   // 异步化（2026-09-12 execSync→async 改造）：错误形态对齐 spawnSync（e.stderr）
   try {
     const out = await execFileAsync("git", args, {
- windowsHide: true, cwd: repo, maxBuffer, timeoutMs: 8000 });
+      windowsHide: true, cwd: repo, maxBuffer, timeoutMs: 8000 });
     return { ok: true, out };
   } catch (e: any) { return { ok: false, out: String(e.stderr || e) }; }
 }
@@ -760,8 +762,10 @@ async function docToPdf(target: string): Promise<{ ok: true; pdfPath: string } |
     const { execFile } = require("node:child_process") as typeof import("node:child_process");
     try {
       await new Promise<void>((resolve, reject) => {
-        execFile(soffice, ["--headless", "--convert-to", "pdf", "--outdir", tmpOut, target], {
- windowsHide: true, timeout: 60000, stdio: ["ignore", "ignore", "pipe"] }, (err) => err ? reject(err) : resolve());
+        // (variable defeats the excess-property check: execFile forwards stdio to spawn at runtime,
+        // but its ExecFileOptions type does not declare stdio)
+        const execOpts = { windowsHide: true, timeout: 60000, stdio: ["ignore", "ignore", "pipe"] };
+        execFile(soffice, ["--headless", "--convert-to", "pdf", "--outdir", tmpOut, target], execOpts, (err) => err ? reject(err) : resolve());
       });
     } finally {
       try { rmSync(target + ".~lock." + basename(target) + "#", { force: true }); } catch { /* 忽略锁文件清理 */ }
@@ -1997,7 +2001,7 @@ export default {
         // rel 保持 URL 原样（不解码）：解码统一在 resolvePreviewTarget 内做一次；
         // 目录根（`…/preview/<ticket>/`）= 票据绑定的入口文档，见 previewRelOrEntry
         const r = resolvePreviewTarget(rec.fp, previewRelOrEntry(rec.fp, p.slice(extIdx + 3).join("/")));
-        if (!r.ok) return json({ ok: false, error: r.error }, r.status);
+        if (r.ok === false) return json({ ok: false, error: r.error }, r.status);
         if (!(await resolveAllowedWrite(r.target))) return json({ ok: false, error: "Path is not in the allowlist" }, 403);
         let pst: any;
         try { pst = statSync(r.target); } catch { return json({ ok: false, error: "Resource not found" }, 404); }
@@ -2548,7 +2552,7 @@ export default {
         const ext = extname(fp).toLowerCase().replace(/^\./, "");
         if (!DOC_PDF_EXTS.has(ext)) return json({ ok: false, error: "Only supports " + [...DOC_PDF_EXTS].join("/") + " (docx uses mammoth preview)" }, 400);
         const r = await docToPdf(target);
-        if (!r.ok) return json({ ok: false, code: (r as any).code, error: r.error }, (r as any).code === "soffice-missing" ? 503 : 500);
+        if (r.ok === false) return json({ ok: false, code: (r as any).code, error: r.error }, (r as any).code === "soffice-missing" ? 503 : 500);
         const buf = readFileSync(r.pdfPath);
         return new Response(new Uint8Array(buf), {
           status: 200,

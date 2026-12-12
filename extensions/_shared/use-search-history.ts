@@ -60,13 +60,13 @@ export function useSearchHistory({ apiUrl, storageKey, category, active = true, 
   const push = useCallback(async (next: SearchHistoryStore) => {
     const res = await writeSearchHistoryKv(apiUrl, category, searchHistoryKvOps(next, root), revRef.current ?? 0);
     if (res?.ok) { revRef.current = res.rev; dirtyRef.current = false; return; }
-    if (res && res.conflict) {
+    if (res && res.ok === false && res.conflict) {
       revRef.current = res.rev;
       const merged = mergeSearchHistory(storeRef.current, searchHistoryFromKv(res.values), "local");
       apply(merged);
       const retry = await writeSearchHistoryKv(apiUrl, category, searchHistoryKvOps(merged, root), res.rev);
       if (retry?.ok) { revRef.current = retry.rev; dirtyRef.current = false; return; }
-      if (retry && retry.conflict) revRef.current = retry.rev;
+      if (retry && retry.ok === false && retry.conflict) revRef.current = retry.rev;
     }
     dirtyRef.current = true;
   }, [apiUrl, category, root, apply]);

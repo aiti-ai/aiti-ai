@@ -175,7 +175,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
     </div>
   );
 }
-type ReactNodeLike = unknown;
+type ReactNodeLike = any;
 
 // ---- 面板 ----
 export function Panel() { return renderTAPanel("float"); }
@@ -270,7 +270,7 @@ function renderTAPanel(face?: string) {
     try {
       const r = await api("POST", "/bridge/jto", { enabled });
       if (!r.ok) { setBridgeMsg("✗ " + (r.error || "失败")); return; }
-      setBridgeInfo((d) => ({ ...d, jto: { ...((d as Record<string, unknown>)?.jto ?? {}), enabled: r.enabled } }));
+      setBridgeInfo((d) => ({ ...d, jto: { ...(((d as Record<string, unknown>)?.jto ?? {}) as Record<string, unknown>), enabled: r.enabled } }));
       setBridgeMsg(enabled
         ? "已写入 JAVA_TOOL_OPTIONS 自动挂载（Linux/macOS = shell rc 标记块，Windows = 用户级环境变量）—— 之后新起的 Java 进程自动挂 agent 连桥（对已运行的进程不生效）"
         : "已移除 JAVA_TOOL_OPTIONS 自动挂载段（用户其他参数保留）");

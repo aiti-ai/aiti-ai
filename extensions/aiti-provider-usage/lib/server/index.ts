@@ -32,29 +32,32 @@ export type { UsageBucket, UsageMetric, UsageReport, ProviderUsageResult, Provid
 // 8 家官方直连，本扩展 15+ 家全量，ModelsConfig 上游 Summary 兜底不冲突）。
 
 export async function queryProviderUsage(providerId: string): Promise<ProviderUsageResult> {
+  // Third-party ids from the host slot are deliberately wider than the built-in
+  // ProviderUsageId union — the cast documents that (the runtime tolerates unknown ids).
+  const pid = providerId as ProviderUsageId;
   let runtime: ModelRuntime;
   try {
     runtime = await ModelRuntime.create({ refreshOnCreate: false });
   } catch {
-    return { providerId, status: "query-failed", message: "The provider runtime is unavailable." };
+    return { providerId: pid, status: "query-failed", message: "The provider runtime is unavailable." };
   }
-  const provider = runtime.getProvider(providerId);
+  const provider = runtime.getProvider(pid);
   // Local registry first, then third-party dynamic adapters from the host slot (§4-B3b).
-  const adapter = resolveUsageAdapter(providerId, provider?.baseUrl);
-  if (!adapter) return { providerId, status: "unsupported", message: "This provider does not support usage queries." };
+  const adapter = resolveUsageAdapter(pid, provider?.baseUrl);
+  if (!adapter) return { providerId: pid, status: "unsupported", message: "This provider does not support usage queries." };
 
   // Runtime credential, or the models.json rotation pool for proxied multi-key
   // providers (pi-models-combo hands out dummy tokens; see key-pool.ts).
-  const targets = await resolveUsageTargets(runtime, providerId, { allowEmptyAuth: Boolean(adapter.loginId) });
+  const targets = await resolveUsageTargets(runtime, pid, { allowEmptyAuth: Boolean(adapter.loginId) });
   if (!targets) {
-    return { providerId, status: "auth-unavailable", message: "Connect this provider before querying usage." };
+    return { providerId: pid, status: "auth-unavailable", message: "Connect this provider before querying usage." };
   }
 
   try {
     const report: UsageReport = await queryUsageTargets(adapter, targets);
-    return { providerId, status: "ready", report };
+    return { providerId: pid, status: "ready", report };
   } catch (caught) {
-    return { providerId, status: "query-failed", message: caught instanceof Error ? caught.message : "The provider usage query failed." };
+    return { providerId: pid, status: "query-failed", message: caught instanceof Error ? caught.message : "The provider usage query failed." };
   }
 }
 

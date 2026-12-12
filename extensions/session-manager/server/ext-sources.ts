@@ -182,7 +182,7 @@ function writeSettingsRaw(configDir: string, obj: Record<string, unknown>): void
   try { writeFileSync(join(configDir, "settings.json"), JSON.stringify(obj, null, 2)); } catch { /* best effort */ }
 }
 
-function settingsOf(configDir: string): Record<string, unknown> {
+function settingsOf(configDir: string): { extRegisteredProviders?: string[] } & Record<string, unknown> {
   try {
     return JSON.parse(readFileSync(join(configDir, "settings.json"), "utf8")) as Record<string, unknown>;
   } catch {
@@ -263,9 +263,9 @@ function needsParseEpoch(st: SourceState | undefined, a: AgentAdapter): boolean 
 /** Activate: first full scan+index of one source. */
 export async function activateSource(
   configDir: string,
-  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> },
+  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>> | null, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> | { indexed: number } },
   agent: string,
-): { ok: boolean; indexed?: number; error?: string } {
+): Promise<{ ok: boolean; indexed?: number; error?: string }> {
   const r = getRt(configDir);
   r.states = loadSourceStates(configDir); // merge disk truth — never clobber sibling activations
   const a = r.adapters.get(agent);
@@ -289,9 +289,9 @@ export async function activateSource(
 /** Re-sync one active (or stale) source. */
 export async function syncSource(
   configDir: string,
-  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> },
+  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>> | null, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> | { indexed: number } },
   agent: string,
-): { ok: boolean; indexed?: number; error?: string } {
+): Promise<{ ok: boolean; indexed?: number; error?: string }> {
   const r = getRt(configDir);
   r.states = loadSourceStates(configDir); // merge disk truth — never clobber sibling activations
   const a = r.adapters.get(agent);
@@ -331,7 +331,7 @@ export async function syncAllSources(
   configDir: string,
   indexApi: Parameters<typeof syncSource>[1],
   opts?: { syncOne?: typeof syncSource },
-): { ok: boolean; busy?: boolean; error?: string; synced?: number; indexed?: number; results?: Record<string, { ok: boolean; indexed?: number; error?: string }> } {
+): Promise<{ ok: boolean; busy?: boolean; error?: string; synced?: number; indexed?: number; results?: Record<string, { ok: boolean; indexed?: number; error?: string }> }> {
   if (syncAllInflight) return { ok: false, busy: true, error: "sync-all already running" };
   syncAllInflight = true;
   try {
@@ -377,7 +377,7 @@ function persistStates(configDir: string, r: SourcesRuntime): void {
 
 /** Ensure third-party proxy adapters are registered (call before any adapter lookup). */
 export async function ensureProviders(configDir: string): Promise<void> {
-  await ensureProviderAdapters(getRt(configDir));
+  await ensureProviderAdapters(getRt(configDir), configDir);
 }
 
 export function getAdapter(configDir: string, agent: string): AgentAdapter | undefined {
@@ -417,11 +417,11 @@ const enrichInflight = new Set<string>();
 const enrichFailAt = new Map<string, number>();
 const ENRICH_RETRY_MS = 60_000;
 
-export function enrichExtPlaceholders(
+export async function enrichExtPlaceholders(
   configDir: string,
   indexApi: { upsertExtParsed: (agent: string, sid: string, refPath: string, parsed: NonNullable<ReturnType<AgentAdapter["parse"]>>) => void },
   extIds: string[],
-): void {
+): Promise<void> {
   const now = Date.now();
   const want = [...new Set(extIds)].filter((id) => !enrichInflight.has(id) && now - (enrichFailAt.get(id) ?? 0) >= ENRICH_RETRY_MS);
   if (!want.length) return;
@@ -439,7 +439,7 @@ export function enrichExtPlaceholders(
     // 一次 list() 供整批复用（refs 的 path 形态与全量 syncExt 一致，GC 判活同源）
     let bySid = new Map<string, ExtSessionRef>();
     try {
-      bySid = new Map(adapter.list().map((r) => [r.sid, r]));
+      bySid = new Map((await adapter.list()).map((r) => [r.sid, r]));
     } catch {
       for (const sid of sids) enrichFailAt.set(`${agent}:${sid}`, Date.now());
       continue;
@@ -483,7 +483,7 @@ async function yieldLoop(): Promise<void> {
 
 export async function autoSyncStaleSources(
   configDir: string,
-  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> },
+  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>> | null, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> | { indexed: number } },
 ): Promise<void> {
   const now = Date.now();
   if (now - autoSyncLastAt < AUTO_SYNC_MIN_INTERVAL_MS) return;

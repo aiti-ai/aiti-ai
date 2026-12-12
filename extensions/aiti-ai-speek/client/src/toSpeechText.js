@@ -164,7 +164,7 @@ function listSegments(items, ordered, startNum, itemLines, track, disambiguate =
 /**
  * 主入口：markdown → 朗读段序列（带类型，供「全文概要化」与「仅要点」两模式消费）
  * @param {string} md agent 回复的 markdown
- * @param {{trackLines?: boolean, disambiguate?: boolean}} [opts] with trackLines=true each seg gets line attached (1-based
+ * @param {{trackLines?: boolean, disambiguate?: boolean, rules?: unknown}} [opts] with trackLines=true each seg gets line attached (1-based
  *   start line within the input text; exact for headings/code blocks/tables/list items, approximate
  *   for paragraph sentences which fall to the paragraph start line) —
  *   used by file-read follow; omitted by default, zero impact (AI-message path unchanged).

@@ -24,7 +24,7 @@ export const VAULT_GET_NOTE =
 
 export interface VaultToolState {
   store: VaultStore;
-  registry: Registry;
+  registry: InstanceType<typeof Registry>; // bundle class: no direct instance type (TS2749)
   sessionId?: string;
 }
 

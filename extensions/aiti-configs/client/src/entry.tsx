@@ -16,7 +16,8 @@ export default function register(ctx: Record<string, unknown>) {
   __setCtx(ctx);
 
   // 懒加载 v2 两段式：声明式条目（无 render）
-  ctx.registerItems?.("toolbar", [{
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
+  registerItems?.("toolbar", [{
     id: "aiti-configs-open",
     meta: {
       label: "i18n:cfg.open.label",
@@ -25,6 +26,6 @@ export default function register(ctx: Record<string, unknown>) {
       onClick: () => { try { window.__aitiConfigsOpen && window.__aitiConfigsOpen(); } catch { /* noop */ } },
     },
   }]);
-  ctx.registerItems?.("pages", [{ id: "aiti-configs-dialog", render: ConfigsDialog }]);
+  registerItems?.("pages", [{ id: "aiti-configs-dialog", render: ConfigsDialog }]);
   try { console.log("[aiti-configs] client 安全盾已挂载（toolbar 触发 → pages 渲染，状态/历史/自检/配置）"); } catch {}
 }

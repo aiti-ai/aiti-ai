@@ -92,7 +92,9 @@ export function loadSourceMemory(storage?: { getItem(k: string): string | null }
   try {
     const raw = storage?.getItem(SOURCE_KEY) ?? null;
     if (!raw) return null;
-    const d = JSON.parse(raw) as SourceMemory;
+    // legacy v1 rows carry source "self" (migrated below), so the parsed shape is wider than SourceMemory
+    // (spelled out: Partial<SourceMemory> would intersect `source` back down to Source)
+    const d = JSON.parse(raw) as { source?: Source | "self"; portUrl?: string | null };
     const src = d?.source === "self" ? "entry" : d?.source;
     if (src === "entry" || src === "page" || src === "ports") return { source: src, portUrl: d.portUrl ?? null };
   } catch { /* ignore */ }
@@ -124,6 +126,8 @@ export interface RecoCandidate {
 export interface Reco {
   port: number;
   candidates: RecoCandidate[];
+  /** Candidates absent on this machine (unsafe card reasons); [] when everything is present. */
+  absent?: RecoCandidate[];
   hasUsers: boolean;
   self: { exposing: boolean; unauthenticated?: boolean; channels: Array<{ url: string | null; noAuth?: boolean; tunnel?: string | null; exposeName?: string | null }> };
 }

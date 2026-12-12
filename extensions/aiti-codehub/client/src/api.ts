@@ -107,6 +107,8 @@ export interface ProviderInfo {
 
 export interface GlobalConfigView {
   defaultProvider?: string;
+  /** Pinned default instance id (server store keeps it; absent = auto). */
+  defaultInstance?: string;
   pageSize: number;
   excludeClosed: boolean;
   callbackMode: "page" | "loopback";

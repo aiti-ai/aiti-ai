@@ -113,7 +113,7 @@ function sessionSearchTool(currentSid: string) {
       await lazySync();
       const idx = toolIndex();
       const scoped = resolveScope(params.scope, currentSid);
-      if (!scoped.ok) return { content: [{ type: "text", text: `session_search failed: ${scoped.error}` }], isError: true } as never;
+      if (scoped.ok === false) return { content: [{ type: "text", text: `session_search failed: ${scoped.error}` }], isError: true } as never;
       const agents = scoped.agents ?? (params.agent ? [params.agent] : undefined);
       const hits = idx.searchSessions(String(params.q ?? ""), {
         agents,
@@ -277,14 +277,14 @@ const ext = {
             type ParsedT = { meta: Record<string, unknown>; messages: Array<Record<string, unknown>> };
             let parsed: ParsedT | null = null;
             try {
-              parsed = (await resolved.adapter.parse({ sid: resolved.sid, path: `service:${id}` })) as ParsedT | null;
+              parsed = (await resolved.adapter.parse({ sid: resolved.sid, path: `service:${id}` })) as unknown as ParsedT | null;
             } catch {
               parsed = null;
             }
             if (!parsed) {
               try {
                 const hit = (await resolved.adapter.list()).find((r) => r.sid === resolved.sid);
-                if (hit) parsed = (await resolved.adapter.parse(hit)) as ParsedT | null;
+                if (hit) parsed = (await resolved.adapter.parse(hit)) as unknown as ParsedT | null;
               } catch { /* list 不可用 → 保持 null */ }
             }
             return parsed;
@@ -325,7 +325,7 @@ const ext = {
     },
   get hotwords() {
     return {
-      async get(params = {}) {
+      async get(params: Record<string, unknown> = {}) {
         try {
           // 数据分层：configDir = <extRoot>/config，cache 在 extRoot 下
           const dbPath = indexDbPath(smConfigDir);
@@ -379,7 +379,7 @@ const ext = {
       // 活动数据帧发布通道（总线缺席静默；帧构造/节流/行缓存见 server/activity-bus.ts）
       bindActivityPublisher((type, data) => {
         try {
-          const bus = ctx.services?.get?.<{ publish?: (t: string, d?: Record<string, unknown>) => void }>("aiti-event-bus.publish");
+          const bus = ctx.services?.get?.("aiti-event-bus.publish") as { publish?: (t: string, d?: Record<string, unknown>) => void } | undefined;
           bus?.publish?.(type, data);
         } catch { /* 总线缺席静默 */ }
       });
@@ -415,7 +415,7 @@ const ext = {
           },
           publish: (snapshot, event) => {
             try {
-              const bus = ctx.services?.get?.<{ publish?: (t: string, d?: Record<string, unknown>) => void }>("aiti-event-bus.publish");
+              const bus = ctx.services?.get?.("aiti-event-bus.publish") as { publish?: (t: string, d?: Record<string, unknown>) => void } | undefined;
               if (!bus?.publish) {
                 if (!busMissingLogged) {
                   busMissingLogged = true;
@@ -605,16 +605,11 @@ const ext = {
         "sidebar.sessionSearchHistoryEmpty": "No recent searches",
         "sidebar.sessionSearchHistoryClear": "Clear search history",
         "sidebar.sessionSearchHistoryRemove": "Remove from history",
-        "sidebar.filterProjects": "Filter projects…",
-        "sidebar.noMatchingProjects": "No matching projects",
         "sidebar.useDefaultDirectory": "Use default directory",
-        "sidebar.customPath": "Custom path…",
         "sidebar.browseFolders": "Browse folders…",
         "sidebar.browseFoldersTitle": "Open the folder browser to pick any directory",
         "sidebar.workspacePicker": "Workspace",
         "sidebar.newActivity": "New activity",
-        "sidebar.newSessionActivity": "New session activity",
-        "sidebar.agentRunning": "Agent running…",
         "sidebar.messagesCount": "{count} msgs",
         "sidebar.draft": "Draft",
         "sidebar.draftTitle": "Not saved yet — appears once the agent replies",
@@ -670,7 +665,6 @@ const ext = {
         "directoryPicker.newFolder": "New folder",
         "directoryPicker.newFolderIn": "Create a new folder in {path}",
         "directoryPicker.folderName": "Folder name",
-        "i18n.close": "Close",
         "i18n.cancel": "Cancel",
         "i18n.checking": "Checking…",
         "sm.allSessions": "All sessions",
@@ -801,7 +795,6 @@ const ext = {
         "sm.unpinProject": "Unpin project",
         "sm.projectPinUp": "Move up among pinned projects",
         "sm.projectPinDown": "Move down among pinned projects",
-        "sm.delete": "Delete",
         "sm.deleteSubtree": "Delete subtree",
         "sm.recolor": "Color",
         "sm.resetColor": "Reset color",
@@ -1255,16 +1248,11 @@ const ext = {
         "sidebar.sessionSearchHistoryEmpty": "暂无搜索历史",
         "sidebar.sessionSearchHistoryClear": "清除搜索历史",
         "sidebar.sessionSearchHistoryRemove": "从历史中移除",
-        "sidebar.filterProjects": "筛选项目…",
-        "sidebar.noMatchingProjects": "没有匹配的项目",
         "sidebar.useDefaultDirectory": "使用默认目录",
-        "sidebar.customPath": "自定义路径…",
         "sidebar.browseFolders": "浏览文件夹…",
         "sidebar.browseFoldersTitle": "打开目录浏览器，选择任意文件夹",
         "sidebar.workspacePicker": "工作区",
         "sidebar.newActivity": "有新活动",
-        "sidebar.newSessionActivity": "会话有新活动",
-        "sidebar.agentRunning": "Agent 运行中…",
         "sidebar.messagesCount": "{count} 条消息",
         "sidebar.draft": "草稿",
         "sidebar.draftTitle": "尚未保存——agent 回复后正式写入",
@@ -1320,7 +1308,6 @@ const ext = {
         "directoryPicker.newFolder": "新建文件夹",
         "directoryPicker.newFolderIn": "在 {path} 下新建文件夹",
         "directoryPicker.folderName": "文件夹名称",
-        "i18n.close": "关闭",
         "i18n.cancel": "取消",
         "i18n.checking": "检查中…",
         "sm.allSessions": "全部会话",
@@ -1451,7 +1438,6 @@ const ext = {
         "sm.unpinProject": "取消钉住项目",
         "sm.projectPinUp": "在钉住项中上移",
         "sm.projectPinDown": "在钉住项中下移",
-        "sm.delete": "删除",
         "sm.deleteSubtree": "删除子树",
         "sm.recolor": "颜色",
         "sm.resetColor": "恢复默认色",

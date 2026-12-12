@@ -123,7 +123,7 @@ export function SchemaForm({ specs, values, onChange, t }: {
         <div key={s.key}>
           <label style={{ fontSize: 10, color: "var(--text-muted)", display: "block", marginTop: 5 }}>
             {s.label ?? s.key}{s.required ? " *" : ""}{fixed ? " 🔒" : ""}
-            {s.link && (
+            {typeof s.link === "string" && (
               <a href={s.link} target="_blank" rel="noreferrer" style={{ color: "var(--accent)", marginLeft: 6, fontSize: 9 }}>
                 {s.linkTitle ?? t("services.docs")}
               </a>

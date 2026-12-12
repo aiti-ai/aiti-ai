@@ -422,8 +422,8 @@ export abstract class CodebuddyHandleBase {
   }
 
   /** In-flight turn started by ANOTHER writer (peer user line mirrored over ch4). */
-  private remoteTurn = false;
-  private detachPeerReader: (() => void) | null = null;
+  protected remoteTurn = false;
+  protected detachPeerReader: (() => void) | null = null;
 
   /**
    * Peer traffic from the shared wrapper (mirrored stdin + stdin journal
@@ -431,7 +431,7 @@ export abstract class CodebuddyHandleBase {
    * Replayed peer prompts materialize as history entries — the journal replay
    * is this handle's adopt history source.
    */
-  private onPeerLine(line: string): void {
+  protected onPeerLine(line: string): void {
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(line) as Record<string, unknown>;
@@ -890,7 +890,7 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
       if (String(req.subtype ?? "") === "can_use_tool") {
         const reqId = String(frame.request_id ?? "");
         this.permissionPending.add(reqId);
-        this.permissionMeta.set(reqId, { toolName: req.tool_name, input: req.input });
+        this.permissionMeta.set(reqId, { toolName: req.tool_name as string | undefined, input: req.input });
         this.emit({
           type: "permission_request",
           requestId: reqId,
@@ -898,7 +898,7 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
           input: req.input,
         });
         // D4：请求写进会话消息流（ask 模式有卡有记录，刷新可回放）
-        this.recordPermissionCustom(req.tool_name, req.input, "pending", reqId);
+        this.recordPermissionCustom(req.tool_name as string | undefined, req.input, "pending", reqId);
       }
       return;
     }

@@ -45,7 +45,7 @@ function extTopicIcon(icon: string | { svg: string } | undefined): ReactNode {
       />
     );
   }
-  return icon || "↗";
+  return typeof icon === "string" ? icon : "↗"; // the {svg} form returned above
 }
 
 export type MenuItem = {
@@ -144,7 +144,7 @@ export async function reopenDetached(sessionId: string): Promise<void> {
     showToast(
       `${t("sm.detachDone") ?? "已启动（agent 将跨重启存活）"}${d?.runner ? ` · ${d.runner}` : ""}`,
     );
-    void refreshSessions(true);
+    void refreshSessions({ force: true }); // detach/inprocess done → bypass throttle
   } catch (e) {
     showToast(`${t("sm.detachFailed") ?? "跨重启启动失败"}：${e instanceof Error ? e.message : String(e)}`);
   }
@@ -170,7 +170,7 @@ export async function startInProcess(sessionId: string): Promise<void> {
       return;
     }
     showToast(t("sm.inprocessDone") ?? "已以进程内方式启动（常规模式，不再跨重启）");
-    void refreshSessions(true);
+    void refreshSessions({ force: true }); // detach/inprocess done → bypass throttle
   } catch (e) {
     showToast(`${t("sm.inprocessFailed") ?? "进程内启动失败"}：${e instanceof Error ? e.message : String(e)}`);
   }

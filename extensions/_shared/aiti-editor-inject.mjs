@@ -29,12 +29,14 @@
  */
 export function whenAitiEditorReady(registerNow) {
   if (typeof window === "undefined") return;
-  if (window.__aitiEditor) {
+  // aiti-editor mounts these on window at runtime; window's static type does not know them.
+  const win = /** @type {any} */ (window);
+  if (win.__aitiEditor) {
     try { registerNow(); } catch (e) { console.error("[aiti-editor-inject] registration failed:", e); }
     return;
   }
-  if (!Array.isArray(window.__aitiEditorQueue)) window.__aitiEditorQueue = [];
-  window.__aitiEditorQueue.push(() => {
+  if (!Array.isArray(win.__aitiEditorQueue)) win.__aitiEditorQueue = [];
+  win.__aitiEditorQueue.push(() => {
     try { registerNow(); } catch (e) { console.error("[aiti-editor-inject] registration failed (replay):", e); }
   });
 }
@@ -47,7 +49,7 @@ export function whenAitiEditorReady(registerNow) {
  */
 export function onAitiEditorReady(cb) {
   if (typeof window === "undefined") return;
-  if (window.__aitiEditor) { try { cb(); } catch (e) { console.error("[aiti-editor-inject]", e); } return; }
+  if (/** @type {any} */ (window).__aitiEditor) { try { cb(); } catch (e) { console.error("[aiti-editor-inject]", e); } return; }
   const h = () => { window.removeEventListener("aiti-editor:registry-ready", h); try { cb(); } catch (e) { console.error("[aiti-editor-inject]", e); } };
   window.addEventListener("aiti-editor:registry-ready", h);
 }

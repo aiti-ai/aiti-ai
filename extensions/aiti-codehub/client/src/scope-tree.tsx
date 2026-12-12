@@ -14,6 +14,10 @@ import { Input, S, useLocaleTick } from "./ui";
 export interface ScopeCount {
   open?: number;
   changed?: number;
+  /** true when `open` hit the server's batch cap (rendered as "N+"). */
+  openCapped?: boolean;
+  /** true when `changed` hit the server's batch cap (rendered as "±N+"). */
+  changedCapped?: boolean;
   seenAt?: number | null;
   error?: string;
 }
@@ -177,7 +181,7 @@ export function ScopeTreeSelect(p: {
     setFilter("");
   }
 
-  function badge(id: string): unknown {
+  function badge(id: string): any {
     const c = p.counts?.[id];
     if (!c || c.error) return null;
     const open = c.open ?? 0;
@@ -205,7 +209,7 @@ export function ScopeTreeSelect(p: {
     );
   }
 
-  function repoRow(s: any, indented: boolean): unknown {
+  function repoRow(s: any, indented: boolean): any {
     const id = String(s.id);
     const active = id === String(p.value);
     return (
@@ -231,7 +235,7 @@ export function ScopeTreeSelect(p: {
     );
   }
 
-  function groupBlock(g: ScopeGroup): unknown {
+  function groupBlock(g: ScopeGroup): any {
     const collapsed = !needle && openMap[g.ns] === false;
     return (
       <div key={`ns:${g.ns}`}>

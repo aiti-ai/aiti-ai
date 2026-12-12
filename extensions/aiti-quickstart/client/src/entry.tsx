@@ -16,7 +16,7 @@ import { WorkspaceHubRoot } from "./workspace-hub";
 import { DemoProjectsRoot } from "./demo-projects";
 import { WIDGET_METAS, WIDGET_TITLE_KEYS } from "./quickstart-logic";
 
-export default function register(ctx: Record<string, unknown>): () => void {
+export default function register(ctx: Record<string, any>): () => void {
   // 必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
 

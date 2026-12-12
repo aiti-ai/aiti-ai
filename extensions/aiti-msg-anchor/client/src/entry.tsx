@@ -9,7 +9,7 @@
 import { __setCtx } from "./host-shim";
 import { MsgAnchorBanner } from "./msg-anchor-banner";
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
 

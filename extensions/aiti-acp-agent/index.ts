@@ -79,7 +79,27 @@ const ACP_CANCEL_SETTLE_FALLBACK_MS = 6_000;
 // ============================================================================
 
 type Listener = (event: Record<string, unknown>) => void;
-interface SessionCapabilitiesLike extends Record<string, boolean> {}
+
+/** Pending session/request_permission entry (the permissionRequests map's value). */
+type PermissionRequestEntry = {
+  allowOpt?: AcpPermissionOptionLike;
+  denyOpt?: AcpPermissionOptionLike;
+  rawId?: string | number;
+  autoResolved?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  toolName?: string;
+  input?: unknown;
+  /** Host's full option table (D17: the frontend answers by exact optionId, e.g. "always allow"). */
+  rawOptions?: AcpPermissionOptionLike[];
+};
+// Mirror of the host SessionCapabilities: boolean flags plus the gateway posture
+// string the session backends accept (lib/session/types.ts).
+// Mirror of the host SessionCapabilities: boolean capability flags plus the gateway
+// posture string the session backends accept (lib/session/types.ts).
+interface SessionCapabilitiesLike {
+  [key: string]: boolean | "none" | "env-restart" | "rpc";
+  gateway?: "none" | "env-restart" | "rpc";
+}
 
 function lineReader(
   stream: NodeJS.ReadableStream | null,
@@ -307,6 +327,8 @@ export const ACP_AGENTS: Array<{
   /** Backend-picker display position (lower = earlier; default 1000). */
   order?: number;
   resolve?: () => { bin: string; args: string[] } | null;
+  /** Shown by the backend picker when the CLI is not installed (greys the entry out). */
+  installHint?: string;
 }> = [
   // Claude Code ACP：@agentclientprotocol/claude-agent-acp（0.100.0 全握手实证
   // 2026-11-05：initialize image=true / session/new modes / prompt chunk+end_turn）。
@@ -700,6 +722,17 @@ const ACP_CAPABILITIES: SessionCapabilitiesLike = {
  * extension then keeps its historical `child_process.spawn`. With the detachable
  * variant the long-lived ACP process outlives pi-web and a reattach adopts it.
  */
+/** Mirror of the host's createSession options (lib/session/providers.ts): the core
+ *  may attach the agent-process strategy (detachable hosting) and, after a restart,
+ *  hand over an already-live process to adopt. */
+type AcpCreateSessionOptions = {
+  sessionId?: string;
+  cwd?: string;
+  model?: { provider: string; id: string };
+  agentStarter?: AgentStarterLike;
+  attached?: { child: ChildProcess; sessionId: string };
+};
+
 export interface AgentStarterLike {
   readonly kind: "direct" | "wrapper";
   spawn(
@@ -866,13 +899,12 @@ export class AcpHandle {
     // 队列崩溃恢复 sidecar（docs/aiti-remote-queue-and-sidecar-plan.md §3）
     persistence: createQueueFilePersistence(() => (queueStateDir ? join(queueStateDir, "queues", `${this.id}.json`) : undefined), (m) => console.warn(m)),
   });
-  /** 目录探测句柄（session 元数据不回填缓存，由探测方以 acp 源落盘）。 */
-  private readonly probe = false;
+  probe = false;
 
   /** P2 协议委托：成员级启动包装（custom-agent 路径），优先于 extman spawn.* feature。 */
   launchOverride?: LaunchOverride;
 
-  constructor(agentName: string, bin: string, binArgs: string[], agentKey: string, cwd = "", probe = false) {
+  constructor(agentName: string, bin: string, binArgs: string[], agentKey: string, cwd = "", probe: boolean = false) {
     this.agentName = agentName;
     this.bin = bin;
     this.binArgs = binArgs;
@@ -1490,12 +1522,12 @@ export class AcpHandle {
         const picked = pickPermissionOptions(options);
         const key = String(msg.id);
         const { toolName, input } = extractToolAskInfo(params.toolCall);
-        const entry = { allowOpt: picked.allowOpt, denyOpt: picked.denyOpt, rawId: msg.id, toolName, input, rawOptions: options };
+        const entry: PermissionRequestEntry = { allowOpt: picked.allowOpt, denyOpt: picked.denyOpt, rawId: msg.id as string | number, toolName, input, rawOptions: options };
         this.permissionRequests.set(key, entry);
         if (permissionPolicy() === "allow" && picked.allowOpt) {
           // 信任策略：自动放行（allow_always 优先），不向前端发卡（零打扰）；仅在被问时留痕
           entry.autoResolved = true;
-          this.writePermissionSelected(msg.id, picked.allowOpt);
+          this.writePermissionSelected(msg.id as string | number, picked.allowOpt);
           this.permissionRequests.delete(key);
           this.recordPermissionCustom(toolName, input, "allow", true, key);
         } else {
@@ -1645,17 +1677,7 @@ export class AcpHandle {
    * 待决权限请求表：request_id(String) → 原始 id/选项/计时器（respondPermission 消费）。
    * rawId 必须原样回写：cbc 首个请求 id=数字 0，经 String/Number 转换会变字符串 "0" 致挂死。
    */
-  private permissionRequests = new Map<string, {
-    allowOpt?: AcpPermissionOptionLike;
-    denyOpt?: AcpPermissionOptionLike;
-    rawId?: string | number;
-    autoResolved?: boolean;
-    timer?: ReturnType<typeof setTimeout>;
-    toolName?: string;
-    input?: unknown;
-    /** 宿主完整选项表（D17：前端按 optionId 精确应答，如「总是允许」）。 */
-    rawOptions?: AcpPermissionOptionLike[];
-  }>();
+  private permissionRequests = new Map<string, PermissionRequestEntry>();
   /** 工具调用状态跟踪：已开始/已结束集合 + 最近一次有效工具名/入参（多帧更新时补齐首帧缺的信息）。 */
   private toolCallSeen = new Set<string>();
   private toolCallDone = new Set<string>();
@@ -2365,9 +2387,17 @@ type AcpScanSlot = {
     maxCapabilities: SessionCapabilitiesLike;
     available?: boolean;
     installHint?: string;
+    /** CLI process spawned by pi-web → core may idle-reap it (E6). */
+    reapable?: boolean;
+    /** Detachable-wrapper hosting: the handle adopts the live process on reattach (A6). */
+    detachable?: boolean;
+    /** Hosting switch (restart) reseeds source history on the new handle. */
+    hostingSwitch?: boolean;
+    /** Capabilities the backend can always honour without a negotiation round-trip. */
+    staticCapabilities?: Record<string, boolean>;
     listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
     refreshModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
-    createSession(options: { sessionId?: string; cwd?: string; model?: { provider: string; id: string } }): Promise<AcpHandle>;
+    createSession(options: AcpCreateSessionOptions): Promise<AcpHandle>;
   }): string;
 };
 
@@ -2379,9 +2409,10 @@ function scanAcpBackends(
   const nowRegistered: string[] = [];
   const unavailable: string[] = [];
   const userAgents = loadUserAgents(configDir);
-  const allAgents = [
-    ...ACP_AGENTS.map((a) => ({ ...a, isBuiltin: true })),
-    ...userAgents.map((a) => ({ ...a, isBuiltin: false })),
+  type ScanAgent = (typeof ACP_AGENTS)[number] & { isBuiltin: boolean };
+  const allAgents: ScanAgent[] = [
+    ...ACP_AGENTS.map((a) => ({ ...a, isBuiltin: true as const })),
+    ...userAgents.map((a) => ({ ...a, isBuiltin: false as const })),
   ];
   for (const agent of allAgents) {
     const resolved = agent.resolve
@@ -2520,7 +2551,7 @@ function scanAcpBackends(
       members: allAgents.map((a) => ({ name: a.name, agentKey: a.agentKey ?? a.name, label: `ACP: ${a.name}` })),
       createSessionFromLaunch: async (
         launch: LaunchOverride,
-        options: { sessionId?: string; cwd?: string; model?: { provider: string; id: string } },
+        options: AcpCreateSessionOptions,
       ) => {
         const hit = (launch.target && launchAgents.find((x) => x.agent.name === launch.target)) || pickDefault;
         if (!hit) throw new Error("[aiti-acp-agent] launch 委托：无可委托成员（agent 未安装）");
@@ -2531,7 +2562,7 @@ function scanAcpBackends(
         await handle.start(cwd);
         if (options.sessionId) await handle.loadSession(options.sessionId, cwd);
         else await handle.newSession(cwd);
-        await applyAcpSeedModel(handle, seedModel, { sessionId: options.sessionId });
+        await applyAcpSeedModel(handle, options.model, { sessionId: options.sessionId });
         return handle;
       },
     });
@@ -3435,10 +3466,14 @@ export default {
           label: string;
           agentKey?: string;
           priority?: number;
+          reapable?: boolean;
+          detachable?: boolean;
+          hostingSwitch?: boolean;
+          staticCapabilities?: Record<string, boolean>;
           maxCapabilities: SessionCapabilitiesLike;
           listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           refreshModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
-          createSession(options: { sessionId?: string; cwd?: string; model?: { provider: string; id: string } }): Promise<AcpHandle>;
+          createSession(options: AcpCreateSessionOptions): Promise<AcpHandle>;
         }): string;
       };
     }) {
@@ -3477,7 +3512,7 @@ export default {
       // ACP 会话的 cwd 必须以原会话归属为准（cbc session/load 按项目目录查找）。
       // ⚠ 服务必须按调用时动态解析：扩展 startup 顺序不保证 session-manager 已注册
       //（在 startup 缓存 get 结果会拿到 undefined → 恢复永远失败）。
-      const hostServices = (ctx as { services?: { get(key: string): unknown } })?.services;
+      const hostServices = (ctx as unknown as { services?: { get(key: string): unknown } })?.services;
       hostSvc = hostServices ?? null;
       restoreCwdFn = async (agentKey: string, sid: string): Promise<string | undefined> => {
         try {
@@ -3518,10 +3553,10 @@ export default {
     async api(req: Request, ctx: {
       path: string[]; method: string; configDir: string;
       sessionProviders: {
-        register(provider: { type: string; label: string; agentKey?: string; priority?: number; maxCapabilities: SessionCapabilitiesLike;
+        register(provider: { type: string; label: string; agentKey?: string; priority?: number; reapable?: boolean; detachable?: boolean; staticCapabilities?: Record<string, boolean>; maxCapabilities: SessionCapabilitiesLike;
           listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           refreshModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
-          createSession(options: { sessionId?: string; cwd?: string; model?: { provider: string; id: string } }): Promise<AcpHandle>; }): string;
+          createSession(options: AcpCreateSessionOptions): Promise<AcpHandle>; }): string;
         remove(type: string): boolean;
       };
     }) {
@@ -3550,7 +3585,7 @@ export default {
               label: `ACP: ${body.name}`,
               agentKey: body.agentKey,
               reapable: true, // ACP CLI spawned by pi-web (idle reap, E6)
-              maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
+              maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(body.name) },
               staticCapabilities: { setPermissionMode: true },
               listModels: () => catalogListModels(body.name, body.agentKey ?? body.name),
               refreshModels: () => catalogRefreshModels(body.name, body.agentKey ?? body.name),

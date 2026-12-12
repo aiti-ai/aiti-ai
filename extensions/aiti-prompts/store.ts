@@ -106,7 +106,7 @@ export function createStore(configDir: string) {
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
     const next = { ...prompts[idx], ...clean, id };
     if (clean.name === undefined) next.name = next.name || firstLine(next.text);
-    if (clean.groupId !== undefined) next.groupId = clean.groupId || null;
+    if (clean.groupId !== undefined) next.groupId = (clean.groupId as string | null | undefined) || null;
     prompts[idx] = next;
     save(groups, prompts);
     return next;
@@ -146,7 +146,7 @@ export function createStore(configDir: string) {
     const idx = groups.findIndex((g) => g.id === id);
     if (idx < 0) return null;
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    let parentId = clean.parentId !== undefined ? clean.parentId : groups[idx].parentId;
+    let parentId = (clean.parentId as string | null | undefined) !== undefined ? (clean.parentId as string | null) : groups[idx].parentId;
     // 防环：不能把分组移到自己的子孙下
     if (parentId) {
       const desc = new Set<string>();

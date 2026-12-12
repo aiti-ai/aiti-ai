@@ -15,7 +15,14 @@
 import { homedir } from "node:os";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { assessPasswordStrength, fnv1a, MIN_REDACT_LENGTH, type PasswordStrength } from "@aiti-ai/secret-mask-core";
+import { assessPasswordStrength, fnv1a, MIN_REDACT_LENGTH } from "@aiti-ai/secret-mask-core";
+
+// The @aiti-ai/secret-mask-core bundle erases type-only exports; mirror the source shape
+// (packages/secret-mask-core/src/extract.ts: PasswordStrength).
+type PasswordStrength = {
+  weak: boolean;
+  reasons: string[]; // bundle erases the source union; callers treat these as display text
+};
 import {
   createKeyFile,
   decryptValue,

@@ -44,7 +44,7 @@ interface ManifestExt {
 export interface CommandHint {
   /** "action:<extId>:<itemId>" / "panel:…" / "manage:…" / "toggle:<extId>:<featureId>" */
   id: string;
-  kind: "action" | "panel" | "manage" | "toggle";
+  kind: "action" | "panel" | "manage" | "toggle" | "widget";
   label: string;
   extId: string;
   extName?: string;

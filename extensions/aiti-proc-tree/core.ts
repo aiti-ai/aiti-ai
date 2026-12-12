@@ -299,7 +299,7 @@ export function normalizeRegistryRows(input) {
     });
   }
 
-  const bridge = (input && input.bridge) || {};
+  const bridge: Record<string, any> = (input && input.bridge) || {};
   for (const [sessionFile, e] of Object.entries(bridge)) {
     if (!e || !Number.isFinite(Number(e.pid))) continue;
     push({
@@ -391,8 +391,8 @@ export function toRawMap(list) {
 
 /** Self pid up to the pi-web CLI (inclusive). Stops before init/systemd. */
 export function ancestorChain(raw, selfPid, cliPid) {
-  const chain = [];
-  const seen = new Set();
+  const chain: number[] = [];
+  const seen = new Set<number>();
   let cur = Number(selfPid) || 0;
   while (cur > 0 && cur !== 1 && !seen.has(cur)) {
     seen.add(cur);
@@ -412,8 +412,8 @@ export function descendantsOf(raw, roots) {
     if (!children.has(p.ppid)) children.set(p.ppid, []);
     children.get(p.ppid).push(p.pid);
   }
-  const out = new Set();
-  const queue = [];
+  const out = new Set<number>();
+  const queue: number[] = [];
   for (const pid of roots) {
     if (raw.has(pid) && !out.has(pid)) { out.add(pid); queue.push(pid); }
   }
@@ -691,7 +691,7 @@ export function killPlan(opts) {
   const uidOf = typeof options.uidOf === "function" ? options.uidOf : () => uid;
 
   const denied = [];
-  const allowed = new Set();
+  const allowed = new Set<number>();
   const deny = (pid, reason) => denied.push({ pid, reason });
 
   const roots = [];
@@ -743,7 +743,7 @@ export function killPlan(opts) {
 
 // ---------------------------------------------------------------- formatters
 
-export function fmtBytes(n, digits) {
+export function fmtBytes(n: unknown, digits?: number | null) {
   if (n == null || !isFinite(Number(n)) || Number(n) < 0) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;

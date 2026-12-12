@@ -3,10 +3,11 @@
  */
 import { Fragment, useEffect, useState } from "react";
 import { useI18n, useIsMobile, apiUrl, copyText } from "../host-shim";
-import { ConfirmDialog, UrlRow, SchemaForm, providerDisplayLabel, MiniQr } from "../dialog/shared";
+import { ConfirmDialog, NoAuthBadge, UrlRow, SchemaForm, providerDisplayLabel, MiniQr } from "../dialog/shared";
 import { SvcManagerCard } from "./SvcManagerCard";
 import { portmapProbeView } from "../lib-shared";
 import type { ExposeInfo, SelfState } from "../dialog/types";
+import type { ParamSpec } from "../types-shim";
 
 export /** Pi-web tab: self-exposure control + direct-access gate (allowlocal). */
 function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManageUsers, exposes, onShowDetail, onStopExpose, injectSources, caps }: {

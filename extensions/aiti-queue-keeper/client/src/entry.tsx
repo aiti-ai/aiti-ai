@@ -32,7 +32,7 @@ function QueuePanelSlot(props: QueuePanelProps & Record<string, unknown>) {
   return <QueuePanel {...panelProps} />;
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   __setCtx(ctx);
 
   // feature 门控：queuePanel.enabled 关闭 → 不注册插槽项（core 兑底 banner 兜底）。

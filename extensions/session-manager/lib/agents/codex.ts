@@ -247,7 +247,7 @@ export function createCodexAdapter(): AgentAdapter {
         messageCount++;
         if (!firstMessage && role === "user") firstMessage = text.slice(0, 500);
         lastMessage = text;
-        messages.push({ entryId: `${messageCount}`, role, ts: e.timestamp ?? null, ...takeThinking(role), text });
+        messages.push({ entryId: `${messageCount}`, role, ts: e.timestamp ?? null, ...takeThinking(role as "user" | "assistant"), text });
       }
 
       if (!messages.length) return null;

@@ -741,7 +741,6 @@ const ext = {
       en: {
         "dc.sch.scan": "Doc center periodic scan & indexing",
         "dc.sch.maint": "Doc center index maintenance (purge orphan gram rows, reclaim space)",
-        "it.docs.title": "Doc Center: workspace doc collection & full-text search",
         "feat.scan.roots.desc": "Comma/newline separated (supports ~). For precise tag layering use root|alias form; scans all workspace roots when empty",
         "feat.scan.excludes.desc": "Comma-separated dir names or globs (*.tmp); also honors .gitignore automatically",
         "feat.scan.maxFileKB.desc": "Above this size only metadata is indexed, not the body",
@@ -1101,14 +1100,14 @@ const ext = {
           // 归档标（session-manager 出口；归档会话消息区打不开，前端降级为归档查看器通道）
           try {
             const archivedSet = smArchivedSet();
-            for (const s of d.sessions || []) s.archived = archivedSet.has(String(s.session_id));
+            for (const s of d.sessions || []) (s as Record<string, unknown>).archived = archivedSet.has(String(s.session_id));
           } catch { /* 缺席：前端按未归档处理（现状行为） */ }
           const dyn = dynTagsForDoc(d.root, d.relpath, (d.sessions || []).map((s: any) => s.session_id), planDocsSet(), smSnapshot());
           if (dyn.length) {
             const seen = new Set((d.tags || []).map((x: any) => x.key));
             for (const x of dyn) if (!seen.has(x.key)) d.tags.push(x);
           }
-          d.planBound = dyn.some((x) => x.source === "plan");
+          (d as Record<string, unknown>).planBound = dyn.some((x) => x.source === "plan");
         }
         return d ? json({ ok: true, doc: d }) : json({ ok: false, error: "not found" }, 404);
       }

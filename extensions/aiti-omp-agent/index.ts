@@ -34,7 +34,10 @@ import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { createSessionRecycleApi } from "@aiti-ai/ext-shared/session-recycle";
 import { wireBridgeHostTools } from "./host-tools-bridge.ts";
 
-interface SessionCapabilitiesLike extends Record<string, boolean> {}
+interface SessionCapabilitiesLike {
+  [key: string]: boolean | "none" | "env-restart" | "rpc";
+  gateway?: "none" | "env-restart" | "rpc";
+}
 
 /**
  * Does this machine's omp CLI already carry the aiti shim in its own MCP config?
@@ -349,6 +352,9 @@ export default {
           label: string;
           order?: number;
           agentKey?: string;
+          priority?: number;
+          /** CLI process spawned by pi-web → core may idle-reap it (E6). */
+          reapable?: boolean;
           maxCapabilities: SessionCapabilitiesLike;
           available?: boolean;
           installHint?: string;

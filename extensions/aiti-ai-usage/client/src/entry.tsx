@@ -10,7 +10,7 @@ import { __setCtx } from "./host-shim";
 import { seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock";
 import { UsageReport, ToolbarEntry, SessionStatsEntry, ReportDockFace, REPORT_KEY, panel } from "./report";
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   // 必须在任何 JSX 渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
 

@@ -563,7 +563,8 @@ export function App({ open, onClose, embedded, onGotoWizard, onCleanupEdit, hide
   const renderStatus = () => {
     if (!data || !data.state) return null; // 防御：data 不是 /status 响应（如误置历史数据）时不渲染
     const state = data.state || { models: {} };
-    const stateModels = Object.values(state.models || {});
+    // TS6: Object.values resolves to the unknown-valued overload; pin the record shape.
+    const stateModels = Object.values((state.models || {}) as Record<string, any>);
     const rtErr = (state.runtimeErrors && state.runtimeErrors.models) || {}; // 运行期错误观测（带外）
     // 合并：已配置模型（含从未探测的 → 合成 pending 条目显示「待测试」）+ 仅存在于 state 的残留模型。
     // 这样 provider 列与 models 的 provider 列表一致，不漏已配置但未检查的 provider（如 custom）。

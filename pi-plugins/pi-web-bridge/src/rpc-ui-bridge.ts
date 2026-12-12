@@ -208,7 +208,7 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
   // Already shimmed (the TUI patches the live context and the bindings copy): a second wrapper
   // would run the factory twice and publish twice, which is how every widget frame arrived
   // duplicated.
-  if ((original as Record<symbol, unknown>)[UI_WRAPPED_KEY] === true) return;
+  if ((original as unknown as Record<symbol, unknown>)[UI_WRAPPED_KEY] === true) return;
   const setWidget = original as (key: string, content: unknown, options?: unknown) => void;
   type LiveWidget = {
     component: { render: (width: number) => string[]; dispose?: () => void };
@@ -311,7 +311,7 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
 export function amendUiContextInPlace(ui: Record<string, unknown>, kind: TransportKind = "channel"): boolean {
   const originalCustom = (ui as { custom?: unknown }).custom;
   if (typeof originalCustom !== "function") return false;
-  if ((originalCustom as Record<symbol, unknown>)[UI_WRAPPED_KEY] === true) return true;
+  if ((originalCustom as unknown as Record<symbol, unknown>)[UI_WRAPPED_KEY] === true) return true;
   const copy = withBridgeCustom(ui, originalCustom, kind) as Record<string, unknown>;
   const desc = Object.getOwnPropertyDescriptor(copy, "custom");
   if (!desc) return false;
@@ -955,7 +955,7 @@ function resolveToolCard(toolName: string): ResolvedModule | null {
   const registered = toolCards.get(toolName);
   const root = registered?.root || rootOfTool(toolName);
   if (!root) {
-    log(`tool card ${toolName}: no root (registered=${registered ? registered.entry : "-"}, tools=${(piRef?.getAllTools?.() ?? []).length})`);
+    log(`tool card ${toolName}: no root (registered=${registered ? registered.entry : "-"}, tools=${((piRef?.getAllTools?.() as unknown[] | undefined) ?? []).length})`);
     return null;
   }
   const entry = registered?.entry ?? probeConventionalCard(root, toolName)?.entry ?? null;

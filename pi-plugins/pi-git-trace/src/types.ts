@@ -60,6 +60,12 @@ export interface LedgerRow {
   /** A01 方向1：共享 worktree 并行污染疑似标记——非核心写工具的 op 变更照记（不漏记/回滚安全），
    *  消费方（plan-first 绑定向导 md 检测/绿标清单）过滤或降权 suspect 行。 */
   suspect?: boolean;
+  /** [P1-2] additive subject: always "pi" (pi-runtime sessions only; absent in older ledger rows). */
+  agent?: string;
+  /** [P1-2] additive model "provider/modelId" (injected via getModel; absent in older ledger rows). */
+  model?: string;
+  /** [P1-2] additive plan binding (injected via getPlanRel; absent in older ledger rows). */
+  planRel?: string;
   stores: StoreLedgerEntry[];
   leaks: Array<{ path: string; size?: number; kind: string }>;
 }
@@ -110,6 +116,8 @@ export interface RepoResolverApi {
 
 /** workspace 级关注路径配置（§7.2，M0 只读取结构） */
 export interface WorkspaceWatchConfig {
+  /** Panel master switch; false = stop tracing this workspace entirely. */
+  enabled?: boolean;
   autoDiscover: boolean;
   paths: Array<{
     path: string;

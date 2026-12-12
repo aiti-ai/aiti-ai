@@ -1121,6 +1121,8 @@ async function refreshSessionsInner(opts?: { refresh?: boolean }): Promise<void>
     const url = apiUrl("/api/extensions/session-manager/sessions?fmt=2"
       + (refresh ? "&refresh=1" : "")
       + (sessionsRev && !refresh ? `&since=${encodeURIComponent(sessionsRev)}` : ""));
+    // snapshot capture moment (taken before the request fires): same semantics as the refreshRunning / applyRunningSnapshot contract
+    const fetchedAt = Date.now();
     const [res, runRes] = await Promise.all([
       // dedupeFetch：与宿主 SessionSidebar 兜底快照同窗口合流，避免加载风暴期重复打 running（重复请求分析 §3.1）
       fetch(url, {

@@ -127,14 +127,17 @@ function subscribeAvailabilityEvents(cb: AvailCb): () => void {
 declare global {
   interface Window {
     __aitiModelWizardOpen?: () => void;
-    __aitiModelWizardOpenTab?: (t?: string, provider?: string) => void;
+    // The per-extension type-check (check-ext-client-types) compiles THIS extension alone,
+    // so the cross-extension declarations from aiti-model-check / aiti-helper are not in the
+    // program; declared here (optional, matching the owner extensions' shapes) to keep those
+    // references typed. Owners keep their own identical declarations.
+    __aitiModelWizardOpenTab?: (tab?: string) => void;
+    __aitiModelWizardCleanupEdit?: { ts: number; source: string; statuses: Record<string, { s: string; kind?: string; label?: string }> } | null;
+    __aitiModelCheckApp?: (props: { open: boolean; onClose: () => void; embedded?: boolean; onGotoWizard?: (tab?: string) => void; onCleanupEdit?: (payload: any) => void }) => unknown;
     __aitiModelCheckOpen?: () => void;
-    __aitiModelCheckApp?: any;
-    __aitiHelperInvoke?: (opts?: Record<string, unknown>) => boolean;
-    // App 挂载期间注册：直接弹本面板的模型参数浮窗（aiti-model-check「👁」等外部复用）
+    // Registered while the app is mounted: opens this panel's model-params float directly
+    // (reused externally by aiti-model-check's eye icon and friends).
     __aitiModelWizardViewParams?: (provider: string, id: string) => void;
-    // 一键编辑信箱：aiti-model-check「🛠 一键编辑」写入 → openTab("status") → App 就绪（st 加载完）后消费
-    __aitiModelWizardCleanupEdit?: any;
   }
 }
 
@@ -1849,7 +1852,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     if (avail) {
       // 厂商 /models 富字段（discoverStored 返回的 contextWindow/maxTokens）作为独立反填源透传，
       // 不塞进 models（保持 incoming 干净，服务端优先级：existing > store > listExtras > md > 兜底）
-      const byId = new Map((avail.objs || []).map((o: any) => [o.id, o]));
+      const byId = new Map<string, any>((avail.objs || []).map((o: any) => [o.id as string, o]));
       models = avail.checked.map((id: string) => {
         const o = byId.get(id);
         if (o && (o.contextWindow || o.maxTokens)) listExtras.push({ id, contextWindow: o.contextWindow, maxTokens: o.maxTokens });
@@ -4563,7 +4566,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       .finally(() => setCheckExtState("done"));
   }, [tab, checkExtState]);
   const renderCheck = () => {
-    const CheckApp = extSvc<any>("aiti-model-check.app") || window.__aitiModelCheckApp || null; // DI 方案 P2 双轨
+    const CheckApp = (extSvc<any>("aiti-model-check.app") || window.__aitiModelCheckApp || null) as ((props: any) => any) | null; // DI plan P2 dual path (ext service first, global fallback)
     if (typeof CheckApp !== "function") {
       return checkExtState === "loading"
         ? <div className="amw-note">{ti("mw.tx.170")}</div>

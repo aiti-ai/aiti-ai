@@ -145,7 +145,7 @@ function fetchMessages(db: DatabaseSync, scope: HotwordScope = {}): MsgRow[] {
     ORDER BY m.ts DESC
     LIMIT ?
   `);
-  return stmt.all(...roles, ...pathArgs, HOTWORD_ROW_CAP) as MsgRow[];
+  return stmt.all(...roles, ...pathArgs, HOTWORD_ROW_CAP) as unknown as MsgRow[];
 }
 
 // 中文停用词（n-gram 无词边界，2-3 字碎片大量是普通短语/虚词；含停用词子的片段无纠偏价值，直接丢弃）

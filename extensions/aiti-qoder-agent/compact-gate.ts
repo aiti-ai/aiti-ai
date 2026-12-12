@@ -68,7 +68,7 @@ export function compactEnabled(book: CompactProbeBook | null | undefined, cliPat
 export const mergeCompactProbeRecord = mergeProbeRecord;
 
 /** Base capability table + gate result (only `compact` moves). */
-export function withCompactGate<T extends Record<string, boolean>>(base: T, enabled: boolean): T {
+export function withCompactGate<T extends Record<string, boolean | string>>(base: T, enabled: boolean): T {
   return withCapabilityGate(base, "compact", enabled);
 }
 

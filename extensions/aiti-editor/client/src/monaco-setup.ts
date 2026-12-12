@@ -233,9 +233,9 @@ export function formatTable(editor: any): void {
       for (var ci = 0; ci < p.length; ci++) {
         var t = p[ci];
         var pad = cols[ci] - t.length;
-        var left = Math.floor(pad / 2);
-        var right = pad - left;
-        nl += ' ' + ' '.repeat(left) + t + ' '.repeat(right) + ' |';
+        var lpad = Math.floor(pad / 2);
+        var rpad = pad - lpad;
+        nl += ' ' + ' '.repeat(lpad) + t + ' '.repeat(rpad) + ' |';
       }
       newRows.push(nl);
     }

@@ -102,10 +102,10 @@ function ensureMaxBtn(panel: HTMLElement, fullApplied: boolean): void {
   // 锚点 = ✕ 关闭钮（可深嵌套，如「刷新+✕」包一层 div）；退化找把手内最后一个直接子级交互元素
   const anchor = closeButtonOf(handle)
     ?? (() => {
-      let a: Element | null = null;
+      let a: HTMLElement | null = null;
       for (let i = handle.children.length - 1; i >= 0; i--) {
         const k = handle.children[i];
-        if (k instanceof Element && k.matches(INTERACTIVE_SEL)) { a = k; break; }
+        if (k instanceof HTMLElement && k.matches(INTERACTIVE_SEL)) { a = k; break; }
       }
       return a;
     })();
@@ -727,7 +727,7 @@ function enhancePanelInner(panel: HTMLElement): () => void {
         // 落点标记 zone 经 core 解析为面板真实落位（通配 "sidebar" → 面板自己的
         // sidebar:<itemKey>；未声明 sidebar 族则不入位）——统一入位支持（drag-drop-unify §3.3）
         const dropZone = hitZone ? resolveDropZone(hitZone, dock.dockZonesOf(panel)) : null;
-        if (dropZone) { dock.present(key, "dock:" + dropZone); return; } // 落点即重建（浮窗 face 随 gate 卸载）
+        if (dropZone) { dock.present(key, ("dock:" + dropZone) as dock.PresentMode); return; } // drop zone rebuilds in place (float face unmounts with the gate)
         if (!isFull()) applyBox(panel, state, autoh); // 一次性提交最终位置（单次回流）；全屏中不覆盖全屏盒
         if (moved && !isFull()) persist();
       },
@@ -1046,7 +1046,7 @@ export function install(): () => void {
   // scheduleScan 不落地，新挂载浮窗面板会一直不被增强——真实前台标签页无此问题）
   (api as any).scan = () => scan();
   api.toggleMax = (p) => maxControls.get(p)?.toggle() ?? false;
-  api.setMax = (p, v) => { const c = maxControls.get(p); if (c && c.isMax() !== v) c.toggle(); };
+  api.setMax = (p, v) => { const c = maxControls.get(p); if (c && c.isMax() !== v) c.toggle(); return maxControls.get(p)?.isMax() ?? false; };
   api.isMax = (p) => maxControls.get(p)?.isMax() ?? false;
   api.isFull = (p) => maxControls.get(p)?.isFull?.() ?? false;
   // Explicit raise: enhanced panels only. An un-enhanced panel means float is absent or the

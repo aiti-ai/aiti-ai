@@ -188,6 +188,8 @@ export default {
           ownsFile?: (sessionFile: string) => boolean | Promise<boolean>;
           /** Explicit in-process switch: drop this backend's durable file claim. */
           releaseOwnership?: (sessionId: string) => boolean | Promise<boolean>;
+          /** pi subprocess spawned by pi-web → core may idle-reap it (E6). */
+          reapable?: boolean;
           maxCapabilities: SessionCapabilitiesLike;
           createSession(options: {
             sessionId?: string;

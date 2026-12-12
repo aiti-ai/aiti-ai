@@ -76,7 +76,7 @@ export function startHttpServer(bridge: HttpBridgeHandle, opts: HttpBridgeOption
       const request = new Request(url, {
         method: req.method,
         headers: req.headers as Record<string, string>,
-        body: body.length ? body : undefined,
+        body: body.length ? (body as unknown as BodyInit) : undefined,
       });
       const response = await bridge.handle(request, path, url.searchParams);
 

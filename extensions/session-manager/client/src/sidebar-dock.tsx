@@ -54,6 +54,8 @@ import { useBranchChip } from "./sidebar/branch-chip";
 // (LazyMount renders null without importing). Exported so sidebar-content's "Add folder"
 // reuses the same ref: one singleton/chunk, an identical dialog in both places.
 import { createLazyModule, lazyExtView, LazyMount } from "@aiti-ai/ext-shared/ext-lazy";
+// the installed ext-shared dist types LazyMount's return as unknown; JSX is the real contract
+const LazyMountEl = LazyMount as (props: any) => any;
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 import { SearchHistoryClock, SearchHistoryList } from "@aiti-ai/ext-shared/search-history-ui";
 export const dirPickerRef = createLazyModule(() => import("./sidebar/directory-picker"));
@@ -102,7 +104,7 @@ export interface SidebarDockProps {
    *  SidebarList 只消费 projectKey 推导，UI 在共享 BranchPanel） */
   worktree?: WorktreeRuntime;
   /** 分支 chip 徽标（picker 行右端 rightSlot 挂载；git-ops 方案 2026-09-17 版式修订） */
-  chipBadge?: unknown;
+  chipBadge?: any;
   /** 绑定「打开项目下拉」的回调（折叠头活动蓝点点击用——蓝点只报信，看哪里有事靠下拉里的 ● 徽标） */
   bindPickerOpener?: (fn: () => void) => void;
   /** Sidebar list view: "projects" (default, the fork's tree) or "dates" (current project,
@@ -730,7 +732,7 @@ export function SidebarList(props: SidebarDockProps) {
   return (
     <>
       {customPathOpen && (
-            <LazyMount
+            <LazyMountEl
               active={customPathOpen}
               load={dirPickerRef}
               pick="DirectoryPicker"
@@ -770,6 +772,7 @@ export function SidebarList(props: SidebarDockProps) {
               onTogglePinProject={togglePinProject}
               onOpenManage={() => { setDropdownOpen(false); setProjectFilter(""); setManageOpen(true); }}
               rightSlot={chipBadge}
+              hasOtherWorkspaceActivity={hasOtherWorkspaceActivity}
             />
             {lazyExtView({
               active: manageOpen,
@@ -784,7 +787,7 @@ export function SidebarList(props: SidebarDockProps) {
                 onClose: () => setDropdownOpen(false),
                 onCloseDialog: () => setManageOpen(false),
               },
-            })}
+            }) as never /* lazyExtView renders a host element */}
 
             {searchOpen && (
               <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 6 }}>
@@ -1081,6 +1084,14 @@ export function SidebarDock(props: SidebarDockProps) {
   // 新活动蓝点（语义不变：其他工作区有 running/unread）
   const store = useStore();
   const runningIds = (store.running ?? new Set<string>()) as Set<string>;
+  // same aggregation semantics as SidebarList (runningCount/unreadCount come from the workspaces project channel)
+  const projectActivity = useMemo(() => {
+    const m = new Map<string, { running: number; unread: number }>();
+    for (const w of (store.workspaces ?? []) as WorkspaceEntry[]) {
+      m.set(w.key, { running: w.runningCount ?? 0, unread: w.unreadCount ?? 0 });
+    }
+    return m;
+  }, [store.workspaces]);
   // 活动蓝点：有会话在跑即亮（含当前项目），或其他工作区有未读（2026-09-17 语义修订）
   // 活动蓝点：**其他工作区**有运行中/未读即亮（与 SidebarList 的 hasOtherWorkspaceActivity 同语义；
   // 当前项目自身活动在列表行内可见，不计入——2026-09-17 去重回归）
@@ -1143,7 +1154,7 @@ export function SidebarDock(props: SidebarDockProps) {
           {activityDot}
         </span>
       </div>
-      {chip.overlay}
+      {chip.overlay as never /* host-rendered overlay element */}
       {projectsOpen && (
         <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
           <SidebarList {...listProps} />

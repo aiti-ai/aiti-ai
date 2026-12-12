@@ -1514,7 +1514,7 @@ export default {
       if (route === "settings" && ctx.method === "GET") {
         const id = ctx.searchParams?.get("id") || "";
         const r = readSettingsSpec(id);
-        if (!r.ok) return json({ error: r.error }, r.status);
+        if (r.ok === false) return json({ error: r.error }, r.status);
         return json({ ok: true, id, file: r.data.file, spec: r.data.spec, values: r.data.values });
       }
 
@@ -1524,7 +1524,7 @@ export default {
         const id = typeof body?.id === "string" ? body.id : "";
         const provided = (body?.values && typeof body.values === "object") ? body.values as Record<string, unknown> : {};
         const r = readSettingsSpec(id);
-        if (!r.ok) return json({ error: r.error }, r.status);
+        if (r.ok === false) return json({ error: r.error }, r.status);
         const fields = (r.data.spec.fields || []) as SettingsField[];
         let data: any = {};
         try { data = JSON.parse(readFileSync(r.data.target, "utf8")); } catch { data = {}; }

@@ -437,13 +437,13 @@ try {
         // 服务端 VAD 一体化（/ws/vad）就绪：PCM 实时发服务端，分段/识别/精修全在服务端，本地不再切句
         if (l2VadWs && l2VadWs.readyState === WebSocket.OPEN && gen === l2Gen && !l2Canceled) {
           const int16 = l2ToInt16(pcm);
-          try { l2VadWs.send(int16.buffer); } catch {}
+          try { l2VadWs.send(int16.buffer as ArrayBuffer); } catch {} // plain ArrayBuffer (new Int16Array)
           return;   // 服务端负责一切，跳过本地 RMS 切句/HTTP（l2VadOn 分支不再执行）
         }
         // 仅流式（实时出字）时把 PCM 发 WS；非流式只采集供 2-pass，不实时出字
         if (streaming && l2Ws && l2Ws.readyState === WebSocket.OPEN && gen === l2Gen && !l2Canceled) {
           const int16 = l2ToInt16(pcm);
-          try { l2Ws.send(int16.buffer); } catch {}
+          try { l2Ws.send(int16.buffer as ArrayBuffer); } catch {} // plain ArrayBuffer (new Int16Array)
         }
         // ---- VAD 停顿切句（伪实时分句模式）：静音累计超阈值 → 提交本句 → SenseVoice 秒出上屏 ----
         if (l2VadOn() && gen === l2Gen && !l2QuickBusy && !l2VadFired) {

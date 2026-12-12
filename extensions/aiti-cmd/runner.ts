@@ -188,6 +188,8 @@ export interface RunSession {
   /** true = 入口未传 source 被兜底（透传到审计记录） */
   sourceDefaulted?: boolean;
   piSessionId?: string;
+  /** Saved-command id this run was launched from (finish() touches its lastRunAt) */
+  commandId?: string;
   startTs: number;
   status: "running" | "exit" | "queued";
   exitCode: number | null;

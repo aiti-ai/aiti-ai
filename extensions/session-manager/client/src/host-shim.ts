@@ -21,7 +21,7 @@ export function __setCtx(ctx: Record<string, unknown>): void { _ctx = ctx; }
 /** 当前 ctx（宿主注册时注入；渲染前始终已设置）。 */
 export function getCtx(): Record<string, unknown> | null { return _ctx; }
 function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+  return ((_ctx?.[name] ?? (() => undefined as never))) as T; // cast: the ctx bag is untyped at rest
 }
 
 // ---------- react 兼容导出（esbuild alias react → 本 shim） ----------
@@ -68,8 +68,8 @@ export const jsxs = (...args: unknown[]) => {
 
 // ---------- React hooks 委托（按需增删） ----------
 export const useState = <T>(init: T | (() => T)) => c<(...a: unknown[]) => [T, (v: T | ((prev: T) => T)) => void]>("useState")(init);
-export const useEffect = (fn: () => unknown, deps?: unknown[]) => c("useEffect")(fn, deps);
-export const useLayoutEffect = (fn: () => unknown, deps?: unknown[]) => c("useLayoutEffect")(fn, deps);
+export const useEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => unknown>("useEffect")(fn, deps);
+export const useLayoutEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => unknown>("useLayoutEffect")(fn, deps);
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
 export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useCallback")(fn, deps);
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);
@@ -133,7 +133,7 @@ export function getLocale(): string {
   return typeof fn === "function" ? fn() : (typeof navigator !== "undefined" ? navigator.language : "en");
 }
 /** renderSlot(name, props)：渲染宿主扩展插槽（返回宿主 ExtSlot 元素，嵌进本扩展树）。 */
-export function renderSlot(name: string, props?: { currentSession?: unknown; extra?: Record<string, unknown> }): unknown {
+export function renderSlot(name: string, props?: { currentSession?: unknown; extra?: Record<string, unknown> }): any {
   const fn = _ctx?.renderSlot as ((n: string, p?: unknown) => unknown) | undefined;
   return typeof fn === "function" ? fn(name, props) : null;
 }

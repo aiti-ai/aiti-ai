@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import { GatewayError, errorPayload, notImplemented } from "./server/errors.ts";
-import { envNumber, readGatewayConfig, writeGatewayConfig } from "./server/config.ts";
+import { envNumber, readGatewayConfig, writeGatewayConfig, type GatewayConfig } from "./server/config.ts";
 import { listChatModels, MODELS_PATH, resolveModel, getRegistry } from "./server/sdk.ts";
 import { completionPayload, parseChatRequest, textOfBlocks, toolCallsOf } from "./server/openai.ts";
 import { collectCompletion, SSE_HEADERS, streamToSSE } from "./server/stream.ts";
@@ -150,7 +150,7 @@ async function withProviderFallback<T>(first: () => Promise<T>, retryWithFallbac
 /** Open a stream against the configured fallback model (same context/options). */
 async function openFallbackStream(
   registry: any,
-  cfg: { fallbackModel?: string },
+  cfg: GatewayConfig,
   context: Record<string, unknown>,
   options: Record<string, unknown>,
   signal: AbortSignal,
@@ -445,7 +445,7 @@ function handleImageFile(name: string): Response {
   });
 }
 
-function handleTokens(req: Request, rest: string[]): Response {
+async function handleTokens(req: Request, rest: string[]): Promise<Response> {
   const method = req.method.toUpperCase();
   if (rest.length === 0) {
     if (method === "GET") return json({ object: "list", data: listTokens(configDir) });
@@ -476,7 +476,7 @@ function handleTokens(req: Request, rest: string[]): Response {
   throw new GatewayError(405, "method not allowed", { code: "method_not_allowed" });
 }
 
-function handleConfig(req: Request): Response {
+async function handleConfig(req: Request): Promise<Response> {
   const method = req.method.toUpperCase();
   if (method === "GET") {
     return json({ ok: true, config: readGatewayConfig(configDir), configPath: join(configDir, "gateway.json"), modelsPath: MODELS_PATH });
@@ -971,7 +971,9 @@ async function handleApi(req: Request, path: string[], url: URL): Promise<Respon
   // panel into paste-a-token flows for no added protection. Gateway tokens gate the
   // DATA surface (v1/*) that external agents use — that is where untrusted clients are.
   const isAdminRoute = route.startsWith("admin/");
-  const v1Caller = isAdminRoute ? { tokenName: "panel", open: false } : authenticate(req, url, false);
+  // (admin routes themselves never reach the v1 handlers below; subject is filled so the
+  // caller identity is always an Authenticated shape.)
+  const v1Caller: Authenticated = isAdminRoute ? { tokenName: "panel", open: false, subject: "external" } : authenticate(req, url, false);
 
   // 501s for protocol endpoints this gateway does not implement.
   if (["embeddings", "completions"].includes(route)) throw notImplemented(`/${route}`);

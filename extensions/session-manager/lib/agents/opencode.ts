@@ -204,7 +204,7 @@ export function createOpencodeAdapter(homeOverrideArg?: string): AgentAdapter {
         // 迁移会话两源并存时粗估允许重复——probe.count 契约即 rough estimate）
         const db = openModernDb();
         if (db) {
-          try { count += db.prepare("SELECT COUNT(*) AS c FROM session").get().c; }
+          try { count += Number(db.prepare("SELECT COUNT(*) AS c FROM session").get().c); }
           catch { /* schema drift */ } finally { db.close(); }
         }
       }
@@ -292,14 +292,14 @@ interface DbMessageRec { id?: string; data: string | null; timeCreated?: number 
 function dbMessagesModern(db: DatabaseSync, sid: string): DbMessageRec[] {
   return db.prepare(
     "SELECT id, data, time_created AS timeCreated FROM message WHERE session_id = ? ORDER BY time_created, id",
-  ).all(sid) as DbMessageRec[];
+  ).all(sid) as unknown as DbMessageRec[];
 }
 
 /** 旧 modern schema（1.18- 观测）：session_message 单表，data 内嵌 parts。1.19.5 起恒空，留作兜底。 */
 function dbMessagesInlineParts(db: DatabaseSync, sid: string): DbMessageRec[] {
   return db.prepare(
     "SELECT data FROM session_message WHERE session_id = ? ORDER BY seq",
-  ).all(sid) as DbMessageRec[];
+  ).all(sid) as unknown as DbMessageRec[];
 }
 
 function parseModernDb(ref: ExtSessionRef): ParsedResult {

@@ -119,8 +119,9 @@ export function preflightHostCompat(dir: string, id: string, opts: InstallOption
 
 // yauzl：纯 JS zip 读取（npm 依赖，扩展目录自带 node_modules；勿用系统 unzip）。
 // CJS 依赖：jiti 加载时 require 可用（与 aiti-cmd 的 node-pty 同模式）。
-function requireYauzl(): { fromBuffer(buf: Buffer, cb: (err: Error | null, zip: {
-  readEntry: (entry: { fileName: string; compressedSize: number; uncompressedSize: number }) => void;
+function requireYauzl(): { fromBuffer(buf: Buffer, opts?: { lazyEntries?: boolean; autoClose?: boolean; decodeStrings?: boolean }, cb?: (err: Error | null, zip: {
+  readEntry: (entry?: unknown) => void;
+  on: (ev: string, cb: (...args: never[]) => void) => void;
   openReadStream: (entry: unknown, cb: (err: Error | null, rs: NodeJS.ReadableStream) => void) => void;
   once: (ev: string, cb: () => void) => void;
 } | null) => void) } {

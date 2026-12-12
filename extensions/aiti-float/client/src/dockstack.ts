@@ -75,7 +75,9 @@ const DOCK_DEFAULT_PRIORITY = 3;
 
 export function createDockStackApi(ctx: Record<string, any>) {
   const h = ctx.h as (...a: unknown[]) => unknown;
-  const useState = ctx.useState as (init: any) => [any, (v: any) => void];
+  // generic signature so useState<T>(...) call sites keep their type argument
+  // generic signature (functional updates included) so useState<T>(...) call sites keep their type argument
+  const useState = ctx.useState as <T>(initial: T | (() => T)) => [T, (v: T | ((prev: T) => T)) => void];
   const useEffect = ctx.useEffect as (fn: () => unknown, deps?: unknown[]) => unknown;
 
   /** 折叠态（ctx hooks 自绑定版）：localStorage 单一事实源 + 变更事件/跨 tab 订阅。 */

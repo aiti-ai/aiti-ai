@@ -24,12 +24,12 @@ interface SeriesView {
   lastAt?: Record<string, number>;
 }
 
-const CARD: Record<string, string> = {
+const CARD: Record<string, string | number> = {
   background: "var(--bg-hover,#f5f5f5)", border: "1px solid var(--border,#e0e0e0)",
   borderRadius: 10, padding: "8px 12px", minWidth: 104, flex: 1,
 };
-const KPI_LABEL: Record<string, string> = { fontSize: 11, color: "var(--text-muted,#767676)" };
-const KPI_VALUE: Record<string, string> = { fontSize: 17, fontWeight: 600, marginTop: 2 };
+const KPI_LABEL: Record<string, string | number> = { fontSize: 11, color: "var(--text-muted,#767676)" };
+const KPI_VALUE: Record<string, string | number> = { fontSize: 17, fontWeight: 600, marginTop: 2 };
 const PALETTE = ["#2563eb", "#10b981", "var(--warn, #f59e0b)", "var(--danger, #ef4444)", "#8b5cf6", "#06b6d4"];
 const MODE_KEYS: Record<string, string> = {
   quick: "asrUsage.mode.quick",

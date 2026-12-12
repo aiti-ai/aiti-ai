@@ -46,17 +46,18 @@ export default function register(ctx: Record<string, unknown>) {
 
   // Declarative item labels are captured at registration time; re-register on the
   // host locale-change event so the dropdown option follows the active language.
+  const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
   const registerEntries = () => {
-    ctx.registerItems?.("toolbar", [{
+    registerItems?.("toolbar", [{
       id: "aiti-acp-manage-open",
       meta: { label: "ACP", title: t("acp.manage.title"), icon: "icons/plug.svg", onClick: () => setDialogOpen(true), open: () => setDialogOpen(true) },
       feature: "behavior.showAcpManager",
     }]);
-    ctx.registerItems?.("newSessionBackendOptions", [{
+    registerItems?.("newSessionBackendOptions", [{
       id: "acp-manage-option",
       meta: { label: t("acp.manage.option.label"), title: t("acp.manage.title"), onClick: () => setDialogOpen(true) },
     }]);
-    ctx.registerItems?.("dialogs", [{
+    registerItems?.("dialogs", [{
       id: "acp-manage-dialog",
       render: AcpDialogSlot,
       meta: {
@@ -75,8 +76,8 @@ export default function register(ctx: Record<string, unknown>) {
   // zone 规范值 sidebar:<key>（v4；旧 sidebar-explorer 兼容读）
   seedDockDefault(ACP_KEY, acpDefaultZone());
   declareDockZones(ACP_KEY, [acpDefaultZone(), "right-panel"], acpDefaultZone());
-  ctx.registerItems?.("rightFileDock", [{ id: "manage", render: AcpDockRightSlot, meta: { title: "ACP", icon: dockIconDecl("plug") } }]);
-  ctx.registerItems?.("sidebarExplorerDock", [{ id: "manage", render: AcpDockLeftSlot, meta: { title: "ACP", priority: 3 } }]);
+  registerItems?.("rightFileDock", [{ id: "manage", render: AcpDockRightSlot, meta: { title: "ACP", icon: dockIconDecl("plug") } }]);
+  registerItems?.("sidebarExplorerDock", [{ id: "manage", render: AcpDockLeftSlot, meta: { title: "ACP", priority: 3 } }]);
 
   console.log("[aiti-acp-agent] client 已注册（薄壳 + 懒弹窗 chunk）");
 }

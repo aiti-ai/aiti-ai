@@ -1016,7 +1016,7 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
                     title={"保留「" + st[st.length - 1] + "」，移除 " + st.slice(0, -1).join("、") + "（POST /doctags 写回 front-matter）"}
                     onClick={() => {
                       apiPost("/doctags", { session: getSessionId(), remove: st.slice(0, -1), add: [] })
-                        .then((r) => { if (r && r.ok) refresh(); })
+                        .then((r) => { if (r && r.ok) refreshView(); })
                         .catch(() => { });
                     }}
                     style={{ marginLeft: "auto", flexShrink: 0, padding: "2px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 700, cursor: "pointer", border: "1px solid color-mix(in srgb, var(--warn, #f59e0b) 50%, transparent)", background: "transparent", color: "#f59e09" }}

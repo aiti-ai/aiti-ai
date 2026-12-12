@@ -164,7 +164,7 @@ export default {
 
 // POST /heartbeat {conn} —— 客户端连接保活：刷新 lastSeen 并标记 managed。
 // 半开连接（页面关了但 TCP 未断）不再被心跳刷新 → 扫描器 3min 后 cleanup。
-function heartbeatApi(req: Request): Response {
+async function heartbeatApi(req: Request): Promise<Response> {
   return req.json().then((body: { conn?: unknown } | null) => {
     const connId = typeof body?.conn === "string" ? body.conn : "";
     const c = connId ? conns.get(connId) : null;

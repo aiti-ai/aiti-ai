@@ -20,7 +20,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { AgentAdapter, ExtFreshMeta, ExtSessionRef, ExtSourceProbe } from "./types.ts";
 import type { IndexedMessage } from "../session-file.ts";
 import { foldOpencodeFamilyParts, foldedPartsToMessages } from "./opencode-family.ts";
@@ -333,7 +333,7 @@ export function createZcodeAdapter(srcDbOverride?: string): AgentAdapter {
           if (!t || !t.rows.length) continue;
           const ph = t.cols.map(() => "?").join(",");
           const ins = db.prepare(`INSERT INTO ${table}(${t.cols.join(",")}) VALUES(${ph})`);
-          for (const row of t.rows) ins.run(...row);
+          for (const row of t.rows) ins.run(...(row as SQLInputValue[]));
         }
         db.exec("COMMIT");
       } catch (e) {

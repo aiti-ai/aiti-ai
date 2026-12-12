@@ -8,6 +8,7 @@ import { useI18n, useIsMobile, apiUrl, BASE_PATH } from "../host-shim";
 import { UrlRow, SchemaForm, ConfirmDialog, providerDisplayLabel, MiniQr } from "../dialog/shared";
 import { identityView, modeOf, ddnsBadge, portmapProbeView } from "../lib-shared";
 import type { ExposeInfo, SelfState, ServicesResponse } from "../dialog/types";
+import type { ParamSpec } from "../types-shim";
 
 const formatAddrForUrl = (addr: string): string => (addr.includes(":") ? `[${addr}]` : addr);
 
@@ -1348,7 +1349,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           </button>
         ) : (
           <button
-            onClick={go}
+            onClick={() => go()} // (wrapper: go takes an overrides arg, not a click event)
             disabled={busy || checking}
             style={{ flexShrink: 0, padding: "5px 14px", background: "var(--accent)", border: "none", borderRadius: 6, color: "#fff", cursor: busy || checking ? "default" : "pointer", fontSize: 11, fontWeight: 600 }}
           >

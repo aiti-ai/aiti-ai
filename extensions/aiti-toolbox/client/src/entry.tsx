@@ -111,7 +111,7 @@ function ToolboxHost() {
 export default function register(ctx: Record<string, unknown>) {
   __setCtx(ctx);
   const api = ctx as {
-    registerItems?: (slot: string, items: Array<{ id: string; render: unknown }>) => void;
+    registerItems?: (slot: string, items: Array<{ id: string; render: unknown; meta?: Record<string, unknown> }>) => void;
     disposeItems?: (slot: string, ids: string[]) => void;
     getFeatures?: () => Record<string, boolean | string>;
     onFeatureChange?: (cb: () => void) => () => void;

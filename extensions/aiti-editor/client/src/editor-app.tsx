@@ -22,10 +22,15 @@ import { takePendingLineReveal, onLineReveal, type EditorLineRange } from "./rev
 import { openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
-import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
+import { FileTypeIcon as FileTypeIconBase } from "@aiti-ai/ext-shared/file-type-icons";
+// FileTypeIconBase is typed `unknown`-returning (host h() flavor); retype so TSX accepts it.
+const FileTypeIcon = FileTypeIconBase as (props: { name: string; size?: number; dir?: boolean; tint?: boolean }) => any;
 import { ImageViewer } from "./image-viewer";
 import { HtmlPreviewPane } from "./html-preview";
-import { LargeFileInfo, LargeFileViewer } from "./large-file";
+import { LargeFileInfo as LargeFileInfoBase, LargeFileViewer as LargeFileViewerBase } from "./large-file";
+// Both are typed `unknown`-returning (host h() flavor); retype so TSX accepts them.
+const LargeFileInfo = LargeFileInfoBase as (props: any) => any;
+const LargeFileViewer = LargeFileViewerBase as (props: any) => any;
 import { countTextLines } from "./json-outline";
 import {
   DEFAULT_LIMITS, limitBytes, decideOpenModeWith, canOpenInEditorWith, canForceOpenWith,

@@ -40,9 +40,7 @@ export function createPairModule(deps: {
   /** 统一设备视图（bridge.ts listDevices()：page/agent/pair 三类合并；含 pair 自己的行） */
   getDevices: () => any[];
   /** 跨 kind 投递（bridge.ts routePairSend）：to 解析 + agent/page/pair 分发；返回 {ok, delivered, candidates?, error?} */
-  routeSend: (fromDev: { id: string; name: string }, to: string, payload: { text?: string; file?: Record<string, unknown> }) => { ok: boolean; delivered?: any[]; candidates?: any[]; error?: string };
-  /** Page identity check (bridge validInstance: instanceId registered on the bridge; same trust model as role=ai self-attestation; public forgery gated elsewhere) */
-  validateInstance: (instanceId: string) => boolean;
+  routeSend: (fromDev: { id: string; name: string }, to: string, payload: { text?: string; file?: Record<string, unknown>; pageId?: string; notify?: boolean }) => { ok: boolean; delivered?: any[]; candidates?: any[]; error?: string };
   /** Page identity check (bridge validInstance: instanceId registered on the bridge; same trust model as role=ai self-attestation; public forgery gated elsewhere) */
   validateInstance: (instanceId: string) => boolean;
 }) {

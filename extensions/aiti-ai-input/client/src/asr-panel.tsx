@@ -22,7 +22,7 @@ import { ASR_KEY, asrOpenSet, usageOpenSet } from "./entry";
 
 // 系统样式基准（对齐 aiti-model-check / 宿主 globals：全部 var(--*) 带兜底，杜绝逐扩展硬编码漂移）
 const ST = {
-  panel: ({ w }: { w?: string }): Record<string, string> => ({
+  panel: ({ w }: { w?: string }): Record<string, string | number> => ({
     // 兜底定位（右下 fixed）：aiti-float 接管时由其托管定位覆盖；未接管（扩展未装/禁用/时序）
     // 时面板至少固定在视口内可见——不再是文档流里的「打不开」。
     position: "fixed", right: "20px", bottom: "96px",
@@ -33,16 +33,16 @@ const ST = {
     width: w ?? "440px", maxWidth: "94vw", maxHeight: "86vh",
     fontSize: 13, overflow: "hidden",
   }),
-  head: (): Record<string, string> => ({
+  head: (): Record<string, string | number> => ({
     display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
     padding: "10px 14px", borderBottom: "1px solid var(--border,#e0e0e0)",
     background: "var(--bg-subtle,#f5f5f5)", flexShrink: 0,
   }),
-  body: (): Record<string, string> => ({
+  body: (): Record<string, string | number> => ({
     padding: "12px 14px", display: "flex", flexDirection: "column", gap: 10,
     overflow: "auto", minHeight: 0,
   }),
-  btn: (extra?: Record<string, string>): Record<string, string> => ({
+  btn: (extra?: Record<string, string | number>): Record<string, string | number> => ({
     display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5,
     whiteSpace: "nowrap", flexShrink: 0, padding: "5px 12px",
     borderWidth: 1, borderStyle: "solid", borderColor: "var(--border,#e0e0e0)",
@@ -50,22 +50,22 @@ const ST = {
     color: "var(--text,#1a1a1a)", fontWeight: 500, fontSize: 13, lineHeight: 1.4,
     ...(extra || {}),
   }),
-  btnPrimary: (): Record<string, string> => ({
+  btnPrimary: (): Record<string, string | number> => ({
     background: "var(--accent,#2563eb)", borderColor: "var(--accent,#2563eb)", color: "#fff",
   }),
-  btnDanger: (): Record<string, string> => ({
+  btnDanger: (): Record<string, string | number> => ({
     background: "var(--color-danger,#dc2626)", borderColor: "var(--color-danger,#dc2626)", color: "#fff",
   }),
-  section: (): Record<string, string> => ({
+  section: (): Record<string, string | number> => ({
     border: "1px solid var(--border,#e0e0e0)", borderRadius: 10,
     background: "var(--bg-subtle,#f5f5f5)", padding: "10px 12px",
     display: "flex", flexDirection: "column", gap: 6,
   }),
-  row: (): Record<string, string> => ({
+  row: (): Record<string, string | number> => ({
     display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 12.5, lineHeight: 1.6,
   }),
-  muted: (): Record<string, string> => ({ color: "var(--text-muted,#767676)" }),
-  input: (): Record<string, string> => ({
+  muted: (): Record<string, string | number> => ({ color: "var(--text-muted,#767676)" }),
+  input: (): Record<string, string | number> => ({
     width: "100%", boxSizing: "border-box", background: "var(--bg,#fff)",
     color: "var(--text,#1a1a1a)", border: "1px solid var(--border,#e0e0e0)",
     borderRadius: 8, padding: "8px 10px", fontSize: 12.5, fontFamily: "inherit", resize: "vertical",
@@ -438,7 +438,7 @@ function BuiltinEngineCard(o: {
       <div style={ST.row()}>
         <span style={ST.muted()}>当前生效</span>
         <span style={{ fontSize: 11.5, wordBreak: "break-all", textAlign: "right" }}>
-          {info.stream_model || f.asrModelStream || "iic/SenseVoiceSmall"}（{info.stream_loaded ? "已加载" : "加载中/待拉"}）
+          {String(info.stream_model || f.asrModelStream || "iic/SenseVoiceSmall")}（{info.stream_loaded ? "已加载" : "加载中/待拉"}）
         </span>
       </div>
       <div style={ST.row()}>
@@ -460,7 +460,7 @@ function BuiltinEngineCard(o: {
       <div style={ST.row()}>
         <span style={ST.muted()}>当前生效</span>
         <span style={{ fontSize: 11.5, wordBreak: "break-all", textAlign: "right" }}>
-          {info.offline_model || f.asrModelOffline || "Qwen/Qwen3-ASR-0.6B"}（{info.offline_loaded ? "已加载" : "子进程/待拉"}）
+          {String(info.offline_model || f.asrModelOffline || "Qwen/Qwen3-ASR-0.6B")}（{info.offline_loaded ? "已加载" : "子进程/待拉"}）
         </span>
       </div>
       <div style={{ display: "flex", gap: 8, marginTop: 2 }}>
@@ -1052,7 +1052,7 @@ function AsrEnvSlot({ onClose }: { onClose: () => void }) {
       .then((r) => r.json().catch(() => null))
       .then((d) => {
         const env = (d && typeof d.env === "object" && d.env) || {};
-        setRows(Object.entries(env as Record<string, string>).map(([k, v]) => ({ key: k, value: String(v) })));
+        setRows(Object.entries(env as Record<string, string | number>).map(([k, v]) => ({ key: k, value: String(v) })));
         setLoading(false);
       })
       .catch(() => { setLoading(false); setMsg("读取失败"); });
@@ -1089,7 +1089,7 @@ function AsrEnvSlot({ onClose }: { onClose: () => void }) {
       });
       const d = await res.json().catch(() => null);
       if (!d?.ok) { setMsg(d?.error || "保存失败"); setSaving(false); return; }
-      setRows(Object.entries((d.env || {}) as Record<string, string>).map(([k, v]) => ({ key: k, value: String(v) })));
+      setRows(Object.entries((d.env || {}) as Record<string, string | number>).map(([k, v]) => ({ key: k, value: String(v) })));
       setMsg("已保存 · 重启 ASR 服务后生效");
     } catch { setMsg("保存失败"); }
     setSaving(false);
@@ -1106,7 +1106,7 @@ function AsrEnvSlot({ onClose }: { onClose: () => void }) {
           写入 asr-config.json 的 env 对象 · 服务启动时全部灌入进程环境（config 优先）· 默认为空＝不注入任何变量
         </div>
         <select data-env-preset value="" onChange={(e) => onPreset(e.target.value)} disabled={loading}
-          style={{ ...ST.input(), width: "auto", padding: "4px 8px", fontSize: 12 } as Record<string, string>}>
+          style={{ ...ST.input(), width: "auto", padding: "4px 8px", fontSize: 12 } as Record<string, string | number>}>
           <option value="">＋ 添加常用变量…</option>
           {ENV_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
           <option value="custom">自定义（手动输入键名）</option>
@@ -1118,9 +1118,9 @@ function AsrEnvSlot({ onClose }: { onClose: () => void }) {
             {rows.map((r, i) => (
               <div key={i} style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 <input value={r.key} onChange={(e) => setRow(i, { key: e.target.value })} placeholder="KEY" spellCheck={false}
-                  style={{ ...ST.input(), width: "42%", padding: "6px 8px", fontSize: 12.5, fontFamily: "monospace" } as Record<string, string>} />
+                  style={{ ...ST.input(), width: "42%", padding: "6px 8px", fontSize: 12.5, fontFamily: "monospace" } as Record<string, string | number>} />
                 <input value={r.value} onChange={(e) => setRow(i, { value: e.target.value })} placeholder="value" spellCheck={false}
-                  style={{ ...ST.input(), flex: 1, padding: "6px 8px", fontSize: 12.5, fontFamily: "monospace" } as Record<string, string>} />
+                  style={{ ...ST.input(), flex: 1, padding: "6px 8px", fontSize: 12.5, fontFamily: "monospace" } as Record<string, string | number>} />
                 <button onClick={() => delRow(i)} title="删除" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted,#767676)", fontSize: 13, padding: "2px 4px", lineHeight: 1 }}>✕</button>
               </div>
             ))}

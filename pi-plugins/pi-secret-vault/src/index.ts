@@ -47,9 +47,6 @@ import {
   inspectToolTargets,
   fnv1a,
   LANDING_MODES,
-  type CustomRule,
-  type SecretState,
-  type WeakCandidate,
 } from "@aiti-ai/secret-mask-core";
 import { appendAuditLog, handleSecretCommand } from "@aiti-ai/secret-mask-core";
 import { STABLE_NAMESPACE, stablePlaceholder } from "@aiti-ai/secret-mask-core";
@@ -172,6 +169,50 @@ const SECTION_TEXT = [
   "token. You cannot add, rotate, remove or reveal vault entries — ask the user to run the /vault command.",
 ].join("\n");
 
+// The @aiti-ai/secret-mask-core bundle ships no .d.ts and its esbuild output erases
+// type-only exports, so CustomRule / SecretState / WeakCandidate cannot be imported at
+// type-check time (and the runtime classes cannot be used as types either). These local
+// declarations structurally mirror the source definitions in
+// packages/secret-mask-core/src/{rules.ts, commands.ts, extract.ts}; keep them in sync.
+type CustomRule = {
+  match: string;
+  label: string;
+  type?: string;
+  mode?: string;
+  fixed?: string;
+  flags?: string;
+  minLength?: number;
+};
+type WeakCandidate = {
+  key: string;
+  value: string;
+  dictionary: boolean;
+  registered?: boolean;
+};
+type SecretState = {
+  registry: any; // runtime class instance (Registry); typed loosely — the bundle exposes no instance type
+  enabled: boolean;
+  salt: string;
+  cwd: string;
+  persisted: boolean;
+  audit: boolean;
+  lastAudit?: string;
+  persistPath: string;
+  auditPath: string;
+  landing: string;
+  landingModes?: readonly string[];
+  guard: boolean;
+  strict: boolean;
+  disabledBy?: string;
+  extract?: boolean;
+  filePolicy?: "learn" | "block" | "off";
+  weakMode?: "notify" | "auto" | "off";
+  lastToolOutput?: string;
+  rules?: CustomRule[];
+  rulesPath?: string;
+  rulesError?: string;
+};
+
 interface ExtensionState extends SecretState {
   sessionId: string;
   sessionFile?: string;
@@ -293,7 +334,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     state.rulesError = rules.errors.length ? rules.errors.join("; ") : undefined;
     return state.rules;
   };
-  const toolState = (): { store: VaultStore; registry: Registry; sessionId: string; cwd: string } => ({
+  const toolState = (): { store: InstanceType<typeof VaultStore>; registry: InstanceType<typeof Registry>; sessionId: string; cwd: string } => ({
     store,
     registry: state.registry,
     sessionId: state.sessionId,
@@ -752,7 +793,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     },
     async execute(_toolCallId: unknown, params: { tag?: string }) {
       try {
-        const res = vaultList(toolState(), params ?? {});
+        // the installed bundle infers `type: string`; the pi tool contract needs the literal tag
+        const res = vaultList(toolState(), params ?? {}) as { content: Array<{ type: "text"; text: string }>; details: { entries: any } };
         return { content: res.content, details: res.details };
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
@@ -779,7 +821,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     },
     async execute(_toolCallId: unknown, params: { alias?: string }) {
       try {
-        const res = vaultGet(toolState(), params ?? {});
+        // the installed bundle infers `type: string`; the pi tool contract needs the literal tag
+        const res = vaultGet(toolState(), params ?? {}) as { content: Array<{ type: "text"; text: string }>; details: { placeholder: any; alias: any; desc: any; version: any; scope: any; weak: boolean } };
         persistSessionState();
         return { content: res.content, details: res.details };
       } catch (e) {

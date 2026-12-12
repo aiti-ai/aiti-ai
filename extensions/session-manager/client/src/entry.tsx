@@ -400,7 +400,7 @@ function WorkspaceManageEntryLazy(props: WorkspaceManageProps) {
   return dialog;
 }
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) { // host ctx is an untyped method bag (registerItems/onFeatureChange/…)
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）。
   // 第二行给跨扩展导入进来的 aiti-folder host-shim 副本注入同一 ctx。
   __setCtx(ctx);

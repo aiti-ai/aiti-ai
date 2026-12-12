@@ -129,7 +129,7 @@ async function saveAsSheet(host: any, filePath: string, notify: (msg: string, ki
     body: JSON.stringify({ filePath: newPath, dataBase64: arrayBufferToBase64(buf) }),
   }).then((x) => x.json());
   if (!save.ok) throw new Error(save.error || "另存失败");
-  notify("已另存为 " + (newPath.split("/").pop() || newPath));
+  notify("已另存为 " + (newPath.split("/").pop() || newPath), "ok");
   try { (window as any).__aitiEditor?.openFile(newPath); } catch { /* 打开失败静默 */ }
 }
 
@@ -312,7 +312,7 @@ export function renderLegacySheetView(host: any, ctx: { filePath: string }): { e
           const apiUrl = (window as any).__aitiSheetUniverApiUrl || ((p: string) => p);
           const resp = await fetch(apiUrl("/api/extensions/aiti-sheet-univer/convert-saveas"), {
             method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ filePath }),
+            body: JSON.stringify({ filePath: ctx.filePath }), // (ctx.filePath: bare filePath was out of scope — a guaranteed ReferenceError)
           });
           const r = await resp.json();
           if (!resp.ok && r.code === "soffice-missing") {
@@ -321,7 +321,7 @@ export function renderLegacySheetView(host: any, ctx: { filePath: string }): { e
             pane.style.cssText = "position:absolute;inset:0;z-index:20;overflow:hidden;background:var(--bg,#fff);";
             pane.appendChild(buildSofficeMissingPanel({
               apiUrl: (p: string) => apiUrl(p),
-              filePath,
+              filePath: ctx.filePath,
               targetLabel: ".xlsx",
               t: (window as any).__aitiSheetUniverT,
               onClose: () => { try { pane.remove(); } catch { /* 忽略 */ } btn.disabled = false; btn.textContent = "转为 .xlsx 并打开"; },

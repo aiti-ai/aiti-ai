@@ -15,7 +15,7 @@
  *   → 500 soffice conversion failed
  */
 import { mkdirSync, renameSync, statSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptions } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 
@@ -25,7 +25,8 @@ import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
 function execFileP(bin: string, args: string[], timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(bin, args, {
- windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "ignore", "pipe"] }, (err) => (err ? reject(err) : resolve()));
+      // node's execFile typings omit stdio (spawn-only), but the runtime honors it
+      windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "ignore", "pipe"] } as unknown as ExecFileOptions, (err) => (err ? reject(err) : resolve()));
   });
 }
 

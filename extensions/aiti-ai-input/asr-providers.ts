@@ -23,7 +23,7 @@ export interface AsrProviderField {
 }
 
 export interface AsrTranscribeArgs {
-  raw: ArrayBuffer | Uint8Array; // 请求体（multipart，音频字段名 audio）；/asr/test 会直接构造
+  raw: ArrayBuffer | Uint8Array<ArrayBuffer>; // request body (multipart, audio field name "audio"); /asr/test builds it directly
   contentType: string;           // 原始 content-type（含 boundary，builtin 原样透传用）
   mode: AsrMode;                 // quick = VAD 分句每句；final = 松手整段精修
   base: string;                  // builtin 用：8767 基址（AITI_ASR_STREAM_BASE）
@@ -80,7 +80,7 @@ const SILICONFLOW_URL = "https://api.siliconflow.cn/v1/audio/transcriptions";
 const SF_DEFAULT_MODEL = "FunAudioLLM/SenseVoiceSmall";
 
 /** 从客户端 multipart 里取出音频段（字段名 audio，兼容 file / 任意首个文件段）。 */
-async function extractAudio(raw: ArrayBuffer, contentType: string): Promise<{ blob: Blob; name: string } | null> {
+async function extractAudio(raw: ArrayBuffer | Uint8Array<ArrayBuffer>, contentType: string): Promise<{ blob: Blob; name: string } | null> {
   try {
     const req = new Request("http://asr.local/upload", {
       method: "POST",
@@ -105,7 +105,7 @@ async function extractAudio(raw: ArrayBuffer, contentType: string): Promise<{ bl
  * （实测发出去是 "[object FormData]" + content-type: text/plain，上游 400）——
  * 二进制 body（Uint8Array）才是宿主 fetch 可靠支持的形态。
  */
-export function encodeMultipart(parts: Array<{ name: string; value: string | Uint8Array; filename?: string; type?: string }>): { body: Uint8Array; contentType: string } {
+export function encodeMultipart(parts: Array<{ name: string; value: string | Uint8Array; filename?: string; type?: string }>): { body: Uint8Array<ArrayBuffer>; contentType: string } {
   const boundary = `----aitiAsrForm${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
@@ -296,12 +296,12 @@ const openai: AsrProviderSpec = {
 // ---------------------------------------------------------------- 音频工具
 
 /** 读音频段字节（multipart 里的 File → Uint8Array） */
-async function audioBytes(blob: Blob): Promise<Uint8Array> {
+async function audioBytes(blob: Blob): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
 /** 去掉 WAV 头 → raw PCM16（讯飞要 raw L16；本来就是裸流则原样返回） */
-function stripWav(bytes: Uint8Array): Uint8Array {
+function stripWav(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
   const isRiff = bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
   if (!isRiff) return bytes;
   for (let i = 12; i + 8 <= Math.min(bytes.length, 4096); i++) {

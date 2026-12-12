@@ -139,11 +139,12 @@ export interface LazyExtViewOpts {
  */
 export function lazyExtView(opts: LazyExtViewOpts): unknown {
   const { active, pick, fallback, onError, props } = opts;
+  const load = opts.load;
   // Normalize load → thunk (refs use object identity as the singleton key; bare functions use function identity)
-  const thunk = typeof opts.load === "function"
-    ? opts.load as () => Promise<Record<string, any>>
-    : () => opts.load.load();
-  const singletonKey = typeof opts.load === "function" ? thunk : opts.load;
+  const thunk = typeof load === "function"
+    ? load as () => Promise<Record<string, any>>
+    : () => load.load();
+  const singletonKey = typeof load === "function" ? thunk : load;
 
   const [mod, setMod] = useState<Record<string, any> | null>(null);
   const [failed, setFailed] = useState(false);

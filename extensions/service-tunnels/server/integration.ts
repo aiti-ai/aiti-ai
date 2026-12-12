@@ -2,7 +2,7 @@ import { networkInterfaces } from "os";
 import { piRoot } from "@aiti-ai/ext-shared/paths";
 import { join } from "path";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
-import { createServiceTunnels, tunnelParamSchemas, AUTH_PARAM_SCHEMAS, type ServiceTunnels } from "service-tunnels";
+import { createServiceTunnels, tunnelParamSchemas, AUTH_PARAM_SCHEMAS, type ServiceTunnels, type ProxyBinding } from "service-tunnels";
 import { getBaseDomains, getPiWebPort, getAllowLocal, getAllowLocalHosts, getAllowLocalPending, normalizeHost } from "./proxy-shared.ts";
 import { aggregateInjections, resolveInjection } from "./inject-registry.ts";
 
@@ -16,7 +16,9 @@ export interface AitiInjectRegistry {
 }
 
 declare global {
-  var __aitiInject: AitiInjectRegistry | undefined;
+  // Must match inject-registry.ts's declaration (TS requires one type per global name);
+  // the registry bridge there wraps whatever shows up on this key.
+  var __aitiInject: unknown;
 }
 
 /**
@@ -65,7 +67,7 @@ export function rehydrateBindingsFromDisk(): number {
     const st = globalThis.__piServiceTunnels;
     const stateFile = join(TUNNELS_ROOT, "service-tunnels", "cache", "state.json");
     if (!st || !existsSync(stateFile)) return 0;
-    const state = JSON.parse(readFileSync(stateFile, "utf8")) as { bindings?: unknown[] };
+    const state = JSON.parse(readFileSync(stateFile, "utf8")) as { bindings?: ProxyBinding[] };
     if (!Array.isArray(state.bindings) || !state.bindings.length) return 0;
     if (typeof st.proxy?.restore !== "function") return 0;
     st.proxy.restore(state.bindings);
@@ -638,7 +640,7 @@ export function getSelfExposeState() {
     // mode 以运行时记录为准（库 exposes() 运行时对象带 mode；对外类型声明未含
     // 该字段，这里按结构化子集读取）：portmap/ipv6/proxy 都能正确回显；旧记录
     // 无 mode 时沿用 label→proxy 推断。
-    mode: ((first as { mode?: string | null } | undefined)?.mode ?? undefined)
+    mode: (first as { mode?: string | null } | undefined)?.mode
       ?? (first?.label ? "proxy" : undefined)
       ?? globalThis.__piWebExposeConfig?.mode ?? null,
     auth: first?.provider ?? globalThis.__piWebExposeConfig?.auth ?? null,

@@ -68,7 +68,7 @@ export function createZedAdapter(dbPathOverride?: string): AgentAdapter {
         const copied = snapshot(DB());
         if (copied) {
           const db = new DatabaseSync(copied, { readOnly: true });
-          try { count = db.prepare("SELECT COUNT(*) c FROM threads").get().c; } finally { db.close(); }
+          try { count = Number(db.prepare("SELECT COUNT(*) c FROM threads").get().c); } finally { db.close(); }
         }
       } catch { /* unreadable */ }
       return { ok: true, count, watermarkMs };

@@ -18,8 +18,19 @@ import {
   previewValue,
   scanCandidates,
   stablePlaceholder,
-  type Candidate,
 } from "@aiti-ai/secret-mask-core";
+
+// The @aiti-ai/secret-mask-core bundle erases type-only exports; mirror the source shape
+// (packages/secret-mask-core/src/detect.ts: Candidate extends Hit + confidence).
+type Candidate = {
+  id: string;
+  label: string;
+  kind: string;
+  start: number;
+  end: number;
+  value: string;
+  confidence: "high" | "medium";
+};
 import { suggestAutoAlias } from "./entries.ts";
 import type { VaultStore } from "./store.ts";
 
@@ -52,7 +63,8 @@ export interface PreflightMaskResult {
 }
 
 function candidatesOf(store: VaultStore, text: string, opts: PreflightScanOptions): Candidate[] {
-  return scanCandidates(text, { strict: opts.strict ?? true });
+  // (bundle infers confidence as string; the mirrored shape pins it)
+  return scanCandidates(text, { strict: opts.strict ?? true }) as Candidate[];
 }
 
 /**

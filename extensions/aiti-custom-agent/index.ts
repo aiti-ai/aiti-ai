@@ -687,6 +687,7 @@ export default {
 					argsPrefix: ["-e", "process.stdout.write('hello from generic'); "],
 					env: {},
 					bridge: "",
+					target: "",
 					probe: "",
 					order: 1000,
 					enabled: true,

@@ -34,8 +34,8 @@ export function regSvc(key: string, impl: unknown): (() => void) | null {
 export function hostCtx(): Record<string, any> | null {
   return _ctx;
 }
-function c<T = (...args: never[]) => unknown>(name: string): T {
-  return (_ctx?.[name] as T) ?? (() => undefined as never);
+function c<T = (...args: any[]) => unknown>(name: string): T {
+  return ((_ctx?.[name] as T) ?? (() => undefined as never)) as T;
 }
 
 // ---------- react 兼容导出（esbuild alias react → 本 shim） ----------

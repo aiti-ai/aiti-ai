@@ -42,14 +42,14 @@ export interface Config {
   name?: string
 }
 
+const DEFAULT_PREFIX = '/aiti'
+
 export const Config: z<Config> = z.object({
   dataDir: z.string().default(''),
   assetsDir: z.string().default(''),
   prefix: z.string().default(DEFAULT_PREFIX),
   name: z.string().default('aiti-devtools'),
 })
-
-const DEFAULT_PREFIX = '/aiti'
 
 /** 解析 @aiti-ai/aiti-devtools-core 的 assets 目录（bundle 运行时创建Require，从安装位置找）。 */
 function resolveCoreAssetsDir(): string {
@@ -58,7 +58,7 @@ function resolveCoreAssetsDir(): string {
     const entry = req.resolve('@aiti-ai/aiti-devtools-core')   // → .../aiti-devtools-core/dist/index.js
     return resolve(dirname(entry), '..', 'assets')             // → .../aiti-devtools-core/assets
   } catch (e) {
-    logger.warn('aiti-devtools-dsh: cannot resolve @aiti-ai/aiti-devtools-core/assets: ' + (e as Error).message)
+    console.warn('aiti-devtools-dsh: cannot resolve @aiti-ai/aiti-devtools-core/assets: ' + (e as Error).message)
     return join(homedir(), '.dsh', 'aiti')
   }
 }
@@ -178,7 +178,8 @@ export function apply(ctx: Context, config: Config): void {
         // 完整 UserMessage 契约（frozen、带 id/source）——followup 入 inbox 后 append session 时
         // 不依赖调用方补字段；@deepseek-ai/dsh-llm 是 peerDep，运行时由 DSH 提供。
         const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
-        void (agent.followup(message) as Promise<unknown> | void).catch?.(() => {})
+        const followupResult = agent.followup(message) as void | Promise<unknown>
+        if (followupResult && typeof followupResult.catch === 'function') followupResult.catch(() => {})
       },
       notify: (text, kind) => { console[kind === 'warning' ? 'warn' : 'log']('[aiti-devtools-dsh] notify:', text) },
     }

@@ -1,4 +1,4 @@
-import type { InteractionRequestInput, InteractionResult } from "./types.ts";
+import type { InteractionFormField, InteractionRequestInput, InteractionResult } from "./types.ts";
 
 export type DialogKind = "confirm" | "choose" | "input" | "form" | "file" | "directory" | "notify" | "custom";
 
@@ -95,7 +95,7 @@ export function dialogToRequest(spec: DialogSpec): InteractionRequestInput {
   }
   if (spec.kind === "form") {
     const fields = (spec.fields || []).map((field, index) => {
-      const type = field.type === "password" || field.type === "number" || field.type === "combo" ? field.type : "text";
+      const type: InteractionFormField["type"] = field.type === "password" || field.type === "number" || field.type === "combo" ? field.type : "text";
       return {
         id: `f${index + 1}`,
         label: String(field.label || `Field ${index + 1}`),

@@ -132,7 +132,7 @@ export function MarksBar() {
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const notif = () => setMarks(BARP.marks.filter((m: any) => {
-    const ta = document.querySelector("textarea[data-chat-input]");
+    const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
     return ta ? ta.value.includes(m.mark) : false;
   }));
   useEffect(() => {

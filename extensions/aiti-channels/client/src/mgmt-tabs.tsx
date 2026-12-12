@@ -49,7 +49,7 @@ function useMgmtTab(instance: string, loader: (instance: string) => Promise<void
   return { loading, err, setErr, msg, setMsg, reload: load };
 }
 
-const hintBox = { fontSize: 11, color: "var(--text-muted, #6b7280)", lineHeight: 1.6 } as Record<string, string>;
+const hintBox = { fontSize: 11, color: "var(--text-muted, #6b7280)", lineHeight: 1.6 } as Record<string, string | number>;
 const noteStyle = (ok: boolean) => ({ fontSize: 12, color: ok ? "#16a34a" : "#ea580c", padding: "0 2px" });
 
 // ================= TabCron =================
@@ -111,7 +111,7 @@ export function TabCron({ instance }: { instance: string }) {
             <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
               <button style={btnStyle} onClick={() => {
                 void uiPrompt({ title: t("Expr"), message: `${t("cron expression (current ")} ${j.cron_expr})`, value: j.cron_expr }).then((v) => {
-                  if (v && v.trim()) void act(`cron/${encodeURIComponent(j.id)}`, "PATCH", t("Expression updated"), undefined, { cron_expr: v.trim() });
+                  if (v && v.trim()) void act(`cron/${encodeURIComponent(j.id)}`, "PATCH", t("Expression updated"), { cron_expr: v.trim() });
                 });
               }}>{t("Expr")}</button>
               <button style={btnStyle} onClick={() => void act(`cron/${encodeURIComponent(j.id)}/exec`, "POST", t("Triggered"))}>{t("run")}</button>
@@ -582,7 +582,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
         <ProjectBotsTab instance={instance} project={project} detail={detail} busy={busy}
           editBot={editBot} setEditBot={setEditBot} botDraft={botDraft} setBotDraft={setBotDraft}
           setErr={setErr} setMsg={setMsg} botCall={botCall}
-          call={call} reload={reload} onAddBot={onAddBot} />)}
+          reload={reload} onAddBot={onAddBot} />)}
       {tab === "settings" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

@@ -25,7 +25,9 @@ import {
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
 import { requestLineReveal, type EditorLineRange } from "./reveal-line";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
-import { fileTypeIconDecl, FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
+import { fileTypeIconDecl, FileTypeIcon as FileTypeIconBase } from "@aiti-ai/ext-shared/file-type-icons";
+// FileTypeIconBase is typed `unknown`-returning (host h() flavor); retype so TSX accepts it.
+const FileTypeIcon = FileTypeIconBase as (props: { name: string; size?: number; dir?: boolean; tint?: boolean }) => any;
 import type { DockZone } from "@aiti-ai/ext-shared/ext-float-dock";
 
 /* ── 多实例清单（正在以 face 形态存续的文件；路径不带尾斜杠）── */

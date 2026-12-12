@@ -410,7 +410,7 @@ async function changeSet(repo: string, refs?: Refs | null, opts?: GitOpts): Prom
   // 判定依据 = m[3] 是否为空串（旧启发式"下一段非 numstat 格式即重命名"会把 binary 的 -\t-\t 前缀误判成重命名段）
   const parts = diffOut.split("\0").filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
-    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(parts[i]);
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(parts[i]);
     if (!m) continue;
     const adds = m[1], dels = m[2], p = m[3];
     if (p === "") {

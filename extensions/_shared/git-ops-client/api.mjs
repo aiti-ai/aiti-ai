@@ -9,7 +9,7 @@
  */
 const BASE = "/api/extensions/aiti-git-ops/git";
 
-export function createGitOpsApi({ apiUrl = (p) => p, fetchImpl = (...a) => fetch(...a) } = {}) {
+export function createGitOpsApi({ apiUrl = (p) => p, fetchImpl = (...a) => fetch(a[0], a[1]) } = {}) {
   const call = async (path, body) => {
     try {
       const res = await fetchImpl(apiUrl(BASE + path), {

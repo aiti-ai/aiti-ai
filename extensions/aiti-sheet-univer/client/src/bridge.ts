@@ -158,7 +158,7 @@ export function sanitizeNumFmt(pattern: string): string {
 }
 
 // ── exceljs cell value → { v?, f?, p? }（Univer ICellData 骨架，不含 s） ──
-function valueToUniver(cell: any, warnings: Set<string>): { v?: any } {
+function valueToUniver(cell: any, warnings: Set<string>): { v?: any; f?: string } {
   const val = cell.value;
   if (val == null) return {};
   if (typeof val === "number" || typeof val === "boolean") return { v: val };

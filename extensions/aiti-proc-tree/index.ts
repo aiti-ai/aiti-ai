@@ -457,7 +457,7 @@ export default {
           if (process.platform === "linux") {
             const candidates = new Set<number>(pids);
             if (mode === "subtree") {
-              for (const pid of pids) for (const child of core.descendantPids(snap.sampled.raw, [pid])) candidates.add(child);
+              for (const pid of pids) for (const child of core.descendantsOf(snap.sampled.raw, [pid])) candidates.add(child);
             }
             for (const pid of candidates) uidMap.set(pid, await sampler.uidOf(pid));
           }
@@ -580,7 +580,7 @@ export default {
           let detail: any = snap.sampled.details.get(pid) || {};
           if (process.platform === "linux") {
             try {
-              const fresh = linuxSampler.readDetail(pid, { withEnv: true });
+              const fresh = await linuxSampler.readDetail(pid, { withEnv: true });
               detail = { ...detail, ...fresh, envText: fresh.envText };
             } catch { /* keep sampled detail */ }
           }

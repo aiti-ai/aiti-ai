@@ -89,7 +89,7 @@ function fmtHits(hits: Array<Record<string, unknown>>, header: string, enrich?: 
   return `${header}\n${lines.join("\n")}\n(use session_read with the session id above; pass entry to anchor a single message)`;
 }
 
-function fmtRead(res: { row?: Record<string, unknown>; sessionId?: string; cwd?: string; messages: Array<Record<string, unknown>>; total: number }, opts: { offset?: number; entry?: string }, extra?: string): string {
+function fmtRead(res: { row?: Record<string, unknown>; sessionId?: string; cwd?: string; messages: Array<{ truncated?: unknown; ts?: unknown; role?: unknown; text?: unknown }>; total: number }, opts: { offset?: number; entry?: string }, extra?: string): string {
   const head = (res.row
     ? `session ${String((res.row as { id: string }).id)} [${String((res.row as { agent?: string }).agent ?? "pi")}]${(res.row as { name?: string }).name ? ` «${(res.row as { name?: string }).name}»` : ""} cwd=${String((res.row as { cwd?: string }).cwd ?? "")} modified=${String((res.row as { modified?: string }).modified ?? "")}`
     : `session ${res.sessionId ?? ""} cwd=${res.cwd ?? ""}`) + (extra ? `\n${extra}` : "");
@@ -185,7 +185,7 @@ export default function sessionSearchExtension(pi: any) {
       if (!params?.q) return { content: [{ type: "text", text: 'session_search failed: "q" is required' }], isError: true } as never;
       const sessionDir = typeof ctx?.sessionManager?.getSessionDir === "function" ? String(ctx.sessionManager.getSessionDir()) : currentSessionDir;
       const scoped = await resolveScope(params.scope, ctx, openDb, sessionDir);
-      if (!scoped.ok) return { content: [{ type: "text", text: `session_search failed: ${scoped.error}` }], isError: true } as never;
+      if ("error" in scoped) return { content: [{ type: "text", text: `session_search failed: ${scoped.error}` }], isError: true } as never;
       const cwdPrefix = params.cwd ? String(params.cwd) : undefined;
 
       // scope="current": search the live session manager (freshest, includes compacted-away entries)
@@ -289,7 +289,7 @@ export default function sessionSearchExtension(pi: any) {
       if (!res.messages.length) {
         return { content: [{ type: "text", text: `session "${ref}" has no matching messages（role=${readOpts.role}, total=${res.total}）` }] } as never;
       }
-      const fileSid = res.sessionId || ref;
+      const fileSid = (res as { sessionId?: string }).sessionId || ref;
       return { content: [{ type: "text", text: fmtRead({ sessionId: ref, messages: res.messages, total: res.total }, { offset: params.offset, entry: params.entry }, enrichLines([fileSid], resolveDataDir()).get(fileSid)) }] } as never;
     },
   });

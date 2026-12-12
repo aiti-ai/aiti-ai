@@ -10,14 +10,15 @@
 import { __setCtx } from "./host-shim";
 import CaptchaRequestCard from "./CaptchaRequestCard";
 
-export default function register(ctx: Record<string, unknown>) {
+export default function register(ctx: Record<string, any>) {
   __setCtx(ctx);
   // Legacy host (no sessionRequestCard slot) → registerItems may throw → degrade without throwing (core fallback card takes over)
   try {
     ctx.registerItems?.("sessionRequestCard", [
       {
         id: "provider-headers",
-        render: (p: Record<string, unknown>) => <CaptchaRequestCard {...(p as never)} />,
+        // card reads request/respond from the host bag
+        render: (p: Record<string, unknown>) => <CaptchaRequestCard {...(p as any)} />,
         meta: { kinds: ["provider_headers"], backend: "zcode", priority: 10 },
       },
     ]);

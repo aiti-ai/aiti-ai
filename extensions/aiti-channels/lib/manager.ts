@@ -117,7 +117,7 @@ async function findRunning(configPath?: string): Promise<{ pid: number; cmdline:
           "-NoProfile", "-NonInteractive", "-Command",
           'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }',
         ], {
-          windowsHide: true, timeoutMs: 20000 });
+          timeoutMs: 20000 });
         for (const r of parseCimTable(out)) {
           if (!/^cc-connect(\.exe)?$/i.test(r.name)) continue;
           if (configPath && !r.cmdline.includes(configPath)) continue;
@@ -132,7 +132,7 @@ async function findRunning(configPath?: string): Promise<{ pid: number; cmdline:
   }
   try {
     const out = await execFileAsync("ps", ["-eo", "pid,args"], {
- windowsHide: true, timeoutMs: 10000 });
+ timeoutMs: 10000 });
     for (const line of out.split("\n")) {
       const m = line.trim().match(/^(\d+)\s+(.+)$/);
       if (!m) continue;
@@ -315,7 +315,9 @@ export async function status(m: ManagerOpts) {
 }
 
 export async function probe(m: ManagerOpts): Promise<Record<string, any>> {
-  const s = await status(m);
+  // probe() enriches status()'s result in place (version/mgmtError/pidSource);
+  // status() itself does not emit them.
+  const s = await status(m) as Awaited<ReturnType<typeof status>> & { version?: string | null; mgmtError?: string | null; pidSource?: string | null };
   const mgmtPort = s.cfg?.management?.port || 9820;
   const bridgePort = s.cfg?.bridge?.port || 9810;
   const [pMgmt, pBridge, sock] = await Promise.all([
@@ -496,7 +498,7 @@ export async function stop(m: ManagerOpts): Promise<{ ok: boolean; error?: strin
     // lessons §0.2 样板：taskkill /T /F 树杀；无优雅退出（flush 丢与否取决于上游），note 里注明
     try {
       await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
- windowsHide: true, timeoutMs: 8000 });
+ timeoutMs: 8000 });
       proc.clearRuntime(m.dataDir);
       return { ok: true, note: `已树杀（pid ${pid}，Windows taskkill 强杀，无优雅退出）` };
     } catch (e: any) {

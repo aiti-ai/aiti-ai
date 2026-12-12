@@ -37,7 +37,7 @@ let voicePending = false;
 // 语音段边界 {prefix, suffix}：语音输入作用前输入框中已存在的内容（语音插入位置之前/之后）
 // —— 语音修复只作用于「语音段」（最后一段），保留先前内容；边界校验失败才回落整段替换
 let voiceSeg = null;
-const listeners = new Set();
+const listeners = new Set<() => void>();
 function notify() { for (const l of listeners) l(); }
 function setVoicePending(v) {
   if (v) {
@@ -59,7 +59,7 @@ let compEndAt = 0;       // 最近一次 compositionend 时间（拼音整句上
 let score = 0;           // 特征累计分
 // composition 型语音流式跟踪（鸿蒙/部分 Android 输入法语音 = 组词式流式上屏，实测形态：
 // compositionstart → insertCompositionText 逐字递增（"我"→"我要"→"我要输"…整句）→ compositionend）
-let compTrack = { active: false, maxLen: 0, events: 0, firstTs: 0, lastTs: 0, lastLen: 0 };
+let compTrack = { active: false, maxLen: 0, events: 0, firstTs: 0, lastTs: 0, lastLen: 0, pre: "" };
 
 // 目标输入框判定：优先 ChatInput textarea 的 data-chat-input 锚点（pi-web 一行改动）；
 // fallback = 正在聚焦的可编辑 textarea（dev/生产未同步锚点时兜底）
@@ -177,7 +177,7 @@ const AC = {
   anchor: null, // 灰字显示时的输入框视口快照（scroll 时比对锚点是否真移动）
   // features（extman 管理）：host 统一维护共享 store（manifest 一次拉取，ctx.getFeatures 读）；
   // extman 变更 → host patch store → ctx.onFeatureChange 通知 → 重读——零请求/零轮询。
-  feats: { autoComplete: true, localOnly: false, minChars: 3, suggest: false, suggestRun: false, commandHints: true, ctx: "medium", voiceEnabled: false, voiceFix: false, voiceIndicator: false, asrStreaming: true, asrVad: true, asrSplit: true, asrPass2: true, asrWebapi: false, asrModelStream: "iic/SenseVoiceSmall" },
+  feats: { autoComplete: true, localOnly: false, minChars: 3, suggest: false, suggestRun: false, commandHints: true, sessionReference: true, ctx: "medium", voiceEnabled: false, voiceFix: false, voiceIndicator: false, asrStreaming: true, asrVad: true, asrSplit: true, asrPass2: true, asrWebapi: false, asrModelStream: "iic/SenseVoiceSmall" },
   getFeatures: null, onFeatureChange: null,
 };
 // 当前会话模型（跟聊天界面的 model 走，不写死）：ChatInput props → AC.extra.model
@@ -213,7 +213,7 @@ function acUpdateCoarse() {
 // selectionchange/focusin/focusout 驱动（键盘、点按、软键盘选择手柄拖动、程序化 setSelectionRange
 // 均触发 document selectionchange）；nlLastWant 去重防高频 selectionchange 抖动重建。
 function nlShouldShow() {
-  const ta = document.querySelector("textarea[data-chat-input]");
+  const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
   if (!ta || document.activeElement !== ta) return false;
   try { return (ta.selectionStart || 0) > 0; } catch (e) { return false; }
 }
@@ -272,7 +272,7 @@ function voiceItemsActive() {
 }
 // 摘除一个已插占位符（待选区 chip ✕）：从输入框移除 [名称] 并清元数据
 function barRemoveMark(m) {
-  const ta = document.querySelector("textarea[data-chat-input]");
+  const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
   if (ta) {
     const nv = ta.value.split(m.mark).join("");
     if (nv !== ta.value) acSetTaValue(ta, nv);
@@ -294,7 +294,7 @@ function barMulti(it) { return it.type === "voice" || (it.full || "").length > 3
 // 防抖重排自然接管。换行打断触发词（光标落新行行首，sugWordAt 匹配不到词），旧候选已过期
 // → 立即清灰字与 suggest 候选并复位互斥标志（不等防抖兜底，避免 350ms 内残留过期胶囊）。
 function barInsertNewline() {
-  const ta = document.querySelector("textarea[data-chat-input]");
+  const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
   if (!ta) return;
   acClearGhost(); // 旧灰字/AC 候选基于换行前文本，已过期（内部清 ai/local/history）
   barClear("suggest");
@@ -492,7 +492,7 @@ function extractVoiceSeg(v) {
 function voiceFixSchedule() {
   if (VOICE_FIX.timer) clearTimeout(VOICE_FIX.timer);
   VOICE_FIX.timer = setTimeout(() => {
-    const ta = document.querySelector("textarea[data-chat-input]");
+    const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
     if (!ta) return;
     const v = ta.value || "";
     const txt = v.trim();
@@ -544,7 +544,7 @@ async function voiceFixRun(text, loc, key) {
   finally { if (key) VOICE_PENDING.delete(key); }
 }
 function voiceFixApply(item) {
-  const ta = document.querySelector("textarea[data-chat-input]");
+  const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
   if (!ta || !item || !item.text) return;
   const v = ta.value;
   const fix = item.text;
@@ -703,7 +703,7 @@ function acActiveTa() {
     if (refTa && refTa.tagName === "TEXTAREA") return refTa;
   } catch (e) {}
   try {
-    const t = document.querySelector("textarea[data-chat-input]");
+    const t = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
     if (t) return t;
   } catch (e) {}
   return null;
@@ -822,7 +822,7 @@ async function acTriggerAI() {
       if (!ta2 || ta2 !== document.activeElement) return;
       if (acCurrentText() !== v) return;                // 输入已变，丢弃
       if (AC.lastKey === v && d && typeof d.text === "string" && d.text.trim()) {
-        requestAnimationFrame(() => acShowGhost(d.text, "ai"));
+        requestAnimationFrame(() => acShowGhost(d.text, "ai", undefined, undefined));
       }
     })
     .catch(() => {});
@@ -1147,13 +1147,13 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // Same cap as the host composer (lib/session-reference-target.ts MAX_SESSION_REFERENCES).
   const MAX_SESSION_REFERENCES = 8;
   const SUG = {
-    ta: null, items: [], idx: 0, q: "", anchorStart: 0, anchorCaret: 0,
+    ta: null, items: [], idx: 0, q: "", title: "", anchorStart: 0, anchorCaret: 0,
     popup: null, moved: false, timer: null, aborter: null, apiUrl,
     anchor: null, // 候选显示时的输入框视口快照（scroll 时比对锚点是否真移动）
   };
   const sugActiveTa = () => {
     try {
-      const t = document.querySelector("textarea[data-chat-input]");
+      const t = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
       if (t && document.activeElement === t) return t;
     } catch (e) {}
     if (isChatInput(document.activeElement)) return document.activeElement;
@@ -1287,7 +1287,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
   runAppUser = (h) => sugRunApp({ item: h });
   pickEmptyUser = () => sugAiFallback();
   function sugInsertMark(it) {
-    const ta = SUG.ta || document.querySelector("textarea[data-chat-input]");
+    const ta = SUG.ta || document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
     if (!ta) return;
     const mark = "[" + (it.name || (it.kind === "cmd" ? "命令" : "收藏")) + "]";
     // 记录占位符 → 真实内容（发送展开）+ 元素数据（待选区 chips / 点开编辑）
@@ -1622,11 +1622,11 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // （attempted 标志防禁用态重试风暴；服务 up 事件清标志——entry 订阅；down 无需处理，每次现判空）
   async function sugQueryApps(q) {
     try {
-      const svc = extSvc("aiti-app-center.commands");
+      const svc = extSvc("aiti-app-center.commands") as { query?: (q: string, n: number) => unknown } | null;
       if (!svc || typeof svc.query !== "function") {
         if (!appSvcAttempted) {
           appSvcAttempted = true;
-          try { getCtx()?.ensureMaterialized?.("aiti-app-center"); } catch (e) { /* ignore */ }
+          try { (getCtx() as { ensureMaterialized?: (id: string) => unknown } | null)?.ensureMaterialized?.("aiti-app-center"); } catch (e) { /* ignore */ }
         }
         return [];
       }
@@ -1759,7 +1759,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     // AI 动态建议（无静态命中）：弹窗 AI 按钮同源能力——先占位告知，ai-helper invoke 后续接入
     try { console.log("[AI input] suggest AI 兜底 q=", q); } catch (e) {}
     // DI 方案 P2：services 通道优先（aiti-helper.suggestFallback），旧全局兜底
-    const fallback = (extSvc as (k: string) => ((q: string) => void) | undefined)("aiti-helper.suggestFallback") || window.__aitiSuggestAiFallback;
+    const fallback = (extSvc as (k: string) => ((q: string) => void) | undefined)("aiti-helper.suggestFallback") || (window as { __aitiSuggestAiFallback?: (q: string) => void }).__aitiSuggestAiFallback; // duck-typed global written by aiti-helper
     fallback && fallback(q);
   }
   function sugOnKey(e) {
@@ -1950,7 +1950,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
         for (const ch of w.word) weight += cjk.test(ch) ? 1.5 : 1;
         if (weight < 3) { sugClose(); return; }
       }
-      sugTrigger(w.word, ta, w.start, caret);
+      sugTrigger(w.word, ta, w.start, caret, undefined);
     }, SUG_DEBOUNCE);
   }
   // input capture → suggest scheduling (input events don't conflict with AC: while the suggest popup is open, sugOnKey intercepts AC ghost keys first)
@@ -1977,7 +1977,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // reschedule naturally sugCloses; if a contract injection hits a trigger word → repopup on the
   // new text. nlRefresh recomputes the small-screen wrap pills in sync (writes move the caret).
   async function onHostValueWritten() {
-    const ta = document.querySelector("textarea[data-chat-input]");
+    const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
     if (!ta) { sugClose(); return; }
     if (AC.extra && AC.extra.menuOpen) { sugClose(); nlRefresh(); return; } // picker open, same as sugOnInput: clear only, no scheduling
     if (inCommandContext(ta)) { sugSchedule(ta); nlRefresh(); return; } // command context: palette only
@@ -1993,7 +1993,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // Event-driven (SuggestHost calls this on its commandsCount prop change) — no polling. An
   // Esc-closed palette (SUG.ta null) stays closed: data arrival must not resurrect it.
   function onCommandsArrived() {
-    const ta = document.querySelector("textarea[data-chat-input]");
+    const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
     if (!ta || !SUG.ta) return;
     if (inCommandContext(ta)) sugSchedule(ta);
   }

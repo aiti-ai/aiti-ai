@@ -335,7 +335,7 @@ export default {
         if (req.method === "POST" && p[0] === "image-session") {
           const body = (await req.json().catch(() => ({}))) as RunRequest;
           const built = buildRunArgs(body, { interactive: true, defaultRm: true });
-          if (!built.ok) return json({ ok: false, error: built.error }, 400);
+          if (built.ok === false) return json({ ok: false, error: built.error }, 400);
           return json(await startRunSession(ctx, built.argv, String(body.reference || "")));
         }
         // Dry validation for the run form: build the exact argv without executing it. Single source of
@@ -343,7 +343,7 @@ export default {
         if (req.method === "POST" && p[0] === "run-argv") {
           const body = (await req.json().catch(() => ({}))) as RunRequest;
           const built = buildRunArgs(body, { interactive: false, defaultRm: false });
-          if (!built.ok) return json({ ok: false, error: built.error }, 400);
+          if (built.ok === false) return json({ ok: false, error: built.error }, 400);
           const rt = await getRuntime(ctx);
           return json({ ok: true, argv: built.argv, sent: formatArgv(rt.ok ? rt.bin : "docker", built.argv) });
         }
@@ -456,7 +456,7 @@ export default {
               required: ["kind", "action"],
             },
             async execute(_id: unknown, params: Record<string, unknown>) {
-              const r = await performAction(liveCtx, params as ActionRequest);
+              const r = await performAction(liveCtx, params as unknown as ActionRequest);
               return r.payload.ok ? ok(r.payload) : fail(r.payload);
             },
           },

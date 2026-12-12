@@ -33,7 +33,7 @@ export function registerPostExecute(ctx: PluginContext, cfg: PluginConfig): void
       if (!st.enabled) return decision;
 
       // L1/L2: weak-value discovery from tool output / write arguments.
-      const contentBlocks = (decision.content as ContentBlock[] | undefined) ?? (result.content as ContentBlock[]);
+      const contentBlocks = (("content" in decision ? decision.content : undefined) as ContentBlock[] | undefined) ?? (result.content as ContentBlock[]);
       const text = Array.isArray(contentBlocks)
         ? contentBlocks.filter(isTextBlock).map((b) => b.text).join("\n")
         : "";
@@ -41,9 +41,9 @@ export function registerPostExecute(ctx: PluginContext, cfg: PluginConfig): void
       if (st.extract !== false) {
         let extracted = 0;
         if (text) extracted += registerExtractedSecrets(text, st.registry, st.salt).count;
-        if ("value" in decision && decision.value !== undefined) {
-          extracted += registerValueSecrets(decision.value, st.registry, st.salt).count;
-        }
+        if ("value" in decision) { const decisionValue = (decision as { value?: unknown }).value; if (decisionValue !== undefined) {
+          extracted += registerValueSecrets(decisionValue, st.registry, st.salt).count;
+        } }
         const sensitive = sensitiveReadTargets(exec.name, exec.arguments);
         const dedicated = sensitive.find((x) => x.info.dedicated);
         const trimmed = text.trim();
@@ -72,7 +72,8 @@ export function registerPostExecute(ctx: PluginContext, cfg: PluginConfig): void
 
       // 1) canonical value path (never mutate the frozen original)
       if (Object.prototype.hasOwnProperty.call(decision, "value")) {
-        const candidate = decision.value as unknown;
+        // hasOwnProperty (not `in`) narrows nothing; read the branch field through a view type
+        const candidate = (decision as { value?: unknown }).value as unknown;
         if (candidate !== undefined && candidate !== null && typeof candidate === "object") {
           let clone: unknown;
           try {
@@ -91,7 +92,7 @@ export function registerPostExecute(ctx: PluginContext, cfg: PluginConfig): void
       }
 
       // 2) presentation content path (text blocks only)
-      const content = decision.content as ContentBlock[] | undefined;
+      const content = ("content" in decision ? decision.content : undefined) as ContentBlock[] | undefined;
       if (Array.isArray(content)) {
         let changed = false;
         const nextContent = content.map((block) => {
@@ -99,7 +100,8 @@ export function registerPostExecute(ctx: PluginContext, cfg: PluginConfig): void
           if (r.changed) changed = true;
           return r.block;
         });
-        if (changed) return { kind: "accept", content: nextContent };
+        // rewriteTextBlock returns TextBlock | ContentBlock; the wire type is ContentBlock[]
+        if (changed) return { kind: "accept", content: nextContent as ContentBlock[] };
       }
       return decision;
     },

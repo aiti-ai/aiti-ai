@@ -862,7 +862,7 @@ export class TraceEngine {
    * 不经 HEAD/工作区 checkout：plumbing 三步（write-tree → commit-tree → update-ref 分支），
    * 同仓多会话各走各分支、互不干扰（每会话独立 GIT_INDEX_FILE）。
    */
-  private async commitOn(rt: StoreRuntime, meta: CommitMeta, summary: string, opts: { pre?: { addPaths: string[]; skipped: number } } = {}): Promise<string | null> {
+  private async commitOn(rt: StoreRuntime, meta: CommitMeta, summary: string, opts: { pre?: { paths: string[]; skipped: number } } = {}): Promise<string | null> {
     const branch = rt.handle.branch;
     // parent commit + parent tree 一次 rev-parse 拿全（两个 rev 一次调用，省一个 fork/边界）。
     // 分支不存在时 git 回显原参数且 exit≠0 → 只认 hex 行；tree 意外缺失时回退单查。

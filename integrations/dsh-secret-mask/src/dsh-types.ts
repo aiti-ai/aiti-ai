@@ -6,7 +6,7 @@
  * string and structural shape only; peer packages stay external in the bundle.
  */
 
-import type { SecretState as CoreSecretState } from "@aiti-ai/secret-mask-core";
+import type { Registry, RulesSource } from "@aiti-ai/secret-mask-core";
 
 // ---- cordis context surface (structural) ----
 
@@ -185,7 +185,56 @@ export interface PromptSection {
 // ---- plugin-side state ----
 
 /** Session state = the shared core state + nothing DSH-specific. */
-export type SessionState = CoreSecretState;
+/** Instance shape of the installed core's Registry class (bound as a var-class in the dist). */
+export type RegistryInstance = InstanceType<typeof Registry>;
+/** Instance shape of the installed core's RulesSource class (same var-class binding). */
+export type RulesSourceInstance = InstanceType<typeof RulesSource>;
+
+/**
+ * Local mirror of core's SecretState (declared type-only in @aiti-ai/secret-mask-core
+ * src/commands.ts; the installed dist erases it). Field-aligned with the core source.
+ */
+export interface SecretState {
+  registry: RegistryInstance;
+  enabled: boolean;
+  salt: string;
+  /** Persistence bucket key (usually the workspace/project root). */
+  cwd: string;
+  /** Legacy flag kept for status display only (no implicit persistence). */
+  persisted: boolean;
+  /** Per-send wire-payload audit (proof log). */
+  audit: boolean;
+  /** Summary of the most recent audit scan (set by the host audit hook). */
+  lastAudit?: string;
+  /** Legacy default snapshot path (deprecated; only used for the migration notice). */
+  persistPath: string;
+  /** Where per-send audit evidence is appended (host sets it). */
+  auditPath: string;
+  /** Session-file landing policy (G1). */
+  landing: string;
+  /** Modes this host can honour (mask: plain+ephemeral; vault: +vault). */
+  landingModes?: readonly string[];
+  /** Block tool calls that reference unmounted placeholders (G7). */
+  guard: boolean;
+  /** Refuse (instead of warn) when a side channel would carry raw values. */
+  strict: boolean;
+  /** Set when another package in the same session supersedes this one. */
+  disabledBy?: string;
+  /** L1 structured extraction from tool output / write inputs (default on). */
+  extract?: boolean;
+  /** L2 sensitive-file policy (default "learn"). */
+  filePolicy?: "learn" | "block" | "off";
+  /** L3 weak candidate handling (default "notify"). */
+  weakMode?: "notify" | "auto" | "off";
+  /** Latest tool output, bounded by the host (/secret learn last). */
+  lastToolOutput?: string;
+  /** Custom rules snapshot (host refreshes from RulesSource). */
+  rules?: unknown[];
+  rulesPath?: string;
+  rulesError?: string;
+}
+
+export type SessionState = SecretState;
 
 export interface PluginConfig {
   enabled: boolean;

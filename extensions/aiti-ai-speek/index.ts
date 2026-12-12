@@ -418,7 +418,7 @@ interface ApiCtxLike {
   configDir?: string;
   cacheDir?: string;
   stateDir?: string;
-  core?: { readSession?: (id: string) => Promise<{ messages?: Array<{ role?: string; content?: unknown }> } | null> };
+  core?: { readSession?: (id: string) => Promise<{ messages?: Array<{ role?: string; content?: unknown }>; entryIds?: unknown[] } | null> };
   services?: { get?: (name: string) => unknown };
 }
 type TtsDirs = Pick<ApiCtxLike, "configDir" | "cacheDir" | "stateDir">;
@@ -844,7 +844,7 @@ function sseLocalProgress(paths: ReturnType<typeof ttsPaths>, req: Request): Res
   });
 }
 
-function broadcast(sessionId: string, event: { type?: string }): void {
+function broadcast(sessionId: string, event: { type?: string; [key: string]: unknown }): void {
   // SSE 事件名用帧自身 type（settled/updating）——旧实现一律叫 settled，
   // 客户端 addEventListener("updating") 永远收不到（updating 帧在 settled 监听里因无 text 被丢弃）
   const name = event?.type || "settled";
@@ -1769,7 +1769,7 @@ export default {
         for (let i = 0; i < msgs.length; i++) {
           const m = msgs[i];
           if (m.role !== "assistant") continue;
-          const id = ids[i] ?? (m as { id?: string }).id ?? null;
+          const id = (ids[i] as string | undefined) ?? (m as { id?: string }).id ?? null; // entry ids are session-file strings
           if (!id) continue;
           if (idsOnly) {
             // 只取文本用于 flagMessage（不进响应体）
@@ -1812,7 +1812,7 @@ export default {
         const map = new Map<string, string>();
         for (let i = 0; i < msgs.length; i++) {
           const m = msgs[i];
-          const id = ids[i] ?? (m as { id?: string }).id ?? null;
+          const id = (ids[i] as string | undefined) ?? (m as { id?: string }).id ?? null; // entry ids are session-file strings
           if (!id || m.role !== "assistant") continue;
           const c = m.content;
           let text = "";
@@ -2088,7 +2088,7 @@ export default {
                 try {
                   await synthOne(it.text, a.voice, rate, cacheFilePath(cacheDir, it.key, '.mp3'));
                   it.cached = true;
-                  if (a.label === "fallback") it.degraded = true;
+                  if (a.label === "fallback") (it as { degraded?: boolean }).degraded = true;
                   if (ai > 0) console.log("[aiti-ai-speek][tts-synth-recov]", { text: String(it.text || "").slice(0, 50), attempt: ai + 1, voice: a.voice });
                   break;
                 } catch (e) {

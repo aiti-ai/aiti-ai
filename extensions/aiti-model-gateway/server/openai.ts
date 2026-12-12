@@ -60,7 +60,7 @@ function dataUrlPayload(value: unknown, where: string): { data: string; mimeType
   const url = typeof value === "string"
     ? value
     : String((value as any)?.url ?? "");
-  const match = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url);
   if (!match) {
     throw new GatewayError(400, `${where}: image_url must be an inline data URL (data:image/*;base64,...); remote URLs are not fetched`, {
       code: "invalid_image_url",

@@ -440,9 +440,9 @@ function renderExtViewer(props: any, face?: string) {
         collapsePanelIfCovering();
       } else {
         setOpenErr(
-          result.reason === "no_provider"
+          (result.ok === false && result.reason === "no_provider")
             ? t("sm.openLive.noProvider", { agent: data?.agent ?? id.split(":")[0] })
-            : t("sm.openLive.failed", { error: result.error ?? result.reason }),
+            : t("sm.openLive.failed", { error: (result.ok === false ? result.error : undefined) ?? (result.ok === false ? result.reason : undefined) }),
         );
       }
     } finally {
@@ -1214,7 +1214,7 @@ export function SessionsPanel(props: any) {
   const tagKeySig = selectedTags.join("\u0000");
   useEffect(() => {
     const data0: any = s.tagData ?? { tags: [] };
-    const byId0 = new Map((data0.tags ?? []).map((n: any) => [n.id, n]));
+    const byId0 = new Map<string, { name?: string }>((data0.tags ?? []).map((n: any) => [n.id as string, n]));
     const keys = selectedTags.map((id) => byId0.get(id)?.name).filter(Boolean);
     if (!keys.length) {
       setTagDocs({ docs: [], open: false });
@@ -1736,9 +1736,9 @@ export function SessionsPanel(props: any) {
                     collapsePanelIfCovering();
                   } else {
                     showToast(
-                      r.reason === "no_provider"
+                      (r.ok === false && r.reason === "no_provider")
                         ? t("sm.openLive.noProvider", { agent: sess.agent ?? String(sess.id).split(":")[0] })
-                        : t("sm.openLive.failed", { error: r.error ?? r.reason }),
+                        : t("sm.openLive.failed", { error: (r.ok === false ? r.error : undefined) ?? (r.ok === false ? r.reason : undefined) }),
                     );
                   }
                 })

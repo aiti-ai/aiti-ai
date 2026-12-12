@@ -344,7 +344,7 @@ export function MsgAnchorBanner(props: {
     userSelect: "none",
   };
   const onHover = (over: boolean) => (e: MouseEvent) => {
-    const s = e.currentTarget.style;
+    const s = (e.currentTarget as HTMLElement).style;
     s.borderColor = over ? "color-mix(in srgb, var(--accent) 55%, var(--border))" : "var(--border)";
     s.background = over ? "color-mix(in srgb, var(--bg-panel) 97%, var(--accent))" : "color-mix(in srgb, var(--bg-panel) 94%, transparent)";
   };

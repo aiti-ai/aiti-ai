@@ -406,7 +406,7 @@ export default {
         "it.aiti-prompts-panel.label": "aiti-prompts 收藏库",
         "it.aiti-prompts-save.label": "aiti-prompts 保存 prompt",
         "it.aiti-prompts-export.label": "aiti-prompts 导出 Prompts",
-        "ext.displayName": "Prompt 片段收藏库",        "pp.app.label": "Prompt",
+        "ext.displayName": "Prompt 片段收藏库",
         "pp.app.title": "aiti-prompts：收藏库 / 会话提取 / 一键插队排队",
         "pp.export.label": "导出 Prompts",
         "pp.export.title": "aiti-prompts：导出本会话 Prompts（md/json）",

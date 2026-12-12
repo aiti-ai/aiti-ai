@@ -23,7 +23,9 @@ export type DoctorEvent = { type: string } & Record<string, unknown>;
 interface Hub {
   start(opts?: { mode?: string }): { started: boolean; mock: boolean } | "conflict";
   stop(): void;
-  subscribe(controller: ReadableStreamDefaultController<Uint8Array>, signal: AbortSignal, lastEventId: string): boolean;
+  /** Returns the unsubscribe cleanup, or null when the subscriber cap is hit (caller checks subscriberCount first). */
+  subscribe(controller: ReadableStreamDefaultController<Uint8Array>, signal: AbortSignal, lastEventId: string): (() => void) | null;
+  subscriberCount(): number;
   running(): boolean;
 }
 
@@ -114,7 +116,7 @@ function createHub(): Hub {
     stop() {
       if (running) cancelled = true;
     },
-    subscribe(controller, signal, lastEventId): () => void {
+    subscribe(controller, signal, lastEventId): (() => void) | null {
       if (subs.size >= MAX_SUBSCRIBERS) return null;
       const sub = writer(controller);
       const timer = setInterval(() => {

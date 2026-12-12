@@ -121,7 +121,7 @@ function FolderGlyph() {
 
 /* ── Hub 主组件 ── */
 
-export function WorkspaceHub() {
+export function WorkspaceHub(): any {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("clone");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -217,7 +217,7 @@ export function WorkspaceHub() {
           {(() => {
             const src = tab.startsWith("src:") ? sources.find((s) => `src:${s.id}` === tab) : null;
             if (!src) return null;
-            const Comp = src.render as unknown as (props: { onEnter: (root: string, extra?: { url?: string }) => void }) => unknown;
+            const Comp = src.render as unknown as (props: { onEnter: (root: string, source: string, extra?: { url?: string }) => void }) => any;
             return <Comp onEnter={enter} />;
           })()}
         </div>
