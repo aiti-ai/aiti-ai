@@ -63,6 +63,15 @@ const ALLOW_MISSING_PROTOCOL = has("--allow-missing-protocol");
 // （本地/GHA/docker 均通过 npm view 查询，零本地状态文件）。
 // --force 覆盖哈希检测强发。
 const FORCE = has("--force");
+// --converge-hashes: treat a REGISTRY hash that only matches the legacy symlink-contaminated form
+// as "changed" instead of "unchanged", so one publish run republishes those packages at a new patch
+// version and their manifest records the clean hash. Without it the tolerance below keeps them quiet
+// forever (that is the everyday behaviour: no spurious bumps).
+const CONVERGE = has("--converge-hashes");
+// --write-versions: run the same decision matrix, write the resulting versions into package.json
+// and stop before publishing. Used to land a version bump in git so CI publishes EXACTLY those
+// versions (a CI auto-bump is ephemeral, which is how local versions drifted behind the registry).
+const WRITE_VERSIONS = has("--write-versions");
 /** Collect the files the hash covers (source only: dist/node_modules/vendor and logs are out). */
 function collectHashFiles(pkgDir) {
   const files = [];
@@ -189,6 +198,10 @@ if (has("--help") || has("-h")) {
 
   --target staging|official|aliyun   registry channel (default: official)
   --dry-run                          decide + report, publish nothing
+  --converge-hashes                  republish packages whose registry contentHash is the legacy
+                                     symlink-contaminated form (one patch bump each; every-day runs
+                                     treat those as unchanged)
+  --write-versions                   decide + write package.json versions, publish nothing
   --only <dir>[,<dir>...]            restrict to package dir names (substring match)
   --bump patch|minor|major           bump versions before publishing
   --adopt                            rename / un-private pre-pass only, no publish
@@ -342,6 +355,10 @@ if (ADOPT) {
 
 // ---- 发布阶段 ----
 let published = 0, skippedUpToDate = 0, skippedPrivate = 0, skippedProtocol = 0, failed = 0;
+/** Packages whose registry contentHash is the pre-fix symlink-contaminated form (--converge-hashes). */
+const legacyHashPkgs = [];
+/** Packages whose package.json this run rewrote (--write-versions). */
+let written = 0;
 const report = [];
 // Packages that actually landed on the registry this run — installability is smoked
 // once after the whole batch (see the [smoke] block below).
@@ -493,7 +510,9 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
     }).trim().replace(/^"/, "").replace(/"$/, "");
   } catch { metaOnRegistry = ""; }
   const metaOk = metaOnRegistry.includes("github.com/aiti-ai/aiti-ai");
-  if (!FORCE && !BUMP && publishedHash !== null && publishedHashMatches(publishedHash, hashFiles) && versionOnRegistry && metaOk) {
+  const hashUnchanged = CONVERGE ? publishedHash === curHash : publishedHashMatches(publishedHash, hashFiles);
+  if (CONVERGE && publishedHash !== null && publishedHash !== curHash) legacyHashPkgs.push(`${dir}@${version}`);
+  if (!FORCE && !BUMP && publishedHash !== null && hashUnchanged && versionOnRegistry && metaOk) {
     // registry 有 contentHash 且与当前内容一致、且本地版本就是源上版本 → 跳过。
     // 本地版本高于源上（版本未注册）时不走此分支：内容即使一致也照发该高版本
     //（staging 测试发了多版 → 上官方直接用高版本，不 bump 不跳过）
@@ -546,6 +565,16 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
         }
       }
     }
+  }
+  if (WRITE_VERSIONS) {
+    // Nothing below this point may run: the gates and npm publish are the real release, and this
+    // mode exists to land the bump in git first (CI then publishes the exact same versions).
+    if (!DRY) writeFileSync(pjPath, JSON.stringify(p, null, 2) + "\n");
+    written++;
+    report.push(DRY
+      ? `W  ${dir}@${version}: [dry-run] 将写入 package.json（未发布）`
+      : `W  ${dir}@${version}: 版本已写入 package.json（未发布）`);
+    continue;
   }
   // official 门禁（v3）：正式发布前跑单包机械审核（脱敏/lock/LICENSE/入口对齐/依赖可解析），
   // FAIL 即拒发——公开不可撤回。--force 可越过门禁（应急），staging 不跑门禁。
@@ -683,6 +712,13 @@ if (TARGET === "official" && publishedPkgs.length) {
 console.log("\n===== 发布报告 =====");
 for (const r of report) console.log(r);
 console.log(`\n发布 ${published} / 最新跳过 ${skippedUpToDate} / private 跳过 ${skippedPrivate} / 协议跳过 ${skippedProtocol} / 失败 ${failed}`);
+if (CONVERGE) {
+  console.log(`\n[converge-hashes] ${legacyHashPkgs.length} package(s) carried the legacy symlink hash`);
+  for (const line of legacyHashPkgs) console.log(`  ~ ${line}`);
+}
+if (WRITE_VERSIONS) console.log(DRY
+  ? `\n[write-versions] [dry-run] ${written} package.json file(s) would be rewritten`
+  : `\n[write-versions] ${written} package.json file(s) rewritten — commit and let CI publish`);
 
 function semLt(a, b) {
   const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
