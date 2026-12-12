@@ -214,7 +214,7 @@ export function UpdaterPanelSlot(props?: any): any {
   const notConfiguredReason = String(pre?.configuredReason ?? "");
   const notConfiguredText = notConfigured
     ? notConfiguredReason === "channel-unsupported"
-      ? t("当前是源码 / npx 部署，不支持两阶段升级 —— 停服后按部署方式更新（源码：git 更新后重新构建；npx：直接运行最新版）")
+      ? t("当前是 npx 缓存里运行，没有可安装目录 —— 直接运行最新版（npx @aiti-ai/pi-web@latest）")
       : notConfiguredReason === "st-cli-missing"
         ? t("未找到两阶段升级组件（service-tunnels 的 st CLI）")
         : notConfiguredReason === "port-unresolved"
