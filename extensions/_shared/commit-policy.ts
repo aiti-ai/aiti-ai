@@ -67,6 +67,8 @@ export interface ApplyInput {
   source?: string;
   /** Session context exists (app-in passed sessionId or AITI_SESSION_ID). */
   hasSession: boolean;
+  /** Echoed back on the result (UI: "rule from 〈X〉"); purely informational. */
+  resolvedFrom?: string;
 }
 
 export interface ApplyResult {

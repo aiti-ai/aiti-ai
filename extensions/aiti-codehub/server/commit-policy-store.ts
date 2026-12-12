@@ -14,6 +14,7 @@ import {
   scopeFileCandidates,
   encodeScopePath,
   type CommitRule,
+  type PolicyItem,
 } from "@aiti-ai/ext-shared/commit-policy";
 
 export interface PolicyDirs {
@@ -169,7 +170,7 @@ export interface SessionBinding {
   version: 1;
   sessionId: string;
   cwd: string;
-  items: Array<Record<string, unknown> & { ref: string }>;
+  items: PolicyItem[];
   /** Repos this session has committed in through the app (managed-gate fallback, §6.1). */
   repos?: string[];
   updatedAt: number;
