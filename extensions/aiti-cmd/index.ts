@@ -16,12 +16,14 @@ import { createStore, normSandbox } from "./store.js";
 import { checkCommand, COMMAND_DICT, describeCommand, extractCommandsFromText, loadUserDict, saveUserDict } from "./recognize.js";
 import { createRunner, type RunOptions } from "./runner.js";
 import { createPiCommands } from "./pi-commands.js";
+import { createFullLog, fullLogStream, readWindow, resolveSource, type FullLogRef } from "./full-log.js";
 import { randomBytes } from "node:crypto";
 
 let audit: ReturnType<typeof createAudit> | null = null;
 let store: ReturnType<typeof createStore> | null = null;
 let runner: ReturnType<typeof createRunner> | null = null;
 let piCommands: ReturnType<typeof createPiCommands> | null = null;
+let fullLog: ReturnType<typeof createFullLog> | null = null;
 // 数据目录（startup 捕获，api 处统一引用，不裸读 ctx.*）——新旧 core 双轨（过渡期）：
 // 新 core = configDir（持久）+ cacheDir（可重建）；旧 core（如 prod 未同步）只有 dataDir。
 // 取值序 configDir → dataDir：新 core 上 dataDir 属性「访问即抛」，configDir 在前短路绝不触它。
@@ -981,6 +983,17 @@ export default {
         "cmd.shellLocal": "输入框 !! 命令：输出保留在本地，不进模型上下文",
         "cmd.app.favorites": "命令收藏",
         "cmd.app.running": "运行中",
+        "cmd.app.fulllog": "全量日志",
+        "cmd.app.fulllog.title": "完整输出跟随（tail -f）：tee 捕获 / 磁盘存档 / 下载",
+        "cmd.full.following": "跟随中（tail -f）",
+        "cmd.full.ended": "命令已结束 · 跟随停止",
+        "cmd.full.more": "加载更多",
+        "cmd.full.download": "下载完整日志",
+        "cmd.full.open": "打开完整日志（独立窗口，随命令结束停止）",
+        "cmd.full.openShort": "全量",
+        "cmd.full.sourceLive": "tee 实时捕获",
+        "cmd.full.sourceIndex": "磁盘存档",
+        "cmd.full.sourceMemory": "内存滚动窗（无磁盘全量）",
         "cmd.app.terminal": "终端",
         "cmd.app.favorites.title": "命令库：分组 / 标签 / 词库 / 一键执行",
         "cmd.app.running.title": "运行态势：终端会话 / agent 命令 / 执行记录",
@@ -1874,6 +1887,17 @@ export default {
         "cmd.shellLocal": "Composer !! command: output stays local, out of the model's context",
         "cmd.app.favorites": "Saved commands",
         "cmd.app.running": "Running",
+        "cmd.app.fulllog": "Full log",
+        "cmd.app.fulllog.title": "Full output follower (tail -f): tee capture / on-disk archive / download",
+        "cmd.full.following": "following (tail -f)",
+        "cmd.full.ended": "command ended · follow stopped",
+        "cmd.full.more": "Load more",
+        "cmd.full.download": "Download the full log",
+        "cmd.full.open": "Open the full log (separate window, stops with the command)",
+        "cmd.full.openShort": "full",
+        "cmd.full.sourceLive": "live tee capture",
+        "cmd.full.sourceIndex": "on-disk archive",
+        "cmd.full.sourceMemory": "memory rolling window (no disk copy)",
         "cmd.app.terminal": "Terminal",
         "cmd.app.favorites.title": "Command library: groups / tags / dictionary / one-click run",
         "cmd.app.running.title": "Runtime: terminal sessions / agent commands / execution log",
@@ -1998,7 +2022,8 @@ export default {
       if (typeof (runner as { reattach?: () => Promise<number> }).reattach === "function") {
         void runner.reattach().then((n) => { if (n) console.log("[aiti-cmd] 重新接管 " + n + " 个 detached 终端会话"); }).catch(() => {});
       }
-      piCommands = createPiCommands(publish);
+      piCommands = createPiCommands(publish, { onEntryEnd: (id) => fullLog?.stop(id) });
+      fullLog = createFullLog({ publish });
       piCommands.lateCatchUp(); // 扩展加载晚于 wrapper 创建：扫 registry 补订阅存量会话
 
       // 统一集成锚点（aiti-cmd-exec-integration-plan.md §3.2，对齐 codebuddy §9.3）：进程内共享
@@ -2051,7 +2076,8 @@ export default {
     },
     shutdown() {
       try { piCommands?.dispose(); } catch {}
-      audit = null; store = null; runner = null; piCommands = null;
+      try { fullLog?.dispose(); } catch {}
+      audit = null; store = null; runner = null; piCommands = null; fullLog = null;
     },
 
     // 方案 M agent 会话钩子：新会话即订阅（官方 subscribeEvent；旧 pi-web 自动兑底 globalThis）
@@ -2267,6 +2293,37 @@ export default {
       if (p[0] === "pi-commands" && p.length === 3 && p[2] === "kill" && req.method === "POST") {
         if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
         return piCommands.kill(p[1]);
+      }
+      // GET /pi-commands/{id}/full-log[?offset&maxChars] → windowed on-disk full output
+      // (live tee capture → persisted index copy → memory rolling window; starts the tail watcher while running)
+      if (p[0] === "pi-commands" && p.length === 3 && p[2] === "full-log" && req.method === "GET") {
+        if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
+        const snap = piCommands.get(p[1]);
+        if (!snap) return json({ ok: false, error: "unknown pi-command" }, 404);
+        const ref: FullLogRef = { id: p[1], sessionId: String(snap.sessionId ?? ""), memoryText: String(snap.text ?? ""), running: snap.status === "running" };
+        const source = await resolveSource(ref);
+        const offset = Math.max(0, Number(ctx.searchParams.get("offset") || 0) || 0);
+        const maxChars = Math.min(4 * 1024 * 1024, Math.max(1024, Number(ctx.searchParams.get("maxChars") || 0) || 262144));
+        const win = await readWindow(source, ref, offset, maxChars);
+        if (ref.running) fullLog?.ensureWatcher(p[1], source.paths, win.offsets);
+        return json({ ok: true, id: p[1], status: snap.status, command: source.command ?? snap.cmd, wrapped: source.wrapped, ...win });
+      }
+      // GET /pi-commands/{id}/full-log/download → whole log as an attachment (streamed, never fully buffered)
+      if (p[0] === "pi-commands" && p.length === 4 && p[2] === "full-log" && p[3] === "download" && req.method === "GET") {
+        if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
+        const snap = piCommands.get(p[1]);
+        if (!snap) return json({ ok: false, error: "unknown pi-command" }, 404);
+        const ref: FullLogRef = { id: p[1], sessionId: String(snap.sessionId ?? ""), memoryText: String(snap.text ?? ""), running: snap.status === "running" };
+        const source = await resolveSource(ref);
+        const safeId = p[1].replace(/[^a-zA-Z0-9._-]/g, "_");
+        if (!source.paths.length) {
+          return new Response(ref.memoryText, {
+            headers: { "content-type": "text/plain; charset=utf-8", "content-disposition": `attachment; filename="cmd-${safeId}.log"`, "cache-control": "no-store" },
+          });
+        }
+        return new Response(fullLogStream(source.paths), {
+          headers: { "content-type": "text/plain; charset=utf-8", "content-disposition": `attachment; filename="cmd-${safeId}.log"`, "cache-control": "no-store" },
+        });
       }
 
       // ---------- 常用命令 ----------

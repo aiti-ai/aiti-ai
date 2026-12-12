@@ -183,3 +183,22 @@ test("cmd_log_read: id forms, readback and pagination", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("live registry: write, resolve by hash, remove", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    const id = "call_abc|fc_123";
+    await store.writeLive({ ts: "", sessionId: "s1", toolCallId: id, command: "seq 1 9 | tail -2", wrapped: "seq 1 9 | tee x | tail -2", teePaths: ["/tmp/x.log"] });
+    const file = join(dir, "live", store.liveFileName(id));
+    assert.equal(store.livePath(id), file);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).teePaths[0], "/tmp/x.log");
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).toolCallId, id);
+    await store.removeLive(id);
+    assert.throws(() => readFileSync(file));
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
