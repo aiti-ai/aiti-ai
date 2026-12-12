@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * aiti-devtools · build:client — npm 包形态产物（build-bundled-package.mjs 调用；也可手动跑）
+ * aiti-devtools · build:client — the npm-package product (called by the packaging flow; runnable by hand too)
  *
  * 产出（布局与 tools/deploy.mjs 部署产物同源一致）：
  *   dist/aiti-client.mjs        ← client/src/aiti-client.mjs（扩展 client 入口，index.ts `client:` 声明）

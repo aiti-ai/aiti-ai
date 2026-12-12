@@ -140,7 +140,7 @@ npm pack          →  @aiti-ai/pi-web-<ver>.tgz（~16 MB）
                   files 白名单：bin、extensions（+dist，−node_modules）、.next、
                   public、patches、next.config.ts
 CI 发布           →  registry.npmjs.org，`next` dist-tag；只有
-                  promote-release.yml 运行时 latest 才移动（见 docs/release.md）
+                  promote-release.yml 运行时 latest 才移动
 release.yml       →  通用归档（aiti-web-v<ver>-universal.tar.xz + .sha256）
 docker/           →  core/full 镜像；安装主包 + pi 插件
 ```

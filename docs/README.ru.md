@@ -174,7 +174,7 @@ npm run lint
 
 Прежде чем браться за новую функцию, прочитайте [Contributing](https://github.com/aiti-ai/aiti-ai/blob/main/CONTRIBUTING.md): там описано, какие изменения входят в рамки проекта, и что проверить перед pull request.
 
-Руководства для участников: [Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md) и [Release process](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.md).
+Руководства для участников: [Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md).
 
 ## Структура репозитория
 

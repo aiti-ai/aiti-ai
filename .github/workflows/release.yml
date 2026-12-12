@@ -1,7 +1,7 @@
 # release.yml — GitHub Releases pipeline (manual dispatch on a v* tag ref; the
 # auto-run on tag push is suspended — publishing pipelines start deliberately only).
 #
-# Trigger: node scripts/release-tag.mjs   (guard: package.json must be X.Y.Z-aiti.N, tag pinned to v<version>)
+# Trigger: push the v<version> tag (the tag guard requires package.json to be X.Y.Z-aiti.N)
 #          → git tag v0.16.0-aiti.1 && git push origin v0.16.0-aiti.1
 # Artifacts: aiti-web-v<ver>-universal.tar.xz (one package, one format: xz is ~44% smaller
 #        than tar.gz and every target unpacks it with the built-in tar — Windows 10 1803+
@@ -97,7 +97,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-aiti\.[0-9]+$ ]]; then
-            echo "::error::package.json version ${VERSION} must be X.Y.Z-aiti.N — bare versions collide with upstream tags (scripts/release-tag.mjs enforces this locally too)"
+            echo "::error::package.json version ${VERSION} must be X.Y.Z-aiti.N — bare versions collide with upstream tags"
             exit 1
           fi
           if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
@@ -335,7 +335,7 @@ jobs:
               --out /tmp/notes-final.md; then
             echo "mode=notes-file" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::releases/$TAG_REF.md missing — falling back to auto-generated notes (draft one with scripts/draft-release-notes.mjs before tagging)"
+            echo "::warning::releases/$TAG_REF.md missing — falling back to auto-generated notes (write releases/<tag>.md before tagging)"
             echo "mode=generate" >> "$GITHUB_OUTPUT"
           fi
 

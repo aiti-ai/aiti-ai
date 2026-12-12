@@ -46,7 +46,7 @@ function declaredClientFiles(extDir) {
   if (!existsSync(entry)) return [];
   const src = readFileSync(entry, "utf8");
   const out = [];
-  // Same pattern as scripts/build-bundled-package.mjs: client: "dist/<bundle>"
+  // Package contract: client: "dist/<bundle>"
   for (const m of src.matchAll(/(?<![\w$])client\s*:\s*"([^"]+)"/g)) {
     if (m[1].startsWith("dist/")) out.push(m[1]);
   }

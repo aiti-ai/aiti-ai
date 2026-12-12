@@ -40,7 +40,6 @@ they are not extended with new sections. No other languages are added.
 |---|---|
 | [docs/fork-divergences.md](./fork-divergences.md) | The authoritative list of intentional differences from upstream, with the code that owns each one. Read before merging upstream or "fixing" fork behavior. |
 | [docs/extensions.md](./extensions.md) | The extension system: source tiers, `piWeb` manifest, server/client split, slots and services, data tiers, shared library, reconcile, dev loop, publishing. |
-| [docs/release.md](./release.md) | Version scheme, release artifacts, note policy and the CI-only publish chain with the `next` → `latest` promotion. |
 | [docker/README.md](../docker/README.md) | Official `core` / `full` images: quick start, ports, volumes, phases, build and publish. Also in [中文](../docker/README.zh-CN.md), [日本語](../docker/README.ja.md), [Русский](../docker/README.ru.md). |
 | [docs/docker.md](./docker.md) | Building the application image from this checkout and running it with Compose. |
 
