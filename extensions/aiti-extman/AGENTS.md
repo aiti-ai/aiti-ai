@@ -2,6 +2,7 @@
 
 ## 结构
 - 运行时文件平铺在本目录根（index.ts / core.cjs …，宿主 loader 按相对路径加载——**禁手改运行时平铺文件**，改 src/ 再 build）
+- `host-compat.mjs` = 宿主版本要求判定器，与 `extensions/_shared/host-compat.mjs` **字节一致**（部署/npm 目录没有 `_shared`，只能随包带一份）；只改 `_shared` 那份后重新拷贝，`host-compat.test.mjs` 会拦住单边修改
 - `src/` 源码（client/src + 服务端 ts/cjs）· `dist/` 构建产物（禁手改）· `tools/` 构建/部署脚本
 - npm 包形态的扩展：本目录 package.json 含 version 与 aitiConfigs 声明
 

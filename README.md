@@ -15,7 +15,9 @@ AI development workbench needs more than a UI: an extension runtime, session too
 queues, service tunnels for sharing local ports, page-level debugging injection, and deep
 AI ↔ page ↔ IDE collaboration. Upstream's architecture didn't leave room for those layers, so this
 fork ships them as **70+ bundled extensions** that come with the package — `npm i -g @aiti-ai/pi-web`
-and the whole workbench is there, no per-extension installs.
+and the whole workbench is there, no per-extension installs. Extensions declare the pi-web version they
+need (`piWeb.host`), and the extension manager refuses an install/update that requires a newer host —
+a pre-release extension can't silently break an older install.
 
 The engine stays pi (shared JSONL sessions, same local configuration), so everything upstream
 documents still applies.

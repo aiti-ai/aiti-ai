@@ -13,6 +13,8 @@ This package is part of the **aiti** ecosystem — a personal AI development wor
 
 Category: System tools · Tags: `extension` · `manager` · `registry`
 
+Screens every install/update against the extension's declared pi-web version floor (`piWeb.host`): an update that needs a newer host is refused with an explicit "install anyway" override, and the panel badges extensions that bypassed the installer.
+
 ## Install
 
 Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app extension manager (ExtMan / App Center).

@@ -40,6 +40,22 @@
 ```
 
 - `piWeb.protocol` 是扩展协议（当前 `1.0`）；`aitiExtProtocol` 作为旧字段回退接受。设置 `PI_WEB_EXT_PROTOCOL_STRICT=1` 时，宿主拒绝不兼容、缺失、非法或过新的声明；否则只记一条警告并保留兼容层。
+- `piWeb.host` 声明扩展需要的 pi-web 版本（版本范围；可选 `piWeb.hostFeatures` 标注抬高下限的 core 功能）：
+
+  ```json
+  "piWeb": {
+    "protocol": "1.0",
+    "host": ">=0.22.0",
+    "hostFeatures": { "session-restart": "0.22.0" },
+    "extensions": [{ "id": "aiti-example", "entry": "./index.ts" }]
+  }
+  ```
+
+  范围支持 `>=` `>` `<=` `<` `=` `^` `~`、部分版本（`0.22` / `0.22.x`）、`*`、`||` 与连字符区间。排序按 fork 版本
+  `X.Y.Z-aiti.N` 的 dpkg 语义（`0.22.1-aiti.2 > 0.22.1 > 0.22.0`），不是 npm semver 的 prerelease 语义。扩展管理器在
+  **替换已安装版本之前**预检：下限高于当前 pi-web 时默认拒绝（返回 `host_incompatible`），可显式「仍然安装」，覆盖记录进
+  安装元数据；批量更新逐项跳过。宿主加载时对绕过安装器的扩展告警并标徽，`PI_WEB_EXT_HOST_STRICT=1` 才拒载。发布门禁会
+  拒绝「下限高于当前仓内 pi-web 版本」的扩展。未声明 = 旧扩展：不提示、不标徽。
 - 字符串条目（`["./index.ts"]`）从包名派生 id：去掉 `@aiti-ai/` 前缀，其他 scope 原样保留（`@scope/thing`）。对象条目显式指定 id。id 最多含一个 `/`，会作为 URL 与数据目录片段做校验。
 - 条目的默认导出是 `PiWebExtension` 对象（`lib/ext/types.ts`）：`id` 必须等于派生 id，可选 `client`、`ui`，以及服务端钩子。
 - 一个包可声明多个扩展；每个都有自己的 id、数据目录与客户端 bundle。
