@@ -528,6 +528,11 @@ export class PiSpawnHandle extends RpcChildHost {
   private syntheticUI = new Map<string, (answer: { action: "accept" | "decline"; answers?: Record<string, string | string[]>; message?: string }) => void>();
   private syntheticSeq = 0;
   private deathReason: string | undefined;
+  /** Set by warmUp(): the child reported zero pending messages at spawn/attach time.
+   *  false = it reported pending > 0; undefined = unknown (the state read failed or
+   *  never ran). Read by the host-side handle-adapter to decide whether a backend
+   *  exit can safely clear the queue sidecar (see syncSidecarOnBackendExit). */
+  initialQueueEmpty: boolean | undefined;
   /** Settles when an in-flight navigateTree() finished (prompt() waits on it, see below). */
   private navBarrier: Promise<void> | null = null;
   readonly whenReady: Promise<void>;
@@ -1121,6 +1126,10 @@ export class PiSpawnHandle extends RpcChildHost {
       this.adoptStartModel({ id: m.id, provider: typeof m.provider === "string" && m.provider ? m.provider : "pi" });
     }
     const pending = Number(state?.pendingMessageCount ?? 0);
+    // Boundary patch (2026-12-12): remember the attach/spawn-time queue state so a
+    // later backend exit can tell "queue was drained" from "queue state unknown"
+    // without extra RPCs (see handle-adapter syncSidecarOnBackendExit).
+    this.initialQueueEmpty = pending === 0;
     if (pending > 0 && this.rq.needsHydrate()) {
       try {
         await this.rq.hydrate();
