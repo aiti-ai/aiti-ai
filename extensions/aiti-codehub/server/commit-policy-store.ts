@@ -26,7 +26,16 @@ export interface PolicyDirs {
   hooksFile: string;
 }
 
-let dirs: PolicyDirs | null = null;
+/**
+ * The dirs live on the extension-private globalThis slot, NOT a module variable:
+ * under the host's jiti loader the same file can be instantiated more than once
+ * (two import chains → two module records), and a module-level singleton then
+ * splits — one instance writes with the initialized dirs while another reads
+ * with the env fallback. One realm-wide slot makes every instance agree.
+ * (Extension-private: no cross-extension traffic, so the DI global rule —
+ * which bans `globalThis.__<extId>*` as a cross-extension channel — is intact.)
+ */
+const GLOBALS = globalThis as { __aitiCodehubCommitPolicyDirs?: PolicyDirs };
 
 export function initCommitPolicyDirs(configDir: string, stateDir: string): PolicyDirs {
   const d: PolicyDirs = {
@@ -38,15 +47,13 @@ export function initCommitPolicyDirs(configDir: string, stateDir: string): Polic
     pendingFile: join(stateDir, "commit-policy", "pending.jsonl"),
     hooksFile: join(stateDir, "commit-policy", "hooks.json"),
   };
-  dirs = d;
+  GLOBALS.__aitiCodehubCommitPolicyDirs = d;
   return d;
 }
 
 export function policyDirs(): PolicyDirs {
-  if (dirs) return dirs;
-  // Outside a host ctx (tests, tools): resolve from the canonical env layer.
-  const d = extDir("aiti-codehub");
-  return initCommitPolicyDirs(d.config, d.state);
+  return GLOBALS.__aitiCodehubCommitPolicyDirs
+    ?? initCommitPolicyDirs(extDir("aiti-codehub").config, extDir("aiti-codehub").state);
 }
 
 /* ───────────────────────── atomic write + hash short circuit ───────────────────────── */

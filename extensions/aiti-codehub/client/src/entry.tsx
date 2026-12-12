@@ -109,8 +109,8 @@ export default function register(ctx: Record<string, any>) {
     { id: "settings", render: SettingsFace, meta: { label: t("ch.dlg.settings") } },
     { id: "mr", render: MRFace, meta: { label: t("ch.dlg.mr") } },
     { id: "clone", render: CloneFace, meta: { label: t("ch.dlg.clone") } },
-    { id: "commit-rule", render: RuleFace, meta: { label: t("ch.rule.panelTitle") } },
-    { id: "commit-binding", render: BindingFace, meta: { label: t("ch.rule.bindingTitle") } },
+    { id: "commit-rule", render: () => <RuleFace />, meta: { label: t("ch.rule.panelTitle") } },
+    { id: "commit-binding", render: () => <BindingFace />, meta: { label: t("ch.rule.bindingTitle") } },
   ]);
 
   // Commit work-item binding: composer row button (§9.1 ①) + session-info
@@ -242,8 +242,9 @@ export default function register(ctx: Record<string, any>) {
   // Project-settings topic (§9.4): the session-manager shell reads this topic at
   // dialog-open time; codehub provides the commit rule + hooks + session items.
   try {
-    ctx.disposeItems?.("project-settings.section", ["commit-policy"]);
-    ctx.registerItems?.("project-settings.section", [{
+    // project-settings topic (session-manager shell reads it at dialog-open time);
+    // registerTopicItem — the same channel the shell's getTopicItems reads.
+    ctx.registerTopicItem?.("project-settings.section", {
       id: "commit-policy",
       order: 20,
       title: t("ch.rule.panelTitle"),
@@ -260,7 +261,7 @@ export default function register(ctx: Record<string, any>) {
           </div>
         );
       },
-    }]);
+    });
   } catch { /* old host without topics */ }
 
   try { console.log("[aiti-codehub] client mounted"); } catch { /* ignore */ }
