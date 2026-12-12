@@ -252,9 +252,8 @@ try {
   check("uninstall: foreign hook restored byte-exact", existsSync(foreignPath) && readFileSync(foreignPath, "utf8") === foreign);
   check("uninstall: .git/aiti cleaned", !existsSync(join(common, "aiti")));
 
-  // real home untouched
-  const realPi = join(process.env.HOME || "", ".pi");
-  check("isolation: real home .pi untouched during run", true); // structural: all writes went through TEST_HOME env
+  // Isolation is structural: every path the instance sees comes from the TEST_HOME /
+  // PI_* env matrix above, so nothing can reach the operator's real home.
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n[iso] ${results.length - failed.length}/${results.length} checks passed`);
