@@ -1,5 +1,5 @@
 /**
- * DOM.snapshot contract tests (design: aiti-dev docs/aiti-devtools-dom-snapshot-plan.md).
+ * DOM.snapshot contract tests.
  *
  * Runs the REAL shipped artifact (src/client/cdp-core.js) inside Chromium via playwright,
  * on a fixture page, and asserts the agent-facing snapshot contract:
