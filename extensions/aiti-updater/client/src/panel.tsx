@@ -16,7 +16,8 @@
  *   /api/extensions/aiti-updater/version (own npm compare)
  *   POST /api/extensions/aiti-updater/launch → open the assistant window
  */
-import { useEffect, useRef, useState, apiUrl, t } from "./host-shim";
+import { useEffect, useRef, useState, apiUrl, t, extSvc } from "./host-shim";
+import { buildUpdateFailureText, escalateLang, handoffToComposer, tailLines } from "./ai-escalate";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 import { launchAndShowCandidates } from "./entry";
 import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
@@ -39,6 +40,7 @@ export function UpdaterPanelSlot(props?: any): any {
   const [dl, setDl] = useState<any>(null);
   const [verErr, setVerErr] = useState<string | null>(null);
   const [verLoading, setVerLoading] = useState(false);
+  const [handoffNote, setHandoffNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Version state comes from the host's app-update route (authoritative: npm
@@ -159,9 +161,56 @@ export function UpdaterPanelSlot(props?: any): any {
   // version state stays useful, the update itself belongs to the host's
   // built-in Update flow (update-guide dialog).
   const notConfigured = pre !== null && pre.configured === false;
+  // The git-channel build spec the prefetch will run — shown before anyone clicks,
+  // because a wrong distDir/build engine only surfaces minutes into a staged build.
+  const spec = (pre?.buildSpec ?? null) as null | {
+    installCmd?: string | null; buildCmd?: string | null; distDir?: string | null;
+    buildEnv?: string | null; mode?: string | null; ref?: string | null;
+  };
+  const specLine = spec
+    ? [
+        spec.ref ? `ref ${spec.ref}` : null,
+        spec.mode ? `mode ${spec.mode}` : null,
+        spec.installCmd ?? "install: CLI default",
+        spec.buildCmd ?? "build: CLI default",
+        spec.distDir ? `→ ${spec.distDir}` : null,
+      ].filter(Boolean).join(" · ")
+    : null;
   // Why the two-phase path is unavailable. A single "missing st CLI" line for
   // every case was wrong (and sent operators hunting a component that is
   // installed): the reason comes from the server's capability check.
+  // "@ AI": hand the failure (command + intent + next steps + error) to the composer draft.
+  const askAi = () => {
+    const failed = dl?.status === "failed" ? dl : null;
+    const command = String((failed?.log ?? []).find?.((line: string) => String(line).trim().startsWith("$ ")) ?? "")
+      .replace(/^\$\s*/, "");
+    const lang = escalateLang(document.documentElement.lang || navigator.language);
+    const gitChannel = String(pre?.channel ?? "") === "git";
+    const text = buildUpdateFailureText({
+      target: String(pre?.target ?? failed?.version ?? ver?.latestVersion ?? ""),
+      channel: String(pre?.channel ?? ""),
+      installDir: String(pre?.installDir ?? ""),
+      command,
+      intent: lang === "zh"
+        ? (gitChannel
+          ? "在停服窗口内把源码检出安全地升级到目标提交（预构建 → 换树 → 必要时回滚）"
+          : "两阶段升级：先预下载新版本，再在停服窗口内安装并重启")
+        : (gitChannel
+          ? "upgrade the source checkout to the target commit inside the stop window (prefetch → swap → rollback if needed)"
+          : "two-phase upgrade: prefetch the new version, then install and restart inside the stop window"),
+      nextCommands: [
+        command ? `重新预下载：${command}` : "重新预下载：面板「检查更新」→ ① ",
+        "查看暂存状态：pi-web update --prefetch-status --json",
+        "停服后提交：pi-web update --commit --pkg-dir <安装目录>",
+        "回滚上一次提交：pi-web update --rollback --pkg-dir <安装目录>",
+      ],
+      error: String(failed?.error ?? pre?.configuredReason ?? verErr ?? ""),
+      logTail: tailLines(failed?.log ?? [], 12),
+    }, lang);
+    if (handoffToComposer(text, extSvc)) setHandoffNote(null);
+    else setHandoffNote(t("当前窗口没有可用的 AI 输入框"));
+  };
+
   const notConfiguredReason = String(pre?.configuredReason ?? "");
   const notConfiguredText = notConfigured
     ? notConfiguredReason === "channel-unsupported"
@@ -243,6 +292,12 @@ export function UpdaterPanelSlot(props?: any): any {
             </button>
           )}
         </div>
+        {specLine && !notConfigured ? (
+          <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5, wordBreak: "break-all" }}>
+            {t("本次将执行")}: {specLine}
+            {spec?.buildEnv ? ` · env ${String(spec.buildEnv).slice(0, 120)}` : ""}
+          </div>
+        ) : null}
         {notConfiguredText ? (
           <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5 }}>
             {notConfiguredText}
@@ -264,10 +319,17 @@ export function UpdaterPanelSlot(props?: any): any {
           </div>
         ) : null}
         {dl?.status === "failed" ? (
-          <div style={{ fontSize: 11, color: "var(--warn)" }}>
-            ✗ {t("下载失败")}: {String(dl?.error || "").slice(0, 160)}
+          <div style={{ fontSize: 11, color: "var(--warn)", display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" as const }}>
+              ✗ {t("下载失败")}: {String(dl?.error || "").slice(0, 200)}
+            </span>
+            <button type="button" onClick={askAi} title={t("把这次失败交给 AI——已执行命令 / 意图 / 后续命令 / 错误都会附上（不自动发送）")}
+              style={{ flexShrink: 0, height: 20, padding: "0 7px", borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: "pointer",
+                background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)",
+                border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)" }}>@ AI</button>
           </div>
         ) : null}
+        {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
       </div>
     </div>
   );
