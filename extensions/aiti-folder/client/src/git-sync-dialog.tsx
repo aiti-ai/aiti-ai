@@ -23,6 +23,7 @@ import { assignLanes, parseGraphRows } from "@aiti-ai/ext-shared/git-ops-client/
 import { graphLineStyle, GraphLaneArt, GraphRefChip } from "@aiti-ai/ext-shared/git-ops-client/graph-art";
 import { CommitCard } from "@aiti-ai/ext-shared/git-ops-client/commit-card";
 import { makeT } from "@aiti-ai/ext-shared/git-ops-client/i18n";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { ct } from "./comp-i18n";
 import { buildSyncFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
@@ -45,6 +46,9 @@ export function SyncDialog(p: {
   root: string;
   /** Runs the plan; resolves null on success or an error message (rendered inside the dialog). */
   onRun: (plan: SyncPlan) => Promise<string | null>;
+  /** Force push (history rewrite): fetch → back up the upstream tip as `backupName` → force push.
+   *  Resolves null on success or an error message. */
+  onForce: (backupName: string) => Promise<string | null>;
   onClose: () => void;
 }) {
   const locale = getLocale();
@@ -56,6 +60,7 @@ export function SyncDialog(p: {
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [forceMode, setForceMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [handoffNote, setHandoffNote] = useState<string | null>(null);
   const [sha, setSha] = useState<string | null>(null);
@@ -141,6 +146,36 @@ export function SyncDialog(p: {
       setBusy(false);
     });
   }, [busy, plan, p]);
+
+  /** Dated backup branch name: the upstream tip parked before a force push overwrites it. */
+  const backupName = () => {
+    const d = new Date();
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    return `backup/${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
+  };
+
+  /** Force push (diverged only): always backs the current upstream up first. */
+  const force = useCallback(() => {
+    if (busy || behindCount === 0) return;
+    const backup = backupName();
+    void uiConfirm({
+      title: ct("git.forcePushTitle"),
+      message: ct("git.forcePushConfirm", { branch: meta?.branch || "?", upstream: meta?.upstream || "?", backup }),
+      confirmText: ct("git.forcePush"),
+      cancelText: ct("files.cancel"),
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return;
+      setBusy(true); setForceMode(true); setError(null); setHandoffNote(null);
+      void p.onForce(backup).then((err) => {
+        if (err) { setError(err); setBusy(false); setForceMode(false); return; }
+        p.onClose();
+      }, (e) => {
+        setError(e instanceof Error ? e.message : String(e));
+        setBusy(false); setForceMode(false);
+      });
+    });
+  }, [busy, behindCount, meta, p]);
 
   /** "@ AI": append a self-contained failure report to the composer draft (never sends) and close
    *  the dialog so the input box is reachable. */
@@ -234,6 +269,9 @@ export function SyncDialog(p: {
         <div style={{ padding: "8px 12px 4px", fontSize: 11.5, color: "var(--text)", flexShrink: 0 }}>
           {subtitle}
         </div>
+        {behindCount > 0 ? (
+          <div style={{ padding: "0 12px 4px", fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{ct("git.forcePushHint")}</div>
+        ) : null}
 
         <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const, borderTop: "1px solid var(--border)" }}>
           {loading ? (
@@ -264,6 +302,13 @@ export function SyncDialog(p: {
           {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
           <div style={{ display: "flex", gap: 6 }}>
             <span style={{ flex: 1 }} />
+            {behindCount > 0 ? (
+              <button type="button" disabled={busy} onClick={force} title={ct("git.forcePushTitle")}
+                style={{ height: 27, padding: "0 10px", borderRadius: 7, fontSize: 11, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
+                  background: "transparent", color: "var(--danger, #ef4444)", border: "1px solid color-mix(in srgb, var(--danger, #ef4444) 45%, var(--border))", opacity: busy ? 0.6 : 1 }}>
+                {forceMode ? ct("git.forcePushing") : ct("git.forcePush")}
+              </button>
+            ) : null}
             <button type="button" disabled={busy} onClick={p.onClose}
               style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", height: 27, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}>
               {ct("files.cancel")}
@@ -271,7 +316,7 @@ export function SyncDialog(p: {
             <button type="button" disabled={busy || (!plan.push && !plan.pull)} onClick={confirm}
               style={{ minWidth: 92, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
                 background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy || (!plan.push && !plan.pull) ? 0.6 : 1 }}>
-              {busy ? busyLabel : actionLabel}
+              {busy && !forceMode ? busyLabel : actionLabel}
             </button>
           </div>
         </div>
