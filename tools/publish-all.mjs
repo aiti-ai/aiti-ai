@@ -323,6 +323,22 @@ for (const { dir, pkgDir } of pkgs) {
   else console.log(`[publish] ${dir}: ${tail}`);
 }
 
+// ---- pre-publish materialization: local core dists ----------------
+// packages/secret-{mask,vault}-core are consumed in place through node_modules symlinks and
+// their dist/ is untracked. A package that is skipped (local version below the registry's
+// latest) never reaches its own build step, so a dependent that bundles it fails to resolve
+// "./dist/index.js" (CI incident 2026-12-12: secret-vault-core could not resolve
+// @aiti-ai/secret-mask-core). mtime-idempotent, so it is a no-op when the dists are fresh.
+{
+  const r = spawnSync(process.execPath, [join(REPO, "scripts", "ensure-core-dists.mjs")], { encoding: "utf8" });
+  const lines = ((r.stdout || "") + (r.stderr || "")).trim().split("\n").filter(Boolean);
+  for (const line of lines) console.log(`[publish] ${line}`);
+  if (r.status !== 0) {
+    console.error("[publish] local core dists are missing/stale and could not be built — aborting before the publish loop");
+    process.exit(1);
+  }
+}
+
 for (const { dir, pkgDir, pjPath, p } of pkgs) {
   if (EXCLUDE.has(dir)) continue;
   if (ONLY && !ONLY.includes(dir)) continue;
