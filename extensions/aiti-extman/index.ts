@@ -855,12 +855,14 @@ function readPackageName(dir: string | undefined): string | null {
 }
 
 /**
- * Only registry installs of an enabled extension are healable. A development copy, a bundled image
- * copy or a pi-plugin is produced by someone else's build — replacing it would fight that owner —
- * and an explicit source pin means the user already chose the winner for this id.
+ * Which copies are healable: the user root (replace in place) and a bundled image copy (the install
+ * lands in the user root and shadows it — the image stays untouched). A development copy is the
+ * developer's own tree and a pi-plugin is owned by a pi package, so replacing either would fight
+ * that owner; an explicit source pin means the user already chose the winner for this id.
  */
+const HEALABLE_SOURCES = new Set(["user", "bundled"]);
 function healableEntry(id: string, entry: { version?: string; source?: string; enabled?: boolean }): boolean {
-  if (entry.source !== "user" || entry.enabled === false) return false;
+  if (!HEALABLE_SOURCES.has(String(entry.source)) || entry.enabled === false) return false;
   const pins = statusPayload()?.pins?.pins ?? null;
   if (pins && typeof pins === "object" && pins[`source:${id}`]) return false;
   return true;
