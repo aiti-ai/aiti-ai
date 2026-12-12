@@ -24,7 +24,7 @@
   "devDependencies": {
     "@aiti-ai/aiti-devtools-vite": "^0.1.4",
     "@vitejs/plugin-vue": "^5.2.1",
-    "service-tunnels": "^0.6.5",
+    "service-tunnels": "^0.6.6",
     "vite": "^6.0.0"
   },
   "repository": {
