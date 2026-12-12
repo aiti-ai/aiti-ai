@@ -82,7 +82,7 @@ const TOPIC_PILIST = "cmd-pilist";
 
 export function createPiCommands(
   publish?: (type: string, data: Record<string, unknown>) => void,
-  hooks?: { onEntryEnd?: (id: string) => void },
+  hooks?: { onOutput?: (id: string) => void; onEntryEnd?: (id: string) => void },
 ) {
   const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void; abortBash?: () => void }>();
   const entries = new Map<string, PiCmdEntry>();
@@ -135,6 +135,9 @@ export function createPiCommands(
     } else {
       e.seq += 1; pub(piTopic(e.id), { evt: "replace", seq: e.seq, data: t }); e.publishedText = t;
     }
+    // Follow hook: the full-log viewer pumps new tee bytes on the same topic,
+    // driven by this already-throttled output event (no watcher, no new topic).
+    try { hooks?.onOutput?.(e.id); } catch { /* follow must not break the stream */ }
   }
 
   function finishEntry(e: PiCmdEntry, isError: boolean) {

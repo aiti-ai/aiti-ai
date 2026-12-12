@@ -2,11 +2,10 @@
  * aiti-cmd client · FullLogView — independent floating window that follows one
  * agent bash command's on-disk full output like `tail -f`.
  *
- * Data: GET /pi-commands/{id}/full-log (windowed) + event-bus topic
- * `cmd-fulllog-{id}` append frames while the command runs. The watcher is
- * server-side and stops when the command finishes, so the follow dies with the
- * session (no orphan tails, no polling). Download = the whole log as an
- * attachment.
+ * Data: GET /pi-commands/{id}/full-log (windowed) + evt:'fulllog' frames on the
+ * command's EXISTING event-bus topic cmd-{id}, pumped by the server's output
+ * events; the exit frame on that same topic stops the follow (no watcher, no
+ * new topic, no polling). Download = the whole log as an attachment.
  */
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -49,31 +48,12 @@ export function createFullLogView(kit) {
 
       let disposed = false;
       let off = null;
-      const topic = `cmd-fulllog-${cmdId}`;
+      let busy = false;
+      const topic = `cmd-${cmdId}`;
       const write = (s) => { if (!disposed && s) { try { term.write(s); term.scrollToBottom(); } catch {} } };
 
-      // Subscribe before the initial pull: append frames carry absolute offsets, so
-      // anything overlapping the REST window is trimmed by shownRef.
-      const sub = kit.ctx?.getExtService?.("aiti-event-bus.subscribe-topics");
-      if (sub) {
-        const s = sub((f) => {
-          if (f.evt === "append") {
-            const offset = typeof f.offset === "number" ? f.offset : shownRef.current;
-            const data = String(f.data ?? "");
-            if (offset + data.length <= shownRef.current) return;
-            const skip = Math.max(0, shownRef.current - offset);
-            write(data.slice(skip));
-            shownRef.current = offset + data.length;
-          } else if (f.evt === "end") {
-            setEnded(true);
-            setStatus("done");
-          }
-        }, [topic]);
-        kit.aliveAdd?.(topic);
-        off = () => { try { s.off(); } catch {} kit.aliveDel?.(topic); };
-      }
-
       const load = (offset) => {
+        busy = true;
         setBusy(true);
         fetch(api(`/pi-commands/${cmdId}/full-log?offset=${offset || 0}`))
           .then((r) => r.json())
@@ -90,8 +70,31 @@ export function createFullLogView(kit) {
             shownRef.current = Math.max(shownRef.current, d.offset + d.content.length);
           })
           .catch((e) => setErr(String((e && e.message) || e)))
-          .finally(() => setBusy(false));
+          .finally(() => { busy = false; setBusy(false); });
       };
+
+      // Subscribe to the command's existing stream before the initial pull: follow
+      // frames carry absolute offsets, so anything overlapping the REST window is
+      // trimmed by shownRef; a gap (frame past what we have) triggers one re-pull.
+      const sub = kit.ctx?.getExtService?.("aiti-event-bus.subscribe-topics");
+      if (sub) {
+        const s = sub((f) => {
+          if (f.evt === "fulllog") {
+            const offset = typeof f.offset === "number" ? f.offset : shownRef.current;
+            const data = String(f.data ?? "");
+            if (offset > shownRef.current) { if (!busy) load(shownRef.current); return; }
+            if (offset + data.length <= shownRef.current) return;
+            const skip = Math.max(0, shownRef.current - offset);
+            write(data.slice(skip));
+            shownRef.current = offset + data.length;
+          } else if (f.evt === "exit") {
+            setEnded(true);
+            setStatus("done");
+          }
+        }, [topic]);
+        kit.aliveAdd?.(topic);
+        off = () => { try { s.off(); } catch {} kit.aliveDel?.(topic); };
+      }
       load(0);
       return () => {
         disposed = true;

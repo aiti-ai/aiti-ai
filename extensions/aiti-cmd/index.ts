@@ -16,14 +16,13 @@ import { createStore, normSandbox } from "./store.js";
 import { checkCommand, COMMAND_DICT, describeCommand, extractCommandsFromText, loadUserDict, saveUserDict } from "./recognize.js";
 import { createRunner, type RunOptions } from "./runner.js";
 import { createPiCommands } from "./pi-commands.js";
-import { createFullLog, fullLogStream, readWindow, resolveSource, type FullLogRef } from "./full-log.js";
+import { fullLogStream, readIncrement, readWindow, resolveSource, type FullLogRef } from "./full-log.js";
 import { randomBytes } from "node:crypto";
 
 let audit: ReturnType<typeof createAudit> | null = null;
 let store: ReturnType<typeof createStore> | null = null;
 let runner: ReturnType<typeof createRunner> | null = null;
 let piCommands: ReturnType<typeof createPiCommands> | null = null;
-let fullLog: ReturnType<typeof createFullLog> | null = null;
 // 数据目录（startup 捕获，api 处统一引用，不裸读 ctx.*）——新旧 core 双轨（过渡期）：
 // 新 core = configDir（持久）+ cacheDir（可重建）；旧 core（如 prod 未同步）只有 dataDir。
 // 取值序 configDir → dataDir：新 core 上 dataDir 属性「访问即抛」，configDir 在前短路绝不触它。
@@ -2022,8 +2021,27 @@ export default {
       if (typeof (runner as { reattach?: () => Promise<number> }).reattach === "function") {
         void runner.reattach().then((n) => { if (n) console.log("[aiti-cmd] 重新接管 " + n + " 个 detached 终端会话"); }).catch(() => {});
       }
-      piCommands = createPiCommands(publish, { onEntryEnd: (id) => fullLog?.stop(id) });
-      fullLog = createFullLog({ publish });
+      // Follow mode: read positions per command/tee file, advanced when an output event
+      // arrives (the existing cmd-{id} stream is the clock; no watcher, no new topic).
+      const fullLogOffsets = new Map<string, Map<string, number>>();
+      const fullLogPumping = new Set<string>();
+      const pumpFullLog = async (id: string) => {
+        if (!piCommands || fullLogPumping.has(id)) return;
+        fullLogPumping.add(id);
+        try {
+          const snap = piCommands.get(id, true);
+          if (!snap) return;
+          const ref: FullLogRef = { id, sessionId: String(snap.sessionId ?? ""), memoryText: "", running: snap.status === "running" };
+          const source = await resolveSource(ref);
+          if (!source.paths.length) return;
+          let offsets = fullLogOffsets.get(id);
+          if (!offsets) { offsets = new Map(); fullLogOffsets.set(id, offsets); }
+          for (const frame of await readIncrement(source.paths, offsets)) {
+            publish(`cmd-${id}`, { evt: "fulllog", path: frame.path, offset: frame.offset, data: frame.data });
+          }
+        } catch { /* follow is best effort */ } finally { fullLogPumping.delete(id); }
+      };
+      piCommands = createPiCommands(publish, { onOutput: pumpFullLog, onEntryEnd: (id) => fullLogOffsets.delete(id) });
       piCommands.lateCatchUp(); // 扩展加载晚于 wrapper 创建：扫 registry 补订阅存量会话
 
       // 统一集成锚点（aiti-cmd-exec-integration-plan.md §3.2，对齐 codebuddy §9.3）：进程内共享
@@ -2076,8 +2094,7 @@ export default {
     },
     shutdown() {
       try { piCommands?.dispose(); } catch {}
-      try { fullLog?.dispose(); } catch {}
-      audit = null; store = null; runner = null; piCommands = null; fullLog = null;
+      audit = null; store = null; runner = null; piCommands = null;
     },
 
     // 方案 M agent 会话钩子：新会话即订阅（官方 subscribeEvent；旧 pi-web 自动兑底 globalThis）
@@ -2295,7 +2312,7 @@ export default {
         return piCommands.kill(p[1]);
       }
       // GET /pi-commands/{id}/full-log[?offset&maxChars] → windowed on-disk full output
-      // (live tee capture → persisted index copy → memory rolling window; starts the tail watcher while running)
+      // (live tee capture → persisted index copy → memory rolling window; follow frames ride the cmd-{id} topic)
       if (p[0] === "pi-commands" && p.length === 3 && p[2] === "full-log" && req.method === "GET") {
         if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
         const snap = piCommands.get(p[1]);
@@ -2305,7 +2322,6 @@ export default {
         const offset = Math.max(0, Number(ctx.searchParams.get("offset") || 0) || 0);
         const maxChars = Math.min(4 * 1024 * 1024, Math.max(1024, Number(ctx.searchParams.get("maxChars") || 0) || 262144));
         const win = await readWindow(source, ref, offset, maxChars);
-        if (ref.running) fullLog?.ensureWatcher(p[1], source.paths, win.offsets);
         return json({ ok: true, id: p[1], status: snap.status, command: source.command ?? snap.cmd, wrapped: source.wrapped, ...win });
       }
       // GET /pi-commands/{id}/full-log/download → whole log as an attachment (streamed, never fully buffered)

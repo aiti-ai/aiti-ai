@@ -104,34 +104,30 @@ test("fullLogStream: concatenates files lazily", async () => {
   }
 });
 
-test("watcher: append frames carry absolute offsets and stop on end", async () => {
+test("readIncrement: new bytes only, offsets advance, rotation restarts", async () => {
   const dir = setup();
   try {
-    const tee = join(dir, "outputs", "tail.log");
-    writeFileSync(tee, "head\n");
-    const frames = [];
-    const log = fullLog.createFullLog({ publish: (type, data) => frames.push({ type, data }) });
-    log.ensureWatcher(ID, [tee], { [tee]: 5 });
+    const tee = join(dir, "outputs", "grow.log");
+    writeFileSync(tee, "0123456789");
+    const offsets = new Map();
 
-    const waitAppend = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("no append frame within 5s")), 5000);
-      const check = setInterval(() => {
-        if (frames.some((f) => f.data.evt === "append")) { clearTimeout(timer); clearInterval(check); resolve(); }
-      }, 25);
-    });
-    writeFileSync(tee, "more\n", { flag: "a" });
-    await waitAppend;
-    const append = frames.find((f) => f.data.evt === "append");
-    assert.equal(append.type, `cmd-fulllog-${ID}`);
-    assert.equal(append.data.offset, 5);
-    assert.equal(append.data.data, "more\n");
+    // no known offset: starts at the current size, never replays history
+    let frames = await fullLog.readIncrement([tee], offsets);
+    assert.equal(frames.length, 0);
+    assert.equal(offsets.get(tee), 10);
 
-    log.stop(ID);
-    assert.ok(frames.some((f) => f.data.evt === "end"));
-    const before = frames.length;
-    writeFileSync(tee, "after\n", { flag: "a" });
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal(frames.length, before);
+    writeFileSync(tee, "abc", { flag: "a" });
+    frames = await fullLog.readIncrement([tee], offsets);
+    assert.equal(frames.length, 1);
+    assert.equal(frames[0].offset, 10);
+    assert.equal(frames[0].data, "abc");
+    assert.equal(offsets.get(tee), 13);
+
+    // rotation (file shrank): restart from 0
+    writeFileSync(tee, "new");
+    frames = await fullLog.readIncrement([tee], offsets);
+    assert.equal(frames[0].offset, 0);
+    assert.equal(frames[0].data, "new");
   } finally {
     teardown(dir);
   }
