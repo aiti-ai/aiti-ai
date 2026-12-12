@@ -242,6 +242,10 @@ export function QueuePanel(props: QueuePanelProps) {
   // （扩展注册的 QueueImportButton，与压缩/导入同排），不再孤零零浮在输入框上方。
   if (!hasAny) return null;
 
+  // A+C: compact single-line header on small screens.
+  const headerBtnPadding = isMobile ? "2px 5px" : "3px 10px";
+  const headerIconSize = isMobile ? 12 : 13;
+
   return (
     <div style={{ position: "relative", marginBottom: 8, border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", padding: "5px 0" }}>
       <input
@@ -257,13 +261,13 @@ export function QueuePanel(props: QueuePanelProps) {
       />
       <div style={{
         display: "flex",
-        flexDirection: isMobile ? "column" : "row",
-        alignItems: isMobile ? "stretch" : "center",
+        flexDirection: "row",
+        alignItems: "center",
         justifyContent: "space-between",
-        gap: isMobile ? 2 : 8,
-        padding: isMobile ? "6px 10px 4px" : "2px 10px 2px",
+        gap: 8,
+        padding: isMobile ? "4px 8px" : "2px 10px 2px",
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 24 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden", minHeight: queueCount > 0 ? 24 : undefined }}>
           {queueCount > 0 && (
             <button
               onClick={toggleQueueCollapsed}
@@ -277,13 +281,13 @@ export function QueuePanel(props: QueuePanelProps) {
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ transition: "transform 0.12s", transform: queueCollapsed ? "rotate(-90deg)" : undefined, flexShrink: 0 }}>
                 <polyline points="6 9 12 15 18 9" />
               </svg>
-              <span style={{ fontSize: 11.5, color: "var(--text-dim)", whiteSpace: "nowrap", lineHeight: 1 }}>
+              <span style={{ fontSize: 11.5, color: "var(--text-dim)", whiteSpace: "nowrap", lineHeight: 1, overflow: "hidden", textOverflow: "ellipsis" }}>
                 {t("chat.queued", { count: String(queueCount) })}
               </span>
             </button>
           )}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: isMobile ? "nowrap" : "wrap", justifyContent: "flex-end", marginTop: isMobile ? 2 : 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", justifyContent: "flex-end", marginLeft: "auto", minWidth: 0 }}>
           {/* 小屏纯图标按钮（文字走 title/aria-label，防折行保单行）；编辑=铅笔（square-pen）*/}
           <button
             onClick={actions.recallAll}
@@ -291,9 +295,9 @@ export function QueuePanel(props: QueuePanelProps) {
             aria-label={t("chat.recall")}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-              padding: isMobile ? "4px 7px" : "3px 10px", fontSize: 12,
+              padding: headerBtnPadding, fontSize: 12,
               color: "var(--text)", background: "transparent", border: "1px solid var(--border)",
-              borderRadius: 7, cursor: "pointer", transition: "background 0.12s, border-color 0.12s", whiteSpace: "nowrap",
+              borderRadius: 7, cursor: "pointer", transition: "background 0.12s, border-color 0.12s", whiteSpace: "nowrap", flexShrink: 0,
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.background = "var(--bg-hover)";
@@ -304,7 +308,7 @@ export function QueuePanel(props: QueuePanelProps) {
               e.currentTarget.style.borderColor = "var(--border)";
             }}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <svg width={headerIconSize} height={headerIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
               <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
             </svg>
@@ -316,12 +320,12 @@ export function QueuePanel(props: QueuePanelProps) {
             onClick={() => void handleExport()}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-              padding: isMobile ? "4px 7px" : "3px 10px", fontSize: 12,
+              padding: headerBtnPadding, fontSize: 12,
               color: "var(--text)", background: "transparent", border: "1px solid var(--border)",
-              borderRadius: 7, cursor: "pointer", whiteSpace: "nowrap",
+              borderRadius: 7, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0,
             }}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <svg width={headerIconSize} height={headerIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="7 10 12 15 17 10" />
               <line x1="12" y1="15" x2="12" y2="3" />
@@ -334,12 +338,12 @@ export function QueuePanel(props: QueuePanelProps) {
             onClick={() => queueImportFileRef.current?.click()}
             style={{
               display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-              padding: isMobile ? "4px 7px" : "3px 10px", fontSize: 12,
+              padding: headerBtnPadding, fontSize: 12,
               color: "var(--text)", background: "transparent", border: "1px solid var(--border)",
-              borderRadius: 7, cursor: "pointer", whiteSpace: "nowrap",
+              borderRadius: 7, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0,
             }}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <svg width={headerIconSize} height={headerIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <polyline points="17 8 12 3 7 8" />
               <line x1="12" y1="3" x2="12" y2="15" />
@@ -350,21 +354,28 @@ export function QueuePanel(props: QueuePanelProps) {
             <button
               ref={trashButtonRef}
               title={t("chat.queueTrashTitle")}
+              aria-label={`${t("chat.queueTrashTitle")} (${trash?.length ?? 0})`}
               onClick={() => { setTrashOpen((v) => !v); setPurgeConfirmId(null); setPurgeAllConfirm(false); }}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                padding: isMobile ? "4px 7px" : "3px 10px", fontSize: 12,
+                position: "relative", flexShrink: 0,
+                padding: headerBtnPadding, fontSize: 12,
                 color: trashOpen ? "var(--accent)" : "var(--text)",
                 background: trashOpen ? "var(--bg-hover)" : "transparent",
                 border: "1px solid var(--border)", borderRadius: 7, cursor: "pointer", whiteSpace: "nowrap",
               }}
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <svg width={headerIconSize} height={headerIconSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
                 <polyline points="3 6 5 6 21 6" />
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
               </svg>
               {!isMobile && t("chat.queueTrash")}
-              <span style={{
+              <span style={isMobile ? {
+                position: "absolute", top: -5, right: -5, minWidth: 14, height: 14, padding: "0 3px",
+                boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: 9, lineHeight: 1, color: "var(--text-muted)", background: "var(--bg-panel)",
+                border: "1px solid var(--border)", borderRadius: 999, pointerEvents: "none",
+              } : {
                 fontSize: 10, color: "var(--text-muted)", background: "var(--bg-hover)",
                 border: "1px solid var(--border)", padding: "0 6px", borderRadius: 999, lineHeight: "15px",
               }}>
