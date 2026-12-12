@@ -7,7 +7,9 @@
  *   · publish.yml's container job builds FROM aitiai/pi-web:<ver>-core
  * So the order is:
  *   ① publish-npm            (extensions/plugins — no main package)
- *   ② publish.yml            (main package -> npmjs) + wait-npm-visible on it
+ *   ② publish.yml --npm_only   (main package -> npmjs) + wait-npm-visible on it
+ *                            (npm_only skips the container job: its -core base image is
+ *                            produced by ③, so a full run would fail that job every time)
  *   ③ publish-docker         (core/full, multi-arch)
  *   ④ publish.yml --image_only --image_only_tags=release   (thin GHCR layer; without
  *                            image_only_tags=release it only pushes a -thinprobe tag)
@@ -74,11 +76,9 @@ try {
   if (FROM <= 1) await run("①", "publish-npm.yml", { registry: "npmjs", dry_run: "false" });
 
   if (FROM <= 2) {
-    // main package -> npmjs (its container job cannot run yet: <ver>-core does not exist)
-    await run("②", "publish.yml", {}, TAG).catch((e) => {
-      // container job failing here is EXPECTED; npm job is what step ② needs
-      say(`② ${e.message.split("\n")[0]} — verifying the main package landed instead`);
-    });
+    // Main package -> npmjs. npm_only skips the container job on purpose: the thin image is
+    // built FROM <ver>-core, which step ③ has not produced yet (a full run fails it every time).
+    await run("②", "publish.yml", { npm_only: "true" }, TAG);
     say("② waiting for the main package to be readable (npm upload scan, ~23 min measured)");
     if (!DRY) {
       execFileSync("node", ["scripts/wait-npm-visible.mjs", "--spec", `@aiti-ai/pi-web@${TAG.replace(/^v/, "")}`,
