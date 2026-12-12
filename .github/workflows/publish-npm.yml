@@ -61,6 +61,30 @@ on:
           - "staging"
           - "npmjs"
           - "aliyun"
+  # Called by release-all.yml; defaults mirror the dispatch form so a direct call
+  # publishes nothing by accident.
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "Dry run (audit + decision matrix, no publish)"
+        required: false
+        default: "true"
+        type: string
+      only:
+        description: "Comma-separated dir names to publish (empty = all)"
+        required: false
+        default: ""
+        type: string
+      debug_hash:
+        description: "Print every contentHash input file (drift hunts; no effect on the publish)"
+        required: false
+        default: "false"
+        type: string
+      registry:
+        description: "Target registry — staging (default), npmjs (official), aliyun"
+        required: false
+        default: "staging"
+        type: string
 
 permissions:
   contents: read
