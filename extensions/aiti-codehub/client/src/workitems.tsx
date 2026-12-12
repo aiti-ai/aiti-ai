@@ -2,7 +2,7 @@
  * Work items surface: provider → scope (project / repo) → filters → list.
  * Tabs: items · recent · settings.
  */
-import { useEffect, useMemo, useRef, useState, t } from "./host-shim";
+import { apiUrl, useEffect, useMemo, useRef, useState, t } from "./host-shim";
 import {
   fetchCounts,
   getState,
