@@ -44,9 +44,12 @@ node scripts/draft-release-notes.mjs --tag v<version> --prev v<previous>
 | 步骤 | Workflow | 结果 |
 |---|---|---|
 | 1 | `publish-npm.yml` | 所有 `@aiti-ai/*` 包发到 npm 的 **`next`** dist-tag；`latest` 不动。`--target staging` 可用于预发布验证。 |
-| 2 | `publish-docker.yml`（`version_tag=v<version>`） | Docker Hub 上的 `aitiai/pi-web:v<version>-core` / `-full` 与滚动 `core` / `full` / `next` tag，并 1:1 镜像到阿里云 ACR。不带 `latest`。 |
-| 3 | `publish.yml`（ref `v<version>`） | 主包发到 npm 的 **`next`**，并构建 `FROM aitiai/pi-web:v<version>-core` 的 GHCR 薄镜像。它**依赖**步骤 2 已产出该 core 镜像。 |
-| 4 | `release.yml`（ref `v<version>`） | 创建 GitHub Release，附通用归档（`aiti-web-v<version>-universal.tar.xz` + `.sha256`），`--latest=false`；Gitee 镜像 job 在此运行。 |
+| 2 | `publish.yml`（`npm_only=true`，ref `v<version>`） | 主包发到 npm 的 **`next`**。`npm_only` 会跳过容器 job——薄镜像要 `FROM aitiai/pi-web:v<version>-core`，而该 core 镜像由步骤 3 才产出。 |
+| 3 | `publish-docker.yml`（`version_tag=v<version>`） | Docker Hub 上的 `aitiai/pi-web:v<version>-core` / `-full` 与滚动 `core` / `full` / `next` tag，并 1:1 镜像到阿里云 ACR。不带 `latest`。其 `deps-on-registry` job 会等步骤 2 的主包可见（`scripts/wait-npm-visible.mjs`，npmjs 实测约 23 分钟）。 |
+| 4 | `publish.yml`（`image_only=true`、`image_tag=v<version>`、`image_only_tags=release`，ref `v<version>`） | 以步骤 3 产出的 `<version>-core` 为基构建 GHCR 薄镜像。漏掉 `image_only_tags=release` 只会推 `-thinprobe` 探针 tag，后续 promote 会失败。 |
+| 5 | `release.yml`（ref `v<version>`） | 创建 GitHub Release，附通用归档（`aiti-web-v<version>-universal.tar.xz` + `.sha256`），`--latest=false`；Gitee 镜像 job 在此运行。 |
+
+`scripts/release-pipeline.mjs --tag v<version>` 就按此顺序跑步骤 1–5（可用 `--from N` 续跑），优先用它，不要手工逐个 dispatch。
 
 workflow 的 ref 有讲究：`publish-npm.yml` 与 `publish-docker.yml` 用 `--ref main`（Docker 需 `-f version_tag=…`）；`publish.yml` 与 `release.yml` 必须用 `v<version>` tag，因为首个 job 校验 tag 与 `package.json` 一致。
 

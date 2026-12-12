@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      npm_only:
+        description: "Only publish the npm package (skip the container job, which needs the -core image from publish-docker)"
+        required: false
+        default: false
+        type: boolean
       image_tag:
         description: "Version to derive the core base image from (e.g. v0.21.0-aiti.3; image_only only)"
         required: false
@@ -207,6 +212,9 @@ jobs:
       - run: npm publish --tag next --access public
 
   container:
+    # Step ② of the release order publishes npm only: the thin image is built FROM
+    # aitiai/pi-web:<ver>-core, which publish-docker.yml (step ③) has not produced yet.
+    if: ${{ inputs.npm_only != true }}
     needs: check-tag
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -60,9 +60,13 @@ Public-surface rules for notes and commit messages:
 | Step | Workflow | Result |
 |---|---|---|
 | 1 | `publish-npm.yml` | Every `@aiti-ai/*` package on the npm registry under the **`next`** dist-tag. `latest` does not move. `--target staging` is available for pre-release verification. |
-| 2 | `publish-docker.yml` (`version_tag=v<version>`) | `aitiai/pi-web:v<version>-core` / `-full` plus the rolling `core` / `full` / `next` tags on Docker Hub, mirrored 1:1 to Aliyun ACR. No `latest`. |
-| 3 | `publish.yml` (ref `v<version>`) | The main package on npm under **`next`**, plus the thin GHCR image built `FROM aitiai/pi-web:v<version>-core`. It **requires** step 2 to have produced that core image. |
-| 4 | `release.yml` (ref `v<version>`) | GitHub Release with the universal archive (`aiti-web-v<version>-universal.tar.xz` + `.sha256`), created with `--latest=false`; the Gitee mirror job runs here. |
+| 2 | `publish.yml` (`npm_only=true`, ref `v<version>`) | The main package on npm under **`next`**. `npm_only` skips the container job on purpose: the thin image is built `FROM aitiai/pi-web:v<version>-core`, which step 3 has not produced yet. |
+| 3 | `publish-docker.yml` (`version_tag=v<version>`) | `aitiai/pi-web:v<version>-core` / `-full` plus the rolling `core` / `full` / `next` tags on Docker Hub, mirrored 1:1 to Aliyun ACR. No `latest`. Its `deps-on-registry` job waits for the main package from step 2 (via `scripts/wait-npm-visible.mjs`, ~23 min on npmjs). |
+| 4 | `publish.yml` (`image_only=true`, `image_tag=v<version>`, `image_only_tags=release`, ref `v<version>`) | The thin GHCR image, tagged from the `<version>-core` base built in step 3. Omitting `image_only_tags=release` publishes only a scratch `-thinprobe` tag, and promotion then fails. |
+| 5 | `release.yml` (ref `v<version>`) | GitHub Release with the universal archive (`aiti-web-v<version>-universal.tar.xz` + `.sha256`), created with `--latest=false`; the Gitee mirror job runs here. |
+
+`scripts/release-pipeline.mjs --tag v<version>` runs steps 1–5 in exactly this order (resume with
+`--from N`) — use it rather than dispatching by hand.
 
 Workflow references matter: `publish-npm.yml` and `publish-docker.yml` run on `--ref main` (with
 `-f version_tag=…` for Docker); `publish.yml` and `release.yml` must run on the `v<version>` tag
