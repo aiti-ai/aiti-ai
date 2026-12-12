@@ -1948,6 +1948,46 @@ function planGitUpdate({
   return { ok: true, ref, fromCommit, toCommit, ahead: 0, behind, toVersion };
 }
 
+/** Is this checkout on a branch, or on a detached HEAD (a tag/release pin)? */
+function isDetachedHead(git) {
+  const head = git(["rev-parse", "--abbrev-ref", "HEAD"]);
+  return head.code === 0 && head.stdout === "HEAD";
+}
+
+/** Branch-name fragment: version + timestamp, no ref-illegal characters. */
+function backupBranchName(version, stamp) {
+  const cleaned = String(version ?? "unknown").replace(/[^0-9A-Za-z._-]+/g, "-").replace(/^-+|-+$/g, "") || "unknown";
+  return `update-backup/${stamp}-${cleaned}`;
+}
+
+/** Park the pre-update commit on a branch before anything touches the checkout.
+ *
+ *  `git checkout --detach` and `git merge` both move HEAD away from whatever the
+ *  operator was standing on; without a ref pointing at it the previous state is
+ *  only reachable through the reflog until GC. A branch costs nothing, shows up in
+ *  every git UI, and is the anchor the rollback message points at. */
+function createBackupBranch({ repo, commit, version, now = Date.now, spawnSync: spawn = spawnSync, env }) {
+  if (!/^[0-9a-f]{7,40}$/i.test(String(commit ?? ""))) {
+    return { ok: false, message: `cannot back up an unknown commit (${commit ?? "none"})` };
+  }
+  const git = (args) => runGitSync(repo, args, { spawnSync: spawn, env });
+  const stamp = new Date(now()).toISOString().replace(/[:]/g, "-").replace(/\.\d+Z$/, "Z");
+  const base = backupBranchName(version, stamp);
+  for (let attempt = 1; attempt <= 20; attempt += 1) {
+    const name = attempt === 1 ? base : `${base}-${attempt}`;
+    // for-each-ref prints nothing for a missing ref (and exits 0), unlike
+    // rev-parse --verify which needs --quiet to stay quiet on failure.
+    const taken = git(["for-each-ref", "--format=%(refname)", `refs/heads/${name}`]);
+    if (taken.code === 0 && taken.stdout.trim()) continue;
+    const created = git(["branch", name, commit]);
+    if (created.code === 0) return { ok: true, name };
+    // A concurrent creator can still win the race; try the next suffix.
+    if (/already exists/i.test(`${created.stderr} ${created.stdout}`)) continue;
+    return { ok: false, message: gitFailure(created, `git branch ${name}`) };
+  }
+  return { ok: false, message: `could not find a free backup branch name near ${base}` };
+}
+
 function tarBinary(platform = process.platform, env = process.env) {
   return platform === "win32"
     ? path.join(env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
@@ -2005,6 +2045,17 @@ function buildCommand(buildCmd) {
   const [command, ...args] = splitCommandLine(spec);
   if (!command) throw new Error("empty build command");
   return { command, args, spec };
+}
+
+/** How the commit step moves the checkout: ff = git merge --ff-only,
+ *  pin = git checkout --detach (tag installs / detached checkouts),
+ *  auto = decide at commit time (detached → pin, on a branch → ff). */
+const UPDATE_MODES = new Set(["auto", "ff", "pin"]);
+function normalizeUpdateMode(value) {
+  if (value === undefined || value === null || value === "") return "auto";
+  const mode = String(value).trim().toLowerCase();
+  if (!UPDATE_MODES.has(mode)) throw new Error(`--mode must be one of: ${[...UPDATE_MODES].join(", ")}`);
+  return mode;
 }
 
 /** Default dependency-install command for the git channel. */
@@ -2148,6 +2199,7 @@ async function prefetchGit({
   installCmd,
   distDir,
   buildEnv,
+  mode,
   smoke = true,
   env = process.env,
   platform = process.platform,
@@ -2300,6 +2352,7 @@ async function prefetchGit({
       buildSpec: build.spec,
       installCmd: install.spec,
       distDir: outDistDir,
+      mode: normalizeUpdateMode(mode) === "auto" ? undefined : normalizeUpdateMode(mode),
       buildEnvKeys: Object.keys(buildEnvResolved),
       buildEnvExtra: extraBuildEnv,
       smokeOk: smokeResult.ok === true,
@@ -2391,10 +2444,36 @@ async function commitGit({
     };
   }
 
-  // Fast-forward first: if it fails, nothing on disk has been touched yet.
-  const merge = runGitSync(repo, ["merge", "--ff-only", state.toCommit], { spawnSync: spawn, env });
-  if (merge.code !== 0) {
-    return { ok: false, phase: "commit", channel: "git", code: "merge", message: gitFailure(merge, "git merge --ff-only") };
+  // Move the checkout to the target: fast-forward when we are on a branch that
+  // can take one, detach when the checkout is pinned (tag install) or when the
+  // caller asked for it. Either way the previous commit is parked on a backup
+  // branch first, so "the update replaced my checkout" stays reversible.
+  const mode = state.mode === "pin" || state.mode === "ff"
+    ? state.mode
+    : (isDetachedHead((args) => runGitSync(repo, args, { spawnSync: spawn, env })) ? "pin" : "ff");
+  const backup = createBackupBranch({ repo, commit: state.fromCommit, version: state.fromVersion, spawnSync: spawn, env });
+  if (!backup.ok) {
+    return {
+      ok: false,
+      phase: "commit",
+      channel: "git",
+      code: "backup",
+      message: `refusing to move the checkout without a backup branch: ${backup.message}`,
+    };
+  }
+  const move = mode === "pin"
+    ? runGitSync(repo, ["checkout", "--detach", state.toCommit], { spawnSync: spawn, env })
+    : runGitSync(repo, ["merge", "--ff-only", state.toCommit], { spawnSync: spawn, env });
+  if (move.code !== 0) {
+    return {
+      ok: false,
+      phase: "commit",
+      channel: "git",
+      code: mode === "pin" ? "checkout" : "merge",
+      message: `${gitFailure(move, mode === "pin" ? `git checkout --detach ${state.toCommit}` : "git merge --ff-only")}`
+        + ` — the previous commit is on branch ${backup.name}`,
+      backupBranch: backup.name,
+    };
   }
 
   const backupDir = path.join(paths.stageRoot, `commit-${timestampSlug()}`);
@@ -2431,12 +2510,14 @@ async function commitGit({
     fromCommit: state.fromCommit,
     toCommit: state.toCommit,
     distDir,
+    mode,
+    backupBranch: backup.name,
     backupNodeModules,
     backupNext,
     committedAt: new Date().toISOString(),
   };
   writeJsonFile(paths.rollbackPath, record);
-  writeJsonFile(paths.statePath, { ...state, status: "committed", committedAt: record.committedAt, committedTo: state.toCommit });
+  writeJsonFile(paths.statePath, { ...state, status: "committed", committedAt: record.committedAt, committedTo: state.toCommit, mode, backupBranch: backup.name });
   return {
     ok: true,
     phase: "commit",
@@ -2447,7 +2528,8 @@ async function commitGit({
     toCommit: state.toCommit,
     targetDir: repo,
     backupPath: backupDir,
-    method: "ff-merge+swap",
+    backupBranch: backup.name,
+    method: mode === "pin" ? "checkout-detach+swap" : "ff-merge+swap",
     durationMs: now() - startedAt,
   };
 }
@@ -2487,6 +2569,8 @@ function rollbackGit({
       message: `restoring the previous trees failed: ${restoreError.message}`,
     };
   }
+  // reset --hard restores the index AND the working tree to the old commit, and it
+  // works the same on a branch or on a detached HEAD (pin mode).
   let reset = { code: 1, stdout: "", stderr: "skipped: the checkout is not in the state this commit created" };
   if (gitSafe) reset = runGitSync(repo, ["reset", "--hard", record.fromCommit], { spawnSync: spawn, env });
   writeJsonFile(paths.rollbackPath, { ...record, rolledBackAt: new Date().toISOString(), gitReset: reset.code === 0 });
@@ -2505,11 +2589,13 @@ function rollbackGit({
       keptDir: failedDir,
     };
   }
-  out.log(`Restored ${record.fromVersion} (${record.fromCommit.slice(0, 12)}) at ${repo}; the failed trees stay in ${failedDir}.`);
+  out.log(`Restored ${record.fromVersion} (${record.fromCommit.slice(0, 12)}) at ${repo}; the failed trees stay in ${failedDir}.`
+    + (record.backupBranch ? ` The pre-update branch ${record.backupBranch} is kept.` : ""));
   return {
     ok: true,
     phase: "rollback",
     channel: "git",
+    backupBranch: record.backupBranch ?? null,
     fromVersion: record.toVersion,
     toVersion: record.fromVersion,
     fromCommit: record.toCommit,
@@ -2811,6 +2897,7 @@ function prefetchHandlerOptions(options) {
     installCmd: options.installCmd ?? options["install-cmd"],
     distDir: options.distDir ?? options["dist-dir"],
     buildEnv: options.buildEnv ?? options["build-env"],
+    mode: options.mode,
   };
 }
 
@@ -3053,6 +3140,9 @@ module.exports = {
   archiveAssetName,
   buildCommand,
   buildEnvironment,
+  createBackupBranch,
+  isDetachedHead,
+  normalizeUpdateMode,
   distDirOf,
   parseBuildEnv,
   DEFAULT_DIST_DIR,
