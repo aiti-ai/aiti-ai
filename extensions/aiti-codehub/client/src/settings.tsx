@@ -181,7 +181,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
           authType: form.authType,
           ...(form.token ? { token: form.token } : {}),
           clientId: form.clientId || undefined,
-          ...(form.oauthProfile === "write" && form.clientSecret ? { clientSecret: form.clientSecret } : {}),
+          ...(form.oauthProfile === "custom" && form.clientSecret ? { clientSecret: form.clientSecret } : {}),
           oauthProfile: form.oauthProfile || undefined,
           orgId: form.orgId || undefined,
           baseUrl: form.baseUrl || undefined,
@@ -618,21 +618,19 @@ export function SettingsPanel(p: { compact?: boolean }) {
                     <div style={{ marginBottom: 8 }}>
                       <label style={S.label}>{t("ch.settings.oauthMode")}</label>
                       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-                        <Btn small primary={form.oauthProfile !== "write"} onClick={() => setForm({ ...form, oauthProfile: "read" })}>{t("ch.settings.oauthModeRead")}</Btn>
-                        <Btn small primary={form.oauthProfile === "write"} onClick={() => setForm({ ...form, oauthProfile: "write" })}>{t("ch.settings.oauthModeWrite")}</Btn>
+                        <Btn small primary={form.oauthProfile === "read"} onClick={() => setForm({ ...form, oauthProfile: "read", clientId: "", clientSecret: "" })}>{t("ch.settings.oauthModeRead")}</Btn>
+                        <Btn small primary={form.oauthProfile === "write"} onClick={() => setForm({ ...form, oauthProfile: "write", clientId: current.auth.oauth.writeClientId || "", clientSecret: "" })}>{t("ch.settings.oauthModeWrite")}</Btn>
+                        <Btn small primary={form.oauthProfile === "custom"} onClick={() => setForm({ ...form, oauthProfile: "custom", clientId: "", clientSecret: "" })}>{t("ch.settings.oauthModeCustom")}</Btn>
                       </div>
-                      {form.oauthProfile === "write" ? (
+                      {form.oauthProfile === "custom" ? (
                         <>
                           <label style={S.label}>{t("ch.settings.clientId")}</label>
                           <Input value={String(form.clientId || "")} onChange={(v) => setForm({ ...form, clientId: v })} placeholder={t("ch.settings.clientIdPh")} />
                           <label style={{ ...S.label, marginTop: 6 }}>{t("ch.settings.clientSecret")}</label>
-                          <Input value={String(form.clientSecret || "")} onChange={(v) => setForm({ ...form, clientSecret: v })} placeholder={current.status.hasClientSecret ? "•" : ""} type="password" />
-                          <div style={{ ...S.dim, marginTop: 3 }}>{t("ch.settings.oauthWriteHint")}</div>
+                          <Input value={String(form.clientSecret || "")} onChange={(v) => setForm({ ...form, clientSecret: v })} placeholder={current.status.hasClientSecret ? "•" : t("ch.settings.clientSecretPh")} type="password" />
                         </>
                       ) : (
-                        <div style={{ ...S.dim, marginTop: 3 }}>
-                          {currentPlatform === "gitlab" ? t("ch.settings.gitlabNonConfidential") : t("ch.settings.sharedAppHint")}
-                        </div>
+                        <div style={{ ...S.dim, marginTop: 3 }}>{t("ch.settings.oauthPresetHint")}</div>
                       )}
                     </div>
                   ) : null}

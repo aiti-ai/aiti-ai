@@ -151,7 +151,8 @@ export async function startOAuth(rt: OAuthRuntime, instanceId: string, input: OA
   const meta = await metaFor(rt, provider, cfg);
 
   if (driver.mode === "device-code") {
-    const clientId = String(cfg.clientId || driver.defaultClientId || "").trim();
+    const preset = cfg.oauthProfile === "write" && driver.writeClientId ? driver.writeClientId : driver.defaultClientId;
+    const clientId = String(cfg.clientId || preset || "").trim();
     if (!clientId) {
       throw new ForgeHttpError(`${instanceId}: fill in the shared app Client ID first (device-code sign-in)`, { status: 400, code: "bad_request" });
     }
