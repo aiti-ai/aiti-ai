@@ -207,6 +207,18 @@ function officialAuditGate(dir) {
   return { ok: r.status === 0, output: (r.stdout || "") + (r.stderr || "") };
 }
 
+// Pre-publish gate (v4): an extension's CLIENT sources must type-check. A missing import ships as
+// a runtime ReferenceError (aiti-codehub 0.1.6: `apiUrl` used without an import, the panel threw on
+// open) and esbuild does not type-check, so nothing in the old pipeline could see it. Same policy
+// as the audit gate: FAIL refuses the package, --force is the documented emergency exit.
+const TYPE_SCRIPT = join(REPO, "scripts", "check-ext-client-types.mjs");
+function clientTypeGate(dir) {
+  const r = spawnSync(process.execPath, [TYPE_SCRIPT, "--root", REPO, "--only", dir], {
+    cwd: REPO, encoding: "utf8", timeout: 600_000,
+  });
+  return { ok: r.status === 0, output: (r.stdout || "") + (r.stderr || "") };
+}
+
 // ---- 收集包清单：entry = { dir: 唯一短名（--only/显示），pkgDir: 绝对路径，pjPath, p } ----
 const pkgs = [];
 function addPkg(pkgDir) {
@@ -510,6 +522,16 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
       failed++;
       report.push(`✗  ${dir}@${version}: 官方发布审核门禁未过——拒发（修：node tools/release-audit.mjs --only ${dir} --target official --fix）`);
       if (!DRY) console.log(gate.output.split("\n").filter((l) => l.includes(":")).slice(0, 6).join("\n"));
+      continue;
+    }
+  }
+  // Client type gate: only packages that actually ship client sources pay for the tsc run.
+  if (TARGET === "official" && !FORCE && existsSync(join(pkgDir, "client", "src"))) {
+    const types = clientTypeGate(dir);
+    if (!types.ok) {
+      failed++;
+      report.push(`✗  ${dir}@${version}: 扩展 client 类型检查未过——拒发（修：node scripts/check-ext-client-types.mjs --only ${dir}；仅存量基线可 --update-baseline）`);
+      if (!DRY) console.log(types.output.split("\n").filter((l) => l.includes("✗") || l.includes(" + ")).slice(0, 8).join("\n"));
       continue;
     }
   }
