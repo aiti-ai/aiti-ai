@@ -127,7 +127,14 @@ function genFlavor(): string {
  *  installs without a hand-written updater-settings.json. */
 export function stCliAutoCandidates(ctx?: ExtServerContext): string[] {
   const candidates: string[] = [];
-  if (ctx?.dir) candidates.push(join(dirname(ctx.dir), "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js"));
+  if (ctx?.dir) {
+    candidates.push(join(dirname(ctx.dir), "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js"));
+    // Shared extension root (<webRoot>/node_modules): the reconcile convention puts
+    // runtime deps there, and an extension dir without its own node_modules tree
+    // (npm-installed extensions) resolves through it — without this candidate the
+    // discovery fell through to the legacy dev clone and reported a wrong path.
+    candidates.push(join(dirname(dirname(ctx.dir)), "node_modules", "service-tunnels", "dist", "cli.js"));
+  }
   // npm-global installs: the running package root (same root npmCheck uses) may
   // carry service-tunnels as a plain dependency; a host started by a service or
   // task has no PI_WEB_PKG_DIR, so the package's own root has to be probed too.
@@ -148,18 +155,99 @@ function generatedUpgradeConfigPath(ctx?: ExtServerContext): string {
   return join(ctx?.configDir || homeDir(), `assist-upgrade${genFlavor()}.generated.json`);
 }
 
-/** True when this host can actually run the st upgrade flow: the CLI is
- *  discoverable AND upgrade semantics exist — hand settings, the generated
- *  assist config from a prior prefetch, or generable on the fly from the
- *  running install's shape (self-managed npm/archive hosts). Drives the
- *  preflight `configured` flag — the client arms the Update-button takeover
- *  and enables the panel's phase buttons only when this is true. */
+/** This server's own listening port, read from the launch parameters that made it
+ *  listen (`next start -p 20341`, `--port 20341`, `PORT=...`).
+ *
+ *  The launcher's run record is the primary source, but a host started directly
+ *  (`next start -p`, a scheduler task, a service wrapper) writes no record, and
+ *  the upgrade config cannot be generated without the port. argv/env are the
+ *  flags the process actually bound to — reading them is resolution, not a
+ *  guess: nothing is invented when they are absent (then the caller reports
+ *  "port unresolved" instead of pretending). */
+export function ownPortFromLaunchArgs(argv: string[] = process.argv, env: NodeJS.ProcessEnv = process.env): number | null {
+  const valid = (raw: unknown): number | null => {
+    const text = String(raw ?? "").trim();
+    if (!/^\d+$/.test(text)) return null;
+    const n = Number(text);
+    return Number.isInteger(n) && n > 0 && n <= 65535 ? n : null;
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = String(argv[i] ?? "");
+    if (arg === "-p" || arg === "--port") {
+      const n = valid(argv[i + 1]);
+      if (n !== null) return n;
+      continue;
+    }
+    const eq = /^--port=(.+)$/.exec(arg);
+    if (eq) { const n = valid(eq[1]); if (n !== null) return n; continue; }
+    const short = /^-p(.+)$/.exec(arg);
+    if (short) { const n = valid(short[1]); if (n !== null) return n; }
+  }
+  return valid(env.PORT);
+}
+
+export interface OwnPortResolution {
+  port: number;
+  /** Where the number came from: explicit setting > launcher run record > launch args. */
+  source: "setting" | "run-record" | "launch-args";
+}
+
+/** Port this instance serves on: explicit setting → launcher run record → launch
+ *  parameters. Null only when none of the three exists. */
+export function resolveOwnPort(
+  settings: UpdaterSettings,
+  argv: string[] = process.argv,
+  env: NodeJS.ProcessEnv = process.env,
+): OwnPortResolution | null {
+  if (settings.piWebPort) return { port: settings.piWebPort, source: "setting" };
+  const run = resolveSelfRun();
+  if (run?.port) return { port: run.port, source: "run-record" };
+  const fromArgs = ownPortFromLaunchArgs(argv, env);
+  return fromArgs === null ? null : { port: fromArgs, source: "launch-args" };
+}
+
+/** Why the two-phase upgrade cannot run on this host — the panel renders a
+ *  different hint per reason (a stale "missing st CLI" line for every
+ *  unavailable case was actively misleading: the CLI is usually installed and
+ *  the real blocker is the install shape or an unresolvable port). */
+export type UpgradeUnavailableReason = "channel-unsupported" | "st-cli-missing" | "launcher-missing" | "port-unresolved";
+
+export type UpgradeCapability =
+  | { ok: true; port: number | null; portSource: OwnPortResolution["source"] | null; channel: string | null }
+  | { ok: false; reason: UpgradeUnavailableReason; channel: string | null };
+
+/** Whether this host can actually run the two-phase st upgrade flow, and why not.
+ *  Drives the preflight `configured` flag — the client arms the Update-button
+ *  takeover and enables the panel's phase buttons only when ok. */
+export function upgradeCapability(
+  settings: UpdaterSettings,
+  ctx: ExtServerContext | undefined,
+  status: PiWebUpdateStatus | null,
+): UpgradeCapability {
+  const channel = status?.channel ?? null;
+  const explicitConfig = Boolean(settings.upgradeConfig);
+  // npx has no install dir to stage into (PREFETCH_HANDLERS has no npx entry), so
+  // the two-phase flow cannot apply — the host keeps the built-in guide instead.
+  // git checkouts DO support it (prefetchGit: git archive the target commit into a
+  // staging dir, build, smoke-boot, then commitGit swaps it in), so the channel
+  // must not be mistaken for "unsupported" there.
+  if (!explicitConfig && channel === "npx") {
+    return { ok: false, reason: "channel-unsupported", channel };
+  }
+  if (!settings.stCli || !existsSync(settings.stCli)) return { ok: false, reason: "st-cli-missing", channel };
+  // An existing config needs no port: only generating one does (the launcher is
+  // told the port at generation time).
+  const own = resolveOwnPort(settings);
+  const generable = explicitConfig || existsSync(generatedUpgradeConfigPath(ctx));
+  if (generable) return { ok: true, port: own?.port ?? null, portSource: own?.source ?? null, channel };
+  if (!own) return { ok: false, reason: "port-unresolved", channel };
+  if (upgradeCommandBlocks(settings, status) === null) return { ok: false, reason: "launcher-missing", channel };
+  return { ok: true, port: own.port, portSource: own.source, channel };
+}
+
+/** Boolean view of upgradeCapability (callers that only branch on capability). */
 function upgradeCapable(settings: UpdaterSettings, ctx: ExtServerContext | undefined, status: PiWebUpdateStatus | null): boolean {
-  if (!settings.stCli || !existsSync(settings.stCli)) return false;
-  if (settings.upgradeConfig || existsSync(generatedUpgradeConfigPath(ctx))) return true;
-  // generable on the fly needs BOTH a discoverable install and a resolvable
-  // self port (generation refuses to blind-guess the port)
-  return Boolean(settings.piWebPort || resolveSelfRun()) && upgradeCommandBlocks(settings, status) !== null;
+  return upgradeCapability(settings, ctx, status).ok;
 }
 
 export function resolveSettings(ctx?: ExtServerContext): UpdaterSettings {
@@ -1741,7 +1829,7 @@ function resolveSelfRun(): { port: number; hostname: string; launcherPid?: numbe
  *  guessing it against a server on another port probed nothing and lied
  *  (preflight reported "free" while the real port was occupied). */
 function resolveSelfPort(settings: UpdaterSettings): number {
-  return settings.piWebPort || resolveSelfRun()?.port || 20341;
+  return resolveOwnPort(settings)?.port ?? 20341;
 }
 
 // ---- Self run-form detection (drives the generated upgrade config) ----
@@ -2046,6 +2134,10 @@ const ext = {
         "已就绪": "已就绪",
         "下载失败": "下载失败",
         "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）": "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）",
+        "当前是源码 / npx 部署，不支持两阶段升级 —— 停服后按部署方式更新（源码：git 更新后重新构建；npx：直接运行最新版）": "当前是 npx 缓存里运行，没有可安装目录 —— 直接运行最新版（npx @aiti-ai/pi-web@latest）",
+        "未找到两阶段升级组件（service-tunnels 的 st CLI）": "未找到两阶段升级组件（service-tunnels 的 st CLI）",
+        "无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort": "无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort",
+        "找不到 pi-web 启动器（PI_WEB_PKG_DIR）—— 无法执行更新命令": "找不到 pi-web 启动器（PI_WEB_PKG_DIR）—— 无法执行更新命令",
         "后台下载中，服务照常可用；完成后按钮变为“安装并重启”": "后台下载中，服务照常可用；完成后按钮变为“安装并重启”",
         "服务管理": "服务管理",
         "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页": "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页",
@@ -2074,6 +2166,10 @@ const ext = {
         "已就绪": "Ready",
         "下载失败": "Download failed",
         "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）": "This install shape cannot prefetch yet (npx/dev or an older CLI)",
+        "当前是源码 / npx 部署，不支持两阶段升级 —— 停服后按部署方式更新（源码：git 更新后重新构建；npx：直接运行最新版）": "This pi-web runs from the npx cache, which has no install tree to stage into — run the latest version directly instead (npx @aiti-ai/pi-web@latest)",
+        "未找到两阶段升级组件（service-tunnels 的 st CLI）": "The two-phase upgrade component (service-tunnels' st CLI) was not found",
+        "无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort": "Cannot determine this instance's port (no run record and no launch -p/--port) — set piWebPort in updater-settings.json",
+        "找不到 pi-web 启动器（PI_WEB_PKG_DIR）—— 无法执行更新命令": "The pi-web launcher was not found (PI_WEB_PKG_DIR) — update commands cannot run",
         "后台下载中，服务照常可用；完成后按钮变为“安装并重启”": "Downloading in the background — the server stays available; the button switches to Install and restart when done",
         "服务管理": "Service management",
         "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页": "Run form / register / restart / stop / unregister all live on the Pi-web tab of the service ports panel",
@@ -2642,7 +2738,12 @@ const ext = {
           blocks.prefetch.args.push("--ref", String(body.ref));
         }
         const configPath = await generateUpgradeConfig(settings, ctx, blocks, resolveSelfRun()?.pid);
-        if (!configPath) return jsonResponse({ error: "cannot resolve this server's port (no matching run record) — set piWebPort in updater-settings.json" }, 400);
+        if (!configPath) {
+          return jsonResponse({
+            error: "cannot resolve this server's port (no run record and no launch -p/--port) — set piWebPort in updater-settings.json",
+            code: "port-unresolved",
+          }, 400);
+        }
         const r = await spawnRunner(settings.stCli, ["upgrade", "prefetch", "--config", configPath, "--detach"]);
         const started = r.code === 0 && /started|running/i.test(r.stdout || "");
         return jsonResponse({
@@ -2747,6 +2848,8 @@ const ext = {
         const status = await readUpdateStatus(settings);
         const st = await readPrefetchStatus(settings);
         const state = status?.state ?? null;
+        const capability = upgradeCapability(settings, ctx, status);
+        const own = resolveOwnPort(settings);
         return jsonResponse({
           channel: status?.channel ?? null,
           // Whether the st upgrade flow can actually run on this host: the CLI
@@ -2754,7 +2857,12 @@ const ext = {
           // semantics exist (hand settings or the generated assist config).
           // The client arms the Update-button takeover / enables the panel's
           // phase buttons only when this is true — see upgradeCapable().
-          configured: upgradeCapable(settings, ctx, status),
+          configured: capability.ok,
+          // Why it is not configured (null when it is): the panel renders a
+          // reason-specific hint instead of blaming a missing CLI for every case.
+          configuredReason: capability.ok ? "ok" : capability.reason,
+          ownPort: own?.port ?? null,
+          ownPortSource: own?.source ?? null,
           stagedReady: status?.stagedReady === true,
           target: state?.version ?? null,
           fromVersion: state?.fromVersion ?? null,

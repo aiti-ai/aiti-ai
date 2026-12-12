@@ -159,6 +159,19 @@ export function UpdaterPanelSlot(props?: any): any {
   // version state stays useful, the update itself belongs to the host's
   // built-in Update flow (update-guide dialog).
   const notConfigured = pre !== null && pre.configured === false;
+  // Why the two-phase path is unavailable. A single "missing st CLI" line for
+  // every case was wrong (and sent operators hunting a component that is
+  // installed): the reason comes from the server's capability check.
+  const notConfiguredReason = String(pre?.configuredReason ?? "");
+  const notConfiguredText = notConfigured
+    ? notConfiguredReason === "channel-unsupported"
+      ? t("当前是源码 / npx 部署，不支持两阶段升级 —— 停服后按部署方式更新（源码：git 更新后重新构建；npx：直接运行最新版）")
+      : notConfiguredReason === "st-cli-missing"
+        ? t("未找到两阶段升级组件（service-tunnels 的 st CLI）")
+        : notConfiguredReason === "port-unresolved"
+          ? t("无法确定本实例端口（无启动记录与启动参数）—— 可在 updater-settings.json 设 piWebPort")
+          : t("找不到 pi-web 启动器（PI_WEB_PKG_DIR）—— 无法执行更新命令")
+    : null;
 
   // closed under aiti-float → render nothing (the host mount point stays empty)
   if (gated) return null;
@@ -230,12 +243,12 @@ export function UpdaterPanelSlot(props?: any): any {
             </button>
           )}
         </div>
-        {notConfigured ? (
+        {notConfiguredText ? (
           <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5 }}>
-            {t("本机缺少两阶段升级组件（service-tunnels/st CLI）—— 请使用内置「更新」流程升级")}
+            {notConfiguredText}
           </div>
         ) : null}
-        {!canPrefetch ? (
+        {!canPrefetch && !notConfigured ? (
           <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
             {t("该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）")}
           </div>

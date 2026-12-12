@@ -49,7 +49,7 @@ async function withPlatform(p, fn) {
 }
 
 const mod = await import("./index.ts");
-const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, setHostAppUpdateFn, stCliAutoCandidates, buildWinServiceProbeScript, default: ext } = mod;
+const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, setHostAppUpdateFn, stCliAutoCandidates, ownPortFromLaunchArgs, resolveOwnPort, buildWinServiceProbeScript, default: ext } = mod;
 // Unit tests exercise THIS extension's own npm query; the host query is what production prefers.
 setHostAppUpdateFn(async () => null);
 
@@ -2208,4 +2208,116 @@ test("POST stop：助手真的停掉后才收掉 boot-log tail 会话（不留�
     srv.closeAllConnections?.();
     srv.close();
   }
+});
+
+// ---- own-port resolution + capability reasons (root cause of the wrong
+//      "missing service-tunnels/st CLI" hint on directly-started hosts) ------
+
+test("ownPortFromLaunchArgs：读启动参数里真正 bind 的端口", () => {
+  assert.equal(ownPortFromLaunchArgs(["node", "next", "start", "-p", "20341"]), 20341);
+  assert.equal(ownPortFromLaunchArgs(["node", "next", "start", "--port", "30142"]), 30142);
+  assert.equal(ownPortFromLaunchArgs(["node", "next", "start", "--port=20341"]), 20341);
+  assert.equal(ownPortFromLaunchArgs(["next", "dev", "-p30142"]), 30142);
+  assert.equal(ownPortFromLaunchArgs(["node", "server.js"], { PORT: "4100" }), 4100, "PORT env is the fallback");
+  assert.equal(ownPortFromLaunchArgs(["node", "next", "start"], {}), null, "no flag → no guess");
+  assert.equal(ownPortFromLaunchArgs(["next", "start", "-p", "0"], {}), null, "port 0 is not a listen port");
+  assert.equal(ownPortFromLaunchArgs(["next", "start", "-p", "70000"], {}), null, "out of range");
+  assert.equal(ownPortFromLaunchArgs(["next", "start", "--port="], {}), null, "empty value");
+});
+
+test("resolveOwnPort：setting > run record > launch args", () => {
+  cleanSelfRunRecord();
+  assert.deepEqual(resolveOwnPort({ piWebPort: 20341 }, [], {}), { port: 20341, source: "setting" });
+  assert.equal(resolveOwnPort({}, ["next", "start", "-p", "30142"], {}).source, "launch-args");
+  writeSelfRunRecord(20351);
+  try {
+    assert.deepEqual(resolveOwnPort({}, ["next", "start", "-p", "30142"], {}), { port: 20351, source: "run-record" });
+  } finally {
+    cleanSelfRunRecord();
+  }
+  assert.equal(resolveOwnPort({}, ["node", "x.js"], {}), null);
+});
+
+test("GET /preflight：每个不可用原因各自归因（不再一律说缺 st CLI）", async () => {
+  cleanSelfRunRecord();
+  const stCli = sandboxWrite("preflight5/st.js", "");
+  const pkgDir = fakePiWebInstall();
+  const channelStub = (channel) => async (_st, args) => {
+    if (args.includes("--prefetch-status")) return { code: 0, stdout: JSON.stringify({ channel }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  };
+
+  // 1) npx cache: no install tree to stage into → the only unsupported channel
+  const npxCfg = path.join(sandbox, "preflight5-npx");
+  fs.mkdirSync(npxCfg, { recursive: true });
+  fs.writeFileSync(path.join(npxCfg, "updater-settings.json"), JSON.stringify({ stCli, pkgDir }));
+  setSpawnRunner(channelStub("npx"));
+  let body = await (await api("GET", "preflight", null, { configDir: npxCfg })).json();
+  assert.equal(body.configured, false);
+  assert.equal(body.configuredReason, "channel-unsupported");
+  assert.equal(body.channel, "npx");
+
+  // 2) st CLI absent
+  const noCli = path.join(sandbox, "preflight5-nocli");
+  fs.mkdirSync(noCli, { recursive: true });
+  fs.writeFileSync(path.join(noCli, "updater-settings.json"), JSON.stringify({ stCli: path.join(noCli, "missing.js"), pkgDir }));
+  setSpawnRunner(channelStub("npm"));
+  body = await (await api("GET", "preflight", null, { configDir: noCli })).json();
+  assert.equal(body.configuredReason, "st-cli-missing");
+
+  // 3) no port anywhere (test runner argv has no -p) → the reason names the port
+  const noPort = path.join(sandbox, "preflight5-noport");
+  fs.mkdirSync(noPort, { recursive: true });
+  fs.writeFileSync(path.join(noPort, "updater-settings.json"), JSON.stringify({ stCli, pkgDir }));
+  body = await (await api("GET", "preflight", null, { configDir: noPort })).json();
+  assert.equal(body.configuredReason, "port-unresolved");
+  assert.equal(body.ownPort, null);
+
+  // 4) the same host with the port from its launch args is fully configured
+  const argv = process.argv;
+  process.argv = ["node", "next", "start", "-p", "20341"];
+  try {
+    body = await (await api("GET", "preflight", null, { configDir: noPort })).json();
+  } finally {
+    process.argv = argv;
+  }
+  assert.equal(body.configured, true, "launch args resolve the port without any run record");
+  assert.equal(body.configuredReason, "ok");
+  assert.equal(body.ownPort, 20341);
+  assert.equal(body.ownPortSource, "launch-args");
+});
+
+test("GET /preflight：git 检出是受支持的渠道（pi-web 自带 git 预下载/提交/回滚）", async () => {
+  cleanSelfRunRecord();
+  const cfg = path.join(sandbox, "preflight5-git");
+  fs.mkdirSync(cfg, { recursive: true });
+  fs.writeFileSync(path.join(cfg, "updater-settings.json"), JSON.stringify({
+    stCli: sandboxWrite("preflight5-git/st.js", ""),
+    pkgDir: fakePiWebInstall(),
+  }));
+  setSpawnRunner(async (_st, args) => {
+    if (args.includes("--prefetch-status")) return { code: 0, stdout: JSON.stringify({ channel: "git" }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const argv = process.argv;
+  process.argv = ["node", "next", "start", "-p", "20341"];
+  let body;
+  try {
+    body = await (await api("GET", "preflight", null, { configDir: cfg })).json();
+  } finally {
+    process.argv = argv;
+  }
+  assert.equal(body.channel, "git");
+  assert.equal(body.configured, true, "a source checkout must not be treated as an unsupported channel");
+  assert.equal(body.configuredReason, "ok");
+});
+
+test("stCli 自动发现：共享扩展根 <webRoot>/node_modules（扩展自身没有 node_modules 时）", () => {
+  const webRoot = path.join(sandbox, "webroot");
+  const updaterDir = path.join(webRoot, "extensions", "aiti-updater");
+  const shared = path.join(webRoot, "node_modules", "service-tunnels", "dist", "cli.js");
+  fs.mkdirSync(path.dirname(shared), { recursive: true });
+  fs.writeFileSync(shared, "");
+  const s = resolveSettings({ configDir: path.join(updaterDir, "config"), dir: updaterDir });
+  assert.equal(s.stCli, shared, "the shared webRoot node_modules is a valid discovery location");
 });
