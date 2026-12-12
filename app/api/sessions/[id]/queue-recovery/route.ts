@@ -139,6 +139,10 @@ export async function GET(
     }
 
     let live: WrappedSessionLike | undefined;
+    /** Launch time of the detached wrapper owning this session (0 = none known). Set only
+     *  when the registry branch resolved the live backend, so the lifetime filter below
+     *  never applies to backends reached through other paths (bridged / plain handles). */
+    let wrapperLaunchedAt = 0;
     // Detached wrapper probe first: a wrapper serves ONE client, so attaching one that is
     // already live just to answer this question would steal the connection the owning page
     // is streaming from (dev + prod share the registry). The probe is connect+close and
@@ -152,6 +156,7 @@ export async function GET(
         // queue is live in the wrapper's own process — not lost, and not ours to recover.
         if (!handle?.isAlive()) return NextResponse.json({ items: [] });
         live = handle;
+        wrapperLaunchedAt = wrapperEntry.createdAt;
       }
     }
     try {
@@ -166,7 +171,22 @@ export async function GET(
       const queue = await liveQueueOf(live);
       // Live owner, queue unreadable: answer empty. The live state path stays the authority
       // (a handle backend's get_state carries its queue; a wrapper carries pendingRecovery).
-      const items = queue ? subtractLive(loadQueue(filePath), queue).map(toPublicView) : [];
+      const entries = queue ? subtractLive(loadQueue(filePath), queue) : [];
+      // Backend-lifetime rule: the sidecar is a snapshot kept by a pi-web-side adapter, and
+      // that adapter dies with every pi-web restart. When the queue-owning backend (the
+      // detached wrapper's pi child) was launched BEFORE an entry was queued and is still
+      // alive now, the same process has held the queue continuously since the enqueue —
+      // nothing can have been lost: still-queued entries stay visible in the live queue,
+      // delivered ones are simply done. The stale snapshot is not recovery evidence; only
+      // entries older than the current wrapper lifetime (queued before it launched — the
+      // previous child, which has since died, owned them) stay recoverable. Every spawn
+      // writes a fresh registry entry (createdAt = launch time), so a relaunched wrapper
+      // correctly falls back to keeping its sidecar entries (2026-12-12 report: a follow-up
+      // queued 22s before a pi-web restart, delivered by the surviving detached pi, still
+      // popped the recovery dialog).
+      const items = entries
+        .filter((entry) => !(wrapperLaunchedAt > 0 && entry.queuedAt >= wrapperLaunchedAt))
+        .map(toPublicView);
       return NextResponse.json({ items });
     }
 
