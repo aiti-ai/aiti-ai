@@ -84,6 +84,20 @@ function permissionOptionLabel(o: { kind?: string; name?: string }, t: Translate
   return key ? t(key) : String(o.kind ?? t("sessionReq.select"));
 }
 
+/** extension_ui.* projections carry the internal method name as toolName; show a friendly label
+ *  instead (unknown methods hidden). Real tool names (Bash/Read) pass through unchanged. */
+const EXT_UI_MESSAGE_KEYS: Record<string, MessageKey> = {
+  select: "sessionReq.extUiSelect", confirm: "sessionReq.extUiConfirm", input: "sessionReq.extUiInput",
+  editor: "sessionReq.extUiEditor", open_url: "sessionReq.extUiOpenUrl",
+};
+
+function requestTagLabel(toolName: string | undefined, t: Translate): string | undefined {
+  const m = toolName?.match(/^extension_ui\.([a-z_]+)$/);
+  if (!m) return toolName;
+  const key = EXT_UI_MESSAGE_KEYS[m[1]];
+  return key ? t(key) : undefined;
+}
+
 const buttonBase = "cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50";
 const primaryButton = `${buttonBase} border-transparent bg-[#22c55e] text-white hover:bg-[#16a34a]`;
 const dangerButton = `${buttonBase} border-[color:var(--danger)] text-[color:var(--danger)]`;
@@ -166,7 +180,7 @@ export function MinimalRequestCard({ request, onRespond }: {
     const options = request.options?.length ? request.options : null;
     return (
       <CardShell width="min(480px, 92vw)" borderColor="#f59e0b88" testId="session-request-fallback-card">
-        <CardHeader icon="🔐" title={t("sessionReq.toolAuth")} toolName={request.toolName} />
+        <CardHeader icon="🔐" title={t("sessionReq.toolAuth")} toolName={requestTagLabel(request.toolName, t)} />
         {summary && (
           <div style={{ fontSize: 12, color: "var(--text)", background: "var(--bg)", borderRadius: 6, padding: "6px 8px", margin: "0 0 6px", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{summary}</div>
         )}
@@ -215,7 +229,7 @@ export function MinimalRequestCard({ request, onRespond }: {
     <CardShell width={isPlan ? "min(680px, 94vw)" : "min(560px, 92vw)"} borderColor={isPlan ? "#8b5cf688" : "#3b82f688"} testId="session-request-fallback-card" floatKey="piweb-interaction-card">
       <CardHeader icon={isPlan ? "📋" : isAsk ? "❓" : (isToolAuth || isOpenUrl) ? "🔐" : "💬"}
         title={isPlan ? t("sessionReq.planApproval") : isAsk ? t("sessionReq.needInput") : isToolAuth ? t("sessionReq.toolAuth") : isOpenUrl ? t("sessionReq.loginAuth") : t("sessionReq.interaction")}
-        toolName={request.toolName} />
+        toolName={requestTagLabel(request.toolName, t)} />
       {request.prompt && (
         <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 8, whiteSpace: "pre-wrap" }}>{request.prompt}</div>
       )}

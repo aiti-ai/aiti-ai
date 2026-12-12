@@ -44,6 +44,19 @@ function askSummary(input: unknown): string {
   return lines.length ? lines.join("\n") : JSON.stringify(input, null, 2);
 }
 
+/** extension_ui.* projections stuff the internal method name into toolName — a raw key must not
+ *  reach end users: map it to a friendly label and hide unknown methods; real tool names
+ *  (Bash/Read, etc.) pass through unchanged. Labels are Chinese, matching the card's fixed copy. */
+const EXT_UI_LABELS: Record<string, string> = {
+  select: "界面选项", confirm: "界面确认", input: "界面输入", editor: "界面编辑", open_url: "界面链接",
+};
+
+function extUiTag(toolName?: string): string | null {
+  const m = toolName?.match(/^extension_ui\.([a-z_]+)$/);
+  if (!m) return toolName ?? null;
+  return EXT_UI_LABELS[m[1]] ?? null;
+}
+
 export default function InteractionRequestCard({ request, respond }: SessionRequestCardProps) {
   const [busy, setBusy] = useState(false);
   const [planFeedback, setPlanFeedback] = useState<string | null>(null);
@@ -171,8 +184,8 @@ const buttonColors = {
         <strong style={{ fontSize: 13, color: "var(--text)" }}>
           {isPlan ? "方案审批" : isAsk ? "需要你的输入" : isToolAuth ? "工具授权" : isOpenUrl ? "登录授权" : "交互请求"}
         </strong>
-        {request.toolName && (
-          <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--accent)" }}>{request.toolName}</span>
+        {extUiTag(request.toolName) && (
+          <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--accent)" }}>{extUiTag(request.toolName)}</span>
         )}
       </div>
 
