@@ -31,6 +31,7 @@ import {
 } from "./recognize.js";
 import { FILE_ACTION_ORDER, sortFileActions } from "./file-actions.js";
 import { ACTION_ICON_NODES, resolveActionIcon, actionIconReactAttrs } from "./action-icons.js";
+import { readToolCardExpanded, toolToggleIconName } from "./tool-card-state.js";
 import { elToDom as miniToDom } from "./el-to-dom.js";
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
 import { copyText } from "@aiti-ai/ext-shared/clipboard";
@@ -128,6 +129,8 @@ export default function register(ctx) {
     openFolder: tr("files.openFolder") || "打开文件夹", // 右侧 FolderViewer（display-only，不影响 cwd）
     copy: tr("chat.copy") || "复制",
     copied: tr("chat.copied") || "已复制",
+    expand: tr("chat.expand") || "展开",
+    collapse: tr("chat.collapse") || "收起",
     copyFail: tr("chat.copyFail") || "复制失败",
     share: tr("chat.share") || "分享",
     newSession: tr("chat.newSession") || "新会话",
@@ -520,6 +523,21 @@ export default function register(ctx) {
           }, providerIconEl(a), a.label));
         } catch { return []; }
       })(),
+      // ── Tool-card fold (last in the row): label mirrors the card's current state.
+      // Close the popover before pressing the header toggle — its capture-phase outside-click
+      // guard would otherwise read the synthetic header click as an outside click. The header
+      // stays the single toggle, so core keeps its expanded-set memory across remounts.
+      view.toolHost && h("button", {
+        key: "tool-toggle", type: "button",
+        title: view.toolExpanded ? T.collapse : T.expand, style: abStyle,
+        onClick: (e) => {
+          e.stopPropagation();
+          const { root, button } = view.toolHost;
+          view.close();
+          if (!root || !button || !root.isConnected || !button.isConnected) return;
+          try { button.click(); } catch { /* card gone mid-click: nothing to toggle */ }
+        },
+      }, iconEl(toolToggleIconName(view.toolExpanded)), view.toolExpanded ? T.collapse : T.expand),
     ));
 
     // ── question 区（紧跟复制/引用）：每段一行（选项或引用单句摘要）
@@ -986,6 +1004,10 @@ export default function register(ctx) {
     const ph = (info) => {
       setRcx(info); // 渲染上下文：info.doc/win 缺省顶层（聊天零变化）
       const { paragraphId, close, text, cwd, messageRole } = info;
+      // Tool card the popover was opened from (header preview / body line / param row / diff
+      // cell). Its header toggle stays the single source of truth; the first row only proxies it.
+      // Paragraphs, standalone code blocks, selections, editor-preview containers → null.
+      const toolHost = toolCallOf(info.element);
       // 能力裁剪（aiti-editor 预览等外部容器用 caps 关掉不适用的识别器；缺失回落 feature 开关）
       const capsOf = (key) => {
         const c = info && info.caps;
@@ -1058,6 +1080,8 @@ export default function register(ctx) {
         isCode: !!isLineEl(info.element),
         isThought: !!(info.element && info.element.hasAttribute && info.element.hasAttribute("data-thinking-content")),
         isSelection: !!info.isSelection,
+        toolHost: toolHost ? { root: toolHost.root, button: toolHost.button } : null,
+        toolExpanded: toolHost ? readToolCardExpanded(toolHost.root) : false,
         element: info.element,
         hoverRects: [],
         hoverSeg: null,

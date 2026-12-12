@@ -89,6 +89,10 @@ export const ACTION_ICON_NODES = {
     P("M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"),
     P("M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"),
   ],
+  /** Collapsed → expand. Also the tool card's collapsed header chevron. */
+  "chevron-down": [P("m6 9 6 6 6-6")],
+  /** Expanded → collapse. Also the tool card's expanded header chevron. */
+  "chevron-up": [P("m18 15-6-6-6 6")],
   /** Bookmark / favorite (providers that star content; spare semantic slot). */
   bookmark: [
     P("m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"),
@@ -111,7 +115,8 @@ const hasName = (name) =>
  * @returns {{kind:"name"|"svg"|"text", value:string}|null} null = no icon, render none
  *
  * Provider-visible semantic names: copy / quote / quote-line / new-session / share /
- * file / folder-open / reveal / command / url / bookmark / code.
+ * file / folder-open / reveal / command / url / bookmark / code / chevron-down / chevron-up.
+ * The chevron names are also used by the popover's tool-card expand/collapse action.
  */
 export function resolveActionIcon(item, fallbackType) {
   const it = item || {};

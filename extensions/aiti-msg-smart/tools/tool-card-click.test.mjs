@@ -68,3 +68,11 @@ test("the header preview text opens the popover without hijacking the toggle", (
   assert.match(clientSrc, /paragraphId: `tool:\$\{tc\.root\.__aitiToolId/);
   assert.match(clientSrc, /float: true, \/\/ 行头不是行级元素，但仍钉在预览下方浮层/);
 });
+
+test("every card click path records the card and its fold state for the popover", () => {
+  // The first-row fold action exists only for tool cards: the popover resolves the host
+  // from the clicked element (header preview / body line / param row / diff cell) and reads
+  // the state the header renders — core's expanded-set memory stays authoritative.
+  assert.match(clientSrc, /const toolHost = toolCallOf\(info\.element\);/);
+  assert.match(clientSrc, /toolExpanded: toolHost \? readToolCardExpanded\(toolHost\.root\) : false/);
+});
