@@ -59,8 +59,11 @@ export function SyncDialog(p: {
   const [behind, setBehind] = useState<LogSlice>(EMPTY_SLICE);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [forceMode, setForceMode] = useState(false);
+  /** Which action is running (null = idle): drives each button's progress label. */
+  const [running, setRunning] = useState<null | "pull" | "push" | "both" | "force">(null);
+  const busy = running !== null;
+  /** Command line of the last attempt — the "@ AI" report names what actually ran. */
+  const attemptedRef = useRef("");
   const [error, setError] = useState<string | null>(null);
   const [handoffNote, setHandoffNote] = useState<string | null>(null);
   const [sha, setSha] = useState<string | null>(null);
@@ -119,11 +122,16 @@ export function SyncDialog(p: {
   const aheadCount = Math.max(meta?.ahead ?? 0, aheadRows.filter((row: any) => row.sha).length);
   const behindCount = Math.max(meta?.behind ?? 0, behindRows.filter((row: any) => row.sha).length);
   // Diverged (both directions) → pull first, then push; a lone direction → that one only.
+  // Diverged (both directions) → every action is offered separately: pull only (rebase local
+  // commits onto upstream, no push), force push (overwrite upstream after a dated backup), or
+  // pull-then-push. A lone direction → just that one.
   const both = aheadCount > 0 && behindCount > 0;
+  const pullPlan: SyncPlan = { pull: both ? "rebase" : "ff-only", push: false };
+  const pushPlan: SyncPlan = { pull: null, push: true };
   const plan: SyncPlan = both
     ? { pull: "rebase", push: true }
-    : aheadCount > 0 ? { pull: null, push: true }
-      : behindCount > 0 ? { pull: "ff-only", push: false }
+    : aheadCount > 0 ? pushPlan
+      : behindCount > 0 ? pullPlan
         : { pull: null, push: false };
 
   const title = both ? ct("git.syncTitle") : plan.push ? ct("git.pushTitle") : ct("git.pullTitle");
@@ -133,19 +141,22 @@ export function SyncDialog(p: {
       : behindCount > 0 ? ct("git.pullConfirm", { count: behindCount })
         : ct("git.syncUpToDate");
   const actionLabel = both ? ct("git.pullThenPush") : plan.push ? ct("git.pushTitle") : ct("git.pullTitle");
-  const busyLabel = both ? ct("git.syncing") : plan.push ? ct("git.pushing") : ct("git.pulling");
+  const pullLabel = both ? ct("git.pullOnly") : ct("git.pullTitle");
 
-  const confirm = useCallback(() => {
-    if (busy || (!plan.push && !plan.pull)) return;
-    setBusy(true); setError(null); setHandoffNote(null);
-    void p.onRun(plan).then((err) => {
-      if (err) { setError(err); setBusy(false); return; }
+  const run = useCallback((next: SyncPlan, mode: "pull" | "push" | "both") => {
+    if (busy || (!next.pull && !next.push)) return;
+    attemptedRef.current = mode === "both" ? "git pull --rebase --autostash && git push"
+      : mode === "push" ? "git push"
+        : next.pull === "rebase" ? "git pull --rebase --autostash" : "git pull --ff-only";
+    setRunning(mode); setError(null); setHandoffNote(null);
+    void p.onRun(next).then((err) => {
+      if (err) { setError(err); setRunning(null); return; }
       p.onClose();
     }, (e) => {
       setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
+      setRunning(null);
     });
-  }, [busy, plan, p]);
+  }, [busy, p]);
 
   /** Dated backup branch name: the upstream tip parked before a force push overwrites it. */
   const backupName = () => {
@@ -166,13 +177,14 @@ export function SyncDialog(p: {
       danger: true,
     }).then((ok) => {
       if (!ok) return;
-      setBusy(true); setForceMode(true); setError(null); setHandoffNote(null);
+      attemptedRef.current = `git fetch origin; git branch ${backup} <upstream>; git push origin ${backup}; git push --force-with-lease`;
+      setRunning("force"); setError(null); setHandoffNote(null);
       void p.onForce(backup).then((err) => {
-        if (err) { setError(err); setBusy(false); setForceMode(false); return; }
+        if (err) { setError(err); setRunning(null); return; }
         p.onClose();
       }, (e) => {
         setError(e instanceof Error ? e.message : String(e));
-        setBusy(false); setForceMode(false);
+        setRunning(null);
       });
     });
   }, [busy, behindCount, meta, p]);
@@ -181,20 +193,18 @@ export function SyncDialog(p: {
    *  the dialog so the input box is reachable. */
   const askAi = useCallback(() => {
     if (!error) return;
-    const action = plan.pull && plan.push ? "git pull --rebase --autostash && git push"
-      : plan.push ? "git push" : "git pull --ff-only";
     const text = buildSyncFailureText({
       repo: meta?.repo || p.root,
       branch: meta?.branch || "",
       upstream: meta?.upstream || "",
       ahead: aheadCount,
       behind: behindCount,
-      action,
+      action: attemptedRef.current,
       error,
     }, escalateLang(locale));
     if (handoffToComposer(text, extSvc)) p.onClose();
     else setHandoffNote(ct("git.aiHandoffFail"));
-  }, [error, plan, meta, aheadCount, behindCount, p, locale]);
+  }, [error, meta, aheadCount, behindCount, p, locale]);
 
   // Esc: close the commit card first, then the dialog (never while the sync is running).
   const closeRef = useRef(p.onClose);
@@ -300,24 +310,32 @@ export function SyncDialog(p: {
             </div>
           ) : null}
           {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
-          <div style={{ display: "flex", gap: 6 }}>
-            <span style={{ flex: 1 }} />
-            {behindCount > 0 ? (
-              <button type="button" disabled={busy} onClick={force} title={ct("git.forcePushTitle")}
-                style={{ height: 27, padding: "0 10px", borderRadius: 7, fontSize: 11, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
-                  background: "transparent", color: "var(--danger, #ef4444)", border: "1px solid color-mix(in srgb, var(--danger, #ef4444) 45%, var(--border))", opacity: busy ? 0.6 : 1 }}>
-                {forceMode ? ct("git.forcePushing") : ct("git.forcePush")}
-              </button>
-            ) : null}
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" as const, justifyContent: "flex-end" }}>
             <button type="button" disabled={busy} onClick={p.onClose}
               style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", height: 27, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}>
               {ct("files.cancel")}
             </button>
-            <button type="button" disabled={busy || (!plan.push && !plan.pull)} onClick={confirm}
-              style={{ minWidth: 92, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
-                background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy || (!plan.push && !plan.pull) ? 0.6 : 1 }}>
-              {busy && !forceMode ? busyLabel : actionLabel}
-            </button>
+            {behindCount > 0 ? (
+              <button type="button" disabled={busy} onClick={() => run(pullPlan, "pull")} title={ct("git.pullOnlyTitle")}
+                style={{ height: 27, padding: "0 10px", borderRadius: 7, fontSize: 11, cursor: busy ? "not-allowed" : "pointer",
+                  background: "transparent", color: "var(--text)", border: "1px solid var(--border)", opacity: busy ? 0.6 : 1 }}>
+                {running === "pull" ? ct("git.pulling") : pullLabel}
+              </button>
+            ) : null}
+            {behindCount > 0 ? (
+              <button type="button" disabled={busy} onClick={force} title={ct("git.forcePushTitle")}
+                style={{ height: 27, padding: "0 10px", borderRadius: 7, fontSize: 11, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
+                  background: "transparent", color: "var(--danger, #ef4444)", border: "1px solid color-mix(in srgb, var(--danger, #ef4444) 45%, var(--border))", opacity: busy ? 0.6 : 1 }}>
+                {running === "force" ? ct("git.forcePushing") : ct("git.forcePush")}
+              </button>
+            ) : null}
+            {aheadCount > 0 ? (
+              <button type="button" disabled={busy} onClick={() => run(plan, both ? "both" : "push")}
+                style={{ minWidth: 92, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
+                  background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy ? 0.6 : 1 }}>
+                {running === "both" ? ct("git.syncing") : running === "push" ? ct("git.pushing") : actionLabel}
+              </button>
+            ) : null}
           </div>
         </div>
 
