@@ -103,32 +103,28 @@ async function runCommand(options, {
       return 0;
     }
     case "update":
-      return runUpdate({
-        check: options.check,
-        download: options.download,
-        commit: options.commit,
-        rollback: options.rollback,
-        prefetchStatus: options.prefetchStatus,
-        clean: options.clean,
-        json: options.json,
-        wait: options.wait,
-        to: options.to,
-        keep: options.keep,
-        ref: options.ref,
-        build: options.build,
-        registry: options.registry,
-        smoke: options.smoke,
-        currentVersion: getPackageVersion(pkgDir),
+      return runUpdate(buildUpdateRunOptions(options, {
         pkgDir,
+        currentVersion: getPackageVersion(pkgDir),
         listRecords: list,
         formatRecord: records.formatRunRecord,
         log,
         error,
-      });
+      }));
     default:
       error(`Unknown command: ${options.command}`);
       return 1;
   }
 }
 
-module.exports = { getPackageVersion, runCommand, stopServer };
+/** Options forwarded from the parsed command line into runUpdate.
+ *
+ *  A hand-written field list silently dropped every new update flag (the git
+ *  channel's --install-cmd/--dist-dir/--build-env/--mode parsed fine and then
+ *  vanished), so the parsed object is spread instead and only the runtime
+ *  dependencies are overridden. */
+function buildUpdateRunOptions(options, deps) {
+  return { ...options, ...deps };
+}
+
+module.exports = { getPackageVersion, runCommand, stopServer, buildUpdateRunOptions };
