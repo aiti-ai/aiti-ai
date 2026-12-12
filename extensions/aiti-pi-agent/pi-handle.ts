@@ -641,6 +641,15 @@ export class PiSpawnHandle extends RpcChildHost {
     }
 
     const ov = opts.launchOverride;
+    // The browser's i18n choice rides along as the generic UI-locale env (pi-locale cookie →
+    // proxy.ts stash on globalThis, same process), so pi-side i18n (pi-subagents dialog
+    // strings) follows the language the operator actually looks at. Only the web locales the
+    // consumers understand (en/zh) are forwarded; before the first page load it stays unset
+    // and consumers fall to their own default.
+    const uiLocale = typeof (globalThis as Record<string, unknown>).__piWebUiLocale === "string"
+      ? ((globalThis as Record<string, unknown>).__piWebUiLocale as string)
+      : "";
+    const forwardUiLocale = /^(en|zh)/i.test(uiLocale) ? { PI_WEB_LOCALE: uiLocale } : {};
     const launchBase = {
       defaultCommand: resolved.runner,
       command: ov?.command?.trim() || spawnCommand("aiti-pi-agent") || undefined,
@@ -648,7 +657,7 @@ export class PiSpawnHandle extends RpcChildHost {
       env: agentSpawnEnv({
         cli: spec.pathBin,
         governance: governanceEnv,
-        extra: { ...opts.env, ...(uiSocketPath ? { PI_RPC_UI_SOCKET: uiSocketPath } : {}) },
+        extra: { ...opts.env, ...forwardUiLocale, ...(uiSocketPath ? { PI_RPC_UI_SOCKET: uiSocketPath } : {}) },
         extId: "aiti-pi-agent",
         envList: spawnEnvList("aiti-pi-agent"),
         sessionId: recordId,
