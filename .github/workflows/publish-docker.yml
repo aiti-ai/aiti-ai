@@ -48,6 +48,28 @@ on:
         required: false
         default: false
         type: boolean
+  workflow_call:
+    inputs:
+      version_tag:
+        description: "Version tag (e.g. v0.22.1-aiti.2) for image tags; default: ref name"
+        required: false
+        default: ""
+        type: string
+      npm_registry:
+        description: "@aiti-ai/* dependency registry for in-image installs"
+        required: false
+        default: "npmjs"
+        type: string
+      readme_only:
+        description: "Only sync the Docker Hub README (skip gate + builds)"
+        required: false
+        default: false
+        type: boolean
+      mirror_only:
+        description: "Only byte-faithfully mirror existing Hub tags to Aliyun ACR (skip gate + builds)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read

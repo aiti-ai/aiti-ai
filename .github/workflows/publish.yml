@@ -45,6 +45,29 @@ on:
         options:
           - "probe"
           - "release"
+  # Called twice by release-all.yml: npm_only for step ②, image_only for step ④.
+  workflow_call:
+    inputs:
+      image_only:
+        description: "Only build the container image (skip the npm publish)"
+        required: false
+        default: false
+        type: boolean
+      npm_only:
+        description: "Only publish the npm package (skip the container job)"
+        required: false
+        default: false
+        type: boolean
+      image_tag:
+        description: "Version to derive the core base image from"
+        required: false
+        default: ""
+        type: string
+      image_only_tags:
+        description: "image_only: probe (scratch tag) or release (tags of image_tag)"
+        required: false
+        default: "probe"
+        type: string
 
 permissions:
   contents: read
