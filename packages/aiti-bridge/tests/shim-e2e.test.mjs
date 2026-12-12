@@ -1,7 +1,9 @@
 /**
  * aiti-mcp-shim 端到端测试（node --test；依赖本机真实服务）：
  *   独立桥 127.0.0.1:8777（systemd aiti-bridge）/ pi-web dev（默认 3001，本机经 AITI_E2E_DEV_PORT 指向 30142）（/dev basePath）/
- *   pi-web prod（默认 3002，经 AITI_E2E_PROD_PORT 指向 20341）。任一未启动则对应用例失败（视为环境问题非代码问题）。
+ *   pi-web prod (default 3002; real 20341 via AITI_E2E_PROD_PORT). Ports resolve via
+ *   AITI_E2E_* → AITI_DEV_PORT / AITI_PROD_PORT → 3001/3002; when an instance is unreachable
+ *   its cases SKIP (environment gap, not a code regression).
  *
  * 覆盖：AITI_BRIDGE_URL 各种写法（裸 origin / basePath / 完整端点 / 少写 /mcp）协商、
  * initialize 转发、通知静默转发、tools/list 透传 + aiti_shim_status 合并、
@@ -90,11 +92,11 @@ function fetchSyncGet(url) {
   const [code, redirect] = out.trim().split("\n");
   return { status: Number(code) || 0, headers: { get: (n) => (n.toLowerCase() === "location" ? redirect : null) }, ok: code.startsWith("2") };
 }
-// Ports default to the sanitized generic values (3001/3002); the real machines
-// set AITI_E2E_DEV_PORT / AITI_E2E_PROD_PORT (30142 / 20341) — same contract as
-// extensions/_shared/reload-instances.mjs.
-const DEV_PORT = process.env.AITI_E2E_DEV_PORT ?? "3001";
-const PROD_PORT = process.env.AITI_E2E_PROD_PORT ?? "3002";
+// Ports: explicit AITI_E2E_* wins, then the machine-standard AITI_DEV_PORT /
+// AITI_PROD_PORT (the real instances here: 30142 / 20341), then the sanitized
+// generic values (3001 / 3002) — same contract as extensions/_shared/reload-instances.mjs.
+const DEV_PORT = process.env.AITI_E2E_DEV_PORT ?? process.env.AITI_DEV_PORT ?? "3001";
+const PROD_PORT = process.env.AITI_E2E_PROD_PORT ?? process.env.AITI_PROD_PORT ?? "3002";
 const DEV_ORIGIN = `http://127.0.0.1:${DEV_PORT}`;
 const PROD_ORIGIN = `http://127.0.0.1:${PROD_PORT}`;
 const DEV_BASE = process.env.AITI_E2E_DEV_BASE ?? detectBase(`${DEV_ORIGIN}`, "/dev");
@@ -112,6 +114,12 @@ for (const warmUrl of [
   try { await fetch(warmUrl, { method: "GET", signal: AbortSignal.timeout(60000) }); } catch { /* instance down → cases degrade/skip as designed */ }
 }
 
+// Live-instance cases degrade to self-check mode (serverInfo "aiti-shim") when the
+// instance is down — an environment gap, not a code regression, so skip instead of fail.
+const reachable = async (origin) => {
+  try { await fetch(origin, { method: "GET", signal: AbortSignal.timeout(2500) }); return true; } catch { return false; }
+};
+
 for (const t of [
   { label: "独立桥裸 origin（8777）", url: "http://127.0.0.1:8777", expect: "http://127.0.0.1:8777/aiti/mcp" },
   { label: "独立桥带 /aiti", url: "http://127.0.0.1:8777/aiti", expect: "http://127.0.0.1:8777/aiti/mcp" },
@@ -122,7 +130,13 @@ for (const t of [
   { label: "pi-web dev 裸 origin（basePath 变体探测）", url: `${DEV_ORIGIN}`, expect: `${DEV_ORIGIN}${DEV_BASE}/api/extensions/aiti-devtools/mcp/mcp` },
   { label: "pi-web prod 裸 origin（prod:${PROD_PORT}）", url: `${PROD_ORIGIN}`, expect: `${PROD_ORIGIN}${PROD_BASE}/api/extensions/aiti-devtools/mcp/mcp` },
 ]) {
-  test("e2e 协商+全链路：" + t.label, async () => {
+  test("e2e 协商+全链路：" + t.label, async (t2) => {
+    const origins = ["http://127.0.0.1:8777", DEV_ORIGIN, PROD_ORIGIN];
+    const live = origins.some((o) => t.url === o || t.url.startsWith(o + "/"));
+    if (live && !(await reachable(new URL(t.url).origin))) {
+      t2.skip(`live instance not reachable: ${t.url}`);
+      return;
+    }
     const sh = // Generous probe budget: the matrix cases hit the REAL dev instance, whose lazy
     // route compilation under full-suite parallel load can exceed the 5s default and
     // push the shim into degraded self-check mode (init answers as aiti-shim).
