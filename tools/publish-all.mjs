@@ -8,7 +8,7 @@
 //   - 仓根 pi 插件：pi-models-combo、pi-subagents、pi-git-trace、pi-ext/*（plan-sandbox 等）
 //   - private 包（如 pi-ext/qoder-private）保持 private：adopt 不改名不去 private，发布阶段自动跳过
 // 用法：
-//   node tools/publish-all.mjs [--dry-run] [--only <dir>,...] [--bump patch|minor|major]
+//   node tools/publish-all.mjs [--dry-run] [--only <dir>,...] [--bump]   # --bump: relax skip checks only (never rewrites versions)
 //   --only 匹配目录短名（pi-web-ext 下为目录名；插件为包目录名，如 pi-models-combo、plan-sandbox）
 // 首次使用先把各包 package.json 的 name 改为 @aiti-ai/<name> 并去掉需要发布的包的 private：
 //   node tools/publish-all.mjs --adopt   # 只做改名/去 private 预处理，不发布（private 包不动）
@@ -55,6 +55,8 @@ const opt = (f) => {
 const DRY = has("--dry-run");
 const ADOPT = has("--adopt");
 const ONLY = opt("--only") ? opt("--only").split(",").map((s) => s.trim()) : null;
+// Legacy escape hatch: relaxes the skip checks only. Versions are bumped locally, tested and
+// committed before publishing (see the refusal in the per-package loop).
 const BUMP = opt("--bump");
 // 治理逃生口：缺协议声明也强行发布（详见 docs/pi-web-ext-protocol.md）
 const ALLOW_MISSING_PROTOCOL = has("--allow-missing-protocol");
