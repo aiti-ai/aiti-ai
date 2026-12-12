@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-updater",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "pi-web host upgrade panel — version state, two-phase (prefetch → commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
   "displayNameI18n": {
     "en": "Updater"
@@ -40,6 +40,6 @@
     "@aiti-ai/ext-shared": "^0.1.25"
   },
   "license": "MIT",
-  "contentHash": "9b51f58836a0e0db",
+  "contentHash": "53110bfc686687fe",
   "demoMarker": "aiti.8 — systemd service upgrade target"
 }
