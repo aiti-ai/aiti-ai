@@ -1,0 +1,206 @@
+/**
+ * pi-cmd-log store: append-only JSONL index per session, tee output files,
+ * persistence of pi's own truncated-output temp files, lazy retention cleanup,
+ * and multi-level readback.
+ *
+ * Layout (all under cmdLogsDir(), 0700 dirs / 0600 files):
+ *   index/<sessionId>.jsonl   one JSON line per finalized bash call
+ *   outputs/<id>.log          tee captures and persisted pi temp files
+ *   .last-clean               cleanup marker (epoch ms)
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, promises as fsp } from "node:fs";
+import { join } from "node:path";
+import { cmdLogsDir, indexDir, outputsDir } from "./paths.ts";
+
+export interface TeeLog {
+  path: string;
+  bytes: number;
+}
+
+export interface CmdLogEntry {
+  ts: string;
+  sessionId: string;
+  cwd: string;
+  toolCallId: string;
+  /** What the model asked for. */
+  command: string;
+  /** What actually ran (tee-rewritten, or equal to command). */
+  wrapped: string;
+  exitCode: number | null;
+  isError: boolean;
+  durationMs?: number;
+  truncated: boolean;
+  teeLogs: TeeLog[];
+  /** pi's own temp file with the full output, when it truncated. */
+  piTempFile?: string;
+  /** Persistent copy of piTempFile made by this plugin. */
+  savedOutput?: string;
+  /** First part of the model-visible output. */
+  outputPreview: string;
+}
+
+const DIR_MODE = 0o700;
+const FILE_MODE = 0o600;
+const CLEAN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const INDEX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OUTPUTS_MAX_BYTES = 500 * 1024 * 1024;
+const OUTPUTS_MIN_KEEP = 50;
+
+function safeSegment(value: string): string {
+  const cleaned = value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+  return cleaned || "unknown";
+}
+
+export async function ensureDirs(): Promise<void> {
+  await fsp.mkdir(indexDir(), { recursive: true, mode: DIR_MODE });
+  await fsp.mkdir(outputsDir(), { recursive: true, mode: DIR_MODE });
+}
+
+/** New tee log path for one insertion. */
+export function newTeePath(seq: number): string {
+  const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}-${seq}`;
+  return join(outputsDir(), `${id}.log`);
+}
+
+/** Deterministic persistent path for a pi temp file copy. */
+export function plannedPersistPath(toolCallId: string): string {
+  const hash = createHash("sha1").update(toolCallId).digest("hex").slice(0, 12);
+  return join(outputsDir(), `pi-${Date.now().toString(36)}-${hash}.log`);
+}
+
+/** Copy pi's temp file; failures are swallowed (the index still points at the source). */
+export async function copyPiTempFile(src: string, dest: string): Promise<void> {
+  try {
+    await fsp.copyFile(src, dest);
+    await fsp.chmod(dest, FILE_MODE);
+  } catch {
+    /* best effort: /tmp may already be gone, disk may be full */
+  }
+}
+
+export async function statTeeLogs(paths: string[]): Promise<TeeLog[]> {
+  const out: TeeLog[] = [];
+  for (const path of paths) {
+    try {
+      const st = await fsp.stat(path);
+      out.push({ path, bytes: st.size });
+    } catch {
+      out.push({ path, bytes: 0 });
+    }
+  }
+  return out;
+}
+
+// One writer chain per process: parallel tool calls must not interleave lines.
+let writeChain: Promise<void> = Promise.resolve();
+
+export function appendIndex(entry: CmdLogEntry): Promise<void> {
+  const file = join(indexDir(), `${safeSegment(entry.sessionId)}.jsonl`);
+  const line = `${JSON.stringify(entry)}\n`;
+  writeChain = writeChain
+    .then(async () => {
+      await ensureDirs();
+      await fsp.appendFile(file, line, { mode: FILE_MODE });
+    })
+    .catch(() => {
+      /* logging must never break the tool call */
+    });
+  return writeChain;
+}
+
+/** Read one session's index; malformed/partial lines are skipped. */
+export async function readIndex(sessionId: string): Promise<CmdLogEntry[]> {
+  let raw: string;
+  try {
+    raw = await fsp.readFile(join(indexDir(), `${safeSegment(sessionId)}.jsonl`), "utf8");
+  } catch {
+    return [];
+  }
+  const entries: CmdLogEntry[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === "object") entries.push(parsed as CmdLogEntry);
+    } catch {
+      /* crash-torn half line */
+    }
+  }
+  return entries;
+}
+
+export interface Readback {
+  content: string;
+  source: "tee" | "pi-temp" | "preview";
+  paths: string[];
+}
+
+/** Three-level readback: tee captures > persisted pi temp file > preview. */
+export async function readback(entry: CmdLogEntry): Promise<Readback> {
+  const teePaths = (entry.teeLogs ?? []).map((t) => t.path).filter((p) => existsSync(p));
+  if (teePaths.length) {
+    const parts: string[] = [];
+    for (const path of teePaths) {
+      try {
+        parts.push(await fsp.readFile(path, "utf8"));
+      } catch {
+        /* unreadable file: skip */
+      }
+    }
+    if (parts.length) return { content: parts.join(""), source: "tee", paths: teePaths };
+  }
+  if (entry.savedOutput && existsSync(entry.savedOutput)) {
+    try {
+      return { content: await fsp.readFile(entry.savedOutput, "utf8"), source: "pi-temp", paths: [entry.savedOutput] };
+    } catch {
+      /* fall through */
+    }
+  }
+  // Before the async copy lands (or when it failed), pi's own temp file may still exist.
+  if (entry.piTempFile && existsSync(entry.piTempFile)) {
+    try {
+      return { content: await fsp.readFile(entry.piTempFile, "utf8"), source: "pi-temp", paths: [entry.piTempFile] };
+    } catch {
+      /* fall through */
+    }
+  }
+  return { content: entry.outputPreview ?? "", source: "preview", paths: [] };
+}
+
+/** Lazy retention: at most once per CLEAN_INTERVAL_MS, triggered by index writes. */
+export async function cleanupIfDue(now = Date.now()): Promise<boolean> {
+  const marker = join(cmdLogsDir(), ".last-clean");
+  try {
+    const last = Number(await fsp.readFile(marker, "utf8"));
+    if (Number.isFinite(last) && now - last < CLEAN_INTERVAL_MS) return false;
+  } catch {
+    /* first run */
+  }
+  await ensureDirs();
+  await fsp.writeFile(marker, String(now), { mode: FILE_MODE });
+
+  // Index files older than the TTL.
+  for (const name of await fsp.readdir(indexDir()).catch(() => [] as string[])) {
+    const path = join(indexDir(), name);
+    const st = await fsp.stat(path).catch(() => null);
+    if (st && now - st.mtimeMs > INDEX_TTL_MS) await fsp.rm(path, { force: true });
+  }
+
+  // Outputs over the size budget: oldest first, always keep the newest N.
+  const files: { path: string; size: number; mtimeMs: number }[] = [];
+  for (const name of await fsp.readdir(outputsDir()).catch(() => [] as string[])) {
+    const path = join(outputsDir(), name);
+    const st = await fsp.stat(path).catch(() => null);
+    if (st?.isFile()) files.push({ path, size: st.size, mtimeMs: st.mtimeMs });
+  }
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let total = files.reduce((sum, f) => sum + f.size, 0);
+  let idx = 0;
+  while (total > OUTPUTS_MAX_BYTES && files.length - idx > OUTPUTS_MIN_KEEP) {
+    await fsp.rm(files[idx].path, { force: true });
+    total -= files[idx].size;
+    idx++;
+  }
+  return true;
+}
