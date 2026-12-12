@@ -50,6 +50,7 @@ export function createGitOpsApi({ apiUrl = (p) => p, fetchImpl = (...a) => fetch
     stashDrop: (cwd, index) => call("/stash/drop", { cwd, index }),
     stashBranch: (cwd, index, name) => call("/stash/branch", { cwd, index, name }),
     push: (cwd, opts) => call("/push", { cwd, ...opts }),
+    fetch: (cwd, remote) => call("/fetch", { cwd, remote }),
     pull: (cwd, mode, opts) => call("/pull", { cwd, mode, ...(opts && typeof opts === "object" ? opts : {}) }),
     // history surface (aiti-git-history plan §4)
     history: (cwd, opts) => call("/history", { cwd, ...(opts && typeof opts === "object" ? opts : {}) }),

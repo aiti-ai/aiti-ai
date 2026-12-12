@@ -1012,13 +1012,17 @@ async function currentBranch(repo: string): Promise<string> {
   }
 }
 
-export async function gitPush(cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean }): Promise<{ ok: true; output: string }> {
+export async function gitPush(cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean; force?: boolean }): Promise<{ ok: true; output: string }> {
   const repo = await repoRoot(cwd);
   return queueRepo(repo, async () => {
     const remote = assertSafeRef(opts.remote || "origin", "remote");
     const branch = assertSafeRef(opts.branch || (await currentBranch(repo)), "branch");
     const hasUpstream = await run(repo, ["rev-parse", "--abbrev-ref", "@{upstream}"], 15_000).then(() => true, () => false);
     const args = ["push", "--atomic"];
+    // Force path (history rewrite): --force-with-lease instead of bare --force — if the upstream
+    // moved after our last fetch the push is refused instead of silently clobbering it. The caller
+    // fetches first, so the lease compares against the real remote tip.
+    if (opts.force) args.push("--force-with-lease");
     if (opts.setUpstream || !hasUpstream) args.push("-u", remote, branch);
     else args.push(remote, branch);
     let out = "";

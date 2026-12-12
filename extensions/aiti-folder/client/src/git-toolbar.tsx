@@ -182,6 +182,33 @@ export function GitBar(p: {
     }
   }, [syncBusy, api, root, git, p.onChanged]);
 
+  /** Force push (history rewrite): fetch first (the backup must capture the real upstream tip and
+   *  --force-with-lease compares against it) → backup/<date> at the upstream tip → push the backup
+   *  → force push the branch itself. Any step failing aborts before the overwrite. */
+  const runForcePush = useCallback(async (backupName: string): Promise<string | null> => {
+    if (syncBusy) return null;
+    setSyncBusy(true); setError(null);
+    try {
+      const f = await api.fetch(root, "origin");
+      if (f.status !== 200) return f.data?.error ?? "HTTP " + f.status;
+      const r0 = await api.refs(root);
+      const up = String(r0.data?.branchMeta?.[String(r0.data?.current || "")]?.up || "");
+      if (!up) return ct("git.forcePushNoUpstream");
+      const mk = await api.branchCreate(root, backupName, up, false);
+      if (mk.status !== 200) return mk.data?.error ?? "HTTP " + mk.status;
+      const bp = await api.push(root, { remote: "origin", branch: backupName });
+      if (bp.status !== 200) return bp.data?.error ?? "HTTP " + bp.status;
+      const fp = await api.push(root, { force: true });
+      if (fp.status !== 200) return fp.data?.error ?? "HTTP " + fp.status;
+      setToast(ct("git.forcePushDone", { backup: backupName }));
+      git.refresh();
+      p.onChanged?.();
+      return null;
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncBusy, api, root, git, p.onChanged]);
+
   if (git.avail !== true || !git.refs?.current) return null;
 
   return (
@@ -309,7 +336,7 @@ export function GitBar(p: {
         <CommitPlanDialog root={root} git={git} onClose={() => setPlanOpen(false)} />
       ) : null}
       {syncOpen ? (
-        <SyncDialog root={root} onRun={runSyncPlan} onClose={() => setSyncOpen(false)} />
+        <SyncDialog root={root} onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncOpen(false)} />
       ) : null}
     </div>
   );
