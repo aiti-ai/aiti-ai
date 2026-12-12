@@ -19,6 +19,15 @@ outputs:
 | `aiti_codehub_providers` | 平台清单 + 已配置账号（`platforms` / `instances`，属多账号必先查） |
 | `aiti_codehub_repos` | 列出/搜索仓库（可给 `namespace`：云效代码组 / GitHub org / Gitee 组织 / GitLab group） |
 | `aiti_codehub_branches` | 列出/搜索某仓库的分支（`repoPath` 必填，`repoId` 可选） |
+| `aiti_codehub_prs` | 列 Pull Request / MR（`repoPath` + `state` open/closed/all，可选 `keyword` / `author`） |
+| `aiti_codehub_pr` | PR 详情（描述、分支对、合并状态；`comments: true` 带评论） |
+| `aiti_codehub_pr_create` | 从分支创建 PR（需 `confirm: true`，默认 feature 关闭） |
+| `aiti_codehub_pr_merge` | 合并 PR（`mergeMethod`: merge/squash/rebase；需 `confirm: true`，默认 feature 关闭） |
+| `aiti_codehub_pr_state` | 关闭/重开 PR（需 `confirm: true`，默认 feature 关闭） |
+| `aiti_codehub_pr_comment` | 给 PR 发对话评论（需 `confirm: true`，默认 feature 关闭） |
+| `aiti_codehub_discussions` | 列 GitHub Discussions（仅 GitHub） |
+| `aiti_codehub_discussion` | Discussion 详情 + 可选评论（仅 GitHub） |
+| `aiti_codehub_discussion_comment` | 给 Discussion 发评论（GraphQL；需 `confirm: true`，默认 feature 关闭） |
 
 ## 多账号（先查实例）
 
@@ -37,6 +46,14 @@ UI 里选择器按平台分组显示（`云效 / 个人云效 / 公司云效`）
 - **GitHub**：命名空间是 org 或用户名；`repoPath` = `owner/repo`。
 - **Gitee**：命名空间是组织或用户名；`repoPath` = `owner/repo`。
 - **GitLab**：命名空间是 group；`repoPath` = `group/subgroup/project`（含斜杠）。
+
+## PR / Discussions
+
+- PR / MR 读写支持 GitHub、Gitee、GitLab、Gitea；Discussions 仅 GitHub。
+- 列表条目的 `kind: "pr"`，`pr` 字段带分支对 / draft / merged / ±行数（平台给什么填什么）。
+- `state: "closed"` 在各平台都**含已合并**（provider 内部归一）。
+- 写工具受 `tool.<name>` feature 门控（默认关），且必须 `confirm: true`；用户没明确要求时不要做写操作。
+- 合并前先 `aiti_codehub_pr` 看 mergeable / 冲突状态；合并不可逆，确认用户意图。
 
 ## 克隆（UI 动作）
 

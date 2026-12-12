@@ -81,6 +81,7 @@ function summary(item: ForgeWorkItem) {
     id: item.id,
     key: item.key,
     number: item.number,
+    kind: item.kind || "issue",
     title: item.title,
     type: item.type,
     status: item.status,
@@ -90,6 +91,7 @@ function summary(item: ForgeWorkItem) {
     url: item.webUrl,
     scope: item.scope,
     updatedAt: item.updatedAt,
+    ...(item.pr ? { pr: item.pr } : {}),
   };
 }
 
@@ -458,6 +460,355 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
             workItemIds: Array.isArray(params?.workItemIds) ? params.workItemIds.map(String) : undefined,
           });
           return ok({ ok: true, mr });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    /* ───────── pull requests ───────── */
+    {
+      name: "aiti_codehub_prs",
+      label: "aiti_codehub_prs",
+      description:
+        "List pull requests / merge requests of a repository (GitHub / Gitee / GitLab / Gitea). Read-only. " +
+        "Returns normalized items with kind=pr, branch pair, merged/draft flags and ±line stats when the platform exposes them.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          state: { type: "string", description: "open | closed | all (default all; closed includes merged)" },
+          keyword: { type: "string" },
+          author: { type: "string" },
+          page: { type: "number" },
+          pageSize: { type: "number" },
+        },
+      },
+      async execute(_id, params) {
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.listPullRequests) return fail({ ok: false, error: "provider does not support pull requests" });
+          const cfg = await cfgOf(inst);
+          const st = params?.state;
+          const page = await p.code.listPullRequests(cfg, p.httpFor(cfg), repoOf(params), {
+            state: st === "open" || st === "closed" || st === "all" ? st : undefined,
+            keyword: params?.keyword ? String(params.keyword) : undefined,
+            author: params?.author ? String(params.author) : undefined,
+            page: Number(params?.page || 1) || 1,
+            pageSize: Number(params?.pageSize || getStore().global().pageSize) || 50,
+          });
+          return ok({ ok: true, total: page.total, hasMore: page.hasMore, items: page.items.map(summary) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_pr",
+      label: "aiti_codehub_pr",
+      description: "Get one pull request / merge request (description, branch pair, merge state) and optionally its conversation comments. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "id"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          id: { type: "string", description: "PR/MR number (platform key)" },
+          comments: { type: "boolean", description: "Include conversation comments (default false)" },
+        },
+      },
+      async execute(_id, params) {
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.getPullRequest) return fail({ ok: false, error: "provider does not support pull requests" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const repo = repoOf(params);
+          const id = String(params?.id || "");
+          const pr = await p.code.getPullRequest(cfg, http, repo, id);
+          let comments;
+          if (params?.comments && p.code.pullRequestComments) comments = await p.code.pullRequestComments(cfg, http, repo, id);
+          getStore().addRecent({ provider: inst.id, kind: "workitem", id: pr.id, label: `#${pr.key} ${pr.title}`, sub: repo.path, scopeKind: "repo", scopeId: repo.path, itemKind: "pr" });
+          return ok({ ok: true, item: { ...summary(pr), description: pr.description, creator: pr.creator, createdAt: pr.createdAt, comments } });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_pr_comment",
+      label: "aiti_codehub_pr_comment",
+      description: "Post a conversation comment on a pull request / merge request. Remote write: requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "id", "body"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          id: { type: "string" },
+          body: { type: "string" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for pull request writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.addPullRequestComment) return fail({ ok: false, error: "provider does not support pull request comments" });
+          const text = String(params?.body || "").trim();
+          if (!text) return fail({ ok: false, error: "body is required" });
+          const cfg = await cfgOf(inst);
+          const comment = await p.code.addPullRequestComment(cfg, p.httpFor(cfg), repoOf(params), String(params?.id || ""), text);
+          return ok({ ok: true, comment });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_pr_create",
+      label: "aiti_codehub_pr_create",
+      description: "Create a pull request / merge request from a source branch into a target branch. Remote write: requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "sourceBranch", "targetBranch", "title"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          sourceBranch: { type: "string" },
+          targetBranch: { type: "string" },
+          title: { type: "string" },
+          description: { type: "string" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for pull request writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.createPullRequest) return fail({ ok: false, error: "provider does not support creating pull requests" });
+          const title = String(params?.title || "").trim();
+          const sourceBranch = String(params?.sourceBranch || "").trim();
+          const targetBranch = String(params?.targetBranch || "").trim();
+          if (!title || !sourceBranch || !targetBranch) return fail({ ok: false, error: "title / sourceBranch / targetBranch are required" });
+          const cfg = await cfgOf(inst);
+          const pr = await p.code.createPullRequest(cfg, p.httpFor(cfg), repoOf(params), {
+            title,
+            sourceBranch,
+            targetBranch,
+            description: params?.description ? String(params.description) : undefined,
+          });
+          return ok({ ok: true, item: summary(pr) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_pr_merge",
+      label: "aiti_codehub_pr_merge",
+      description: "Merge a pull request / merge request. Remote write: requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "id"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          id: { type: "string" },
+          mergeMethod: { type: "string", description: "merge | squash | rebase (provider default when omitted)" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for pull request writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.mergePullRequest) return fail({ ok: false, error: "provider does not support merging pull requests" });
+          const mm = params?.mergeMethod;
+          const mergeMethod = mm === "merge" || mm === "squash" || mm === "rebase" ? mm : undefined;
+          const cfg = await cfgOf(inst);
+          const pr = await p.code.mergePullRequest(cfg, p.httpFor(cfg), repoOf(params), String(params?.id || ""), mergeMethod ? { mergeMethod } : {});
+          return ok({ ok: true, item: summary(pr) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_pr_state",
+      label: "aiti_codehub_pr_state",
+      description: "Close or reopen a pull request / merge request. Remote write: requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "id", "state"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          id: { type: "string" },
+          state: { type: "string", description: "open | closed" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for pull request writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.setPullRequestState) return fail({ ok: false, error: "provider does not support pull request state changes" });
+          const state = params?.state === "open" || params?.state === "closed" ? params.state : null;
+          if (!state) return fail({ ok: false, error: "state must be open or closed" });
+          const cfg = await cfgOf(inst);
+          const pr = await p.code.setPullRequestState(cfg, p.httpFor(cfg), repoOf(params), String(params?.id || ""), state);
+          return ok({ ok: true, item: summary(pr) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    /* ───────── discussions (GitHub) ───────── */
+    {
+      name: "aiti_codehub_discussions",
+      label: "aiti_codehub_discussions",
+      description: "List GitHub Discussions of a repository (read-only; GitHub only).",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          keyword: { type: "string" },
+          category: { type: "string", description: "Category name filter (applied within the page)" },
+          page: { type: "number" },
+          pageSize: { type: "number" },
+        },
+      },
+      async execute(_id, params) {
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.listDiscussions) return fail({ ok: false, error: "provider does not support discussions" });
+          const cfg = await cfgOf(inst);
+          const page = await p.code.listDiscussions(cfg, p.httpFor(cfg), repoOf(params), {
+            keyword: params?.keyword ? String(params.keyword) : undefined,
+            category: params?.category ? String(params.category) : undefined,
+            page: Number(params?.page || 1) || 1,
+            pageSize: Number(params?.pageSize || getStore().global().pageSize) || 50,
+          });
+          return ok({ ok: true, total: page.total, hasMore: page.hasMore, items: page.items.map(summary) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_discussion",
+      label: "aiti_codehub_discussion",
+      description: "Get one GitHub Discussion with its body and optionally its comments (read-only; GitHub only).",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "id"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          id: { type: "string", description: "Discussion number" },
+          comments: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.getDiscussion) return fail({ ok: false, error: "provider does not support discussions" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const repo = repoOf(params);
+          const id = String(params?.id || "");
+          const discussion = await p.code.getDiscussion(cfg, http, repo, id);
+          let comments;
+          if (params?.comments && p.code.discussionComments) comments = await p.code.discussionComments(cfg, http, repo, id);
+          return ok({ ok: true, item: { ...summary(discussion), description: discussion.description, extraFields: discussion.extraFields, creator: discussion.creator, createdAt: discussion.createdAt, comments } });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_discussion_comment",
+      label: "aiti_codehub_discussion_comment",
+      description: "Post a comment on a GitHub Discussion (GraphQL). Remote write: requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "repoPath", "id", "body"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts" },
+          repoId: { type: "string" },
+          repoPath: { type: "string", description: "owner/repo" },
+          repoName: { type: "string" },
+          defaultBranch: { type: "string" },
+          id: { type: "string" },
+          body: { type: "string" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for discussion writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.code?.addDiscussionComment) return fail({ ok: false, error: "provider does not support discussion comments" });
+          const text = String(params?.body || "").trim();
+          if (!text) return fail({ ok: false, error: "body is required" });
+          const cfg = await cfgOf(inst);
+          const comment = await p.code.addDiscussionComment(cfg, p.httpFor(cfg), repoOf(params), String(params?.id || ""), text);
+          return ok({ ok: true, comment });
         } catch (e) {
           return fail({ ok: false, error: msg(e) });
         }

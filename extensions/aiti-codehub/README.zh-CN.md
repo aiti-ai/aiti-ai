@@ -28,8 +28,8 @@
 
 ## 功能
 
-- **工作项面**：云效项目/工作项、CODING 项目协同事项（搜索、筛选、详情、评论、自定义字段）；GitHub / Gitee / GitLab / AtomGit|GitCode / CNB / Gitea / Bitbucket 的 Issues（按仓库，列表/详情/评论；Gitea 的 PR 已从事项面剔除）。工作项窗口**默认浮窗**，可从浮窗头行停靠到右栏/左栏。
-- **代码面**：命名空间/代码组 → 仓库 → 分支，收藏、克隆地址、合并请求（云效）。
+- **工作项面**：云效项目/工作项、CODING 项目协同事项（搜索、筛选、详情、评论、自定义字段）；GitHub / Gitee / GitLab / AtomGit|GitCode / CNB / Gitea / Bitbucket 的 Issues（按仓库，列表/详情/评论；Gitea 的 PR 也已保留并标注类型）。工作项窗口**默认浮窗**，可从浮窗头行停靠到右栏/左栏。
+- **代码面**：命名空间/代码组 → 仓库 → 分支，收藏、克隆地址、合并请求（云效），以及合并请求 / PR（GitHub / Gitee / GitLab / Gitea：列表、详情、评论、创建、合并、关闭重开）；GitHub Discussions 单独一个仓库页签（列表/详情/评论/创建）。
 - **两个独立功能面**：默认停靠右栏，可浮窗或移到左栏；「最近」属于工作项面，「设置」两面共享。
 - **多账号**：同一平台可配多个账号（个人 / 公司 / 机器人）。默认账号 id 就是平台 id（`github`），其余为 `github~work`；别名可改，凭据、收藏、最近、缓存按账号隔离。
 - **AI 工具**：`aiti_codehub_*` 查工作项、仓库、分支，按模板建分支，创建合并请求（需显式开启）。
@@ -41,14 +41,14 @@
 | 平台 | 鉴权 | 工作项 | 代码 | 合并请求 |
 |---|---|---|---|---|
 | 云效 | PAT + OAuth（DCR + PKCE，零配置） | 项目/工作项 | 代码组/仓库/分支 | 创建 |
-| GitHub | PAT + 设备码（共享 OAuth App）+ 本机 `gh` CLI | Issues | org/仓库/分支 | 只读 |
-| Gitee | 仅 PAT（本轮） | Issues | 组织/仓库/分支 | 只读 |
-| GitLab | PAT + 设备码（共享 non-confidential 应用，17.1+） | Issues | group/仓库/分支 | 只读 |
-| 极狐 GitLab | PAT（实例地址填 `https://gitlab.cn` 或 `https://jihulab.com`） | Issues | group/仓库/分支 | 只读 |
+| GitHub | PAT + 设备码（共享 OAuth App）+ 本机 `gh` CLI | Issues + PR | org/仓库/分支 | 读写（PR） |
+| Gitee | 仅 PAT（本轮） | Issues + PR | 组织/仓库/分支 | 读写（PR） |
+| GitLab | PAT + 设备码（共享 non-confidential 应用，17.1+） | Issues + MR | group/仓库/分支 | 读写（MR） |
+| 极狐 GitLab | PAT（实例地址填 `https://gitlab.cn` 或 `https://jihulab.com`） | Issues + MR | group/仓库/分支 | 读写（MR） |
 | CODING | PAT（`Authorization: token`，单团队 30 请求/秒） | 项目协同事项（迭代、自定义字段、评论） | 项目/仓库/分支/文件/提交 | 创建 |
 | AtomGit | GitCode | PAT（两个域名均可：默认 `api.atomgit.com`，可改 `api.gitcode.com`） | Issues | 组织/仓库/分支 | 只读 |
 | CNB | PAT（`Bearer`） | 仓库 Issues + 评论 | 组织/仓库/分支/文件/提交 | 只读 |
-| Gitea / Forgejo | PAT + 实例地址（Codeberg 可直接用） | Issues（已剔除 PR） | 仓库/分支/文件/提交 | 只读 |
+| Gitea / Forgejo | PAT + 实例地址（Codeberg 可直接用） | Issues + PR | 仓库/分支/文件/提交 | 读写（PR） |
 | Bitbucket Cloud | Atlassian 邮箱 + API token（HTTP Basic） | Issues | workspace/仓库/分支/文件/提交 | 只读 |
 
 **第三方 provider 插件**：平台也可以做成独立扩展，运行时经 server 服务 `aiti-codehub.provider` 注册（同一
@@ -62,7 +62,10 @@
 > 全局 `/2.0/repositories` 端点已下线，仓库按 workspace 维度列出。
 >
 > **Gitea / Forgejo / Codeberg** 需填实例地址（任意自建 Gitea 均可；Gogs 可连但只实现部分接口）。
-> Issues 与 PR 共用同一端点，因此工作项面会**剔除 PR**。
+> Issues 与 PR 共用同一端点，两者都保留，PR 在工作项面标注类型。
+>
+> **工作项列表里的 PR**：GitHub / Gitea 保留 issues 端点返回的 PR；Gitee / GitLab 将 issues 与 PR 两源归并。
+> 归并列表跨页是近似（`hasMore` = 任一源还有更多），PR 也会出现在工作项选择器里（提交模板引用 PR 编号）。
 >
 > **SourceForge** 没有公开的 issues / 代码浏览 API（只有项目元数据），故不做 provider —— 需要时用
 > 「获取工作区」直接 clone SourceForge 仓库。

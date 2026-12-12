@@ -16,6 +16,7 @@ import {
   type Http,
   type Page,
   type ProviderConfig,
+  type ForgePullRequestListQuery,
   type WICounts,
   type WorkItemFilter,
 } from "../../server/contract.ts";
@@ -260,20 +261,40 @@ export async function listWorkItems(
   const pageNo = page.page || 1;
   const perPage = Math.min(100, page.pageSize || 50);
   const state = filter.states?.[0] || (filter.excludeTerminal ? "opened" : "all");
-  const res = await http.req<unknown>(`/projects/${encodeURIComponent(scope.id)}/issues`, {
-    query: {
-      page: pageNo,
-      per_page: perPage,
-      state,
-      order_by: "updated_at",
-      sort: "desc",
-      ...(filter.labels?.length ? { labels: filter.labels.join(",") } : {}),
-      ...(filter.assignee ? { assignee_username: filter.assignee } : {}),
-      ...(filter.keyword?.trim() ? { search: filter.keyword.trim() } : {}),
-    },
-  });
-  const items = (Array.isArray(res.data) ? res.data : []).map((i) => mapIssue(i as Record<string, unknown>, scope));
-  return pageOf(items, res.headers, pageNo, perPage);
+  const issueQuery = {
+    page: pageNo,
+    per_page: perPage,
+    state,
+    order_by: "updated_at",
+    sort: "desc",
+    ...(filter.labels?.length ? { labels: filter.labels.join(",") } : {}),
+    ...(filter.assignee ? { assignee_username: filter.assignee } : {}),
+    ...(filter.keyword?.trim() ? { search: filter.keyword.trim() } : {}),
+  };
+  /* Issues and MRs are separate endpoints (and MR state=closed excludes merged):
+   * pull both, normalize the state filter, merge by updatedAt. Pagination is
+   * approximate (hasMore = either source still has more) — documented. */
+  const mrState = state === "opened" ? "opened" : state === "closed" ? "all" : "all";
+  const [issueRes, mrRes] = await Promise.all([
+    http.req<unknown>(`/projects/${encodeURIComponent(scope.id)}/issues`, { query: issueQuery }),
+    http.req<unknown>(`/projects/${encodeURIComponent(scope.id)}/merge_requests`, {
+      query: { ...issueQuery, state: mrState },
+    }).catch(() => null),
+  ]);
+  const issueItems = (Array.isArray(issueRes.data) ? issueRes.data : []).map((i) => mapIssue(i as Record<string, unknown>, scope));
+  let mrItems = mrRes && Array.isArray(mrRes.data) ? (mrRes.data as Record<string, unknown>[]).map((i) => mapMergeRequest(i, scope)) : [];
+  if (state === "closed") mrItems = mrItems.filter((i) => i.state !== "open");
+  else if (state === "opened") mrItems = mrItems.filter((i) => i.state === "open");
+  const items = [...issueItems, ...mrItems].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const issueMore = hasNextPage(issueRes.headers, pageNo);
+  const mrMore = mrRes ? hasNextPage(mrRes.headers, pageNo) : false;
+  return { items, page: pageNo, pageSize: perPage, total: intHeader(issueRes.headers, "x-total"), hasMore: issueMore || mrMore };
+}
+
+/** GitLab pagination: x-total-pages is authoritative when present, Link otherwise. */
+function hasNextPage(headers: Headers, page: number): boolean {
+  const totalPages = intHeader(headers, "x-total-pages");
+  return totalPages !== undefined ? page < totalPages : !!parseLinkNext(headers.get("link"));
 }
 
 export async function getWorkItem(cfg: ProviderConfig, scope: ForgeWorkItemScope, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
@@ -382,7 +403,10 @@ function systemAction(body: string): string {
 }
 
 export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeActivity[]> {
-  const prefix = `/projects/${encodeURIComponent(item.scope.id)}/issues/${encodeURIComponent(item.key)}`;
+  /* MRs and issues have separate note endpoints (same note shape). */
+  const prefix = item.kind === "pr"
+    ? `/projects/${encodeURIComponent(item.scope.id)}/merge_requests/${encodeURIComponent(item.key)}`
+    : `/projects/${encodeURIComponent(item.scope.id)}/issues/${encodeURIComponent(item.key)}`;
   const raw = await http.json<unknown>(`${prefix}/notes`, { query: { per_page: 100, sort: "asc", order_by: "created_at" } });
   const notes = (Array.isArray(raw) ? raw : []) as Record<string, unknown>[];
   const rows: ForgeActivity[] = notes.map((n) => {
@@ -602,4 +626,134 @@ export async function getCommit(
       : undefined,
     files,
   };
+}
+
+/* ───────────────────────────── merge requests ───────────────────────────── */
+
+function repoScope(repo: ForgeRepo): ForgeWorkItemScope {
+  return { kind: "repo", id: repo.path, label: repo.displayPath || repo.path };
+}
+
+function mapNote(n: unknown): ForgeComment {
+  const o = (n || {}) as Record<string, unknown>;
+  const author = (o.author || {}) as Record<string, unknown>;
+  return {
+    id: String(o.id || ""),
+    author: author.username ? String(author.username) : author.name ? String(author.name) : undefined,
+    body: String(o.body || ""),
+    createdAt: ts(o.created_at),
+    updatedAt: ts(o.updated_at),
+    top: o.system === true ? false : undefined,
+  } satisfies ForgeComment;
+}
+
+function mapMergeRequest(raw: Record<string, unknown>, scope: ForgeWorkItemScope): ForgeWorkItem {
+  const item = mapIssue(raw, scope);
+  const merged = String(raw.state || "") === "merged";
+  const draft = raw.draft === true || raw.work_in_progress === true;
+  const mergeStatus = String(raw.merge_status || raw.detailed_merge_status || "");
+  return {
+    ...item,
+    type: "MR",
+    kind: "pr",
+    status: merged ? "merged" : item.status,
+    state: merged ? "other" : item.state,
+    pr: {
+      sourceBranch: String(raw.source_branch || ""),
+      targetBranch: String(raw.target_branch || ""),
+      ...(draft ? { draft: true } : {}),
+      ...(merged ? { merged: true } : {}),
+      mergeable:
+        mergeStatus === ""
+          ? null
+          : mergeStatus === "can_be_merged" || mergeStatus === "mergeable"
+            ? true
+            : mergeStatus === "cannot_be_merged" || mergeStatus === "conflict"
+              ? false
+              : null,
+    },
+  };
+}
+
+export async function listPullRequests(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  q: ForgePullRequestListQuery = {},
+  http = httpFor(cfg),
+): Promise<Page<ForgeWorkItem>> {
+  const pageNo = q.page || 1;
+  const perPage = Math.min(100, q.pageSize || 50);
+  /* MR state=closed excludes merged: fetch all and filter locally for closed. */
+  const state = q.state === "open" ? "opened" : "all";
+  const res = await http.req<unknown>(`/projects/${encodeURIComponent(repo.path)}/merge_requests`, {
+    query: {
+      page: pageNo,
+      per_page: perPage,
+      state,
+      order_by: "updated_at",
+      sort: "desc",
+      ...(q.keyword?.trim() ? { search: q.keyword.trim() } : {}),
+      ...(q.author ? { author_username: q.author } : {}),
+    },
+  });
+  let items = (Array.isArray(res.data) ? res.data : []).map((i) => mapMergeRequest(i as Record<string, unknown>, repoScope(repo)));
+  if (q.state === "closed") items = items.filter((i) => i.state !== "open");
+  else if (q.state === "open") items = items.filter((i) => i.state === "open");
+  return pageOf(items, res.headers, pageNo, perPage);
+}
+
+export async function getPullRequest(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/projects/${encodeURIComponent(repo.path)}/merge_requests/${encodeURIComponent(id)}`);
+  return mapMergeRequest(raw, repoScope(repo));
+}
+
+export async function pullRequestComments(cfg: ProviderConfig, repo: ForgeRepo, id: string, http = httpFor(cfg)): Promise<ForgeComment[]> {
+  const raw = await http.json<unknown>(`/projects/${encodeURIComponent(repo.path)}/merge_requests/${encodeURIComponent(id)}/notes`, {
+    query: { per_page: 100, sort: "asc", order_by: "created_at" },
+  });
+  return (Array.isArray(raw) ? raw : []).map(mapNote);
+}
+
+export async function addPullRequestComment(cfg: ProviderConfig, repo: ForgeRepo, id: string, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const raw = await http.json<unknown>(`/projects/${encodeURIComponent(repo.path)}/merge_requests/${encodeURIComponent(id)}/notes`, {
+    method: "POST",
+    body: { body },
+  });
+  return mapNote(raw);
+}
+
+export async function setPullRequestState(cfg: ProviderConfig, repo: ForgeRepo, id: string, state: "open" | "closed", http = httpFor(cfg)): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/projects/${encodeURIComponent(repo.path)}/merge_requests/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: { state_event: state === "closed" ? "close" : "reopen" },
+  });
+  return mapMergeRequest(raw, repoScope(repo));
+}
+
+export async function mergePullRequest(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  id: string,
+  input: { mergeMethod?: "merge" | "squash" | "rebase" } = {},
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  /* GitLab has no merge_method: squash is a boolean, the rest comes from project settings. */
+  await http.json<unknown>(`/projects/${encodeURIComponent(repo.path)}/merge_requests/${encodeURIComponent(id)}/merge`, {
+    method: "PUT",
+    body: input.mergeMethod === "squash" ? { squash: true } : {},
+  });
+  return getPullRequest(cfg, repo, id, http);
+}
+
+export async function createPullRequest(
+  cfg: ProviderConfig,
+  repo: ForgeRepo,
+  input: { sourceBranch: string; targetBranch: string; title: string; description?: string },
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const raw = await http.json<Record<string, unknown>>(`/projects/${encodeURIComponent(repo.path)}/merge_requests`, {
+    method: "POST",
+    body: { source_branch: input.sourceBranch, target_branch: input.targetBranch, title: input.title, ...(input.description ? { description: input.description } : {}) },
+  });
+  return mapMergeRequest(raw, repoScope(repo));
 }

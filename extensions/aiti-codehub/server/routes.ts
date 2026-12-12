@@ -112,6 +112,11 @@ function repoOf(q: URLSearchParams): ForgeRepo {
   };
 }
 
+/** A repo-scoped work item scope is exactly one repository (owner/repo) for code-surface calls. */
+function repoFromScope(scope: ForgeWorkItemScope): ForgeRepo {
+  return { id: scope.id, name: scope.id.split("/").pop() || scope.id, path: scope.id };
+}
+
 function validateBaseUrl(provider: ForgeProvider, raw: string): void {
   let url: URL;
   try {
@@ -739,7 +744,24 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         const cfg = await cfgOf(inst, { refresh: true });
         const http = provider.httpFor(cfg);
         const scope = scopeOf(q);
-        const item = await provider.workItems.get(cfg, http, scope, second);
+        const kind = q.get("kind");
+        /* Discussions have no timeline endpoint: their comments are the whole conversation. */
+        if (kind === "discussion" && provider.code?.discussionComments) {
+          const comments = await provider.code.discussionComments(cfg, http, repoFromScope(scope), second);
+          const activities = comments.map((c) => ({
+            id: `comment:${c.id}`,
+            kind: "comment" as const,
+            action: "commented",
+            ...(c.author ? { actor: c.author } : {}),
+            ...(c.createdAt !== undefined ? { createdAt: c.createdAt } : {}),
+            body: c.body,
+            ...(c.bodyFormat ? { bodyFormat: c.bodyFormat } : {}),
+          }));
+          return json({ ok: true, activities, capabilities: { comments: true, timeline: false } });
+        }
+        const item = kind === "pr" && provider.code?.getPullRequest
+          ? await provider.code.getPullRequest(cfg, http, repoFromScope(scope), second)
+          : await provider.workItems.get(cfg, http, scope, second);
         /* Scope is part of the key: issue numbers repeat across repos. */
         const cacheKey = `activity:${scope.kind}:${scope.id}:${item.id}`;
         const refresh = q.get("refresh") === "1";
@@ -764,6 +786,15 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         if (!provider.workItems) throw new ForgeHttpError("This platform does not support work items", { status: 400, code: "bad_request" });
         const cfg = await cfgOf(inst, { refresh: true });
         const scope = scopeOf(q);
+        const kind = q.get("kind");
+        if (kind === "pr" && provider.code?.pullRequestComments) {
+          const comments = await provider.code.pullRequestComments(cfg, provider.httpFor(cfg), repoFromScope(scope), second);
+          return json({ ok: true, comments });
+        }
+        if (kind === "discussion" && provider.code?.discussionComments) {
+          const comments = await provider.code.discussionComments(cfg, provider.httpFor(cfg), repoFromScope(scope), second);
+          return json({ ok: true, comments });
+        }
         const item = await provider.workItems.get(cfg, provider.httpFor(cfg), scope, second);
         const comments = await provider.workItems.comments(cfg, provider.httpFor(cfg), item);
         return json({ ok: true, comments });
@@ -774,7 +805,13 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         if (!provider.workItems) throw new ForgeHttpError("This platform does not support work items", { status: 400, code: "bad_request" });
         const cfg = await cfgOf(inst, { refresh: true });
         const scope = scopeOf(q);
-        const item = await provider.workItems.get(cfg, provider.httpFor(cfg), scope, second);
+        const kind = q.get("kind");
+        /* GitHub's issues API answers 200 for PR numbers with a partial issue view: dispatch by kind. */
+        const item = kind === "pr" && provider.code?.getPullRequest
+          ? await provider.code.getPullRequest(cfg, provider.httpFor(cfg), repoFromScope(scope), second)
+          : kind === "discussion" && provider.code?.getDiscussion
+            ? await provider.code.getDiscussion(cfg, provider.httpFor(cfg), repoFromScope(scope), second)
+            : await provider.workItems.get(cfg, provider.httpFor(cfg), scope, second);
         getStore().addRecent({
           provider: inst.id,
           kind: "workitem",
@@ -783,6 +820,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
           sub: scope.label,
           scopeKind: scope.kind,
           scopeId: scope.id,
+          ...(item.kind && item.kind !== "issue" ? { itemKind: item.kind } : {}),
         });
         return json({ ok: true, item, usage: getStore().usage(inst.id, item.id) });
       }
@@ -862,6 +900,143 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
           workItemIds: Array.isArray(body.workItemIds) ? body.workItemIds.map(String) : undefined,
         });
         return json({ ok: true, mr });
+      }
+    }
+
+    /* ───────── pull requests ───────── */
+    if (head === "pullrequests") {
+      const inst = bind(q.get("provider") || "", q.get("account") || undefined);
+      const provider = inst.adapter;
+      const code = provider.code;
+      if (second && third === "comments" && req.method === "GET") {
+        if (!code?.pullRequestComments) throw new ForgeHttpError("This platform does not support pull request comments", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const comments = await code.pullRequestComments(cfg, provider.httpFor(cfg), repoOf(q), second);
+        return json({ ok: true, comments });
+      }
+      if (second && third === "comments" && req.method === "POST") {
+        if (!code?.addPullRequestComment) throw new ForgeHttpError("This platform does not support pull request comments", { status: 400, code: "bad_request" });
+        const body = await bodyJson(req);
+        const text = String(body.body || "").trim();
+        if (!text) throw new ForgeHttpError("body is required", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const comment = await code.addPullRequestComment(cfg, provider.httpFor(cfg), repoOf(q), second, text);
+        return json({ ok: true, comment });
+      }
+      if (second && third === "merge" && req.method === "POST") {
+        if (!code?.mergePullRequest) throw new ForgeHttpError("This platform does not support merging pull requests", { status: 400, code: "bad_request" });
+        const body = await bodyJson(req);
+        const raw = String(body.mergeMethod || "");
+        const mergeMethod = raw === "merge" || raw === "squash" || raw === "rebase" ? raw : undefined;
+        const cfg = await cfgOf(inst, { refresh: true });
+        const pr = await code.mergePullRequest(cfg, provider.httpFor(cfg), repoOf(q), second, mergeMethod ? { mergeMethod } : {});
+        return json({ ok: true, pr });
+      }
+      if (second && third === "state" && req.method === "POST") {
+        if (!code?.setPullRequestState) throw new ForgeHttpError("This platform does not support pull request state changes", { status: 400, code: "bad_request" });
+        const body = await bodyJson(req);
+        const state = body.state === "open" || body.state === "closed" ? body.state : null;
+        if (!state) throw new ForgeHttpError("state must be open or closed", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const pr = await code.setPullRequestState(cfg, provider.httpFor(cfg), repoOf(q), second, state);
+        return json({ ok: true, pr });
+      }
+      if (!second && req.method === "GET") {
+        if (!code?.listPullRequests) throw new ForgeHttpError("This platform does not support pull requests", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const st = q.get("state");
+        const state = st === "open" || st === "closed" || st === "all" ? st : undefined;
+        const page = await code.listPullRequests(cfg, provider.httpFor(cfg), repoOf(q), {
+          state,
+          keyword: q.get("keyword") || undefined,
+          author: q.get("author") || undefined,
+          page: Math.max(1, Number(q.get("page") || 1) || 1),
+          pageSize: Math.min(100, Math.max(1, Number(q.get("pageSize") || 0) || getStore().global().pageSize)),
+        });
+        return json({ ok: true, ...page });
+      }
+      if (!second && req.method === "POST") {
+        if (!code?.createPullRequest) throw new ForgeHttpError("This platform does not support creating pull requests", { status: 400, code: "bad_request" });
+        const body = await bodyJson(req);
+        const repo = repoOf(q);
+        const title = String(body.title || "").trim();
+        const sourceBranch = String(body.sourceBranch || "").trim();
+        const targetBranch = String(body.targetBranch || "").trim();
+        if (!title || !sourceBranch || !targetBranch) throw new ForgeHttpError("title / sourceBranch / targetBranch are required", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const pr = await code.createPullRequest(cfg, provider.httpFor(cfg), repo, {
+          title,
+          sourceBranch,
+          targetBranch,
+          description: body.description ? String(body.description) : undefined,
+        });
+        return json({ ok: true, pr });
+      }
+      if (second && req.method === "GET") {
+        if (!code?.getPullRequest) throw new ForgeHttpError("This platform does not support pull requests", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const repo = repoOf(q);
+        const pr = await code.getPullRequest(cfg, provider.httpFor(cfg), repo, second);
+        getStore().addRecent({ provider: inst.id, kind: "workitem", id: pr.id, label: `#${pr.key} ${pr.title}`, sub: repo.path, scopeKind: "repo", scopeId: repo.path, itemKind: "pr" });
+        return json({ ok: true, item: pr, usage: getStore().usage(inst.id, pr.id) });
+      }
+    }
+
+    /* ───────── discussions (GitHub) ───────── */
+    if (head === "discussions") {
+      const inst = bind(q.get("provider") || "", q.get("account") || undefined);
+      const provider = inst.adapter;
+      const code = provider.code;
+      if (second === "categories" && req.method === "GET") {
+        if (!code?.discussionCategories) throw new ForgeHttpError("This platform does not support discussions", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const categories = await code.discussionCategories(cfg, provider.httpFor(cfg), repoOf(q));
+        return json({ ok: true, categories });
+      }
+      if (second && third === "comments" && req.method === "GET") {
+        if (!code?.discussionComments) throw new ForgeHttpError("This platform does not support discussions", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const comments = await code.discussionComments(cfg, provider.httpFor(cfg), repoOf(q), second);
+        return json({ ok: true, comments });
+      }
+      if (second && third === "comments" && req.method === "POST") {
+        if (!code?.addDiscussionComment) throw new ForgeHttpError("This platform does not support discussions", { status: 400, code: "bad_request" });
+        const body = await bodyJson(req);
+        const text = String(body.body || "").trim();
+        if (!text) throw new ForgeHttpError("body is required", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const comment = await code.addDiscussionComment(cfg, provider.httpFor(cfg), repoOf(q), second, text);
+        return json({ ok: true, comment });
+      }
+      if (!second && req.method === "GET") {
+        if (!code?.listDiscussions) throw new ForgeHttpError("This platform does not support discussions", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const page = await code.listDiscussions(cfg, provider.httpFor(cfg), repoOf(q), {
+          keyword: q.get("keyword") || undefined,
+          category: q.get("category") || undefined,
+          page: Math.max(1, Number(q.get("page") || 1) || 1),
+          pageSize: Math.min(100, Math.max(1, Number(q.get("pageSize") || 0) || getStore().global().pageSize)),
+        });
+        return json({ ok: true, ...page });
+      }
+      if (!second && req.method === "POST") {
+        if (!code?.createDiscussion) throw new ForgeHttpError("This platform does not support discussions", { status: 400, code: "bad_request" });
+        const body = await bodyJson(req);
+        const repo = repoOf(q);
+        const title = String(body.title || "").trim();
+        const categoryId = String(body.categoryId || "").trim();
+        if (!title || !categoryId) throw new ForgeHttpError("title / categoryId are required", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const discussion = await code.createDiscussion(cfg, provider.httpFor(cfg), repo, { title, body: String(body.body || ""), categoryId });
+        return json({ ok: true, discussion });
+      }
+      if (second && req.method === "GET") {
+        if (!code?.getDiscussion) throw new ForgeHttpError("This platform does not support discussions", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const repo = repoOf(q);
+        const discussion = await code.getDiscussion(cfg, provider.httpFor(cfg), repo, second);
+        getStore().addRecent({ provider: inst.id, kind: "workitem", id: discussion.id, label: `#${discussion.key} ${discussion.title}`, sub: repo.path, scopeKind: "repo", scopeId: repo.path, itemKind: "discussion" });
+        return json({ ok: true, item: discussion, usage: getStore().usage(inst.id, discussion.id) });
       }
     }
 

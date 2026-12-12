@@ -21,7 +21,9 @@ outputs:
 | `aiti_codehub_workitem` | 详情 + 描述 + 图片 + 评论（`comments: true`） |
 | `aiti_codehub_workitem_activity` | 沟通/操作记录时间线（评论 + 状态/标签/指派等系统事件；`kind` 过滤、`limit` 取尾部） |
 | `aiti_codehub_branch_create` | 按模板在当前 cwd 建分支（需 `confirm: true`，默认 feature 关闭） |
-| `aiti_codehub_mr_create` | 创建合并请求（仅云效；需 `confirm: true`，默认 feature 关闭） |
+| `aiti_codehub_mr_create` | 创建合并请求（云效 / CODING；需 `confirm: true`，默认 feature 关闭） |
+| `aiti_codehub_prs` / `aiti_codehub_pr` | 列/读 Pull Request（GitHub / Gitee / GitLab / Gitea；只读） |
+| `aiti_codehub_pr_create` / `_merge` / `_state` / `_comment` | PR 写操作（需 `confirm: true`，默认 feature 关闭） |
 
 ## 第零步：确认平台与账号（多账号）
 

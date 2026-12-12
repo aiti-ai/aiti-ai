@@ -7,8 +7,12 @@ import { useEffect, useMemo, useState, t } from "./host-shim";
 import { apiUrl, currentCwd, extSvc, openFile, openFolder } from "./host-shim";
 import { present, presentState, openFloat } from "../../../_shared/ext-float-dock-lite";
 import {
+  createDiscussion,
+  discussionCategories,
   getState,
   listBranches,
+  listDiscussions,
+  listPullRequests,
   toggleFavorite,
   repoBlobTickets,
   repoBlobUrl,
@@ -20,18 +24,21 @@ import {
   repoTree,
   type Branch,
   type CommitDetail,
+  type DiscussionCategory,
   type Repo,
   type RepoCommit,
   type RepoFileResult,
   type TreeEntry,
+  type WorkItem,
 } from "./api";
 import { openClone } from "./clone";
 import { ensureReadOnlyEditor } from "./editor-provider";
 import { openMR } from "./mr";
+import { openWorkItem } from "./detail";
 import { RichBody } from "./rich";
 import { Btn, Empty, ErrBox, fmtTime, friendlyError, Ic, ICONS, Input, Section, Select, S, Spinner, StateBadge, Tag, Tabs, toast, useLocaleTick } from "./ui";
 import { REPO_KEY, SETTINGS_KEY, repoWsKey } from "./keys";
-import { cachedProviders, instanceTitle, readSelectedProvider } from "./store";
+import { cachedProviders, instanceTitle, loadConfig, readSelectedProvider } from "./store";
 
 export interface WorkspaceTarget {
   provider: string;
@@ -98,7 +105,7 @@ function fmtSize(n?: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-type Tab = "overview" | "files" | "commits" | "branches" | "local";
+type Tab = "overview" | "files" | "commits" | "branches" | "local" | "prs" | "discussions";
 
 export function RepoWorkspaceContent() {
   useLocaleTick();
@@ -128,6 +135,67 @@ function WorkspaceBody(p: { target: WorkspaceTarget }) {
 
   const [local, setLocal] = useState<{ found: boolean; path?: string; remote?: string } | null>(null);
   const [localRefs, setLocalRefs] = useState<any>(null);
+
+  /* Pull requests / discussions are capability-driven (absent for most providers). */
+  const [caps, setCaps] = useState<{ pr: boolean; disc: boolean }>({ pr: false, disc: false });
+  const [prs, setPrs] = useState<WorkItem[]>([]);
+  const [prState, setPrState] = useState("open");
+  const [prLoading, setPrLoading] = useState(false);
+  const [discs, setDiscs] = useState<WorkItem[]>([]);
+  const [discLoading, setDiscLoading] = useState(false);
+  const [discCats, setDiscCats] = useState<DiscussionCategory[]>([]);
+  const [discForm, setDiscForm] = useState<{ open: boolean; title: string; body: string; categoryId: string }>({ open: false, title: "", body: "", categoryId: "" });
+  const scope = useMemo(() => ({ kind: "repo" as const, id: repo.path, label: repo.displayPath || repo.path }), [repo.path, repo.displayPath]);
+
+  useEffect(() => {
+    let alive = true;
+    void loadConfig()
+      .then(() => {
+        if (!alive) return;
+        const info = cachedProviders().find((x) => x.id === provider);
+        setCaps({ pr: !!info?.capabilities?.code?.pullRequests, disc: !!info?.capabilities?.code?.discussions });
+      })
+      .catch(() => { /* tabs stay hidden */ });
+    return () => { alive = false; };
+  }, [provider]);
+
+  useEffect(() => {
+    if (tab !== "prs") return;
+    let alive = true;
+    setPrLoading(true);
+    void listPullRequests({ provider, repo, state: prState, page: 1, pageSize: 50 })
+      .then((r) => { if (alive) setPrs(r.items || []); })
+      .catch((e) => { if (alive) setErr(friendlyError(e)); })
+      .finally(() => { if (alive) setPrLoading(false); });
+    return () => { alive = false; };
+  }, [tab, prState, provider, repo.id]);
+
+  useEffect(() => {
+    if (tab !== "discussions") return;
+    let alive = true;
+    setDiscLoading(true);
+    void Promise.all([
+      listDiscussions({ provider, repo, page: 1, pageSize: 50 }),
+      discussionCategories(provider, repo).catch(() => ({ categories: [] as DiscussionCategory[] })),
+    ])
+      .then(([r, c]) => { if (!alive) return; setDiscs(r.items || []); setDiscCats(c.categories || []); })
+      .catch((e) => { if (alive) setErr(friendlyError(e)); })
+      .finally(() => { if (alive) setDiscLoading(false); });
+    return () => { alive = false; };
+  }, [tab, provider, repo.id]);
+
+  async function submitDiscussion(): Promise<void> {
+    if (!discForm.title.trim() || !discForm.categoryId) { toast(t("ch.disc.missing")); return; }
+    try {
+      await createDiscussion(provider, repo, { title: discForm.title.trim(), body: discForm.body, categoryId: discForm.categoryId });
+      toast(t("ch.disc.created"));
+      setDiscForm({ open: false, title: "", body: "", categoryId: "" });
+      const r = await listDiscussions({ provider, repo, page: 1, pageSize: 50 });
+      setDiscs(r.items || []);
+    } catch (e) {
+      toast(friendlyError(e));
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -279,6 +347,8 @@ function WorkspaceBody(p: { target: WorkspaceTarget }) {
             { id: "commits", label: t("ch.repo.tabCommits") },
             { id: "branches", label: t("ch.repo.tabBranches") },
             { id: "local", label: t("ch.repo.tabLocal") },
+            ...(caps.pr ? [{ id: "prs", label: t("ch.repo.tabPrs") }] : []),
+            ...(caps.disc ? [{ id: "discussions", label: t("ch.repo.tabDiscussions") }] : []),
           ]}
           active={tab}
           onChange={(id) => { setTab(id as Tab); setErr(null); }}
@@ -286,6 +356,58 @@ function WorkspaceBody(p: { target: WorkspaceTarget }) {
       </div>
       {err ? <div style={{ padding: "0 14px" }}><ErrBox text={err} onSetup={err === t("ch.err.authInvalid") ? () => openFloat(SETTINGS_KEY) : undefined} /></div> : null}
       {loading && tab !== "commits" ? <div style={{ padding: "0 14px" }}><Spinner /></div> : null}
+
+      {tab === "prs" ? (
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 16px 16px" }}>
+          <div style={{ display: "flex", gap: 6, marginBottom: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <Select value={prState} onChange={setPrState} options={[{ value: "open", label: "open" }, { value: "closed", label: "closed" }, { value: "all", label: "all" }]} />
+            <Btn small onClick={() => openMR({ provider, repo })}>{t("ch.pr.create")}</Btn>
+            <span style={{ flex: 1 }} />
+            {prs.length ? <span style={S.dim}>{prs.length}</span> : null}
+          </div>
+          {prLoading ? <Spinner /> : prs.length === 0 ? <Empty text={t("ch.pr.listEmpty")} /> : prs.map((pr) => (
+            <div key={pr.id} style={S.row} onClick={() => openWorkItem({ provider, scope, item: pr })}>
+              <span style={{ fontFamily: "ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: "var(--text-muted, #999)", minWidth: 52 }}>#{pr.key}</span>
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={pr.title}>{pr.title}</span>
+              {pr.pr?.sourceBranch ? <Tag>{`${pr.pr.sourceBranch} → ${pr.pr.targetBranch}`}</Tag> : null}
+              {pr.pr?.merged ? <Tag>{t("ch.pr.merged")}</Tag> : null}
+              {pr.pr?.draft ? <Tag>{t("ch.pr.draft")}</Tag> : null}
+              <StateBadge state={pr.state} status={pr.status} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {tab === "discussions" ? (
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 16px 16px" }}>
+          <div style={{ display: "flex", gap: 6, marginBottom: 8, alignItems: "center" }}>
+            <Btn small onClick={() => setDiscForm((f) => ({ ...f, open: !f.open }))}>{t("ch.disc.create")}</Btn>
+            <span style={{ flex: 1 }} />
+            {discs.length ? <span style={S.dim}>{discs.length}</span> : null}
+          </div>
+          {discForm.open ? (
+            <div style={{ border: "1px solid var(--border, #3a3a3a)", borderRadius: 8, padding: 10, marginBottom: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+              <Input value={discForm.title} onChange={(v) => setDiscForm((f) => ({ ...f, title: v }))} placeholder={t("ch.disc.titleField")} />
+              <Select value={discForm.categoryId} onChange={(v) => setDiscForm((f) => ({ ...f, categoryId: v }))} options={[{ value: "", label: t("ch.disc.category") }, ...discCats.map((c) => ({ value: c.id, label: c.name }))]} />
+              <textarea
+                value={discForm.body}
+                onChange={(e: any) => setDiscForm((f) => ({ ...f, body: e.target.value }))}
+                rows={4}
+                placeholder={t("ch.disc.bodyField")}
+                style={{ ...S.input, resize: "vertical" }}
+              />
+              <div><Btn small primary onClick={() => void submitDiscussion()}>{t("ch.disc.createTitle")}</Btn></div>
+            </div>
+          ) : null}
+          {discLoading ? <Spinner /> : discs.length === 0 ? <Empty text={t("ch.disc.listEmpty")} /> : discs.map((d) => (
+            <div key={d.id} style={S.row} onClick={() => openWorkItem({ provider, scope, item: d })}>
+              <span style={{ fontFamily: "ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: "var(--text-muted, #999)", minWidth: 52 }}>#{d.key}</span>
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={d.title}>{d.title}</span>
+              {d.tags?.map((tag) => <Tag key={tag}>{tag}</Tag>)}
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {tab === "overview" ? (
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 16px 16px" }}>

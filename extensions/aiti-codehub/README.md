@@ -39,7 +39,10 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
   formatting; images and attachments inside Yunxiao work items are proxied through the
   extension (the PAT never reaches the browser).
 - **Repositories surface** — namespaces/groups → repositories → branches → files/commits,
-  favorites, clone URLs, and merge-request creation (Yunxiao, CODING).
+  favorites, clone URLs, merge-request creation (Yunxiao, CODING), and pull requests
+  (list/detail/comments/create/merge/close-reopen on GitHub, Gitee, GitLab and Gitea).
+- **Pull requests and discussions** — PRs also appear in the work-items list (tagged PR);
+  GitHub Discussions get their own repo-workspace tab (list/detail/comment/create).
 - **Two independent surfaces** — each docks in the right panel by default and can be
   floated or moved to the left sidebar; "Recent" belongs to the work-items surface and
   "Settings" is shared.
@@ -56,14 +59,14 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 | Provider | Auth | Work items | Code | Merge request |
 |---|---|---|---|---|
 | Yunxiao | PAT + OAuth (DCR + PKCE, zero setup) | projects/work items | groups/repos/branches | create |
-| GitHub | PAT + device code (shared OAuth App) + local `gh` CLI | issues | org/repos/branches | read-only |
-| Gitee | PAT only (this round) | issues | org/repos/branches | read-only |
-| GitLab | PAT + device code (shared non-confidential app, 17.1+) | issues | groups/repos/branches | read-only |
-| Jihu GitLab | PAT (fill `https://gitlab.cn` or `https://jihulab.com` as the instance) | issues | groups/repos/branches | read-only |
+| GitHub | PAT + device code (shared OAuth App) + local `gh` CLI | issues + PRs | org/repos/branches | read/write (PR) |
+| Gitee | PAT only (this round) | issues + PRs | org/repos/branches | read/write (PR) |
+| GitLab | PAT + device code (shared non-confidential app, 17.1+) | issues + MRs | groups/repos/branches | read/write (MR) |
+| Jihu GitLab | PAT (fill `https://gitlab.cn` or `https://jihulab.com` as the instance) | issues + MRs | groups/repos/branches | read/write (MR) |
 | CODING | PAT (`Authorization: token`, 30 req/s per team) | project work items (iteration, custom fields, comments) | project/repos/branches/files/commits | create |
 | AtomGit | GitCode | PAT (either host: `api.atomgit.com` default, `api.gitcode.com` override) | issues | org/repos/branches | read-only |
 | CNB | PAT (`Bearer`) | repo issues + comments | group/repos/branches/files/commits | read-only |
-| Gitea / Forgejo | PAT + instance URL (Codeberg works as-is) | issues (PRs excluded) | repos/branches/files/commits | read-only |
+| Gitea / Forgejo | PAT + instance URL (Codeberg works as-is) | issues + PRs | repos/branches/files/commits | read/write (PR) |
 | Bitbucket Cloud | Atlassian email + API token (HTTP Basic) | issues | workspace/repos/branches/files/commits | read-only |
 
 **Third-party provider plugins**: a provider can also ship as its own extension and register at
@@ -82,7 +85,12 @@ implementation: Joplin notebooks/notes/todos as read-only work items via the Web
 >
 > **Gitea / Forgejo / Codeberg** need the instance URL (any self-hosted Gitea works; Gogs
 > instances connect but only implement a subset). Issues and pull requests share one
-> endpoint, so pull requests are filtered out of the work-items surface.
+> endpoint; both are kept and PRs are tagged in the work-items surface.
+>
+> **Pull requests in the work-items list**: GitHub and Gitea keep the PRs their issues
+> endpoint returns; Gitee and GitLab merge issues + PRs into one list. Merged lists are
+> approximate across pages (`hasMore` = either source has more), and PRs also show up in
+> the work-item picker (the commit template references the PR number).
 >
 > **SourceForge** has no public API for issues or code browsing (only project metadata),
 > so it is not a provider — clone a SourceForge repository through *Get a workspace*.

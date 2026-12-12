@@ -7,6 +7,15 @@ Tools:
 | `aiti_codehub_providers` | Platform list + configured accounts (`platforms` / `instances`; always check this first with multiple accounts) |
 | `aiti_codehub_repos` | List/search repositories (optionally with `namespace`: Yunxiao code group / GitHub org / Gitee organization / GitLab group) |
 | `aiti_codehub_branches` | List/search one repository's branches (`repoPath` required, `repoId` optional) |
+| `aiti_codehub_prs` | List pull requests / MRs (`repoPath` + `state` open/closed/all, optional `keyword` / `author`) |
+| `aiti_codehub_pr` | PR detail (description, branch pair, merge state; `comments: true` adds comments) |
+| `aiti_codehub_pr_create` | Create a PR from a branch (`confirm: true` required; the feature is off by default) |
+| `aiti_codehub_pr_merge` | Merge a PR (`mergeMethod`: merge/squash/rebase; `confirm: true` required; the feature is off by default) |
+| `aiti_codehub_pr_state` | Close / reopen a PR (`confirm: true` required; the feature is off by default) |
+| `aiti_codehub_pr_comment` | Comment on a PR (`confirm: true` required; the feature is off by default) |
+| `aiti_codehub_discussions` | List GitHub Discussions (GitHub only) |
+| `aiti_codehub_discussion` | Discussion detail + optional comments (GitHub only) |
+| `aiti_codehub_discussion_comment` | Comment on a Discussion (GraphQL; `confirm: true` required; the feature is off by default) |
 
 ## Multiple accounts (check instances first)
 
@@ -25,6 +34,14 @@ In the UI the selector is grouped by platform (`Yunxiao / Personal Yunxiao / Com
 - **GitHub**: the namespace is an org or a username; `repoPath` = `owner/repo`.
 - **Gitee**: the namespace is an organization or a username; `repoPath` = `owner/repo`.
 - **GitLab**: the namespace is a group; `repoPath` = `group/subgroup/project` (slashes included).
+
+## Pull requests / Discussions
+
+- PR / MR read and write covers GitHub, Gitee, GitLab and Gitea; Discussions are GitHub only.
+- List entries carry `kind: "pr"`; the `pr` field holds the branch pair / draft / merged / ± lines (whatever the platform exposes).
+- `state: "closed"` includes merged on every platform (normalized inside the provider).
+- Write tools sit behind a `tool.<name>` feature gate (off by default) and require `confirm: true`; never write unless the user explicitly asked.
+- Before merging, read `aiti_codehub_pr` for mergeable / conflict state; a merge is irreversible, so confirm intent.
 
 ## Clone (a UI action)
 

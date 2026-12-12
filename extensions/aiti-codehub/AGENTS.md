@@ -67,7 +67,7 @@
 
 ```bash
 node tools/build-client.mjs     # vite → dist/
-node --test tests/*.test.mjs    # 111 tests (incl. i18n guards)
+node --test tests/*.test.mjs    # 210 tests (incl. i18n guards)
 node tools/deploy.mjs           # dev deploy + POST /api/extensions/reload
 ```
 

@@ -33,16 +33,20 @@ const ghIssue = {
 };
 const ghPr = { id: 11, number: 8, title: "PR", state: "open", pull_request: {} };
 
-test("github listWorkItems filters pull requests and maps fields", async () => {
+test("github listWorkItems keeps pull requests and tags their kind", async () => {
   const http = fakeHttp({ "/repos/o/r/issues": [ghIssue, ghPr] }, { link: '<https://api.github.com/x?page=2>; rel="next"' });
   const page = await gh.listWorkItems({ token: "t" }, { kind: "repo", id: "o/r", label: "o/r" }, {}, { page: 1, pageSize: 50 }, http);
-  assert.equal(page.items.length, 1);
+  assert.equal(page.items.length, 2);
   assert.equal(page.items[0].key, "7");
   assert.equal(page.items[0].type, "Issue");
+  assert.equal(page.items[0].kind, undefined);
   assert.equal(page.items[0].descriptionFormat, "markdown");
   assert.equal(page.items[0].state, "open");
   assert.deepEqual(page.items[0].tags, ["bug"]);
   assert.equal(page.items[0].assignee, "alice");
+  assert.equal(page.items[1].key, "8");
+  assert.equal(page.items[1].kind, "pr");
+  assert.equal(page.items[1].type, "PR");
   assert.equal(page.hasMore, true);
   assert.equal(http.calls[0].path, "/repos/o/r/issues");
 });
@@ -53,6 +57,110 @@ test("github keyword search uses /search/issues", async () => {
   assert.equal(page.items.length, 1);
   assert.equal(page.total, 1);
   assert.equal(http.calls[0].opts.query.q, "repo:o/r login");
+});
+
+/* ───────── GitHub pull requests / discussions ───────── */
+
+const ghPrFull = {
+  number: 8, title: "Add feature", state: "open", user: { login: "bob" }, assignee: { login: "alice" },
+  labels: [{ name: "enhancement" }], body: "PR body", html_url: "https://github.com/o/r/pull/8",
+  created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z",
+  draft: false, mergeable: true, merged_at: null,
+  head: { ref: "feat/x" }, base: { ref: "main" },
+  additions: 10, deletions: 3, changed_files: 2, commits: 3,
+};
+const ghRepo = { id: "o/r", name: "r", path: "o/r" };
+
+test("github pull request mapping normalizes state/branches/stats", async () => {
+  const http = fakeHttp({ "/repos/o/r/pulls/8": ghPrFull });
+  const pr = await gh.getPullRequest({ token: "t" }, ghRepo, "8", http);
+  assert.equal(pr.kind, "pr");
+  assert.equal(pr.type, "PR");
+  assert.equal(pr.state, "open");
+  assert.equal(pr.pr.sourceBranch, "feat/x");
+  assert.equal(pr.pr.targetBranch, "main");
+  assert.equal(pr.pr.merged, undefined);
+  assert.equal(pr.pr.mergeable, true);
+  assert.equal(pr.pr.additions, 10);
+  assert.equal(pr.pr.deletions, 3);
+  assert.equal(pr.pr.changedFiles, 2);
+  assert.equal(pr.pr.commitCount, 3);
+});
+
+test("github draft pull request stays open with the draft flag", async () => {
+  const http = fakeHttp({ "/repos/o/r/pulls/8": { ...ghPrFull, draft: true } });
+  const pr = await gh.getPullRequest({ token: "t" }, ghRepo, "8", http);
+  assert.equal(pr.state, "open");
+  assert.equal(pr.pr.draft, true);
+});
+
+test("github merged pull request maps to state other + status merged", async () => {
+  const http = fakeHttp({ "/repos/o/r/pulls/8": { ...ghPrFull, state: "closed", merged_at: "2026-01-03T00:00:00Z" } });
+  const pr = await gh.getPullRequest({ token: "t" }, ghRepo, "8", http);
+  assert.equal(pr.state, "other");
+  assert.equal(pr.status, "merged");
+  assert.equal(pr.pr.merged, true);
+});
+
+test("github pull request list uses /pulls with state", async () => {
+  const http = fakeHttp({ "/repos/o/r/pulls": [ghPrFull] });
+  const page = await gh.listPullRequests({ token: "t" }, ghRepo, { state: "closed", page: 2, pageSize: 10 }, http);
+  assert.equal(page.items.length, 1);
+  assert.equal(http.calls[0].path, "/repos/o/r/pulls");
+  assert.equal(http.calls[0].opts.query.state, "closed");
+  assert.equal(http.calls[0].opts.query.page, 2);
+});
+
+test("github pull request writes hit the documented endpoints", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/issues/8/comments": { id: 1, user: { login: "bob" }, body: "hi", created_at: "2026-01-01T00:00:00Z" },
+    "/repos/o/r/pulls/8": { ...ghPrFull, state: "closed" },
+    "/repos/o/r/pulls/8/merge": { merged: true },
+    "/repos/o/r/pulls": ghPrFull,
+  });
+  const c = await gh.addPullRequestComment({ token: "t" }, ghRepo, "8", "hi", http);
+  assert.equal(c.body, "hi");
+  assert.equal(http.calls[0].opts.method, "POST");
+  await gh.setPullRequestState({ token: "t" }, ghRepo, "8", "closed", http);
+  assert.equal(http.calls[1].opts.method, "PATCH");
+  await gh.mergePullRequest({ token: "t" }, ghRepo, "8", { mergeMethod: "squash" }, http);
+  const mergeCall = http.calls.find((x) => x.path === "/repos/o/r/pulls/8/merge");
+  assert.equal(mergeCall.opts.method, "PUT");
+  assert.equal(mergeCall.opts.body.merge_method, "squash");
+  await gh.createPullRequest({ token: "t" }, ghRepo, { sourceBranch: "feat/x", targetBranch: "main", title: "T" }, http);
+  const createCall = http.calls.find((x) => x.path === "/repos/o/r/pulls" && x.opts.method === "POST");
+  assert.equal(createCall.opts.body.head, "feat/x");
+  assert.equal(createCall.opts.body.base, "main");
+});
+
+test("github discussions map and read via REST", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/discussions": [{ number: 3, title: "Idea", body: "b", user: { login: "bob" }, category: { name: "Q&A" }, html_url: "u", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z" }],
+    "/repos/o/r/discussions/3": { number: 3, title: "Idea", node_id: "D_1", user: { login: "bob" }, category: { name: "Q&A" } },
+    "/repos/o/r/discussions/3/comments": [{ id: 1, user: { login: "bob" }, body: "c", replies: [{ id: 2, user: { login: "alice" }, body: "r" }] }],
+  });
+  const page = await gh.listDiscussions({ token: "t" }, ghRepo, {}, http);
+  assert.equal(page.items[0].kind, "discussion");
+  assert.equal(page.items[0].state, "open");
+  assert.deepEqual(page.items[0].tags, ["Q&A"]);
+  const d = await gh.getDiscussion({ token: "t" }, ghRepo, "3", http);
+  assert.equal(d.title, "Idea");
+  const comments = await gh.discussionComments({ token: "t" }, ghRepo, "3", http);
+  assert.equal(comments.length, 2);
+  assert.equal(comments[1].author, "alice");
+});
+
+test("github discussion comment write goes through GraphQL", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/discussions/3": { node_id: "D_1", number: 3 },
+    "https://api.github.com/graphql": { data: { addDiscussionComment: { comment: { id: "C1", body: "hi", author: { login: "bob" } } } } },
+  });
+  const c = await gh.addDiscussionComment({ token: "t" }, ghRepo, "3", "hi", http);
+  assert.equal(c.id, "C1");
+  assert.equal(c.author, "bob");
+  assert.equal(http.calls[1].opts.method, "POST");
+  assert.match(http.calls[1].opts.body.query, /addDiscussionComment/);
+  assert.equal(http.calls[1].opts.body.variables.discussionId, "D_1");
 });
 
 test("github repos/branches/namespaces mapping", async () => {
@@ -86,6 +194,25 @@ const giteeIssue = {
   body: "x", html_url: "https://gitee.com/o/r/issues/3",
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z",
 };
+
+test("gitee listWorkItems merges issues and pull requests by updatedAt", async () => {
+  const pr = { id: 9, number: 9, title: "PR", state: "open", user: { login: "bob" }, head: { ref: "feat" }, base: { ref: "main" }, updated_at: "2026-01-03T00:00:00Z" };
+  const http = fakeHttp({ "/repos/o/r/issues": [giteeIssue], "/repos/o/r/pulls": [pr] });
+  const page = await gitee.listWorkItems({ token: "t" }, { kind: "repo", id: "o/r", label: "o/r" }, {}, {}, http);
+  assert.equal(page.items.length, 2);
+  assert.equal(page.items[0].key, "9");
+  assert.equal(page.items[0].kind, "pr");
+  assert.equal(page.items[0].pr.sourceBranch, "feat");
+  assert.equal(page.items[1].kind, undefined);
+});
+
+test("gitee merged pull request normalizes to state other", async () => {
+  const http = fakeHttp({ "/repos/o/r/pulls/9": { id: 9, number: 9, title: "PR", state: "merged", head: { ref: "feat" }, base: { ref: "main" } } });
+  const pr = await gitee.getPullRequest({ token: "t" }, { id: "o/r", name: "r", path: "o/r" }, "9", http);
+  assert.equal(pr.state, "other");
+  assert.equal(pr.status, "merged");
+  assert.equal(pr.pr.merged, true);
+});
 
 test("gitee listWorkItems maps state/labels and filters keyword locally", async () => {
   const http = fakeHttp({ "/repos/o/r/issues": [giteeIssue, { ...giteeIssue, number: 4, title: "other" }] }, { total_count: "2" });
@@ -136,6 +263,29 @@ const glIssue = {
   labels: ["bug", "p0"], description: "d", web_url: "https://gitlab.com/g/p/-/issues/5",
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z",
 };
+
+test("gitlab merge request maps merged state and branches", async () => {
+  const mr = { iid: 5, title: "MR", state: "merged", author: { username: "bob" }, labels: [], description: "d", web_url: "u", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z", source_branch: "feat", target_branch: "main" };
+  const http = fakeHttp({ "/projects/g%2Fp/merge_requests/5": mr });
+  const item = await gl.getPullRequest({ token: "t" }, { id: "g/p", name: "p", path: "g/p" }, "5", http);
+  assert.equal(item.kind, "pr");
+  assert.equal(item.state, "other");
+  assert.equal(item.pr.merged, true);
+  assert.equal(item.pr.sourceBranch, "feat");
+  assert.equal(item.pr.targetBranch, "main");
+});
+
+test("gitlab pull request list keeps merged under closed", async () => {
+  const http = fakeHttp({
+    "/projects/g%2Fp/merge_requests": [
+      { iid: 1, title: "open", state: "opened" },
+      { iid: 2, title: "merged", state: "merged" },
+      { iid: 3, title: "closed", state: "closed" },
+    ],
+  });
+  const page = await gl.listPullRequests({ token: "t" }, { id: "g/p", name: "p", path: "g/p" }, { state: "closed" }, http);
+  assert.equal(page.items.length, 2);
+});
 
 test("gitlab listWorkItems maps fields and pagination", async () => {
   const http = fakeHttp({ "/projects/g%2Fp/issues": [glIssue] }, { "x-total": "9", "x-total-pages": "2" });
