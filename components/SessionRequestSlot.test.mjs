@@ -194,6 +194,33 @@ test("MinimalRequestCard: ask_user free text (empty options) renders a text fiel
   assert.match(legacyHtml, /<input/);
 });
 
+test("MinimalRequestCard: extension_ui.* toolName shows a friendly label instead of the raw key", () => {
+  const respond = async () => true;
+  // Regression: fork-rpc projections carry the internal method name (extension_ui.select) as
+  // toolName; rendering it raw is a key leak on an end-user card. It must map to the friendly
+  // label; real tool names keep passing through.
+  const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(MinimalRequestCard, {
+    request: {
+      requestId: "tag1", kind: "interaction:ask_user", family: "interaction", capability: "respondInteraction",
+      toolName: "extension_ui.select",
+      questions: [{ question: "pi-subagents: switch sessions?", options: [{ label: "A" }, { label: "B" }] }],
+    },
+    onRespond: respond,
+  })));
+  assert.doesNotMatch(html, /extension_ui\.select/, "裸 key 不能出现在卡上");
+  assert.match(html, /Interface options|界面选项/, "友好标签必须在");
+
+  // Real tool names are untouched.
+  const realHtml = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(MinimalRequestCard, {
+    request: {
+      requestId: "tag2", kind: "interaction:generic", family: "interaction", capability: "respondInteraction",
+      toolName: "Bash", input: { command: "ls" },
+    },
+    onRespond: respond,
+  })));
+  assert.match(realHtml, /Bash/, "真实工具名必须原样透传");
+});
+
 test("MinimalRequestCard: unknown interaction kind never renders a dead card (summary + deny/accept always present)", () => {
   const respond = async () => true;
   // Regression (2026-12-01): a request whose kind no card branch claims (e.g. a legacy
