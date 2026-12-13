@@ -22,6 +22,7 @@ import { agentDir } from "@aiti-ai/ext-shared/paths";
 interface IndexEntry {
   ts?: string;
   sessionId?: string;
+  sessionName?: string;
   cwd?: string;
   toolCallId?: string;
   command?: string;
