@@ -45,5 +45,15 @@
   "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
-  }
+  },
+  "keywords": [
+    "aiti-ext",
+    "command-log",
+    "full-output",
+    "tail-f",
+    "bash",
+    "logs",
+    "debugging",
+    "aiti-cmd"
+  ]
 }
