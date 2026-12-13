@@ -18,6 +18,7 @@ const SESSION = "s-1";
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "aiti-cmd-full-log-"));
   process.env.PI_CMD_LOG_DIR = dir;
+  process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
   mkdirSync(join(dir, "live"), { recursive: true });
   mkdirSync(join(dir, "index"), { recursive: true });
   mkdirSync(join(dir, "outputs"), { recursive: true });
@@ -26,6 +27,7 @@ function setup() {
 
 function teardown(dir) {
   delete process.env.PI_CMD_LOG_DIR;
+  delete process.env.PI_CODING_AGENT_DIR;
   rmSync(dir, { recursive: true, force: true });
 }
 
@@ -87,6 +89,43 @@ test("resolve: index lookup falls back to other sessions (toolCallId is globally
       JSON.stringify({ toolCallId: ID, command: "x | tail -1", teeLogs: [{ path: tee }] }) + "\n",
     );
     const source = await fullLog.resolveSource({ id: ID, sessionId: "parent-session", memoryText: "mem", running: false });
+    assert.equal(source.kind, "index");
+    assert.deepEqual(source.paths, [tee]);
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("findToolCallIdsByCommand: session transcript first, then subagent transcripts, newest call first", async () => {
+  const dir = setup();
+  try {
+    const CMD = "make | tail -3";
+    const entry = (id, command) => JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: { command } }] } });
+    const sessions = join(dir, "agent", "sessions", "--proj--");
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(join(sessions, `2026-01-01T00-00-00-000Z_${SESSION}.jsonl`), [entry("a|1", CMD), entry("b|2", "other"), entry("c|3", CMD)].join("\n") + "\n");
+    assert.deepEqual(await fullLog.findToolCallIdsByCommand(SESSION, CMD), ["c|3", "a|1"]);
+
+    const artifacts = join(sessions, "subagent-artifacts");
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(artifacts, "run1_worker_meta.json"), JSON.stringify({ parentSessionId: SESSION }));
+    writeFileSync(join(artifacts, "run1_worker_transcript.jsonl"), JSON.stringify({ recordType: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "d|4", name: "bash", arguments: { command: CMD } }] } }) + "\n");
+    assert.deepEqual(await fullLog.findToolCallIdsByCommand(SESSION, CMD), ["c|3", "a|1", "d|4"]);
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("resolve: command text recovers a drifted toolCall id", async () => {
+  const dir = setup();
+  try {
+    const tee = join(dir, "outputs", "drift.log");
+    writeFileSync(tee, "drifted output");
+    writeFileSync(join(dir, "index", "child.jsonl"), JSON.stringify({ toolCallId: "real|id", command: "x | tail -1", teeLogs: [{ path: tee }] }) + "\n");
+    const sessions = join(dir, "agent", "sessions", "--proj--");
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(join(sessions, `2026-01-01T00-00-00-000Z_${SESSION}.jsonl`), JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "real|id", name: "bash", arguments: { command: "x | tail -1" } }] } }) + "\n");
+    const source = await fullLog.resolveSource({ id: "drifted|id", sessionId: SESSION, memoryText: "", running: false, command: "x | tail -1" });
     assert.equal(source.kind, "index");
     assert.deepEqual(source.paths, [tee]);
   } finally {

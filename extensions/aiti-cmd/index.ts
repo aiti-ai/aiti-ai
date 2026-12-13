@@ -1473,11 +1473,12 @@ export default {
         if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
         return piCommands.kill(p[1]);
       }
-      // GET /pi-commands/{id}/full-log[?offset&maxChars&session] → windowed on-disk full output
-      // (live tee capture → persisted index copy → memory rolling window; follow frames ride the cmd-{id} topic)
+      // GET /pi-commands/{id}/full-log[?offset&maxChars&session&cmd] → windowed on-disk full output
+      // (index line → live tee capture → memory rolling window; follow frames ride the cmd-{id} topic)
       // The in-memory snapshot is optional: on-disk sources are keyed by toolCallId (live) or
       // scanned across session indexes, so a command survives extension reloads and can be
-      // served when it ran in another session (subagent child pi).
+      // served when it ran in another session (subagent child pi). `cmd` is the command text
+      // shown by the UI: if the id drifted, the session transcript recovers the recorded id.
       if (p[0] === "pi-commands" && p.length === 3 && p[2] === "full-log" && req.method === "GET") {
         if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
         const snap = piCommands.get(p[1]);
@@ -1486,6 +1487,7 @@ export default {
           sessionId: String(snap?.sessionId ?? ctx.searchParams.get("session") ?? ""),
           memoryText: String(snap?.text ?? ""),
           running: snap?.status === "running",
+          command: ctx.searchParams.get("cmd") || undefined,
         };
         const source = await resolveSource(ref);
         if (!snap && source.kind === "memory") return json({ ok: false, error: "unknown pi-command" }, 404);
@@ -1495,7 +1497,7 @@ export default {
         const status = snap?.status ?? (source.kind === "live" ? "running" : "done");
         return json({ ok: true, id: p[1], status, command: source.command ?? snap?.cmd, wrapped: source.wrapped, ...win });
       }
-      // GET /pi-commands/{id}/full-log/download[?session] → whole log as an attachment (streamed, never fully buffered)
+      // GET /pi-commands/{id}/full-log/download[?session&cmd] → whole log as an attachment (streamed, never fully buffered)
       if (p[0] === "pi-commands" && p.length === 4 && p[2] === "full-log" && p[3] === "download" && req.method === "GET") {
         if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
         const snap = piCommands.get(p[1]);
@@ -1504,6 +1506,7 @@ export default {
           sessionId: String(snap?.sessionId ?? ctx.searchParams.get("session") ?? ""),
           memoryText: String(snap?.text ?? ""),
           running: snap?.status === "running",
+          command: ctx.searchParams.get("cmd") || undefined,
         };
         const source = await resolveSource(ref);
         if (!snap && source.kind === "memory") return json({ ok: false, error: "unknown pi-command" }, 404);
