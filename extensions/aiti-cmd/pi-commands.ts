@@ -80,7 +80,10 @@ function extractText(payload: unknown): string {
 const piTopic = (id: string) => "cmd-" + id;
 const TOPIC_PILIST = "cmd-pilist";
 
-export function createPiCommands(publish?: (type: string, data: Record<string, unknown>) => void) {
+export function createPiCommands(
+  publish?: (type: string, data: Record<string, unknown>) => void,
+  hooks?: { onOutput?: (id: string) => void; onEntryEnd?: (id: string) => void },
+) {
   const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void; abortBash?: () => void }>();
   const entries = new Map<string, PiCmdEntry>();
   let lastListPublishAt = 0;
@@ -132,6 +135,9 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     } else {
       e.seq += 1; pub(piTopic(e.id), { evt: "replace", seq: e.seq, data: t }); e.publishedText = t;
     }
+    // Follow hook: the full-log viewer pumps new tee bytes on the same topic,
+    // driven by this already-throttled output event (no watcher, no new topic).
+    try { hooks?.onOutput?.(e.id); } catch { /* follow must not break the stream */ }
   }
 
   function finishEntry(e: PiCmdEntry, isError: boolean) {
@@ -140,6 +146,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     e.endTs = Date.now();
     e.isError = isError;
     pub(piTopic(e.id), { evt: "exit", isError, durationMs: e.endTs - e.startedTs, truncated: e.truncated });
+    try { hooks?.onEntryEnd?.(e.id); } catch { /* viewer teardown must not break the exit path */ }
     publishList();
   }
 

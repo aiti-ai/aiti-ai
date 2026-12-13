@@ -16,6 +16,7 @@ import { createStore, normSandbox } from "./store.js";
 import { checkCommand, COMMAND_DICT, describeCommand, extractCommandsFromText, loadUserDict, saveUserDict } from "./recognize.js";
 import { createRunner, type RunOptions } from "./runner.js";
 import { createPiCommands } from "./pi-commands.js";
+import { fullLogStream, readIncrement, readWindow, resolveSource, type FullLogRef } from "./full-log.js";
 import { randomBytes } from "node:crypto";
 
 let audit: ReturnType<typeof createAudit> | null = null;
@@ -564,6 +565,8 @@ export default {
         "cmd.shellLocal": "输入框 !! 命令：输出保留在本地，不进模型上下文",
         "cmd.app.favorites": "命令收藏",
         "cmd.app.running": "运行中",
+        "cmd.full.open": "打开完整日志（由 aiti-cmd-log 扩展渲染；未安装该扩展时无此按钮）",
+        "cmd.full.openShort": "日志",
         "cmd.app.terminal": "终端",
         "cmd.app.favorites.title": "命令库：分组 / 标签 / 词库 / 一键执行",
         "cmd.app.running.title": "运行态势：终端会话 / agent 命令 / 执行记录",
@@ -1040,6 +1043,8 @@ export default {
         "cmd.shellLocal": "Composer !! command: output stays local, out of the model's context",
         "cmd.app.favorites": "Saved commands",
         "cmd.app.running": "Running",
+        "cmd.full.open": "Open the full log (rendered by the aiti-cmd-log extension; no button without it)",
+        "cmd.full.openShort": "tail",
         "cmd.app.terminal": "Terminal",
         "cmd.app.favorites.title": "Command library: groups / tags / dictionary / one-click run",
         "cmd.app.running.title": "Runtime: terminal sessions / agent commands / execution log",
@@ -1164,7 +1169,38 @@ export default {
       if (typeof (runner as { reattach?: () => Promise<number> }).reattach === "function") {
         void runner.reattach().then((n) => { if (n) console.log("[aiti-cmd] 重新接管 " + n + " 个 detached 终端会话"); }).catch(() => {});
       }
-      piCommands = createPiCommands(publish);
+      // Follow mode: read positions per command/tee file, advanced when an output event
+      // arrives (the existing cmd-{id} stream is the clock; no watcher, no new topic).
+      // Frames publish through the RAW bus on purpose: the follower window is rendered by
+      // the aiti-cmd-log extension, which cannot participate in this extension's internal
+      // /alive heartbeat contract (a stale entry from a closed inline view would mute the
+      // topic forever). Frames only exist when pi-cmd-log is installed and are throttled
+      // by the same output events that drive this pump.
+      const rawBusPublish = (type: string, data: Record<string, unknown>) => {
+        try {
+          const svc = (ctx.services as { get?: (n: string) => { publish?: (t: string, d: Record<string, unknown>) => void } | undefined } | undefined);
+          (svc?.get?.("aiti-event-bus.publish-local") ?? svc?.get?.("aiti-event-bus.publish"))?.publish?.(type, data);
+        } catch {}
+      };
+      const fullLogOffsets = new Map<string, Map<string, number>>();
+      const fullLogPumping = new Set<string>();
+      const pumpFullLog = async (id: string) => {
+        if (!piCommands || fullLogPumping.has(id)) return;
+        fullLogPumping.add(id);
+        try {
+          const snap = piCommands.get(id, true);
+          if (!snap) return;
+          const ref: FullLogRef = { id, sessionId: String(snap.sessionId ?? ""), memoryText: "", running: snap.status === "running" };
+          const source = await resolveSource(ref);
+          if (!source.paths.length) return;
+          let offsets = fullLogOffsets.get(id);
+          if (!offsets) { offsets = new Map(); fullLogOffsets.set(id, offsets); }
+          for (const frame of await readIncrement(source.paths, offsets)) {
+            rawBusPublish(`cmd-${id}`, { evt: "fulllog", path: frame.path, offset: frame.offset, data: frame.data });
+          }
+        } catch { /* follow is best effort */ } finally { fullLogPumping.delete(id); }
+      };
+      piCommands = createPiCommands(publish, { onOutput: pumpFullLog, onEntryEnd: (id) => fullLogOffsets.delete(id) });
       piCommands.lateCatchUp(); // 扩展加载晚于 wrapper 创建：扫 registry 补订阅存量会话
 
       // 统一集成锚点（aiti-cmd-exec-integration-plan.md §3.2，对齐 codebuddy §9.3）：进程内共享
@@ -1434,6 +1470,36 @@ export default {
       if (p[0] === "pi-commands" && p.length === 3 && p[2] === "kill" && req.method === "POST") {
         if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
         return piCommands.kill(p[1]);
+      }
+      // GET /pi-commands/{id}/full-log[?offset&maxChars] → windowed on-disk full output
+      // (live tee capture → persisted index copy → memory rolling window; follow frames ride the cmd-{id} topic)
+      if (p[0] === "pi-commands" && p.length === 3 && p[2] === "full-log" && req.method === "GET") {
+        if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
+        const snap = piCommands.get(p[1]);
+        if (!snap) return json({ ok: false, error: "unknown pi-command" }, 404);
+        const ref: FullLogRef = { id: p[1], sessionId: String(snap.sessionId ?? ""), memoryText: String(snap.text ?? ""), running: snap.status === "running" };
+        const source = await resolveSource(ref);
+        const offset = Math.max(0, Number(ctx.searchParams.get("offset") || 0) || 0);
+        const maxChars = Math.min(4 * 1024 * 1024, Math.max(1024, Number(ctx.searchParams.get("maxChars") || 0) || 262144));
+        const win = await readWindow(source, ref, offset, maxChars);
+        return json({ ok: true, id: p[1], status: snap.status, command: source.command ?? snap.cmd, wrapped: source.wrapped, ...win });
+      }
+      // GET /pi-commands/{id}/full-log/download → whole log as an attachment (streamed, never fully buffered)
+      if (p[0] === "pi-commands" && p.length === 4 && p[2] === "full-log" && p[3] === "download" && req.method === "GET") {
+        if (!piCommands) return json({ ok: false, error: "扩展未初始化" }, 500);
+        const snap = piCommands.get(p[1]);
+        if (!snap) return json({ ok: false, error: "unknown pi-command" }, 404);
+        const ref: FullLogRef = { id: p[1], sessionId: String(snap.sessionId ?? ""), memoryText: String(snap.text ?? ""), running: snap.status === "running" };
+        const source = await resolveSource(ref);
+        const safeId = p[1].replace(/[^a-zA-Z0-9._-]/g, "_");
+        if (!source.paths.length) {
+          return new Response(ref.memoryText, {
+            headers: { "content-type": "text/plain; charset=utf-8", "content-disposition": `attachment; filename="cmd-${safeId}.log"`, "cache-control": "no-store" },
+          });
+        }
+        return new Response(fullLogStream(source.paths), {
+          headers: { "content-type": "text/plain; charset=utf-8", "content-disposition": `attachment; filename="cmd-${safeId}.log"`, "cache-control": "no-store" },
+        });
       }
 
       // ---------- 常用命令 ----------
