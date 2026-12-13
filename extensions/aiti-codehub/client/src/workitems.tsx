@@ -79,6 +79,7 @@ export function WorkItemsPanel() {
   const [assignee, setAssignee] = useState("");
   const [labels, setLabels] = useState("");
   const [exclude, setExclude] = useState<boolean>(true);
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
 
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Page<WorkItem> | null>(null);
@@ -411,14 +412,17 @@ export function WorkItemsPanel() {
           {filters.length ? (
             <div style={{ padding: "6px 10px 0" }}>
               <Section title={t("ch.wi.filters")}>
-                <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
-                  {filters.map((f) => {
-                    if (f.kind === "multi") {
+                {/* Single row: multi-value chips scroll horizontally; text inputs and
+                    future filter kinds collapse behind the toggle. */}
+                <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+                  <div style={{ display: "flex", gap: 4, alignItems: "center", overflowX: "auto", flex: 1, minWidth: 0, paddingBottom: 2 }}>
+                    {filters.map((f) => {
+                      if (f.kind !== "multi") return null;
                       const cur = selected[f.key] || [];
                       const single = f.key === "state";
                       return (
-                        <span key={f.key} style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", alignItems: "center", ...(narrow ? { flexBasis: "100%" } : null) }}>
-                          <span style={{ ...S.dim, marginRight: 2 }}>{filterLabel(providerId, f)}:</span>
+                        <span key={f.key} style={{ display: "inline-flex", gap: 4, alignItems: "center", flex: "none" }}>
+                          <span style={{ ...S.dim, marginRight: 2, whiteSpace: "nowrap" }}>{filterLabel(providerId, f)}:</span>
                           {f.options.map((o: any) => {
                             const on = cur.includes(o.value);
                             return (
@@ -432,6 +436,7 @@ export function WorkItemsPanel() {
                                   borderRadius: 999,
                                   cursor: "pointer",
                                   fontFamily: "inherit",
+                                  whiteSpace: "nowrap",
                                   color: on ? "#fff" : "var(--text-muted, #aaa)",
                                   background: on ? "var(--accent, #2563eb)" : "transparent",
                                   border: `1px solid ${on ? "var(--accent, #2563eb)" : "var(--border, #3a3a3a)"}`,
@@ -443,34 +448,43 @@ export function WorkItemsPanel() {
                           })}
                         </span>
                       );
-                    }
-                    if (f.kind === "bool") {
-                      return (
-                        <label key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, ...S.muted, cursor: "pointer" }}>
-                          <input type="checkbox" checked={exclude} onChange={(e: any) => setExclude(!!e.target.checked)} />
-                          {filterLabel(providerId, f)}
-                        </label>
-                      );
-                    }
-                    if (f.kind === "user") {
-                      return (
-                        <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, ...(narrow ? { flexBasis: "100%" } : null) }}>
-                          <span style={S.dim}>{filterLabel(providerId, f)}:</span>
-                          <Input value={assignee} onChange={setAssignee} placeholder={t("ch.wi.assigneePh")} style={narrow ? { width: "auto", flex: 1, minWidth: 0 } : { width: 110 }} onEnter={() => void loadItems(1, false)} />
-                        </span>
-                      );
-                    }
-                    if (f.kind === "tags") {
-                      return (
-                        <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, ...(narrow ? { flexBasis: "100%" } : null) }}>
-                          <span style={S.dim}>{filterLabel(providerId, f)}:</span>
-                          <Input value={labels} onChange={setLabels} placeholder={t("ch.wi.labelsPh")} style={narrow ? { width: "auto", flex: 1, minWidth: 0 } : { width: 130 }} onEnter={() => void loadItems(1, false)} />
-                        </span>
-                      );
-                    }
-                    return null;
-                  })}
+                    })}
+                  </div>
+                  {filters.some((f) => f.kind !== "multi") ? (
+                    <Btn small onClick={() => setFiltersOpen((v) => !v)}>{filtersOpen ? "▾" : "▸"} {t("ch.wi.moreFilters")}</Btn>
+                  ) : null}
                 </div>
+                {filtersOpen ? (
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center", marginTop: 6 }}>
+                    {filters.map((f) => {
+                      if (f.kind === "bool") {
+                        return (
+                          <label key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, ...S.muted, cursor: "pointer" }}>
+                            <input type="checkbox" checked={exclude} onChange={(e: any) => setExclude(!!e.target.checked)} />
+                            {filterLabel(providerId, f)}
+                          </label>
+                        );
+                      }
+                      if (f.kind === "user") {
+                        return (
+                          <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, ...(narrow ? { flexBasis: "100%" } : null) }}>
+                            <span style={S.dim}>{filterLabel(providerId, f)}:</span>
+                            <Input value={assignee} onChange={setAssignee} placeholder={t("ch.wi.assigneePh")} style={narrow ? { width: "auto", flex: 1, minWidth: 0 } : { width: 110 }} onEnter={() => void loadItems(1, false)} />
+                          </span>
+                        );
+                      }
+                      if (f.kind === "tags") {
+                        return (
+                          <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, ...(narrow ? { flexBasis: "100%" } : null) }}>
+                            <span style={S.dim}>{filterLabel(providerId, f)}:</span>
+                            <Input value={labels} onChange={setLabels} placeholder={t("ch.wi.labelsPh")} style={narrow ? { width: "auto", flex: 1, minWidth: 0 } : { width: 130 }} onEnter={() => void loadItems(1, false)} />
+                          </span>
+                        );
+                      }
+                      return null;
+                    })}
+                  </div>
+                ) : null}
               </Section>
             </div>
           ) : null}
