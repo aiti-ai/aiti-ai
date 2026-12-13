@@ -5,7 +5,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
-import { createJiti } from "jiti";
+import { createRequire } from "module";
+import { createJiti as createJitiPublic } from "jiti";
+import { findPackageJsonPath } from "../package-json-path.ts";
+import { getRuntimeRequire } from "../runtime-require.ts";
 import { jitiCacheDir, webRoot } from "./data-dir.ts";
 import type { PiWebExtension } from "./types.ts";
 
@@ -76,6 +79,83 @@ function hostSdkModule(): Promise<Record<string, unknown> | null> | null {
 }
 
 const ENTRY_NAMES = ["index.ts", "index.mjs", "index.js", "index.cjs"];
+
+/* ── Bun reload channel ──
+ *
+ * jiti ≥2.6 enables `tryNative` when Bun is detected: modules go through the
+ * runtime's native ESM import first, jiti's own transpile pipeline only runs as a
+ * fallback. Node's ESM cache is per-import-call-site enough for `moduleCache:false`
+ * to matter, but Bun's native ESM cache is keyed by URL and cannot be evicted
+ * in-process — a rewritten extension file keeps resolving to the boot-time module,
+ * so POST /api/extensions/reload returned 200 while every server-side module stayed
+ * stale (only a process restart picked up changes).
+ *
+ * Bun ≥1.4 ships `Bun.ModuleGraph`, whose module cache is scoped to the graph
+ * instance: a fresh graph re-evaluates the same URLs from disk. jiti accepts an
+ * override for its native import only through its internal third argument (the
+ * public options object ignores `nativeImport`), so on Bun we construct jiti via
+ * the internal entry and hand it a per-load graph. Everything else (fsCache,
+ * virtualModules, alias, interop) passes through unchanged; on Node — or any Bun
+ * without ModuleGraph — the public createJiti path is kept byte-for-byte.
+ */
+
+interface JitiLike {
+  import(id: string): Promise<unknown>;
+}
+
+/** Internal jiti entry shape (dist/jiti.cjs default export). */
+interface JitiInternalFactory {
+  (
+    id: string,
+    opts: Record<string, unknown>,
+    internal: { onError: (e: unknown) => void; nativeImport: (id: string) => Promise<unknown>; createRequire: typeof createRequire },
+  ): JitiLike;
+}
+
+let jitiInternalFactory: JitiInternalFactory | null | undefined;
+
+/** Lazily resolve jiti's internal factory (the same module the public wrapper wraps).
+ * `jiti/dist/jiti.cjs` is not in the package exports map — build the real path from the
+ * resolved package.json and require it directly. */
+function jitiInternal(): JitiInternalFactory | null {
+  if (jitiInternalFactory === undefined) {
+    try {
+      // app/ and lib/ are bundled: a raw createRequire there is a stub that throws
+      // MODULE_NOT_FOUND in the built server — go through the runtime-require seam.
+      // jiti/dist/jiti.cjs is outside the exports map, so resolve via the package.json
+      // path helper (handles both runtimes' export-map quirks) and require the file.
+      const pkgJsonPath = findPackageJsonPath("jiti/package.json", import.meta.url);
+      if (!pkgJsonPath) throw new Error("jiti package.json not found");
+      const path = join(dirname(pkgJsonPath), "dist", "jiti.cjs");
+      const req = getRuntimeRequire(pkgJsonPath);
+      const mod = req(path) as JitiInternalFactory | { default?: JitiInternalFactory };
+      jitiInternalFactory = (typeof mod === "function" ? mod : (mod as { default?: JitiInternalFactory }).default) ?? null;
+    } catch {
+      jitiInternalFactory = null; // unexpected packaging change — stay on the public path
+    }
+  }
+  return jitiInternalFactory;
+}
+
+/** Create the jiti instance for one extension load. See the Bun block comment above. */
+function createExtensionJiti(entry: string, opts: Record<string, unknown>): JitiLike {
+  const bunGlobal = (globalThis as { Bun?: { ModuleGraph?: new () => { import(id: string): Promise<unknown> } } }).Bun;
+  if (bunGlobal?.ModuleGraph) {
+    const internal = jitiInternal();
+    if (internal) {
+      const graph = new bunGlobal.ModuleGraph(); // per-load: fresh graphs re-evaluate every URL
+      function onError(err: unknown): void {
+        throw err;
+      }
+      return internal(pathToFileURL(entry).href, opts, {
+        onError,
+        nativeImport: (id) => graph.import(id),
+        createRequire,
+      });
+    }
+  }
+  return createJitiPublic(pathToFileURL(entry).href, opts);
+}
 
 export function scanExtensionDirs(root: string): string[] {
   if (!existsSync(root)) return [];
@@ -197,7 +277,7 @@ export async function loadExtensionFromEntry(entry: string, options: LoadExtensi
     ...sharedFallback,
     ...(existsSync(hostSdkDir) ? { [HOST_SDK_ID]: hostSdkDir } : {}), // subpath prefix fallback (bare ID hits the virtual module)
   };
-  const jiti = createJiti(pathToFileURL(entry).href, {
+  const jiti = createExtensionJiti(entry, {
     interopDefault: true,
     moduleCache: false,
     // jiti transpile cache pinned to a persistent dir (defaults to /tmp/jiti,

@@ -7,10 +7,11 @@
  */
 import { useEffect, useState } from "react";
 import { apiUrl, t } from "./host-shim";
-import { currentSession, getBinding, unbindItems, bindItems, type SessionBinding, type BoundItem } from "./session-binding";
+import { currentSession, getBinding, unbindItems, bindPicked, type SessionBinding, type BoundItem } from "./session-binding";
 import { openRulePanel, openBoundItem } from "./rule-panel";
-import { pickWorkItem } from "./workitem-picker";
+import { pickWorkItems } from "./workitem-picker";
 import { BINDING_CHANGE_EVENT } from "./binding-events";
+import { toast } from "./ui";
 
 export function useBindingCount(sessionId: string): number {
   const [count, setCount] = useState(0);
@@ -57,20 +58,17 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
   }, [open, sessionId]);
 
   const bindMore = async (): Promise<void> => {
-    const picked = await pickWorkItem();
-    if (!picked) return;
-    const item = picked.item as unknown as Record<string, unknown>;
-    await bindItems(sessionId, sess.cwd, [{
-      key: String(item.key ?? item.id ?? ""),
-      number: typeof item.number === "number" ? item.number : undefined,
-      title: item.title,
-      type: item.type,
-      status: item.status,
-      provider: picked.provider,
-      url: item.webUrl,
-      scope: item.scope,
-    }]);
-    loadBinding();
+    const picked = await pickWorkItems({
+      bound: binding?.items,
+      projectCwd: sess.cwd,
+      onUnbind: async (b) => { setBinding(await unbindItems(sessionId, [b.ref])); },
+    });
+    if (!picked?.length) return;
+    try {
+      setBinding(await bindPicked(sessionId, sess.cwd, picked));
+    } catch (e) {
+      toast(String((e as Error)?.message || e));
+    }
   };
 
   const unbind = async (ref: string): Promise<void> => {

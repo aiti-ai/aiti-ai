@@ -5,6 +5,8 @@
  * The binding snapshot is the offline source of truth for commits (§4.2).
  */
 import { apiUrl, extSvc } from "./host-shim";
+import { notifyBindingChanged } from "./binding-events";
+import type { PickResult } from "./workitem-picker";
 
 export interface BoundItem {
   ref: string;
@@ -72,8 +74,32 @@ export async function bindItems(sessionId: string, cwd: string, add: Record<stri
   return d?.binding || null;
 }
 
+/** Map a picker result onto the server's binding snapshot shape. */
+export function pickToSnapshot(picked: PickResult): Record<string, unknown> {
+  const item = picked.item as unknown as Record<string, unknown>;
+  return {
+    key: String(item.key ?? item.id ?? ""),
+    number: typeof item.number === "number" ? item.number : undefined,
+    title: item.title,
+    type: item.type,
+    status: item.status,
+    provider: picked.provider,
+    url: item.webUrl,
+    scope: item.scope,
+  };
+}
+
+/** Bind every picked item at once (1 to many) and broadcast the change to the
+ * other binding surfaces (composer button / session-info / binding panel). */
+export async function bindPicked(sessionId: string, cwd: string, picked: PickResult[]): Promise<SessionBinding | null> {
+  const binding = await bindItems(sessionId, cwd, picked.map(pickToSnapshot));
+  notifyBindingChanged();
+  return binding;
+}
+
 export async function unbindItems(sessionId: string, refs: string[]): Promise<SessionBinding | null> {
   const d = await post("session-workitems", { sessionId, remove: refs });
+  if (d?.binding) notifyBindingChanged();
   return d?.binding || null;
 }
 

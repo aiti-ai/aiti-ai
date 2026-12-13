@@ -18,7 +18,7 @@ import {
 } from "./api";
 import { instanceTitle, readSelectedProvider, useProviders } from "./store";
 import { readStoredScope, writeStoredScope, type StoredScope } from "./keys";
-import { isPickMode, openPickDetail, submitPick, usePickMode } from "./workitem-picker";
+import { isBound, isBoundId, isPickMode, isPicked, isPickedId, openPickDetail, submitPick, usePickMode } from "./workitem-picker";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
@@ -496,7 +496,7 @@ export function WorkItemsPanel() {
               <Empty text={scope ? t("ch.wi.noMatch") : t("ch.wi.pickScopeFirst")} />
             ) : null}
             {data?.items.map((item) => (
-              <WorkItemRow key={`${item.scope?.id}:${item.id}`} item={item} usage={usageMap[`${providerId}:${item.id}`]} narrow={narrow} onClick={() => openDetail(item)} onPick={picking ? () => pickRow(item) : undefined} />
+              <WorkItemRow key={`${item.scope?.id}:${item.id}`} item={item} usage={usageMap[`${providerId}:${item.id}`]} narrow={narrow} onClick={() => openDetail(item)} onPick={picking ? () => pickRow(item) : undefined} picked={picking ? isPicked(item, providerId) : undefined} bound={picking ? isBound(item, providerId) : undefined} />
             ))}
             {data?.hasMore ? (
               <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
@@ -539,7 +539,7 @@ export function WorkItemsPanel() {
                   {instanceTitle(String(r.provider))} · {r.sub ? r.sub + " · " : ""}{fmtTime(r.at)} · {t("ch.wi.usedCount", { n: r.count })}
                 </div>
               </div>
-              {picking ? <Btn small primary onClick={(e: any) => { e.stopPropagation(); void pickRecentRow(r); }}>{t("ch.pick.choose")}</Btn> : null}
+              {picking ? (isBoundId(String(r.provider), String(r.scopeId || ""), String(rKey)) ? <Btn small disabled>{t("ch.pick.bound")}</Btn> : <Btn small primary onClick={(e: any) => { e.stopPropagation(); void pickRecentRow(r); }}>{isPickedId(String(r.provider), String(r.scopeId || ""), String(r.id)) ? t("ch.pick.selected") : t("ch.pick.choose")}</Btn>) : null}
             </div>
             );
           })}
@@ -551,7 +551,7 @@ export function WorkItemsPanel() {
   );
 }
 
-function WorkItemRow(p: { item: WorkItem; usage?: any; narrow?: boolean; onClick: () => void; onPick?: () => void }) {
+function WorkItemRow(p: { item: WorkItem; usage?: any; narrow?: boolean; picked?: boolean; bound?: boolean; onClick: () => void; onPick?: () => void }) {
   const it = p.item;
   /* Narrow screens: the meta cluster (type / state / usage / assignee / time)
    * moves to its own wrapped second line so the title keeps the full width. */
@@ -579,13 +579,13 @@ function WorkItemRow(p: { item: WorkItem; usage?: any; narrow?: boolean; onClick
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", rowGap: 3, flexBasis: "100%", paddingLeft: 58 }}>
           {meta}
           <span style={{ ...S.dim, marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(it.updatedAt || it.createdAt)}</span>
-          {p.onPick ? <Btn small primary onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{t("ch.pick.choose")}</Btn> : null}
+          {p.onPick ? <Btn small primary disabled={p.bound} onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{p.bound ? t("ch.pick.bound") : p.picked ? t("ch.pick.selected") : t("ch.pick.choose")}</Btn> : null}
         </div>
       ) : (
         <>
           {meta}
           <span style={{ ...S.dim, marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(it.updatedAt || it.createdAt)}</span>
-          {p.onPick ? <Btn small primary onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{t("ch.pick.choose")}</Btn> : null}
+          {p.onPick ? <Btn small primary disabled={p.bound} onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{p.bound ? t("ch.pick.bound") : p.picked ? t("ch.pick.selected") : t("ch.pick.choose")}</Btn> : null}
         </>
       )}
     </div>

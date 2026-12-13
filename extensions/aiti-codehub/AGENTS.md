@@ -93,6 +93,9 @@ node ../../../aiti-ai/node_modules/typescript/bin/tsc -p . \
   surface first. The picker overlay (`client/src/workitem-picker.tsx`, dialogs id
   `workitem-pick`) hosts the real WorkItemsPanel with an embedded detail view.
 - `aiti-git-ops` — branch creation through its server service/REST (`branch-create`).
+- `session-manager` — the session row ⋮ menu gets a "Bind work items…" action through the
+  `session-row-menu-action` topic (`client/src/entry.tsx`). It opens the multi-select picker
+  (`pickWorkItems()`) and binds 1..N picked items to that session in one call.
 
 ## Gotchas
 

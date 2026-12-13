@@ -10,7 +10,7 @@
  * Floating contract (drag/resize/persist) is delegated to aiti-float via
  * `data-ext-float`.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { t, getTopicItems, ensureMaterialized } from "./host-shim";
 
 export interface ProjectSettingsSection {
@@ -20,11 +20,33 @@ export interface ProjectSettingsSection {
   render: (props: { cwd: string }) => unknown;
 }
 
-let setOpenExternal: ((open: boolean, cwd?: string) => void) | null = null;
+let openState: { open: boolean; cwd: string } = { open: false, cwd: "" };
+const openSubs = new Set<() => void>();
 
-/** Entry for the sidebar menu: opens the dialog for the current project. */
+function emitOpen(): void {
+  for (const l of [...openSubs]) {
+    try { l(); } catch { /* ignore */ }
+  }
+}
+
+/** Open the dialog for a project (sidebar menu, session row menu, cross-extension
+ * service `session-manager.projectSettings`). While already open it only retargets cwd. */
 export function openProjectSettings(cwd?: string): void {
-  setOpenExternal?.(true, cwd);
+  openState = { open: true, cwd: cwd || openState.cwd };
+  emitOpen();
+}
+
+export function closeProjectSettings(): void {
+  openState = { ...openState, open: false };
+  emitOpen();
+}
+
+/** Sidebar shell subscribes: whether the dialog is open and for which cwd. */
+export function useProjectSettingsOpen(): { open: boolean; cwd: string } {
+  return useSyncExternalStore(
+    (cb) => { openSubs.add(cb); return () => { openSubs.delete(cb); }; },
+    () => openState,
+  );
 }
 
 export function ProjectSettingsDialog(p: { cwd?: string | null; onClose: () => void }) {
@@ -33,17 +55,10 @@ export function ProjectSettingsDialog(p: { cwd?: string | null; onClose: () => v
   const [loading, setLoading] = useState(true);
   const [cwds, setCwds] = useState<string[]>([]);
 
+  // An external request may retarget the project while the dialog is already open.
   useEffect(() => {
-    setOpenExternal = (open, nextCwd) => {
-      if (open) {
-        if (nextCwd) setCwd(nextCwd);
-      } else {
-        p.onClose();
-      }
-    };
-    return () => { setOpenExternal = null; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (p.cwd) setCwd(p.cwd);
+  }, [p.cwd]);
 
   // Materialize the known providers, then snapshot the topic (read-once contract).
   useEffect(() => {
@@ -78,7 +93,7 @@ export function ProjectSettingsDialog(p: { cwd?: string | null; onClose: () => v
       style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}
     >
       <div
-        data-ext-float="1" data-ext-float-full="1"
+        data-ext-float="1" data-ext-float-full="1" data-ext-float-keepmask="1"
         data-ext-float-key="sm.project-settings" data-ext-float-w={720} data-ext-float-h={560} data-ext-float-min-h={320}
         onClick={(e) => e.stopPropagation()}
         style={{ width: 720, height: 560, maxWidth: "94vw", maxHeight: "84vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12, color: "var(--text)" }}
