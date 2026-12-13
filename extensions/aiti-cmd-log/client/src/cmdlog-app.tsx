@@ -109,6 +109,9 @@ const S: Record<string, any> = {
   err: { color: "var(--red, #e5484d)" } as Record<string, unknown>,
   dim: { opacity: 0.6, fontSize: 11 },
   pre: { margin: 0, fontFamily: "var(--font-mono, monospace)", fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 280, overflowY: "auto", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border, rgba(128,128,128,0.12))" },
+  segWrap: { display: "flex", flexDirection: "column", gap: 6 },
+  segHead: { display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, opacity: 0.85, margin: "0 0 2px" },
+  segPath: { fontFamily: "var(--font-mono, monospace)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" },
   winMask: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 },
   winPanel: { width: "860px", maxWidth: "96vw", height: "82vh", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: 12, background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit", boxShadow: "0 20px 60px rgba(0,0,0,0.35)", overflow: "hidden" },
@@ -129,7 +132,9 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
   const load = (offset: number) => {
     setBusy(true);
     getJson(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.session)}&toolCallId=${encodeURIComponent(props.toolCallId)}&offset=${offset || 0}`)
-      .then((d) => setData((prev: any) => (prev && offset > 0 ? { ...d, content: prev.content + d.content } : d)))
+      .then((d) => setData((prev: any) => (prev && offset > 0
+        ? { ...d, content: prev.content + d.content, segments: [...(prev.segments ?? []), ...(d.segments ?? [])] }
+        : d)))
       .catch((e) => setError(String((e && e.message) || e)))
       .finally(() => setBusy(false));
   };
@@ -137,6 +142,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
   useEffect(() => { load(0); }, [props.session, props.toolCallId]);
 
   const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
+  const segments: any[] = Array.isArray(data?.segments) ? data.segments : [];
   return (
     <div style={{ ...S.row, borderTop: "1px solid var(--border, rgba(128,128,128,0.2))", marginTop: 3, paddingTop: 4, flexDirection: "column", alignItems: "stretch", gap: 4, cursor: "default" }} onClick={(e: any) => e.stopPropagation()}>
       <div style={S.row}>
@@ -148,7 +154,21 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
         <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
-      {data ? <pre style={S.pre}>{data.content || ""}</pre> : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
+      {data ? (segments.length
+        ? <div style={S.segWrap}>
+            {segments.map((s: any, i: number) => (
+              <div key={`${s.path}-${i}`}>
+                <div style={S.segHead}>
+                  <span style={S.badge}>#{i}</span>
+                  <span style={S.segPath} title={s.path}>{s.path}</span>
+                  <span>{fmtBytes(s.bytes)}{s.start ? ` · offset ${s.start}` : ""}</span>
+                </div>
+                <pre style={S.pre}>{s.content || ""}</pre>
+              </div>
+            ))}
+          </div>
+        : <pre style={S.pre}>{data.content || ""}</pre>)
+        : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
       {data && data.nextOffset != null
         ? <button className="cmdlog-btn" style={{ ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
         : null}
