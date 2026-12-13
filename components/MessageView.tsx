@@ -1244,7 +1244,7 @@ function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming,
     const logActions = cmdText && !toolsNotRun
       ? <BashFullLogActions toolCallId={tc.toolCallId} command={cmdText} sessionId={sessionId} settled={result !== undefined} />
       : null;
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} headerActions={logActions} />;
+    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} inputActions={logActions} />;
   }
   return null;
 }
@@ -1499,9 +1499,9 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 const CMD_MATCH_CHARS = 500;
 
 /**
- * Log actions for bash tool calls, rendered in the card's header row (top area,
- * right end) instead of under the finished result: they exist from the moment the
- * command starts, so a long-running command with no output yet can still be read.
+ * Log actions for bash tool calls, rendered at the bottom-right of the expanded
+ * command-info block: they exist from the moment the command starts, so a
+ * long-running command with no output yet can still be read.
  * Opens the aiti-cmd-log follow window (full output + download). The command-text
  * gate upstream is dumb; not-found / cleaned-up cases surface inside the follow
  * window itself, a missing extension surfaces as this hint.
@@ -1533,7 +1533,7 @@ function BashFullLogActions({ toolCallId, command, sessionId, settled }: { toolC
       : null;
   const btnStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, lineHeight: 1.5, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" };
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "0 6px", flexShrink: 0, alignSelf: "flex-end", minWidth: 0 }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, alignSelf: "flex-end", minWidth: 0 }}>
       <button
         type="button"
         onClick={open}
@@ -1556,7 +1556,7 @@ function BashFullLogActions({ toolCallId, command, sessionId, settled }: { toolC
   );
 }
 
-function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter, headerActions }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode; headerActions?: ReactNode }) {
+function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter, inputActions }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode; inputActions?: ReactNode }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
@@ -1702,7 +1702,6 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
             <polyline points="2 3.5 5 6.5 8 3.5" />
           </svg>
         </button>
-        {headerActions}
         {subagent && onOpenSubagent && (
           <button
             type="button"
@@ -1744,8 +1743,10 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
             }}
           >
             <ToolFieldRows fields={toolFields} />
+            {inputActions ? <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>{inputActions}</div> : null}
           </div>
         ) : (
+          <>
           <pre
             style={{
               margin: 0,
@@ -1762,6 +1763,8 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
           >
             {codemode ? codemode.code.replace(/\r/g, "").trimEnd() : inputStr}
           </pre>
+          {inputActions ? <div style={{ display: "flex", justifyContent: "flex-end", padding: "0 10px 6px", background: "var(--bg-subtle)" }}>{inputActions}</div> : null}
+          </>
         )
       )}
       {expanded && !isStreamingInput && !isEditTool && !codemode && hasInteractionToolView(block.toolName, block.input) && (
