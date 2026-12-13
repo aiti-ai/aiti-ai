@@ -17,6 +17,7 @@ import { readTagData, writeTagData } from "./tags-store.ts";
 import { readBranchCollapseData, updateBranchCollapseData } from "./branch-collapse-store.ts";
 import { handleWorkspaceUpload, handleCapabilities } from "./workspace-upload.ts";
 import { noteAssembledRows } from "./activity-bus.ts";
+import { pruneRunActivities, snapshotRunActivities } from "./run-activity.ts";
 import { getPendingArchive } from "./pending-archive.ts";
 import { parseSessionFile } from "../lib/session-file.ts";
 import {
@@ -1549,6 +1550,15 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       // URL); GET stays during the compatibility window.
       if (req.method !== "GET" && req.method !== "POST") return json({ error: "method not allowed" }, 405);
       return mergedSessionsEndpoint(ctx, req, body);
+    case "run-activity": {
+      // Live run activity for the running-sessions dropdown (server/run-activity.ts).
+      // One snapshot on open; live updates arrive as sm:run-activity bus frames.
+      if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+      let running: string[] | null = null;
+      try { running = await ctx.core.getRunningSessionIds(); } catch { /* keep entries if the core cannot answer */ }
+      if (running) pruneRunActivities(running);
+      return json({ at: Date.now(), activities: snapshotRunActivities() });
+    }
     case "workspaces":
       return workspacesEndpoint(ctx, req);
     case "pending-archive":

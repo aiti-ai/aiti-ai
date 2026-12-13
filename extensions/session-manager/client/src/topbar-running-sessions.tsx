@@ -17,11 +17,13 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { t } from "./host-shim";
-import { useStore, refreshSessions, alignRunningSnapshotOnce } from "./store";
+import { useStore, refreshSessions, alignRunningSnapshotOnce, useRunActivity } from "./store";
+import { attentionCount } from "./running-activity.pure";
 import { SidebarSessionsMenu } from "./entries";
 
 export function TopbarRunningSessions() {
   const s = useStore();
+  const activityMap = useRunActivity();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -34,6 +36,9 @@ export function TopbarRunningSessions() {
     (Array.isArray(s.sessions) ? s.sessions : []).map((x: any) => [String(x.id), x]),
   );
   const runningCount = [...s.running].filter((id) => runningSessionById.has(String(id))).length;
+  const attention = attentionCount(s.running, new Set(runningSessionById.keys()), activityMap, s.awaiting);
+  const triggerTitle = t("sm.runningSessions")
+    + (attention > 0 ? " · " + t("sm.needsYouCount").replace("{n}", String(attention)) : "");
 
   const toggle = () => {
     if (!open) {
@@ -48,8 +53,8 @@ export function TopbarRunningSessions() {
       <button
         ref={btnRef}
         data-topbar-sessions-trigger="1"
-        title={t("sm.runningSessions")}
-        aria-label={t("sm.runningSessions")}
+        title={triggerTitle}
+        aria-label={triggerTitle}
         aria-expanded={open}
         onClick={toggle}
         onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
@@ -79,6 +84,17 @@ export function TopbarRunningSessions() {
               pointerEvents: "none",
             }}
           >{runningCount > 99 ? "99+" : String(runningCount)}</span>
+        )}
+        {attention > 0 && (
+          <span
+            aria-hidden="true"
+            className="sm-breathe"
+            style={{
+              position: "absolute", right: 2, top: 7, width: 7, height: 7, borderRadius: "50%",
+              background: "var(--warn, #f59e0b)", boxShadow: "0 0 0 2px var(--bg, #fff)",
+              animation: "sm-breathe 1.6s ease-in-out infinite", pointerEvents: "none",
+            }}
+          />
         )}
       </button>
       {open && anchor && (

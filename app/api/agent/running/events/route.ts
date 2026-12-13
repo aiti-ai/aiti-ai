@@ -11,13 +11,24 @@ import { getBridgeRunningIds, subscribeBridgeRunning } from "@/lib/session/bridg
 // next refresh. The direct import and addPageEventSink below share one module instance,
 // so the sink sets are guaranteed identical.
 import { addPageEventSink, publishPageEvent } from "@/lib/agent-page-events";
+import { mergeRunningSources } from "@/lib/running-broadcast-core";
 import { getServerInternetState, onServerInternetChange, startServerInternetMonitor, type ServerInternetState } from "@/lib/server-internet";
 
 export const dynamic = "force-dynamic";
 
-/** The merged full running set (local rpc + handle backends + TUI bridge unclaimed listeners); any change pushes the merged set (docs §2.2/§5). */
-function mergedRunningIds(): string[] {
-  return [...new Set([...getRunningRpcSessionIds(), ...getRunningHandleIds(), ...getBridgeRunningIds()])];
+/** The merged full running set + per-id origin (local rpc + handle backends + TUI bridge unclaimed); any change pushes the merged set (docs §2.2/§5). */
+function mergedRunningState(): { ids: string[]; sources: Record<string, string> } {
+  const rpc = getRunningRpcSessionIds();
+  const handle = getRunningHandleIds();
+  const bridge = getBridgeRunningIds();
+  return {
+    ids: [...new Set([...rpc, ...handle, ...bridge])],
+    sources: mergeRunningSources(
+      { kind: "rpc", ids: rpc },
+      { kind: "handle", ids: handle },
+      { kind: "bridge", ids: bridge },
+    ),
+  };
 }
 
 // GET /api/agent/running/events - the page-wide single event SSE (generalized carrier):
@@ -55,7 +66,8 @@ export async function GET(req: Request) {
       // 2026-09-15); publishing broadly here as well would double-deliver to the bus,
       // hence no broad publish.
       const publishRunning = () => {
-        publishPageEvent("running", { runningSessionIds: mergedRunningIds() });
+        const { ids, sources } = mergedRunningState();
+        publishPageEvent("running", { runningSessionIds: ids, runningSources: sources });
       };
       const unsubRpc = subscribeRunningSessions(onRunningChange);
       const unsubHandle = subscribeRunningHandles(onRunningChange);

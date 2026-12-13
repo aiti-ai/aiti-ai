@@ -90,7 +90,7 @@ globalThis.fetch = (async (url) => {
 });
 
 const mod = await import(pathToFileURL(bundleOut).href + "?" + Date.now());
-const { store, refreshSessions, onSessionActivityFrame } = mod;
+const { store, refreshSessions, onSessionActivityFrame, onHandleActivityFrame } = mod;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const frame = (id) => ({ type: "sm:session-activity", sessionId: id });
@@ -165,6 +165,31 @@ test("数据帧：row.id 与 sessionId 不匹配（服务端异常）→ 不信�
   });
   await sleep(200);
   assert.equal(sessionsFetches, before + 1, "id 不匹配 → 走刷新");
+});
+
+// ── handle activity frames (host subprocess sessions) ── // cjk-ok
+test("handle 活动帧：按服务端时间戳合并、缺席的 handle 条目删除、rpc 条目不动", () => {
+  const base = { tools: [], pending: [], queue: { steering: [], followUp: [] }, queued: 0 };
+  store.runActivity = new Map([
+    ["rpc-1", { ...base, sessionId: "rpc-1", stage: "tool", updatedAt: 100 }],
+    ["h-old", { ...base, sessionId: "h-old", source: "handle", stage: "thinking", updatedAt: 100 }],
+  ]);
+  onHandleActivityFrame({
+    type: "sm:handle-activity", at: 200, activities: [
+      { ...base, sessionId: "h-1", source: "handle", stage: "awaiting", tools: ["ask_user"], pending: [{ id: "u1", kind: "tool", title: "ask_user" }], queue: { steering: [], followUp: ["x"] }, queued: 1, updatedAt: 150 },
+    ],
+  });
+  assert.equal(store.runActivity.get("h-old"), undefined, "缺席的 handle 条目被清");
+  assert.equal(store.runActivity.get("rpc-1").stage, "tool", "rpc 条目不被 handle 快照触碰");
+  assert.equal(store.runActivity.get("h-1").stage, "awaiting");
+
+  onHandleActivityFrame({
+    type: "sm:handle-activity", at: 120, activities: [
+      { ...base, sessionId: "h-1", source: "handle", stage: "thinking", updatedAt: 120 },
+    ],
+  });
+  assert.equal(store.runActivity.get("h-1").stage, "awaiting", "旧帧不能覆盖更新的条目");
+  onHandleActivityFrame({ type: "sm:handle-activity", at: 200, activities: [null, {}, { sessionId: "" }] });
 });
 
 // ── 运行通道基线（2026-09-15：服务端 running 帧生产与 events route 连接解绑后新增）──

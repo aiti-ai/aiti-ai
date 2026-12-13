@@ -24,6 +24,9 @@
     style.id = "sm-panel-fade-style";
     style.textContent = [
       "@keyframes sm-panel-fade { from { opacity: 0 } to { opacity: 1 } }",
+      // Attention pulse (running-sessions trigger dot / pending rows).
+      "@keyframes sm-breathe { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }",
+      "@media (prefers-reduced-motion: reduce) { .sm-breathe { animation: none !important } }",
       // Keyboard focus on a session row (dock tree and All Sessions rows alike).
       "[data-sm-session-row]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }",
       // Motion phase: the extension's surfaces carry data-sm-motion; reduced
@@ -59,7 +62,7 @@ import { buildAtText, openNewSession } from "@aiti-ai/ext-shared/new-session-cwd
 import { initDockCollapseSync } from "@aiti-ai/ext-shared/ext-float-dock";
 import {
   refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
-  onTagsChangedFrame, onSessionCreatedFrame, onSessionActivityFrame, onOmpRebindFrame, subscribeRunningFrames, panelOpen, kanbanOpen,
+  onTagsChangedFrame, onSessionCreatedFrame, onSessionActivityFrame, onRunActivityFrame, onHandleActivityFrame, onOmpRebindFrame, subscribeRunningFrames, panelOpen, kanbanOpen,
   managerOpen, SM_PANEL_KEY, ARCHIVED_VIEWER_KEY, EXT_VIEWER_KEY, useFlag, openViewer, openExtViewer,
   tagsAssignOpen,
 } from "./store";
@@ -82,6 +85,7 @@ import { TagPopoverHost, SidebarRowTags } from "./tag-ui";
 import { SidebarEntry, ToolbarSearch } from "./entries";
 import { SidebarDock } from "./sidebar-dock";
 import { SidebarContentDock } from "./sidebar-content";
+import { openProjectSettings } from "./project-settings";
 import { NewSessionPicker, newSessionPrepare } from "./new-session-picker";
 import { NewSessionWorkspacePicker } from "./new-session-workspace-picker";
 import { TopbarNewSession } from "./topbar-new-session";
@@ -467,6 +471,8 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   const onSessionListFrame = (frame: Record<string, unknown>) => {
     onSessionCreatedFrame(frame);
     onSessionActivityFrame(frame);
+    onRunActivityFrame(frame);
+    onHandleActivityFrame(frame);
     onOmpRebindFrame(frame);
   };
 
@@ -497,7 +503,7 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
     const trySubBus = () => {
       const sub = busSlot()?.subscribeTopics;
       if (typeof sub === "function") {
-        sub(onSessionListFrame, ["sm:session-created", "sm:session-activity", "aiti-omp-agent:rebind"]);
+        sub(onSessionListFrame, ["sm:session-created", "sm:session-activity", "sm:run-activity", "sm:handle-activity", "aiti-omp-agent:rebind"]);
         return true;
       }
       return false;
@@ -668,6 +674,11 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   const disposeTagsSvc = typeof ctx.registerExtService === "function"
     ? ctx.registerExtService("session-manager.tags.open", { open: () => tagsAssignOpen.onOpen() })
     : null;
+  // Cross-extension opener for the project-settings shell (aiti-codehub's session row
+  // menu and work-item picker footer expose a "Project rules" entry for commit rules).
+  const disposeProjectSettingsSvc = typeof ctx.registerExtService === "function"
+    ? ctx.registerExtService("session-manager.projectSettings", { open: (cwd?: string) => openProjectSettings(cwd) })
+    : null;
 
   // 跨扩展唤起归档查看器通道：sm:open-archived { detail: { id: <sid> } }。
   // 生产方：aiti-doc-center（归档会话在消息区不可打开——jsonl 已进 .pwarc 容器，
@@ -682,4 +693,13 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
       if (typeof id === "string" && id) openViewer(id);
     });
   }
+
+  // Client-bundle unwind contract (P2): the disposer register unregisters the
+  // cross-extension client services on HMR invalidation (project settings opener
+  // consumed by aiti-codehub's row-menu / picker entries).
+  return () => {
+    disposeUploadSvc?.();
+    disposeTagsSvc?.();
+    disposeProjectSettingsSvc?.();
+  };
 }

@@ -65,7 +65,7 @@ await build({
   outfile: bundleOut, logLevel: "silent",
 });
 const mod = await import(pathToFileURL(bundleOut).href + "?" + Date.now());
-const { store, applyRunningFrame, applyRunningSnapshot } = mod;
+const { store, applyRunningFrame, applyRunningSnapshot, applyAwaitingSnapshot } = mod;
 
 test("无帧时初始快照可落地（内容差异才写）", () => {
   store.running = new Set();
@@ -106,4 +106,28 @@ test("帧通道本身权威：同集合重复帧不报变化", () => {
   const dup = applyRunningFrame(["a", "b"]); // 同集合重复帧 → 无变化
   assert.equal(first, true);
   assert.equal(dup, false);
+});
+
+test("运行来源随帧落地；awaiting 随运行集裁剪", () => {
+  applyRunningFrame(["src1", "src2"], { src1: "handle", src2: "bridge" });
+  assert.deepEqual(store.runningSources, { src1: "handle", src2: "bridge" });
+  const t = Date.now() + 300000;
+  assert.equal(applyAwaitingSnapshot(["src1"], t), true);
+  assert.deepEqual([...store.awaiting], ["src1"]);
+  applyRunningFrame(["src2"]); // src1 ended
+  assert.equal(store.awaiting.has("src1"), false, "ended session must not stay awaiting");
+  assert.deepEqual(store.runningSources, { src2: "bridge" }, "still-running source retained without a new map");
+});
+
+test("awaiting 快照同一捕获门控：内容不变不写", () => {
+  const t = Date.now() + 600000;
+  assert.equal(applyAwaitingSnapshot(["src2"], t), true);
+  assert.equal(applyAwaitingSnapshot(["src2"], t + 1000), false);
+});
+
+test("running 快照携带来源并裁剪陈旧 awaiting", () => {
+  const t = Date.now() + 900000;
+  assert.equal(applyRunningSnapshot(["src3"], t, { src3: "rpc" }), true);
+  assert.deepEqual(store.runningSources, { src3: "rpc" });
+  assert.equal(store.awaiting.has("src2"), false);
 });

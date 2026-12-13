@@ -5,8 +5,9 @@ import {
   getCompletionNotificationSuppressedRpcSessionIds,
   getRunningRpcSessionIds,
 } from "@/lib/rpc-manager";
-import { getRunningHandleIds } from "@/lib/session/handle-store";
+import { getRunningHandleIds, getHandleActivityInfos } from "@/lib/session/handle-store";
 import { getBridgeRunningIds } from "@/lib/session/bridge-running";
+import { mergeRunningSources } from "@/lib/running-broadcast-core";
 import { ensureRunningBroadcast } from "@/lib/running-broadcast";
 import { ensureServerInternetBroadcast, getServerInternetState } from "@/lib/server-internet";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
@@ -22,6 +23,15 @@ export const dynamic = "force-dynamic";
  *  methods/config; extra exports are rejected by .next/types validation. */
 function runningSessionIds(): string[] {
   return [...new Set([...getRunningRpcSessionIds(), ...getRunningHandleIds(), ...getBridgeRunningIds()])];
+}
+
+/** Per-id origin of the running set (extension source chips); bridge wins over handle/rpc. */
+function runningSources(): Record<string, string> {
+  return mergeRunningSources(
+    { kind: "rpc", ids: getRunningRpcSessionIds() },
+    { kind: "handle", ids: getRunningHandleIds() },
+    { kind: "bridge", ids: getBridgeRunningIds() },
+  );
 }
 
 // GET /api/agent/running - Lightweight snapshot for visible-tab polling.
@@ -43,6 +53,10 @@ export async function GET() {
     {
       sessionListVersion: getSessionListVersion(),
       runningSessionIds: runningSessionIds(),
+      runningSources: runningSources(),
+      // Backend (handle) run activity: stage/tool/input/queue/pending UI for sessions
+      // that do not dispatch extension agent hooks. Live updates ride sm:handle-activity.
+      runActivity: getHandleActivityInfos(),
       serverInternet: getServerInternetState(),
       awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),

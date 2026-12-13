@@ -11,6 +11,7 @@
  */
 
 import type { SessionHandle } from "./types.ts";
+import { getHandleActivityView, type HandleActivityView } from "./handle-activity.ts";
 import { getPlaceholder, hasPlaceholder, placeholderByUuid, reanchorPlaceholder, rebindPlaceholder, isProvisionalExtSid } from "./placeholder.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
@@ -470,6 +471,23 @@ export function getRunningHandleIds(): string[] {
     if (h.id && !h.id.startsWith("/")) ids.add(h.id);
   }
   return [...ids];
+}
+
+/**
+ * Compact run activity of live backend handles (running-sessions dropdown).
+ * Pending UI and tools are read from the handle's synchronous caps; input and
+ * queue come from the events the adapter forwarded (lib/session/handle-activity.ts).
+ */
+export function getHandleActivityInfos(): HandleActivityView[] {
+  const out: HandleActivityView[] = [];
+  const seen = new Set<SessionHandle>();
+  for (const [, h] of store()) {
+    if (!h.alive() || seen.has(h)) continue;
+    seen.add(h);
+    const view = getHandleActivityView(h, h.isRunning() || isHandleRunIntentActive(h));
+    if (view) out.push(view);
+  }
+  return out;
 }
 
 // ── handle-side running broadcast (merged into /api/agent/running[events]) ─────────────
