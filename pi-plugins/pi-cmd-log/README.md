@@ -13,6 +13,9 @@ transcript, or pi's truncation temp file. This extension preserves it:
   subset of that capture. The tee stage is a bounded writer: it passes
   everything through but keeps at most `PI_CMD_LOG_MAX_TEE_BYTES` (default
   100 MiB) per log file.
+  The model still sees only the narrowed output (context-efficient); the full
+  stream stays on disk, so every detail can be inspected later without
+  re-running the command.
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,
