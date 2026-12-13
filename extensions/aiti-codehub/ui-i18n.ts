@@ -402,6 +402,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.settings.oauthModeRead": "Read-only",
     "ch.settings.oauthModeWrite": "Read & write",
     "ch.settings.oauthModeCustom": "Custom",
+    "ch.settings.oauthModeSaved": "OAuth access level saved — sign in to apply it.",
     "ch.settings.oauthPresetHint": "Preset aiti-ai apps serve only this pi-web instance: your password never touches the app, the token stays on this instance, and you can revoke it in GitLab at any time.",
     "ch.settings.clientSecretPh": "Only for confidential apps (optional)",
 
@@ -955,6 +956,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.settings.oauthModeRead": "只读",
     "ch.settings.oauthModeWrite": "读写",
     "ch.settings.oauthModeCustom": "自定义",
+    "ch.settings.oauthModeSaved": "OAuth 权限级别已保存——重新登录后生效。",
     "ch.settings.oauthPresetHint": "预置的 aiti-ai 应用仅服务当前 pi-web 实例：密码不经过应用，令牌只存本实例，随时可在 GitLab 撤销。",
     "ch.settings.clientSecretPh": "仅 confidential 应用需要（可选）",
     "ch.settings.sharedAppBuiltin": "已内置共享应用：{id}（留空即用；填了则覆盖）",
@@ -1507,6 +1509,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.settings.oauthModeRead": "唯讀",
     "ch.settings.oauthModeWrite": "讀寫",
     "ch.settings.oauthModeCustom": "自訂",
+    "ch.settings.oauthModeSaved": "OAuth 權限級別已儲存——重新登入後生效。",
     "ch.settings.oauthPresetHint": "預置的 aiti-ai 應用僅服務當前 pi-web 實例：密碼不經過應用，權杖只存本實例，隨時可在 GitLab 撤銷。",
     "ch.settings.clientSecretPh": "僅 confidential 應用需要（可選）",
     "ch.settings.sharedAppBuiltin": "已內建共用應用：{id}（留空即用；填了則覆蓋）",
