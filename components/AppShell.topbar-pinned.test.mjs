@@ -87,12 +87,21 @@ test("clipped entries are clipped, not overflowed into a second mechanism", () =
   // The cutoff still measures real widths (same mechanism as before)…
   assert.match(source, /const cutoff = row\.clientWidth - 4; \/\/ 4px tolerance/);
   assert.match(source, /const entryOrSkeleton = \(item: TopbarItemId\): React\.ReactNode =>/);
-  assert.match(source, /!extRowSettled && item\.includes\(":"\) \? skeletonEntry\(item\) : entryNode\(item\)/);
+  assert.match(source, /item\.endsWith\(":__pending"\) \|\| \(!extRowSettled && item\.includes\(":"\)\) \? skeletonEntry\(item\) : entryNode\(item\)/);
   // …but its only consumer is the fallback menu (the app center is the primary surface).
   assert.match(source, /const overflowItems = rowItems\.slice\(cutoffIndex \+ 1\);/);
   // Every reader of the clipped tail lives in the fallback menu builder (one consumer).
   const tailReaders = (source.match(/overflowItems/g) ?? []).length;
   assert.equal(tailReaders, 3, "overflowItems: declaration + two fallback-menu reads");
+});
+
+test("toolbar reserves manifest-declared entries before they register", () => {
+  // Fixed item set from the manifest: a declared-but-unregistered extension holds a
+  // skeleton cell (same 36px slot), so the row and its cutoff cannot grow bundle by bundle.
+  assert.match(source, /const order = declaredExtIdsForSlot\("toolbar"\);/);
+  assert.match(source, /const pending = order\.filter\(\(id\) => !registeredExts\.has\(id\)\)\.map\(\(id\) => `\$\{id\}:__pending`\);/);
+  assert.match(source, /if \(extRowSettled\) return registered;/);
+  assert.match(source, /if \(id\.endsWith\(":__pending"\)\) \{/);
 });
 
 test("toolbar extension entries render as skeletons until boot + idle prefetch settle", () => {
