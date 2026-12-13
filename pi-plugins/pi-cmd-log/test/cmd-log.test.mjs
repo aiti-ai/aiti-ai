@@ -231,3 +231,41 @@ test("store: bounded tee caps the log but passes the whole stream through", asyn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("capped tee: UTF-8 boundary backoff keeps the file valid UTF-8", async () => {
+  const { spawn } = await import("node:child_process");
+  const { writeFileSync, readFileSync, mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const store = await import("../src/store.ts");
+
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-cap-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  const helper = join(dir, "tee-capped.mjs");
+  // the helper is embedded in store.ts — extract it the way ensureDirs writes it
+  const src = readFileSync(new URL("../src/store.ts", import.meta.url), "utf8");
+  const start = src.indexOf('import { openSync, writeSync, closeSync, statSync } from "node:fs";');
+  const helperSrc = src.slice(start, src.indexOf("`;", start));
+  writeFileSync(helper, helperSrc, { mode: 0o600 });
+  mkdirSync(join(dir, "bin"), { recursive: true });
+
+  // Multibyte-dense payload: a small cap is guaranteed to cut inside a character.
+  const payload = Buffer.from("你好世界".repeat(50) + "\u001b[31m红色输出\u001b[0m", "utf8");
+  const log = join(dir, "capped.log");
+  const max = 100;
+  const child = spawn(process.execPath, [helper, log, String(max)], { stdio: ["pipe", "pipe", "inherit"] });
+  child.stdin.write(payload);
+  child.stdin.end();
+  await new Promise((res) => child.on("close", res));
+
+  const buf = readFileSync(log);
+  const fatal = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let decodeError = null;
+  try { text = fatal.decode(buf); } catch (e) { decodeError = e; }
+  assert.equal(decodeError, null, "capped log must be valid UTF-8: " + decodeError);
+  assert.ok(buf.length >= max - 3 && buf.length <= max, `cap respected (got ${buf.length})`);
+  assert.ok(text.startsWith("你好世界"), "content intact from the start");
+  assert.equal(child.exitCode, 0);
+  rmSync(dir, { recursive: true, force: true });
+});
