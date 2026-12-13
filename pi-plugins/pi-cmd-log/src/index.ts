@@ -36,8 +36,7 @@ interface PendingCall {
 
 const LIST_DESCRIPTION =
   "List this session's captured bash outputs (finished and running): command, exit code and the on-disk log paths. " +
-  "Read a path with your own file read tool or `cat`; every log starts with a '#' comment header and a separator line " +
-  "starting with `---- full output from:` - everything after that line is the raw captured output (binary-safe).";
+  "Read a path with your own file read tool or `cat`; every log starts with a '#' comment header, and everything after its `---` separator line is the raw captured output (binary-safe).";
 
 function textOfResult(result: any): string {
   const content = result?.content;
@@ -88,9 +87,9 @@ const HEADER_COMMAND_MAX = 2000;
  * Annotation header for one tee capture, written before the stream:
  *   # pi-cmd-log · tee #0 · <ts> · session <id>
  *   # command: ...
- *   # this file holds everything upstream of `grep` ...
- *   ---- full output from: <upstream command> ----
- * The separator is a FIXED one-line marker and the payload follows its
+ *   # content after --- is the raw output of: <upstream command>
+ *   ---
+ * The separator `---` is a fixed one-line marker and the payload follows its
  * newline byte-for-byte, so a binary capture is recoverable by cutting there
  * (the command text in the comments is line-prefixed and cannot fake it).
  */
@@ -102,10 +101,8 @@ export function teeHeaderText(opts: { command: string; capture: TeeCapture; inde
   return [
     `# pi-cmd-log · tee #${index} · ${ts} · session ${sessionId}`,
     ...cmdLines,
-    `# this file holds everything upstream of \`${capture.stage}\` (later stages see only its output)`,
-    "# the next line is the separator: everything after it is the RAW captured output,",
-    "# byte for byte (binary included) - cut there to recover the original stream.",
-    `---- full output from: ${upstream} ----`,
+    `# content after --- is the raw output of: ${upstream}`,
+    "---",
     "",
   ].join("\n");
 }
@@ -239,7 +236,7 @@ export default function piCmdLog(pi: any) {
       const oneLine = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
       const lines = [
         `captured bash outputs · session ${sid} · ${rows.length} of ${entries.length + running.length} (newest first)`,
-        "Each log begins with a '#' header; the line starting with '---- full output from:' is the separator: everything after it is the raw output.",
+        "Each log begins with a '#' header; everything after its `---` separator line is the raw output.",
         "",
       ];
       for (const row of rows) {

@@ -226,7 +226,7 @@ test("cmd_log_list: lists finished and running captures with their paths", async
     assert.match(text, /call_abc123/);
     assert.ok(text.includes(tee), "tee path listed");
     assert.match(text, /call_live[\s\S]*running/);
-    assert.match(text, /---- full output from:/);
+    assert.match(text, /content after ---|`---` separator/);
     const empty = await tools.cmd_log_list.execute("t", {}, null, null, { sessionManager: { getSessionId: () => "none" } });
     assert.match(empty.content[0].text, /no captured bash outputs/);
   } finally {
@@ -273,12 +273,9 @@ test("tool_call: tee logs start with a comment header and a separator", async ()
     const lines = readFileSync(join(dir, "outputs", files[0]), "utf8").split("\n");
     assert.match(lines[0], /^# pi-cmd-log · tee #0 · .* · session sess1$/);
     assert.equal(lines[1], "# command: seq 100|grep 1|tail -5");
-    assert.match(lines[2], /upstream of `grep`/);
-    const sep = lines.findIndex((l) => l.startsWith("---- full output from:"));
-    assert.ok(sep > 0, "separator present");
-    assert.ok(lines.slice(0, sep).some((l) => /RAW captured output/.test(l)), "header explains the separator");
-    assert.equal(lines[sep], "---- full output from: seq 100| ----");
-    assert.equal(lines.slice(sep + 1).join("\n"), ""); // payload starts after the separator newline
+    assert.equal(lines[2], "# content after --- is the raw output of: seq 100|");
+    assert.equal(lines[3], "---");
+    assert.equal(lines.slice(4).join("\n"), ""); // payload starts after the separator newline
   } finally {
     delete process.env.PI_CMD_LOG_DIR;
     rmSync(dir, { recursive: true, force: true });
