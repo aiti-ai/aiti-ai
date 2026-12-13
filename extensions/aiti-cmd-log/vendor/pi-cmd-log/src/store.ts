@@ -23,6 +23,8 @@ export interface TeeLog {
 export interface CmdLogEntry {
   ts: string;
   sessionId: string;
+  /** pi session display name, when the manager exposes one. */
+  sessionName?: string;
   cwd: string;
   toolCallId: string;
   /** What the model asked for. */
