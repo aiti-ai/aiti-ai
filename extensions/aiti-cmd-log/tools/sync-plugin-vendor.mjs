@@ -6,9 +6,6 @@
  * inside the aiti-cmd-log npm package and is materialized into
  * <agentDir>/extensions/pi-cmd-log by the extension's server startup (plugin
  * auto-register). Also refreshes vendor/unbash (the flat unbash package the
- * provisioner places at <materialized>/node_modules/unbash — the repo's
- * .gitignore excludes every node_modules dir under extensions, so the
- * committed vendor tree stays free of node_modules paths).
  *
  * Usage: node tools/sync-plugin-vendor.mjs [repoRoot]
  *   repoRoot defaults to the checkout containing this extension (cwd/.. walk).
@@ -23,7 +20,6 @@ const root = resolve(process.argv[2] || join(extDir, "..", ".."));
 
 const pluginSrc = join(root, "pi-plugins", "pi-cmd-log");
 const vendorPlugin = join(extDir, "vendor", "pi-cmd-log");
-const vendorUnbash = join(extDir, "vendor", "unbash");
 
 if (!existsSync(join(pluginSrc, "package.json"))) {
   console.error(`[sync-plugin-vendor] plugin source not found: ${pluginSrc}`);
@@ -38,22 +34,5 @@ cpSync(pluginSrc, vendorPlugin, {
   filter: (src) => !src.includes("node_modules") && !src.endsWith("package-lock.json") && !src.includes("/test"),
 });
 
-// 2) flat unbash package (resolution: repo root node_modules first, then the
-// plugin's own install — whichever checkout has it)
-const unbashCandidates = [
-  join(root, "node_modules", "unbash"),
-  join(pluginSrc, "node_modules", "unbash"),
-];
-const unbashSrc = unbashCandidates.find((p) => existsSync(join(p, "package.json")));
-if (!unbashSrc) {
-  console.error("[sync-plugin-vendor] unbash not found (run npm install in the plugin dir first)");
-  process.exit(1);
-}
-rmSync(vendorUnbash, { recursive: true, force: true });
-mkdirSync(vendorUnbash, { recursive: true });
-for (const entry of ["package.json", "dist", "LICENSE", "README.md"]) {
-  const src = join(unbashSrc, entry);
-  if (existsSync(src)) cpSync(src, join(vendorUnbash, entry), { recursive: true });
-}
-
-console.log(`[sync-plugin-vendor] vendor refreshed:\n  ${vendorPlugin}\n  ${vendorUnbash}  (from ${unbashSrc})`);
+console.log(`[sync-plugin-vendor] vendor refreshed:
+  ${vendorPlugin}`);

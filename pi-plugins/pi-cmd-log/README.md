@@ -27,8 +27,9 @@ Three paths — pick one:
 
 1. **Automatic (recommended)** — install the
    [`aiti-cmd-log`](https://aiti.pw/extensions/) pi-web extension: its startup
-   provisions this plugin into `<agentDir>/extensions/` automatically (opt out
-   via `<aiti-cmd-log configDir>/plugin-provision.json` → `{"disabled": true}`,
+   declares this plugin in `settings.json` packages, and pi's own package
+   manager installs + reconciles it on every session start (opt out via
+   `<aiti-cmd-log configDir>/plugin-provision.json` → `{"disabled": true}`,
    or `AITI_CMD_LOG_NO_PLUGIN=1`).
 2. **Manual** — `pi install npm:@aiti-ai/pi-cmd-log` (the npm manifest ships it
    with `auto: false`, so pi-web never installs it on its own).

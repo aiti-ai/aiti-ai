@@ -25,9 +25,12 @@ pi-web extension manager → search @aiti-ai/aiti-cmd-log
 npm install @aiti-ai/aiti-cmd-log
 ```
 
-Installing it **auto-provisions the `pi-cmd-log` pi plugin** (vendored inside
-this package) into `<agentDir>/extensions/`, so every pi session — TUI and
-pi-web — starts recording full command output. Opt out with
+Installing it **registers the `pi-cmd-log` pi plugin** in
+`<agentDir>/settings.json` packages (pinned `npm:@aiti-ai/pi-cmd-log@<x.y.z>`):
+pi's own package manager installs it and reconciles it on every session start —
+TUI and pi-web alike start recording full command output. If the registry is
+unreachable or the pin is unpublished, pi warns, skips, and retries later —
+sessions never break over the plugin. Opt out with
 `<configDir>/plugin-provision.json` → `{"disabled": true}` or
 `AITI_CMD_LOG_NO_PLUGIN=1`. Without this extension, neither is installed; the
 plugin can also be installed standalone: `pi install npm:@aiti-ai/pi-cmd-log`.

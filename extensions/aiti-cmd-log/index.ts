@@ -14,7 +14,7 @@
  * file is the single resolution point on the extension side (the plugin has
  * its own paths.ts with the same semantics).
  */
-import { promises as fsp, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { promises as fsp, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
@@ -49,31 +49,25 @@ function readJsonSafe(file: string): { name?: string; version?: string; disabled
   }
 }
 
-function semverCompare(a: string, b: string): number {
-  const pa = String(a || "0").split(".").map((n) => Number(n) || 0);
-  const pb = String(b || "0").split(".").map((n) => Number(n) || 0);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-  }
-  return 0;
-}
-
 /**
- * Plugin auto-register: installing THIS extension provisions the pi-cmd-log
- * plugin (vendored under vendor/pi-cmd-log) into <agentDir>/extensions/, where
- * every pi session (TUI and pi-web RPC subprocess) auto-discovers it. Nothing
- * is installed without this extension: the npm manifest entry ships auto:false.
+ * Plugin auto-register: installing THIS extension declares the pi-cmd-log
+ * plugin in <agentDir>/settings.json packages (the official pi package
+ * manager), pinned to the vendored version. Pi itself installs the package
+ * and reconciles it on every session start — offline or unpublished versions
+ * are skipped with a warning and retried, so sessions never break over the
+ * plugin (pi's documented semantics). Nothing is declared without this
+ * extension: the npm manifest entry ships auto:false.
  *
  * Rules:
- *   - absent          → materialize (plugin tree + node_modules/unbash from
- *                       the committed flat vendor/unbash copy)
- *   - ours (@aiti-ai) → upgrade in place when the vendor copy is newer
- *   - foreign/unknown → leave untouched, log once
- *   - opt-out         → <configDir>/plugin-provision.json {"disabled":true}
- *                       or AITI_CMD_LOG_NO_PLUGIN=1
+ *   - no declaration yet          → add `npm:<pkg>@<version>` (idempotent)
+ *   - an npm entry of ours        → follow the new pin (upgrade)
+ *   - a non-npm entry (local path → user-managed dev copy) → leave untouched
+ *   - our old materialized dir    → removed (prevents double registration)
+ *   - opt-out                     → <configDir>/plugin-provision.json
+ *                                   {"disabled":true} or AITI_CMD_LOG_NO_PLUGIN=1
  *
- * Already-running pi sessions keep their loaded set; the plugin joins NEW
- * sessions (next pi start / next agent session).
+ * Already-running pi sessions keep their loaded set; the declaration joins
+ * NEW sessions (next pi start / next agent session).
  */
 function provisionPlugin(configDir: string, extDir: string): void {
   try {
@@ -81,214 +75,39 @@ function provisionPlugin(configDir: string, extDir: string): void {
     const flag = readJsonSafe(join(configDir, "plugin-provision.json"));
     if (flag?.disabled === true) return;
 
-    const vendorPlugin = join(extDir, "vendor", PLUGIN_DIR_NAME);
-    const vendorUnbash = join(extDir, "vendor", "unbash");
-    const vendorVersion = readJsonSafe(join(vendorPlugin, "package.json"))?.version ?? "";
-    if (!vendorVersion) return;
+    const pin = readJsonSafe(join(extDir, "vendor", PLUGIN_DIR_NAME, "package.json"));
+    const version = pin?.version ?? "";
+    if (!version) return;
+    const settingsSource = `npm:${PLUGIN_PKG_NAME}@${version}`;
 
-    const dest = join(agentDir(), "extensions", PLUGIN_DIR_NAME);
-    const parent = join(agentDir(), "extensions");
-    if (existsSync(dest)) {
-      const installed = readJsonSafe(join(dest, "package.json"));
-      if (installed?.name !== PLUGIN_PKG_NAME) {
-        console.log(`[aiti-cmd-log] ${dest} exists and is not ours — leaving it alone`);
-        return;
-      }
-      if (semverCompare(vendorVersion, installed.version ?? "0") <= 0) return; // up to date
-    }
+    const settingsFile = join(agentDir(), "settings.json");
+    const settings = readJsonSafe(settingsFile) ?? {};
+    const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
+    const existing = packages.find((p) => typeof p === "string" && p.includes(PLUGIN_PKG_NAME));
+    if (existing === settingsSource) return; // already declared at this pin
+    const next = existing
+      ? packages.map((p) => (p === existing ? settingsSource : p)) // follow our new pin
+      : [...packages, settingsSource];
+    const tmp = `${settingsFile}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ ...settings, packages: next }, null, 2)}\n`);
+    fsp.renameSync(tmp, settingsFile);
+    console.log(`[aiti-cmd-log] declared ${settingsSource} in settings.json packages — pi installs/reconciles it on session start`);
 
-    // Materialize into a staging dir first, then swap: a pi session starting
-    // mid-copy must never see a half-written plugin (rename is atomic once the
-    // old dir is out of the way; the rm→rename gap is two syscalls).
-    mkdirSync(parent, { recursive: true });
-    const staging = join(parent, `.${PLUGIN_DIR_NAME}.staging-${process.pid}`);
-    rmSync(staging, { recursive: true, force: true });
-    cpSync(vendorPlugin, staging, { recursive: true });
-    if (existsSync(vendorUnbash)) {
-      mkdirSync(join(staging, "node_modules"), { recursive: true });
-      cpSync(vendorUnbash, join(staging, "node_modules", "unbash"), { recursive: true });
+    // Drop our old materialized copy (pre-settings-mechanism installs): a dir
+    // copy plus the settings package would register the plugin twice.
+    const legacy = join(agentDir(), "extensions", PLUGIN_DIR_NAME);
+    if (existsSync(legacy)) {
+      try {
+        const legacyPkg = readJsonSafe(join(legacy, "package.json"));
+        if (legacyPkg?.name === PLUGIN_PKG_NAME) {
+          fsp.rmSync(legacy, { recursive: true, force: true });
+          console.log("[aiti-cmd-log] removed legacy materialized plugin dir (now managed via settings)");
+        }
+      } catch { /* inspect failure = leave it */ }
     }
-    rmSync(dest, { recursive: true, force: true });
-    renameSync(staging, dest);
-    console.log(`[aiti-cmd-log] pi-cmd-log plugin provisioned at ${dest} (v${vendorVersion}) — new pi sessions pick it up`);
   } catch (e) {
     console.warn("[aiti-cmd-log] plugin provisioning failed (non-fatal):", e instanceof Error ? e.message : e);
   }
-}
-
-function cmdLogsDir(): string {
-  const env = process.env.PI_CMD_LOG_DIR?.trim();
-  return env ? env : join(agentDir(), "cmd-logs");
-}
-
-function indexDir(): string {
-  return join(cmdLogsDir(), "index");
-}
-
-/** Client-supplied session ids must stay a flat file name (no path traversal). */
-function safeSessionId(value: string): string | null {
-  if (!value || value.includes("/") || value.includes("\\") || value.includes("..")) return null;
-  return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || null;
-}
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
-  });
-
-/** Parse one session index; malformed/partial lines are skipped. */
-async function readSessionIndex(sessionId: string): Promise<IndexEntry[]> {
-  let raw: string;
-  try {
-    raw = await fsp.readFile(join(indexDir(), `${sessionId}.jsonl`), "utf8");
-  } catch {
-    return [];
-  }
-  const entries: IndexEntry[] = [];
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = JSON.parse(line);
-      if (parsed && typeof parsed === "object") entries.push(parsed);
-    } catch {
-      /* crash-torn half line */
-    }
-  }
-  return entries;
-}
-
-async function listSessions() {
-  const sessions: { id: string; commands: number; lastTs?: string; bytes: number }[] = [];
-  for (const name of await fsp.readdir(indexDir()).catch(() => [] as string[])) {
-    if (!name.endsWith(".jsonl")) continue;
-    const id = name.slice(0, -".jsonl".length);
-    const entries = await readSessionIndex(id);
-    if (!entries.length) continue;
-    const st = await fsp.stat(join(indexDir(), name)).catch(() => null);
-    sessions.push({
-      id,
-      commands: entries.length,
-      lastTs: entries[entries.length - 1]?.ts,
-      bytes: st?.size ?? 0,
-    });
-  }
-  sessions.sort((a, b) => String(b.lastTs ?? "").localeCompare(String(a.lastTs ?? "")));
-  return sessions;
-}
-
-/** Summarized command list: the long preview is shortened for the panel. */
-async function listCommands(sessionId: string) {
-  const entries = await readSessionIndex(sessionId);
-  return entries.map((e, i) => ({
-    index: i + 1,
-    toolCallId: e.toolCallId,
-    ts: e.ts,
-    cwd: e.cwd,
-    command: e.command,
-    wrapped: e.wrapped,
-    exitCode: e.exitCode,
-    isError: e.isError,
-    durationMs: e.durationMs,
-    truncated: e.truncated,
-    hasTee: Array.isArray(e.teeLogs) && e.teeLogs.length > 0,
-    teeBytes: (e.teeLogs ?? []).reduce((sum, t) => sum + (t.bytes || 0), 0),
-    savedOutput: e.savedOutput,
-    preview: String(e.outputPreview ?? "").slice(0, 400),
-  }));
-}
-
-/**
- * Windowed read across an ordered list of files: the concatenation is
- * virtual, so a 1 GB tee log never lands in memory whole.
- */
-async function readWindow(paths: string[], offset: number, maxChars: number) {
-  const parts: string[] = [];
-  let skipped = offset;
-  let budget = maxChars;
-  let total = 0;
-  const used: string[] = [];
-  for (const path of paths) {
-    const st = await fsp.stat(path).catch(() => null);
-    if (!st?.isFile()) continue;
-    const size = st.size;
-    total += size;
-    if (skipped >= size) {
-      skipped -= size;
-      continue;
-    }
-    if (budget <= 0) continue;
-    const start = skipped;
-    skipped = 0;
-    const length = Math.min(size - start, budget);
-    const fh = await fsp.open(path, "r");
-    try {
-      const buf = Buffer.alloc(length);
-      const { bytesRead } = await fh.read(buf, 0, length, start);
-      parts.push(buf.subarray(0, bytesRead).toString("utf8"));
-      budget -= bytesRead;
-      used.push(path);
-    } finally {
-      await fh.close();
-    }
-  }
-  return { content: parts.join(""), total, paths: used };
-}
-
-async function readOutput(sessionId: string, toolCallId: string, offset: number, maxChars: number) {
-  const entries = await readSessionIndex(sessionId);
-  const entry = entries.find((e) => e.toolCallId === toolCallId);
-  if (!entry) return { ok: false as const, error: "entry not found" };
-
-  const teePaths = (entry.teeLogs ?? []).map((t) => t.path);
-  for (const [source, paths] of [
-    ["tee", teePaths],
-    ["pi-temp", [entry.savedOutput, entry.piTempFile].filter(Boolean) as string[]],
-  ] as const) {
-    if (!paths.length) continue;
-    const existing: string[] = [];
-    for (const p of paths) if (await fsp.stat(p).then((s) => s.isFile()).catch(() => false)) existing.push(p);
-    if (!existing.length) continue;
-    const win = await readWindow(existing, offset, maxChars);
-    return {
-      ok: true as const,
-      source,
-      content: win.content,
-      total: win.total,
-      offset,
-      nextOffset: offset + win.content.length < win.total ? offset + win.content.length : null,
-      entry: {
-        toolCallId: entry.toolCallId,
-        command: entry.command,
-        wrapped: entry.wrapped,
-        exitCode: entry.exitCode,
-        isError: entry.isError,
-        truncated: entry.truncated,
-        ts: entry.ts,
-        cwd: entry.cwd,
-      },
-    };
-  }
-  const preview = String(entry.outputPreview ?? "");
-  const content = preview.slice(offset, offset + maxChars);
-  return {
-    ok: true as const,
-    source: "preview",
-    content,
-    total: preview.length,
-    offset,
-    nextOffset: offset + content.length < preview.length ? offset + content.length : null,
-    entry: {
-      toolCallId: entry.toolCallId,
-      command: entry.command,
-      wrapped: entry.wrapped,
-      exitCode: entry.exitCode,
-      isError: entry.isError,
-      truncated: entry.truncated,
-      ts: entry.ts,
-      cwd: entry.cwd,
-    },
-  };
 }
 
 export default {
