@@ -451,19 +451,18 @@ function Panel(props: { visible?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.visible]);
 
-  const rows: any[] = [];
-  if (sessions && sessions.length) {
-    rows.push(
-      <SessionPicker
+  // The picker stays pinned above the scroll area; only the command list scrolls.
+  const picker = sessions && sessions.length
+    ? <SessionPicker
         key="session"
         sessions={sessions}
         value={session}
         onPick={(id: string) => setSession(id)}
         onRefresh={() => { loadSessions(); loadCommands(session); }}
         onSettings={() => setSettingsOpen((v) => !v)}
-      />,
-    );
-  }
+      />
+    : null;
+  const rows: any[] = [];
   if (error) rows.push(<div key="err" style={S.err}>{error}</div>);
   if (commands === null && session) rows.push(<div key="loading" style={S.dim}>{tr("cl.loading", "Loading…")}</div>);
   if (commands && !commands.length) rows.push(<div key="empty" style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>);
@@ -489,7 +488,10 @@ function Panel(props: { visible?: boolean }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0, padding: "4px 10px 8px" }}>
       {settingsOpen ? <CaptureSettings onClose={() => setSettingsOpen(false)} /> : null}
-      {rows.length ? rows : <div style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>}
+      {picker}
+      <div style={{ ...S.list, gap: 4 }}>
+        {rows.length ? rows : <div style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>}
+      </div>
     </div>
   );
 }
