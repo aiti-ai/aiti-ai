@@ -62,23 +62,20 @@ any time; it is regenerable.
 
 ## Log file header
 
-Every tee capture starts with a comment header naming the session, the
-command and the filter the tee sits before, then a fixed separator line:
+Every tee capture starts with a short comment header, then a `---` separator:
 
 ```
 # pi-cmd-log · tee #0 · 2026-12-13T09:49:22.282Z · session <id>
 # command: seq 100|grep 1|tail -5
-# this file holds everything upstream of `grep` (later stages see only its output)
-# the next line is the separator: everything after it is the RAW captured output,
-# byte for byte (binary included) - cut there to recover the original stream.
----- full output from: seq 100| ----
+# content after --- is the raw output of: seq 100|
+---
 <raw stream>
 ```
 
 Everything after the separator line's newline is the byte-exact captured
 stream, so a binary capture is recovered by cutting there. The command text in
-the comments is line-prefixed with `#`, so it cannot fake a separator: the
-first separator line is always the real one.
+the comments is line-prefixed with `#`, so it cannot fake the separator: the
+first `---` line is always the real one.
 
 ## Configuration
 
