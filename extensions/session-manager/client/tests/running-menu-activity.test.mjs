@@ -56,6 +56,11 @@ test("行渲染：阶段 chip / 来源 chip / 待处理 / 输入 / 队列", () =
   assert.match(entries, /\{x\.cwd && \(\s*<span style=\{\{ fontFamily: "var\(--font-mono\)"/);
 });
 
+test("运行帧：来源映射随帧落地（不只 id 集合）", () => {
+  const hits = entries.split("applyRunningFrame(frame.runningSessionIds as string[], frame.runningSources as Record<string, string> | undefined)").length - 1;
+  assert.equal(hits, 2, "both the boot-grace and the normal frame path must forward sources");
+});
+
 test("触发器：有待处理时琥珀呼吸点 + 可读 label", () => {
   for (const src of [entries, topbar]) {
     assert.match(src, /attention > 0 &&/);

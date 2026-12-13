@@ -53,7 +53,7 @@ export function SidebarEntry() {
           const bootGrace = Date.now() - bootAtRef.current < 2500;
           if (!bootGrace) {
             const hasNewId = (frame.runningSessionIds as string[]).some((id) => !store.running.has(id));
-            const changed = applyRunningFrame(frame.runningSessionIds as string[]);
+            const changed = applyRunningFrame(frame.runningSessionIds as string[], frame.runningSources as Record<string, string> | undefined);
             if (changed) {
               void refreshSessions({ refresh: hasNewId });
               // The dock renders the scoped channel (store.projectSessions), which only
@@ -71,7 +71,7 @@ export function SidebarEntry() {
             }
           } else {
             // 宽限内只落地运行集（running 转圈/蓝点需要），不联动列表刷新
-            applyRunningFrame(frame.runningSessionIds as string[]);
+            applyRunningFrame(frame.runningSessionIds as string[], frame.runningSources as Record<string, string> | undefined);
           }
           emit();
         }
