@@ -8,7 +8,7 @@ import { uiConfirm } from "../../../_shared/ui-dialogs";
 import { addDiscussionComment, addPullRequestComment, getActivity, getWorkItem, markUsage, mergePullRequest, setPullRequestState, type Activity, type Repo, type Scope, type WorkItem } from "./api";
 import { aliasOf, loadConfig, platformLabelOf } from "./store";
 import { apiUrl, currentCwd, extSvc, setComposer, stageNewSession } from "./host-shim";
-import { submitPick, usePickMode } from "./workitem-picker";
+import { isBound, isPicked, submitPick, usePickMode } from "./workitem-picker";
 import { formatBranchName, formatWorkItemText } from "../../server/format.ts";
 import { Btn, clip, ErrBox, FloatShell, friendlyError, fmtTime, Ic, ICONS, S, Spinner, StateBadge, Tag, toast, useLocaleTick } from "./ui";
 import { fileIdentifierOf, fileProxyUrl, RichBody } from "./rich";
@@ -331,7 +331,7 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
       <div style={{ display: "flex", gap: 6, padding: "4px 14px 8px", flexWrap: "wrap", alignItems: "center", borderBottom: "1px solid var(--border, #3a3a3a)" }}>
         {p.onBack ? <Btn small onClick={() => p.onBack?.()}>{t("ch.pick.back")}</Btn> : null}
-        {picking ? <Btn small primary disabled={loading && !item} onClick={() => void submitPick(it, provider)}>{t("ch.pick.choose")}</Btn> : null}
+        {picking ? <Btn small primary disabled={(loading && !item) || isBound(it, provider)} onClick={() => void submitPick(it, provider)}>{isBound(it, provider) ? t("ch.pick.bound") : isPicked(it, provider) ? t("ch.pick.selected") : t("ch.pick.choose")}</Btn> : null}
         <Btn small primary onClick={() => void copyMessage()} title={t("ch.detail.copyTip")}><Ic paths={ICONS.copy} /> {t("ch.detail.copy")}</Btn>
         <Btn small onClick={() => void writeCommit()} title={t("ch.detail.writeCommitTip")}><Ic paths={ICONS.commit} /> {t("ch.detail.writeCommit")}</Btn>
         <Btn small onClick={() => void createBranch()} disabled={busy === "branch"} title={t("ch.detail.branchTip")}><Ic paths={ICONS.branch} /> {busy === "branch" ? t("ch.detail.branchCreating") : t("ch.detail.branchCreate")}</Btn>

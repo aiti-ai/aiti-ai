@@ -6,9 +6,14 @@
  *   index/<sessionId>.jsonl       finished call: tee logs, saved temp copy, pi temp file
  *
  * Sources for one command, in order:
- *   1. live registry  (running command's tee captures, appended while it runs)
- *   2. index line     (tee captures → persisted pi temp file → pi's temp file)
+ *   1. index line     (tee captures → persisted pi temp file → pi's temp file)
+ *   2. live registry  (running command's tee captures, appended while it runs)
  *   3. memory         (the rolling window held by pi-commands, last resort)
+ *
+ * The index is consulted first for a command not known to be running: live
+ * registry files outlive their command (reclaimed only by the 24 h TTL
+ * cleanup), so a live file alone must not imply "still running". A running
+ * call has no index line yet, so it resolves through the live registry.
  *
  * Follow mode reuses aiti-cmd's existing `cmd-{id}` event stream: whenever an
  * output event arrives, readIncrement() returns what grew in the tee files and
@@ -112,8 +117,35 @@ export async function readSessionIndex(sessionId: string): Promise<IndexEntry[]>
   return entries;
 }
 
+/**
+ * Scan every session index for a toolCallId. Ids are globally unique, and a
+ * command may be indexed under another session than the one showing it
+ * (subagent child pi, forked session, or a chat row whose session id differs
+ * from the process that ran the command).
+ */
+export async function findIndexEntryAcrossSessions(toolCallId: string): Promise<IndexEntry | undefined> {
+  let names: string[];
+  try {
+    names = await fsp.readdir(join(cmdLogsDir(), "index"));
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    if (!name.endsWith(".jsonl")) continue;
+    const entries = await readSessionIndex(name.slice(0, -".jsonl".length));
+    for (const e of entries) if (e.toolCallId === toolCallId) return e;
+  }
+  return undefined;
+}
+
 /** Resolve where a command's full output lives right now. */
 export async function resolveSource(ref: FullLogRef): Promise<FullLogSource> {
+  // Index first unless the command is known to be running (see the file header).
+  if (!ref.running) {
+    const hit = await findIndexEntry(ref.sessionId, ref.id);
+    const paths = hit ? await pathsFromIndex(hit) : null;
+    if (hit && paths) return { kind: "index", paths, command: hit.command, wrapped: hit.wrapped };
+  }
   const livePath = join(cmdLogsDir(), "live", liveFileName(ref.id));
   try {
     const live = JSON.parse(await fsp.readFile(livePath, "utf8")) as LiveEntry;
@@ -125,19 +157,32 @@ export async function resolveSource(ref: FullLogRef): Promise<FullLogSource> {
   } catch {
     /* no live entry */
   }
-  const entries = await readSessionIndex(ref.sessionId);
-  let hit: IndexEntry | undefined;
-  for (const e of entries) if (e.toolCallId === ref.id) hit = e;
-  if (hit) {
-    const tee: string[] = [];
-    for (const t of hit.teeLogs ?? []) if (t.path && (await isFile(t.path))) tee.push(t.path);
-    if (tee.length) return { kind: "index", paths: tee, command: hit.command, wrapped: hit.wrapped };
-    const saved: string[] = [];
-    if (hit.savedOutput && (await isFile(hit.savedOutput))) saved.push(hit.savedOutput);
-    else if (hit.piTempFile && (await isFile(hit.piTempFile))) saved.push(hit.piTempFile);
-    if (saved.length) return { kind: "index", paths: saved, command: hit.command, wrapped: hit.wrapped };
+  // Late index write, or a running call whose live capture has no usable path.
+  if (ref.running) {
+    const hit = await findIndexEntry(ref.sessionId, ref.id);
+    const paths = hit ? await pathsFromIndex(hit) : null;
+    if (hit && paths) return { kind: "index", paths, command: hit.command, wrapped: hit.wrapped };
   }
   return { kind: "memory", paths: [], command: undefined, wrapped: undefined };
+}
+
+/** One command's index line: the given session first, then every session. */
+async function findIndexEntry(sessionId: string, toolCallId: string): Promise<IndexEntry | undefined> {
+  const entries = await readSessionIndex(sessionId);
+  let hit: IndexEntry | undefined;
+  for (const e of entries) if (e.toolCallId === toolCallId) hit = e;
+  return hit ?? (await findIndexEntryAcrossSessions(toolCallId));
+}
+
+/** A readable copy for one index line (tee captures, then persisted temp copies). */
+async function pathsFromIndex(hit: IndexEntry): Promise<string[] | null> {
+  const tee: string[] = [];
+  for (const t of hit.teeLogs ?? []) if (t.path && (await isFile(t.path))) tee.push(t.path);
+  if (tee.length) return tee;
+  const saved: string[] = [];
+  if (hit.savedOutput && (await isFile(hit.savedOutput))) saved.push(hit.savedOutput);
+  else if (hit.piTempFile && (await isFile(hit.piTempFile))) saved.push(hit.piTempFile);
+  return saved.length ? saved : null;
 }
 
 /** Windowed read across an ordered file list (never loads a whole file). */

@@ -159,6 +159,28 @@ async function readSessionIndex(sessionId: string): Promise<IndexEntry[]> {
   return entries;
 }
 
+/**
+ * Resolve one command's index entry. The given session is tried first; on a
+ * miss every session index is scanned, because a toolCallId is globally unique
+ * and the command may have run in another session (subagent child pi, a forked
+ * or resumed session) while the chat row still shows the caller's session id.
+ */
+async function resolveEntry(sessionId: string, toolCallId: string): Promise<IndexEntry | null> {
+  const own = await readSessionIndex(sessionId);
+  const hit = own.find((e) => e.toolCallId === toolCallId);
+  if (hit) return hit;
+  const names = await fsp.readdir(indexDir()).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!name.endsWith(".jsonl")) continue;
+    const sid = name.slice(0, -".jsonl".length);
+    if (sid === sessionId) continue;
+    const entries = await readSessionIndex(sid);
+    const found = entries.find((e) => e.toolCallId === toolCallId);
+    if (found) return found;
+  }
+  return null;
+}
+
 async function listSessions() {
   const sessions: { id: string; name?: string; commands: number; lastTs?: string; bytes: number }[] = [];
   for (const name of await fsp.readdir(indexDir()).catch(() => [] as string[])) {
@@ -251,8 +273,7 @@ async function readWindow(paths: string[], offset: number, maxChars: number) {
 }
 
 async function readOutput(sessionId: string, toolCallId: string, offset: number, maxChars: number) {
-  const entries = await readSessionIndex(sessionId);
-  const entry = entries.find((e) => e.toolCallId === toolCallId);
+  const entry = await resolveEntry(sessionId, toolCallId);
   if (!entry) return { ok: false as const, error: "entry not found" };
 
   const teePaths = (entry.teeLogs ?? []).map((t) => t.path);
@@ -429,8 +450,7 @@ export default {
         const session = safeSessionId(params.get("session") ?? "");
         const toolCallId = params.get("toolCallId") ?? "";
         if (!session || !toolCallId) return json({ ok: false, error: "session and toolCallId required" }, 400);
-        const entries = await readSessionIndex(session);
-        const entry = entries.find((e) => e.toolCallId === toolCallId);
+        const entry = await resolveEntry(session, toolCallId);
         if (!entry) return json({ ok: false, error: "entry not found" }, 404);
         const paths: string[] = [];
         for (const t of entry.teeLogs ?? []) if (t.path && existsSync(t.path)) paths.push(t.path);

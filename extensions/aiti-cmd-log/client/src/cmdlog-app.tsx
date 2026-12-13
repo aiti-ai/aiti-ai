@@ -588,10 +588,12 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
   // serves finished commands of ANY age (chat-footer use case).
   const getArchive = (offset: number, maxChars: number) =>
     getJsonUrl(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.sessionId || "")}&toolCallId=${encodeURIComponent(props.cmdId)}&offset=${offset}&maxChars=${maxChars}`);
-  // aiti-cmd's live/full-log API: running commands + memory fallback. Commands
-  // past its 5-min done TTL 404 here ("unknown pi-command").
+  // aiti-cmd's live/full-log API: running commands + memory fallback. Its
+  // on-disk resolution is session-independent (live registry by toolCallId,
+  // cross-session index scan), so this also serves commands that ran in a
+  // subagent child pi under another session id.
   const getLive = (offset: number, maxChars: number) =>
-    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}`);
+    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}${props.sessionId ? `&session=${encodeURIComponent(props.sessionId)}` : ""}`);
 
   const appendText = (s: string) => {
     const pre = preRef.current;
@@ -774,7 +776,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
         <a className="cmdlog-btn" download=""
           href={apiUrl(st.mode === "archive" && props.sessionId
             ? `/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.cmdId)}`
-            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download`)}
+            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download${props.sessionId ? `?session=${encodeURIComponent(props.sessionId)}` : ""}`)}
           title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}

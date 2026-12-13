@@ -8,10 +8,11 @@
  */
 import { useEffect, useState } from "react";
 import { t } from "./host-shim";
-import { currentSession, getBinding, unbindItems, bindItems, resolveRule, type SessionBinding } from "./session-binding";
+import { currentSession, getBinding, unbindItems, bindPicked, resolveRule, type SessionBinding } from "./session-binding";
 import { openRulePanel, openBoundItem } from "./rule-panel";
-import { pickWorkItem } from "./workitem-picker";
+import { pickWorkItems } from "./workitem-picker";
 import { BINDING_CHANGE_EVENT } from "./binding-events";
+import { toast } from "./ui";
 
 export function SessionInfoBindingSection(props: Record<string, unknown>) {
   const sess = currentSession();
@@ -38,20 +39,17 @@ export function SessionInfoBindingSection(props: Record<string, unknown>) {
   const rule = resolved?.rule;
 
   const bindMore = async (): Promise<void> => {
-    const picked = await pickWorkItem();
-    if (!picked) return;
-    const item = picked.item as unknown as Record<string, unknown>;
-    await bindItems(sessionId, cwd, [{
-      key: String(item.key ?? item.id ?? ""),
-      number: typeof item.number === "number" ? item.number : undefined,
-      title: item.title,
-      type: item.type,
-      status: item.status,
-      provider: picked.provider,
-      url: item.webUrl,
-      scope: item.scope,
-    }]);
-    load();
+    const picked = await pickWorkItems({
+      bound: binding?.items,
+      projectCwd: cwd,
+      onUnbind: async (b) => { setBinding(await unbindItems(sessionId, [b.ref])); },
+    });
+    if (!picked?.length) return;
+    try {
+      setBinding(await bindPicked(sessionId, cwd, picked));
+    } catch (e) {
+      toast(String((e as Error)?.message || e));
+    }
   };
 
   return (

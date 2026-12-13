@@ -10,7 +10,7 @@ import { closePanel, createDockFaces, openFloat, present, presentState, sidebarZ
 import { WorkItemsPanel } from "./workitems";
 import { CodePanel } from "./code";
 import { WorkItemDetailFace, openWorkItem } from "./detail";
-import { WorkItemPickFace, pickWorkItem } from "./workitem-picker";
+import { WorkItemPickFace, pickWorkItem, pickWorkItems } from "./workitem-picker";
 import { SettingsPanel } from "./settings";
 import { MRFace } from "./mr";
 import { CloneFace, openClone } from "./clone";
@@ -22,7 +22,7 @@ import { FloatShell, ICONS, toast } from "./ui";
 import { openRulePanel, setRuleScopeCwd, RuleFace, BindingFace, BindingPanel, RulePanel } from "./rule-panel";
 import { ComposerRuleButton } from "./composer-tool";
 import { SessionInfoBindingSection } from "./session-info-binding";
-import { currentSession } from "./session-binding";
+import { currentSession, bindPicked, getBinding, unbindItems } from "./session-binding";
 import { CODE_KEY, EXT, HUB_SOURCE_ID, PICK_DIALOG_ID, REPO_KEY, SETTINGS_KEY, WORKITEMS_KEY, BINDING_KEY } from "./keys";
 
 function SettingsFace() {
@@ -53,6 +53,26 @@ function openHub(): void {
     return;
   }
   toast(t("ch.appcmd.quickstartMissing"));
+}
+
+/** Session row ⋮ menu action: pick 1..N work items and bind them to that session. */
+async function bindFromRowMenu(sess: any): Promise<void> {
+  const sessionId = String(sess?.id || "");
+  if (!sessionId) return;
+  // Already-bound items are shown (and blocked) inside the picker.
+  const existing = await getBinding(sessionId);
+  const picked = await pickWorkItems({
+    bound: existing?.items,
+    projectCwd: String(sess?.cwd || ""),
+    onUnbind: async (b) => { await unbindItems(sessionId, [b.ref]); },
+  });
+  if (!picked?.length) return;
+  try {
+    await bindPicked(sessionId, String(sess?.cwd || ""), picked);
+    toast(t("ch.row.bindDone", { count: picked.length }));
+  } catch (e) {
+    toast(t("ch.row.bindFailed", { error: String((e as Error)?.message || e) }));
+  }
 }
 
 /** Host locale-switch event; client-registered slot metas hold evaluated strings,
@@ -218,6 +238,31 @@ export default function register(ctx: Record<string, any>) {
       render: HubSource,
     });
   } catch { /* old host without a topic registry */ }
+
+  // Session row ⋮ menu action (session-manager's session-row-menu-action topic):
+  // bind work items to any listed session, not only the active one.
+  try {
+    ctx.registerTopicItem?.("session-row-menu-action", {
+      id: "bind-workitems",
+      label: t("ch.row.bindWorkitems"),
+      title: t("ch.row.bindWorkitemsTip"),
+      icon: { svg: ICONS.list },
+      match: () => true,
+      onClick: (sess: any) => { void bindFromRowMenu(sess); },
+    });
+    // Same menu: jump straight to the project settings shell (commit rule, hooks,
+    // bound work items) for that session's project.
+    ctx.registerTopicItem?.("session-row-menu-action", {
+      id: "project-rules",
+      label: t("ch.row.projectRules"),
+      title: t("ch.row.projectRulesTip"),
+      icon: { svg: ICONS.gear },
+      match: () => true,
+      onClick: (sess: any) => {
+        try { extSvc<{ open?: (cwd?: string) => void }>("session-manager.projectSettings")?.open?.(String(sess?.cwd || "")); } catch { /* service absent */ }
+      },
+    });
+  } catch { /* old host without the topic registry */ }
 
   // Cross-extension services (DI): open a surface / open the clone dialog.
   regSvc("aiti-codehub.open", {

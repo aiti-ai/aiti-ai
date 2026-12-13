@@ -62,6 +62,38 @@ test("resolve: index fallbacks (tee → saved → pi temp) then memory", async (
   }
 });
 
+test("resolve: a lingering live file does not shadow a finished index entry", async () => {
+  const dir = setup();
+  try {
+    const tee = join(dir, "outputs", "done.log");
+    writeFileSync(tee, "done output");
+    // live files are reclaimed only by the TTL cleanup, so a finished call still has one
+    writeFileSync(join(dir, "live", fullLog.liveFileName(ID)), JSON.stringify({ toolCallId: ID, command: "c | tail -1", teePaths: [tee] }));
+    writeFileSync(join(dir, "index", `${SESSION}.jsonl`), JSON.stringify({ toolCallId: ID, command: "c | tail -1", teeLogs: [{ path: tee }] }) + "\n");
+    const source = await fullLog.resolveSource({ id: ID, sessionId: SESSION, memoryText: "", running: false });
+    assert.equal(source.kind, "index");
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("resolve: index lookup falls back to other sessions (toolCallId is globally unique)", async () => {
+  const dir = setup();
+  try {
+    const tee = join(dir, "outputs", "child.log");
+    writeFileSync(tee, "child output");
+    writeFileSync(
+      join(dir, "index", "child-session.jsonl"),
+      JSON.stringify({ toolCallId: ID, command: "x | tail -1", teeLogs: [{ path: tee }] }) + "\n",
+    );
+    const source = await fullLog.resolveSource({ id: ID, sessionId: "parent-session", memoryText: "mem", running: false });
+    assert.equal(source.kind, "index");
+    assert.deepEqual(source.paths, [tee]);
+  } finally {
+    teardown(dir);
+  }
+});
+
 test("readWindow: offsets across multiple files and memory fallback", async () => {
   const dir = setup();
   try {

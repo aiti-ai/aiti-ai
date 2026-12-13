@@ -351,6 +351,7 @@ export function FloatShell(p: {
       <div
         data-ext-float="1"
         data-ext-float-full="1"
+        data-ext-float-keepmask="1"
         {...(p.floatKey ? { "data-ext-float-key": p.floatKey } : {})}
         data-ext-float-w={String(p.width || 820)}
         data-ext-float-h={String(p.height || 620)}

@@ -13,10 +13,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiUrl, t, getLocale } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock";
-import { Btn, Input, Select, Section, S, FloatShell } from "./ui";
-import { currentSession, getBinding, unbindItems, bindItems, resolveRule, saveRule, previewCommit, hookInstall, hookUninstall, hookInstallMany, hookUninstallMany, loadProjectSettings, type SessionBinding, type CommitRule, type ResolvedRuleInfo } from "./session-binding";
+import { Btn, Input, Select, Section, S, FloatShell, toast } from "./ui";
+import { currentSession, getBinding, unbindItems, bindPicked, resolveRule, saveRule, previewCommit, hookInstall, hookUninstall, hookInstallMany, hookUninstallMany, loadProjectSettings, type SessionBinding, type CommitRule, type ResolvedRuleInfo } from "./session-binding";
 import { openWorkItem } from "./detail";
-import { pickWorkItem } from "./workitem-picker";
+import { pickWorkItems } from "./workitem-picker";
 import { RULE_KEY, BINDING_KEY } from "./keys";
 
 /* ───────────────────────── scope plumbing ───────────────────────── */
@@ -52,6 +52,14 @@ export function onRuleScopeChange(cb: () => void): () => void {
 
 const LAYOUTS = ["auto", "inline", "lines", "refs", "trailer"] as const;
 const TEMPLATE_VARS = ["ref", "title", "type", "status", "provider", "url", "key", "number"];
+/** One-click template presets (write into the Template input as-is). */
+const TEMPLATE_PRESETS: Array<{ label: string; template: string; desc?: string }> = [
+  { label: "#123 title", template: "[{ref}] {title}", desc: "ch.rule.preset.hash" },
+  { label: "fix(#123) title", template: "fix({ref}) {title}", desc: "ch.rule.preset.fix" },
+  { label: "feat(#123) title", template: "feat({ref}) {title}", desc: "ch.rule.preset.feat" },
+  { label: "type #123: title", template: "{type} {ref}: {title}", desc: "ch.rule.preset.type" },
+  { label: "(#123) title", template: "({ref}) {title}", desc: "ch.rule.preset.paren" },
+];
 /** Yunxiao Codeup push-rule example regex (research doc §2.2) — one click fills it. */
 const YUNXIAO_PATTERN = "^(#\\[?[0-9]+\\]?|Merge |Revert |release-)";
 const btn = { border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 6, fontSize: 11, padding: "3px 9px", cursor: "pointer" } as const;
@@ -102,25 +110,16 @@ export function BindingPanel(p: { compact?: boolean }) {
   const bindMore = async (): Promise<void> => {
     setBusy(true);
     try {
-      // Single-pick loop: each confirmed pick binds immediately, then the picker
-      // reopens — Cancel ends the loop (the multi-select overlay stays later work).
-      for (;;) {
-        const picked = await pickWorkItem();
-        if (!picked) break;
-        const item = picked.item as unknown as Record<string, unknown>;
-        const snapshot = {
-          ref: undefined,
-          key: String(item.key ?? item.id ?? ""),
-          number: typeof item.number === "number" ? item.number : undefined,
-          title: item.title,
-          type: item.type,
-          status: item.status,
-          provider: picked.provider,
-          url: item.webUrl,
-          scope: item.scope,
-        };
-        setBinding(await bindItems(sess.sessionId, sess.cwd, [snapshot]));
-      }
+      // Multi-select overlay: pick 1..N items once, then bind them in one call.
+      const picked = await pickWorkItems({
+        bound: binding?.items,
+        projectCwd: sess.cwd,
+        onUnbind: async (b) => { setBinding(await unbindItems(sess.sessionId, [b.ref])); },
+      });
+      if (!picked?.length) return;
+      setBinding(await bindPicked(sess.sessionId, sess.cwd, picked));
+    } catch (e) {
+      toast(String((e as Error)?.message || e));
     } finally {
       setBusy(false);
     }
@@ -271,7 +270,29 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
           <span style={{ width: 76, ...S.label }}>{t("ch.rule.template")}</span>
           <Input value={rule.template} onChange={(v) => patch({ template: v })} style={{ flex: 1 }} />
         </div>
-        <div style={{ ...S.dim, fontSize: 10, padding: "0 0 4px 84px" }}>{TEMPLATE_VARS.map((v) => `{${v}}`).join(" ")}</div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "0 0 2px 84px" }}>
+          {TEMPLATE_VARS.map((v) => (
+            <button
+              key={v}
+              type="button"
+              title={t("ch.rule.insertVar")}
+              onClick={() => patch({ template: `${rule.template || ""}{${v}}` })}
+              style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 8, fontSize: 10, fontFamily: "var(--font-mono)", cursor: "pointer", padding: "1px 7px" }}
+            >{"{" + v + "}"}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "2px 0 4px 84px" }}>
+          <span style={{ ...S.dim, fontSize: 10 }}>{t("ch.rule.presets")}</span>
+          {TEMPLATE_PRESETS.map((p) => (
+            <button
+              key={p.template}
+              type="button"
+              title={p.desc ? t(p.desc) : p.template}
+              onClick={() => patch({ template: p.template })}
+              style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 8, fontSize: 10, fontFamily: "var(--font-mono)", cursor: "pointer", padding: "1px 7px" }}
+            >{p.label}</button>
+          ))}
+        </div>
         <div style={rowStyle()}>
           <span style={{ width: 76, ...S.label }}>{t("ch.rule.layout")}</span>
           <Select value={rule.layout} onChange={(v) => patch({ layout: v })} options={LAYOUTS.map((l) => ({ value: l, label: l }))} style={{ width: 110 }} />
