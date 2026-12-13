@@ -53,6 +53,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # npm provenance
+      packages: write # the container job is skipped by npm_only but its permissions are validated up front
     with:
       npm_only: true
     secrets: inherit
@@ -93,6 +94,7 @@ jobs:
     permissions:
       contents: read
       packages: write # ghcr.io/aiti-ai/aiti-ai:<version>
+      id-token: write # the npm job is skipped by image_only but its permissions are validated up front
     with:
       image_only: true
       image_tag: ${{ inputs.version_tag }}
