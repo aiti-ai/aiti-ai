@@ -982,17 +982,8 @@ export default {
         "cmd.shellLocal": "输入框 !! 命令：输出保留在本地，不进模型上下文",
         "cmd.app.favorites": "命令收藏",
         "cmd.app.running": "运行中",
-        "cmd.app.fulllog": "全量日志",
-        "cmd.app.fulllog.title": "完整输出跟随（tail -f）：tee 捕获 / 磁盘存档 / 下载",
-        "cmd.full.following": "跟随中（tail -f）",
-        "cmd.full.ended": "命令已结束 · 跟随停止",
-        "cmd.full.more": "加载更多",
-        "cmd.full.download": "下载完整日志",
-        "cmd.full.open": "打开完整日志（独立窗口，随命令结束停止）",
+        "cmd.full.open": "打开完整日志（由 aiti-cmd-log 扩展渲染；未安装该扩展时无此按钮）",
         "cmd.full.openShort": "日志",
-        "cmd.full.sourceLive": "tee 实时捕获",
-        "cmd.full.sourceIndex": "磁盘存档",
-        "cmd.full.sourceMemory": "内存滚动窗（无磁盘全量）",
         "cmd.app.terminal": "终端",
         "cmd.app.favorites.title": "命令库：分组 / 标签 / 词库 / 一键执行",
         "cmd.app.running.title": "运行态势：终端会话 / agent 命令 / 执行记录",
@@ -1886,17 +1877,8 @@ export default {
         "cmd.shellLocal": "Composer !! command: output stays local, out of the model's context",
         "cmd.app.favorites": "Saved commands",
         "cmd.app.running": "Running",
-        "cmd.app.fulllog": "Full log",
-        "cmd.app.fulllog.title": "Full output follower (tail -f): tee capture / on-disk archive / download",
-        "cmd.full.following": "following (tail -f)",
-        "cmd.full.ended": "command ended · follow stopped",
-        "cmd.full.more": "Load more",
-        "cmd.full.download": "Download the full log",
-        "cmd.full.open": "Open the full log (separate window, stops with the command)",
+        "cmd.full.open": "Open the full log (rendered by the aiti-cmd-log extension; no button without it)",
         "cmd.full.openShort": "tail",
-        "cmd.full.sourceLive": "live tee capture",
-        "cmd.full.sourceIndex": "on-disk archive",
-        "cmd.full.sourceMemory": "memory rolling window (no disk copy)",
         "cmd.app.terminal": "Terminal",
         "cmd.app.favorites.title": "Command library: groups / tags / dictionary / one-click run",
         "cmd.app.running.title": "Runtime: terminal sessions / agent commands / execution log",
@@ -2023,6 +2005,17 @@ export default {
       }
       // Follow mode: read positions per command/tee file, advanced when an output event
       // arrives (the existing cmd-{id} stream is the clock; no watcher, no new topic).
+      // Frames publish through the RAW bus on purpose: the follower window is rendered by
+      // the aiti-cmd-log extension, which cannot participate in this extension's internal
+      // /alive heartbeat contract (a stale entry from a closed inline view would mute the
+      // topic forever). Frames only exist when pi-cmd-log is installed and are throttled
+      // by the same output events that drive this pump.
+      const rawBusPublish = (type: string, data: Record<string, unknown>) => {
+        try {
+          const svc = (ctx.services as { get?: (n: string) => { publish?: (t: string, d: Record<string, unknown>) => void } | undefined } | undefined);
+          (svc?.get?.("aiti-event-bus.publish-local") ?? svc?.get?.("aiti-event-bus.publish"))?.publish?.(type, data);
+        } catch {}
+      };
       const fullLogOffsets = new Map<string, Map<string, number>>();
       const fullLogPumping = new Set<string>();
       const pumpFullLog = async (id: string) => {
@@ -2037,7 +2030,7 @@ export default {
           let offsets = fullLogOffsets.get(id);
           if (!offsets) { offsets = new Map(); fullLogOffsets.set(id, offsets); }
           for (const frame of await readIncrement(source.paths, offsets)) {
-            publish(`cmd-${id}`, { evt: "fulllog", path: frame.path, offset: frame.offset, data: frame.data });
+            rawBusPublish(`cmd-${id}`, { evt: "fulllog", path: frame.path, offset: frame.offset, data: frame.data });
           }
         } catch { /* follow is best effort */ } finally { fullLogPumping.delete(id); }
       };

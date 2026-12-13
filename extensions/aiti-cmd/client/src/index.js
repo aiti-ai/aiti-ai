@@ -30,7 +30,6 @@ import { createCommandDetail } from "./views/command-detail.js";
 import { createTabs } from "./views/workspace-terminal.js";
 import { createFavoritesApp } from "./apps/favorites.js";
 import { createRunningApp } from "./apps/running.js";
-import { createFullLogApp } from "./apps/fulllog.js";
 import { createTerminalApp } from "./apps/terminal.js";
 import { createRunningEntry } from "./entry.js";
 import { registerShareSink } from "./sinks.js";
@@ -50,7 +49,6 @@ export default function register(ctx) {
 
   const FavoritesApp = createFavoritesApp(kit, store, { CmdWindow, useStore, SANDBOX: kit.SANDBOX });
   const RunningApp = createRunningApp(kit, store, { CmdWindow, PiCommandView, SessionInfoView, tabs, useStore, SOURCE_LABEL: kit.SOURCE_LABEL });
-  const FullLogApp = createFullLogApp(kit, store, { CmdWindow, useStore });
   const TerminalApp = createTerminalApp(kit, store, { CmdWindow, TerminalView, tabs, useStore });
   const RunningEntry = createRunningEntry(kit, store);
 
@@ -176,7 +174,6 @@ export default function register(ctx) {
   ctx.registerItems("dialogs", [
     { id: "aiti-cmd-favorites", render: FavoritesApp },
     { id: "aiti-cmd-running", render: RunningApp },
-    { id: "aiti-cmd-fulllog", render: FullLogApp },
     { id: "aiti-cmd-terminal", render: TerminalApp },
     { id: "aiti-cmd-detail", render: CommandDetailPanel },
   ]);

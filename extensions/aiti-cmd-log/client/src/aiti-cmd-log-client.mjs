@@ -10,8 +10,10 @@
 let h = null;
 let useState = null;
 let useEffect = null;
+let useRef = null;
 let apiUrl = null;
 let tr = null;
+let ctxGetService = null;
 
 const CSS = {
   wrap: { display: "flex", flexDirection: "column", gap: "6px", padding: "6px 8px", fontSize: "12px", minHeight: 0 },
@@ -201,7 +203,11 @@ export default function register(ctx) {
   h = ctx.h;
   useState = ctx.useState;
   useEffect = ctx.useEffect;
+  useRef = ctx.useRef;
   apiUrl = ctx.apiUrl;
+  ctxGetService = (name) => {
+    try { return ctx.getExtService?.(name) || null; } catch { return null; }
+  };
   tr = (key, fallback) => {
     try {
       const value = ctx.t ? ctx.t(key) : key;
@@ -215,6 +221,12 @@ export default function register(ctx) {
     { id: "panel", render: Panel, meta: { title: tr("cl.dock.title", "Command log"), priority: 6, align: "top" } },
   ]);
   if (typeof d === "function") disposes.push(d);
+
+  // Full-log follow window: rendered here; aiti-cmd's running rows open it through
+  // this service when present (no service → their button does not exist).
+  ctx.registerItems("dialogs", [{ id: "aiti-cmd-log-fulllog", render: FullLogWindowSlot }]);
+  const unregisterSvc = ctx.registerExtService?.("aiti-cmd-log.openFullLog", { open: winOpen });
+  if (typeof unregisterSvc === "function") disposes.push(unregisterSvc);
 
   ensureDock();
   try {
@@ -232,4 +244,240 @@ export default function register(ctx) {
       }
     }
   };
+}
+
+// ── full-log follow window ──────────────────────────────────────────────────────
+// Rendered by THIS extension (not aiti-cmd): aiti-cmd's running rows only carry an
+// open button when the service below is present. Data comes from aiti-cmd's
+// full-log API; follow frames ride that command's existing cmd-{id} event-bus
+// topic (pumped by aiti-cmd's output events). No polling, no auto-open.
+
+const winState = { open: false, cmdId: null, title: null };
+const winListeners = new Set();
+function winNotify() {
+  for (const fn of winListeners) {
+    try { fn(); } catch { /* one bad listener must not break the rest */ }
+  }
+}
+function winOpen(payload) {
+  winState.open = true;
+  winState.cmdId = payload && payload.cmdId ? String(payload.cmdId) : null;
+  winState.title = payload && payload.title ? String(payload.title) : "";
+  winNotify();
+}
+function winClose() {
+  if (!winState.open) return;
+  winState.open = false;
+  winNotify();
+}
+
+const WIN_CSS = {
+  mask: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 },
+  panel: { width: "860px", maxWidth: "96vw", height: "82vh", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: "12px", background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit", boxShadow: "0 20px 60px rgba(0,0,0,0.35)", overflow: "hidden" },
+  titlebar: { display: "flex", alignItems: "center", gap: 8, padding: "4px 10px", borderBottom: "1px solid var(--border)", flexShrink: 0, minHeight: 30 },
+  title: { fontSize: 13, fontWeight: 700, flexShrink: 0 },
+  subtitle: { fontSize: 12, color: "var(--text-muted)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono, monospace)" },
+  body: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6, padding: "6px 10px 10px", overflow: "hidden" },
+  header: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0, fontSize: 12 },
+  dim: { opacity: 0.65 },
+  ok: { color: "var(--ok, #4ade80)" },
+  err: { color: "var(--danger, #f87171)" },
+  btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: "4px", padding: "2px 8px", fontSize: "11px", cursor: "pointer", textDecoration: "none" },
+  pre: { flex: 1, minHeight: 0, margin: 0, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: "8px", borderRadius: "6px", fontSize: "12px", fontFamily: "var(--font-mono, monospace)" },
+};
+
+const FOLLOW_WINDOW_BYTES = 262144; // initial window: the last 256 KiB of the log
+const BUFFER_CAP_BYTES = 8 * 1024 * 1024; // keep at most 8 MiB in the <pre>
+
+/** Host-mounted dialogs slot: renders nothing until the service opens the window. */
+function FullLogWindowSlot() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n) => n + 1);
+    winListeners.add(fn);
+    return () => { winListeners.delete(fn); };
+  }, []);
+  if (!winState.open || !winState.cmdId) return null;
+  return h(FullLogWindow, { key: winState.cmdId, cmdId: winState.cmdId, title: winState.title });
+}
+
+/** Full-log follow window (mask + data-ext-float panel + scrolling body). */
+function FullLogWindow(props) {
+  return h(
+    "div",
+    { style: WIN_CSS.mask },
+    h(
+      "div",
+      {
+        "data-ext-float": "1",
+        "data-ext-float-w": "860",
+        "data-ext-float-h": "600",
+        "data-ext-float-full": "1",
+        style: WIN_CSS.panel,
+        onClick: (e) => e.stopPropagation(),
+      },
+      h(
+        "div",
+        { style: WIN_CSS.titlebar },
+        h("span", { style: WIN_CSS.title }, tr("cl.win.title", "Full log")),
+        h("span", { title: props.title || props.cmdId, style: WIN_CSS.subtitle }, "$ " + (props.title || props.cmdId)),
+        h("button", { onClick: winClose, "aria-label": "Close", title: tr("cl.win.close", "Close"), style: WIN_CSS.btn }, "✕"),
+      ),
+      h(FollowView, { cmdId: props.cmdId, title: props.title }),
+    ),
+  );
+}
+
+/** Scrolling tail view: initial window = last 256 KiB, then append follow frames. */
+function FollowView(props) {
+  const [meta, setMeta] = useState(null);
+  const [ended, setEnded] = useState(false);
+  const [err, setErr] = useState(null);
+  const preRef = useRef(null);
+  const ref = useRef({ shown: 0, head: 0, total: 0, busy: false, source: null, seq: 0 });
+
+  const getJson = (offset, maxChars) =>
+    fetch(apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}`), { cache: "no-store" }).then(async (res) => {
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+      return body;
+    });
+
+  const appendText = (s) => {
+    const pre = preRef.current;
+    if (!pre || !s) return;
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+    pre.appendChild(document.createTextNode(s));
+    let overflow = pre.textContent.length - BUFFER_CAP_BYTES;
+    while (overflow > 0 && pre.firstChild) {
+      const node = pre.firstChild;
+      const len = node.textContent.length;
+      if (len <= overflow) { pre.removeChild(node); overflow -= len; } else { node.textContent = node.textContent.slice(overflow); overflow = 0; }
+    }
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+  };
+  const prependText = (s) => {
+    const pre = preRef.current;
+    if (!pre || !s) return;
+    const before = pre.scrollHeight - pre.scrollTop;
+    pre.insertBefore(document.createTextNode(s), pre.firstChild);
+    pre.scrollTop = pre.scrollHeight - before;
+  };
+
+  // Initial open: learn the total, then show the LAST window (tail -f starts at the end).
+  const loadTail = () => {
+    const st = ref.current;
+    const seq = ++st.seq;
+    st.busy = true;
+    getJson(0, 2)
+      .then((d0) => {
+        if (seq !== st.seq) return;
+        st.total = d0.total || 0;
+        st.source = d0.source;
+        setMeta({ source: d0.source, status: d0.status, command: d0.command, total: st.total });
+        const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
+        return getJson(start, FOLLOW_WINDOW_BYTES).then((d1) => {
+          if (seq !== st.seq) return;
+          const pre = preRef.current;
+          if (pre) pre.textContent = "";
+          st.shown = start + (d1.content || "").length;
+          st.head = start;
+          appendText(d1.content || "");
+          setErr(null);
+        });
+      })
+      .catch((e) => setErr(String((e && e.message) || e)))
+      .finally(() => { st.busy = false; });
+  };
+
+  useEffect(() => {
+    loadTail();
+    const topic = `cmd-${props.cmdId}`;
+    const sub = ctxGetService("aiti-event-bus.subscribe-topics");
+    let off = null;
+    if (sub) {
+      const s = sub((f) => {
+        const st = ref.current;
+        if (f.evt === "fulllog") {
+          const offset = typeof f.offset === "number" ? f.offset : st.shown;
+          const data = String(f.data ?? "");
+          if (offset > st.shown) { if (!st.busy) loadTail(); return; } // gap: re-tail
+          if (offset + data.length <= st.shown) return;
+          appendText(data.slice(Math.max(0, st.shown - offset)));
+          st.shown = offset + data.length;
+        } else if (f.evt === "exit") {
+          setEnded(true);
+          setStatusDone();
+        }
+      }, [topic]);
+      off = () => { try { s.off(); } catch { /* already gone */ } };
+    }
+    return () => { if (off) off(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cmdId]);
+
+  // Command ended: re-tail once unconditionally. Memory-source commands (no
+  // pi-cmd-log) only materialize their final window server-side at exit; disk
+  // sources normally caught up via follow frames, but a missed frame (or an
+  // environment where the update tap is quiet) would otherwise freeze short of
+  // the end — one extra GET is cheaper than being wrong.
+  const setStatusDone = () => {
+    const st = ref.current;
+    if (st.busy) return;
+    const seq = ++st.seq;
+    st.busy = true;
+    getJson(0, 2)
+      .then((d0) => {
+        if (seq !== st.seq) return;
+        st.total = d0.total || 0;
+        const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
+        return getJson(start, FOLLOW_WINDOW_BYTES).then((d1) => {
+          if (seq !== st.seq) return;
+          const pre = preRef.current;
+          if (pre) pre.textContent = "";
+          st.shown = start + (d1.content || "").length;
+          st.head = start;
+          appendText(d1.content || "");
+        });
+      })
+      .catch(() => {})
+      .finally(() => { st.busy = false; });
+  };
+
+  const st = ref.current;
+  const sourceLabel = meta
+    ? meta.source === "live" ? tr("cl.full.sourceLive", "live tee capture")
+      : meta.source === "index" ? tr("cl.full.sourceIndex", "on-disk archive")
+        : tr("cl.full.sourceMemory", "memory rolling window")
+    : "";
+  return h(
+    "div",
+    { style: WIN_CSS.body },
+    h(
+      "div",
+      { style: WIN_CSS.header },
+      meta ? h("span", { style: WIN_CSS.dim }, sourceLabel) : null,
+      meta ? h("span", { style: WIN_CSS.dim }, `${meta.total ?? 0} B`) : null,
+      ended
+        ? h("span", { style: { color: "var(--text-muted)" } }, tr("cl.full.ended", "command ended · follow stopped"))
+        : h("span", { style: WIN_CSS.ok }, tr("cl.full.following", "following (tail -f)")),
+      h("div", { style: { flex: 1 } }),
+      st.head > 0
+        ? h("button", { style: WIN_CSS.btn, onClick: () => {
+            const s = ref.current;
+            if (s.busy) return;
+            s.busy = true;
+            const start = Math.max(0, s.head - FOLLOW_WINDOW_BYTES);
+            getJson(start, s.head - start)
+              .then((d) => { prependText(d.content || ""); s.head = start; })
+              .catch((e) => setErr(String((e && e.message) || e)))
+              .finally(() => { s.busy = false; });
+          } }, tr("cl.full.moreEarlier", "Load earlier"))
+        : null,
+      meta && meta.status === "running" && !ended ? null : null,
+      h("a", { href: apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download`), download: "", title: tr("cl.full.download", "Download the full log"), style: WIN_CSS.btn }, "⤓"),
+    ),
+    err ? h("div", { style: WIN_CSS.err }, err === "unknown pi-command" || /unknown pi-command/.test(err) ? tr("cl.full.apiMissing", "aiti-cmd does not know this command (not installed, or outside its retention)") : err) : null,
+    h("pre", { ref: preRef, style: WIN_CSS.pre }),
+  );
 }

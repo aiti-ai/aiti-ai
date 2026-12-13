@@ -20,9 +20,6 @@ export function appMeta(kit) {
     favorites: { labelKey: "cmd.app.favorites", titleKey: "cmd.app.favorites.title", icon: ICON_PATHS.star, w: 760, h: 560, z: 321 },
     running: { labelKey: "cmd.app.running", titleKey: "cmd.app.running.title", icon: ICON_PATHS.play, w: 720, h: 560, z: 322 },
     terminal: { labelKey: "cmd.app.terminal", titleKey: "cmd.app.terminal.title", icon: ICON_PATHS.terminal, w: 860, h: 620, z: 323 },
-    // Not in APP_ORDER: the full-log follower is a per-command window opened from a running row,
-    // not a fourth app in the switcher.
-    fulllog: { labelKey: "cmd.app.fulllog", titleKey: "cmd.app.fulllog.title", icon: ICON_PATHS.terminal, w: 860, h: 600, z: 324 },
   };
 }
 

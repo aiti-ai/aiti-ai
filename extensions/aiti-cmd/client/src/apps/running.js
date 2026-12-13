@@ -36,6 +36,19 @@ export function createRunningApp(kit, store, deps) {
     const [verifyResult, setVerifyResult] = useState(null);
     const [err, setErr] = useState(null);
     const [, tick] = useState(0);
+    // Full-log window lives in the aiti-cmd-log extension: the row button only exists
+    // when its open service is present (hooks must sit above the early return below).
+    const FULLLOG_SERVICE = "aiti-cmd-log.openFullLog";
+    const [fullSvc, setFullSvc] = useState(() => kit.ctx?.getExtService?.(FULLLOG_SERVICE) || null);
+    useEffect(() => {
+      const ctx = kit.ctx;
+      if (typeof ctx?.onExtServiceChange !== "function") return;
+      const off = ctx.onExtServiceChange((key, phase) => {
+        if (key !== FULLLOG_SERVICE) return;
+        setFullSvc(phase === "up" ? ctx.getExtService?.(key) || null : null);
+      });
+      return () => { try { off?.(); } catch {} };
+    }, []);
 
     const refresh = () => {
       fetch(api("/sessions")).then((r) => r.json()).then((d) => setSessions(d.sessions || [])).catch(() => {});
@@ -117,6 +130,8 @@ export function createRunningApp(kit, store, deps) {
     const livePi = piCmds.filter((c) => c.status === "running");
     const livePty = sessions.filter((s) => s.status === "running" || s.status === "queued");
     const runningCount = livePi.length + livePty.length;
+    // Full-log window lives in the aiti-cmd-log extension: the button only exists
+    // when its open service is present (never without it), and follows enable/disable.
     const chip = (id, label, active) => h("button", {
       key: id,
       onClick: () => { store.setIn("running", { filter: id, piView: null, sessView: null }); setSrcFilter(null); },
@@ -195,9 +210,9 @@ export function createRunningApp(kit, store, deps) {
         ),
       ),
       c.sessionId ? h("button", { onClick: (e) => { e.stopPropagation(); openSessionInfo(c.sessionId, c.cwd); }, title: t("cmd.sess.info"), "aria-label": t("cmd.sess.info"), style: { ...btnStyle, padding: "2px 8px" } }, "ⓘ") : null,
-      // Independent follower window (tail -f) over the on-disk full output: survives the
-      // 512KB rolling window, stops by itself when the command ends.
-      h("button", { onClick: (e) => { e.stopPropagation(); store.openApp("fulllog", { cmdId: c.id, title: c.cmd }); }, title: t("cmd.full.open"), "aria-label": t("cmd.full.open"), style: { ...btnStyle, padding: "2px 8px" } }, t("cmd.full.openShort")),
+      // Full-log window is rendered by aiti-cmd-log; open it through its service.
+      // Without that extension installed this button simply does not exist.
+      fullSvc ? h("button", { onClick: (e) => { e.stopPropagation(); try { fullSvc.open({ cmdId: c.id, title: c.cmd }); } catch {} }, title: t("cmd.full.open"), "aria-label": t("cmd.full.open"), style: { ...btnStyle, padding: "2px 8px" } }, t("cmd.full.openShort")) : null,
       c.status === "running" && h("button", { onClick: (e) => { e.stopPropagation(); killPiCommand(c.id); }, disabled: piKillBusy.has(c.id), title: piKillBusy.has(c.id) ? t("cmd.k322") : t("cmd.k159"), style: { ...btnStyle, color: "var(--danger, #ef4444)", padding: "2px 8px", opacity: piKillBusy.has(c.id) ? 0.6 : 1, cursor: piKillBusy.has(c.id) ? "wait" : "pointer" } }, piKillBusy.has(c.id) ? "⏳" : "⏹"),
     );
     };
