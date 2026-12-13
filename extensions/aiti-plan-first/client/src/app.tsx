@@ -116,8 +116,7 @@ function sessionLabel(cs?: any): string {
     const s = String(fm).replace(/\s+/g, " ").trim();
     if (s && s !== "(no messages)") return s;
   }
-  const id = cs?.id;
-  return id ? String(id).slice(0, 12) : "";
+  return "";
 }
 /** 会话完整 tooltip：名称 + 首条输入 + cwd + id（换行）；firstMessage 全量展示便于识别缩写来源 */
 function sessionTooltip(cs?: any): string {
@@ -249,79 +248,139 @@ function ExtIcon({ size = 16 }: { size?: number }): any {
   );
 }
 
-// 下拉容器：分区结构（头部条 / 正文 / slogan 脚注），圆角裁切
+// ---------- Visual tokens ----------
+// Semantic colors + fonts, all with host CSS-variable fallbacks; tint() builds soft backgrounds.
+const TOK = {
+  accent: "var(--accent, #4c7dd0)",
+  ok: "var(--ok, #3fb950)",
+  warn: "var(--warn, #d29922)",
+  err: "var(--danger, #f85149)",
+  dim: "var(--text-dim)",
+  border: "var(--border)",
+  panel: "var(--bg-panel)",
+  bg: "var(--bg)",
+  hover: "var(--bg-hover)",
+  mono: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)",
+};
+const tint = (color: string, pct: number): string => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
+
+// Dropdown shell: header (title + session context) / body / slogan footer, rounded and clipped.
 const dropdownStyle = (a: { left: number; top: number }, tall?: boolean): any => ({
   position: "fixed", left: a.left, top: a.top, zIndex: 10060,
   width: DD_WIDTH, maxWidth: "94vw",
-  // tall（选择方案文档视图）：吃满视口剩余高度（上限 680），列表区域内部滚动
-  maxHeight: tall ? Math.max(320, Math.min((typeof window !== "undefined" ? window.innerHeight : 800) - a.top - 12, 680)) : 320,
+  // tall (picker view): fill the remaining viewport height (cap 700); the list scrolls internally.
+  maxHeight: tall ? Math.max(340, Math.min((typeof window !== "undefined" ? window.innerHeight : 800) - a.top - 12, 700)) : 380,
   display: "flex", flexDirection: "column",
-  background: "var(--bg-panel)", color: "var(--text)", border: "1px solid var(--border)",
-  borderRadius: 12, boxShadow: "0 12px 40px rgba(0,0,0,.4)", overflow: "hidden",
-  fontSize: 12.5, lineHeight: 1.5,
+  background: TOK.panel, color: "var(--text)", border: "1px solid " + TOK.border,
+  borderRadius: 14, boxShadow: "0 18px 48px rgba(0,0,0,.38), 0 2px 8px rgba(0,0,0,.16)",
+  overflow: "hidden", fontSize: 12.5, lineHeight: 1.5,
 });
 const ddHeader: any = {
-  display: "flex", alignItems: "center", gap: 8, padding: "9px 14px",
-  borderBottom: "1px solid var(--border)", background: "var(--bg)", fontWeight: 600, fontSize: 12.5,
+  display: "flex", flexDirection: "column", gap: 8, padding: "10px 12px 9px 14px",
+  borderBottom: "1px solid " + TOK.border, background: TOK.bg,
 };
-const ddBody: any = { padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8, overflowY: "auto", minHeight: 0, flex: 1 };
+const headerTitleRow: any = { display: "flex", alignItems: "center", gap: 8, minWidth: 0 };
+const headerIconStyle: any = {
+  width: 22, height: 22, borderRadius: 6, flexShrink: 0, color: TOK.accent,
+  display: "inline-flex", alignItems: "center", justifyContent: "center",
+  background: tint(TOK.accent, 12),
+};
+const headerTitleStyle: any = { fontWeight: 650, fontSize: 13, letterSpacing: 0.2 };
+// Session context bar: name/ID on one line, cwd on the next (long paths ellipsize, click to copy).
+const sessionBarStyle: any = { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 };
+const sessionTopStyle: any = { display: "flex", alignItems: "center", gap: 6, minWidth: 0 };
+const sessionNameStyle: any = {
+  fontWeight: 600, fontSize: 12, lineHeight: 1.45, minWidth: 0,
+  whiteSpace: "normal", overflowWrap: "anywhere",
+};
+const sessionMetaStyle: any = { color: TOK.dim, fontSize: 10.5, fontFamily: TOK.mono, flexShrink: 0 };
+const sessionCwdRowStyle: any = { display: "flex", alignItems: "center", gap: 5, minWidth: 0, color: TOK.dim, fontSize: 11, fontFamily: TOK.mono };
+const sessionCwdTextStyle: any = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", direction: "rtl", textAlign: "left" };
+// Small-screen notice: the sidebar drawer can stay open behind the fullscreen panel.
+const dockHintStyle: any = {
+  display: "flex", alignItems: "center", gap: 6, minWidth: 0,
+  padding: "3px 6px 3px 8px", borderRadius: 6,
+  background: tint(TOK.warn, 8), border: "1px solid " + tint(TOK.warn, 25),
+  color: TOK.warn, fontSize: 10.5,
+};
+const dockHintBtnStyle: any = {
+  marginLeft: "auto", flexShrink: 0, background: "transparent",
+  border: "1px solid " + tint(TOK.warn, 45), borderRadius: 5,
+  color: TOK.warn, fontSize: 10, lineHeight: 1.5, padding: "0 6px",
+  cursor: "pointer", fontFamily: "inherit",
+};
+const ddBody: any = { padding: "12px 14px 14px", display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", minHeight: 0, flex: 1 };
 const ddFooter: any = {
-  padding: "7px 14px", borderTop: "1px solid var(--border)", display: "flex",
-  alignItems: "center", gap: 6, color: "var(--text-dim)", fontSize: 11,
+  padding: "8px 14px", borderTop: "1px solid " + TOK.border, display: "flex",
+  alignItems: "center", gap: 6, background: TOK.bg,
 };
-const rowStyle: any = { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" };
-const mdRowStyle: any = { display: "flex", alignItems: "center", gap: 6, padding: "4px 6px", borderRadius: 6 };
+const actionRowStyle: any = { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 2 };
+const mdRowStyle: any = { display: "flex", alignItems: "center", gap: 6, padding: "4px 6px", borderRadius: 7, border: "1px solid transparent" };
 const mdPathStyle: any = { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", direction: "rtl", textAlign: "left" };
+const sectionLabelStyle: any = { color: TOK.dim, fontSize: 10.5, fontWeight: 600, letterSpacing: 0.2 };
 const tagChipStyle: any = {
-  display: "inline-flex", alignItems: "center", gap: 3, background: "var(--bg)",
-  border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px", fontSize: 11,
+  display: "inline-flex", alignItems: "center", gap: 4, background: tint(TOK.accent, 7),
+  border: "1px solid " + tint(TOK.accent, 22), borderRadius: 999, padding: "1px 8px", fontSize: 10.5, lineHeight: 1.7,
 };
 const tagXStyle: any = {
   background: "none", border: "none", padding: 0, cursor: "pointer",
-  color: "var(--text-dim)", fontSize: 10, lineHeight: 1,
+  color: TOK.dim, fontSize: 10, lineHeight: 1, display: "inline-flex",
 };
 const tagInputStyle: any = {
-  width: 76, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 999,
-  padding: "1px 8px", fontSize: 11, color: "inherit", outline: "none",
+  width: 84, background: TOK.bg, border: "1px dashed " + TOK.border, borderRadius: 999,
+  padding: "1px 9px", fontSize: 10.5, color: "inherit", outline: "none", fontFamily: "inherit",
 };
 const searchInputStyle: any = {
-  width: "100%", boxSizing: "border-box", background: "var(--bg)", border: "1px solid var(--border)",
-  borderRadius: 8, padding: "5px 10px", fontSize: 12, color: "inherit", outline: "none", marginBottom: 6,
+  width: "100%", boxSizing: "border-box", background: TOK.bg, border: "1px solid " + TOK.border,
+  borderRadius: 8, padding: "6px 10px", fontSize: 12, color: "inherit", outline: "none", fontFamily: "inherit",
 };
 const docLinkStyle: any = {
   background: "none", border: "none", padding: 0,
-  color: "var(--accent, #4c7dd0)", font: "inherit", fontSize: 12.5, cursor: "pointer",
+  color: TOK.accent, font: "inherit", fontSize: 12.5, cursor: "pointer",
   textDecoration: "underline", textUnderlineOffset: 3,
-  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 320,
-  textAlign: "left",
+  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+  textAlign: "left", minWidth: 0,
 };
 const atBtnStyle: any = {
-  background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 6,
-  padding: "1px 7px", fontSize: 12, cursor: "pointer", color: "inherit", fontWeight: 600,
+  background: TOK.bg, border: "1px solid " + TOK.border, borderRadius: 6,
+  padding: "1px 7px", fontSize: 11.5, cursor: "pointer", color: "inherit", fontWeight: 600,
+  lineHeight: 1.6, display: "inline-flex", alignItems: "center", gap: 3, flexShrink: 0,
 };
 const iconBtnStyle: any = {
-  background: "none", border: "none", padding: "0 2px", cursor: "pointer",
-  color: "var(--text-dim)", display: "inline-flex", alignItems: "center",
+  background: "none", border: "none", padding: 3, borderRadius: 5, cursor: "pointer",
+  color: TOK.dim, display: "inline-flex", alignItems: "center", justifyContent: "center",
 };
-const warnStyle: any = { color: "#d29922" };
-const dimStyle: any = { color: "var(--text-dim)", fontSize: 11 };
-const bannerChildStyle: any = { fontSize: 11.5, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+const warnStyle: any = { color: TOK.warn, fontSize: 11.5 };
+const dimStyle: any = { color: TOK.dim, fontSize: 11.5 };
+const bannerChildStyle: any = { fontSize: 11.5, color: TOK.dim, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+const cardStyle: any = {
+  border: "1px solid " + TOK.border, borderRadius: 9, background: TOK.bg,
+  padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6,
+};
+const noteStyle: any = {
+  display: "flex", gap: 6, alignItems: "flex-start", color: TOK.dim, fontSize: 11, lineHeight: 1.55,
+  background: tint(TOK.accent, 5), border: "1px solid " + tint(TOK.accent, 10), borderRadius: 7, padding: "6px 8px",
+};
 
-// ---------- small-screen reflow (<=640px viewport width) ----------
-// The fullscreen takeover itself is owned by aiti-float via data-ext-float-full on the
-// panel root; this stylesheet only reflows picker internals (toolbar wraps to two rows,
-// tag cloud capped, file path gets its own line). Injected once, idempotent by id.
+// ---------- injected stylesheet ----------
+// Small-screen reflow (<=640px) is owned here (fullscreen takeover itself is aiti-float's,
+// via data-ext-float-full); the rest adds focus-visible + scrollbar polish that inline
+// styles cannot express. Injected once, idempotent by id.
 const PF_STYLE_ID = "aiti-plan-first-client-style";
 const PF_SMALL_CSS = `
 @media (max-width: 640px) {
   /* float full mode overrides left/top/width/height/max-height but not inline max-width */
   .pf-panel { max-width: none !important; }
-  .pf-header { padding: 7px 10px !important; }
-  .pf-pick-toolbar { flex-wrap: wrap; row-gap: 6px; }
-  .pf-pick-toolbar > .pf-pick-search { flex: 1 1 100% !important; }
+  .pf-header { padding: 8px 10px !important; }
   .pf-pick-tags { max-height: 72px; overflow-y: auto; }
   .pf-file-row > .pf-file-path { min-width: calc(100% - 26px) !important; }
 }
+.pf-panel button:focus-visible { outline: 2px solid var(--accent, #4c7dd0); outline-offset: 1px; }
+.pf-panel ::-webkit-scrollbar { width: 8px; height: 8px; }
+.pf-panel ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-dim, #888) 30%, transparent); border-radius: 999px; }
+.pf-panel ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-dim, #888) 50%, transparent); }
+.pf-panel ::-webkit-scrollbar-track { background: transparent; }
+.pf-file-row .pf-file-path:hover { color: var(--text) !important; }
 `;
 function ensureStyles(): void {
   if (typeof document === "undefined" || document.getElementById(PF_STYLE_ID)) return;
@@ -354,16 +413,18 @@ function Btn(props: { kind?: "pri" | "sec" | "ghost"; small?: boolean; title?: s
   const kind = props.kind ?? "sec";
   const small = !!props.small;
   const base: any = {
-    cursor: "pointer", borderRadius: small ? 6 : 8, padding: small ? "3px 10px" : "5px 12px", fontSize: small ? 11.5 : 12,
-    fontWeight: kind === "pri" ? 500 : 400, whiteSpace: "nowrap", transition: "all 0.12s",
+    display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5,
+    cursor: "pointer", borderRadius: small ? 6 : 7, padding: small ? "3px 9px" : "5px 11px",
+    fontSize: small ? 11 : 12, fontWeight: 500, lineHeight: 1.4, whiteSpace: "nowrap",
+    fontFamily: "inherit", transition: "background .12s, border-color .12s, color .12s, opacity .12s",
   };
   let st: any;
   if (kind === "pri") {
-    st = { ...base, background: "var(--accent, #4c7dd0)", color: "#fff", border: "1px solid transparent", opacity: hov ? 0.88 : 1 };
+    st = { ...base, background: TOK.accent, color: "#fff", border: "1px solid transparent", boxShadow: "0 1px 2px rgba(0,0,0,.16)", opacity: hov ? 0.9 : 1 };
   } else if (kind === "ghost") {
-    st = { ...base, background: hov ? "var(--bg-hover)" : "transparent", color: hov ? "var(--text)" : "var(--text-dim)", border: "1px solid transparent" };
+    st = { ...base, background: hov ? TOK.hover : "transparent", color: hov ? "var(--text)" : TOK.dim, border: "1px solid transparent" };
   } else {
-    st = { ...base, background: hov ? "var(--bg-hover)" : "var(--bg)", color: "inherit", border: "1px solid var(--border)" };
+    st = { ...base, background: hov ? TOK.hover : TOK.bg, color: "inherit", border: "1px solid " + (hov ? tint(TOK.accent, 45) : TOK.border) };
   }
   return (
     <button title={props.title} onClick={props.onClick}
@@ -373,25 +434,59 @@ function Btn(props: { kind?: "pri" | "sec" | "ghost"; small?: boolean; title?: s
   );
 }
 
+// ---------- Inline icons (SVG, colored by currentColor) ----------
+function Svg(props: { size?: number; children?: any }): any {
+  const s = props.size ?? 12;
+  return (
+    <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden>{props.children}</svg>
+  );
+}
+const FolderIcon = (p: { size?: number }) => <Svg size={p.size}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></Svg>;
+const FileIcon = (p: { size?: number }) => <Svg size={p.size}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /></Svg>;
+const TagIcon = (p: { size?: number }) => <Svg size={p.size}><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z" /><circle cx="7.5" cy="7.5" r=".5" fill="currentColor" /></Svg>;
+const CopyIcon = (p: { size?: number }) => <Svg size={p.size}><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></Svg>;
+const CheckIcon = (p: { size?: number }) => <Svg size={p.size}><path d="M20 6 9 17l-5-5" /></Svg>;
+const CloseIcon = (p: { size?: number }) => <Svg size={p.size}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></Svg>;
+const PencilIcon = (p: { size?: number }) => <Svg size={p.size}><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></Svg>;
+const ArrowLeftIcon = (p: { size?: number }) => <Svg size={p.size}><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></Svg>;
+
+/** Read-only info such as cwd / session id: click to copy with brief feedback. */
+function CopyText(props: { text: string }): any {
+  const [done, setDone] = useState(false);
+  const copy = () => {
+    try { void navigator.clipboard?.writeText(props.text); } catch { /* clipboard unavailable */ }
+    setDone(true);
+    setTimeout(() => setDone(false), 1200);
+  };
+  return (
+    <button type="button" onClick={copy} title={done ? t("pf.copied") : t("pf.copy")}
+      aria-label={done ? t("pf.copied") : t("pf.copy")}
+      style={{ ...iconBtnStyle, flexShrink: 0, color: done ? TOK.ok : TOK.dim }}>
+      {done ? <CheckIcon size={10} /> : <CopyIcon size={10} />}
+    </button>
+  );
+}
+
 // ---------- 提醒强调带（左色条 + 淡底 + 加粗标题；children 为副行） ----------
 // 色调语义：info 蓝=进行中确认（suggest-md/未绑定）/ warn 琥珀=需要注意（lead/stale）/ err 红=异常（方案文件消失）
 const BANNER_TONES: Record<string, { color: string; bg: string }> = {
-  info: { color: "#4c7dd0", bg: "rgba(76,125,208,0.10)" },
-  warn: { color: "#d29922", bg: "rgba(210,153,34,0.10)" },
-  err: { color: "#f85149", bg: "rgba(248,81,73,0.10)" },
+  info: { color: TOK.accent, bg: tint(TOK.accent, 10) },
+  warn: { color: TOK.warn, bg: tint(TOK.warn, 10) },
+  err: { color: TOK.err, bg: tint(TOK.err, 10) },
 };
 function RemindBanner(props: { tone?: "info" | "warn" | "err"; icon: string; title: string; children?: any }): any {
   const tone = BANNER_TONES[props.tone ?? "warn"] ?? BANNER_TONES.warn;
   return (
     <div style={{
-      borderLeft: `3px solid ${tone.color}`, background: tone.bg, borderRadius: 6,
-      padding: "7px 10px", display: "flex", flexDirection: "column", gap: 2,
+      display: "flex", gap: 8, alignItems: "flex-start",
+      borderLeft: `3px solid ${tone.color}`, background: tone.bg, borderRadius: 8, padding: "8px 10px",
     }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 12.5, color: tone.color }}>
-        <span aria-hidden>{props.icon}</span>
-        <span>{props.title}</span>
+      <span aria-hidden style={{ fontSize: 13, lineHeight: 1.35, flexShrink: 0 }}>{props.icon}</span>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
+        <div style={{ fontWeight: 650, fontSize: 12.5, color: tone.color, lineHeight: 1.4 }}>{props.title}</div>
+        {props.children}
       </div>
-      {props.children}
     </div>
   );
 }
@@ -400,33 +495,34 @@ function RemindBanner(props: { tone?: "info" | "warn" | "err"; icon: string; tit
  *  旁侧铅笔 = Prompt 收藏编辑（语义不变，仅样式从 dim 点线小字升级为可辨识的按钮）。 */
 function SloganBar(props: { onSlogan: () => void; onEditPrompt: () => void }): any {
   const [hov, setHov] = useState(false);
+  const [editHov, setEditHov] = useState(false);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0, flex: 1 }}>
       <button
         onClick={props.onSlogan}
         title={t("pf.sloganTip")}
         aria-label={t("pf.sloganTip")}
         onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
         style={{
-          display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0,
-          background: hov ? "var(--bg-hover)" : "var(--bg)",
-          border: `1px solid ${hov ? "var(--accent, #4c7dd0)" : "var(--border)"}`,
-          borderRadius: 8, padding: "3px 10px", fontSize: 11.5, cursor: "pointer", color: "inherit",
+          flex: 1, minWidth: 0, display: "inline-flex", alignItems: "center", gap: 7,
+          background: hov ? TOK.hover : TOK.panel,
+          border: `1px solid ${hov ? TOK.accent : TOK.border}`,
+          borderRadius: 8, padding: "5px 9px", fontSize: 11.5, cursor: "pointer", color: "inherit",
+          fontFamily: "inherit", transition: "background .12s, border-color .12s",
         }}
       >
-        <span aria-hidden style={{ display: "flex" }}><svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span>
+        <span aria-hidden style={{ display: "flex", color: TOK.accent, flexShrink: 0 }}><svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></svg></span>
         <span style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t("pf.slogan")}</span>
-        <span style={{ color: "var(--text-dim)", whiteSpace: "nowrap", flexShrink: 0 }}>{t("pf.sloganAction")}</span>
+        <span style={{ marginLeft: "auto", color: hov ? TOK.accent : TOK.dim, whiteSpace: "nowrap", flexShrink: 0 }}>{t("pf.sloganAction")}</span>
       </button>
       <button
         onClick={props.onEditPrompt}
         title={t("pf.editPrompt")}
         aria-label={t("pf.editPrompt")}
-        style={{ background: "none", border: "none", padding: "0 2px", cursor: "pointer", color: "inherit", display: "inline-flex", alignItems: "center" }}
+        onMouseEnter={() => setEditHov(true)} onMouseLeave={() => setEditHov(false)}
+        style={{ ...iconBtnStyle, background: editHov ? TOK.hover : "none", color: editHov ? "var(--text)" : TOK.dim }}
       >
-        <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-        </svg>
+        <PencilIcon size={11} />
       </button>
     </div>
   );
@@ -558,6 +654,10 @@ export function PlanDropdownSlot(props?: any): any {
   const [hovering, setHovering] = useState(false);
   const [tick, setTick] = useState(0); // REFRESH_EVENT 驱动：模块级会话/pending/cwd 变化无 props 通道，靠它重渲染
   const [pending, setPending] = useState<PendingPlan | null>(() => readPendingPlan(getNewSessionCwd()));
+  // Small screen only: user dismissed the "sidebar is open behind" notice for this opening.
+  const [dockHintHidden, setDockHintHidden] = useState(false);
+  // A dismissal applies to one opening only: reset when the panel opens again.
+  useEffect(() => { if (open) setDockHintHidden(false); }, [open]);
 
   const refresh = () => { apiGet("/status?session=" + encodeURIComponent(getSessionId())).then(setStatus).catch(() => { }); };
 
@@ -811,9 +911,39 @@ export function PlanDropdownSlot(props?: any): any {
     if (hit?.id) { try { fetch(apiUrl("/api/extensions/aiti-prompts/prompts/" + hit.id + "/touch"), { method: "POST" }); } catch { } }
     close();
   };
+  // Close the sidebar drawer that can stay open behind the fullscreen panel on small screens
+  // (host callback via the pi-web.ui service; absent on old hosts -> notice just hides).
+  const closeSidebarBehind = () => {
+    setDockHintHidden(true);
+    try {
+      const ui = extSvc<{ get?: (n: string) => unknown }>("pi-web.ui");
+      const fn = ui?.get?.("onCloseSidebar");
+      if (typeof fn === "function") (fn as () => void)();
+    } catch { /* service absent */ }
+  };
 
   if (!open || !anchor) return null;
-  ensureStyles(); // idempotent: small-screen reflow stylesheet (<=640px), see PF_SMALL_CSS
+  ensureStyles(); // idempotent: injected stylesheet (small-screen reflow + focus/scrollbar polish)
+  // Small-screen fullscreen panel may cover an already-open sidebar drawer: say so instead of
+  // silently hiding it (the drawer class is the host's only observable signal; gated to <=640px,
+  // same breakpoint as data-ext-float-full).
+  const smallScreen = typeof window !== "undefined" && window.innerWidth <= 640;
+  const showDockHint = smallScreen && !dockHintHidden
+    && typeof document !== "undefined" && !!document.querySelector(".sidebar-container.sidebar-open");
+  // Session context (always inside the popup): slot props first, then the unified session service.
+  // Deliberately skip the module mirror CURRENT_SESSION -- it can be stale across session switches;
+  // prefer nothing over wrong info. New sessions use the host-provided newSessionCwd.
+  const sess = props?.currentSession
+    || (SVC_SESSION ? { id: SVC_SESSION.id, cwd: SVC_SESSION.cwd } : null);
+  const isNewNow = isNewSessionNow();
+  const sessId = String(sess?.id || "");
+  const shortId = sessId ? sessId.slice(0, 8) : "";
+  const sessCwd = String(sess ? (sess.cwd || "") : (getNewSessionCwd() || ""));
+  const nameText = sessionLabel(sess);
+  // A new session has no name yet: the header chip already says "New session", so do not repeat it.
+  const sessLabel = sessId
+    ? (nameText || "#" + shortId)
+    : isNewNow ? "" : t("pf.sessionNone");
   return (
     // aiti-float 契约（docs/aiti-web-ext-float-dialogs.md）：
     //   -pos="asis"：初始位置保持锚定位（工具条按钮下方/右上角）——float 缺省会拽去屏幕居中；
@@ -829,19 +959,41 @@ export function PlanDropdownSlot(props?: any): any {
       data-ext-float-full="1"
       onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
       <div className="pf-header" style={ddHeader}>
-        <span>📋 {t("pf.title")}</span>
-        <StateChip status={status} pending={pending} isNew={isNewSessionNow()} />
-        {props?.currentSession ? (
-          <span
-            title={sessionTooltip(props.currentSession)}
-            style={{ color: "var(--text-dim)", fontWeight: 400, fontSize: 11, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-          >· {sessionLabel(props.currentSession)}</span>
-        ) : null}
-        {status && !status.traceOk ? <span style={{ color: "var(--text-dim)", fontWeight: 400, flexShrink: 0 }}> · {t("pf.traceOff")}</span> : null}
-        <button onClick={close} aria-label="close"
-          style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 12, lineHeight: 1, padding: "0 2px", marginLeft: "auto" }}
-          onMouseEnter={(e: any) => { e.currentTarget.style.color = "var(--text)"; }}
-          onMouseLeave={(e: any) => { e.currentTarget.style.color = "var(--text-dim)"; }}>×</button>
+        <div style={headerTitleRow}>
+          <span style={headerIconStyle}><ExtIcon size={12} /></span>
+          <span style={headerTitleStyle}>{t("pf.title")}</span>
+          <span style={{ flex: 1 }} />
+          {status && !status.traceOk ? (
+            <span title={t("pf.traceOff")} style={{ color: TOK.warn, fontSize: 10.5, whiteSpace: "nowrap" }}>· {t("pf.traceShort")}</span>
+          ) : null}
+          <button onClick={close} aria-label={t("pf.close")} title={t("pf.close")}
+            style={iconBtnStyle}
+            onMouseEnter={(e: any) => { e.currentTarget.style.color = "var(--text)"; e.currentTarget.style.background = TOK.hover; }}
+            onMouseLeave={(e: any) => { e.currentTarget.style.color = TOK.dim; e.currentTarget.style.background = "none"; }}>
+            <CloseIcon size={12} />
+          </button>
+        </div>
+        {/* Session context: state chip + name + short ID + cwd (long paths ellipsize, click to copy) */}
+        <div style={sessionBarStyle}>
+          <div style={sessionTopStyle}>
+            <StateChip status={status} pending={pending} isNew={isNewNow} />
+            {shortId ? <span style={sessionMetaStyle}>#{shortId}</span> : null}
+          </div>
+          {sessLabel ? <div title={sessionTooltip(sess)} style={sessionNameStyle}>{sessLabel}</div> : null}
+          {sessCwd ? (
+            <div style={sessionCwdRowStyle} title={sessCwd}>
+              <FolderIcon size={10} />
+              <span style={sessionCwdTextStyle}>{sessCwd}</span>
+              <CopyText text={sessCwd} />
+            </div>
+          ) : null}
+          {showDockHint ? (
+            <div style={dockHintStyle}>
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("pf.dockBehind")}</span>
+              <button type="button" onClick={closeSidebarBehind} style={dockHintBtnStyle}>{t("pf.closeSidebar")}</button>
+            </div>
+          ) : null}
+        </div>
       </div>
       {/* main 自含 ddBody/ddFooter（去旧外层包壳的双层 padding）；pick 自含弹性布局占满面板剩余高度 */}
       {view === "main" ? (
@@ -865,16 +1017,19 @@ function CandidateList(props: { items: any[]; onBind: (abs: string, rel?: string
   const { items, onBind, onOpen } = props;
   if (!items?.length) return null;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 1, margin: "2px 0" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       {items.slice(0, 5).map((f: any, i: number) => (
-        <div key={f?.abs || i} style={mdRowStyle}
-          onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-          onMouseLeave={(e: any) => { e.currentTarget.style.background = "transparent"; }}>
+        <div key={f?.abs || i} className="pf-file-row" style={mdRowStyle}
+          onMouseEnter={(e: any) => { e.currentTarget.style.background = TOK.hover; e.currentTarget.style.borderColor = TOK.border; }}
+          onMouseLeave={(e: any) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.borderColor = "transparent"; }}>
+          <span style={{ color: i === 0 ? TOK.accent : TOK.dim, display: "flex", flexShrink: 0 }}><FileIcon size={11} /></span>
           <button
+            className="pf-file-path"
             onClick={() => onOpen(f)}
             title={(f?.rel || f?.abs || "") + (f?.abs ? "\n" + f.abs : "") + "\n" + t("pf.openFileTip")}
-            style={{ ...mdPathStyle, background: "none", border: "none", padding: 0, font: "inherit", fontSize: 12, cursor: "pointer", color: i === 0 ? "var(--text)" : "var(--text-dim)", textDecoration: "underline dotted", textUnderlineOffset: 3 }}
+            style={{ ...mdPathStyle, background: "none", border: "none", padding: 0, font: "inherit", fontSize: 12, cursor: "pointer", color: i === 0 ? "var(--text)" : TOK.dim }}
           >{f?.rel || f?.abs || ""}</button>
+          <Btn small kind="ghost" onClick={() => onOpen(f)} title={t("pf.openFileTip")}>{t("pf.open")}</Btn>
           <Btn small onClick={() => onBind(f?.abs, f?.rel)}>{t("pf.bind")}</Btn>
         </div>
       ))}
@@ -884,17 +1039,27 @@ function CandidateList(props: { items: any[]; onBind: (abs: string, rel?: string
 
 function StateChip(props: { status: any; pending?: PendingPlan | null; isNew?: boolean }): any {
   const st = props.status;
-  // 新会话已选方案（待绑定）：蓝标，区别于已绑定/未绑定
-  if (props.pending) return <span style={{ ...{ fontSize: 10.5, padding: "1px 8px", borderRadius: 999, border: "1px solid #4c7dd055", color: "#4c7dd0" } }}>{t("pf.pendingChip")}</span>;
-  // 新会话（尚未创建）：不展示「未绑定」绑定提示，显中性新会话标
-  if (props.isNew) return <span style={{ ...{ fontSize: 10.5, padding: "1px 8px", borderRadius: 999, border: "1px solid #4c7dd044", color: "var(--text-dim)" } }}>{t("pf.newSessionChip")}</span>;
-  if (st?.muted) return <span style={{ ...{ fontSize: 10.5, padding: "1px 8px", borderRadius: 999, border: "1px solid #d2992255", color: "#d29922" } }}>已静音</span>;
-  if (st?.bound) return <span style={{ ...{ fontSize: 10.5, padding: "1px 8px", borderRadius: 999, border: "1px solid #3fb95055", color: "#3fb950" } }}>已绑定</span>;
-  return <span style={{ ...{ fontSize: 10.5, padding: "1px 8px", borderRadius: 999, border: "1px solid var(--border)", color: "var(--text-dim)" } }}>未绑定</span>;
+  let label = t("pf.unboundChip");
+  let color = TOK.dim;
+  // Priority: pending plan (new session) > new session > muted > bound > unbound.
+  if (props.pending) { label = t("pf.pendingChip"); color = TOK.accent; }
+  else if (props.isNew) { label = t("pf.newSessionChip"); color = TOK.dim; }
+  else if (st?.muted) { label = t("pf.mutedChip"); color = TOK.warn; }
+  else if (st?.bound) { label = t("pf.boundChip"); color = TOK.ok; }
+  return (
+    <span style={{
+      display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0,
+      fontSize: 10.5, fontWeight: 600, lineHeight: 1.6, padding: "1px 7px", borderRadius: 999,
+      border: "1px solid " + tint(color, 35), color, background: tint(color, 10),
+    }}>
+      <span style={{ width: 5, height: 5, borderRadius: "50%", background: "currentColor", flexShrink: 0 }} />
+      {label}
+    </span>
+  );
 }
 
 function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?: string) => void; onPick: () => void; onUnbind: () => void; onMute: () => void; onUpdate: () => void; onDismiss: () => void; onSlogan: () => void; onEditPrompt: () => void; onOpenPlan: () => void; onOpenMd: (f: any) => void; onAt: () => void; onAddTags: () => void; onTagAdd: (t: string) => void; onTagRemove: (t: string) => void; onClose: () => void; isNew?: boolean; pending?: PendingPlan | null; onPendingClear: () => void }): any {
-  const { status, remind, onBind, onPick, onUnbind, onMute, onUpdate, onDismiss, onSlogan, onEditPrompt, onOpenPlan, onOpenMd, onAt, onAddTags, onTagAdd, onTagRemove, onClose, isNew, pending, onPendingClear } = props;
+  const { status, remind, onBind, onPick, onUnbind, onMute, onUpdate, onDismiss, onSlogan, onEditPrompt, onOpenPlan, onOpenMd, onAt, onAddTags, onTagAdd, onTagRemove, isNew, pending, onPendingClear } = props;
   const ev = remind;
   return (
     <>
@@ -903,20 +1068,16 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
           <>
             <RemindBanner tone="warn" icon="⚠" title={t("pf.leadTitle")} />
             <div style={dimStyle}>{t("pf.leadHow")}</div>
-            {/* Likely plan docs touched this turn (≤5, plan-like names first), rendered
-                same as suggest-md: one-click bind fixes it directly without going through
-                the inserted prompt first; file names open the doc for inspection */}
             {ev.mdPaths?.length ? (
-              <>
-                <div style={{ ...dimStyle, marginTop: 2 }}>{t("pf.candidatesCap")}</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <div style={sectionLabelStyle}>{t("pf.candidatesCap")}</div>
                 <CandidateList items={ev.mdPaths} onBind={onBind} onOpen={onOpenMd} />
-              </>
+              </div>
             ) : null}
-            <div style={rowStyle}>
+            <div style={actionRowStyle}>
               <Btn kind="pri" onClick={onSlogan} title={t("pf.sloganTip")}>{t("pf.leadPrompt")}</Btn>
               <Btn onClick={onPick}>{t("pf.choose")}</Btn>
-            </div>
-            <div style={rowStyle}>
+              <span style={{ flex: 1 }} />
               <Btn kind="ghost" onClick={onDismiss}>{t("pf.got")}</Btn>
               <Btn kind="ghost" onClick={onMute}>{t("pf.mute")}</Btn>
             </div>
@@ -925,13 +1086,13 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
           <>
             <RemindBanner tone="info" icon="💡" title={t("pf.suggestTitle")} />
             <div style={dimStyle}>{t("pf.bindHint")}</div>
-            {/* 识别到的全部候选（≤5，方案命名优先在首行）逐行列出，每行一键绑定；文件名可点开核实 */}
-            <CandidateList items={ev.mdPaths} onBind={onBind} onOpen={onOpenMd} />
-            <div style={rowStyle}>
+            {ev.mdPaths?.length ? <CandidateList items={ev.mdPaths} onBind={onBind} onOpen={onOpenMd} /> : null}
+            <div style={actionRowStyle}>
               <Btn onClick={onPick}>{t("pf.moreDocs")}</Btn>
+              <span style={{ flex: 1 }} />
               <Btn kind="ghost" onClick={onDismiss}>{t("pf.later")}</Btn>
             </div>
-            <div style={dimStyle}>💡 {t("pf.tagHint")}</div>
+            <div style={noteStyle}><span aria-hidden>💡</span><span>{t("pf.tagHint")}</span></div>
           </>
         ) : ev?.kind === "stale" ? (
           <>
@@ -942,18 +1103,19 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
                 </span>
               ) : null}
             </RemindBanner>
-            {ev.planMissing
-              ? <div style={warnStyle}>{t("pf.rebind")}</div>
-              : <div style={dimStyle}>{t("pf.staleHow", { plan: ev.planRel || "" })}</div>}
-            <div style={rowStyle}>
+            <div style={ev.planMissing ? warnStyle : dimStyle}>
+              {ev.planMissing ? t("pf.rebind") : t("pf.staleHow", { plan: ev.planRel || "" })}
+            </div>
+            <div style={actionRowStyle}>
               {ev.planMissing ? (
                 <Btn kind="pri" onClick={onPick}>{t("pf.rebindBtn")}</Btn>
               ) : (
                 <>
                   <Btn kind="pri" onClick={onUpdate} title={t("pf.updateTip")}>{t("pf.update")}</Btn>
-                  <Btn onClick={onAddTags} title="插入「为方案文档添加 tags（含状态规则）」提示词">{t("pf.addTags")}</Btn>
+                  <Btn onClick={onAddTags} title={t("pf.addTagsTip")}>{t("pf.addTags")}</Btn>
                 </>
               )}
+              <span style={{ flex: 1 }} />
               <Btn kind="ghost" onClick={onDismiss}>{t("pf.got")}</Btn>
               <Btn kind="ghost" onClick={onMute}>{t("pf.mute")}</Btn>
             </div>
@@ -963,44 +1125,54 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
             <RemindBanner tone="info" icon="🧭" title={t("pf.newTitle")} />
             <div style={dimStyle}>{t("pf.newHint")}</div>
             {pending ? (
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <span
-                  title={pending.path}
-                  style={{ ...tagChipStyle, borderColor: "#4c7dd066", color: "var(--accent, #4c7dd0)", maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                >{"⌛ " + (pending.rel || pending.path)}</span>
-                <Btn small onClick={onPick}>{t("pf.pendingChange")}</Btn>
-                <Btn small kind="ghost" onClick={onPendingClear}>{t("pf.pendingClear")}</Btn>
-              </div>
+              <>
+                <div style={cardStyle}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                    <span style={{ color: TOK.accent, display: "flex", flexShrink: 0 }}><FileIcon size={11} /></span>
+                    <span title={pending.path} style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: TOK.mono, fontSize: 11.5 }}>{pending.rel || pending.path}</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <Btn small onClick={onPick}>{t("pf.pendingChange")}</Btn>
+                    <Btn small kind="ghost" onClick={onPendingClear}>{t("pf.pendingClear")}</Btn>
+                  </div>
+                </div>
+                <div style={dimStyle}>{t("pf.pendingAuto")}</div>
+              </>
             ) : (
-              <div style={rowStyle}>
+              <div style={actionRowStyle}>
                 <Btn kind="pri" onClick={onPick}>{t("pf.newPick")}</Btn>
               </div>
             )}
-            {pending ? <div style={dimStyle}>💡 {t("pf.pendingAuto")}</div> : null}
           </>
         ) : status?.bound ? (
           <>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <button onClick={onOpenPlan} title={(status?.plan || status?.planRel || "") + (status?.plan ? "\n" + t("pf.openFileTip") : t("pf.openFileTip"))} style={docLinkStyle}>{status?.planRel || ""}</button>
-              <button onClick={onAt} title={t("pf.atTip")} aria-label={t("pf.atTip")} style={atBtnStyle}>@</button>
-              <button onClick={onAddTags} title="插入「添加 tags（含方案状态规则）」提示词" style={atBtnStyle}><svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="0.5" fill="currentColor"/></svg></button>
-              <Btn onClick={onPick}>{t("pf.choose")}</Btn>
-              <Btn kind="ghost" onClick={onUnbind}>{t("pf.unbind")}</Btn>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-              <span style={{ color: "var(--text-dim)", fontSize: 11, display: "flex" }}><svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="0.5" fill="currentColor"/></svg></span>
-              {(status?.planTags || []).map((tg: string) => (
-                <span key={tg} style={tagChipStyle}>
-                  {tg}
-                  <button onClick={() => onTagRemove(tg)} title={t("pf.tagRemove")} style={tagXStyle}>×</button>
-                </span>
-              ))}
-              <input
-                placeholder="+ tag"
-                title={t("pf.tagAdd")}
-                style={tagInputStyle}
-                onKeyDown={(e: any) => { if (e.key === "Enter" && e.currentTarget.value.trim()) { onTagAdd(e.currentTarget.value); e.currentTarget.value = ""; } }}
-              />
+            <div style={cardStyle}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <span style={{ color: TOK.accent, display: "flex", flexShrink: 0 }}><FileIcon size={11} /></span>
+                <button
+                  onClick={onOpenPlan}
+                  title={(status?.plan || status?.planRel || "") + "\n" + t("pf.openFileTip")}
+                  style={{ ...docLinkStyle, flex: 1 }}
+                >{status?.planRel || ""}</button>
+                <button onClick={onAt} title={t("pf.atTip")} aria-label={t("pf.atTip")} style={atBtnStyle}>@</button>
+                <button onClick={onAddTags} title={t("pf.addTagsTip")} aria-label={t("pf.addTags")} style={atBtnStyle}><TagIcon size={10} /></button>
+                <Btn small onClick={onPick}>{t("pf.choose")}</Btn>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", maxHeight: 84, overflowY: "auto" }}>
+                <span style={{ color: TOK.dim, fontSize: 10.5, display: "flex" }}><TagIcon size={10} /></span>
+                {(status?.planTags || []).map((tg: string) => (
+                  <span key={tg} style={tagChipStyle}>
+                    {tg}
+                    <button onClick={() => onTagRemove(tg)} title={t("pf.tagRemove")} style={tagXStyle}><CloseIcon size={8} /></button>
+                  </span>
+                ))}
+                <input
+                  placeholder="+ tag"
+                  title={t("pf.tagAdd")}
+                  style={tagInputStyle}
+                  onKeyDown={(e: any) => { if (e.key === "Enter" && e.currentTarget.value.trim()) { onTagAdd(e.currentTarget.value); e.currentTarget.value = ""; } }}
+                />
+              </div>
             </div>
             {/* [P1-5 客户端联动] 状态 tag 违约警示：方案/* 有且仅有一个的机器可读校验
                 （server /status statusCheck 字段）。>1 时提示并附一键"保留最后一个"修复——
@@ -1010,8 +1182,8 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
               if (!sc || sc.ok || !sc.all || sc.all.length <= 1) return null;
               const st = sc.all;
               return (
-                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 8px", marginBottom: 6, border: "1px solid color-mix(in srgb, var(--warn, #f59e0b) 40%, transparent)", background: "color-mix(in srgb, var(--warn, #f59e0b) 8%, transparent)", borderRadius: 6, fontSize: 11 }}>
-                  <span style={{ color: "#f59e09", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>⚠ {st.length} 个 方案/* 状态 tag（{st.join("、")}）</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", border: "1px solid " + tint(TOK.warn, 40), background: tint(TOK.warn, 8), borderRadius: 7, fontSize: 11 }}>
+                  <span style={{ color: TOK.warn, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>⚠ {st.length} 个 方案/* 状态 tag（{st.join("、")}）</span>
                   <button
                     title={"保留「" + st[st.length - 1] + "」，移除 " + st.slice(0, -1).join("、") + "（POST /doctags 写回 front-matter）"}
                     onClick={() => {
@@ -1019,17 +1191,22 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
                         .then((r) => { if (r && r.ok) refreshView(); })
                         .catch(() => { });
                     }}
-                    style={{ marginLeft: "auto", flexShrink: 0, padding: "2px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 700, cursor: "pointer", border: "1px solid color-mix(in srgb, var(--warn, #f59e0b) 50%, transparent)", background: "transparent", color: "#f59e09" }}
+                    style={{ marginLeft: "auto", flexShrink: 0, padding: "2px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 700, cursor: "pointer", border: "1px solid " + tint(TOK.warn, 50), background: "transparent", color: TOK.warn }}
                   >修复</button>
                 </div>
               );
             })()}
-            <div style={{ color: "#3fb950", fontSize: 11 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 5, color: isFinalPlanPhase(status?.statusCheck?.phase) ? TOK.ok : TOK.dim, fontSize: 11 }}>
+              <span style={{ width: 5, height: 5, borderRadius: "50%", background: isFinalPlanPhase(status?.statusCheck?.phase) ? TOK.ok : TOK.dim, flexShrink: 0 }} />
               {isFinalPlanPhase(status?.statusCheck?.phase)
                 ? t("pf.boundDoneHint", { phase: status?.statusCheck?.phase })
                 : t("pf.boundHint")}
             </div>
             {status?.muted ? <div style={warnStyle}>{t("pf.muted")}</div> : null}
+            <div style={actionRowStyle}>
+              <span style={{ flex: 1 }} />
+              <Btn kind="ghost" onClick={onUnbind}>{t("pf.unbind")}</Btn>
+            </div>
           </>
         ) : (
           <>
@@ -1038,12 +1215,12 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
             {/* 体验优化：未绑定异步展示识别到的候选文档（/status candidates，来自最近向导识别），
                 每行一键绑定；无候选时主按钮即「绑定文档…」→ 更多文档选择器 */}
             {status?.candidates?.length ? (
-              <>
-                <div style={{ ...dimStyle, marginTop: 2 }}>{t("pf.candidatesCap")}</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <div style={sectionLabelStyle}>{t("pf.candidatesCap")}</div>
                 <CandidateList items={status.candidates} onBind={onBind} onOpen={onOpenMd} />
-              </>
+              </div>
             ) : null}
-            <div style={rowStyle}>
+            <div style={actionRowStyle}>
               <Btn kind="pri" onClick={onPick}>{status?.candidates?.length ? t("pf.moreDocs") : t("pf.bindAction")}</Btn>
               {status?.muted ? <span style={warnStyle}>{t("pf.muted")}</span> : null}
             </div>
@@ -1052,7 +1229,6 @@ function MainView(props: { status: any; remind: any; onBind: (abs: string, rel?:
       </div>
       <div style={ddFooter}>
         <SloganBar onSlogan={onSlogan} onEditPrompt={onEditPrompt} />
-        <span style={{ flex: 1 }} />
       </div>
     </>
   );
@@ -1107,87 +1283,102 @@ function PickView(props: { onBind: (abs: string, rel?: string) => void; onBack: 
   };
 
   return (
-    // 弹性布局：搜索行 + tag 行固定高，列表吃满面板剩余高度（面板 tall maxHeight 见 dropdownStyle）
-    <div style={{ padding: "8px 12px 10px", flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column", gap: 6, boxSizing: "border-box" }}>
-      <div className="pf-pick-toolbar" style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+    // Flex layout: title row + search row + tag row are fixed; the list fills the rest (tall maxHeight in dropdownStyle).
+    <div style={{ padding: "10px 14px 12px", flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column", gap: 8, boxSizing: "border-box" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
         <button
           onClick={onBack}
           title={t("pf.back")}
           aria-label={t("pf.back")}
-          style={{ background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 10px", fontSize: 12, cursor: "pointer", color: "var(--text-dim)", flexShrink: 0, whiteSpace: "nowrap" }}
-        >← {t("pf.back")}</button>
-        <span style={{ fontSize: 11.5, color: "var(--text-dim)", flexShrink: 0, whiteSpace: "nowrap" }}>{t("pf.pick")}</span>
-        <SearchHistoryField
-          inputRef={inputRef}
-          inputClassName="pf-pick-search"
-          value={q}
-          onChange={onInput}
-          history={searchHistory}
-          onRemember={rememberSearch}
-          onRemove={removeSearchHistory}
-          onClear={clearSearchHistory}
-          labels={defaultSearchHistoryLabels()}
-          placeholder={t("pf.searchPh")}
-          ariaLabel={t("pf.searchPh")}
-          wrapperStyle={{ flex: 1, minWidth: 0 }}
-          inputStyle={{ ...searchInputStyle, marginBottom: 0, paddingRight: 24 }}
-          listMode="popup"
-          dataAttr="data-search-history"
-        />
+          onMouseEnter={(e: any) => { e.currentTarget.style.background = TOK.hover; e.currentTarget.style.color = "var(--text)"; }}
+          onMouseLeave={(e: any) => { e.currentTarget.style.background = TOK.bg; e.currentTarget.style.color = TOK.dim; }}
+          style={{ display: "inline-flex", alignItems: "center", gap: 4, background: TOK.bg, border: "1px solid " + TOK.border, borderRadius: 7, padding: "4px 9px", fontSize: 11.5, cursor: "pointer", color: TOK.dim, flexShrink: 0, whiteSpace: "nowrap", fontFamily: "inherit" }}
+        ><ArrowLeftIcon size={11} /> {t("pf.back")}</button>
+        <span style={{ fontWeight: 650, fontSize: 12.5 }}>{t("pf.pick")}</span>
+        <span style={{ flex: 1 }} />
+        <span style={{ ...dimStyle, flexShrink: 0 }}>{loading ? t("pf.searching") : t("pf.resultCount", { n: files.length })}</span>
       </div>
+      <SearchHistoryField
+        inputRef={inputRef}
+        inputClassName="pf-pick-search"
+        value={q}
+        onChange={onInput}
+        history={searchHistory}
+        onRemember={rememberSearch}
+        onRemove={removeSearchHistory}
+        onClear={clearSearchHistory}
+        labels={defaultSearchHistoryLabels()}
+        placeholder={t("pf.searchPh")}
+        ariaLabel={t("pf.searchPh")}
+        wrapperStyle={{ flexShrink: 0 }}
+        inputStyle={{ ...searchInputStyle, paddingRight: 24 }}
+        listMode="popup"
+        dataAttr="data-search-history"
+      />
       {tagList.length ? (
-        <div className="pf-pick-tags" style={{ display: "flex", flexWrap: "wrap", gap: 4, flexShrink: 0 }}>
-          {tagList.slice(0, 30).map((tg: any) => (
-            <button
-              key={tg.key}
-              onClick={() => onTag(tg.key)}
-              title={(tg.display || tg.key) + (tg.count ? `（${tg.count}）` : "")}
-              style={{
-                ...tagChipStyle,
-                cursor: "pointer", borderColor: tag === tg.key ? "var(--accent, #4c7dd0)" : "var(--border)",
-                color: tag === tg.key ? "var(--accent, #4c7dd0)" : "inherit", fontWeight: tag === tg.key ? 600 : 400,
-              }}
-            >{tg.display || tg.key}</button>
-          ))}
+        <div className="pf-pick-tags" style={{ display: "flex", flexWrap: "wrap", gap: 4, flexShrink: 0, maxHeight: 64, overflowY: "auto" }}>
+          {tagList.slice(0, 30).map((tg: any) => {
+            const on = tag === tg.key;
+            return (
+              <button
+                key={tg.key}
+                onClick={() => onTag(tg.key)}
+                title={(tg.display || tg.key) + (tg.count ? `（${tg.count}）` : "")}
+                style={{
+                  ...tagChipStyle, cursor: "pointer",
+                  borderColor: on ? TOK.accent : TOK.border,
+                  background: on ? tint(TOK.accent, 12) : TOK.bg,
+                  color: on ? TOK.accent : "inherit", fontWeight: on ? 600 : 400,
+                }}
+              >{tg.display || tg.key}</button>
+            );
+          })}
         </div>
       ) : null}
-      {loading ? <div style={{ ...dimStyle, flexShrink: 0 }}>{t("pf.searching")}</div> : null}
-      {!loading && files.length === 0 ? <div style={{ ...dimStyle, padding: "6px 2px" }}>{t("pf.noMatch")}</div> : null}
-      <div style={{ flex: "1 1 auto", minHeight: 140, overflowY: "auto" }}>
-        {files.map((f: any, i: number) => (
+      <div style={{ flex: "1 1 auto", minHeight: 140, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
+        {loading ? (
+          <EmptyState icon="⋯" text={t("pf.searching")} />
+        ) : files.length === 0 ? (
+          <EmptyState icon="◇" text={t("pf.noMatch")} />
+        ) : files.map((f: any, i: number) => (
           <div
             key={f.abs || i}
             className="pf-file-row"
             style={{ ...mdRowStyle, flexWrap: "wrap" }}
-            onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-            onMouseLeave={(e: any) => { e.currentTarget.style.background = "transparent"; }}
+            onMouseEnter={(e: any) => { e.currentTarget.style.background = TOK.hover; e.currentTarget.style.borderColor = TOK.border; }}
+            onMouseLeave={(e: any) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.borderColor = "transparent"; }}
           >
-            {f.session ? (
-              <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="#3fb950" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flexShrink: 0 }}>
-                <title>{t("pf.sessionTouched")}</title>
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-              </svg>
-            ) : null}
+            <span style={{ color: f.session ? TOK.ok : TOK.dim, display: "flex", flexShrink: 0 }} title={f.session ? t("pf.sessionTouched") : undefined}>
+              {f.session ? <PencilIcon size={10} /> : <FileIcon size={11} />}
+            </span>
             <button
               className="pf-file-path"
               onClick={() => onOpen(f)}
               title={(f.session ? t("pf.sessionTouched") + " · " : "") + f.rel + (f.abs ? "\n" + f.abs : "") + "\n" + t("pf.openFileTip")}
-              style={{ ...mdPathStyle, background: "none", border: "none", padding: 0, font: "inherit", fontSize: 12, cursor: "pointer", color: f.session ? "var(--text)" : "var(--text-dim)", textDecoration: "underline dotted", textUnderlineOffset: 3 }}
+              style={{ ...mdPathStyle, background: "none", border: "none", padding: 0, font: "inherit", fontSize: 12, cursor: "pointer", color: f.session ? "var(--text)" : TOK.dim, textAlign: "left" }}
             >{f.rel}</button>
             {(f.tags || []).map((tg2: string) => (
-              <span key={tg2} style={{ ...tagChipStyle, fontSize: 10, padding: "0 6px", background: "var(--bg)", color: "var(--text-dim)" }}>#{tg2}</span>
+              <span key={tg2} style={{ ...tagChipStyle, fontSize: 9.5, padding: "0 6px", background: TOK.bg, borderColor: TOK.border, color: TOK.dim }}>#{tg2}</span>
             ))}
             <button
               onClick={() => onAt(f)}
               title={t("pf.atTip")}
               aria-label={t("pf.atTip")}
-              style={{ ...atBtnStyle, flexShrink: 0, fontSize: 11, padding: "0 6px" }}
+              style={{ ...atBtnStyle, fontSize: 10.5, padding: "0 6px" }}
             >@</button>
             <Btn small onClick={() => onBind(f.abs, f.rel)}>{t("pf.bind")}</Btn>
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function EmptyState(props: { icon?: string; text: string }): any {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, padding: "20px 8px", color: TOK.dim, fontSize: 11.5 }}>
+      <span style={{ fontSize: 18, opacity: 0.55 }} aria-hidden>{props.icon || "◇"}</span>
+      <span>{props.text}</span>
     </div>
   );
 }
