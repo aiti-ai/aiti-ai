@@ -422,7 +422,17 @@ export async function setRpcSessionTools(
   await existing.shutdown();
 
   if (persistedFile) {
-    const started = await startRpcSession(sessionId, persistedFile, undefined);
+    // The same target the recreate branch below passes: a rebuilt session whose
+    // session_start dialog held the deferred switch must come back on that model and
+    // level, not on the stand-in or the default level (a fresh session's file exists
+    // as soon as anything was appended, so this branch is reachable with no messages).
+    const started = await startRpcSession(sessionId, persistedFile, undefined, {
+      ...(model ? { initialModel: { provider: model.provider, modelId: model.id } } : {}),
+      allowInitialModelFallback: true,
+      ...(isThinkingLevel(currentThinkingLevel)
+        ? { thinkingLevel: currentThinkingLevel }
+        : {}),
+    });
     return { session: started.session, sessionId: started.realSessionId, recreated: true };
   }
 
@@ -1046,16 +1056,18 @@ async function startReservedRpcSession(
     // Pre-generating it here means every hook sees the same id before and
     // after creation. randomUUID (v4) is fine: file names sort by their
     // timestamp prefix; the id is only a same-timestamp tiebreaker.
+    // A reserved session (a real id another instance may append to later) is force-flushed:
+    // create() is lazy, so one that never receives a prompt leaves no file, and the later
+    // cross-instance append recreates it headerless (2026-12-13 orphan 75e9cc6e). A one-shot
+    // `__…` key is local: its file lands with the first message, as pi's lazy create intends.
     sessionManager = SessionManager.create(cwd, undefined, { id: randomUUID() });
-    // Force persistence: SessionManager.create is lazy (the header only lands with the
-    // first append), so a reserved session that never receives a prompt leaves no file
-    // at all — and a later cross-instance send then appends into a headerless file
-    // (2026-12-13 orphan 75e9cc6e). Same force-flush as the job provider / subagents.
-    try {
-      (sessionManager as unknown as { _rewriteFile?: () => void })._rewriteFile?.();
-      (sessionManager as unknown as { flushed?: boolean }).flushed = true;
-    } catch (e) {
-      console.warn("[rpc] reserved-session force-flush to disk failed (continuing):", e instanceof Error ? e.message : e);
+    if (sessionId && !sessionId.startsWith("__")) {
+      try {
+        (sessionManager as unknown as { _rewriteFile?: () => void })._rewriteFile?.();
+        (sessionManager as unknown as { flushed?: boolean }).flushed = true;
+      } catch (e) {
+        console.warn("[rpc] reserved-session force-flush to disk failed (continuing):", e instanceof Error ? e.message : e);
+      }
     }
   }
   // The file's header id is authoritative for every hook below (the caller's
