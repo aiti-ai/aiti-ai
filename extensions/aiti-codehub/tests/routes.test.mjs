@@ -112,6 +112,12 @@ test("POST /config saves a token and rejects unsafe baseUrl", async () => {
   const bad = await call("POST", ["config"], {}, { provider: "fake", config: { baseUrl: "http://evil.example" } });
   assert.equal(bad.status, 400);
   assert.match(bad.data.error, /https/);
+
+  const profiled = await call("POST", ["config"], {}, { provider: "fake", config: { oauthProfile: "write" } });
+  assert.equal(profiled.status, 200);
+  const afterProfile = await call("GET", ["config"]);
+  const fakeAfter = afterProfile.data.providers.find((p) => p.id === "fake");
+  assert.equal(fakeAfter.status.oauthProfile, "write");
 });
 
 test("POST /auth/test validates and stores the account + discovered org", async () => {
