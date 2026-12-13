@@ -17,7 +17,6 @@
 import { createReadStream, promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { Readable } from "node:stream";
-// @ts-expect-error archiver ships no type declarations
 import archiver from "archiver";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
