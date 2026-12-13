@@ -36,6 +36,14 @@ export interface IndexEntry {
   outputPreview?: string;
 }
 
+/**
+ * Unified command-matching rule (keep in sync with aiti-cmd's full-log.ts and
+ * the client's cmdlog-app.tsx): commands are compared on their first
+ * CMD_MATCH_CHARS characters, because the client only sends that prefix to
+ * stay under proxy URL limits. Shorter commands keep exact-match semantics.
+ */
+export const CMD_MATCH_CHARS = 500;
+
 /** Bounded memos; entries are invalidated by the file's stat signature. */
 const CACHE_LIMIT = 32;
 const indexCache = new Map<string, { stamp: string; entries: IndexEntry[] }>();
@@ -129,10 +137,11 @@ async function subagentTranscriptsOf(sessionId: string): Promise<string[]> {
 function collectToolCallIds(entry: unknown, command: string, out: string[]): void {
   const content = (entry as { message?: { content?: unknown } } | null)?.message?.content;
   if (!Array.isArray(content)) return;
+  const wanted = command.slice(0, CMD_MATCH_CHARS);
   for (const block of content) {
     const b = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: { command?: unknown } };
     if (b?.type !== "toolCall" || b?.name !== "bash") continue;
-    if (String(b.arguments?.command ?? "") !== command) continue;
+    if (String(b.arguments?.command ?? "").slice(0, CMD_MATCH_CHARS) !== wanted) continue;
     if (typeof b.id === "string" && b.id) out.push(b.id);
   }
 }
