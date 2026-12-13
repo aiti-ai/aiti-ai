@@ -155,15 +155,22 @@ async function readSessionIndex(sessionId: string): Promise<IndexEntry[]> {
 }
 
 async function listSessions() {
-  const sessions: { id: string; commands: number; lastTs?: string; bytes: number }[] = [];
+  const sessions: { id: string; name?: string; commands: number; lastTs?: string; bytes: number }[] = [];
   for (const name of await fsp.readdir(indexDir()).catch(() => [] as string[])) {
     if (!name.endsWith(".jsonl")) continue;
     const id = name.slice(0, -".jsonl".length);
     const entries = await readSessionIndex(id);
     if (!entries.length) continue;
     const st = await fsp.stat(join(indexDir(), name)).catch(() => null);
+    // display name = the most recent non-empty sessionName recorded by the plugin
+    let display: string | undefined;
+    for (const e of entries) {
+      const n = typeof e.sessionName === "string" ? e.sessionName.trim() : "";
+      if (n) display = n;
+    }
     sessions.push({
       id,
+      name: display,
       commands: entries.length,
       lastTs: entries[entries.length - 1]?.ts,
       bytes: st?.size ?? 0,
@@ -304,6 +311,8 @@ export default {
         "ext.displayName": "Command Log",
         "cl.dock.title": "Command log",
         "cl.session": "Session",
+        "cl.sessionPlaceholder": "Search sessions (name / id)…",
+        "cl.sessionNoMatch": "No matching sessions",
         "cl.empty": "No logged commands yet.",
         "cl.loading": "Loading…",
         "cl.output": "Output",
@@ -327,6 +336,8 @@ export default {
         "ext.displayName": "命令日志",
         "cl.dock.title": "命令日志",
         "cl.session": "会话",
+        "cl.sessionPlaceholder": "搜索会话（名称 / id）…",
+        "cl.sessionNoMatch": "没有匹配的会话",
         "cl.empty": "还没有记录的命令。",
         "cl.loading": "加载中…",
         "cl.output": "输出",
