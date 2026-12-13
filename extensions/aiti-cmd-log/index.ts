@@ -299,6 +299,10 @@ export default {
   id: "aiti-cmd-log",
   name: "命令日志",
   description: "Browse the full output of past bash commands: what `| tail` / `| head` discarded and pi's truncated long output.",
+  // App-center grouping (registry passes category/keywords into the manifest):
+  // sessions & projects group, next to Open in Terminal.
+  category: "session",
+  keywords: ["command log", "命令日志", "bash", "full output", "log", "tail", "head"],
   icon: "icon.svg",
   client: "dist/aiti-cmd-log-client.mjs",
   clientDependsOn: ["aiti-float"],
