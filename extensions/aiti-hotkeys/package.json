@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-hotkeys",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Default keymap pack for Pi Web: declares shortcuts in package.json (piWeb.keybindings) that the host's shortcut registry reads, so a key follows this extension's enable/disable switch and can be rebound by the user.",
   "displayNameI18n": {
