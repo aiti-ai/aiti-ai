@@ -4156,7 +4156,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         if (el.offsetLeft + el.offsetWidth <= cutoff) last = i;
         else break;
       }
-      setCutoffIndex((cur) => (cur === last ? cur : last)); // avoid a re-render loop
+      // Hysteresis: extension entries wobble by a pixel or two while their data
+      // settles (a badge count, a measure copy without the divider). Flipping the
+      // cutoff for that swaps entries in and out of the row; only a real change
+      // (>= 2 entries) moves it. A 1-entry overflow is harmless (the row clips).
+      setCutoffIndex((cur) => (cur === last || Math.abs(cur - last) <= 1 ? cur : last));
     };
     measure();
     const ro = new ResizeObserver(measure);
