@@ -632,7 +632,10 @@ async function listenLegacy(instanceId: string, ep: AcpEndpoint): Promise<Listen
     return { ep, server: null as unknown as net.Server };
   }
   if (!pipe) {
-    fs.mkdirSync(path.dirname(sockPath), { recursive: true });
+    fs.mkdirSync(path.dirname(sockPath), { recursive: true, mode: 0o700 });
+    // The ACP protocol surface has no auth: the directory and socket permissions are
+    // the only local gate. Tighten a directory created by an older build as well.
+    try { fs.chmodSync(path.dirname(sockPath), 0o700); } catch { /* best effort */ }
     try { fs.unlinkSync(sockPath); } catch { /* absent or not a file */ }
   }
   const server = net.createServer((conn) => new AcpConnection(instanceId, conn));
@@ -647,7 +650,15 @@ async function listenLegacy(instanceId: string, ep: AcpEndpoint): Promise<Listen
         if (e.code === "EADDRINUSE" && n < attempts) setTimeout(() => tryListen(n + 1), 500);
         else reject(e);
       });
-      server.listen(sockPath, () => resolve());
+      server.listen(sockPath, () => {
+        // Owner-only socket (default would be 0775, letting any local user drive the
+        // sessions). Same rule as pi-web-bridge's TUI socket; Windows named pipes
+        // already isolate by ACL.
+        if (!pipe) {
+          try { fs.chmodSync(sockPath, 0o600); } catch { /* best effort */ }
+        }
+        resolve();
+      });
     };
     tryListen(1);
   });

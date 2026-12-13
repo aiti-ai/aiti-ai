@@ -167,6 +167,11 @@ async function withServer(plan, fn) {
   // runtime answers for the same pi session id).
   delete globalThis.__aitiChannelsAcpBridge;
   const started = await acpServer.startAcpServer("it");
+  if (process.platform !== "win32" && !started.socket.startsWith("tcp://")) {
+    // The ACP protocol has no auth: the socket permission is the only local gate.
+    assert.equal(fs.statSync(started.socket).mode & 0o777, 0o600, "ACP socket must be owner-only");
+    assert.equal(fs.statSync(path.dirname(started.socket)).mode & 0o777, 0o700, "ACP socket dir must be owner-only");
+  }
   const sock = started.socket.replace(/^tcp:\/\//, "");
   const conn = await connect(sock);
   const client = rpcClient(conn);

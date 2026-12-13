@@ -15,7 +15,7 @@
  * （不重复 listen，也不留孤儿进程）。凭据在**每条会话建立时**读取，改 key 即时生效，无需重启。
  */
 import { createServer, type Server } from "node:http";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { recordUsage, setUsageDirFromConfig } from "./asr-usage.ts";
@@ -32,8 +32,11 @@ interface BridgeState {
   configPath: string;
   startedAt: number;
   version: number;         // 代码版本：reload 后旧监听器若版本落后则重建（否则一直跑旧逻辑）
+  /** Per-process secret: the host middleware injects it on the internal rewrite,
+   *  so a local process cannot drive the bridge (loopback alone is not a boundary). */
+  token: string;
 }
-const BRIDGE_VERSION = 2;
+const BRIDGE_VERSION = 3;
 const BRIDGE_KEY = "__aitiXfBridge";
 
 // ---------------------------------------------------------------- 凭据（每条会话读一次）
@@ -197,6 +200,12 @@ export function xfBridgePort(): number {
   return s?.port || 0;
 }
 
+/** Token the middleware attaches when it rewrites /ws/vad to this bridge. */
+export function xfBridgeToken(): string {
+  const s = (globalThis as Record<string, unknown>)[BRIDGE_KEY] as BridgeState | undefined;
+  return s?.token || "";
+}
+
 /**
  * 确保桥在跑（幂等）。**端口随机**（listen(0) → 系统分配空闲端口）：每个 pi-web 实例各起各的桥，
  * 天然不存在「dev/prod 抢同一个端口」的问题，也不需要跨实例共享。
@@ -214,6 +223,7 @@ export async function ensureXfBridge(o: { port?: number; configPath?: string }):
   }
   if (prev?.server?.listening && prev.version === BRIDGE_VERSION) {
     prev.configPath = configPath;
+    if (!prev.token) prev.token = randomBytes(24).toString("hex"); // defensive: never reuse without a gate
     setUsageDirFromConfig(configPath);                 // reload 后复用旧监听器，只换配置路径
     return { ok: true, port: prev.port, reused: true };
   }
@@ -230,6 +240,16 @@ export async function ensureXfBridge(o: { port?: number; configPath?: string }):
 
   server.on("upgrade", (req, sock: import("node:net").Socket) => { // upgrade always passes a net.Socket; http types widen it to Duplex
     const state = (globalThis as Record<string, unknown>)[BRIDGE_KEY] as BridgeState | undefined;
+    // Loopback is not a trust boundary: require the per-instance token that the host
+    // middleware adds on the rewrite (header or query, whichever survives the proxy).
+    let supplied = String(req.headers["x-aiti-xf-bridge-token"] || "");
+    if (!supplied) {
+      try { supplied = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("__xf_token") || ""; } catch { /* malformed url */ }
+    }
+    if (!state?.token || supplied !== state.token) {
+      try { sock.destroy(); } catch { /* ignore */ }
+      return;
+    }
     const key = req.headers["sec-websocket-key"];
     if (!key) { try { sock.destroy(); } catch { /* ignore */ } return; }
     const accept = createHash("sha1").update(String(key) + WS_GUID).digest("base64");
@@ -278,7 +298,7 @@ export async function ensureXfBridge(o: { port?: number; configPath?: string }):
 
   const addr = server.address();
   const port = addr && typeof addr === "object" ? addr.port : want;
-  const s: BridgeState = { server, port, configPath, startedAt: Date.now(), version: BRIDGE_VERSION };
+  const s: BridgeState = { server, port, configPath, startedAt: Date.now(), version: BRIDGE_VERSION, token: randomBytes(24).toString("hex") };
   (globalThis as Record<string, unknown>)[BRIDGE_KEY] = s;
   try { console.log(`[aiti-ai-input] 讯飞真流式桥就绪 ws://127.0.0.1:${port}`); } catch { /* ignore */ }
   return { ok: true, port };

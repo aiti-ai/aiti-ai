@@ -35,7 +35,7 @@ import {
   asrProviderCfg, asrProviderId, asrProviderReady, asrProviderSpec, asrProviderView, asrMergeProviderCfg, encodeMultipart,
   type AsrMode,
 } from "./asr-providers.ts";
-import { ensureXfBridge, xfBridgePort } from "./xfyun-bridge.ts";
+import { ensureXfBridge, xfBridgePort, xfBridgeToken } from "./xfyun-bridge.ts";
 import { sessionCatalogue } from "./server/session-reference.mjs";
 import { readSeries, readUsage, recordUsage, resetUsage, setUsageDir, setUsagePrice } from "./asr-usage.ts";
 
@@ -1803,7 +1803,14 @@ export default {
         if (pidW === "xfyun") {
           const br = await ensureXfBridge({ port: XF_BRIDGE_PORT, configPath: asrConfigPath() });
           if (!br.ok) return { handled: false };
-          target = `http://127.0.0.1:${br.port}/ws/${rest}${url.search}`;
+          // Carry the per-instance token on the internal rewrite (header + query): the
+          // browser never sees it, so another local process cannot drive the bridge.
+          const token = xfBridgeToken();
+          try { req.headers.set("x-aiti-xf-bridge-token", token); } catch { /* the query below still carries it */ }
+          const tu = new URL(`http://127.0.0.1:${br.port}/ws/${rest}`);
+          tu.search = url.search;
+          tu.searchParams.set("__xf_token", token);
+          target = tu.toString();
         }
         return { handled: true, response: new Response(null, { headers: { "x-middleware-rewrite": target } }) };
       } catch (e) {
