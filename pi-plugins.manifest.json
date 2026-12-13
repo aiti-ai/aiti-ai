@@ -23,6 +23,12 @@
       "version": "0.3.2",
       "auto": false,
       "note": "Encrypted persistent edition (superset of pi-secret-mask); install manually with: pi install npm:@aiti-ai/pi-secret-vault@0.3.2 — install one of the two, the same-session handshake makes mask yield when both are present."
+    },
+    {
+      "pkg": "@aiti-ai/pi-cmd-log",
+      "version": "0.1.0",
+      "auto": false,
+      "note": "Full bash output logging (tee-captures the stream behind | tail/head, persists truncation temp files, cmd_log_read tool). Not auto-provisioned: installing the aiti-cmd-log pi-web extension provisions it automatically; manual install: pi install npm:@aiti-ai/pi-cmd-log@0.1.0"
     }
   ]
 }
