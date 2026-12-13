@@ -75,7 +75,6 @@ import {
   onMaterializeSettled,
   pendingForSlot,
   pendingForSlotAuto,
-  declaredSlotExtIds,
   seedServerDeclarations,
   slotDeclared,
   ensureMaterialized,
@@ -1254,11 +1253,6 @@ export function ensureExtMaterialized(id: string): Promise<boolean> {
  *  materialized (springboard for takeover direct-read points: opening a file
  *  tab = an interaction moment; editor/folder load once before their first
  *  takeover). */
-/** Extensions declaring a slot in the manifest, in manifest order (registered or not). */
-export function declaredExtIdsForSlot(slot: ExtSlotName): string[] {
-  return declaredSlotExtIds(slot);
-}
-
 export async function ensureExtSlotMaterialized(slot: ExtSlotName): Promise<void> {
   await ensureSlotMaterialized(slot, (id) => {
     const ext = manifestCache.get(id);

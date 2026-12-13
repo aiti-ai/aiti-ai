@@ -25,7 +25,7 @@ import { movePanelTab, orderPanelTabs, panelTabAfterClosing } from "@/lib/panel-
 import { openFileTab, openFolderTab, saveFileViewerState, findDormantFileFacePath, saveParkedFileViewerState, switchFileWorkspace, dropDeletedFileTabs, movedFilePath, retargetFileTabId, retargetFileTabs, type ParkedFileWorkspace } from "./file-tab-state.ts";
 import { SettingsSectionIcon } from "./SettingsSectionIcon.tsx";
 import dynamic from "next/dynamic";
-import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText, declaredExtIdsForSlot } from "./ExtSlots.tsx";
+import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText } from "./ExtSlots.tsx";
 import { FilePanelMoreMenu, RecentList, RecentDropdown, type CloseAction } from "./FilePanelMoreMenu.tsx";
 import { FILE_RECENTS_EVENT, clearRecents, fetchRecents, forgetRecent, recordRecent } from "@/lib/file-recents-client";
 import type { RecentEntry, RecentKind } from "@/lib/file-recents-shared";
@@ -82,7 +82,7 @@ function SidebarTakeoverSkeleton() {
 }
 import { hasExtRender } from "@/lib/ext-ui-store";
 import type { ExtRenderProps, ExtUiItemRegistered } from "@/lib/ext-ui-store";
-import { getExtUiItems, subscribeExtUi, extUiVersion } from "@/lib/ext-ui-store";
+import { getExtUiItems, subscribeExtUi } from "@/lib/ext-ui-store";
 
 /** SSR-stable empty snapshot for the pathPicker slot (getServerSnapshot must return a
  *  cached reference, otherwise it loops forever). */
@@ -4036,27 +4036,17 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     ids.push("agents");
     return ids;
   }, [showChat]);
-  // Manifest placeholders: extensions declaring `toolbar` in the manifest but not
-  // registered yet hold a fixed skeleton cell, so the row's item set is fixed from
-  // the manifest on and bundles landing one by one cannot grow it. A placeholder
-  // retires when its extension registers (same extId) or when the row settles.
-  const extUiTick = useSyncExternalStore(subscribeExtUi, extUiVersion, () => 0);
-  const topbarToolbarExtIds = useMemo(() => {
-    void extUiTick; // subscription only: manifest arrival / every registration re-runs this
-    const registered = toolbarExtItems.map((it) => it.id as string);
-    if (extRowSettled) return registered;
-    const order = declaredExtIdsForSlot("toolbar");
-    const registeredExts = new Set(toolbarExtItems.map((it) => it.extId));
-    const pending = order.filter((id) => !registeredExts.has(id)).map((id) => `${id}:__pending`);
-    const rank = (id: string) => {
-      const i = order.indexOf(id.split(":")[0]);
-      return i < 0 ? order.length : i;
-    };
-    return [...registered, ...pending].sort((a, b) => rank(a) - rank(b));
-  }, [toolbarExtItems, extRowSettled, extUiTick]);
+  // Nothing extension-owned enters the row before the batch settles (the
+  // sidebar-takeover shape): the bar keeps its builtin set, then swaps to the final
+  // set once. Reserving skeletons instead still morphed (placeholder set → clipped
+  // set → real widths), and every morph re-wraps the bar on a phone.
+  const topbarToolbarExtIds = useMemo(
+    () => (extRowSettled ? toolbarExtItems.map((it) => it.id) : []),
+    [toolbarExtItems, extRowSettled],
+  );
   const topbarSessionExtIds = useMemo(
-    () => sessionTopbarExtItems.map((it) => it.id),
-    [sessionTopbarExtItems],
+    () => (extRowSettled ? sessionTopbarExtItems.map((it) => it.id) : []),
+    [sessionTopbarExtItems, extRowSettled],
   );
   const topbarExtIds = useMemo<TopbarItemId[]>(() => {
     const seen = new Set<string>();
@@ -4336,16 +4326,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   };
 
   const renderTopbarItem = (id: string, inRow: boolean, forMeasure = false, forPreview = false): React.ReactNode => {
-    // Manifest placeholder (extension declared the slot but has not registered yet):
-    // a fixed skeleton cell keeps the measured width identical to the icon button it
-    // will become, so the row and its cutoff stay put while bundles land.
-    if (id.endsWith(":__pending")) {
-      return (
-        <div aria-hidden style={{ width: TOP_BAR_ICON_BUTTON_SIZE, height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-          <div style={{ width: 16, height: 16, borderRadius: 4, background: "var(--bg-hover)", opacity: 0.7 }} />
-        </div>
-      );
-    }
     const menu = !inRow;
     // Icons uniformly 16px: matches extension buttons (topbarBtnStyle fixed 16px), no
     // longer shrinks with isMobile
@@ -4917,7 +4897,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     </div>
   );
   const entryOrSkeleton = (item: TopbarItemId): React.ReactNode =>
-    item.endsWith(":__pending") || (!extRowSettled && item.includes(":")) ? skeletonEntry(item) : entryNode(item);
+    !extRowSettled && item.includes(":") ? skeletonEntry(item) : entryNode(item);
   const rowEntryNodes = rowItems.slice(0, cutoffIndex + 1).map(entryOrSkeleton);
   const stripEntryNodes = rowItems.map((item, idx) => (
     <div key={idx} style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>
