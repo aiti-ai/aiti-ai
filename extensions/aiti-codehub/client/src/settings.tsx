@@ -619,7 +619,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
                       <label style={S.label}>{t("ch.settings.oauthMode")}</label>
                       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                         <Btn small primary={form.oauthProfile === "read"} onClick={() => setForm({ ...form, oauthProfile: "read", clientId: "", clientSecret: "" })}>{t("ch.settings.oauthModeRead")}</Btn>
-                        <Btn small primary={form.oauthProfile === "write"} onClick={() => setForm({ ...form, oauthProfile: "write", clientId: current.auth.oauth.writeClientId || "", clientSecret: "" })}>{t("ch.settings.oauthModeWrite")}</Btn>
+                        <Btn small primary={form.oauthProfile === "write"} onClick={() => setForm({ ...form, oauthProfile: "write", clientId: current.auth.oauth?.writeClientId || "", clientSecret: "" })}>{t("ch.settings.oauthModeWrite")}</Btn>
                         <Btn small primary={form.oauthProfile === "custom"} onClick={() => setForm({ ...form, oauthProfile: "custom", clientId: "", clientSecret: "" })}>{t("ch.settings.oauthModeCustom")}</Btn>
                       </div>
                       {form.oauthProfile === "custom" ? (

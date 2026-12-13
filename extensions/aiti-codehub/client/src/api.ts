@@ -80,7 +80,7 @@ export interface ProviderInfo {
   capabilities: any;
   auth: {
     pat?: { fields: PatField[] };
-    oauth?: { mode: "dcr-pkce" | "device-code" | "client-credentials"; scope?: string; clientFields?: PatField[]; defaultClientId?: string; refresh?: boolean };
+    oauth?: { mode: "dcr-pkce" | "device-code" | "client-credentials"; scope?: string; clientFields?: PatField[]; defaultClientId?: string; writeClientId?: string; refresh?: boolean };
     gh?: { label?: string; helpUrl?: string };
   };
   defaultBaseUrl?: string;
@@ -90,6 +90,7 @@ export interface ProviderInfo {
     configured: boolean;
     hasToken: boolean;
     hasClientSecret: boolean;
+    oauthProfile?: string;
     needsLogin: boolean;
     account: { username?: string; displayName?: string; extra?: Record<string, string> } | null;
     accountError?: string;
