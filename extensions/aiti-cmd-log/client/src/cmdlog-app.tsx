@@ -79,6 +79,7 @@ function ensureCss(): void {
     ".cmdlog-btn { transition: border-color 120ms ease, color 120ms ease; }",
     ".cmdlog-btn:hover { border-color: var(--accent, #4c8dd8); color: var(--accent, #4c8dd8); }",
     ".cmdlog-select:focus { outline: none; border-color: var(--accent, #4c8dd8); }",
+    ".cmdlog-clear:hover { color: var(--accent, #4c8dd8); }",
     ".cmdlog-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }",
   ].join("\n");
   document.head.appendChild(el);
@@ -97,6 +98,7 @@ const S: Record<string, any> = {
   acName: { fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   acId: { fontSize: 10.5, opacity: 0.6, fontFamily: "var(--font-mono, monospace)" },
   acEmpty: { padding: "6px 8px", fontSize: 11, opacity: 0.6 },
+  clear: { position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "var(--text-muted, inherit)", cursor: "pointer", fontSize: 11, lineHeight: 1, padding: "0 3px" },
   item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid " + (open ? "var(--accent, #4c8dd8)" : "var(--border, rgba(128,128,128,0.18))"), background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
   cmdRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
   cmd: { fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 },
@@ -200,7 +202,7 @@ function SessionPicker(props: {
         <input
           ref={inputRef}
           className="cmdlog-select"
-          style={S.acInput}
+          style={{ ...S.acInput, paddingRight: query ? 22 : 6 }}
           value={label}
           placeholder={tr("cl.sessionPlaceholder", "Search sessions (name / id)…")}
           onChange={(e: any) => { setQuery(e.target.value); setOpen(true); setHl(0); }}
@@ -212,6 +214,20 @@ function SessionPicker(props: {
             else if (e.key === "ArrowUp") { e.preventDefault(); setHl((h: number) => Math.max(h - 1, 0)); }
           }}
         />
+        {query ? (
+          <button
+            className="cmdlog-clear"
+            title={tr("cl.sessionClear", "Clear")}
+            aria-label={tr("cl.sessionClear", "Clear")}
+            onClick={(e: any) => {
+              e.preventDefault();
+              setQuery("");
+              setHl(0);
+              setOpen(true);
+              inputRef.current?.focus();
+            }}
+          >✕</button>
+        ) : null}
         {open ? (
           <div style={S.acDrop}>
             {matches.length === 0 ? <div style={S.acEmpty}>{tr("cl.sessionNoMatch", "No matching sessions")}</div> : matches.map((s, i) => (
