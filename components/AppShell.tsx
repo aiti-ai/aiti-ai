@@ -4898,7 +4898,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   );
   const entryOrSkeleton = (item: TopbarItemId): React.ReactNode =>
     !extRowSettled && item.includes(":") ? skeletonEntry(item) : entryNode(item);
-  const rowEntryNodes = rowItems.slice(0, cutoffIndex + 1).map(entryOrSkeleton);
+  // Nothing in the managed middle of the bar morphs before the extension batch
+  // settles: the bar keeps its two stable anchors and then the full row paints
+  // once (the cutoff was measured on the final set in the same commit).
+  const visibleRowItems = extRowSettled
+    ? rowItems.slice(0, cutoffIndex + 1)
+    : rowItems.filter((id) => id === "theme" || id === "language");
+  const rowEntryNodes = visibleRowItems.map(entryOrSkeleton);
   const stripEntryNodes = rowItems.map((item, idx) => (
     <div key={idx} style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>
       {/* Before the row settles, extension entries measure as their fixed skeleton
