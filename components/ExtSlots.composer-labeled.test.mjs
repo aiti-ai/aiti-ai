@@ -13,6 +13,8 @@
  *  · the item's own render output is untouched (extensions keep their button / badge / state);
  *  · clicking the chip (label or padding) forwards to that button, so the whole chip is tappable;
  *  · no label → the item renders exactly as before (no empty frame);
+ *  · the row waits for the composer batch to settle and then paints once (no
+ *    chip-by-chip growth / re-wrap while the sheet is already open);
  *  · the desktop control row never passes the flag.
  */
 import assert from "node:assert/strict";
@@ -53,6 +55,25 @@ test("chip keeps the item's own render and forwards label clicks to it", () => {
   assert.match(body, /querySelector<HTMLElement>\("button, a, \[role='button'\]"\)\?\.click\(\)/, "label / padding clicks hit the button");
   // No label (e.g. a badge-only item) → previous rendering, not an empty frame.
   assert.match(body, /if \(!label\) return hasExtRender\(item\)/);
+});
+
+test("the labeled row waits for the composer batch and paints once (no chip-by-chip growth)", () => {
+  assert.match(extSlotsSrc, /function useLabeledRowSettled\(slot: ExtSlotName, labeled: boolean \| undefined\): boolean \{/);
+  const hook = extSlotsSrc.slice(extSlotsSrc.indexOf("function useLabeledRowSettled"));
+  const body = hook.slice(0, hook.indexOf("\n}\n"));
+  // Layout stability: the row only paints after the manifest landed, the boot
+  // batch settled and every immediate declarer of the slot registered (or failed)
+  // — otherwise each arriving chip re-wraps the row under the user's thumb.
+  // The boot batch is the gate, not just the slot's declarers: runtime
+  // registration without a manifest declaration (aiti-ui-env) would slip
+  // through a slot-only check.
+  assert.match(body, /hasBootGraphLanded\(\) && bootSettled && pendingForSlotAuto\(slot\)\.length === 0/);
+  assert.match(body, /!labeled \|\|/, "non-labeled rows are never gated");
+  assert.match(body, /isExtBootSettled\(\)/, "an already-settled boot paints immediately");
+  assert.match(body, /onExtBootSettled\(\(\) => setBootSettled\(true\)\)/, "a late boot settle re-renders the gate");
+  assert.match(body, /setTimeout\(\(\) => setReleased\(true\), 20000\)/, "a hung bundle releases the gate");
+  assert.match(extSlotsSrc, /const settled = useLabeledRowSettled\(name, labeled\);/, "ExtSlot reads the gate");
+  assert.match(extSlotsSrc, /if \(labeled && !settled\) return null;/, "nothing extension-owned paints before the row settles");
 });
 
 test("only the phone sheet passes labeled; the desktop control row stays icon-only", () => {

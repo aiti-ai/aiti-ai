@@ -67,6 +67,7 @@ import {
   entryOf,
   declaredAllFailed,
   getBootGraph,
+  hasBootGraphLanded,
   immediateEntriesByPriority,
   isImmediateEntry,
   materialize,
@@ -87,7 +88,7 @@ import {
   setBootGraph,
 } from "./ext-client-loader.ts";
 import type { PiWebBootGraph } from "@/lib/ext/client-modules";
-import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from "@/lib/ext-boot-signal";
+import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed, isExtBootSettled, onExtBootSettled } from "@/lib/ext-boot-signal";
 import {
   activeKeybindings,
   clearRuntimeBindingsOf,
@@ -1801,6 +1802,30 @@ function ExtComposerIconButton({ item }: { item: ExtUiItemRegistered }) {
   );
 }
 
+/** Phone "+" sheet action row: extension chips register one bundle at a time, so
+ *  painting them as they arrive grows the row chip by chip and re-wraps it under
+ *  the user's thumb ("shows small, then jumps to its final size"). The row waits
+ *  for the whole boot batch to settle and paints once. The boot batch (not just
+ *  this slot's declarers) is the right gate: an extension may register the slot
+ *  at runtime without declaring it in its manifest `ui` (aiti-ui-env's session
+ *  display picker does exactly that), so the slot's own pending list cannot
+ *  predict the full row. A release timeout guarantees a hung bundle can never
+ *  hide the row forever. */
+function useLabeledRowSettled(slot: ExtSlotName, labeled: boolean | undefined): boolean {
+  // Subscribe to the ui store: manifest arrival and every materialize completion bump it.
+  useSyncExternalStore(subscribeExtUi, extUiVersion, () => 0);
+  const [bootSettled, setBootSettled] = useState(() => isExtBootSettled());
+  useEffect(() => onExtBootSettled(() => setBootSettled(true)), []);
+  const ready = !labeled || (hasBootGraphLanded() && bootSettled && pendingForSlotAuto(slot).length === 0);
+  const [released, setReleased] = useState(false);
+  useEffect(() => {
+    if (ready || released) return;
+    const timer = setTimeout(() => setReleased(true), 20000);
+    return () => clearTimeout(timer);
+  }, [ready, released]);
+  return ready || released;
+}
+
 /** Mobile "+" sheet bottom action row: the shared chip frame for the host-owned
  *  camera / files / commands entries. ExtComposerChip lays the extension items out
  *  in the same frame, so the whole row reads as one uniform icon+label list. */
@@ -1889,6 +1914,7 @@ export function ExtSlot<S extends ExtSlotName>({
     });
   // One render helper for both wrapping modes: registered items mount their own component,
   // declarative composerTools items fall back to the host-drawn icon button.
+  const settled = useLabeledRowSettled(name, labeled);
   const renderItem = (it: ExtUiItemRegistered) =>
     labeled
       ? <ExtComposerChip item={it} currentSession={currentSession} extra={extra as Record<string, unknown>} />
@@ -1907,6 +1933,7 @@ export function ExtSlot<S extends ExtSlotName>({
   // (display:contents would still break their `>` direct-child CSS and flex
   // child semantics).
   const stamp = name === "dialogs" || name === "pages";
+  if (labeled && !settled) return null;
   if (!stamp) {
     return (
       <>
