@@ -525,6 +525,7 @@ function installQueueCapture(provider: {
     if (run) return run;
     run = (async () => {
       // Report every degraded state once (retries must not append the same entry).
+      // Declared before try{} so the catch handler can mark("failed") too.
       const checks: Record<string, string | boolean | number | undefined> = {};
       let piVersion: string | undefined;
       const reported = new Set<string>();
@@ -541,10 +542,10 @@ function installQueueCapture(provider: {
           ...(extra ? { error: extra } : {}),
         }));
       };
-      markState = (state) => mark(state);
-      // pi's extension loader aliases "@earendil-works/pi-coding-agent" to the very
-      // module instance the CLI runs (the same trick pi-omp-feel documents), so the
       try {
+        markState = (state) => mark(state);
+        // pi's extension loader aliases "@earendil-works/pi-coding-agent" to the very
+        // module instance the CLI runs (the same trick pi-omp-feel documents), so the
         // class we import IS the live one — no bundle archaeology needed. The chunk scan
         // below stays as a fallback for loaders that do not alias.
         let modeFromPackage: { prototype: Record<string, unknown> } | null = null;

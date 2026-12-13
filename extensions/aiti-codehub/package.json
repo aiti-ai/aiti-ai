@@ -44,7 +44,7 @@
   "dependencies": {
     "dompurify": "^3.5.0",
     "marked": "^18.3.0",
-    "@aiti-ai/ext-shared": "^0.1.47"
+    "@aiti-ai/ext-shared": "^0.1.48"
   },
   "contentHash": "8a7cc09eae7acdd7"
 }
