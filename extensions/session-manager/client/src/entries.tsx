@@ -14,8 +14,13 @@ import {
   emit, setPendingSearch, displayCwd,
   applyRunningFrame, subscribeRunningFrames, isRunningSseHealthy,
   hidePendingRow, subscribePendingRemovals, collapsePanelIfCovering,
+  useRunActivity, refreshRunActivity,
 } from "./store";
 import { sessionTitle, agentBadge, fmtRelative } from "./helpers";
+import {
+  sessionOrigin, rowStage, stageLabel, stageTone, needsAttention, attentionCount,
+  pendingHint, pendingExtra, queueTexts, queuedCount,
+} from "./running-activity.pure";
 
 export function SidebarEntry() {
   const s = useStore();
@@ -114,6 +119,11 @@ export function SidebarEntry() {
   // 会比下拉/列表多计（实测：按钮报 6、下拉只有 5）。口径统一为 running ∩ 会话列表。
   const runningSessionById = new Map<string, unknown>((Array.isArray(s.sessions) ? s.sessions : []).map((x: any) => [String(x.id), x]));
   const runningCount = [...s.running].filter((id) => runningSessionById.has(String(id))).length;
+  const activityMap = useRunActivity();
+  const visibleIds = new Set(runningSessionById.keys());
+  const attention = attentionCount(s.running, visibleIds, activityMap, s.awaiting);
+  const triggerTitle = t("sm.runningSessions")
+    + (attention > 0 ? " · " + t("sm.needsYouCount").replace("{n}", String(attention)) : "");
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -134,11 +144,12 @@ export function SidebarEntry() {
       <button
         ref={btnRef}
         data-sidebar-sessions-trigger="1"
-        title={t("sm.runningSessions")}
+        title={triggerTitle}
+        aria-label={triggerTitle}
         onClick={toggle}
         style={{
           display: "flex", alignItems: "center", gap: 5,
-          height: 30, padding: "0 10px", marginRight: 6,
+          height: 30, padding: "0 10px", marginRight: 6, position: "relative",
           background: open ? "var(--bg-selected)" : "var(--bg-hover)",
           border: "1px solid var(--border)",
           borderRadius: 7, color: open ? "var(--accent)" : "var(--text-muted)", cursor: "pointer",
@@ -158,6 +169,17 @@ export function SidebarEntry() {
               background: "rgba(37,99,235,0.18)", color: "var(--accent)", fontSize: 10,
             }}
           >{String(runningCount)}</span>
+        )}
+        {attention > 0 && (
+          <span
+            key="attn"
+            aria-hidden="true"
+            className="sm-breathe"
+            style={{
+              position: "absolute", right: 4, top: 3, width: 7, height: 7, borderRadius: "50%",
+              background: "var(--warn, #f59e0b)", animation: "sm-breathe 1.6s ease-in-out infinite",
+            }}
+          />
         )}
       </button>
       {open && anchor && (
@@ -183,6 +205,10 @@ export function SidebarSessionsMenu(props: {
   triggerSelector?: string;
 }) {
   const s = useStore();
+  // Activity lives on its own listener channel (never the global emit).
+  const activityMap = useRunActivity();
+  // Fresh runtime + activity snapshots on open: one request each, no polling.
+  useEffect(() => { void refreshRunning(); void refreshRunActivity(); }, []);
   // Optimistic removal (2026-11-29): pending rows stay out of the open dropdown (just-archived/deleted sessions are no longer clickable)
   const [, setOptTick] = useState(0);
   useEffect(() => subscribePendingRemovals(() => setOptTick((v) => v + 1)), []);
@@ -229,10 +255,19 @@ export function SidebarSessionsMenu(props: {
 
   // Dropdown list: running first, then recently completed (external-agent rows included),
   // INITIAL_LIST_LIMIT rows at first and LIST_LOAD_STEP more on scroll.
-  // Running is sorted by last activity; completed by modified — the same order as the sidebar.
+  // Running: rows waiting on the person sort first (otherwise the first 12 could hide
+  // them), then by last activity. Completed by modified - the same order as the sidebar.
   const sessionsAll = (s.sessions as any[]).filter((x: any) => !hidePendingRow(x));
   const byRecent = (a: any, b: any) => String(b.modified ?? "").localeCompare(String(a.modified ?? ""));
-  const running = sessionsAll.filter((x) => s.running.has(x.id)).sort(byRecent);
+  const attentionOf = (x: any) => needsAttention(String(x.id), activityMap.get(String(x.id)), s.awaiting);
+  const running = sessionsAll
+    .filter((x) => s.running.has(x.id))
+    .sort((a, b) => {
+      const aa = attentionOf(a) ? 1 : 0;
+      const bb = attentionOf(b) ? 1 : 0;
+      return aa !== bb ? bb - aa : byRecent(a, b);
+    });
+  const needsCount = running.filter(attentionOf).length;
   const completed = sessionsAll
     .filter((x) => !s.running.has(x.id) && !x.archived)
     .sort(byRecent);
@@ -278,7 +313,7 @@ export function SidebarSessionsMenu(props: {
     borderRadius: 7, color: "var(--text)", textAlign: "left", fontSize: 12,
   };
   const runDot = (isRunning: boolean) => ({
-    width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
+    width: 7, height: 7, borderRadius: "50%", flexShrink: 0, marginTop: isRunning ? 5 : 0,
     background: isRunning ? "var(--ok, #22c55e)" : "var(--text-dim)", opacity: isRunning ? 1 : 0.5,
   });
 
@@ -297,13 +332,37 @@ export function SidebarSessionsMenu(props: {
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px 6px", fontSize: 11, color: "var(--text-muted)" }}>
         <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--ok, #22c55e)", flexShrink: 0 }} />
         <span style={{ fontWeight: 600, letterSpacing: "0.02em" }}>{t("sm.runningSessions")}</span>
-        <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-dim)" }}>{runningShown.length}{completedShown.length > 0 ? ` +${completedShown.length}` : ""}</span>
+        {needsCount > 0 && (
+          <span style={{ fontSize: 10, fontWeight: 600, color: "var(--warn, #f59e0b)" }}>
+            {t("sm.needsYouCount").replace("{n}", String(needsCount))}
+          </span>
+        )}
+        <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-dim)" }}>{running.length}{completedShown.length > 0 ? ` +${completedShown.length}` : ""}</span>
       </div>
       <div ref={listRef} onScroll={onListScroll} style={{ flex: 1, overflowY: "auto", padding: "2px 4px 4px", minHeight: 0 }}>
         {list.length === 0 ? (
           <div style={{ padding: "16px 10px", fontSize: 11, color: "var(--text-dim)", textAlign: "center" }}>{t("sm.noRunning")}</div>
         ) : list.map((x, i) => {
+          const sid = String(x.id);
           const isRunning = s.running.has(x.id);
+          const activity = isRunning ? activityMap.get(sid) : undefined;
+          const awaiting = s.awaiting.has(sid);
+          const stage = rowStage(activity, awaiting, isRunning);
+          const label = stageLabel(stage, activity?.tool);
+          const tone = stageTone(stage);
+          const origin = sessionOrigin(x, s.runningSources[sid]);
+          const pending = pendingHint(activity);
+          const extraPending = pendingExtra(activity);
+          const queue = queueTexts(activity);
+          const queued = queuedCount(activity);
+          const tip = [
+            sessionTitle(x),
+            ...(x.cwd ? [x.cwd] : []),
+            ...(x.branch ? ["⎇ " + x.branch] : []),
+            ...(pending ? ["⏳ " + pending + (extraPending ? ` +${extraPending}` : "")] : []),
+            ...(queue.length ? [queue.map((q) => "↳ " + q).join("\n")] : []),
+            ...(activity?.input ? ["› " + activity.input] : []),
+          ].join("\n");
           return (
             <div key={x.id}>
               {/* 运行中 → 最近完成的分段标签（首个已结束项前显示一次） */}
@@ -314,18 +373,63 @@ export function SidebarSessionsMenu(props: {
                 onClick={() => pick(x)}
                 onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
-                style={rowStyle}
-                title={`${sessionTitle(x)}${x.cwd ? " · " + x.cwd : ""}`}
+                style={isRunning ? { ...rowStyle, alignItems: "flex-start" } : rowStyle}
+                title={tip}
+                data-sm-run-stage={isRunning ? stage : undefined}
+                data-sm-run-origin={isRunning ? origin?.key : undefined}
               >
                 <span style={runDot(isRunning)} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                     {agentBadge(x.agent)}
-                    <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sessionTitle(x)}</span>
+                    <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flex: 1 }}>{sessionTitle(x)}</span>
+                    {isRunning && (
+                      <span
+                        data-sm-run-stage-chip={stage}
+                        style={{
+                          flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px",
+                          borderRadius: 999, border: `1px solid ${tone.border}`, color: tone.color, background: tone.background,
+                          whiteSpace: "nowrap", maxWidth: 96, overflow: "hidden", textOverflow: "ellipsis",
+                          display: "inline-flex", alignItems: "center", gap: 4,
+                        }}
+                      >
+                        {stage === "awaiting" && (
+                          <span aria-hidden="true" className="sm-breathe" style={{ width: 5, height: 5, borderRadius: "50%", background: "currentColor", flexShrink: 0, animation: "sm-breathe 1.6s ease-in-out infinite" }} />
+                        )}
+                        {label.text ?? t(label.key ?? "sm.stage.running")}
+                      </span>
+                    )}
                   </div>
-                  {x.cwd && (
-                    <div style={{ marginTop: 1, fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                      {displayCwd(x.cwd)} · {fmtRelative(x.modified)}
+                  <div style={{ marginTop: 1, display: "flex", alignItems: "center", gap: 5, minWidth: 0, fontSize: 10, color: "var(--text-dim)" }}>
+                    {isRunning && origin && (
+                      <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "14px", padding: "0 5px", borderRadius: 4, color: "var(--text-muted)", background: "rgba(107,114,128,0.07)", border: "1px solid rgba(107,114,128,0.17)" }}>
+                        {t(`sm.origin.${origin.key}`)}
+                      </span>
+                    )}
+                    {x.cwd && (
+                      <span style={{ fontFamily: "var(--font-mono)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+                        {displayCwd(x.cwd)}
+                      </span>
+                    )}
+                    <span style={{ flexShrink: 0 }}>· {fmtRelative(x.modified)}</span>
+                    {queued > 0 && (
+                      <span
+                        title={[t("sm.queued").replace("{n}", String(queued)), ...queue].join("\n")}
+                        style={{ flexShrink: 0, marginLeft: "auto", fontSize: 9, fontWeight: 600, color: "var(--accent)", background: "rgba(37,99,235,0.08)", border: "1px solid rgba(37,99,235,0.17)", borderRadius: 4, padding: "0 5px", lineHeight: "14px" }}
+                      >+{queued}</span>
+                    )}
+                  </div>
+                  {pending && (
+                    <div style={{ marginTop: 3, display: "flex", alignItems: "center", gap: 5, minWidth: 0, fontSize: 10, color: "var(--warn, #b45309)", background: "rgba(245,158,11,0.07)", border: "1px solid rgba(245,158,11,0.17)", borderRadius: 5, padding: "2px 6px" }}>
+                      <span aria-hidden="true" className="sm-breathe" style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--warn, #f59e0b)", flexShrink: 0, animation: "sm-breathe 1.6s ease-in-out infinite" }} />
+                      <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{pending}</span>
+                      {extraPending > 0 && <span style={{ flexShrink: 0, fontWeight: 700 }}>+{extraPending}</span>}
+                    </div>
+                  )}
+                  {activity?.input && (
+                    <div style={{ marginTop: 2, display: "flex", gap: 4, minWidth: 0, fontSize: 10, color: "var(--text-muted)" }}>
+                      <span aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-dim)" }}>›</span>
+                      <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{activity.input}</span>
                     </div>
                   )}
                 </div>

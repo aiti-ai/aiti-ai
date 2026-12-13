@@ -29,14 +29,34 @@
  * no double-emission between the two (see comments inside the route).
  */
 import { getRunningRpcSessionIds, subscribeRunningSessions } from "./rpc-manager.ts";
-import { getRunningHandleIds, subscribeRunningHandles } from "./session/handle-store.ts";
+import { getHandleActivityInfos, getRunningHandleIds, subscribeRunningHandles } from "./session/handle-store.ts";
+import { subscribeHandleActivity } from "./session/handle-activity.ts";
 import { getBridgeRunningIds, subscribeBridgeRunning } from "./session/bridge-running.ts";
 import { publishPageEventToBus } from "./agent-page-events.ts";
-import { mergeRunningIds, runningFrameKey } from "./running-broadcast-core.ts";
+import { mergeRunningIds, mergeRunningSources, runningFrameKey } from "./running-broadcast-core.ts";
+
+function mergedRunningState(): { ids: string[]; sources: Record<string, string> } {
+  const rpc = getRunningRpcSessionIds();
+  const handle = getRunningHandleIds();
+  const bridge = getBridgeRunningIds();
+  return {
+    ids: mergeRunningIds(rpc, handle, bridge),
+    sources: mergeRunningSources(
+      { kind: "rpc", ids: rpc },
+      { kind: "handle", ids: handle },
+      { kind: "bridge", ids: bridge },
+    ),
+  };
+}
 
 /** Merges the three-way running set (rpc local + handle backend + TUI bridge unclaimed), matching the inline versions in each route. */
 export function mergedRunningIds(): string[] {
-  return mergeRunningIds(getRunningRpcSessionIds(), getRunningHandleIds(), getBridgeRunningIds());
+  return mergedRunningState().ids;
+}
+
+/** Where each running id comes from (rpc in-process / backend handle / TUI bridge). */
+export function mergedRunningSources(): Record<string, string> {
+  return mergedRunningState().sources;
 }
 
 const KEY_SLOT = "__piRunningBroadcastKey";
@@ -50,12 +70,15 @@ const WIRED_SLOT = "__piRunningBroadcastWired";
  * the same change is not re-emitted once per realm.
  */
 export function publishMergedRunning(): void {
-  const ids = mergedRunningIds();
-  const key = runningFrameKey(ids);
+  const { ids, sources } = mergedRunningState();
+  // Sources are part of the key: an id moving from handle to bridge (TUI attach)
+  // must repaint the source chip even though the id set is unchanged.
+  const key = runningFrameKey(ids) + "|"
+    + Object.entries(sources).sort(([a], [b]) => a.localeCompare(b)).map(([id, kind]) => `${id}:${kind}`).join(",");
   const g = globalThis as Record<string, unknown>;
   if (g[KEY_SLOT] === key) return;
   g[KEY_SLOT] = key;
-  publishPageEventToBus("running", { runningSessionIds: ids });
+  publishPageEventToBus("running", { runningSessionIds: ids, runningSources: sources });
 }
 
 /**
@@ -76,8 +99,26 @@ export function ensureRunningBroadcast(): void {
   subscribeRunningSessions(() => publishMergedRunning());
   subscribeRunningHandles(() => publishMergedRunning());
   subscribeBridgeRunning(() => publishMergedRunning());
+  // Backend run activity (stage/tools/input/queue) is a separate, throttled frame:
+  // the running frame only fires when the set changes, which is far too coarse for
+  // "which tool is it on now". Coalesce bursts; the snapshot is taken at fire time.
+  subscribeHandleActivity(() => scheduleHandleActivityPublish());
   // Initial snapshot (emit even when empty: a newly subscribed page aligns
   // with the authoritative empty set right away instead of waiting for the
   // first change)
   publishMergedRunning();
+}
+
+const HANDLE_ACTIVITY_MIN_MS = 250;
+let handleActivityTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleHandleActivityPublish(): void {
+  if (handleActivityTimer) return;
+  handleActivityTimer = setTimeout(() => {
+    handleActivityTimer = null;
+    try {
+      publishPageEventToBus("sm:handle-activity", { at: Date.now(), activities: getHandleActivityInfos() });
+    } catch { /* bus absent: the snapshot endpoint still has the data */ }
+  }, HANDLE_ACTIVITY_MIN_MS);
+  (handleActivityTimer as { unref?: () => void }).unref?.();
 }

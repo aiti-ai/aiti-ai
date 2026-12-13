@@ -34,6 +34,23 @@ export interface WorkspaceEntry {
   unreadCount?: number;
 }
 
+/** Wire-compatible live activity row (server/run-activity.ts). */
+export interface RunActivityRow {
+  sessionId: string;
+  /** "handle" = host-gathered backend activity; absent = this extension's rpc stream. */
+  source?: string;
+  stage: string;
+  tool?: string;
+  tools: string[];
+  input?: string;
+  inputAt?: number;
+  pending: Array<{ id: string; kind: string; title?: string }>;
+  queue: { steering: string[]; followUp: string[] };
+  queued: number;
+  startedAt?: number;
+  updatedAt: number;
+}
+
 export const store = {
   /** 纯 live 列表（live+外部行；服务端 /sessions 拆分返回，2026-09-07）。
    *  dock/看板/回灌宿主直接消费即纯在册列表，归档不残留。
@@ -55,6 +72,15 @@ export const store = {
    *  → reconcile 自动移出转正；超 TTL 清理防泄漏。 */
   pendingDrafts: [] as Array<{ session: SessionInfo; notedAt: number }>,
   running: new Set<string>(),
+  /** Origin of each running id: "rpc" (in-process), "handle" (backend process) or
+   *  "bridge" (TUI bridge). From /api/agent/running and the running SSE frame. */
+  runningSources: {} as Record<string, string>,
+  /** Live run activity per session (running-sessions dropdown, server/run-activity.ts).
+   *  Updated through the activity-only listener channel, not the global emit. */
+  runActivity: new Map<string, RunActivityRow>(),
+  /** Sessions the host reports parked on an unanswered blocking extension UI.
+   *  Only rpc wrappers are covered (external/TUI sessions have no such snapshot). */
+  awaiting: new Set<string>(),
   tagData: null as any, // { version, favoriteIds, tags, sessionTags }
   sources: [] as any[],  // M1: external source cards {agent,label,status,count,...}
   /** 具备真归档原语的 agent 名单（全量 /sessions 带下；空=服务端未提供，菜单不做限制）。 */
@@ -70,6 +96,22 @@ export function useStore() {
   const [, force] = useState(0);
   useEffect(() => subscribe(() => force((v) => v + 1)), []);
   return store;
+}
+
+/* ── run activity: activity-only listener channel ──
+ * Activity frames arrive at most every 700ms per session. Routing them through the
+ * global emit would re-render every useStore consumer (sidebar tree, panels, kanban);
+ * only the running menu and its triggers subscribe here instead. */
+const activityListeners = new Set<() => void>();
+export function subscribeActivity(listener: () => void) {
+  activityListeners.add(listener);
+  return () => { activityListeners.delete(listener); };
+}
+function emitActivity() { for (const listener of activityListeners) listener(); }
+export function useRunActivity(): ReadonlyMap<string, RunActivityRow> {
+  const [, force] = useState(0);
+  useEffect(() => subscribeActivity(() => force((v) => v + 1)), []);
+  return store.runActivity;
 }
 
 /** 就地改名单行（乐观更新，2026-09-12）：重命名成功后立即在本地 store 生效——
@@ -395,14 +437,46 @@ const RUNNING_SNAPSHOT_MAX_AGE_MS = 2_500;
 export const HEARTBEAT_FRAME_TYPE = "piwe:heartbeat";
 
 /** SSE 权威运行帧：总是落地；返回「集合是否变化」（entries.tsx 据以决定是否触发列表刷新）。 */
-export function applyRunningFrame(ids: string[]): boolean {
+export function applyRunningFrame(ids: string[], sources?: Record<string, string>): boolean {
   runningSseDelivered = true;
   runningSseFreshAt = Date.now();
   lastRunningFrameAppliedAt = runningSseFreshAt;
   const next = new Set(ids);
   const changed = next.size !== store.running.size
     || [...next].some((id) => !store.running.has(id));
+  const sourcesChanged = applyRunningSources(next, sources);
   store.running = next;
+  if (changed) {
+    // An ended session cannot stay parked on a dialog: keep awaiting in step with running.
+    for (const id of [...store.awaiting]) if (!next.has(id)) store.awaiting.delete(id);
+  }
+  return changed || sourcesChanged;
+}
+
+/** Keep the origin map in step with the running set: explicit map when the frame
+ *  carries one, otherwise retain known entries and drop the rest. */
+function applyRunningSources(next: ReadonlySet<string>, sources?: Record<string, string>): boolean {
+  const merged: Record<string, string> = {};
+  for (const id of next) {
+    const source = sources && typeof sources === "object" ? sources[id] : undefined;
+    const kept = source ?? store.runningSources[id];
+    if (kept) merged[id] = kept;
+  }
+  const before = store.runningSources;
+  const changed = Object.keys(merged).length !== Object.keys(before).length
+    || Object.entries(merged).some(([id, value]) => before[id] !== value);
+  store.runningSources = merged;
+  return changed;
+}
+
+/** /api/agent/running's awaitingInputSessionIds (rpc wrappers only), under the same
+ *  capture-time gate as the running snapshot. Returns whether the set changed. */
+export function applyAwaitingSnapshot(ids: string[] | undefined, fetchedAt: number): boolean {
+  if (!Array.isArray(ids)) return false;
+  if (lastRunningFrameAppliedAt > fetchedAt - RUNNING_SNAPSHOT_MAX_AGE_MS) return false;
+  const next = new Set(ids.map(String));
+  const changed = next.size !== store.awaiting.size || [...next].some((id) => !store.awaiting.has(id));
+  if (changed) store.awaiting = next;
   return changed;
 }
 
@@ -411,15 +485,17 @@ export function applyRunningFrame(ids: string[]): boolean {
  *  可能合流到更早的在途请求/微缓存，故数据最多比 fetchedAt 旧 RUNNING_SNAPSHOT_MAX_AGE_MS。
  *  跳过条件：捕获时刻往前 slack 窗口内落地过运行帧（帧比快照数据新 → 旧盖新，弃）。
  *  返回「是否实际写入且内容变化」（供调用方据此 emit）；内容无变化不写入不 emit。 */
-export function applyRunningSnapshot(ids: string[], fetchedAt: number): boolean {
+export function applyRunningSnapshot(ids: string[], fetchedAt: number, sources?: Record<string, string>): boolean {
   if (lastRunningFrameAppliedAt > fetchedAt - RUNNING_SNAPSHOT_MAX_AGE_MS) {
     return false; // 捕获窗口内有过帧：快照数据可能陈于帧（防旧盖新），弃
   }
   const next = new Set(ids);
   const changed = next.size !== store.running.size
     || [...next].some((id) => !store.running.has(id));
-  if (!changed) return false; // 内容未变：不写入不 emit（稳态对账零重渲染）
+  const sourcesChanged = applyRunningSources(next, sources);
+  if (!changed) return sourcesChanged; // content unchanged: skip running, but a source change still needs a re-render
   store.running = next;
+  for (const id of [...store.awaiting]) if (!next.has(id)) store.awaiting.delete(id);
   return true;
 }
 
@@ -781,6 +857,166 @@ function syncScopedActivityRow(row: Record<string, unknown>): void {
   }
 }
 
+/* ── Run activity (running-sessions dropdown, server/run-activity.ts) ──
+ * Frames are complete per-session snapshots on `sm:run-activity`; the snapshot
+ * endpoint fills the map when the dropdown opens. Both land in store.runActivity
+ * and notify only the activity listener channel (never the global emit). */
+
+function activityString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function activityStrings(value: unknown, cap: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    out.push(item);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/** Defensive wire normalization: old servers may omit fields, bad frames must not render. */
+function normalizeActivityFrame(raw: Record<string, unknown>): RunActivityRow | null {
+  const sessionId = activityString(raw.sessionId);
+  if (!sessionId) return null;
+  const pending: RunActivityRow["pending"] = [];
+  if (Array.isArray(raw.pending)) {
+    for (const item of raw.pending) {
+      if (!item || typeof item !== "object") continue;
+      const p = item as Record<string, unknown>;
+      const id = activityString(p.id);
+      if (!id) continue;
+      const title = activityString(p.title);
+      pending.push({ id, kind: activityString(p.kind) || "ui", ...(title ? { title } : {}) });
+      if (pending.length >= 20) break;
+    }
+  }
+  const queue = raw.queue && typeof raw.queue === "object" ? raw.queue as Record<string, unknown> : {};
+  return {
+    sessionId,
+    ...(activityString(raw.source) ? { source: activityString(raw.source) } : {}),
+    stage: activityString(raw.stage) || "running",
+    ...(activityString(raw.tool) ? { tool: activityString(raw.tool) } : {}),
+    tools: activityStrings(raw.tools, 20),
+    ...(activityString(raw.input) ? { input: activityString(raw.input) } : {}),
+    ...(typeof raw.inputAt === "number" ? { inputAt: raw.inputAt } : {}),
+    pending,
+    queue: { steering: activityStrings(queue.steering, 20), followUp: activityStrings(queue.followUp, 20) },
+    queued: typeof raw.queued === "number" ? raw.queued : 0,
+    ...(typeof raw.startedAt === "number" ? { startedAt: raw.startedAt } : {}),
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
+  };
+}
+
+/** Content signature: a duplicate frame (bus + fallback path) must not re-render. */
+function activitySignature(a: RunActivityRow): string {
+  return JSON.stringify([
+    a.source ?? "", a.stage, a.tool ?? "", a.tools, a.input ?? "",
+    a.pending.map((p) => `${p.id}:${p.kind}:${p.title ?? ""}`),
+    a.queue.steering, a.queue.followUp, a.queued,
+  ]);
+}
+
+/** Bus / fallback frame handler for `sm:run-activity`. */
+export function onRunActivityFrame(frame: Record<string, unknown>): void {
+  if (!frame || frame.type !== "sm:run-activity") return;
+  const sessionId = activityString(frame.sessionId);
+  if (!sessionId) return;
+  if (frame.gone === true) {
+    if (!store.runActivity.delete(sessionId)) return;
+    emitActivity();
+    return;
+  }
+  const next = normalizeActivityFrame(frame);
+  if (!next) return;
+  const previous = store.runActivity.get(sessionId);
+  if (previous && activitySignature(previous) === activitySignature(next)) return;
+  store.runActivity.set(sessionId, next);
+  emitActivity();
+}
+
+/**
+ * Merge a host handle-activity batch (full snapshot for handle sessions). Entries of
+ * other sources (the in-process rpc stream) are never touched; a handle entry absent
+ * from the batch is dropped only when it is not newer than the batch time.
+ */
+function applyHandleActivityBatch(list: unknown, at: number): boolean {
+  const incoming = new Map<string, RunActivityRow>();
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = normalizeActivityFrame(raw as Record<string, unknown>);
+    if (row) incoming.set(row.sessionId, row);
+  }
+  let changed = false;
+  for (const [id, row] of incoming) {
+    const previous = store.runActivity.get(id);
+    if (previous && previous.updatedAt > at) continue; // a newer frame already landed
+    if (!previous || activitySignature(previous) !== activitySignature(row)) {
+      store.runActivity.set(id, row);
+      changed = true;
+    }
+  }
+  for (const [id, previous] of [...store.runActivity]) {
+    if (previous.source !== "handle" || incoming.has(id)) continue;
+    if (previous.updatedAt <= at) {
+      store.runActivity.delete(id);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Bus frame handler for `sm:handle-activity` (host-gathered backend activity). */
+export function onHandleActivityFrame(frame: Record<string, unknown>): void {
+  if (!frame || frame.type !== "sm:handle-activity") return;
+  const at = typeof frame.at === "number" ? frame.at : Date.now();
+  if (applyHandleActivityBatch(frame.activities, at)) emitActivity();
+}
+
+let runActivityInFlight: Promise<void> | null = null;
+/** One snapshot when the dropdown opens (no polling); frames keep it live afterwards. */
+export async function refreshRunActivity(): Promise<void> {
+  if (runActivityInFlight) return runActivityInFlight;
+  const request = (async () => {
+    try {
+      const res = await fetch(apiUrl("/api/extensions/session-manager/run-activity"), { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json() as { at?: unknown; activities?: unknown };
+      const at = typeof data.at === "number" ? data.at : Date.now();
+      const incoming = new Map<string, RunActivityRow>();
+      for (const raw of Array.isArray(data.activities) ? data.activities : []) {
+        if (!raw || typeof raw !== "object") continue;
+        const row = normalizeActivityFrame(raw as Record<string, unknown>);
+        if (row) incoming.set(row.sessionId, row);
+      }
+      let changed = false;
+      for (const [id, row] of incoming) {
+        const previous = store.runActivity.get(id);
+        // A frame newer than the snapshot already landed: keep it (server timestamps only).
+        if (previous && previous.updatedAt > at) continue;
+        if (!previous || activitySignature(previous) !== activitySignature(row)) {
+          store.runActivity.set(id, row);
+          changed = true;
+        }
+      }
+      for (const [id, previous] of [...store.runActivity]) {
+        if (incoming.has(id)) continue;
+        // Handle entries belong to the host snapshot/frames, not this endpoint.
+        if (previous.source === "handle") continue;
+        if (previous.updatedAt <= at) {
+          store.runActivity.delete(id);
+          changed = true;
+        }
+      }
+      if (changed) emitActivity();
+    } catch { /* keep last */ }
+  })();
+  runActivityInFlight = request;
+  try { await request; } finally { runActivityInFlight = null; }
+}
+
 /* ── Row-level sync into the workspaces aggregate ([通道拆分] follow-up, 2026-11-09) ──
  * The project list channel (/workspaces) is a snapshot aggregate endpoint: it only
  * updates when refreshWorkspaces fetches. Before the channel split, project order was
@@ -1137,7 +1373,9 @@ async function refreshSessionsInner(opts?: { refresh?: boolean }): Promise<void>
       sessionsEtag = res.headers.get("etag") ?? sessionsEtag;
       if (runRes.ok) {
         const r = await runRes.json();
-        if (applyRunningSnapshot(r.runningSessionIds ?? [], fetchedAt)) emit();
+        if (applyRunningSnapshot(r.runningSessionIds ?? [], fetchedAt, r.runningSources)) emit();
+        if (applyAwaitingSnapshot(r.awaitingInputSessionIds, fetchedAt)) emitActivity();
+        if (applyHandleActivityBatch(r.runActivity, typeof r.serverNow === "number" ? r.serverNow : fetchedAt)) emitActivity();
       }
       return;
     }
@@ -1215,7 +1453,9 @@ async function refreshSessionsInner(opts?: { refresh?: boolean }): Promise<void>
     if (runRes.ok) {
       const r = await runRes.json();
       // emit 由下方列表变更统一触发；快照仅在比帧新时才可能写入（内容差异才写）
-      applyRunningSnapshot(r.runningSessionIds ?? [], runningFetchedAt);
+      applyRunningSnapshot(r.runningSessionIds ?? [], runningFetchedAt, r.runningSources);
+      if (applyAwaitingSnapshot(r.awaitingInputSessionIds, runningFetchedAt)) emitActivity();
+      if (applyHandleActivityBatch(r.runActivity, typeof r.serverNow === "number" ? r.serverNow : runningFetchedAt)) emitActivity();
     }
     emit();
   } catch { /* keep last */ }
@@ -1233,7 +1473,9 @@ export async function refreshRunning(): Promise<boolean> {
     if (!res.ok) return false;
     const r = await res.json();
     // 捕获时间门控：比帧旧则弃；内容无变化不 emit（健康 60s 慢对账稳态零渲染）
-    if (applyRunningSnapshot(r.runningSessionIds ?? [], fetchedAt)) emit();
+    if (applyRunningSnapshot(r.runningSessionIds ?? [], fetchedAt, r.runningSources)) emit();
+    if (applyAwaitingSnapshot(r.awaitingInputSessionIds, fetchedAt)) emitActivity();
+    if (applyHandleActivityBatch(r.runActivity, typeof r.serverNow === "number" ? r.serverNow : fetchedAt)) emitActivity();
     return true;
   } catch { return false; /* keep last */ }
 }

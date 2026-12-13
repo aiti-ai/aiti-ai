@@ -34,6 +34,7 @@ import { entryToUiMessage, cacheSessionPath, invalidateSessionListCache, openSes
 import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
 import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
+import { noteHandleActivityEvent } from "./handle-activity.ts";
 import { outstandingToolCalls, type InFlightToolCall } from "./run-in-flight.ts";
 import { findEntryBySession } from "../agent-starter/registry.ts";
 import { resolveHandleRecovery, startHandleQueuedRun, stageHandleRecovery, importHandleQueue } from "./handle-queue-recovery.ts";
@@ -369,6 +370,9 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     const merged = this.normalize(rawEvent);
     const event = { ...rawEvent, ...merged } as Record<string, unknown>;
     const type = String(event.type ?? "");
+    // Host-gathered run activity for the running-sessions dropdown (handle sessions do
+    // not dispatch extension agent hooks). Never let it break the event pipeline.
+    try { noteHandleActivityEvent(this.handle, type, event); } catch { /* activity is best-effort */ }
     // Backend-owned queue → sidecar: the queue lives in the backend process and is lost
     // when that process restarts (see persistBackendQueue).
     if (type === "queue_update") {

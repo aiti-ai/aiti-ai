@@ -11,6 +11,10 @@ import { api } from "./server/api.ts";
 import { readTagData } from "./server/tags-store.ts";
 import { runtime, syncIndex, runArchive, loadSettings, saveSettings, closeRuntime, type ExtCoreLike } from "./server/runtime.ts";
 import { bindActivityPublisher, publishSessionActivity, resetActivityBusState } from "./server/activity-bus.ts";
+import {
+  beginRunActivityReconcile, bindRunActivityPublisher, dropRunActivity,
+  endRunActivityReconcile, noteRunEvent, resetRunActivityBusState,
+} from "./server/run-activity.ts";
 import { getPendingArchive, startPendingArchive, stopPendingArchive, verdictForRun } from "./server/pending-archive.ts";
 import { ensureProviders, resolveExtId } from "./server/ext-sources.ts";
 import { requestIndexVacuum } from "./lib/session-index-async.ts";
@@ -376,13 +380,17 @@ const ext = {
       // kill-switch persistence (pi-session-search B-side yield probe, docs/pi-session-search-enrich-tags-plan.md §4.2):
       // feature switches go extman → reload → this startup rerun rewrites; new B-side sessions read the new value.
       writeAgentToolsKillswitch(smConfigDir);
-      // 活动数据帧发布通道（总线缺席静默；帧构造/节流/行缓存见 server/activity-bus.ts）
-      bindActivityPublisher((type, data) => {
+      // Activity frame outlets (silent when the bus is absent): list-row updates and
+      // the running-sessions dropdown's live run activity (server/activity-bus.ts,
+      // server/run-activity.ts).
+      const publishToBus = (type: string, data: Record<string, unknown>) => {
         try {
           const bus = ctx.services?.get?.("aiti-event-bus.publish") as { publish?: (t: string, d?: Record<string, unknown>) => void } | undefined;
           bus?.publish?.(type, data);
-        } catch { /* 总线缺席静默 */ }
-      });
+        } catch { /* silent without the bus */ }
+      };
+      bindActivityPublisher(publishToBus);
+      bindRunActivityPublisher(publishToBus);
       // 数据分层（config/state/cache）：归档包落 state/archive（archivePackagesDir，见 session-archive.ts）；
       // 存量迁移由部署流程的一次性脚本负责（scripts/migrate-state-tier.mjs），扩展不带运行时迁移。
       // extDir → 索引 worker bundle 定位（dist/index-worker.mjs；缺失时门面自动回落主线程）
@@ -482,6 +490,10 @@ const ext = {
       // 活动广播清理：退订发布口 + 清行缓存/节流计时器（reload 后由新 startup 重注入）
       bindActivityPublisher(null);
       resetActivityBusState();
+      // Run activity: same stance - drop the outlet and timers, keep the registry so a
+      // hot reload does not lose the state of sessions that are still running.
+      bindRunActivityPublisher(null);
+      resetRunActivityBusState();
     },
 
     agent: {
@@ -505,8 +517,12 @@ const ext = {
         // Last assistant stopReason of the current run (the pending-archive verdict input).
         // `agent_settled` is the run's definitive terminal event; `agent_end` may fire per retry.
         let lastStopReason: string | undefined;
+        // Re-subscription can happen (idle GC rebuild / reload re-attach): clear transient
+        // run activity first; the wrapper replays pending UI and running tools on subscribe.
+        beginRunActivityReconcile(sid);
         try {
           info.subscribeEvent((event) => {
+            try { noteRunEvent(sid, event); } catch { /* activity must never break the run */ }
             // message_end = a message hit the disk (user/assistant/toolResult) — row data
             // (messageCount/modified) becomes visible to the next list scan. Streaming deltas
             // (message_update) are deliberately ignored: too frequent, no row change yet.
@@ -525,7 +541,15 @@ const ext = {
               }
             }
           });
-        } catch { /* subscribeEvent 不可用（旧宿主）→ 退化为 running 帧带动 */ }
+        } catch { /* subscribeEvent unavailable (old host) → fall back to running-frame activity */ } finally {
+          endRunActivityReconcile(sid);
+        }
+      },
+
+      /** Wrapper destroyed (shutdown / fork swap / idle GC): drop its run activity. */
+      onAgentSessionEnd(info?: { sessionId?: string }) {
+        const sid = typeof info?.sessionId === "string" ? info.sessionId : "";
+        if (sid) dropRunActivity(sid);
       },
     },
   },
@@ -686,6 +710,20 @@ const ext = {
         "sm.runInterrupted": "Interrupted (did not finish)",
         "sm.runFailedWithError": "Task failed: {error}",
         "sm.runningSessions": "Running sessions",
+        "sm.stage.starting": "starting",
+        "sm.stage.thinking": "thinking",
+        "sm.stage.responding": "replying",
+        "sm.stage.awaiting": "needs you",
+        "sm.stage.compacting": "compacting",
+        "sm.stage.retrying": "retrying",
+        "sm.stage.running": "running",
+        "sm.origin.web": "Web",
+        "sm.origin.tui": "TUI",
+        "sm.origin.rpc": "RPC",
+        "sm.origin.sub": "Sub",
+        "sm.origin.side": "Side",
+        "sm.queued": "{n} queued",
+        "sm.needsYouCount": "{n} needs you",
         "sm.noRunning": "No running sessions",
         "sm.recent": "Recently completed",
         "sm.openAll": "Open all sessions",
@@ -1069,6 +1107,20 @@ const ext = {
         "sm.runInterrupted": "已中斷（未正常結束）",
         "sm.runFailedWithError": "任務失敗：{error}",
         "sm.dockAddFolder": "加入資料夾到側欄",
+        "sm.stage.starting": "啟動中",
+        "sm.stage.thinking": "思考中",
+        "sm.stage.responding": "回覆中",
+        "sm.stage.awaiting": "待你處理",
+        "sm.stage.compacting": "壓縮上下文",
+        "sm.stage.retrying": "重試中",
+        "sm.stage.running": "執行中",
+        "sm.origin.web": "Web",
+        "sm.origin.tui": "TUI",
+        "sm.origin.rpc": "RPC",
+        "sm.origin.sub": "子代理",
+        "sm.origin.side": "旁支",
+        "sm.queued": "{n} 條排隊",
+        "sm.needsYouCount": "{n} 個待你處理",
         "sm.stageHint": "目標工作區已暫存——將在建立工作階段時切換",
         "sm.browseInvalid": "無法開啟該資料夾",
         "sidebar.searchSessions": "搜尋所有對話...",
@@ -1347,6 +1399,20 @@ const ext = {
         "sm.runInterrupted": "已中断（未正常结束）",
         "sm.runFailedWithError": "任务失败：{error}",
         "sm.runningSessions": "运行中的会话",
+        "sm.stage.starting": "启动中",
+        "sm.stage.thinking": "思考中",
+        "sm.stage.responding": "回复中",
+        "sm.stage.awaiting": "待你处理",
+        "sm.stage.compacting": "压缩上下文",
+        "sm.stage.retrying": "重试中",
+        "sm.stage.running": "运行中",
+        "sm.origin.web": "Web",
+        "sm.origin.tui": "TUI",
+        "sm.origin.rpc": "RPC",
+        "sm.origin.sub": "子代理",
+        "sm.origin.side": "旁支",
+        "sm.queued": "{n} 条排队",
+        "sm.needsYouCount": "{n} 个待你处理",
         "sm.noRunning": "暂无运行中的会话",
         "sm.recent": "最近完成",
         "sm.openAll": "打开全部会话",

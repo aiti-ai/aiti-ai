@@ -17,3 +17,15 @@ export function mergeRunningIds(...groups: string[][]): string[] {
 export function runningFrameKey(ids: string[]): string {
   return [...ids].sort().join("\n");
 }
+
+/**
+ * Per-session origin of the merged running set. Later groups win: callers pass
+ * rpc, then handle, then bridge so the most specific host (TUI bridge) wins.
+ */
+export function mergeRunningSources(...groups: Array<{ kind: string; ids: string[] }>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const group of groups) {
+    for (const id of group.ids) out[id] = group.kind;
+  }
+  return out;
+}
