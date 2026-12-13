@@ -27,15 +27,16 @@ export function tr(key: string, fallback?: string): string {
 }
 
 // ---------- module-level window store (the follow window's open state) ----------
-const winState: { open: boolean; cmdId: string | null; title: string } = { open: false, cmdId: null, title: "" };
+const winState: { open: boolean; cmdId: string | null; title: string; sessionId: string | null } = { open: false, cmdId: null, title: "", sessionId: null };
 const winListeners = new Set<() => void>();
 function winNotify(): void {
   for (const fn of winListeners) { try { fn(); } catch { /* one bad listener must not break the rest */ } }
 }
-export function winOpen(payload: { cmdId?: unknown; title?: unknown }): void {
+export function winOpen(payload: { cmdId?: unknown; title?: unknown; sessionId?: unknown }): void {
   winState.open = true;
   winState.cmdId = payload?.cmdId ? String(payload.cmdId) : null;
   winState.title = payload?.title ? String(payload.title) : "";
+  winState.sessionId = payload?.sessionId ? String(payload.sessionId) : null;
   winNotify();
 }
 function winClose(): void {
@@ -370,7 +371,7 @@ function DockBodyHost(props: { children?: unknown }) {
 }
 
 // ---------- follow window (opened via the openFullLog service) ----------
-function FullLogWindow() {
+function FullLogWindow(props: { cmdId: string; title: string; sessionId?: string | null }) {
   return (
     <div style={S.winMask}>
       <div data-ext-float="1" data-ext-float-w="860" data-ext-float-h="600" data-ext-float-full="1"
@@ -388,23 +389,51 @@ function FullLogWindow() {
           <button className="cmdlog-btn" style={S.btn} onClick={winClose} aria-label="Close">✕</button>
         </div>
         <div style={S.winBody}>
-          <FollowView cmdId={winState.cmdId || ""} />
+          <FollowView cmdId={props.cmdId} sessionId={props.sessionId} />
         </div>
       </div>
     </div>
   );
 }
 
+/** Host-mounted dialogs slot: renders nothing until the service opens the window. */
+export function FullLogWindowSlot() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n: number) => n + 1);
+    winListeners.add(fn);
+    return () => { winListeners.delete(fn); };
+  }, []);
+  if (!winState.open || !winState.cmdId) return null;
+  return <FullLogWindow key={winState.cmdId} cmdId={winState.cmdId} title={winState.title} sessionId={winState.sessionId} />;
+}
+
 const FOLLOW_WINDOW_BYTES = 262144;
 const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
 
-function FollowView(props: { cmdId: string }) {
+function FollowView(props: { cmdId: string; sessionId?: string | null }) {
   ensureCss();
   const [meta, setMeta] = useState<any>(null);
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
-  const ref = useRef({ shown: 0, head: 0, total: 0, busy: false, source: "", seq: 0 });
+  const ref = useRef({ shown: 0, head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
+
+  function getJsonUrl(url: string): Promise<any> {
+    return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+      return body;
+    });
+  }
+  // This extension's archive API: reads the cmd-logs index directly, so it
+  // serves finished commands of ANY age (chat-footer use case).
+  const getArchive = (offset: number, maxChars: number) =>
+    getJsonUrl(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.sessionId || "")}&toolCallId=${encodeURIComponent(props.cmdId)}&offset=${offset}&maxChars=${maxChars}`);
+  // aiti-cmd's live/full-log API: running commands + memory fallback. Commands
+  // past its 5-min done TTL 404 here ("unknown pi-command").
+  const getLive = (offset: number, maxChars: number) =>
+    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}`);
 
   const appendText = (s: string) => {
     const pre = preRef.current;
@@ -427,49 +456,57 @@ function FollowView(props: { cmdId: string }) {
     pre.scrollTop = pre.scrollHeight - before;
   };
 
-  const getJson = (offset: number, maxChars: number) =>
-    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}`);
-  function getJsonUrl(url: string): Promise<any> {
-    return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
-      const body = await res.json().catch(() => null);
-      if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
-      return body;
-    });
-  }
+  const tailOf = (d: any) => {
+    const st = ref.current;
+    const seq = ++st.seq;
+    st.busy = true;
+    st.total = d.total || 0;
+    st.source = d.source;
+    setMeta(d);
+    const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
+    const next = d.mode === "archive"
+      ? getArchive(start, FOLLOW_WINDOW_BYTES)
+      : getLive(start, FOLLOW_WINDOW_BYTES);
+    return next.then((d1) => {
+      if (seq !== st.seq) return;
+      const pre = preRef.current;
+      if (pre) pre.textContent = "";
+      st.shown = start + (d1.content || "").length;
+      st.head = start;
+      appendText(d1.content || "");
+      setError(null);
+      if (d.mode === "archive" || d.status === "done") setEnded(true);
+    }).finally(() => { st.busy = false; });
+  };
 
   const loadTail = () => {
     const st = ref.current;
     const seq = ++st.seq;
     st.busy = true;
-    getJson(0, 2)
-      .then((d0) => {
+    // Archive first (finished commands of any age via the chat session id);
+    // live API when unrecorded / no session id (running + memory fallback).
+    const first = props.sessionId
+      ? getArchive(0, 2).then((d) => { st.mode = "archive"; return { ...d, mode: "archive" }; }).catch(() => getLive(0, 2).then((d) => { st.mode = "live"; return { ...d, mode: "live" }; }))
+      : getLive(0, 2).then((d) => { st.mode = "live"; return { ...d, mode: "live" }; });
+    first.then((d) => { if (seq === st.seq) tailOf(d); })
+      .catch((e) => {
         if (seq !== st.seq) return;
-        st.total = d0.total || 0;
-        st.source = d0.source;
-        setMeta(d0);
-        const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
-        return getJson(start, FOLLOW_WINDOW_BYTES).then((d1) => {
-          if (seq !== st.seq) return;
-          const pre = preRef.current;
-          if (pre) pre.textContent = "";
-          st.shown = start + (d1.content || "").length;
-          st.head = start;
-          appendText(d1.content || "");
-          setError(null);
-        });
+        setError(/unknown pi-command|not found|entry not found/i.test(String((e && e.message) || e))
+          ? tr("cl.full.apiMissing")
+          : String((e && e.message) || e));
       })
-      .catch((e) => setError(String((e && e.message) || e)))
       .finally(() => { st.busy = false; });
   };
 
   useEffect(() => {
     loadTail();
     const topic = `cmd-${props.cmdId}`;
-    const sub = getExtService("aiti-event-bus.subscribe-topics");
+    const sub = getExtService<(cb: (f: any) => void, topics: string[]) => { off?: () => void; ready?: Promise<void> }>("aiti-event-bus.subscribe-topics");
     let off: (() => void) | null = null;
-    if (typeof sub === "function") {
+    if (sub) {
       const s = sub((f: any) => {
         const st = ref.current;
+        if (st.mode === "archive") return; // finished entry — static content
         if (f.evt === "fulllog") {
           const offset = typeof f.offset === "number" ? f.offset : st.shown;
           const data = String(f.data ?? "");
@@ -479,12 +516,10 @@ function FollowView(props: { cmdId: string }) {
           st.shown = offset + data.length;
         } else if (f.evt === "exit") {
           setEnded(true);
-          // Re-tail once: a missed frame (or a quiet update tap) would otherwise
-          // freeze the view short of the end.
-          if (!st.busy) loadTail();
+          if (!st.busy) loadTail(); // switch to the archive copy after exit
         }
       }, [topic]);
-      off = () => { try { s.off(); } catch { /* already gone */ } };
+      off = () => { try { s.off?.(); } catch { /* already gone */ } };
     }
     return () => { if (off) off(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -492,52 +527,43 @@ function FollowView(props: { cmdId: string }) {
 
   const st = ref.current;
   const sourceLabel = meta
-    ? meta.source === "live" ? tr("cl.full.sourceLive")
-      : meta.source === "index" ? tr("cl.full.sourceIndex")
+    ? meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
+      : meta.source === "pi-temp" || meta.source === "index" ? tr("cl.full.sourceIndex")
         : tr("cl.full.sourceMemory")
     : "";
   return (
     <>
-      <div style={S.winHeader}>
+      <div style={S.winHeader as any}>
         {meta ? <span style={S.dim}>{sourceLabel}</span> : null}
-        {meta ? <span style={S.dim}>{`${fmtBytes(meta.total || 0)}`}</span> : null}
+        {meta ? <span style={S.dim}>{fmtBytes(meta.total || 0)}</span> : null}
         {ended
           ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
           : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
         <div style={{ flex: 1 }} />
         {st.head > 0
-          ? <button style={S.btn} onClick={() => {
+          ? <button className="cmdlog-btn" style={S.btn} onClick={() => {
               const s = ref.current;
               if (s.busy) return;
               s.busy = true;
+              const seq = ++s.seq;
               const start = Math.max(0, s.head - FOLLOW_WINDOW_BYTES);
-              getJson(start, s.head - start)
-                .then((d) => { prependText(d.content || ""); s.head = start; })
+              const fetcher = s.mode === "archive" ? getArchive(start, s.head - start) : getLive(start, s.head - start);
+              fetcher.then((d) => { if (seq === s.seq) { prependText(d.content || ""); s.head = start; } })
                 .catch((e) => setError(String((e && e.message) || e)))
                 .finally(() => { s.busy = false; });
             }}>{tr("cl.full.moreEarlier")}</button>
           : null}
-        <a href={apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download`)} download=""
-          title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" } as any}>⤓</a>
+        <a className="cmdlog-btn" download=""
+          href={apiUrl(st.mode === "archive" && props.sessionId
+            ? `/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.cmdId)}`
+            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download`)}
+          title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
       <pre ref={preRef} style={S.winPre} />
     </>
   );
 }
-
-/** Host-mounted dialogs slot: renders nothing until the service opens the window. */
-export function FullLogWindowSlot() {
-  const [, force] = useState(0);
-  useEffect(() => {
-    const fn = () => force((n: number) => n + 1);
-    winListeners.add(fn);
-    return () => { winListeners.delete(fn); };
-  }, []);
-  if (!winState.open || !winState.cmdId) return null;
-  return <FullLogWindow key={winState.cmdId} />;
-}
-
 
 // ---------- open/toggle (shared by the toolbar button + composer entry) ----------
 
