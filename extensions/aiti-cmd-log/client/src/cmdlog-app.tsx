@@ -112,6 +112,9 @@ const S: Record<string, any> = {
   segWrap: { display: "flex", flexDirection: "column", gap: 6 },
   segHead: { display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, opacity: 0.85, margin: "0 0 2px" },
   segPath: { fontFamily: "var(--font-mono, monospace)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  tabs: { display: "flex", gap: 4, overflowX: "auto", paddingBottom: 2 },
+  tab: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" },
+  tabActive: { borderColor: "var(--accent, #4c8dd8)", color: "var(--accent, #4c8dd8)", fontWeight: 600 },
   btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" },
   winMask: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 },
   winPanel: { width: "860px", maxWidth: "96vw", height: "82vh", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: 12, background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit", boxShadow: "0 20px 60px rgba(0,0,0,0.35)", overflow: "hidden" },
@@ -124,8 +127,24 @@ const S: Record<string, any> = {
 };
 
 // ---------- inline output (dock panel) ----------
+/** Fold window segments into one entry per file, keeping first-appearance order. */
+function groupSegments(segments: any[]) {
+  const out: { path: string; bytes: number; content: string; start: number }[] = [];
+  for (const s of segments) {
+    const found = out.find((f) => f.path === s.path);
+    if (found) {
+      found.content += String(s.content ?? "");
+      found.bytes = typeof s.bytes === "number" ? s.bytes : found.bytes;
+    } else {
+      out.push({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), start: Number(s.start ?? 0) });
+    }
+  }
+  return out;
+}
+
 function OutputView(props: { session: string; toolCallId: string; onClose: () => void }) {
   const [data, setData] = useState<any>(null);
+  const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -139,10 +158,11 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
       .finally(() => setBusy(false));
   };
 
-  useEffect(() => { load(0); }, [props.session, props.toolCallId]);
+  useEffect(() => { setActive(0); load(0); }, [props.session, props.toolCallId]);
 
   const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
-  const segments: any[] = Array.isArray(data?.segments) ? data.segments : [];
+  const files = groupSegments(Array.isArray(data?.segments) ? data.segments : []);
+  const current = files.length ? files[Math.min(active, files.length - 1)] : null;
   return (
     <div style={{ ...S.row, borderTop: "1px solid var(--border, rgba(128,128,128,0.2))", marginTop: 3, paddingTop: 4, flexDirection: "column", alignItems: "stretch", gap: 4, cursor: "default" }} onClick={(e: any) => e.stopPropagation()}>
       <div style={S.row}>
@@ -154,18 +174,27 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
         <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
-      {data ? (segments.length
+      {data ? (files.length
         ? <div style={S.segWrap}>
-            {segments.map((s: any, i: number) => (
-              <div key={`${s.path}-${i}`}>
-                <div style={S.segHead}>
-                  <span style={S.badge}>#{i}</span>
-                  <span style={S.segPath} title={s.path}>{s.path}</span>
-                  <span>{fmtBytes(s.bytes)}{s.start ? ` · offset ${s.start}` : ""}</span>
+            {files.length > 1
+              ? <div style={S.tabs}>
+                  {files.map((f, i) => (
+                    <button key={`${f.path}-${i}`} className="cmdlog-btn" title={f.path}
+                      style={{ ...S.tab, ...(i === Math.min(active, files.length - 1) ? S.tabActive : {}) }}
+                      onClick={() => setActive(i)}>{`#${i} ${f.path.split(/[\\/]/).pop()}`}</button>
+                  ))}
                 </div>
-                <pre style={S.pre}>{s.content || ""}</pre>
-              </div>
-            ))}
+              : null}
+            {current
+              ? <div>
+                  <div style={S.segHead}>
+                    <span style={S.badge}>#{Math.min(active, files.length - 1)}</span>
+                    <span style={S.segPath} title={current.path}>{current.path}</span>
+                    <span>{fmtBytes(current.bytes)}{current.start ? ` · from ${current.start}` : ""}</span>
+                  </div>
+                  <pre key={Math.min(active, files.length - 1)} style={S.pre}>{current.content || ""}</pre>
+                </div>
+              : null}
           </div>
         : <pre style={S.pre}>{data.content || ""}</pre>)
         : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}

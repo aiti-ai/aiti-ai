@@ -218,6 +218,7 @@ async function readWindow(paths: string[], offset: number, maxChars: number) {
   let budget = maxChars;
   let total = 0;
   const used: string[] = [];
+  let readBytes = 0;
   for (const path of paths) {
     const st = await fsp.stat(path).catch(() => null);
     if (!st?.isFile()) continue;
@@ -239,12 +240,13 @@ async function readWindow(paths: string[], offset: number, maxChars: number) {
       parts.push(content);
       segments.push({ path, bytes: size, start, content });
       budget -= bytesRead;
+      readBytes += bytesRead;
       used.push(path);
     } finally {
       await fh.close();
     }
   }
-  return { content: parts.join(""), total, paths: used, segments };
+  return { content: parts.join(""), total, paths: used, segments, readBytes };
 }
 
 async function readOutput(sessionId: string, toolCallId: string, offset: number, maxChars: number) {
@@ -269,7 +271,9 @@ async function readOutput(sessionId: string, toolCallId: string, offset: number,
       segments: win.segments,
       total: win.total,
       offset,
-      nextOffset: offset + win.content.length < win.total ? offset + win.content.length : null,
+      // Byte-accurate cursor: content.length counts characters, and a CJK /
+      // emoji log would otherwise re-read overlapping windows forever.
+      nextOffset: offset + win.readBytes < win.total ? offset + win.readBytes : null,
       entry: {
         toolCallId: entry.toolCallId,
         command: entry.command,

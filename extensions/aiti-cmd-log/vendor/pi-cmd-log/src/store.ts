@@ -81,10 +81,28 @@ function closeLog() { if (fd >= 0) { try { closeSync(fd); } catch {} fd = -1; } 
 process.stdin.on("data", (chunk) => {
   process.stdout.write(chunk);
   if (fd < 0) return;
-  const take = max > 0 ? Math.min(chunk.length, max - kept) : chunk.length;
+  const take0 = max > 0 ? Math.min(chunk.length, max - kept) : chunk.length;
+  let take = take0;
+  let stop = max > 0 && kept + take0 >= max;
+  if (stop && take0 > 0) {
+    // UTF-8 boundary backoff: never end the file mid-character — walk back
+    // over continuation bytes to the sequence lead and cut before it (the
+    // withheld 1-3 bytes belong to the truncated character only).
+    let lead = take0 - 1;
+    let steps = 0;
+    while (lead >= 0 && (chunk[lead] & 0xC0) === 0x80 && steps < 3) { lead--; steps++; }
+    if (lead < 0) { take = 0; }
+    else {
+      const b = chunk[lead];
+      const len = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+      if (lead + len > take0) take = lead;
+    }
+    if (take < take0) stop = true;
+  }
   if (take > 0) {
     try { writeSync(fd, chunk, 0, take); kept += take; } catch { closeLog(); }
   }
+  if (stop) closeLog();
   if (max > 0 && kept >= max) closeLog();
 });
 process.stdin.on("end", closeLog);
@@ -92,8 +110,13 @@ process.stdin.on("error", closeLog);
 process.stdout.on("error", () => { closeLog(); process.exit(0); });
 `;
 
+const TEE_HELPER_HASH = createHash("sha1").update(TEE_HELPER).digest("hex").slice(0, 12);
+
+/** Versioned helper path: a new template lands in a NEW file, so long-running
+ *  children holding an old in-memory template can never overwrite the new one
+ *  (the write-back race that kept stale helpers alive across upgrades). */
 export function teeHelperPath(): string {
-  return join(cmdLogsDir(), "bin", "tee-capped.mjs");
+  return join(cmdLogsDir(), "bin", `tee-capped.${TEE_HELPER_HASH}.mjs`);
 }
 
 /** The tee stage injected into a command: bounded, one file per insertion. */
@@ -276,6 +299,16 @@ export async function cleanupIfDue(now = Date.now()): Promise<boolean> {
   }
   await ensureDirs();
   await fsp.writeFile(marker, String(now), { mode: FILE_MODE });
+
+  // Stale-version helpers: keep only the file for the CURRENT template hash —
+  // old children may have written older hashes back over time.
+  const binDir = join(cmdLogsDir(), "bin");
+  const currentHelper = `tee-capped.${TEE_HELPER_HASH}.mjs`;
+  for (const name of await fsp.readdir(binDir).catch(() => [] as string[])) {
+    if (name.startsWith("tee-capped.") && name !== currentHelper) {
+      await fsp.rm(join(binDir, name), { force: true }).catch(() => {});
+    }
+  }
 
   // Index files older than the TTL.
   for (const name of await fsp.readdir(indexDir()).catch(() => [] as string[])) {
