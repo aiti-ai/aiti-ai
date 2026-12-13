@@ -14,6 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { prodWebRoot, webRoot } from "@aiti-ai/ext-shared/paths";
 import { join } from "path";
 import { isSensitiveExposeParam } from "./integration.ts";
+import type { UpstreamRequestOverride } from "./upstream.ts";
 
 /** 表单配置（与 Ports 页公开表单一一对应）。参数均为 schema 键 → 字符串。
  *  serviceBasePath：端口转发属性 Base Path（vite base=/dev/ 填 dev；空 = 根路径）。 */
@@ -38,6 +39,8 @@ export interface ExposePresetConfig {
   inject?: string[];
   tunnelParams: Record<string, string>;
   providerParams: Record<string, string>;
+  /** Upstream request override (Host/header/path rewrite + response fixes). */
+  upstream?: UpstreamRequestOverride;
   /** 应用后一键动作（登记/公开）——预制方案（如 aiti 调试）的核心。 */
   actions?: ExposePresetActions;
 }
@@ -53,6 +56,7 @@ interface StoredConfig {
   actions?: { enroll?: boolean; expose?: boolean };
   tunnelParams: Record<string, string>;
   providerParams: Record<string, string>;
+  upstream?: UpstreamRequestOverride;
 }
 
 interface PresetFile {
@@ -156,6 +160,38 @@ function toStringRecord(params: Record<string, unknown> | undefined): Record<str
   return out;
 }
 
+/** Header names whose values are secrets (Authorization/Cookie/… beyond the
+ *  param-key heuristic) and must not sit in plaintext in the preset file. */
+function isSensitiveHeader(name: string): boolean {
+  return isSensitiveExposeParam(name) || /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key)$/i.test(name) || /auth/i.test(name);
+}
+
+/** Encrypt sensitive upstream header values (the rest of the override stays readable). */
+function encodeUpstream(u: UpstreamRequestOverride | undefined): UpstreamRequestOverride | undefined {
+  if (!u) return undefined;
+  const out: UpstreamRequestOverride = { ...u };
+  if (u.headers) {
+    out.headers = {};
+    for (const [k, v] of Object.entries(u.headers)) {
+      out.headers[k] = v !== null && isSensitiveHeader(k) ? encryptValue(v) : v;
+    }
+  }
+  return out;
+}
+
+/** Decrypt upstream header values (plain values pass through unchanged). */
+function decodeUpstream(u: UpstreamRequestOverride | undefined): UpstreamRequestOverride | undefined {
+  if (!u) return undefined;
+  const out: UpstreamRequestOverride = { ...u };
+  if (u.headers) {
+    out.headers = {};
+    for (const [k, v] of Object.entries(u.headers)) {
+      out.headers[k] = v !== null ? decryptValue(v) : v;
+    }
+  }
+  return out;
+}
+
 function toStored(cfg: ExposePresetConfig): StoredConfig {
   const encParams = (params: Record<string, string>): Record<string, string> => {
     const out: Record<string, string> = {};
@@ -174,6 +210,7 @@ function toStored(cfg: ExposePresetConfig): StoredConfig {
     ...(typeof cfg.serviceBasePath === "string" && cfg.serviceBasePath !== "" ? { serviceBasePath: cfg.serviceBasePath } : {}),
     ...(Array.isArray(cfg.inject) && cfg.inject.length ? { inject: cfg.inject.filter((s) => typeof s === "string") } : {}),
     ...(cfg.actions ? { actions: cfg.actions } : {}),
+    ...(cfg.upstream ? { upstream: encodeUpstream(cfg.upstream) } : {}),
     tunnelParams: encParams(toStringRecord(cfg.tunnelParams)),
     providerParams: encParams(toStringRecord(cfg.providerParams)),
   };
@@ -193,6 +230,7 @@ function fromStored(cfg: StoredConfig): ExposePresetConfig {
     serviceBasePath: typeof cfg.serviceBasePath === "string" ? cfg.serviceBasePath : "",
     ...(Array.isArray(cfg.inject) && cfg.inject.length ? { inject: cfg.inject.filter((s) => typeof s === "string") } : {}),
     ...(cfg.actions && typeof cfg.actions === "object" ? { actions: cfg.actions } : {}),
+    ...(cfg.upstream ? { upstream: decodeUpstream(cfg.upstream) } : {}),
     tunnelParams: dec(cfg.tunnelParams ?? {}),
     providerParams: dec(cfg.providerParams ?? {}),
   };

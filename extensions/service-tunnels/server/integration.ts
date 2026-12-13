@@ -5,6 +5,7 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServiceTunnels, tunnelParamSchemas, AUTH_PARAM_SCHEMAS, type ServiceTunnels, type ProxyBinding } from "service-tunnels";
 import { getBaseDomains, getPiWebPort, getAllowLocal, getAllowLocalHosts, getAllowLocalPending, normalizeHost } from "./proxy-shared.ts";
 import { aggregateInjections, resolveInjection } from "./inject-registry.ts";
+import type { UpstreamRequestOverride } from "./upstream.ts";
 
 /**
  * aiti-devtools injection registry — the extension registers
@@ -308,6 +309,10 @@ export async function exposeService(
     inject?: string[];
     /** 注入「登录信息按钮」（FAB：登录用户名 + 退出登录，可拖动）。 */
     loginInfoButton?: boolean;
+    /** Upstream request override (Host/header/path rewrite + response fixes).
+     *  The library validates it at the expose boundary; the extension only
+     *  forwards the structured object. */
+    upstream?: UpstreamRequestOverride;
   } = {},
 ) {
   const st = getServiceTunnels();
@@ -347,6 +352,7 @@ export async function exposeService(
     ...(opts.portmap && Object.keys(opts.portmap).length ? { portmap: opts.portmap } : {}),
     ...(opts.ipv6?.address ? { ipv6: { address: opts.ipv6.address } } : {}),
     loginInfoButton: opts.loginInfoButton,
+    ...(opts.upstream ? { upstream: opts.upstream } : {}),
     serviceBasePath,
     // 注入是公开配置的一部分（随公开提交，通道级）
     tunnelName,

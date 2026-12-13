@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleApi } from "./api.ts";
@@ -170,6 +170,33 @@ test("POST expose — 调用库 expose + 记录 last-used", async () => {
   const last = await handleApi(new Request("http://x/api/extensions/service-tunnels/status", { method: "POST", body: JSON.stringify({ action: "preset-load", id: "__last__" }) }), { ...ctx, method: "POST", path: ["status"] });
   const ld = await json(last);
   assert.equal(ld.config.mode, "proxy");
+});
+
+test("POST expose with upstream → forwarded to library + preset roundtrip (secret header encrypted)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "st-upstream-presets-"));
+  process.env.PI_WEB_EXPOSE_PRESETS_DIR = dir;
+  try {
+    let exposed;
+    setSt(mockSt({
+      auth: { ...mockSt().auth, expose: async (port, opts) => { exposed = { port, opts }; return { port, tunnel: `expose-${port}-direct`, url: `https://${port}.trycloudflare.com`, mode: "proxy", site: "default", protocol: "http" }; } },
+    }));
+    const upstream = {
+      host: "app.internal:8080",
+      headers: { "X-Tenant": "acme", Authorization: "Bearer topsecret" },
+      rewrite: { stripPrefix: "/ext", pattern: "^/ext/(.*)$", replacement: "/$1" },
+    };
+    const res = await handleApi(new Request("http://x/api/extensions/service-tunnels/status", { method: "POST", body: JSON.stringify({ action: "expose", port: 5173, mode: "proxy", upstream }) }), { ...ctx, method: "POST", path: ["status"] });
+    assert.equal(res.status, 200);
+    assert.deepEqual(exposed.opts.upstream, upstream);
+    const last = await handleApi(new Request("http://x/api/extensions/service-tunnels/status", { method: "POST", body: JSON.stringify({ action: "preset-load", id: "__last__" }) }), { ...ctx, method: "POST", path: ["status"] });
+    const ld = await json(last);
+    assert.deepEqual(ld.config.upstream, upstream);
+    const raw = readFileSync(join(dir, "expose-presets.json"), "utf8");
+    assert.ok(!raw.includes("Bearer topsecret"), "sensitive header value must be encrypted at rest");
+    assert.ok(raw.includes("acme"), "non-sensitive header value stays readable");
+  } finally {
+    delete process.env.PI_WEB_EXPOSE_PRESETS_DIR;
+  }
 });
 
 test("POST expose — 非法端口 400 / command 隧道 400", async () => {
