@@ -11,7 +11,7 @@
  *     aiti-cmd's running rows carry the open button only when this service
  *     exists (no extension, no button). Never auto-opens.
  */
-import { useState, useEffect, useRef, apiUrl, getExtService, t as trRaw } from "./host-shim";
+import { useState, useEffect, useRef, apiUrl, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
 import {
   declareDockZones, isSidebarDockState, present, presentState, readBlockDismissed,
   seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
@@ -246,19 +246,33 @@ function SessionPicker(props: {
 }
 
 // ---------- dock panel body ----------
-function Panel() {
+function Panel(props: { visible?: boolean }) {
   ensureCss();
   const [sessions, setSessions] = useState<any[] | null>(null);
   const [session, setSession] = useState("");
   const [commands, setCommands] = useState<any[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The panel follows the chat's CURRENT session: on mount, when the list
+  // (re)loads, when the user switches chats, and when the dock re-expands.
+  const syncCurrent = (list: any[] | null) => {
+    const cur = sessionSnapshot()?.sessionId || null;
+    if (!cur) return;
+    if (list && list.some((s: any) => s.id === cur)) setSession(cur);
+  };
 
   const loadSessions = () => {
     getJson("/api/extensions/aiti-cmd-log/sessions")
       .then((d) => {
-        setSessions(d.sessions || []);
-        setSession((prev: string) => prev || (d.sessions && d.sessions[0] && d.sessions[0].id) || "");
+        const list = d.sessions || [];
+        setSessions(list);
+        setSession((prev: string) => {
+          const cur = sessionSnapshot()?.sessionId || null;
+          if (cur && list.some((s: any) => s.id === cur)) return cur; // follow the chat
+          if (prev && list.some((s: any) => s.id === prev)) return prev; // keep a valid user pick
+          return (list[0] && list[0].id) || "";
+        });
+        syncCurrent(list);
       })
       .catch((e) => setError(String((e && e.message) || e)));
   };
@@ -272,6 +286,22 @@ function Panel() {
 
   useEffect(() => { loadSessions(); }, []);
   useEffect(() => { setOpenId(null); loadCommands(session); }, [session]);
+  // Live follow: the chat switched sessions while the panel is open.
+  useEffect(() => {
+    const off = subscribeSession((snap: any) => {
+      const cur = snap?.sessionId || null;
+      if (!cur || cur === session) return;
+      if (sessions && sessions.some((s: any) => s.id === cur)) { setSession(cur); syncCurrent(sessions); }
+      else loadSessions(); // switch to an unrecorded session → reload (it may appear once recorded)
+    });
+    return () => { try { off?.(); } catch { /* ignore */ } };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, sessions]);
+  // Dock re-expand (visible flips): re-sync to the current session.
+  useEffect(() => {
+    if (props.visible) syncCurrent(sessions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.visible]);
 
   const rows: any[] = [];
   if (sessions && sessions.length) {
@@ -317,10 +347,11 @@ function Panel() {
 /** Dock face — unified DockBody chrome; renders only while docked (left sidebar / right panel / float). */
 export function CmdLogDockFace() {
   const st = usePresent(CL_KEY);
-  if (!isSidebarDockState(st)) return null;
+  const visible = isSidebarDockState(st);
+  if (!visible) return null;
   return (
     <DockBodyHost>
-      <Panel />
+      <Panel visible={visible} />
     </DockBodyHost>
   );
 }
