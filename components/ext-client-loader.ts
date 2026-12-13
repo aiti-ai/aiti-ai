@@ -424,6 +424,15 @@ export function slotDeclared(slot: string): boolean {
   return false;
 }
 
+/** Extension ids declaring a slot, in manifest order (whether or not their client
+ *  has materialized). Consumers use this to reserve the final set of entries before
+ *  the bundles register them (fixed-width placeholders instead of a growing row). */
+export function declaredSlotExtIds(slot: string): string[] {
+  const out: string[] = [];
+  for (const [id, slots] of declaredSlots) if (slots.includes(slot)) out.push(id);
+  return out;
+}
+
 /**
  * [lazy-loading v2] For always-mounted slot auto-triggering: exclude every lazy
  * extension (immediately:false) from pendingForSlot. Always-mounted slots (toolbar/
