@@ -1253,10 +1253,22 @@ async function pendingArchiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string 
   if (sub === "arm") {
     const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
     if (!sessionId) return json({ error: "sessionId required" }, 400);
+    // Descendants to archive together with the main session (bounded; pi sessions only —
+    // external-source children go through their own hide pipeline; deduped in the scheduler).
+    // An explicit array (even empty) reaches the scheduler: empty clears children from an
+    // existing entry ("this session only"), absent leaves the entry untouched.
+    const hasChildIds = Array.isArray(body?.childIds);
+    const childIds = hasChildIds
+      ? [...new Set((body.childIds as unknown[])
+        .filter((v): v is string => typeof v === "string")
+        .map((v) => v.trim())
+        .filter((v) => v.length > 0 && (v.startsWith("pi:") || !v.includes(":"))))].slice(0, 200)
+      : [];
     const result = await pending.arm({
       sessionId,
       ...(typeof body?.cwd === "string" && body.cwd ? { cwd: body.cwd } : {}),
       ...(typeof body?.title === "string" && body.title ? { title: body.title } : {}),
+      ...(hasChildIds ? { childIds } : {}),
     });
     if (result.mode === "unsupported") return json({ error: "pending archive supports pi sessions only" }, 400);
     return json(result);

@@ -14,6 +14,15 @@ import { t, getCtx } from "./host-shim";
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { ensureReadability } from "./helpers";
 
+/** Extra choice rendered next to the primary confirm button (e.g. "archive this session only"). */
+export interface ConfirmAction {
+  label: string;
+  /** Optional second line / tooltip explaining the choice. */
+  hint?: string;
+  danger?: boolean;
+  onConfirm: () => void | Promise<void>;
+}
+
 export interface ConfirmOptions {
   title?: string;
   message: string;
@@ -22,6 +31,8 @@ export interface ConfirmOptions {
   /** info 模式（替代 alert）：只有「知道了」按钮，无取消/确认。 */
   info?: boolean;
   onConfirm?: () => void | Promise<void>;
+  /** Secondary actions rendered between Cancel and the primary button (in order). */
+  actions?: ConfirmAction[];
 }
 
 const confirmState = {
@@ -60,16 +71,17 @@ export function ConfirmDialogHost() {
   }, [pending]);
 
   if (!pending) return null;
-  const { title, message, confirmLabel, danger, info, onConfirm } = pending;
+  const { title, message, confirmLabel, danger, info, onConfirm, actions } = pending;
 
-  const confirm = async () => {
+  const run = async (fn?: () => void | Promise<void>) => {
     if (busy) return;
-    if (!onConfirm) { closeConfirm(); return; } // info 模式：点击即关
+    if (!fn) { closeConfirm(); return; } // info mode: a click just closes
     setBusy(true);
     setErr(null);
     try {
-      await onConfirm();
-      // onConfirm 期间可能已弹新弹窗（seq 递增，如批量删除结果提示）——不覆盖
+      await fn();
+      // A newer dialog may have been opened while the action ran (seq bumped, e.g. the
+      // batch-delete result notice) — never overwrite it.
       if (confirmState.pending?.seq === pending.seq) closeConfirm();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -110,7 +122,7 @@ export function ConfirmDialogHost() {
         {err && (
           <div style={{ padding: "6px 9px", borderRadius: 6, fontSize: 11, background: "color-mix(in srgb, var(--danger, #ef4444) 8%, transparent)", color: ensureReadability("var(--danger, #f87171)") }}>{err}</div>
         )}
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
           {!info && (
             <button
               onClick={closeConfirm}
@@ -121,8 +133,22 @@ export function ConfirmDialogHost() {
               }}
             >{t("files.cancel") ?? "取消"}</button>
           )}
+          {!info && (actions ?? []).map((action, i) => (
+            <button
+              key={i}
+              onClick={() => void run(action.onConfirm)}
+              disabled={busy}
+              title={action.hint}
+              style={{
+                padding: "6px 14px", fontSize: 12, borderRadius: 8, border: "1px solid var(--border)",
+                background: "none",
+                color: action.danger ? ensureReadability("var(--danger, #f87171)") : "var(--text)",
+                cursor: busy ? "default" : "pointer", opacity: busy ? 0.5 : 1,
+              }}
+            >{action.label}</button>
+          ))}
           <button
-            onClick={() => void confirm()}
+            onClick={() => void run(onConfirm)}
             disabled={busy}
             style={{
               padding: "6px 14px", fontSize: 12, fontWeight: 700, borderRadius: 8, border: "none",
