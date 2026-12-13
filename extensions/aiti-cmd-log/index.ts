@@ -14,7 +14,7 @@
  * file is the single resolution point on the extension side (the plugin has
  * its own paths.ts with the same semantics).
  */
-import { promises as fsp, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { promises as fsp, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
@@ -87,6 +87,7 @@ function provisionPlugin(configDir: string, extDir: string): void {
     if (!vendorVersion) return;
 
     const dest = join(agentDir(), "extensions", PLUGIN_DIR_NAME);
+    const parent = join(agentDir(), "extensions");
     if (existsSync(dest)) {
       const installed = readJsonSafe(join(dest, "package.json"));
       if (installed?.name !== PLUGIN_PKG_NAME) {
@@ -94,15 +95,21 @@ function provisionPlugin(configDir: string, extDir: string): void {
         return;
       }
       if (semverCompare(vendorVersion, installed.version ?? "0") <= 0) return; // up to date
-      rmSync(dest, { recursive: true, force: true }); // in-place upgrade below
     }
 
-    mkdirSync(join(agentDir(), "extensions"), { recursive: true });
-    cpSync(vendorPlugin, dest, { recursive: true });
+    // Materialize into a staging dir first, then swap: a pi session starting
+    // mid-copy must never see a half-written plugin (rename is atomic once the
+    // old dir is out of the way; the rm→rename gap is two syscalls).
+    mkdirSync(parent, { recursive: true });
+    const staging = join(parent, `.${PLUGIN_DIR_NAME}.staging-${process.pid}`);
+    rmSync(staging, { recursive: true, force: true });
+    cpSync(vendorPlugin, staging, { recursive: true });
     if (existsSync(vendorUnbash)) {
-      mkdirSync(join(dest, "node_modules"), { recursive: true });
-      cpSync(vendorUnbash, join(dest, "node_modules", "unbash"), { recursive: true });
+      mkdirSync(join(staging, "node_modules"), { recursive: true });
+      cpSync(vendorUnbash, join(staging, "node_modules", "unbash"), { recursive: true });
     }
+    rmSync(dest, { recursive: true, force: true });
+    renameSync(staging, dest);
     console.log(`[aiti-cmd-log] pi-cmd-log plugin provisioned at ${dest} (v${vendorVersion}) — new pi sessions pick it up`);
   } catch (e) {
     console.warn("[aiti-cmd-log] plugin provisioning failed (non-fatal):", e instanceof Error ? e.message : e);
