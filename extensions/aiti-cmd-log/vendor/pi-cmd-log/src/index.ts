@@ -11,7 +11,7 @@
  *
  * Data: <pi agent dir>/cmd-logs (see paths.ts), 0700 dirs / 0600 files.
  */
-import { wrapCommand } from "./wrap.ts";
+import { wrapCommand, type TeeCapture } from "./wrap.ts";
 import {
   appendIndex,
   boundedTeeCommand,
@@ -22,6 +22,7 @@ import {
   plannedPersistPath,
   readIndex,
   readback,
+  seedTeeLog,
   statTeeLogs,
   writeLive,
   type CmdLogEntry,
@@ -110,6 +111,32 @@ function sessionDisplayName(ctx: any, sessionId: string): string | undefined {
   return name;
 }
 
+const HEADER_COMMAND_MAX = 2000;
+
+/**
+ * Annotation header for one tee capture, written before the stream:
+ *   # pi-cmd-log · tee #0 · <ts> · session <id>
+ *   # command: ...
+ *   # this file holds everything upstream of `grep` ...
+ *   ---- full output from: <upstream command> ----
+ * The separator is a FIXED one-line marker and the payload follows its
+ * newline byte-for-byte, so a binary capture is recoverable by cutting there
+ * (the command text in the comments is line-prefixed and cannot fake it).
+ */
+export function teeHeaderText(opts: { command: string; capture: TeeCapture; index: number; sessionId: string; ts: string }): string {
+  const { command, capture, index, sessionId, ts } = opts;
+  const raw = command.length > HEADER_COMMAND_MAX ? `${command.slice(0, HEADER_COMMAND_MAX)}…` : command;
+  const cmdLines = raw.split("\n").map((line, i) => (i === 0 ? `# command: ${line}` : `#          ${line}`));
+  const upstream = (capture.before.replace(/\s+/g, " ").trim() || "(start of command)");
+  return [
+    `# pi-cmd-log · tee #${index} · ${ts} · session ${sessionId}`,
+    ...cmdLines,
+    `# this file holds everything upstream of \`${capture.stage}\` (later stages see only its output)`,
+    `---- full output from: ${upstream} ----`,
+    "",
+  ].join("\n");
+}
+
 export default function piCmdLog(pi: any) {
   const pending = new Map<string, PendingCall>();
 
@@ -126,6 +153,15 @@ export default function piCmdLog(pi: any) {
     }
     if (result) {
       event.input.command = result.wrapped;
+      // Annotate each capture: a comment header + separator, then the raw
+      // stream. Best effort, never breaks the call.
+      try {
+        const sessionId = String(ctx?.sessionManager?.getSessionId?.() ?? "unknown");
+        const ts = new Date().toISOString();
+        for (const [i, capture] of result.teeCaptures.entries()) {
+          await seedTeeLog(capture.logPath, teeHeaderText({ command, capture, index: i, sessionId, ts }));
+        }
+      } catch { /* annotation must never break the tool call */ }
       pending.set(event.toolCallId, { command, wrapped: result.wrapped, teePaths: result.teeLogs, ts: Date.now() });
       // Live registry: lets the pi-web viewer tail a running command's tee logs
       // before the index line exists. Best effort, never blocks the call.

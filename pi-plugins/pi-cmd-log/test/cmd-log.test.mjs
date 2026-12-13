@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -87,6 +87,9 @@ test("wrap: grep and other filters are captured like tail/head", () => {
   assert.equal(wrapped("docker logs app 2>&1 | grep -E 'total'"), "docker logs app 2>&1 | tee '/logs/0.log' | grep -E 'total'");
   assert.equal(wrapped("cat x | sort | uniq | head"), "cat x | tee '/logs/0.log' | sort | uniq | head");
   assert.equal(wrapped("cat x | awk '{print $1}' | wc -l"), "cat x | tee '/logs/0.log' | awk '{print $1}' | wc -l");
+  // capture metadata: what the tee holds and which stage it precedes
+  assert.deepEqual(wrapCommand("seq 100|grep 1|tail -5", factory).teeCaptures,
+    [{ logPath: "/logs/0.log", before: "seq 100|", stage: "grep" }]);
 });
 
 test("wrap: every pipeline of one command gets its own capture", () => {
@@ -249,6 +252,31 @@ test("live registry: write, resolve by hash, TTL cleanup", async () => {
     utimesSync(file, past, past);
     await store.cleanupIfDue();
     assert.throws(() => readFileSync(file));
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tool_call: tee logs start with a comment header and a separator", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-hdr-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const ext = (await import("../src/index.ts")).default;
+    const handlers = {};
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    const ctx = { sessionManager: { getSessionId: () => "sess1" }, cwd: "/tmp" };
+    const ev = { toolName: "bash", toolCallId: "call_hdr", input: { command: "seq 100|grep 1|tail -5" } };
+    await handlers.tool_call[0](ev, ctx);
+    assert.match(ev.input.command, /grep 1\|tail -5$/);
+    const files = readdirSync(join(dir, "outputs"));
+    assert.equal(files.length, 1);
+    const lines = readFileSync(join(dir, "outputs", files[0]), "utf8").split("\n");
+    assert.match(lines[0], /^# pi-cmd-log · tee #0 · .* · session sess1$/);
+    assert.equal(lines[1], "# command: seq 100|grep 1|tail -5");
+    assert.match(lines[2], /upstream of `grep`/);
+    assert.equal(lines[3], "---- full output from: seq 100| ----");
+    assert.equal(lines.slice(4).join("\n"), ""); // payload starts after the separator newline
   } finally {
     delete process.env.PI_CMD_LOG_DIR;
     rmSync(dir, { recursive: true, force: true });
