@@ -15,7 +15,7 @@
  *
  * Build: node tools/build-client.mjs   Deploy: node tools/deploy.mjs
  */
-import { __setCtx } from "./host-shim";
+import { __setCtx, apiUrl } from "./host-shim";
 import {
   declareDockZones, seedBlockCollapsedDefault, seedDockDefault, sidebarZoneOf,
   readBlockDismissed, present, FLOAT_INSTALLED_EVENT,
@@ -58,7 +58,19 @@ export default function register(ctx: Record<string, any>) {
   ctx.registerItems?.("sidebarExplorerDock", [{
     id: "panel",
     render: CmdLogDockFace,
-    meta: { title: tr("cl.dock.title", "Command log"), priority: 6 },
+    meta: { title: tr("cl.dock.title", "Command log"), icon: { url: apiUrl("/api/extensions/aiti-cmd-log/assets/icons/log.svg") }, priority: 6 },
+  }]);
+
+  // Toolbar toggle: re-open entry after a user close (explicit present clears the
+  // dismissed record); also makes the extension a bar-capable app-center entry.
+  ctx.registerItems?.("toolbar", [{
+    id: "aiti-cmd-log-open",
+    meta: {
+      label: tr("cl.toolbar.label", "Command log"),
+      title: tr("cl.toolbar.title", "Command log"),
+      icon: { url: apiUrl("/api/extensions/aiti-cmd-log/assets/icons/log.svg") },
+      onClick: () => { try { present(CL_KEY, `dock:${CL_ZONE}`); } catch { /* ignore */ } },
+    },
   }]);
 
   // Follow window lives here; aiti-cmd's running rows open it through this
