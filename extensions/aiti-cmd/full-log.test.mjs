@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -96,21 +96,26 @@ test("resolve: index lookup falls back to other sessions (toolCallId is globally
   }
 });
 
-test("findToolCallIdsByCommand: session transcript first, then subagent transcripts, newest call first", async () => {
+test("findToolCallIdsByCommand: most recently written transcript first, newest call first within", async () => {
   const dir = setup();
   try {
     const CMD = "make | tail -3";
     const entry = (id, command) => JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name: "bash", arguments: { command } }] } });
     const sessions = join(dir, "agent", "sessions", "--proj--");
     mkdirSync(sessions, { recursive: true });
-    writeFileSync(join(sessions, `2026-01-01T00-00-00-000Z_${SESSION}.jsonl`), [entry("a|1", CMD), entry("b|2", "other"), entry("c|3", CMD)].join("\n") + "\n");
+    const sessionFile = join(sessions, `2026-01-01T00-00-00-000Z_${SESSION}.jsonl`);
+    writeFileSync(sessionFile, [entry("a|1", CMD), entry("b|2", "other"), entry("c|3", CMD)].join("\n") + "\n");
     assert.deepEqual(await fullLog.findToolCallIdsByCommand(SESSION, CMD), ["c|3", "a|1"]);
 
     const artifacts = join(sessions, "subagent-artifacts");
     mkdirSync(artifacts, { recursive: true });
     writeFileSync(join(artifacts, "run1_worker_meta.json"), JSON.stringify({ parentSessionId: SESSION }));
-    writeFileSync(join(artifacts, "run1_worker_transcript.jsonl"), JSON.stringify({ recordType: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "d|4", name: "bash", arguments: { command: CMD } }] } }) + "\n");
-    assert.deepEqual(await fullLog.findToolCallIdsByCommand(SESSION, CMD), ["c|3", "a|1", "d|4"]);
+    const transcript = join(artifacts, "run1_worker_transcript.jsonl");
+    writeFileSync(transcript, JSON.stringify({ recordType: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "d|4", name: "bash", arguments: { command: CMD } }] } }) + "\n");
+    // pin mtimes: the ordering is by file mtime, not by readdir order
+    utimesSync(sessionFile, new Date(1000), new Date(1000));
+    utimesSync(transcript, new Date(2000), new Date(2000));
+    assert.deepEqual(await fullLog.findToolCallIdsByCommand(SESSION, CMD), ["d|4", "c|3", "a|1"]);
   } finally {
     teardown(dir);
   }
