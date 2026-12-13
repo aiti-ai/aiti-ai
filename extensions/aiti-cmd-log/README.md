@@ -1,0 +1,63 @@
+# aiti-cmd-log
+
+Browse the **full output** of past bash commands — the part that `| tail` /
+`| head` consumed and discarded, and pi's own truncated long output — recorded
+by the [pi-cmd-log](https://aiti.pw/extensions/) pi plugin.
+
+Two surfaces:
+
+- **Sidebar panel** (command log dock): pick a session → command list (exit
+  code, duration, tee size, truncated badges) → full output of one command,
+  windowed so even GB-sized logs never load whole.
+- **Follow window** (`tail -f` for agent commands): aiti-cmd's running rows
+  carry a `日志/tail` button (only when this extension is installed) that opens
+  an independent floating window following a command's on-disk full output
+  while it runs, with **download** for the whole log. The follow stops by
+  itself when the command ends; the window never auto-opens.
+
+## Install
+
+Not part of the default npm bundle (yet) — install explicitly:
+
+```sh
+pi-web extension manager → search @aiti-ai/aiti-cmd-log
+# or
+npm install @aiti-ai/aiti-cmd-log
+```
+
+Installing it **auto-provisions the `pi-cmd-log` pi plugin** (vendored inside
+this package) into `<agentDir>/extensions/`, so every pi session — TUI and
+pi-web — starts recording full command output. Opt out with
+`<configDir>/plugin-provision.json` → `{"disabled": true}` or
+`AITI_CMD_LOG_NO_PLUGIN=1`. Without this extension, neither is installed; the
+plugin can also be installed standalone: `pi install npm:@aiti-ai/pi-cmd-log`.
+
+## Integrations
+
+| With | Effect |
+|---|---|
+| `pi-cmd-log` plugin | auto-provisioned by this extension (see above); the data source for everything |
+| `aiti-cmd` | its running rows grow the `日志/tail` button, opening the follow window via the `aiti-cmd-log.openFullLog` client service; its full-log API serves running-command data |
+| neither | this extension's sidebar panel still works standalone over any existing `cmd-logs` store |
+
+## Data
+
+Read-only over the pi-cmd-log store at `<pi agent dir>/cmd-logs`
+(override with `PI_CMD_LOG_DIR`). This extension writes nothing there; delete
+the store any time — it is regenerable.
+
+## Local development
+
+```sh
+node tools/sync-plugin-vendor.mjs   # refresh vendor/ from pi-plugins/pi-cmd-log
+npm run build:client                # refresh dist/
+```
+
+The vendored plugin copy must be re-synced whenever `pi-plugins/pi-cmd-log`
+changes — it is what gets provisioned into the agent dir.
+
+## Tests
+
+See `extensions/aiti-cmd-log` sibling `aiti-cmd` for the server-side data
+layer tests (`full-log.test.mjs` lives in aiti-cmd); this extension's client
+is covered by the container e2e sweep.

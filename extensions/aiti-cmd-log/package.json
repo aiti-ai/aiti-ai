@@ -29,7 +29,10 @@
     "index.ts",
     "client",
     "dist",
-    "README.md"
+    "vendor",
+    "tools",
+    "README.md",
+    "README.zh-CN.md"
   ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"

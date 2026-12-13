@@ -14,8 +14,9 @@
  * file is the single resolution point on the extension side (the plugin has
  * its own paths.ts with the same semantics).
  */
-import { promises as fsp } from "node:fs";
-import { join } from "node:path";
+import { promises as fsp, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
 interface IndexEntry {
@@ -37,6 +38,76 @@ interface IndexEntry {
 
 const DEFAULT_WINDOW = 262144; // 256 KiB per output request
 const MAX_WINDOW = 4 * 1024 * 1024;
+const PLUGIN_DIR_NAME = "pi-cmd-log";
+const PLUGIN_PKG_NAME = "@aiti-ai/pi-cmd-log";
+
+function readJsonSafe(file: string): { name?: string; version?: string; disabled?: boolean } | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function semverCompare(a: string, b: string): number {
+  const pa = String(a || "0").split(".").map((n) => Number(n) || 0);
+  const pb = String(b || "0").split(".").map((n) => Number(n) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+/**
+ * Plugin auto-register: installing THIS extension provisions the pi-cmd-log
+ * plugin (vendored under vendor/pi-cmd-log) into <agentDir>/extensions/, where
+ * every pi session (TUI and pi-web RPC subprocess) auto-discovers it. Nothing
+ * is installed without this extension: the npm manifest entry ships auto:false.
+ *
+ * Rules:
+ *   - absent          → materialize (plugin tree + node_modules/unbash from
+ *                       the committed flat vendor/unbash copy)
+ *   - ours (@aiti-ai) → upgrade in place when the vendor copy is newer
+ *   - foreign/unknown → leave untouched, log once
+ *   - opt-out         → <configDir>/plugin-provision.json {"disabled":true}
+ *                       or AITI_CMD_LOG_NO_PLUGIN=1
+ *
+ * Already-running pi sessions keep their loaded set; the plugin joins NEW
+ * sessions (next pi start / next agent session).
+ */
+function provisionPlugin(configDir: string, extDir: string): void {
+  try {
+    if (process.env.AITI_CMD_LOG_NO_PLUGIN === "1") return;
+    const flag = readJsonSafe(join(configDir, "plugin-provision.json"));
+    if (flag?.disabled === true) return;
+
+    const vendorPlugin = join(extDir, "vendor", PLUGIN_DIR_NAME);
+    const vendorUnbash = join(extDir, "vendor", "unbash");
+    const vendorVersion = readJsonSafe(join(vendorPlugin, "package.json"))?.version ?? "";
+    if (!vendorVersion) return;
+
+    const dest = join(agentDir(), "extensions", PLUGIN_DIR_NAME);
+    if (existsSync(dest)) {
+      const installed = readJsonSafe(join(dest, "package.json"));
+      if (installed?.name !== PLUGIN_PKG_NAME) {
+        console.log(`[aiti-cmd-log] ${dest} exists and is not ours — leaving it alone`);
+        return;
+      }
+      if (semverCompare(vendorVersion, installed.version ?? "0") <= 0) return; // up to date
+      rmSync(dest, { recursive: true, force: true }); // in-place upgrade below
+    }
+
+    mkdirSync(join(agentDir(), "extensions"), { recursive: true });
+    cpSync(vendorPlugin, dest, { recursive: true });
+    if (existsSync(vendorUnbash)) {
+      mkdirSync(join(dest, "node_modules"), { recursive: true });
+      cpSync(vendorUnbash, join(dest, "node_modules", "unbash"), { recursive: true });
+    }
+    console.log(`[aiti-cmd-log] pi-cmd-log plugin provisioned at ${dest} (v${vendorVersion}) — new pi sessions pick it up`);
+  } catch (e) {
+    console.warn("[aiti-cmd-log] plugin provisioning failed (non-fatal):", e instanceof Error ? e.message : e);
+  }
+}
 
 function cmdLogsDir(): string {
   const env = process.env.PI_CMD_LOG_DIR?.trim();
@@ -270,6 +341,11 @@ export default {
     },
   },
   server: {
+    startup(ctx: any) {
+      try {
+        provisionPlugin(String(ctx?.configDir ?? ""), dirname(fileURLToPath(import.meta.url)));
+      } catch { /* provisioning is best effort */ }
+    },
     async api(req: Request, ctx: any): Promise<Response> {
       const p: string[] = ctx?.path ?? [];
       const params: URLSearchParams = ctx?.searchParams ?? new URL(req.url).searchParams;
