@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "9213ecdcb8141771",
+  "contentHash": "7a97acbcf6358f25",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12",
     "yauzl": "^3.4.0"

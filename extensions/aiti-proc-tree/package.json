@@ -38,7 +38,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "contentHash": "0c97642f303fd5e5",
+  "contentHash": "ad6373186cb7e3bf",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }
