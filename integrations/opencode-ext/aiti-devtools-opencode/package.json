@@ -34,7 +34,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "eff25c0fc835cf2f",
+  "contentHash": "d0145bf22d164b9e",
   "overrides": {
     "@opencode-ai/sdk": {
       "cross-spawn": "7.1.2"
