@@ -1,16 +1,24 @@
 /**
- * wrapCommand: insert a tee stage before pipe-fed tail/head stages so the part
- * of the stream they consume and discard is preserved on disk.
+ * wrapCommand: insert a tee stage before the FIRST filtering command of a
+ * pipeline so the part of the stream later stages consume and discard is
+ * preserved on disk.
  *
  * The rewrite is conservative by design: it either produces a command with
  * identical semantics (tee only copies the stream) or leaves the command
- * untouched. Skipped forms: heredocs, process substitution, `|&` pipelines,
- * and tail/head stages carrying an assignment or redirect prefix (a tee
- * inserted there would steal the prefix). Command substitution / backticks
- * are supported: unbash reports absolute positions for the nested pipeline,
- * so the insertion lands at the right offset in the original command.
+ * untouched. Only one tee is inserted per pipeline: a second filter's input is
+ * a subset of the first tee's capture. Skipped forms: heredocs, process
+ * substitution, `|&` pipelines, a pipeline whose head is itself a filter (no
+ * upstream stream to capture), and filter stages carrying an assignment or
+ * redirect prefix (a tee inserted there would steal the prefix). Command
+ * substitution / backticks are supported: unbash reports absolute positions
+ * for the nested pipeline, so the insertion lands at the right offset.
+ *
+ * Which commands count as filters is configurable (config.ts): builtin
+ * tail/head/grep family/awk/sed/cut/sort/uniq/jq/wc, plus user commands, minus
+ * user-disabled ones.
  */
 import { parse } from "unbash";
+import { captureCommands } from "./config.ts";
 
 export interface WrapResult {
   /** Rewritten command (always differs from the input). */
@@ -76,8 +84,9 @@ export function wrapCommand(
   logPathFactory: (seq: number) => string,
   teeCommandFactory: (logPath: string) => string = (logPath) => `tee ${shellQuote(logPath)}`,
 ): WrapResult | null {
-  // Fast path: most commands never mention tail/head, so skip parsing entirely.
-  if (!command.includes("tail") && !command.includes("head")) return null;
+  // Fast path: no capture command name appears, so skip parsing entirely.
+  const capture = captureCommands();
+  if (![...capture].some((name) => command.includes(name))) return null;
 
   let ast: any;
   try {
@@ -107,10 +116,14 @@ export function wrapCommand(
     const commands: any[] = Array.isArray(pipeline.commands) ? pipeline.commands : [];
     const operators: string[] = Array.isArray(pipeline.operators) ? pipeline.operators : [];
     if (operators.includes("|&")) return null;
+    // The head is itself a filter (e.g. `head -1 file | grep x`): it consumes
+    // files/args, not an upstream stream, so there is nothing full to capture.
+    const headName = commandName(commands[0]);
+    if (headName && capture.has(headName)) continue;
 
     for (let i = 1; i < commands.length; i++) {
       const name = commandName(commands[i]);
-      if (name !== "tail" && name !== "head") continue;
+      if (!name || !capture.has(name)) continue;
       // Assignment/redirect prefix would attach to the inserted tee instead.
       if (Array.isArray(commands[i].prefix) && commands[i].prefix.length > 0) continue;
       // An existing tee upstream already captures the stream.
@@ -121,11 +134,12 @@ export function wrapCommand(
           break;
         }
       }
-      if (hasTee) continue;
+      if (hasTee) break;
       const pos = typeof commands[i].pos === "number" ? commands[i].pos : -1;
       if (pos < 0) continue;
       const logPath = logPathFactory(insertions.length);
       insertions.push({ pos, text: `${teeCommandFactory(logPath)} | `, logPath });
+      break; // one tee per pipeline: later filters see a subset of this capture
     }
   }
   if (!insertions.length) return null;

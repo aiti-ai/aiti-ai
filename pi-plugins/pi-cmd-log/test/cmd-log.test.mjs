@@ -25,15 +25,15 @@ function logs(command) {
 test("wrap: inserts tee before pipe-fed tail/head", () => {
   assert.equal(wrapped("cat x | tail -10"), "cat x | tee '/logs/0.log' | tail -10");
   assert.equal(wrapped("cat x | head -5"), "cat x | tee '/logs/0.log' | head -5");
-  assert.equal(wrapped("cat x | grep y | tail -3"), "cat x | grep y | tee '/logs/0.log' | tail -3");
+  assert.equal(wrapped("cat x | grep y | tail -3"), "cat x | tee '/logs/0.log' | grep y | tail -3");
   assert.equal(wrapped("cat x | tail -f"), "cat x | tee '/logs/0.log' | tail -f");
   assert.equal(wrapped("cat x | tail -n 5"), "cat x | tee '/logs/0.log' | tail -n 5");
 });
 
-test("wrap: multiple stages get one tee each, in command order", () => {
+test("wrap: consecutive filter stages get one tee, at the first", () => {
   const command = "cat x | head -5 | tail -2";
-  assert.equal(wrapped(command), "cat x | tee '/logs/0.log' | head -5 | tee '/logs/1.log' | tail -2");
-  assert.deepEqual(logs(command), ["/logs/0.log", "/logs/1.log"]);
+  assert.equal(wrapped(command), "cat x | tee '/logs/0.log' | head -5 | tail -2");
+  assert.deepEqual(logs(command), ["/logs/0.log"]);
 });
 
 test("wrap: tail before a downstream stage still captures its input", () => {
@@ -81,6 +81,47 @@ test("wrap: the tee stage comes from the factory (bounded tee)", () => {
   const result = wrapCommand("cat x | tail -1", factory, (logPath) => `btee ${logPath}`);
   assert.equal(result.wrapped, "cat x | btee /logs/0.log | tail -1");
   assert.deepEqual(result.teeLogs, ["/logs/0.log"]);
+});
+
+test("wrap: grep and other filters are captured like tail/head", () => {
+  assert.equal(wrapped("docker logs app 2>&1 | grep -E 'total'"), "docker logs app 2>&1 | tee '/logs/0.log' | grep -E 'total'");
+  assert.equal(wrapped("cat x | sort | uniq | head"), "cat x | tee '/logs/0.log' | sort | uniq | head");
+  assert.equal(wrapped("cat x | awk '{print $1}' | wc -l"), "cat x | tee '/logs/0.log' | awk '{print $1}' | wc -l");
+});
+
+test("wrap: every pipeline of one command gets its own capture", () => {
+  const command = "sleep 660; docker logs app 2>&1 | grep -E 'total'; docker logs app 2>&1 | grep '^x' | head -10; docker inspect app";
+  assert.equal(wrapped(command), "sleep 660; docker logs app 2>&1 | tee '/logs/0.log' | grep -E 'total'; docker logs app 2>&1 | tee '/logs/1.log' | grep '^x' | head -10; docker inspect app");
+});
+
+test("wrap: a filter as pipeline head leaves nothing to capture", () => {
+  assert.equal(wrapped("grep x file | head"), null);
+  assert.equal(wrapped("head -1 file | grep x"), null);
+});
+
+test("wrap: grep inside command substitution", () => {
+  assert.equal(wrapped("echo $(docker logs app 2>&1 | grep ok)"), "echo $(docker logs app 2>&1 | tee '/logs/0.log' | grep ok)");
+});
+
+test("wrap: config adds commands and disables builtins (loaded once)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-cfg-"));
+  const cfg = join(dir, "pi-cmd-log.json");
+  process.env.PI_CMD_LOG_CONFIG = cfg;
+  const config = await import("../src/config.ts");
+  try {
+    writeFileSync(cfg, JSON.stringify({ extraCommands: ["my-filter"], disabledCommands: ["tail"] }));
+    config.resetCaptureCommandsCache();
+    assert.equal(wrapped("cat x | tail -1"), null);
+    assert.equal(wrapped("cat x | my-filter -1"), "cat x | tee '/logs/0.log' | my-filter -1");
+    // malformed file → builtin defaults
+    writeFileSync(cfg, "{ not json");
+    config.resetCaptureCommandsCache();
+    assert.equal(wrapped("cat x | tail -1"), "cat x | tee '/logs/0.log' | tail -1");
+  } finally {
+    delete process.env.PI_CMD_LOG_CONFIG;
+    config.resetCaptureCommandsCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("wrap: assignment prefix on the tail stage is skipped", () => {

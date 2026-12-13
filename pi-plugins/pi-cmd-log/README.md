@@ -2,13 +2,17 @@
 
 Full command output logging for pi bash tool calls.
 
-When a command pipes into `tail` or `head`, the discarded part of the stream
-never reaches the terminal, the session transcript, or pi's truncation temp
-file. This extension preserves it:
+When a command pipes into a filtering command (`tail`, `head`, `grep`, …),
+the discarded part of the stream never reaches the terminal, the session
+transcript, or pi's truncation temp file. This extension preserves it:
 
 - **tee capture** — `cat x | tail -10` is rewritten to
   `cat x | tee <log> | tail -10` before execution, so the full stream lands on
-  disk while the model still sees exactly the same output.
+  disk while the model still sees exactly the same output. Only the **first
+  filter of each pipeline** gets a tee: a later filter's input is already a
+  subset of that capture. The tee stage is a bounded writer: it passes
+  everything through but keeps at most `PI_CMD_LOG_MAX_TEE_BYTES` (default
+  100 MiB) per log file.
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,
@@ -55,15 +59,34 @@ keeping the newest 50 files), live entries 24 h. Cleanup is lazy — it runs at
 most once per 24 h, triggered by an index write. Delete the whole directory
 any time; it is regenerable.
 
+## Configuration
+
+The set of commands treated as filters is configurable in
+`<pi agent dir>/pi-cmd-log.json` (override with `PI_CMD_LOG_CONFIG`):
+
+```json
+{
+  "extraCommands": ["my-filter"],
+  "disabledCommands": ["awk", "sed"]
+}
+```
+
+Builtins: `tail head grep egrep fgrep rg awk sed cut sort uniq jq wc`.
+Effective set = (builtin ∪ extra) − disabled. The file is read **once per
+process** on the first bash call and never watched: a running session keeps
+its set, the next pi session picks up edits. A missing or malformed file
+yields the builtin defaults. The aiti-cmd-log viewer has a settings card for
+this file (gear in the dock toolbar).
+
 ## Safety
 
 The rewrite is conservative: commands with heredocs, process substitution,
-`|&` pipelines, assignment-prefixed or path-qualified tail/head stages, and
-anything unbash reports errors for are left untouched (they are still indexed;
-`wrapped === command` marks them). Command substitution and backticks are
-supported: unbash reports absolute positions, so the tee lands at the right
-offset inside `$(...)` / backticks. Output can contain secrets; the store is
-readable by the local user only.
+`|&` pipelines, a filter as the pipeline head, assignment-prefixed or
+path-qualified filter stages, and anything unbash reports errors for are left
+untouched (they are still indexed; `wrapped === command` marks them). Command
+substitution and backticks are supported: unbash reports absolute positions,
+so the tee lands at the right offset inside `$(...)` / backticks. Output can
+contain secrets; the store is readable by the local user only.
 
 ## Viewer
 

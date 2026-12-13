@@ -124,6 +124,11 @@ const S: Record<string, any> = {
   winBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6, padding: "6px 10px 10px", overflow: "hidden" },
   winHeader: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0, fontSize: 12 },
   winPre: { flex: 1, minHeight: 0, margin: 0, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 8, borderRadius: 6, fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  settingsCard: { border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 8, padding: 8, display: "flex", flexDirection: "column", gap: 6, background: "var(--bg-hover, rgba(128,128,128,0.06))" },
+  captureGroup: { fontSize: 10.5, fontWeight: 700, opacity: 0.7, marginTop: 2 },
+  captureList: { display: "flex", flexWrap: "wrap", gap: 4 },
+  captureItem: { display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "0 5px" },
+  captureTag: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, border: "1px solid var(--accent, #4c8dd8)", color: "var(--accent, #4c8dd8)", borderRadius: 4, padding: "0 5px" },
 };
 
 // ---------- inline output (dock panel) ----------
@@ -214,6 +219,7 @@ function SessionPicker(props: {
   value: string;
   onPick: (id: string) => void;
   onRefresh: () => void;
+  onSettings: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -291,6 +297,97 @@ function SessionPicker(props: {
         ) : null}
       </div>
       <button className="cmdlog-btn" style={S.btn} onClick={props.onRefresh}>{tr("cl.refresh", "Refresh")}</button>
+      <button className="cmdlog-btn" style={S.btn} onClick={props.onSettings} title={tr("cl.captureSettings", "Capture settings")} aria-label={tr("cl.captureSettings", "Capture settings")}>⚙</button>
+    </div>
+  );
+}
+
+// ---------- capture-command settings ----------
+const CAPTURE_API = "/api/extensions/aiti-cmd-log/capture-commands";
+const COMMAND_RE = /^[A-Za-z0-9._+-]+$/;
+
+/** Inline settings card: manage the pi-cmd-log capture whitelist. */
+function CaptureSettings(props: { onClose: () => void }) {
+  const [cfg, setCfg] = useState<any>(null);
+  const [extra, setExtra] = useState<string[]>([]);
+  const [disabled, setDisabled] = useState<string[]>([]);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    getJson(CAPTURE_API)
+      .then((d) => { setCfg(d); setExtra(d.extra || []); setDisabled(d.disabled || []); })
+      .catch((e) => setError(String((e && e.message) || e)));
+  }, []);
+
+  const toggle = (name: string, on: boolean) =>
+    setDisabled((prev) => (on ? prev.filter((x) => x !== name) : [...prev, name]));
+  const add = () => {
+    const name = input.trim();
+    if (!name) return;
+    if (!COMMAND_RE.test(name)) { setError(tr("cl.captureInvalid", "Invalid command name")); return; }
+    setExtra((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    setDisabled((prev) => prev.filter((x) => x !== name));
+    setInput("");
+    setError(null);
+  };
+  const save = () => {
+    setBusy(true);
+    fetch(apiUrl(CAPTURE_API), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ extraCommands: extra, disabledCommands: disabled }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+        props.onClose();
+      })
+      .catch((e) => setError(String((e && e.message) || e)))
+      .finally(() => setBusy(false));
+  };
+
+  const builtin: string[] = Array.isArray(cfg?.builtin) ? cfg.builtin : [];
+  return (
+    <div style={S.settingsCard} onClick={(e: any) => e.stopPropagation()}>
+      <div style={S.row}>
+        <span style={{ fontWeight: 700, fontSize: 11 }}>{tr("cl.captureSettings", "Capture settings")}</span>
+        <div style={{ flex: 1 }} />
+        <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
+      </div>
+      {cfg?.path ? <div style={S.dim as any} title={cfg.path}>{cfg.path}</div> : null}
+      <div style={S.captureGroup}>{tr("cl.captureBuiltin", "Builtin filters")}</div>
+      <div style={S.captureList}>
+        {builtin.map((name) => (
+          <label key={name} style={S.captureItem} title={name}>
+            <input type="checkbox" checked={!disabled.includes(name)} onChange={(e: any) => toggle(name, e.target.checked)} />
+            {name}
+          </label>
+        ))}
+      </div>
+      <div style={S.captureGroup}>{tr("cl.captureExtra", "Custom filters")}</div>
+      <div style={S.captureList}>
+        {extra.length === 0 ? <span style={S.dim}>—</span> : extra.map((name) => (
+          <span key={name} style={S.captureTag}>
+            {name}
+            <button className="cmdlog-btn" style={{ border: "none", background: "none", color: "inherit", cursor: "pointer", padding: 0 }}
+              onClick={() => setExtra((prev) => prev.filter((x) => x !== name))}>✕</button>
+          </span>
+        ))}
+      </div>
+      <div style={S.row}>
+        <input value={input} placeholder={tr("cl.captureAddPlaceholder", "command name")}
+          style={{ ...S.acInput, flex: 1 }} onChange={(e: any) => setInput(e.target.value)}
+          onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+        <button className="cmdlog-btn" style={S.btn} onClick={add}>{tr("cl.captureAdd", "Add")}</button>
+      </div>
+      {error ? <div style={S.err}>{error}</div> : null}
+      <div style={S.row}>
+        <button className="cmdlog-btn" style={S.btn} disabled={busy} onClick={save}>{busy ? "…" : tr("cl.captureSave", "Save")}</button>
+        <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>{tr("cl.captureCancel", "Cancel")}</button>
+      </div>
+      <div style={S.dim}>{tr("cl.captureHint", "New pi sessions pick this up; running sessions keep their set.")}</div>
     </div>
   );
 }
@@ -302,6 +399,7 @@ function Panel(props: { visible?: boolean }) {
   const [session, setSession] = useState("");
   const [commands, setCommands] = useState<any[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The panel follows the chat's CURRENT session: on mount, when the list
   // (re)loads, when the user switches chats, and when the dock re-expands.
@@ -362,6 +460,7 @@ function Panel(props: { visible?: boolean }) {
         value={session}
         onPick={(id: string) => setSession(id)}
         onRefresh={() => { loadSessions(); loadCommands(session); }}
+        onSettings={() => setSettingsOpen((v) => !v)}
       />,
     );
   }
@@ -389,6 +488,7 @@ function Panel(props: { visible?: boolean }) {
   }
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0, padding: "4px 10px 8px" }}>
+      {settingsOpen ? <CaptureSettings onClose={() => setSettingsOpen(false)} /> : null}
       {rows.length ? rows : <div style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>}
     </div>
   );
