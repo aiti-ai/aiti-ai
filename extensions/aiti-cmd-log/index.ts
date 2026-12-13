@@ -207,10 +207,13 @@ async function listCommands(sessionId: string) {
 
 /**
  * Windowed read across an ordered list of files: the concatenation is
- * virtual, so a 1 GB tee log never lands in memory whole.
+ * virtual, so a 1 GB tee log never lands in memory whole. Each file read in
+ * this window is also returned as its own segment, so a viewer can show the
+ * captures separately instead of one merged stream.
  */
 async function readWindow(paths: string[], offset: number, maxChars: number) {
   const parts: string[] = [];
+  const segments: { path: string; bytes: number; start: number; content: string }[] = [];
   let skipped = offset;
   let budget = maxChars;
   let total = 0;
@@ -232,14 +235,16 @@ async function readWindow(paths: string[], offset: number, maxChars: number) {
     try {
       const buf = Buffer.alloc(length);
       const { bytesRead } = await fh.read(buf, 0, length, start);
-      parts.push(buf.subarray(0, bytesRead).toString("utf8"));
+      const content = buf.subarray(0, bytesRead).toString("utf8");
+      parts.push(content);
+      segments.push({ path, bytes: size, start, content });
       budget -= bytesRead;
       used.push(path);
     } finally {
       await fh.close();
     }
   }
-  return { content: parts.join(""), total, paths: used };
+  return { content: parts.join(""), total, paths: used, segments };
 }
 
 async function readOutput(sessionId: string, toolCallId: string, offset: number, maxChars: number) {
@@ -261,6 +266,7 @@ async function readOutput(sessionId: string, toolCallId: string, offset: number,
       ok: true as const,
       source,
       content: win.content,
+      segments: win.segments,
       total: win.total,
       offset,
       nextOffset: offset + win.content.length < win.total ? offset + win.content.length : null,

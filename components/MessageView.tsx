@@ -1503,13 +1503,14 @@ function BashFullLogFooter({ toolCallId, command, sessionId }: { toolCallId: str
   const open = async () => {
     try {
       await ensureExtMaterialized("aiti-cmd-log").catch(() => {});
-      const svc = getExtClientService<{ open?: (p: { cmdId: string; title: string }) => void }>("aiti-cmd-log.openFullLog");
+      const svc = getExtClientService<{ open?: (p: { cmdId: string; title: string; sessionId?: string }) => void }>("aiti-cmd-log.openFullLog");
       if (svc?.open) { svc.open({ cmdId: toolCallId, title: command, sessionId }); return; }
       setHint(t("chat.cmdLogNoExt"));
     } catch {
       setHint(t("chat.cmdLogOpenFailed"));
     }
   };
+  const sessionIdProp = sessionId || undefined;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8, marginLeft: "auto", minWidth: 0 }}>
       <button
@@ -1521,6 +1522,14 @@ function BashFullLogFooter({ toolCallId, command, sessionId }: { toolCallId: str
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></svg>
         {t("chat.cmdLogButton")}
       </button>
+      {sessionId ? (
+        <a
+          href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}`)}
+          download=""
+          title={t("chat.cmdLogDownload")}
+          style={{ display: "inline-flex", alignItems: "center", background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, textDecoration: "none" }}
+        >⤓</a>
+      ) : null}
       {hint ? <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{hint}</span> : null}
     </span>
   );

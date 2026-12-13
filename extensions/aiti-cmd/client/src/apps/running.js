@@ -212,7 +212,7 @@ export function createRunningApp(kit, store, deps) {
       c.sessionId ? h("button", { onClick: (e) => { e.stopPropagation(); openSessionInfo(c.sessionId, c.cwd); }, title: t("cmd.sess.info"), "aria-label": t("cmd.sess.info"), style: { ...btnStyle, padding: "2px 8px" } }, "ⓘ") : null,
       // Full-log window is rendered by aiti-cmd-log; open it through its service.
       // Without that extension installed this button simply does not exist.
-      fullSvc ? h("button", { onClick: (e) => { e.stopPropagation(); try { fullSvc.open({ cmdId: c.id, title: c.cmd }); } catch {} }, title: t("cmd.full.open"), "aria-label": t("cmd.full.open"), style: { ...btnStyle, padding: "2px 8px" } }, t("cmd.full.openShort")) : null,
+      fullSvc ? h("button", { onClick: (e) => { e.stopPropagation(); try { fullSvc.open({ cmdId: c.id, title: c.cmd, sessionId: c.sessionId }); } catch {} }, title: t("cmd.full.open"), "aria-label": t("cmd.full.open"), style: { ...btnStyle, padding: "2px 8px" } }, t("cmd.full.openShort")) : null,
       c.status === "running" && h("button", { onClick: (e) => { e.stopPropagation(); killPiCommand(c.id); }, disabled: piKillBusy.has(c.id), title: piKillBusy.has(c.id) ? t("cmd.k322") : t("cmd.k159"), style: { ...btnStyle, color: "var(--danger, #ef4444)", padding: "2px 8px", opacity: piKillBusy.has(c.id) ? 0.6 : 1, cursor: piKillBusy.has(c.id) ? "wait" : "pointer" } }, piKillBusy.has(c.id) ? "⏳" : "⏹"),
     );
     };

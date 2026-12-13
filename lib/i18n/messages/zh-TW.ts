@@ -910,6 +910,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.cmdLogButton": "Log",
     "chat.cmdLogNoExt": "Command log extension (aiti-cmd-log) is not installed",
     "chat.cmdLogOpenFailed": "Could not open the full log",
+  "chat.cmdLogDownload": "Download the full log",
     "chat.operationAborted": "已中止",
     "chat.truncatedByOutputLimit": "回覆因達到模型輸出長度上限而被截斷。傳送一則後續訊息以繼續。",
     "chat.truncatedWithoutAnswer": "輸出在產生正文前就達到了上限：額度被思考或接近佔滿的上下文耗盡。再傳訊息很可能再次截斷。請先壓縮上下文，或降低思考檔位。",
