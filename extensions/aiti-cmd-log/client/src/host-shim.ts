@@ -74,6 +74,19 @@ export function t(key: string, params?: Record<string, unknown>): string {
   const fn = _ctx?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined;
   return typeof fn === "function" ? fn(key, params) : key;
 }
+type SessionSnapshot = { sessionId?: string | null };
+
+/** Session-state snapshot service ("pi-web.session"): get() = imperative snapshot. */
+export function sessionSnapshot(): SessionSnapshot | undefined {
+  const svc = getExtService<{ get?: () => SessionSnapshot }>("pi-web.session");
+  try { return svc?.get?.(); } catch { return undefined; }
+}
+/** Subscribe to session-state changes (session switches included); returns unsubscribe. */
+export function subscribeSession(cb: (snap: SessionSnapshot) => void): (() => void) | null {
+  const svc = getExtService<{ subscribe?: (cb: (snap: SessionSnapshot) => void) => () => void }>("pi-web.session");
+  try { return svc?.subscribe?.(cb) ?? null; } catch { return null; }
+}
+
 /** getExtService(name): another extension's registered client service (undefined when absent). */
 export function getExtService<T = unknown>(name: string): T | undefined {
   const fn = _ctx?.getExtService as ((name: string) => T | undefined) | undefined;

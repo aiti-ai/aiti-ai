@@ -15,8 +15,9 @@
  * its own paths.ts with the same semantics).
  */
 import { promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { Readable } from "node:stream";
+import { buildZip } from "./zip.js";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
@@ -407,6 +408,23 @@ export default {
           "cache-control": "no-store",
         };
         if (!paths.length) return new Response(String(entry.outputPreview ?? ""), { headers });
+
+        // Multiple captures (e.g. `x | head -5 | tee` chains): a zip keeps each
+        // tee file separate and ordered. Built in memory on purpose — multi-tee
+        // commands are rare and their captures are small; the single-file path
+        // below stays streamed for arbitrarily large logs.
+        if (paths.length >= 2) {
+          const entries = paths.map((path, i) => ({ name: `${i + 1}-${basename(path)}`, data: readFileSync(path) }));
+          const zip = buildZip(entries);
+          return new Response(new Uint8Array(zip), {
+            headers: {
+              ...headers,
+              "content-type": "application/zip",
+              "content-disposition": `attachment; filename="cmdlog-${safeId}.zip"`,
+            },
+          });
+        }
+
         async function* concat() {
           for (const path of paths) {
             const stream = createReadStream(path);
