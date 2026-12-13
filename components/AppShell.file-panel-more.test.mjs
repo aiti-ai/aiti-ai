@@ -10,7 +10,7 @@ const shared = readFileSync(path.join(root, "lib/file-recents-shared.ts"), "utf8
 const client = readFileSync(path.join(root, "lib/file-recents-client.ts"), "utf8");
 
 test("the more button sits between expand and hide-panel in the right panel header", () => {
-  const idxExpand = source.indexOf("className=\"file-panel-expand-button\"");
+  const idxExpand = source.indexOf("file-panel-expand-button");
   const idxMore = source.indexOf("data-panel-more-button=\"1\"");
   const idxHide = source.indexOf("onClick={() => setRightPanelOpen(false)}", idxMore);
   assert.ok(idxExpand >= 0 && idxMore > idxExpand && idxHide > idxMore, "header order: expand < more < hide");

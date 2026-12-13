@@ -141,16 +141,14 @@ import { registerHostApi } from "@/lib/ext/host-api";
 import { HOST_COMPOSER_SERVICE, HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
 import { setContextValue } from "@/lib/ext/contexts";
 import { openImageInEditorViewer } from "./editor-image-preview.ts";
-import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog.tsx";
+import type { ProjectTrustFailure } from "./ProjectTrustDialog.tsx";
 import { ConnectionBanner } from "./ConnectionBanner.tsx";
 // 上游 SessionSidebarControl/SelectSessionOptions 仅类型引用：组件本体走下方
 // SessionSidebarLazy 动态加载（接管态不进主包），type-only import 运行时擦除、无打包代价。
 import type { SelectSessionOptions, SessionSidebarControl } from "./SessionSidebar.tsx";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar.tsx";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator.tsx";
-import { SystemPromptPanel } from "./SystemPromptPanel.tsx";
-import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel.tsx";
-import { AgentSessionPanel } from "./AgentSessionPanel.tsx";
+import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel.tsx";
 import { DebugPanelBoundary } from "./DebugPanelBoundary.tsx";
 import { SubagentViewer } from "./SubagentViewer.tsx";
 import { SessionChatPanel } from "./SessionChatPanel.tsx";
@@ -162,6 +160,7 @@ import { LongLivedUiTab } from "./LongLivedUiTab.tsx";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
+
 import { useTheme } from "@/hooks/useTheme";
 import { usePanelScale } from "@/hooks/usePanelScale";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
@@ -264,6 +263,16 @@ import { claimDoneChime } from "@/lib/done-chime";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
+
+// Lazy-load default-closed heavy panels (xterm, FileViewer, Settings, Debug, etc.)
+// so the initial `/` route avoids parsing and shipping their bundles until opened.
+const FileViewer = dynamic(() => import("./FileViewer").then((mod) => mod.FileViewer), { ssr: false });
+const SettingsPanel = dynamic(() => import("./SettingsPanel").then((mod) => mod.SettingsPanel), { ssr: false });
+const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog").then((mod) => mod.ProjectTrustDialog), { ssr: false });
+const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod) => mod.SystemPromptPanel), { ssr: false });
+const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
+const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false });
+const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -6151,11 +6160,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                     };
                     const totalActiveMs = sessionStats.totalActiveMs ?? 0;
                     const ws = selectedSession;
-                    const sessionRows = [
+                    // A fork links back to its origin while that session still exists.
+                    const forkOriginId = ws?.relation?.kind === "fork" ? ws.relation.originSessionId : undefined;
+                    const forkParent = forkOriginId ? sessionCatalog.find((s) => s.id === forkOriginId) : undefined;
+                    const sessionRows: { label: string; value: string; copyField: SessionCopyField | null; onOpen?: () => void }[] = [
                        ...(sessionStats.sessionName ? [{ label: translate("session.name"), value: sessionStats.sessionName, copyField: null }] : []),
                        { label: translate("session.file"), value: sessionStats.sessionFile ?? translate("session.inMemory"), copyField: "file" as const },
                        { label: translate("session.id"), value: sessionStats.sessionId, copyField: "id" as const },
                        ...(totalActiveMs > 0 ? [{ label: translate("session.totalActive"), value: formatDuration(totalActiveMs), copyField: null }] : []),
+                       ...(forkParent ? [{ label: translate("session.forkedFrom"), value: sessionTitle(forkParent), copyField: null, onOpen: () => handleSelectSession(forkParent) }] : []),
                     ];
                     const projectRows = [
                       ...(ws ? [{ label: translate("session.projectDir"), value: ws.projectRoot ?? ws.cwd, copyField: "projectDir" as const }] : []),
@@ -6385,13 +6398,19 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                           {sessionRows.map((row) => (
                             <div key={`session-info:${row.label}`} style={{ display: "contents" }}>
                               <div style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>{row.label}</div>
-                              <div style={{
-                                color: "var(--text-muted)",
-                                minWidth: 0,
-                                overflowWrap: "anywhere",
-                                wordBreak: "break-word",
-                                whiteSpace: "normal",
-                              }}>{row.value}</div>
+                              {row.onOpen ? (
+                                <button type="button" className="session-info-link" onClick={row.onOpen}>
+                                  {row.value}
+                                </button>
+                              ) : (
+                                <div style={{
+                                  color: "var(--text-muted)",
+                                  minWidth: 0,
+                                  overflowWrap: "anywhere",
+                                  wordBreak: "break-word",
+                                  whiteSpace: "normal",
+                                }}>{row.value}</div>
+                              )}
                               <div>{row.copyField ? copyButton(row.copyField, row.value) : null}</div>
                             </div>
                           ))}
@@ -6777,7 +6796,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           </div>
           <button
             type="button"
-            className="file-panel-expand-button"
+            className="right-panel-header-button file-panel-expand-button"
             onClick={handleRightPanelExpandToggle}
             aria-controls="file-panel"
             aria-pressed={rightPanelSizeMode !== "dock"}
@@ -6839,14 +6858,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             aria-expanded={rightPanelOpen}
             title={translate("files.hidePanel")}
             aria-label={translate("files.hidePanel")}
-            style={{
-              display: "flex", alignItems: "center", justifyContent: "center",
-              width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-              background: "var(--bg-selected)", border: "none", borderLeft: "1px solid var(--border)",
-              color: "var(--text)", cursor: "pointer", flexShrink: 0,
-            }}
-            onMouseEnter={(event) => { event.currentTarget.style.color = "var(--accent)"; }}
-            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+            className="right-panel-header-button"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />

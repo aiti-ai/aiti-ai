@@ -9,17 +9,16 @@
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { createAgentSessionServices, getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { invalidateModelsCache, withModelRuntimeError, type ModelsData } from "@/lib/models-cache";
 import { orderSelectorModels, resolveVisibleModels, selectInitialModelScope, filterDisabledFromScope } from "@/lib/model-scope";
-import { projectTrustReloadOptions } from "@/lib/project-trust";
+import { createSettingsManagerForCwd, getModelRuntimeForCwd } from "@/lib/model-runtime";
 import { readModelsConfig } from "@/lib/models-config-store";
 import { annotateVisibleModels, comboModelEntries, formatModelCostHint, mergeComboModels, parseModelCheckState, type AvailKind } from "@/lib/model-visibility";
 import { migrateEnabledModelsOnce } from "@/lib/models-migrate-enabled";
 import { applyDisabledModels, readDisabledModels } from "@/lib/models-disabled";
-import { llamaCppExtension } from "@/lib/pi-sdk-internals";
-import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
+import { providerDisplayNames, withDeferredProviderModels } from "@/lib/deferred-provider-models";
 
 /** Probed/runtime availability state of the model-check extension (state.json on disk).
  *  Returns provider/model → availability. Display hints only (429/errors); never used
@@ -52,36 +51,29 @@ export async function loadModelsData(
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
 
   const agentDir = getAgentDir();
-  // Gate untrusted project extensions: enumerating models still imports and
-  // runs a repository's .pi/extensions factories, so honor project trust here
-  // too (see lib/project-trust.ts, #236).
-  const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
-  const services = await createAgentSessionServices({
-    cwd,
-    agentDir,
-    resourceLoaderOptions: { extensionFactories: [llamaCppExtension] },
-    ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
-  });
-  const modelError = services.modelRuntime.getError();
-  const settings: SettingsManager = services.settingsManager;
-  await rememberProviderModels(services.modelRuntime);
+  // Gate untrusted project extensions and settings before picking or building
+  // a ModelRuntime (`createSettingsManagerForCwd`, `getModelRuntimeForCwd`),
+  // and reuse the process-shared runtime for ordinary folders (upstream #2066).
+  const settings: SettingsManager = createSettingsManagerForCwd(cwd, agentDir);
+  const modelRuntime = await getModelRuntimeForCwd(cwd, settings, agentDir);
+  const modelError = modelRuntime.getError();
   // One-time bridge from pi's `enabledModels` allowlist (whitelist: newly installed models are
   // hidden by default) to the panel's `disabledModels` denylist (everything on unless disabled).
   // Only runs when the user actually has the allowlist configured; never creates the denylist.
   // Escape hatch for tests / diagnostics: keep the legacy allowlist without migrating.
   const migrationDisabled = process.env.PI_WEB_DISABLE_ENABLED_MIGRATION === "1";
   if (!migrationDisabled && (settings.getGlobalSettings().enabledModels?.length || settings.getProjectSettings().enabledModels?.length)) {
-    const migrationModels = await withDeferredProviderModels(services.modelRuntime).getAvailable();
+    const migrationModels = await withDeferredProviderModels(modelRuntime).getAvailable();
     const comboRefs = comboModelEntries((readModelsConfig().providers ?? {}) as Record<string, unknown>);
     const report = await migrateEnabledModelsOnce({ settings, models: [...migrationModels, ...comboRefs] });
     // The allowlist changed under every cwd: drop cached lists (this loader's result included).
     if (report) invalidateModelsCache();
   }
-  const providerNames = providerDisplayNames(services.modelRuntime);
+  const providerNames = providerDisplayNames(modelRuntime);
   // `enabledModels` supports globs and fuzzy patterns, so resolve it the same
   // way the CLI does instead of comparing pattern strings literally (#307).
   const scope = await resolveVisibleModels(
-    withDeferredProviderModels(services.modelRuntime),
+    withDeferredProviderModels(modelRuntime),
     scopeAll ? undefined : settings.getEnabledModels(),
   );
   // The `disabledModels` denylist (models.json top level) is a display layer only: disabled
