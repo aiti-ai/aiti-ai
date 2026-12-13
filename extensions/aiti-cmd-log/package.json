@@ -13,7 +13,7 @@
     "en": "The part tail ate is still here."
   },
   "scripts": {
-    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('client/src/aiti-cmd-log-client.mjs','dist/aiti-cmd-log-client.mjs')\""
+    "build:client": "node tools/build-client.mjs"
   },
   "piWeb": {
     "protocol": "1.0",
@@ -55,5 +55,8 @@
     "logs",
     "debugging",
     "aiti-cmd"
-  ]
+  ],
+  "devDependencies": {
+    "vite": "^6.4.3"
+  }
 }

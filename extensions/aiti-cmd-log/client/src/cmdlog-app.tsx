@@ -1,0 +1,374 @@
+/**
+ * aiti-cmd-log · client app (JSX + TS, vite lib build).
+ *
+ * Two faces on the ext-float-dock system:
+ *   - dock face: sidebarBlockItem → DockBody section chrome (left sidebar /
+ *     right panel / float, user-movable via the ⇱/⋮ zone menus), rendering the
+ *     session → command list → full-output browser;
+ *   - follow window: dialogs slot with a data-ext-float panel (aiti-float adds
+ *     maximize + small-screen fullscreen; drag/resize/geometry persistence are
+ *     host-side). Opened through the aiti-cmd-log.openFullLog client service —
+ *     aiti-cmd's running rows carry the open button only when this service
+ *     exists (no extension, no button). Never auto-opens.
+ */
+import { useState, useEffect, useRef, apiUrl, getExtService, t as trRaw } from "./host-shim";
+import {
+  declareDockZones, isSidebarDockState, readBlockDismissed, seedBlockCollapsedDefault,
+  seedDockDefault, sidebarZoneOf, usePresent, FLOAT_INSTALLED_EVENT,
+} from "@aiti-ai/ext-shared/ext-float-dock";
+
+export const CL_KEY = "aiti-cmd-log:panel";
+export const CL_ZONE = sidebarZoneOf(CL_KEY);
+const DOCK_STACK_SERVICE = "aiti-float.dockstack";
+
+export function tr(key: string, fallback?: string): string {
+  const v = trRaw(key);
+  return v && v !== key ? v : fallback || key;
+}
+
+// ---------- module-level window store (the follow window's open state) ----------
+const winState: { open: boolean; cmdId: string | null; title: string } = { open: false, cmdId: null, title: "" };
+const winListeners = new Set<() => void>();
+function winNotify(): void {
+  for (const fn of winListeners) { try { fn(); } catch { /* one bad listener must not break the rest */ } }
+}
+export function winOpen(payload: { cmdId?: unknown; title?: unknown }): void {
+  winState.open = true;
+  winState.cmdId = payload?.cmdId ? String(payload.cmdId) : null;
+  winState.title = payload?.title ? String(payload.title) : "";
+  winNotify();
+}
+function winClose(): void {
+  if (!winState.open) return;
+  winState.open = false;
+  winNotify();
+}
+
+// ---------- formatting helpers ----------
+function fmtBytes(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+function fmtTime(ts?: string): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (x: number) => String(x).padStart(2, "0");
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+async function getJson(url: string): Promise<any> {
+  const res = await fetch(apiUrl(url), { cache: "no-store" });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+  return body;
+}
+
+// ---------- shared style tokens ----------
+const S = {
+  row: { display: "flex", alignItems: "center", gap: 6, minHeight: 24 },
+  select: { flex: 1, minWidth: 0, background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "2px 4px", fontSize: 12 },
+  list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
+  item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid var(--border, rgba(128,128,128,0.18))", background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
+  cmd: { fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+  meta: { display: "flex", gap: 6, alignItems: "center", opacity: 0.65, fontSize: 11, flexWrap: "wrap" },
+  badge: { borderRadius: 3, padding: "0 4px", border: "1px solid currentColor", fontSize: 10 },
+  ok: { color: "var(--green, #46a758)" } as Record<string, unknown>,
+  err: { color: "var(--red, #e5484d)" } as Record<string, unknown>,
+  dim: { opacity: 0.6, fontSize: 11 },
+  pre: { margin: 0, fontFamily: "var(--font-mono, monospace)", fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 280, overflowY: "auto", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 6, borderRadius: 6 },
+  btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer" },
+  winMask: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 },
+  winPanel: { width: "860px", maxWidth: "96vw", height: "82vh", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: 12, background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit", boxShadow: "0 20px 60px rgba(0,0,0,0.35)", overflow: "hidden" },
+  winTitlebar: { display: "flex", alignItems: "center", gap: 8, padding: "4px 10px", borderBottom: "1px solid var(--border)", flexShrink: 0, minHeight: 30 },
+  winTitle: { fontSize: 13, fontWeight: 700, flexShrink: 0 },
+  winSubtitle: { fontSize: 12, color: "var(--text-muted)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono, monospace)" },
+  winBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6, padding: "6px 10px 10px", overflow: "hidden" },
+  winHeader: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0, fontSize: 12 },
+  winPre: { flex: 1, minHeight: 0, margin: 0, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 8, borderRadius: 6, fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+};
+
+// ---------- inline output (dock panel) ----------
+function OutputView(props: { session: string; toolCallId: string; onClose: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (offset: number) => {
+    setBusy(true);
+    getJson(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.session)}&toolCallId=${encodeURIComponent(props.toolCallId)}&offset=${offset || 0}`)
+      .then((d) => setData((prev: any) => (prev && offset > 0 ? { ...d, content: prev.content + d.content } : d)))
+      .catch((e) => setError(String((e && e.message) || e)))
+      .finally(() => setBusy(false));
+  };
+
+  useEffect(() => { load(0); }, [props.session, props.toolCallId]);
+
+  const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
+  return (
+    <div style={{ ...S.row, borderTop: "1px solid var(--border, rgba(128,128,128,0.2))", marginTop: 3, paddingTop: 4, flexDirection: "column", alignItems: "stretch", gap: 4, cursor: "default" }} onClick={(e: any) => e.stopPropagation()}>
+      <div style={S.row}>
+        <span style={{ fontWeight: 600, flex: 1, fontSize: 11 }}>{tr("cl.output", "Output")}</span>
+        {data ? <span style={S.dim}>{`${sourceLabel} · ${fmtBytes(data.total)}`}</span> : null}
+        <button style={S.btn} onClick={() => load(0)}>{busy ? "…" : tr("cl.refresh", "Refresh")}</button>
+        <button style={S.btn} onClick={props.onClose}>✕</button>
+      </div>
+      {error ? <div style={S.err}>{error}</div> : null}
+      {data ? <pre style={S.pre}>{data.content || ""}</pre> : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
+      {data && data.nextOffset != null
+        ? <button style={S.btn, { ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
+        : null}
+    </div>
+  );
+}
+
+// ---------- dock panel body ----------
+function Panel() {
+  const [sessions, setSessions] = useState<any[] | null>(null);
+  const [session, setSession] = useState("");
+  const [commands, setCommands] = useState<any[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadSessions = () => {
+    getJson("/api/extensions/aiti-cmd-log/sessions")
+      .then((d) => {
+        setSessions(d.sessions || []);
+        setSession((prev: string) => prev || (d.sessions && d.sessions[0] && d.sessions[0].id) || "");
+      })
+      .catch((e) => setError(String((e && e.message) || e)));
+  };
+  const loadCommands = (sid: string) => {
+    if (!sid) return;
+    setCommands(null);
+    getJson(`/api/extensions/aiti-cmd-log/commands?session=${encodeURIComponent(sid)}`)
+      .then((d) => setCommands(d.commands || []))
+      .catch((e) => setError(String((e && e.message) || e)));
+  };
+
+  useEffect(() => { loadSessions(); }, []);
+  useEffect(() => { setOpenId(null); loadCommands(session); }, [session]);
+
+  const rows: any[] = [];
+  if (sessions && sessions.length) {
+    rows.push(
+      <div style={S.row} key="session">
+        <span style={S.dim}>{tr("cl.session", "Session")}</span>
+        <select style={S.select} value={session} onChange={(e: any) => setSession(e.target.value)}>
+          {sessions.map((s: any) => <option key={s.id} value={s.id}>{`${s.id.slice(0, 8)} · ${s.commands} · ${fmtTime(s.lastTs)}`}</option>)}
+        </select>
+        <button style={S.btn} onClick={() => { loadSessions(); loadCommands(session); }}>{tr("cl.refresh", "Refresh")}</button>
+      </div>,
+    );
+  }
+  if (error) rows.push(<div key="err" style={S.err}>{error}</div>);
+  if (commands === null && session) rows.push(<div key="loading" style={S.dim}>{tr("cl.loading", "Loading…")}</div>);
+  if (commands && !commands.length) rows.push(<div key="empty" style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>);
+  for (const c of commands || []) {
+    const open = openId === c.toolCallId;
+    rows.push(
+      <div key={c.toolCallId} style={S.item(open)} onClick={() => setOpenId(open ? null : c.toolCallId)}>
+        <div style={S.cmd} title={c.command}>{`${c.index}. ${c.command}`}</div>
+        <div style={S.meta}>
+          <span style={c.isError ? S.err : S.ok}>{`exit ${c.exitCode ?? "?"}`}</span>
+          {c.durationMs != null ? <span>{`${c.durationMs}ms`}</span> : null}
+          {c.hasTee ? <span style={S.badge}>{`${tr("cl.tee", "tee")} ${fmtBytes(c.teeBytes)}`}</span> : null}
+          {c.truncated ? <span style={S.badge}>{tr("cl.truncated", "truncated")}</span> : null}
+          <span>{fmtTime(c.ts)}</span>
+        </div>
+        {open ? <OutputView session={session} toolCallId={c.toolCallId} onClose={() => setOpenId(null)} /> : null}
+      </div>,
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0, padding: "2px 0" }}>
+      {rows.length ? rows : <div style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>}
+    </div>
+  );
+}
+
+/** Dock face — unified DockBody chrome; renders only while docked (left sidebar / right panel / float). */
+export function CmdLogDockFace() {
+  const st = usePresent(CL_KEY);
+  if (!isSidebarDockState(st)) return null;
+  return (
+    <DockBodyHost>
+      <Panel />
+    </DockBodyHost>
+  );
+}
+
+// DockBody needs the ext-float-dock import at module level; keep it here so the
+// dock face only pays for it when docked (same split as sysmon's app file).
+import { DockBody } from "@aiti-ai/ext-shared/ext-float-dock";
+function DockBodyHost(props: { children?: unknown }) {
+  return (
+    <DockBody itemKey={CL_KEY} title={tr("cl.dock.title", "Command log")} chrome="section" kind="dockable"
+      zones={[CL_ZONE, "right-panel"]} defaultZone={CL_ZONE}>
+      {props.children}
+    </DockBody>
+  );
+}
+
+// ---------- follow window (opened via the openFullLog service) ----------
+function FullLogWindow() {
+  return (
+    <div style={S.winMask}>
+      <div data-ext-float="1" data-ext-float-w="860" data-ext-float-h="600" data-ext-float-full="1"
+        style={S.winPanel} onClick={(e: any) => e.stopPropagation()}>
+        <div style={S.winTitlebar}>
+          <span style={S.winTitle}>{tr("cl.win.title", "Full log")}</span>
+          <span title={winState.title || winState.cmdId || ""} style={S.winSubtitle}>$ {winState.title || winState.cmdId}</span>
+          <button style={S.btn} onClick={winClose} aria-label="Close">✕</button>
+        </div>
+        <div style={S.winBody}>
+          <FollowView cmdId={winState.cmdId || ""} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const FOLLOW_WINDOW_BYTES = 262144;
+const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
+
+function FollowView(props: { cmdId: string }) {
+  const [meta, setMeta] = useState<any>(null);
+  const [ended, setEnded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const preRef = useRef<HTMLPreElement | null>(null);
+  const ref = useRef({ shown: 0, head: 0, total: 0, busy: false, source: "", seq: 0 });
+
+  const appendText = (s: string) => {
+    const pre = preRef.current;
+    if (!pre || !s) return;
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+    pre.appendChild(document.createTextNode(s));
+    let overflow = pre.textContent.length - BUFFER_CAP_CHARS;
+    while (overflow > 0 && pre.firstChild) {
+      const node = pre.firstChild;
+      const len = node.textContent.length;
+      if (len <= overflow) { pre.removeChild(node); overflow -= len; } else { node.textContent = node.textContent.slice(overflow); overflow = 0; }
+    }
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+  };
+  const prependText = (s: string) => {
+    const pre = preRef.current;
+    if (!pre || !s) return;
+    const before = pre.scrollHeight - pre.scrollTop;
+    pre.insertBefore(document.createTextNode(s), pre.firstChild);
+    pre.scrollTop = pre.scrollHeight - before;
+  };
+
+  const getJson = (offset: number, maxChars: number) =>
+    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}`);
+  function getJsonUrl(url: string): Promise<any> {
+    return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+      return body;
+    });
+  }
+
+  const loadTail = () => {
+    const st = ref.current;
+    const seq = ++st.seq;
+    st.busy = true;
+    getJson(0, 2)
+      .then((d0) => {
+        if (seq !== st.seq) return;
+        st.total = d0.total || 0;
+        st.source = d0.source;
+        setMeta(d0);
+        const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
+        return getJson(start, FOLLOW_WINDOW_BYTES).then((d1) => {
+          if (seq !== st.seq) return;
+          const pre = preRef.current;
+          if (pre) pre.textContent = "";
+          st.shown = start + (d1.content || "").length;
+          st.head = start;
+          appendText(d1.content || "");
+          setError(null);
+        });
+      })
+      .catch((e) => setError(String((e && e.message) || e)))
+      .finally(() => { st.busy = false; });
+  };
+
+  useEffect(() => {
+    loadTail();
+    const topic = `cmd-${props.cmdId}`;
+    const sub = getExtService("aiti-event-bus.subscribe-topics");
+    let off: (() => void) | null = null;
+    if (typeof sub === "function") {
+      const s = sub((f: any) => {
+        const st = ref.current;
+        if (f.evt === "fulllog") {
+          const offset = typeof f.offset === "number" ? f.offset : st.shown;
+          const data = String(f.data ?? "");
+          if (offset > st.shown) { if (!st.busy) loadTail(); return; }
+          if (offset + data.length <= st.shown) return;
+          appendText(data.slice(Math.max(0, st.shown - offset)));
+          st.shown = offset + data.length;
+        } else if (f.evt === "exit") {
+          setEnded(true);
+          // Re-tail once: a missed frame (or a quiet update tap) would otherwise
+          // freeze the view short of the end.
+          if (!st.busy) loadTail();
+        }
+      }, [topic]);
+      off = () => { try { s.off(); } catch { /* already gone */ } };
+    }
+    return () => { if (off) off(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cmdId]);
+
+  const st = ref.current;
+  const sourceLabel = meta
+    ? meta.source === "live" ? tr("cl.full.sourceLive")
+      : meta.source === "index" ? tr("cl.full.sourceIndex")
+        : tr("cl.full.sourceMemory")
+    : "";
+  return (
+    <>
+      <div style={S.winHeader}>
+        {meta ? <span style={S.dim}>{sourceLabel}</span> : null}
+        {meta ? <span style={S.dim}>{`${fmtBytes(meta.total || 0)}`}</span> : null}
+        {ended
+          ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
+          : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
+        <div style={{ flex: 1 }} />
+        {st.head > 0
+          ? <button style={S.btn} onClick={() => {
+              const s = ref.current;
+              if (s.busy) return;
+              s.busy = true;
+              const start = Math.max(0, s.head - FOLLOW_WINDOW_BYTES);
+              getJson(start, s.head - start)
+                .then((d) => { prependText(d.content || ""); s.head = start; })
+                .catch((e) => setError(String((e && e.message) || e)))
+                .finally(() => { s.busy = false; });
+            }}>{tr("cl.full.moreEarlier")}</button>
+          : null}
+        <a href={apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download`)} download=""
+          title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" } as any}>⤓</a>
+      </div>
+      {error ? <div style={S.err}>{error}</div> : null}
+      <pre ref={preRef} style={S.winPre} />
+    </>
+  );
+}
+
+/** Host-mounted dialogs slot: renders nothing until the service opens the window. */
+export function FullLogWindowSlot() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n: number) => n + 1);
+    winListeners.add(fn);
+    return () => { winListeners.delete(fn); };
+  }, []);
+  if (!winState.open || !winState.cmdId) return null;
+  return <FullLogWindow key={winState.cmdId} />;
+}
