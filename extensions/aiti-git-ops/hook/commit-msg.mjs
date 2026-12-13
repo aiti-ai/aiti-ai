@@ -54,6 +54,11 @@ import { createHash } from "node:crypto";
                   
                                                                                       
                         
+                                                                         
+                                                                                    
+                           
+                                                                                         
+                             
                                                                            
                                
                                                                
@@ -86,6 +91,8 @@ import { createHash } from "node:crypto";
                   
                                                                              
                       
+                                                                               
+                        
  
 
                               
@@ -110,6 +117,8 @@ export const DEFAULT_COMMIT_RULE             = {
   layout: "auto",
   pattern: DEFAULT_COMMIT_PATTERN,
   skipSources: ["merge", "squash"],
+  allowPrefixes: [],
+  allowAutoCommits: true,
   requireNeedsSession: true,
   trailerKey: "Refs",
   reinsert: false,
@@ -332,6 +341,30 @@ export function mergeTrailer(message        , trailerKey        , refs          
 
 /* ───────────────────────────── apply (the single decision point) ───────────────────────────── */
 
+/** First line of the message (trimmed); empty string when the message is blank. */
+function firstLineOf(message        )         {
+  const s = String(message || "");
+  const nl = s.indexOf("\n");
+  return (nl >= 0 ? s.slice(0, nl) : s).trim();
+}
+
+/**
+ * Content exemptions (yunxiao enforcement alignment, plan §2.3):
+ * `Merge `/`Revert ` auto commits (allowAutoCommits, default true) and any
+ * `allowPrefixes` hit on the first line. Exempted commits pass through:
+ * no injection, no blocking — the commit message is considered fine as-is.
+ */
+export function isExempted(message        , rule            )          {
+  const first = firstLineOf(message);
+  if (!first) return false;
+  if (rule.allowAutoCommits !== false && /^(Merge |Revert )/.test(first)) return true;
+  for (const prefix of rule.allowPrefixes || []) {
+    const p = String(prefix || "").trim();
+    if (p && first.startsWith(p)) return true;
+  }
+  return false;
+}
+
 export function applyCommitPolicy(input            )              {
   const { message, items, source, hasSession } = input;
   const rule = input.rule && typeof input.rule === "object" ? input.rule : null;
@@ -343,6 +376,10 @@ export function applyCommitPolicy(input            )              {
   const skip = (rule.skipSources || []).map((s) => String(s).toLowerCase());
   if (source && skip.includes(String(source).toLowerCase())) {
     return { ...base, note: `skipped source:${source}` };
+  }
+  // Content exemptions (auto commits / allowPrefixes): the message is already fine as-is.
+  if (isExempted(message, rule)) {
+    return { ...base, note: "exempt commit (auto/prefix) — left untouched" };
   }
 
   const enforceWithoutSession = rule.mode === "require" && rule.requireNeedsSession === false;
@@ -432,6 +469,16 @@ export function validateRule(rule                                        )      
     if (!Array.isArray(rule.skipSources) || rule.skipSources.some((s) => typeof s !== "string")) {
       errors.push("skipSources must be an array of strings");
     }
+  }
+  if (rule.allowPrefixes !== undefined) {
+    if (!Array.isArray(rule.allowPrefixes) || rule.allowPrefixes.some((s) => typeof s !== "string")) {
+      errors.push("allowPrefixes must be an array of strings");
+    } else if (rule.allowPrefixes.some((s) => String(s).length > 80)) {
+      errors.push("allowPrefixes entries are too long (max 80 each)");
+    }
+  }
+  if (rule.allowAutoCommits !== undefined && typeof rule.allowAutoCommits !== "boolean") {
+    errors.push("allowAutoCommits must be a boolean");
   }
   return { ok: errors.length === 0, errors };
 }

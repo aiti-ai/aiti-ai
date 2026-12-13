@@ -33,6 +33,10 @@ export function normalizeRuleInput(input: Partial<CommitRule> | null | undefined
     layout: LAYOUTS.includes(raw.layout as CommitLayout) ? (raw.layout as CommitLayout) : DEFAULT_COMMIT_RULE.layout,
     pattern: typeof raw.pattern === "string" && raw.pattern.trim() ? raw.pattern.trim() : DEFAULT_COMMIT_RULE.pattern,
     skipSources: Array.isArray(raw.skipSources) ? raw.skipSources.map(String) : [...DEFAULT_COMMIT_RULE.skipSources],
+    allowPrefixes: Array.isArray(raw.allowPrefixes)
+      ? raw.allowPrefixes.map((s) => String(s).trim()).filter(Boolean)
+      : [],
+    allowAutoCommits: raw.allowAutoCommits !== false,
     requireNeedsSession: raw.requireNeedsSession !== false,
     trailerKey: typeof raw.trailerKey === "string" && raw.trailerKey.trim() ? raw.trailerKey.trim() : DEFAULT_COMMIT_RULE.trailerKey,
     reinsert: raw.reinsert === true,
