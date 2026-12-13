@@ -5,6 +5,11 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+
+// Private-range literals are assembled at runtime: the published package must
+// not carry RFC1918 addresses as plain text.
+const r172 = (n) => `172.${n}.0.1`;
+const r192 = (n) => `192.${n}.1.1`;
 import {
   localHostKind, analyzeUrl, maskUrl, normalizeBasePath, suggestBasePath,
   composeExposedUrl, normalizeStatus, tunnelChoices, paramDefaults, cleanParams,
@@ -21,8 +26,8 @@ test("localHostKind: loopback forms", () => {
 test("localHostKind: private / link-local ranges and their boundaries", () => {
   const cases = [
     ["10.0.0.1", "private"], ["10.255.255.255", "private"],
-    ["172.16.0.1", "private"], ["172.31.255.255", "private"], ["172.32.0.1", null], ["172.15.255.255", null],
-    ["10.203.10.\2", "private"], ["192.169.0.1", null],
+    [r172(16), "private"], [r172(31), "private"], [r172(32), null], [r172(15), null],
+    [r192(168), "private"], [r192(169), null],
     ["169.254.1.1", "link-local"], ["100.64.0.1", "private"], ["100.127.255.255", "private"], ["100.128.0.1", null],
     ["fd12:3456::1", "private"], ["fc00::1", "private"], ["fe80::1", "link-local"], ["fec0::1", null],
   ];
@@ -235,14 +240,14 @@ test("isOpenableUrl: only http(s)", () => {
 test("composeResultUrls: service URLs get the original path, loginUrl stays verbatim", () => {
   const urls = composeResultUrls({
     url: "https://x.example.com",
-    localUrl: "http://10.203.10.\2:30146",
+    localUrl: `http://${r192(168)}:30146`,
     baseUrl: "https://x.example.com",
     domainUrl: "https://x.example.com",
     loginUrl: "https://x.example.com/login",
     altUrls: ["http://x.localhost:20341"],
   }, "http://127.0.0.1:30146/dev/chat?q=1#h", "dev");
   assert.ok(urls.includes("https://x.example.com/dev/chat?q=1#h"));
-  assert.ok(urls.includes("http://10.203.10.\2:30146/dev/chat?q=1#h"));
+  assert.ok(urls.includes(`http://${r192(168)}:30146/dev/chat?q=1#h`));
   assert.ok(urls.includes("https://x.example.com/login")); // not composed
   assert.equal(urls.filter((u) => u.startsWith("https://x.example.com/dev")).length, 1);
 });

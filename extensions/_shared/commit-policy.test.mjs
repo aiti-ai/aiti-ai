@@ -244,21 +244,21 @@ test("validateRule: mode/layout/template/pattern checks", () => {
 /* ── rule chain (§6.1) ── */
 
 test("buildRuleChain: repo first, gated meta second, deepest ancestor third", () => {
-  const rules = new Set(["/r", "/home/w/aiti-dev", "/home/w"]);
+  const rules = new Set(["/r", "/home/w/acme-repo", "/home/w"]);
   const chain = buildRuleChain({
     repoKey: "/r",
-    sessionCwd: "/home/w/aiti-dev",
+    sessionCwd: "/home/w/acme-repo",
     hasRule: (s) => rules.has(s),
     isManaged: () => true,
   });
-  assert.deepEqual(chain, ["/r", "/home/w/aiti-dev", "/home/w"]);
+  assert.deepEqual(chain, ["/r", "/home/w/acme-repo", "/home/w"]);
 });
 
 test("buildRuleChain: meta tier skipped when the repo is not managed (§6.1 gate)", () => {
-  const rules = new Set(["/home/w/aiti-dev"]);
-  const chain = buildRuleChain({ repoKey: "/upstream/clone", sessionCwd: "/home/w/aiti-dev", hasRule: (s) => rules.has(s), isManaged: () => false });
+  const rules = new Set(["/home/w/acme-repo"]);
+  const chain = buildRuleChain({ repoKey: "/upstream/clone", sessionCwd: "/home/w/acme-repo", hasRule: (s) => rules.has(s), isManaged: () => false });
   assert.deepEqual(chain, []); // gated off: neither meta nor its ancestors carry a rule for this repo
-  const gated = buildRuleChain({ repoKey: "/r", sessionCwd: "/home/w/aiti-dev", hasRule: (s) => rules.has(s) || s === "/r", isManaged: () => false });
+  const gated = buildRuleChain({ repoKey: "/r", sessionCwd: "/home/w/acme-repo", hasRule: (s) => rules.has(s) || s === "/r", isManaged: () => false });
   assert.deepEqual(gated, ["/r"]);
 });
 
@@ -275,7 +275,7 @@ test("buildRuleChain: empty chain when nothing registered", () => {
 /* ── scope file naming ── */
 
 test("encodeScopePath / suffix / candidates / session id", () => {
-  assert.equal(encodeScopePath("/home/demo/workspace/aiti-ai"), "-home-wind-workspace-aiti-ai");
+  assert.equal(encodeScopePath("/home/pi/workspace/acme"), "-home-pi-workspace-acme");
   assert.equal(encodeScopePath("C:\\repos\\x"), "C--repos-x");
   const suffix = scopeSuffix("/a");
   assert.match(suffix, /^[0-9a-f]{8}$/);
