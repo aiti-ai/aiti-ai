@@ -138,9 +138,13 @@ export default function piCmdLog(pi: any) {
       const savedOutput = truncated && piTempFile ? plannedPersistPath(event.toolCallId) : undefined;
       if (savedOutput && piTempFile) void copyPiTempFile(piTempFile, savedOutput);
 
+      const sessionName = typeof ctx?.sessionManager?.getSessionName === "function"
+        ? String(ctx.sessionManager.getSessionName() || "") || undefined
+        : undefined;
       await appendIndex({
         ts: new Date(rec.ts).toISOString(),
         sessionId: String(sessionId),
+        sessionName,
         cwd: String(ctx?.cwd ?? ""),
         toolCallId: String(event.toolCallId),
         command: rec.command,
