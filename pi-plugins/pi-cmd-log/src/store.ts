@@ -13,6 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, promises as fsp } from "node:fs";
 import { join } from "node:path";
 import { cmdLogsDir, indexDir, liveDir, outputsDir } from "./paths.ts";
+import { shellQuote } from "./wrap.ts";
 
 export interface TeeLog {
   path: string;
@@ -22,6 +23,8 @@ export interface TeeLog {
 export interface CmdLogEntry {
   ts: string;
   sessionId: string;
+  /** pi session display name, when the manager exposes one. */
+  sessionName?: string;
   cwd: string;
   toolCallId: string;
   /** What the model asked for. */
@@ -47,16 +50,75 @@ const CLEAN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const INDEX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const OUTPUTS_MAX_BYTES = 500 * 1024 * 1024;
 const OUTPUTS_MIN_KEEP = 50;
+/** Per-tee-file cap; one huge command must not fill the disk. Env override wins. */
+export const DEFAULT_MAX_TEE_BYTES = 100 * 1024 * 1024;
+
+function maxTeeBytes(): number {
+  const raw = process.env.PI_CMD_LOG_MAX_TEE_BYTES?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_MAX_TEE_BYTES;
+}
+
+/**
+ * Bounded tee: stdin -> stdout unchanged, and at most <max> bytes into <file>.
+ * A plain `tee` has no size limit, and capping with `head -c` upstream would
+ * truncate what the model sees. Generated into the store's bin/ directory and
+ * invoked with the pi runtime's own executable, so no extra dependency.
+ */
+const TEE_HELPER = `/**
+ * Bounded tee for pi-cmd-log (generated file, do not edit).
+ * Usage: <runtime> tee-capped.mjs <file> <maxBytes>
+ * Passes stdin through to stdout unchanged; keeps at most <maxBytes> in <file>.
+ */
+import { openSync, writeSync, closeSync, statSync } from "node:fs";
+const file = process.argv[2];
+const max = Math.max(0, Number(process.argv[3]) || 0);
+let kept = 0;
+try { kept = statSync(file).size; } catch { kept = 0; }
+let fd = -1;
+if (max <= 0 || kept < max) { try { fd = openSync(file, "a"); } catch { fd = -1; } }
+function closeLog() { if (fd >= 0) { try { closeSync(fd); } catch {} fd = -1; } }
+process.stdin.on("data", (chunk) => {
+  process.stdout.write(chunk);
+  if (fd < 0) return;
+  const take = max > 0 ? Math.min(chunk.length, max - kept) : chunk.length;
+  if (take > 0) {
+    try { writeSync(fd, chunk, 0, take); kept += take; } catch { closeLog(); }
+  }
+  if (max > 0 && kept >= max) closeLog();
+});
+process.stdin.on("end", closeLog);
+process.stdin.on("error", closeLog);
+process.stdout.on("error", () => { closeLog(); process.exit(0); });
+`;
+
+export function teeHelperPath(): string {
+  return join(cmdLogsDir(), "bin", "tee-capped.mjs");
+}
+
+/** The tee stage injected into a command: bounded, one file per insertion. */
+export function boundedTeeCommand(logPath: string): string {
+  return `${shellQuote(process.execPath)} ${shellQuote(teeHelperPath())} ${shellQuote(logPath)} ${maxTeeBytes()}`;
+}
 
 function safeSegment(value: string): string {
   const cleaned = value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
   return cleaned || "unknown";
 }
 
+let teeHelperReadyFor = "";
+
 export async function ensureDirs(): Promise<void> {
   await fsp.mkdir(indexDir(), { recursive: true, mode: DIR_MODE });
   await fsp.mkdir(outputsDir(), { recursive: true, mode: DIR_MODE });
   await fsp.mkdir(liveDir(), { recursive: true, mode: DIR_MODE });
+  await fsp.mkdir(join(cmdLogsDir(), "bin"), { recursive: true, mode: DIR_MODE });
+  const helper = teeHelperPath();
+  if (teeHelperReadyFor === helper) return;
+  let current = "";
+  try { current = await fsp.readFile(helper, "utf8"); } catch { /* absent */ }
+  if (current !== TEE_HELPER) await fsp.writeFile(helper, TEE_HELPER, { mode: FILE_MODE });
+  teeHelperReadyFor = helper;
 }
 
 // ── live registry: what is running right now ────────────────────────────────

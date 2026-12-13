@@ -57,11 +57,13 @@ any time; it is regenerable.
 
 ## Safety
 
-The rewrite is conservative: commands with heredocs, command substitution,
-backticks, process substitution, `|&` pipelines, assignment-prefixed or
-path-qualified tail/head stages, and anything unbash reports errors for are
-left untouched (they are still indexed; `wrapped === command` marks them).
-Output can contain secrets; the store is readable by the local user only.
+The rewrite is conservative: commands with heredocs, process substitution,
+`|&` pipelines, assignment-prefixed or path-qualified tail/head stages, and
+anything unbash reports errors for are left untouched (they are still indexed;
+`wrapped === command` marks them). Command substitution and backticks are
+supported: unbash reports absolute positions, so the tee lands at the right
+offset inside `$(...)` / backticks. Output can contain secrets; the store is
+readable by the local user only.
 
 ## Viewer
 
