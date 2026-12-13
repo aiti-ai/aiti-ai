@@ -14,6 +14,7 @@
 import { wrapCommand } from "./wrap.ts";
 import {
   appendIndex,
+  boundedTeeCommand,
   cleanupIfDue,
   copyPiTempFile,
   ensureDirs,
@@ -85,7 +86,7 @@ export default function piCmdLog(pi: any) {
     let result: ReturnType<typeof wrapCommand> = null;
     try {
       await ensureDirs();
-      result = wrapCommand(command, newTeePath);
+      result = wrapCommand(command, newTeePath, boundedTeeCommand);
     } catch {
       result = null; // never break the call over logging
     }

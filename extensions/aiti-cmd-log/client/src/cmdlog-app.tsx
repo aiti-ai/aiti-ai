@@ -66,20 +66,40 @@ async function getJson(url: string): Promise<any> {
   return body;
 }
 
+// ---------- scoped stylesheet (hover states inline styles can't express) ----------
+const STYLE_ID = "aiti-cmd-log-css";
+function ensureCss(): void {
+  if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
+  const el = document.createElement("style");
+  el.id = STYLE_ID;
+  el.textContent = [
+    ".cmdlog-row { transition: background 120ms ease, border-color 120ms ease; }",
+    ".cmdlog-row:hover { background: var(--bg-hover, rgba(128,128,128,0.12)); }",
+    ".cmdlog-row.cmdlog-open { border-color: var(--accent, #4c8dd8); }",
+    ".cmdlog-btn { transition: border-color 120ms ease, color 120ms ease; }",
+    ".cmdlog-btn:hover { border-color: var(--accent, #4c8dd8); color: var(--accent, #4c8dd8); }",
+    ".cmdlog-select:focus { outline: none; border-color: var(--accent, #4c8dd8); }",
+    ".cmdlog-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }",
+  ].join("\n");
+  document.head.appendChild(el);
+}
+
 // ---------- shared style tokens ----------
 const S: Record<string, any> = {
   row: { display: "flex", alignItems: "center", gap: 6, minHeight: 24 },
-  select: { flex: 1, minWidth: 0, background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "2px 4px", fontSize: 12 },
+  headLabel: { fontSize: 11, fontWeight: 600, color: "var(--text-muted, inherit)", textTransform: "uppercase", letterSpacing: "0.4px", flexShrink: 0 },
+  select: { flex: 1, minWidth: 0, background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "3px 6px", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
   list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
-  item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid var(--border, rgba(128,128,128,0.18))", background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
-  cmd: { fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
-  meta: { display: "flex", gap: 6, alignItems: "center", opacity: 0.65, fontSize: 11, flexWrap: "wrap" },
+  item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid " + (open ? "var(--accent, #4c8dd8)" : "var(--border, rgba(128,128,128,0.18))"), background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
+  cmdRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
+  cmd: { fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 },
+  meta: { display: "flex", gap: 6, alignItems: "center", opacity: 0.7, fontSize: 10.5, flexWrap: "wrap" },
   badge: { borderRadius: 3, padding: "0 4px", border: "1px solid currentColor", fontSize: 10 },
   ok: { color: "var(--green, #46a758)" } as Record<string, unknown>,
   err: { color: "var(--red, #e5484d)" } as Record<string, unknown>,
   dim: { opacity: 0.6, fontSize: 11 },
-  pre: { margin: 0, fontFamily: "var(--font-mono, monospace)", fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 280, overflowY: "auto", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 6, borderRadius: 6 },
-  btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer" },
+  pre: { margin: 0, fontFamily: "var(--font-mono, monospace)", fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 280, overflowY: "auto", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border, rgba(128,128,128,0.12))" },
+  btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" },
   winMask: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 },
   winPanel: { width: "860px", maxWidth: "96vw", height: "82vh", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: 12, background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit", boxShadow: "0 20px 60px rgba(0,0,0,0.35)", overflow: "hidden" },
   winTitlebar: { display: "flex", alignItems: "center", gap: 8, padding: "4px 10px", borderBottom: "1px solid var(--border)", flexShrink: 0, minHeight: 30 },
@@ -112,13 +132,13 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
       <div style={S.row}>
         <span style={{ fontWeight: 600, flex: 1, fontSize: 11 }}>{tr("cl.output", "Output")}</span>
         {data ? <span style={S.dim}>{`${sourceLabel} · ${fmtBytes(data.total)}`}</span> : null}
-        <button style={S.btn} onClick={() => load(0)}>{busy ? "…" : tr("cl.refresh", "Refresh")}</button>
-        <button style={S.btn} onClick={props.onClose}>✕</button>
+        <button className="cmdlog-btn" style={S.btn} onClick={() => load(0)}>{busy ? "…" : tr("cl.refresh", "Refresh")}</button>
+        <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
       {data ? <pre style={S.pre}>{data.content || ""}</pre> : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
       {data && data.nextOffset != null
-        ? <button style={{ ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
+        ? <button className="cmdlog-btn" style={{ ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
         : null}
     </div>
   );
@@ -126,6 +146,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
 
 // ---------- dock panel body ----------
 function Panel() {
+  ensureCss();
   const [sessions, setSessions] = useState<any[] | null>(null);
   const [session, setSession] = useState("");
   const [commands, setCommands] = useState<any[] | null>(null);
@@ -155,11 +176,11 @@ function Panel() {
   if (sessions && sessions.length) {
     rows.push(
       <div style={S.row} key="session">
-        <span style={S.dim}>{tr("cl.session", "Session")}</span>
-        <select style={S.select} value={session} onChange={(e: any) => setSession(e.target.value)}>
+        <span style={S.headLabel}>{tr("cl.session", "Session")}</span>
+        <select className="cmdlog-select" style={S.select} value={session} onChange={(e: any) => setSession(e.target.value)}>
           {sessions.map((s: any) => <option key={s.id} value={s.id}>{`${s.id.slice(0, 8)} · ${s.commands} · ${fmtTime(s.lastTs)}`}</option>)}
         </select>
-        <button style={S.btn} onClick={() => { loadSessions(); loadCommands(session); }}>{tr("cl.refresh", "Refresh")}</button>
+        <button className="cmdlog-btn" style={S.btn} onClick={() => { loadSessions(); loadCommands(session); }}>{tr("cl.refresh", "Refresh")}</button>
       </div>,
     );
   }
@@ -169,13 +190,16 @@ function Panel() {
   for (const c of commands || []) {
     const open = openId === c.toolCallId;
     rows.push(
-      <div key={c.toolCallId} style={S.item(open) as any} onClick={() => setOpenId(open ? null : c.toolCallId)}>
-        <div style={S.cmd as any} title={c.command}>{`${c.index}. ${c.command}`}</div>
+      <div key={c.toolCallId} className={"cmdlog-row" + (open ? " cmdlog-open" : "")} style={{ ...S.item(open), flexDirection: "column" }} onClick={() => setOpenId(open ? null : c.toolCallId)}>
+        <div style={S.cmdRow}>
+          <span className="cmdlog-dot" style={{ background: c.isError ? "var(--red, #e5484d)" : "var(--green, #46a758)" }} />
+          <div style={S.cmd} title={c.command}>{c.command}</div>
+        </div>
         <div style={S.meta as any}>
           <span style={c.isError ? S.err : S.ok}>{`exit ${c.exitCode ?? "?"}`}</span>
           {c.durationMs != null ? <span>{`${c.durationMs}ms`}</span> : null}
-          {c.hasTee ? <span style={S.badge}>{`${tr("cl.tee", "tee")} ${fmtBytes(c.teeBytes)}`}</span> : null}
-          {c.truncated ? <span style={S.badge}>{tr("cl.truncated", "truncated")}</span> : null}
+          {c.hasTee ? <span style={S.badge as any}>{`${tr("cl.tee", "tee")} ${fmtBytes(c.teeBytes)}`}</span> : null}
+          {c.truncated ? <span style={S.badge as any}>{tr("cl.truncated", "truncated")}</span> : null}
           <span>{fmtTime(c.ts)}</span>
         </div>
         {open ? <OutputView session={session} toolCallId={c.toolCallId} onClose={() => setOpenId(null)} /> : null}
@@ -219,9 +243,16 @@ function FullLogWindow() {
       <div data-ext-float="1" data-ext-float-w="860" data-ext-float-h="600" data-ext-float-full="1"
         style={S.winPanel} onClick={(e: any) => e.stopPropagation()}>
         <div style={S.winTitlebar}>
+          <span style={{ width: 18, height: 18, borderRadius: 5, background: "var(--bg-hover, rgba(128,128,128,0.12))", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "var(--accent, #4c8dd8)" }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M7 9l3 3-3 3" />
+              <path d="M13 15h4" />
+            </svg>
+          </span>
           <span style={S.winTitle}>{tr("cl.win.title", "Full log")}</span>
           <span title={winState.title || winState.cmdId || ""} style={S.winSubtitle}>$ {winState.title || winState.cmdId}</span>
-          <button style={S.btn} onClick={winClose} aria-label="Close">✕</button>
+          <button className="cmdlog-btn" style={S.btn} onClick={winClose} aria-label="Close">✕</button>
         </div>
         <div style={S.winBody}>
           <FollowView cmdId={winState.cmdId || ""} />
@@ -235,6 +266,7 @@ const FOLLOW_WINDOW_BYTES = 262144;
 const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
 
 function FollowView(props: { cmdId: string }) {
+  ensureCss();
   const [meta, setMeta] = useState<any>(null);
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
