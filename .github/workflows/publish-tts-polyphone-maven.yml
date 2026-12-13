@@ -1,0 +1,159 @@
+# publish-tts-polyphone-maven.yml — publish pw.aiti:tts-polyphone to Maven Central
+# via the Central Portal (central.sonatype.com).
+#
+# Trigger: push tag tts-polyphone-maven-vX.Y.Z (or workflow_dispatch).
+#
+# Required secrets:
+#   MAVEN_CENTRAL_USERNAME — Central Portal user token username
+#   MAVEN_CENTRAL_PASSWORD — Central Portal user token password
+#   GPG_PRIVATE_KEY        — ASCII-armored GPG private key (signs all artifacts)
+#   GPG_PASSPHRASE         — GPG key passphrase
+
+name: tts-polyphone Maven Publish
+
+on:
+  push:
+    tags:
+      - "tts-polyphone-maven-v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build/test only (no Maven Central deploy)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # keyed on the artifact coordinate, not the ref: a tag push and a manual
+  # dispatch on the same tag must not publish the same version concurrently
+  group: tts-polyphone-maven-publish
+  cancel-in-progress: false
+
+env:
+  PKG_DIR: packages/tts-polyphone/java
+  MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+  MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+  GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+  GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4.9.1 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Test
+        run: mvn -f "${{ env.PKG_DIR }}/pom.xml" test --batch-mode
+
+  publish:
+    needs: test
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    environment: maven-central
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4.9.1 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          distribution: temurin
+          java-version: 21
+          maven-version: '3.9.9'
+          cache: maven
+      - name: Verify version matches tag
+        run: |
+          set -euo pipefail
+          POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
+          EXPECTED="tts-polyphone-maven-v${POM_VER}"
+          if [ "${GITHUB_REF_NAME}" != "$EXPECTED" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} != expected $EXPECTED (pom version)"
+            exit 1
+          fi
+          echo "pom version: $POM_VER"
+
+      - name: Import GPG key
+        uses: crazy-max/ghaction-import-gpg@v6.3.0
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+      - name: Configure Maven settings (Central Portal credentials)
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml <<SETTINGS
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+            <servers>
+              <server>
+                <id>central</id>
+                <username>${MAVEN_CENTRAL_USERNAME}</username>
+                <password>${MAVEN_CENTRAL_PASSWORD}</password>
+              </server>
+            </servers>
+          </settings>
+          SETTINGS
+          # the file holds a token: never print it, only confirm it parsed
+          python3 -c "import xml.etree.ElementTree as ET, pathlib; ET.parse(pathlib.Path.home()/'.m2'/'settings.xml'); print('settings.xml ok')"
+
+      - name: Build + sign artifacts
+        run: |
+          set -euo pipefail
+          mvn -f "${{ env.PKG_DIR }}/pom.xml" clean verify --batch-mode -DskipTests
+
+      - name: Assemble bundle (no maven-deploy-plugin, no resolver metadata)
+        run: |
+          set -euo pipefail
+          python3 "${{ env.PKG_DIR }}/tools/build-central-bundle.py"
+
+      - name: Publish bundle to Maven Central
+        run: |
+          set -euo pipefail
+          POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
+          if curl -sf --max-time 20 "https://repo1.maven.org/maven2/pw/aiti/tts-polyphone/${POM_VER}/" >/dev/null 2>&1; then
+            echo "pw.aiti:tts-polyphone:${POM_VER} already on Maven Central - skipping"
+            exit 0
+          fi
+          BUNDLE="${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip"
+          echo "bundle: $(stat -c%s "$BUNDLE") bytes"
+          DEP_ID=$(curl -sS -X POST "https://central.sonatype.com/api/v1/publisher/upload?name=tts-polyphone-${POM_VER}&publishingType=AUTOMATIC" -u "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" -F "bundle=@${BUNDLE}")
+          echo "deploymentId: $DEP_ID"
+          case "$DEP_ID" in
+            "" | *[!0-9a-f-]*) echo "::error::unexpected upload response"; exit 1 ;;
+          esac
+          for i in $(seq 1 20); do
+            sleep 15
+            STATE=$(python3 "${{ env.PKG_DIR }}/tools/deployment-state.py" "$DEP_ID")
+            echo "state[$i]: $STATE"
+            case "$STATE" in
+              # PUBLISHING = accepted and queued on Central's side; completion is
+              # Central's job, not ours (their queue can outlast this job)
+              VALIDATED | PUBLISHED | PUBLISHING | CONCURRENT) exit 0 ;;
+              FAILED | NOT_FOUND) echo "::error::deployment $STATE"; exit 1 ;;
+            esac
+          done
+          echo "::error::deployment did not reach VALIDATED in time"
+          exit 1
+
+      - name: Upload bundle for forensics
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: central-bundle
+          path: packages/tts-polyphone/java/target/central-publishing/central-bundle.zip
+          if-no-files-found: warn
+
+      - name: Verify publication
+        run: |
+          set -euo pipefail
+          POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
+          echo "Published pw.aiti:tts-polyphone:${POM_VER} to Maven Central"
+          echo "Verify at: https://central.sonatype.com/artifact/pw.aiti/tts-polyphone/${POM_VER}"

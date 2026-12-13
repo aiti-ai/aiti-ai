@@ -1,0 +1,17 @@
+{
+  "name": "pi-tui-probe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A standalone probe for pi's terminal UI capabilities, so a host can be measured instead of guessed about",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

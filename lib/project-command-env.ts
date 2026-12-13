@@ -9,6 +9,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { applyDisplayEnvironment } from "./session-display.ts";
 
 const HOST_EXTENSION_NAME = "pi-web-project-command-environment";
 const HOST_EXTENSION_PATH = `<inline:${HOST_EXTENSION_NAME}>`;
@@ -28,6 +29,10 @@ type ProjectCommandBashOperationsOptions = {
   abortSettleGraceMs?: number;
   agentBinDir?: string;
   baseEnvironment?: NodeJS.ProcessEnv;
+  /** Per-session command env getter (display binding + AITI_SESSION_ID).
+   *  `displayEnvironment` is the legacy alias, still accepted for old callers. */
+  commandEnvironment?: () => Record<string, string>;
+  displayEnvironment?: () => Record<string, string>;
   localOperations?: BashOperations;
   platform?: NodeJS.Platform;
   shellPath?: string;
@@ -80,14 +85,22 @@ export function createProjectCommandBashOperations(
     abortSettleGraceMs = ABORT_SETTLE_GRACE_MS,
     agentBinDir = join(getAgentDir(), "bin"),
     baseEnvironment = process.env,
+    commandEnvironment,
+    displayEnvironment,
     localOperations = createLocalBashOperations({ shellPath: options.shellPath }),
     platform = process.platform,
   } = options;
+  const environment_ = commandEnvironment ?? displayEnvironment;
 
   return {
     exec(command, cwd, executionOptions) {
       const environment = withAgentBinDirectory(
-        sanitizeProjectCommandEnvironment(executionOptions.env ?? baseEnvironment, platform),
+        // Session command keys (display binding + AITI_SESSION_ID) are merged after
+        // sanitizing so future deny-list additions cannot strip a session's explicit binding.
+        applyDisplayEnvironment(
+          sanitizeProjectCommandEnvironment(executionOptions.env ?? baseEnvironment, platform),
+          environment_?.(),
+        ),
         agentBinDir,
         platform,
       );
@@ -149,7 +162,11 @@ export function createProjectCommandBashOperations(
 export function createProjectCommandBashExtension(options: {
   cwd: string;
   settings: ProjectShellSettings;
+  /** Per-session command env (display binding + AITI_SESSION_ID; legacy alias accepted). */
+  commandEnvironment?: () => Record<string, string>;
+  displayEnvironment?: () => Record<string, string>;
 }): InlineExtension {
+  const commandEnvironment = options.commandEnvironment ?? options.displayEnvironment;
   return {
     name: HOST_EXTENSION_NAME,
     hidden: true,
@@ -167,6 +184,7 @@ export function createProjectCommandBashExtension(options: {
             commandPrefix: options.settings.getShellCommandPrefix(),
             operations: createProjectCommandBashOperations({
               shellPath: options.settings.getShellPath(),
+              ...(commandEnvironment ? { commandEnvironment } : {}),
             }),
           });
           return executionDefinition.execute(toolCallId, params, signal, onUpdate, context);
@@ -182,7 +200,12 @@ export function createProjectCommandBashExtension(options: {
  * registers `powershell` on every platform and resolves the PowerShell executable only
  * when a command runs, so this needs no platform check either.
  */
-export function createProjectCommandPowerShellExtension(options: { cwd: string }): InlineExtension {
+export function createProjectCommandPowerShellExtension(options: {
+  cwd: string;
+  /** Per-session command env (display binding + AITI_SESSION_ID) — same channel as bash
+   *  (the Windows gap the PowerShell tool never received before). */
+  commandEnvironment?: () => Record<string, string>;
+}): InlineExtension {
   return {
     name: POWERSHELL_HOST_EXTENSION_NAME,
     hidden: true,
@@ -195,6 +218,7 @@ export function createProjectCommandPowerShellExtension(options: { cwd: string }
           const executionDefinition = createPowerShellToolDefinition(options.cwd, {
             operations: createProjectCommandBashOperations({
               localOperations: createLocalPowerShellOperations(),
+              ...(options.commandEnvironment ? { commandEnvironment: options.commandEnvironment } : {}),
             }),
           });
           return executionDefinition.execute(toolCallId, params, signal, onUpdate, context);

@@ -1,0 +1,15 @@
+{
+  "name": "pi-widget-probe",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Proves the factory form of setWidget reaches the page and repaints on requestRender",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

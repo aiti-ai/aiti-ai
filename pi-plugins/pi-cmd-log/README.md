@@ -1,0 +1,123 @@
+# pi-cmd-log
+
+Full command output logging for pi bash tool calls.
+
+When a command pipes into a filtering command (`tail`, `head`, `grep`, …),
+the discarded part of the stream never reaches the terminal, the session
+transcript, or pi's truncation temp file. This extension preserves it:
+
+- **tee capture** — `cat x | tail -10` is rewritten to
+  `cat x | tee <log> | tail -10` before execution, so the full stream lands on
+  disk while the model still sees exactly the same output. Only the **first
+  filter of each pipeline** gets a tee: a later filter's input is already a
+  subset of that capture. The tee stage is a bounded writer: it passes
+  everything through but keeps at most `PI_CMD_LOG_MAX_TEE_BYTES` (default
+  100 MiB) per log file.
+  The model still sees only the narrowed output (context-efficient); the full
+  stream stays on disk, so every detail can be inspected later without
+  re-running the command.
+- **persisted truncation** — when pi itself truncates a long output to a temp
+  file under `/tmp`, the file is copied into the persistent store.
+- **per-session index** — one JSONL line per finalized bash call (command,
+  wrapped command, exit code, duration, tee logs, temp file, preview).
+- **live registry** — while a command runs, its tee paths are discoverable at
+  `live/<sha1(toolCallId)>.json` (the aiti-cmd viewer reads this to tail a
+  running command). Finished entries are reclaimed only by the TTL cleanup.
+- **`cmd_log_list` tool** — the agent can list this session's captured bash
+  outputs (finished and running) with their on-disk log paths, then read a path
+  with its own file tool. Each log starts with a `#` comment header and a
+  separator line starting with `---- full output from:`: everything after it is
+  the raw output, so the AI knows how to parse it without another tool.
+
+## Install
+
+Three paths — pick one:
+
+1. **Automatic (recommended)** — install the
+   [`aiti-cmd-log`](https://aiti.pw/extensions/) pi-web extension: its startup
+   declares this plugin in `settings.json` packages, and pi's own package
+   manager installs + reconciles it on every session start (opt out via
+   `<aiti-cmd-log configDir>/plugin-provision.json` → `{"disabled": true}`,
+   or `AITI_CMD_LOG_NO_PLUGIN=1`).
+2. **Manual** — `pi install npm:@aiti-ai/pi-cmd-log` (the npm manifest ships it
+   with `auto: false`, so pi-web never installs it on its own).
+3. **Try it for one run** — `pi -e ./path/to/pi-cmd-log`.
+
+New pi sessions pick the plugin up on their next start; already-running
+sessions keep their current set.
+
+## Data
+
+Everything lives under `<pi agent dir>/cmd-logs` (override with
+`PI_CMD_LOG_DIR`), directories `0700`, files `0600`:
+
+```
+index/<sessionId>.jsonl   one line per bash call
+outputs/<id>.log          tee captures and persisted pi temp files
+live/<hash>.json          in-flight call: tee paths (TTL-reclaimed)
+.last-clean               cleanup marker
+```
+
+Retention: index files 7 days, outputs capped at 500 MB (oldest first, always
+keeping the newest 50 files), live entries 24 h. Cleanup is lazy — it runs at
+most once per 24 h, triggered by an index write. Delete the whole directory
+any time; it is regenerable.
+
+## Log file header
+
+Every tee capture starts with a short comment header, then a `---` separator:
+
+```
+# pi-cmd-log · tee #0 · 2026-12-13T09:49:22.282Z · session <id>
+# command: seq 100|grep 1|tail -5
+# content after --- is the raw output of: seq 100|
+---
+<raw stream>
+```
+
+Everything after the separator line's newline is the byte-exact captured
+stream, so a binary capture is recovered by cutting there. The command text in
+the comments is line-prefixed with `#`, so it cannot fake the separator: the
+first `---` line is always the real one.
+
+## Configuration
+
+The set of commands treated as filters is configurable in
+`<pi agent dir>/pi-cmd-log.json` (override with `PI_CMD_LOG_CONFIG`):
+
+```json
+{
+  "extraCommands": ["my-filter"],
+  "disabledCommands": ["awk", "sed"]
+}
+```
+
+Builtins: `tail head grep egrep fgrep rg awk sed cut sort uniq jq wc`.
+Effective set = (builtin ∪ extra) − disabled. The file is read **once per
+process** on the first bash call and never watched: a running session keeps
+its set, the next pi session picks up edits. A missing or malformed file
+yields the builtin defaults. The aiti-cmd-log viewer has a settings card for
+this file (gear in the dock toolbar).
+
+## Safety
+
+The rewrite is conservative: commands with heredocs, process substitution,
+`|&` pipelines, a filter as the pipeline head, assignment-prefixed or
+path-qualified filter stages, and anything unbash reports errors for are left
+untouched (they are still indexed; `wrapped === command` marks them). Command
+substitution and backticks are supported: unbash reports absolute positions,
+so the tee lands at the right offset inside `$(...)` / backticks. Output can
+contain secrets; the store is readable by the local user only.
+
+## Viewer
+
+- **aiti-cmd-log** (pi-web extension): sidebar panel for finished commands plus
+  a floating follow window opened from aiti-cmd's running list.
+- **aiti-cmd**: running rows carry an open button for the follow window (only
+  when aiti-cmd-log is installed).
+
+## Tests
+
+```sh
+npm install && npm test
+```

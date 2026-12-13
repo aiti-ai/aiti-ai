@@ -17,6 +17,7 @@ const previousHome = process.env.HOME;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 // The loader also lists ~/.agents/skills; keep the real home out of it.
 process.env.HOME = home;
+process.env.PI_WEB_FILE_SANDBOX = "1"; // 合并：上游安全测试假设文件沙箱强制执行（本地默认关，测试内显式开）
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { allowFileRoot } = await jiti.import("../../../lib/file-access.ts");

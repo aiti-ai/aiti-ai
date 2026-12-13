@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
 
+const source = await readFile(new URL("./SkillsConfig.tsx", import.meta.url), "utf8");
 const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
   tsconfigPaths: true,
@@ -40,4 +42,16 @@ test("a read-only refusal shows in the page's language, any other as the route w
   assert.equal(skillToggleError({ error: "Skill file is read-only", code: "read_only" }, t), "t:skills.readOnly");
   assert.equal(skillToggleError({ error: "Skill not found" }, t), "Skill not found");
   assert.equal(skillToggleError({}, t), undefined);
+});
+
+test("a group switch sends one batch request for its group and waits for other switches", () => {
+  assert.match(source, /const targets = skillsToSwitch\(groupSkills, enabled\);/);
+  // Merge note (#2003): the batch names its cwd too, so the route can load the skill list.
+  assert.match(source, /body: JSON\.stringify\(\{ cwd, filePaths, disableModelInvocation \}\)/);
+  assert.match(source, /const bulkBusy = loading \|\| toggling\.size > 0 \|\| updatingSkill !== null;/);
+  assert.match(source, /disabled=\{bulkBusy\}\s+loading=\{bulkGroup === grpLabel\}/);
+  // Every targeted switch shows the loading state while the batch runs.
+  assert.match(source, /setToggling\(\(current\) => new Set\(\[\.\.\.current, \.\.\.filePaths\]\)\)/);
+  // Refused skills are named under the heading of the group that ran.
+  assert.match(source, /\{groupStatus\?\.group === grpLabel && <ConfigSidebarGroupStatus error=\{groupStatus\.error\} \/>\}/);
 });

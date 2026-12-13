@@ -1,0 +1,108 @@
+# release-all.yml — one dispatch runs the whole release chain.
+#
+# The five publish workflows cannot be dispatched in any order you like: publish-docker's
+# deps-on-registry waits for the main package, publish.yml's container job builds FROM
+# the <version>-core image publish-docker produces, and release.yml attaches the archive
+# that build was cut from. This workflow encodes that order with `needs:` and calls each
+# one as a reusable workflow, so the whole chain is a single run graph instead of five
+# dispatches someone has to babysit.
+#
+# Dispatch it ON the release tag (`gh workflow run release-all.yml --ref v<version>`),
+# because publish.yml and release.yml check that the tag matches package.json.
+#
+# The npm wait is a condition, not a sleep: scripts/wait-npm-visible.mjs returns as soon
+# as the version document is readable (measured ~23 min for the main package).
+#
+# Promotion stays manual and irreversible: dispatch promote-release.yml afterwards
+# (see the maintainer release process notes).
+name: Release All
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Release tag to publish (e.g. v0.22.1-aiti.2) — dispatch this workflow on that tag ref"
+        required: true
+        type: string
+
+# Least privilege: every calling job re-grants only what its callee asks for.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-all-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ① extensions and pi plugins -> npm @ next
+  npm-extensions:
+    uses: ./.github/workflows/publish-npm.yml
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    with:
+      registry: npmjs
+      dry_run: "false"
+    secrets: inherit
+
+  # ② main package -> npm @ next (the container job is skipped on purpose: its
+  #    FROM <version>-core base is built by step ③)
+  main-package:
+    needs: npm-extensions
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    with:
+      npm_only: true
+    secrets: inherit
+
+  # ②b wait until the version document is readable (npm upload scan, ~23 min measured)
+  wait-visible:
+    needs: main-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Wait for the main package on npmjs
+        run: |
+          V="${{ inputs.version_tag }}"
+          node scripts/wait-npm-visible.mjs --spec "@aiti-ai/pi-web@${V#v}" --timeout 2700
+
+  # ③ core / full images (multi-arch) + rolling core/full/next tags; no latest
+  docker:
+    needs: wait-visible
+    uses: ./.github/workflows/publish-docker.yml
+    permissions:
+      contents: read
+      packages: write # GHCR mirror
+    with:
+      version_tag: ${{ inputs.version_tag }}
+    secrets: inherit
+
+  # ④ thin GHCR image, FROM the <version>-core built above; image_only_tags=release is
+  #    what makes ghcr.io/aiti-ai/aiti-ai:<version> exist for promotion
+  thin-image:
+    needs: docker
+    uses: ./.github/workflows/publish.yml
+    permissions:
+      contents: read
+      packages: write # ghcr.io/aiti-ai/aiti-ai:<version>
+    with:
+      image_only: true
+      image_tag: ${{ inputs.version_tag }}
+      image_only_tags: release
+    secrets: inherit
+
+  # ⑤ GitHub Release (universal archive + sha256, --latest=false) and the Gitee mirror
+  github-release:
+    needs: thin-image
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write # gh release create / upload
+    secrets: inherit

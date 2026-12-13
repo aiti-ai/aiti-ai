@@ -4,8 +4,11 @@ import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
-import { samePath } from "./paths";
-import type { DebugServerGlobal } from "./debug-types";
+import { isBunPtyAvailable, isBunRuntime, spawnBunPty } from "./pty-bun.ts";
+import { samePath } from "./paths.ts";
+import { STOP_SIGNALS } from "./server-process.ts";
+import type { DebugServerGlobal } from "./debug-types.ts";
+import { publishPageEventToBus } from "./agent-page-events.ts";
 
 export type TerminalEvent =
   | { type: "output"; data: string; offset: number; reset?: boolean }
@@ -72,8 +75,9 @@ function registry(): Map<string, TerminalRecord> {
       for (const id of globalThis.__piWebTerminals!.keys()) killTerminal(id, true);
     };
     process.once("exit", shutdown);
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
+    // A Windows service stop arrives as SIGBREAK (STOP_SIGNALS): wired to
+    // SIGINT/SIGTERM alone, the shells outlived the server they belonged to.
+    for (const signal of STOP_SIGNALS) process.once(signal, shutdown);
   }
   return globalThis.__piWebTerminals;
 }
@@ -118,6 +122,19 @@ function emit(record: TerminalRecord, event: TerminalEvent): void {
   for (const listener of record.listeners) listener(event);
 }
 
+/** Terminal event bus publishing (the single SSE convergence point for page events): publishes
+ *  whenever the terminal exists, frame protocol
+ *  { type: "terminal-<id>", evt: <TerminalEvent.type>, ...payload } (see the reassembly
+ *  convention in lib/event-bus-client.ts — after reassembly, field-for-field identical to the
+ *  original SSE frame). Wide publish (publishPageEventToBus: core sinks + bus slot); the bus
+ *  filters by allowlist, so with no subscribers it is only an in-process function call with zero
+ *  connection overhead; fallback clients keep using the original SSE (not routed through
+ *  publish) — the two channels coexist without interference. */
+function publishTerminalBusEvent(id: string, event: TerminalEvent): void {
+  const { type, ...payload } = event;
+  publishPageEventToBus(`terminal-${id}`, { evt: type, ...payload });
+}
+
 function scheduleCleanup(id: string, record: TerminalRecord): void {
   if (record.cleanupTimer || record.listeners.size || registry().get(id) !== record) return;
   record.cleanupAt = Date.now() + TERMINAL_RECONNECT_MS;
@@ -150,19 +167,31 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     return id;
   }
   let spawn: typeof import("node-pty").spawn;
-  try {
-    // Load inside creation so native module failures reach the API's JSON error handler.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    ({ spawn } = require("node-pty") as typeof import("node-pty"));
-  } catch (error) {
+  if (isBunPtyAvailable()) {
+    // Bun cannot read from node-pty's PTY master fd (bun#25822), so use Bun's own PTY there.
+    spawn = spawnBunPty as unknown as typeof import("node-pty").spawn;
+  } else if (isBunRuntime()) {
+    // Splitting this out of the try avoids reporting a missing native module: node-pty is
+    // installed and loadable on Bun, it just never delivers a byte.
     throw new Error(
-      `Cannot load the node-pty native terminal module for ${process.platform}-${process.arch}. ` +
-      "The binary may be missing or incompatible. In the pi-web installation directory " +
-      "(the npx cache directory when using npx), run: npm rebuild node-pty --build-from-source --ignore-scripts=false --foreground-scripts. " +
-      "On Debian/Ubuntu, install build tools first: sudo apt-get install -y python3 build-essential. " +
-      `Then restart pi-web. Original error: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
+      "This Bun build has no native PTY (Bun.Terminal, Bun >= 1.4). Run pi-web under Node, " +
+      "or upgrade Bun; pi-web then uses Bun's PTY automatically instead of node-pty.",
     );
+  } else {
+    try {
+      // Load inside creation so native module failures reach the API's JSON error handler.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      ({ spawn } = require("node-pty") as typeof import("node-pty"));
+    } catch (error) {
+      throw new Error(
+        `Cannot load the node-pty native terminal module for ${process.platform}-${process.arch}. ` +
+        "The binary may be missing or incompatible. In the pi-web installation directory " +
+        "(the npx cache directory when using npx), run: npm rebuild node-pty --build-from-source --ignore-scripts=false --foreground-scripts. " +
+        "On Debian/Ubuntu, install build tools first: sudo apt-get install -y python3 build-essential. " +
+        `Then restart pi-web. Original error: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
   }
   const shell = terminalShell();
   const pty = spawn(shell.file, shell.args, {
@@ -190,7 +219,9 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   pty.onData((data) => {
     record.backlog = (record.backlog + data).slice(-MAX_BACKLOG);
     record.offset += data.length;
-    emit(record, { type: "output", data, offset: record.offset });
+    const event: TerminalEvent = { type: "output", data, offset: record.offset };
+    emit(record, event);
+    publishTerminalBusEvent(id, event);
   });
   pty.onExit(({ exitCode }) => {
     if (record.cleanupTimer) clearTimeout(record.cleanupTimer);
@@ -198,7 +229,9 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     record.cleanupAt = null;
     record.exited = true;
     record.exitCode = exitCode;
-    emit(record, { type: "exit", exitCode });
+    const event: TerminalEvent = { type: "exit", exitCode };
+    emit(record, event);
+    publishTerminalBusEvent(id, event);
     scheduleCleanup(id, record);
   });
   return id;
@@ -302,6 +335,7 @@ export function killTerminal(id: string, force = false): boolean {
     }
   }
   emit(record, { type: "closed" });
+  publishTerminalBusEvent(id, { type: "closed" });
   record.listeners.clear();
   return true;
 }
