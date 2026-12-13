@@ -40,5 +40,5 @@ for (const extDir of targets) {
   console.log("[deploy] aiti-cmd-log → " + extDir);
 }
 
-deployCommit("aiti-cmd-log");
+deployCommit({ repo: resolve(targets[0], ".."), name: "aiti-cmd-log", paths: ["aiti-cmd-log"], ident: true, log: (m) => console.log("[deploy] " + m) });
 console.log("[deploy] done（reload 由 deploy-all 统一触发）");
