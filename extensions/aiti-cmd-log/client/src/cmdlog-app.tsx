@@ -90,6 +90,13 @@ const S: Record<string, any> = {
   headLabel: { fontSize: 11, fontWeight: 600, color: "var(--text-muted, inherit)", textTransform: "uppercase", letterSpacing: "0.4px", flexShrink: 0 },
   select: { flex: 1, minWidth: 0, background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "3px 6px", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
   list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
+  acWrap: { position: "relative", flex: 1, minWidth: 0 },
+  acInput: { width: "100%", boxSizing: "border-box", background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "3px 6px", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  acDrop: { position: "absolute", left: 0, right: 0, top: "calc(100% + 3px)", zIndex: 20, background: "var(--bg-panel, var(--bg, #fff))", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 6, boxShadow: "0 8px 24px rgba(0,0,0,0.2)", maxHeight: 240, overflowY: "auto" },
+  acItem: (hl: boolean): Record<string, unknown> => ({ padding: "5px 8px", cursor: "pointer", background: hl ? "var(--bg-hover, rgba(128,128,128,0.12))" : "transparent", display: "flex", flexDirection: "column", gap: 1 }),
+  acName: { fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  acId: { fontSize: 10.5, opacity: 0.6, fontFamily: "var(--font-mono, monospace)" },
+  acEmpty: { padding: "6px 8px", fontSize: 11, opacity: 0.6 },
   item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid " + (open ? "var(--accent, #4c8dd8)" : "var(--border, rgba(128,128,128,0.18))"), background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
   cmdRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
   cmd: { fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 },
@@ -144,6 +151,83 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
   );
 }
 
+// ---------- session picker (type-to-match autocomplete over name/id) ----------
+function sessionLabel(s: { id: string; name?: string }): string {
+  return s.name || s.id.slice(0, 8);
+}
+function SessionPicker(props: {
+  sessions: { id: string; name?: string; commands: number; lastTs?: string }[];
+  value: string;
+  onPick: (id: string) => void;
+  onRefresh: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [hl, setHl] = useState(0);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const selected = props.sessions.find((s) => s.id === props.value);
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? props.sessions.filter((s) => (s.name || "").toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
+    : props.sessions;
+  const label = query || (selected ? sessionLabel(selected) : "");
+
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  const pick = (id: string) => {
+    setQuery("");
+    setOpen(false);
+    props.onPick(id);
+  };
+  const commitHl = () => {
+    const s = matches[hl];
+    if (s) pick(s.id);
+    else setOpen(false);
+  };
+
+  return (
+    <div style={S.row}>
+      <span style={S.headLabel}>{tr("cl.session", "Session")}</span>
+      <div ref={boxRef} style={S.acWrap}>
+        <input
+          ref={inputRef}
+          className="cmdlog-select"
+          style={S.acInput}
+          value={label}
+          placeholder={tr("cl.sessionPlaceholder", "Search sessions (name / id)…")}
+          onChange={(e: any) => { setQuery(e.target.value); setOpen(true); setHl(0); }}
+          onFocus={() => { setQuery(""); setOpen(true); setHl(0); }}
+          onKeyDown={(e: any) => {
+            if (e.key === "Enter") { e.preventDefault(); commitHl(); }
+            else if (e.key === "Escape") { setOpen(false); (e.target as HTMLInputElement).blur(); }
+            else if (e.key === "ArrowDown") { e.preventDefault(); setHl((h: number) => Math.min(h + 1, matches.length - 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setHl((h: number) => Math.max(h - 1, 0)); }
+          }}
+        />
+        {open ? (
+          <div style={S.acDrop}>
+            {matches.length === 0 ? <div style={S.acEmpty}>{tr("cl.sessionNoMatch", "No matching sessions")}</div> : matches.map((s, i) => (
+              <div key={s.id} style={S.acItem(i === hl)} onMouseEnter={() => setHl(i)} onClick={() => pick(s.id)}>
+                <div style={S.acName as any}>{sessionLabel(s)}</div>
+                <div style={S.acId as any}>{`${s.id.slice(0, 8)} · ${s.commands} · ${fmtTime(s.lastTs)}`}</div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <button className="cmdlog-btn" style={S.btn} onClick={props.onRefresh}>{tr("cl.refresh", "Refresh")}</button>
+    </div>
+  );
+}
+
 // ---------- dock panel body ----------
 function Panel() {
   ensureCss();
@@ -175,13 +259,13 @@ function Panel() {
   const rows: any[] = [];
   if (sessions && sessions.length) {
     rows.push(
-      <div style={S.row} key="session">
-        <span style={S.headLabel}>{tr("cl.session", "Session")}</span>
-        <select className="cmdlog-select" style={S.select} value={session} onChange={(e: any) => setSession(e.target.value)}>
-          {sessions.map((s: any) => <option key={s.id} value={s.id}>{`${s.id.slice(0, 8)} · ${s.commands} · ${fmtTime(s.lastTs)}`}</option>)}
-        </select>
-        <button className="cmdlog-btn" style={S.btn} onClick={() => { loadSessions(); loadCommands(session); }}>{tr("cl.refresh", "Refresh")}</button>
-      </div>,
+      <SessionPicker
+        key="session"
+        sessions={sessions}
+        value={session}
+        onPick={(id: string) => setSession(id)}
+        onRefresh={() => { loadSessions(); loadCommands(session); }}
+      />,
     );
   }
   if (error) rows.push(<div key="err" style={S.err}>{error}</div>);

@@ -104,15 +104,19 @@ function safeSegment(value: string): string {
   return cleaned || "unknown";
 }
 
+let teeHelperReadyFor = "";
+
 export async function ensureDirs(): Promise<void> {
   await fsp.mkdir(indexDir(), { recursive: true, mode: DIR_MODE });
   await fsp.mkdir(outputsDir(), { recursive: true, mode: DIR_MODE });
   await fsp.mkdir(liveDir(), { recursive: true, mode: DIR_MODE });
   await fsp.mkdir(join(cmdLogsDir(), "bin"), { recursive: true, mode: DIR_MODE });
   const helper = teeHelperPath();
+  if (teeHelperReadyFor === helper) return;
   let current = "";
   try { current = await fsp.readFile(helper, "utf8"); } catch { /* absent */ }
   if (current !== TEE_HELPER) await fsp.writeFile(helper, TEE_HELPER, { mode: FILE_MODE });
+  teeHelperReadyFor = helper;
 }
 
 // ── live registry: what is running right now ────────────────────────────────
