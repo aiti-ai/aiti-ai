@@ -459,14 +459,23 @@ export function FullLogWindowSlot() {
 
 const FOLLOW_WINDOW_BYTES = 262144;
 const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
+const byteLenOf = (s: string) => new TextEncoder().encode(s).length;
+const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
+
+interface LogFile { path: string; bytes: number; content: string }
 
 function FollowView(props: { cmdId: string; sessionId?: string | null }) {
   ensureCss();
   const [meta, setMeta] = useState<any>(null);
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const [tabs, setTabs] = useState<{ path: string; bytes: number }[]>([]);
   const preRef = useRef<HTMLPreElement | null>(null);
-  const ref = useRef({ shown: 0, head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
+  const ref = useRef({ head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
+  const filesRef = useRef<LogFile[]>([]);
+  const offsetsRef = useRef(new Map<string, number>());
+  const activeRef = useRef(0);
 
   function getJsonUrl(url: string): Promise<any> {
     return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
@@ -505,6 +514,25 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
     pre.scrollTop = pre.scrollHeight - before;
   };
 
+  const syncTabs = () => setTabs(filesRef.current.map((f) => ({ path: f.path, bytes: f.bytes })));
+  const renderActive = () => {
+    const pre = preRef.current;
+    if (pre) pre.textContent = filesRef.current[activeRef.current]?.content ?? "";
+  };
+  const pickTab = (i: number) => { activeRef.current = i; setActive(i); renderActive(); };
+  /** Replace the view with one window's per-file content (tail load / re-sync). */
+  const initFrom = (d: any) => {
+    const segs = Array.isArray(d.segments) && d.segments.length
+      ? d.segments
+      : [{ path: "", bytes: byteLenOf(d.content || ""), start: 0, content: d.content || "" }];
+    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? "") }));
+    offsetsRef.current = new Map(segs.map((s: any) => [String(s.path ?? ""), Number(s.start ?? 0) + byteLenOf(String(s.content ?? ""))] as [string, number]));
+    activeRef.current = 0;
+    setActive(0);
+    syncTabs();
+    renderActive();
+  };
+
   const tailOf = (d: any) => {
     const st = ref.current;
     const seq = ++st.seq;
@@ -518,11 +546,8 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
       : getLive(start, FOLLOW_WINDOW_BYTES);
     return next.then((d1) => {
       if (seq !== st.seq) return;
-      const pre = preRef.current;
-      if (pre) pre.textContent = "";
-      st.shown = start + (d1.content || "").length;
       st.head = start;
-      appendText(d1.content || "");
+      initFrom(d1);
       setError(null);
       if (d.mode === "archive" || d.status === "done") setEnded(true);
     }).finally(() => { st.busy = false; });
@@ -557,12 +582,32 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
         const st = ref.current;
         if (st.mode === "archive") return; // finished entry — static content
         if (f.evt === "fulllog") {
-          const offset = typeof f.offset === "number" ? f.offset : st.shown;
+          const path = String(f.path ?? "");
+          const offset = typeof f.offset === "number" ? f.offset : 0;
           const data = String(f.data ?? "");
-          if (offset > st.shown) { if (!st.busy) loadTail(); return; }
-          if (offset + data.length <= st.shown) return;
-          appendText(data.slice(Math.max(0, st.shown - offset)));
-          st.shown = offset + data.length;
+          if (!data) return;
+          const dataBytes = byteLenOf(data);
+          let file = filesRef.current.find((x) => x.path === path);
+          if (!file) {
+            // A file the initial window did not cover: start its cursor at the
+            // frame's own offset so the first append is exact.
+            file = { path, bytes: 0, content: "" };
+            filesRef.current.push(file);
+            offsetsRef.current.set(path, offset);
+          }
+          const shown = offsetsRef.current.get(path) ?? 0;
+          if (offset > shown) { if (!st.busy) loadTail(); return; }
+          if (offset + dataBytes <= shown) return;
+          // Cursor and frame offsets are BYTES; skip the already-shown prefix in
+          // byte space so multibyte output is not cut mid-character.
+          const skip = Math.max(0, shown - offset);
+          const piece = skip > 0 ? new TextDecoder().decode(new TextEncoder().encode(data).subarray(skip)) : data;
+          if (!piece) return;
+          file.content += piece;
+          offsetsRef.current.set(path, offset + dataBytes);
+          file.bytes = Math.max(file.bytes, offset + dataBytes);
+          if (filesRef.current[activeRef.current] === file) appendText(piece);
+          syncTabs();
         } else if (f.evt === "exit") {
           setEnded(true);
           if (!st.busy) loadTail(); // switch to the archive copy after exit
@@ -597,7 +642,31 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
               const seq = ++s.seq;
               const start = Math.max(0, s.head - FOLLOW_WINDOW_BYTES);
               const fetcher = s.mode === "archive" ? getArchive(start, s.head - start) : getLive(start, s.head - start);
-              fetcher.then((d) => { if (seq === s.seq) { prependText(d.content || ""); s.head = start; } })
+              fetcher.then((d) => {
+                if (seq !== s.seq) return;
+                const segs = Array.isArray(d.segments) && d.segments.length
+                  ? d.segments
+                  : [{ path: "", bytes: 0, start: 0, content: d.content || "" }];
+                const activePath = filesRef.current[activeRef.current]?.path;
+                let activeAdded = "";
+                const missing: LogFile[] = [];
+                for (const seg of segs) {
+                  const path = String(seg.path ?? "");
+                  const content = String(seg.content ?? "");
+                  const file = filesRef.current.find((f) => f.path === path);
+                  if (file) file.content = content + file.content;
+                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content });
+                  if (path === activePath) activeAdded = content + activeAdded;
+                }
+                if (missing.length) {
+                  filesRef.current = [...missing, ...filesRef.current];
+                  activeRef.current += missing.length;
+                  setActive(activeRef.current);
+                }
+                syncTabs();
+                if (activeAdded) prependText(activeAdded);
+                s.head = start;
+              })
                 .catch((e) => setError(String((e && e.message) || e)))
                 .finally(() => { s.busy = false; });
             }}>{tr("cl.full.moreEarlier")}</button>
@@ -609,6 +678,15 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
           title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
+      {tabs.length > 1
+        ? <div style={S.tabs}>
+            {tabs.map((t, i) => (
+              <button key={`${t.path}-${i}`} className="cmdlog-btn" title={t.path}
+                style={{ ...S.tab, ...(i === active ? S.tabActive : {}) }}
+                onClick={() => pickTab(i)}>{`#${i} ${baseNameOf(t.path) || "output"}`}</button>
+            ))}
+          </div>
+        : null}
       <pre ref={preRef} style={S.winPre} />
     </>
   );

@@ -66,6 +66,8 @@ export interface FullLogSource {
 export interface FullLogWindow {
   source: FullLogSource["kind"];
   paths: string[];
+  /** Per-file pieces of this window (same order as paths), for segmented views. */
+  segments: { path: string; bytes: number; start: number; content: string }[];
   content: string;
   total: number;
   offset: number;
@@ -148,7 +150,9 @@ export async function readWindow(
   const paths = source.paths;
   const offsets: Record<string, number> = {};
   const parts: string[] = [];
+  const segments: { path: string; bytes: number; start: number; content: string }[] = [];
   let total = 0;
+  let readBytes = 0;
   let skipped = offset;
   let budget = maxChars;
   for (const path of paths) {
@@ -168,7 +172,10 @@ export async function readWindow(
     try {
       const buf = Buffer.alloc(length);
       const { bytesRead } = await fh.read(buf, 0, length, start);
-      parts.push(buf.subarray(0, bytesRead).toString("utf8"));
+      const content = buf.subarray(0, bytesRead).toString("utf8");
+      parts.push(content);
+      segments.push({ path, bytes: st.size, start, content });
+      readBytes += bytesRead;
       budget -= bytesRead;
     } finally {
       await fh.close();
@@ -178,9 +185,12 @@ export async function readWindow(
   if (!paths.length) {
     content = ref.memoryText.slice(offset, offset + maxChars);
     total = ref.memoryText.length;
+    readBytes = content.length;
   }
-  const read = offset + content.length;
-  return { source: paths.length ? source.kind : "memory", paths, content, total, offset, nextOffset: read < total ? read : null, offsets };
+  // nextOffset is a BYTE cursor (file positions are bytes): content.length is
+  // characters, which would re-read overlapping windows on CJK output.
+  const read = offset + readBytes;
+  return { source: paths.length ? source.kind : "memory", paths, segments, content, total, offset, nextOffset: read < total ? read : null, offsets };
 }
 
 /** Whole logs as a lazy stream (download endpoint; no full-file buffering). */
