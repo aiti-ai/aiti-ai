@@ -21,6 +21,7 @@ import archiver from "archiver";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
+import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "./vendor/pi-cmd-log/src/config.ts";
 
 interface IndexEntry {
   ts?: string;
@@ -349,6 +350,15 @@ export default {
         "cl.preview": "preview",
         "cl.truncated": "truncated",
         "cl.refresh": "Refresh",
+        "cl.captureSettings": "Capture settings",
+        "cl.captureBuiltin": "Builtin filters",
+        "cl.captureExtra": "Custom filters",
+        "cl.captureAdd": "Add",
+        "cl.captureAddPlaceholder": "command name",
+        "cl.captureSave": "Save",
+        "cl.captureCancel": "Cancel",
+        "cl.captureInvalid": "Invalid command name (letters, digits, . _ + - only)",
+        "cl.captureHint": "Which commands get a tee before them (first filter of a pipeline). Saved to the pi-cmd-log config file; new pi sessions pick it up (running sessions keep their set).",
         "cl.win.title": "Full log",
         "cl.win.close": "Close window",
         "cl.full.following": "following (tail -f)",
@@ -377,6 +387,15 @@ export default {
         "cl.preview": "预览",
         "cl.truncated": "已截断",
         "cl.refresh": "刷新",
+        "cl.captureSettings": "捕获设置",
+        "cl.captureBuiltin": "内置过滤命令",
+        "cl.captureExtra": "自定义过滤命令",
+        "cl.captureAdd": "添加",
+        "cl.captureAddPlaceholder": "命令名",
+        "cl.captureSave": "保存",
+        "cl.captureCancel": "取消",
+        "cl.captureInvalid": "命令名非法（仅限字母、数字、. _ + -）",
+        "cl.captureHint": "哪些命令前会插 tee（每条管道的第一个过滤命令）。保存到 pi-cmd-log 配置文件；新 pi 会话生效（运行中的会话保持原集合）。",
         "cl.win.title": "完整日志",
         "cl.win.close": "关闭窗口",
         "cl.full.following": "跟随中（tail -f）",
@@ -399,7 +418,8 @@ export default {
     async api(req: Request, ctx: any): Promise<Response> {
       const p: string[] = ctx?.path ?? [];
       const params: URLSearchParams = ctx?.searchParams ?? new URL(req.url).searchParams;
-      if (req.method !== "GET") return json({ ok: false, error: "method not allowed" }, 405);
+      // GET-only surface, except the capture-command settings write.
+      if (req.method !== "GET" && !(p[0] === "capture-commands" && req.method === "POST")) return json({ ok: false, error: "method not allowed" }, 405);
 
       // GET /download?session&toolCallId → the whole recorded output as an
       // attachment: tee captures → persisted copies → pi temp file, streamed
@@ -450,6 +470,37 @@ export default {
         const session = safeSessionId(params.get("session") ?? "");
         if (!session) return json({ ok: false, error: "session required" }, 400);
         return json({ ok: true, commands: await listCommands(session) });
+      }
+      // ---------- capture-command configuration (managed by the dock settings card) ----------
+      // The pi-cmd-log plugin reads this file once per process; a write here affects
+      // NEW pi sessions only (no watch, by design).
+      if (p[0] === "capture-commands") {
+        const file = captureConfigPath();
+        if (req.method === "POST") {
+          const body = await req.json().catch(() => null) as { extraCommands?: unknown; disabledCommands?: unknown } | null;
+          if (!body || typeof body !== "object") return json({ ok: false, error: "invalid body" }, 400);
+          const next = {
+            extraCommands: normalizeCommandList(body.extraCommands),
+            disabledCommands: normalizeCommandList(body.disabledCommands),
+          };
+          try {
+            const tmp = `${file}.${process.pid}.tmp`;
+            writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+            renameSync(tmp, file);
+          } catch (e) {
+            return json({ ok: false, error: String((e as Error)?.message ?? e) }, 500);
+          }
+        }
+        const cfg = readCaptureConfig();
+        const disabled = new Set(cfg.disabledCommands);
+        return json({
+          ok: true,
+          path: file,
+          builtin: [...BUILTIN_CAPTURE_COMMANDS],
+          extra: cfg.extraCommands,
+          disabled: cfg.disabledCommands,
+          effective: [...BUILTIN_CAPTURE_COMMANDS, ...cfg.extraCommands].filter((name) => !disabled.has(name)),
+        });
       }
       if (p[0] === "output") {
         const session = safeSessionId(params.get("session") ?? "");
