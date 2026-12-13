@@ -67,7 +67,7 @@ async function getJson(url: string): Promise<any> {
 }
 
 // ---------- shared style tokens ----------
-const S = {
+const S: Record<string, any> = {
   row: { display: "flex", alignItems: "center", gap: 6, minHeight: 24 },
   select: { flex: 1, minWidth: 0, background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "2px 4px", fontSize: 12 },
   list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
@@ -118,7 +118,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
       {error ? <div style={S.err}>{error}</div> : null}
       {data ? <pre style={S.pre}>{data.content || ""}</pre> : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
       {data && data.nextOffset != null
-        ? <button style={S.btn, { ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
+        ? <button style={{ ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
         : null}
     </div>
   );
@@ -169,9 +169,9 @@ function Panel() {
   for (const c of commands || []) {
     const open = openId === c.toolCallId;
     rows.push(
-      <div key={c.toolCallId} style={S.item(open)} onClick={() => setOpenId(open ? null : c.toolCallId)}>
-        <div style={S.cmd} title={c.command}>{`${c.index}. ${c.command}`}</div>
-        <div style={S.meta}>
+      <div key={c.toolCallId} style={S.item(open) as any} onClick={() => setOpenId(open ? null : c.toolCallId)}>
+        <div style={S.cmd as any} title={c.command}>{`${c.index}. ${c.command}`}</div>
+        <div style={S.meta as any}>
           <span style={c.isError ? S.err : S.ok}>{`exit ${c.exitCode ?? "?"}`}</span>
           {c.durationMs != null ? <span>{`${c.durationMs}ms`}</span> : null}
           {c.hasTee ? <span style={S.badge}>{`${tr("cl.tee", "tee")} ${fmtBytes(c.teeBytes)}`}</span> : null}
@@ -249,8 +249,8 @@ function FollowView(props: { cmdId: string }) {
     let overflow = pre.textContent.length - BUFFER_CAP_CHARS;
     while (overflow > 0 && pre.firstChild) {
       const node = pre.firstChild;
-      const len = node.textContent.length;
-      if (len <= overflow) { pre.removeChild(node); overflow -= len; } else { node.textContent = node.textContent.slice(overflow); overflow = 0; }
+      const len = node.textContent?.length ?? 0;
+      if (len <= overflow) { pre.removeChild(node); overflow -= len; } else if (len > 0) { node.textContent = node.textContent!.slice(overflow); overflow = 0; }
     }
     if (atBottom) pre.scrollTop = pre.scrollHeight;
   };
