@@ -1,44 +1,80 @@
 #!/usr/bin/env node
 /**
- * aiti-cmd-log · 部署到 ~/.pi/web/extensions/ 与 ~/.pi/web-dev/extensions/（pi-web 双实例）
+ * aiti-cmd-log · deploy to ~/.pi/web/extensions/ and ~/.pi/web-dev/extensions/ (pi-web dual instances)
  *
- * 拷贝内容：package.json（协议/reconcile）+ index.ts（server：full-log API + 插件自动注册）
- *   + dist/ client bundle（先构建）+ client/src（源码形态）+ vendor/（pi-cmd-log 插件副本
- *   + unbash 平铺包——startup 物化进 agent extensions 用，缺失则自动注册失效）+ tools/。
+ * Steps:
+ *   0) build the JSX client bundle (client/src/*.tsx → dist/aiti-cmd-log-client.mjs)
+ *   1) copy server source (index.ts + package.json) + icon.svg + icons/ into both ext dirs
+ *   2) copy the client bundle into dist/
+ *   3) copy vendor/ (the vendored pi-cmd-log plugin — the settings-declaration pin source)
+ *   4) commit deploy state in the extensions git repo (failure tolerated)
  *
- * 用法：node tools/deploy.mjs [--prod|--dev]（默认双写）
+ * Usage: node tools/deploy.mjs
+ * Activate: POST /api/extensions/reload (or restart pi-web); client refreshes on page reload.
  */
-import { copyFileSync, cpSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
-import { deployTrees } from "@aiti-ai/ext-shared/deploy-target";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
-const targets = deployTrees("aiti-cmd-log").map((t) => t.dir);
+const targets = [
+  ...deployTrees("aiti-cmd-log").map((t) => t.dir),
+];
+const extRepo = prodExtensionsRepo();
 
-// 1) 构建 client bundle（纯拷贝 client/src → dist）
-console.log("[deploy] 构建 client bundle…");
-execFileSync(process.execPath, ["-e", `
-const { copyFileSync, mkdirSync } = require("node:fs");
-mkdirSync(${JSON.stringify(resolve(root, "dist"))}, { recursive: true });
-copyFileSync(${JSON.stringify(resolve(root, "client/src/aiti-cmd-log-client.mjs"))}, ${JSON.stringify(resolve(root, "dist/aiti-cmd-log-client.mjs"))});
-`], { cwd: root, stdio: "inherit" });
+// 0) client bundle
+console.log("[deploy] building JSX client bundle…");
+try {
+  execSync("node tools/build-client.mjs", { cwd: root, stdio: "inherit" });
+} catch (e) {
+  console.error("[deploy] build failed, aborting deploy:", e.message);
+  process.exit(1);
+}
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });
-  copyFileSync(resolve(root, "package.json"), resolve(extDir, "package.json"));
-  copyFileSync(resolve(root, "index.ts"), resolve(extDir, "index.ts"));
+  for (const f of ["package.json", "index.ts", "icon.svg"]) {
+    copyFileSync(resolve(root, f), resolve(extDir, f));
+    console.log("[deploy] file → " + resolve(extDir, f));
+  }
+  const iconsSrc = resolve(root, "icons");
+  if (existsSync(iconsSrc)) {
+    const iconsDest = resolve(extDir, "icons");
+    mkdirSync(iconsDest, { recursive: true });
+    cpSync(iconsSrc, iconsDest, { recursive: true });
+    console.log("[deploy] icons → " + iconsDest);
+  }
   const clientDir = resolve(extDir, "dist");
   mkdirSync(clientDir, { recursive: true });
   copyFileSync(resolve(root, "dist/aiti-cmd-log-client.mjs"), resolve(clientDir, "aiti-cmd-log-client.mjs"));
-  // vendor/ = pi-cmd-log 插件副本 + unbash 平铺包：index.ts startup 自动注册的数据源，
-  // 缺失 = 自动注册静默失效（仅日志），故必须随包部署
-  cpSync(resolve(root, "vendor"), resolve(extDir, "vendor"), { recursive: true });
-  cpSync(resolve(root, "tools"), resolve(extDir, "tools"), { recursive: true });
-  cpSync(resolve(root, "client"), resolve(extDir, "client"), { recursive: true });
-  console.log("[deploy] aiti-cmd-log → " + extDir);
+  console.log("[deploy] client → " + resolve(clientDir, "aiti-cmd-log-client.mjs"));
+  // vendor/ = the pi-cmd-log pin source (package.json read for the settings declaration)
+  const vendorSrc = resolve(root, "vendor");
+  if (existsSync(vendorSrc)) {
+    const vendorDest = resolve(extDir, "vendor");
+    cpSync(vendorSrc, vendorDest, { recursive: true });
+    console.log("[deploy] vendor → " + vendorDest);
+  }
+}
+console.log("[deploy] done. Activate: POST /api/extensions/reload (or restart pi-web); client refreshes on page reload");
+
+deployCommit({ repo: extRepo, name: "aiti-cmd-log", paths: ["aiti-cmd-log"], ident: true, log: (m) => console.log("[deploy] " + m) });
+
+// Shared-deps reconcile notice (no runtime deps declared yet — cheap no-op today).
+try {
+  const { notifyReconcile } = await import("@aiti-ai/ext-shared/reconcile-deps");
+  await notifyReconcile();
+} catch (e) {
+  console.log("[deploy] reconcile notice skipped (" + String((e && e.message) || e) + ")");
 }
 
-deployCommit({ repo: resolve(targets[0], ".."), name: "aiti-cmd-log", paths: ["aiti-cmd-log"], ident: true, log: (m) => console.log("[deploy] " + m) });
-console.log("[deploy] done（reload 由 deploy-all 统一触发）");
+// ── dual-instance hot reload (basePath env per machine) — allowed to fail ──
+try {
+  const { reloadInstances } = await import("@aiti-ai/ext-shared/reload-instances");
+  await reloadInstances();
+} catch (e) {
+  console.log("[deploy] auto reload skipped (" + String((e && e.message) || e) + ") — POST /api/extensions/reload manually");
+}
