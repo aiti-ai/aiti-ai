@@ -373,7 +373,10 @@ const PF_SMALL_CSS = `
   .pf-panel { max-width: none !important; }
   .pf-header { padding: 8px 10px !important; }
   .pf-pick-tags { max-height: 72px; overflow-y: auto; }
+  /* Long file names used to push the row buttons out of view: stack them instead. */
+  .pf-file-row { flex-wrap: wrap !important; }
   .pf-file-row > .pf-file-path { min-width: calc(100% - 26px) !important; }
+  .pf-file-row > .pf-file-path + * { margin-left: auto; }
 }
 .pf-panel button:focus-visible { outline: 2px solid var(--accent, #4c7dd0); outline-offset: 1px; }
 .pf-panel ::-webkit-scrollbar { width: 8px; height: 8px; }
