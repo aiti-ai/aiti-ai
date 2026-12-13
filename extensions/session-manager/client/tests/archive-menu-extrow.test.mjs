@@ -62,12 +62,13 @@ const HOST_SHIM_STUB = `export function t() { return undefined; }\n`;
 const STORE_STUB = `
 let _store = { sessions: [], archived: [] };
 let _kids = [];
+export const calls = { archive: [] };
 export function __setStore(s) { _store = s; }
 export function __setKids(k) { _kids = k; }
 export function useStore() { return _store; }
 export function collectSubtreeIds() { return _kids; }
 export const act = async () => true;
-export const archiveSessions = async () => ({ ok: true, skippedIds: [] });
+export async function archiveSessions(ids) { calls.archive.push(ids); return { ok: true, skippedIds: [] }; }
 export const archiveExtSession = async () => ({ ok: true });
 export const deleteLiveSession = async () => null;
 export const hideExtSession = async () => true;
@@ -76,10 +77,11 @@ export const clearPendingRemoval = () => {};
 export function beginOptimisticRemoval() { return () => {}; }
 `;
 const CONFIRM_STUB = `export function showConfirm() {}\n`;
+const TOAST_STUB = `export function showToast() {}\n`;
 /** archive-menu imports the view hand-back after a real archive; the menu tests do not exercise it. */
-const PENDING_ARCHIVE_STUB = `export function resetViewIfArchived() {}\n`;
+const PENDING_ARCHIVE_STUB = `export function resetViewIfArchived() {}\nexport function canonicalId(id) { return String(id ?? "").replace(/^pi:/, ""); }\n`;
 const HELPERS_STUB = `export function ensureReadability(c) { return c; }\nexport const SIc = () => null;\n`;
-const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids } from "./store.ts";\n`;
+const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids, calls as storeCalls } from "./store.ts";\n`;
 
 /** 镜像源文件 + stub 同级依赖 → esbuild 打包 → 动态 import。 */
 async function loadArchiveMenu(t) {
@@ -88,9 +90,11 @@ async function loadArchiveMenu(t) {
   const src = join(dir, "client", "src");
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, "archive-menu.tsx"), readFileSync(join(srcRoot, "archive-menu.tsx"), "utf8"));
+  writeFileSync(join(src, "composer-archive.pure.ts"), readFileSync(join(srcRoot, "composer-archive.pure.ts"), "utf8"));
   writeFileSync(join(src, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(src, "store.ts"), STORE_STUB);
   writeFileSync(join(src, "confirm-dialog.ts"), CONFIRM_STUB);
+  writeFileSync(join(src, "toast.ts"), TOAST_STUB);
   writeFileSync(join(src, "pending-archive-state.ts"), PENDING_ARCHIVE_STUB);
   writeFileSync(join(src, "helpers.ts"), HELPERS_STUB);
   writeFileSync(join(src, "__test-entry.ts"), ENTRY);
@@ -129,17 +133,19 @@ const TRIGGER = { getBoundingClientRect: () => ({ top: 80, bottom: 100, left: 60
 /** 服务端实发名单（archiveCapableAgents() 结果节选）——测试里默认行都在名单内。 */
 const CAPABLE = ["claude", "qoder", "qodercn", "zcode", "codex"];
 
-async function render(t, sessionId, rows, kids = [], archiveAgents = CAPABLE) {
+async function render(t, sessionId, rows, kids = [], archiveAgents = CAPABLE, running = new Set()) {
   const mod = await loadArchiveMenu(t);
   globalThis.window = { innerWidth: 1600, innerHeight: 900 };
   t.after(() => { delete globalThis.window; });
-  mod.__setStore({ sessions: rows, archived: [], extArchiveAgents: archiveAgents });
+  mod.__setStore({ sessions: rows, archived: [], extArchiveAgents: archiveAgents, running });
   mod.__setKids(kids);
   mod.openArchiveMenuAt(sessionId, TRIGGER);
   const tree = mod.ArchiveMenuHost();
   assert.ok(tree, "菜单应已展开（openArchiveMenuAt 后组件应渲染）");
-  return snapshot(tree);
+  return { ...snapshot(tree), mod };
 }
+/** Flush the async doRun chain started by a click handler (stubs resolve immediately). */
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("ext 行（qoder，无子会话）：渲染真按钮，不得出现 [object Object] 字面量", async (t) => {
   const snap = await render(t, "qoder:s1", [{ id: "qoder:s1", agent: "qoder" }]);
@@ -165,6 +171,27 @@ test("pi 行：4 选项（已解决/未解决/直接归档/彻底删除）不回
   for (const label of ["已解决归档", "未解决归档", "直接归档", "彻底删除"]) {
     assert.ok(snap.buttonTexts.some((x) => x.includes(label)), `应含「${label}」按钮，实际：${JSON.stringify(snap.buttonTexts)}`);
   }
+});
+
+/** Click the main-menu item whose text contains label (buttons and buttonTexts share order). */
+function clickItem(snap, label) {
+  const i = snap.buttonTexts.findIndex((x) => x.includes(label));
+  assert.ok(i >= 0, `应含「${label}」项，实际：${JSON.stringify(snap.buttonTexts)}`);
+  snap.buttons[i].props.onClick();
+}
+
+test("pi 行：运行中的子会话不算进归档批次（直接执行主会话，不弹子菜单）", async (t) => {
+  const snap = await render(t, "main", [{ id: "main" }, { id: "child" }], ["child"], CAPABLE, new Set(["pi:child"]));
+  clickItem(snap, "直接归档");
+  await flush();
+  assert.deepEqual(snap.mod.storeCalls.archive.at(-1), ["main"], "running child must not ride the batch");
+});
+
+test("pi 行：空闲子会话照旧弹二级子菜单（点击不直接归档）", async (t) => {
+  const snap = await render(t, "main", [{ id: "main" }, { id: "child" }], ["child"]);
+  clickItem(snap, "直接归档");
+  await flush();
+  assert.equal(snap.mod.storeCalls.archive.length, 0, "submenu opened instead of archiving");
 });
 
 /* ── 能力门控：名单外的源不给「真归档」（点了必被服务端拒绝） ── */

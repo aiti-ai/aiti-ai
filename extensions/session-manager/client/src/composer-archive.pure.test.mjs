@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { composerArchiveAction, composerArchiveFace } = await import("./composer-archive.pure.ts");
+const { composerArchiveAction, composerArchiveFace, isRunningId } = await import("./composer-archive.pure.ts");
 
 test("pending wins: a second click always cancels", () => {
   assert.equal(composerArchiveAction({ pending: true, running: true, kind: "pi" }), "cancel");
@@ -27,4 +27,16 @@ test("pi session: running arms, idle archives", () => {
 test("face mirrors the pending state", () => {
   assert.equal(composerArchiveFace({ pending: false }), "idle");
   assert.equal(composerArchiveFace({ pending: true }), "pending");
+});
+
+test("isRunningId matches every id spelling in play", () => {
+  const running = new Set(["bare-uuid", "pi:prefixed", "zcode:sid"]);
+  assert.equal(isRunningId(running, "bare-uuid"), true);
+  assert.equal(isRunningId(running, "pi:bare-uuid"), true, "row spelling of a bare running id");
+  assert.equal(isRunningId(running, "prefixed"), true, "bare spelling of a pi:-prefixed running id");
+  assert.equal(isRunningId(running, "pi:prefixed"), true);
+  assert.equal(isRunningId(running, "zcode:sid"), true, "composite external id");
+  assert.equal(isRunningId(running, "other"), false);
+  assert.equal(isRunningId(running, ""), false);
+  assert.equal(isRunningId(running, null), false);
 });
