@@ -75,7 +75,7 @@ export default function register(ctx: Record<string, any>) {
       onClick: () => {
         try {
           const st = presentState(CL_KEY);
-          present(CL_KEY, isSidebarDockState(st) || st === "open" || st.startsWith("float") ? "close" : `dock:${CL_ZONE}`);
+          present(CL_KEY, isSidebarDockState(st) || st.startsWith("float") ? "close" : `dock:${CL_ZONE}`);
         } catch { /* ignore */ }
       },
       // Pin into the always-visible cluster: without an order the button sorts by
