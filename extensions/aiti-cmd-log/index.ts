@@ -41,7 +41,7 @@ const MAX_WINDOW = 4 * 1024 * 1024;
 const PLUGIN_DIR_NAME = "pi-cmd-log";
 const PLUGIN_PKG_NAME = "@aiti-ai/pi-cmd-log";
 
-function readJsonSafe(file: string): { name?: string; version?: string; disabled?: boolean } | null {
+function readJsonSafe(file: string): { name?: string; version?: string; disabled?: boolean; packages?: unknown[] } | null {
   try {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch {
@@ -81,7 +81,9 @@ function provisionPlugin(configDir: string, extDir: string): void {
     const settingsSource = `npm:${PLUGIN_PKG_NAME}@${version}`;
 
     const settingsFile = join(agentDir(), "settings.json");
-    const settings = readJsonSafe(settingsFile) ?? {};
+    // settings.json is an open bag (packages, extensions, …): the narrow pin reader
+    // above only types the fields it consumes.
+    const settings = (readJsonSafe(settingsFile) ?? {}) as Record<string, unknown>;
     const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
     const existing = packages.find((p) => typeof p === "string" && p.includes(PLUGIN_PKG_NAME));
     if (existing === settingsSource) return; // already declared at this pin
