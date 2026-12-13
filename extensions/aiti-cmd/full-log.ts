@@ -89,6 +89,17 @@ export function cmdLogsDir(): string {
   return env ? env : join(agentDir(), "cmd-logs");
 }
 
+/** Bounded memos; entries are invalidated by the file's stat signature. */
+const CACHE_LIMIT = 32;
+const indexCache = new Map<string, { stamp: string; entries: IndexEntry[] }>();
+const transcriptCache = new Map<string, { stamp: string; byCommand: Map<string, string[]> }>();
+
+function remember<T>(cache: Map<string, T>, key: string, value: T): T {
+  cache.set(key, value);
+  if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
+  return value;
+}
+
 /** Same hash the pi-cmd-log plugin uses for its live registry file names. */
 export function liveFileName(toolCallId: string): string {
   return `${createHash("sha1").update(String(toolCallId)).digest("hex").slice(0, 16)}.json`;
@@ -99,14 +110,15 @@ async function isFile(path: string): Promise<boolean> {
   return !!st?.isFile();
 }
 
-/** Parse one session index file; malformed/partial lines are skipped. */
+/** Parse one session index file; malformed/partial lines are skipped. Cached per stat signature. */
 export async function readSessionIndex(sessionId: string): Promise<IndexEntry[]> {
-  let raw: string;
-  try {
-    raw = await fsp.readFile(join(cmdLogsDir(), "index", `${sessionId.replace(/[^a-zA-Z0-9._-]/g, "_")}.jsonl`), "utf8");
-  } catch {
-    return [];
-  }
+  const file = join(cmdLogsDir(), "index", `${sessionId.replace(/[^a-zA-Z0-9._-]/g, "_")}.jsonl`);
+  const st = await fsp.stat(file).catch(() => null);
+  if (!st) return [];
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  const cached = indexCache.get(file);
+  if (cached?.stamp === stamp) return cached.entries;
+  const raw = await fsp.readFile(file, "utf8").catch(() => "");
   const entries: IndexEntry[] = [];
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
@@ -117,7 +129,7 @@ export async function readSessionIndex(sessionId: string): Promise<IndexEntry[]>
       /* crash-torn half line */
     }
   }
-  return entries;
+  return remember(indexCache, file, { stamp, entries }).entries;
 }
 
 /**
@@ -251,8 +263,15 @@ function collectToolCallIds(entry: unknown, command: string, out: string[]): voi
   }
 }
 
-/** Stream one JSONL transcript and collect matching toolCall ids in file order. */
+/** Stream one JSONL transcript and collect matching toolCall ids in file order. Cached per command. */
 async function scanTranscript(file: string, command: string): Promise<string[]> {
+  const st = await fsp.stat(file).catch(() => null);
+  if (!st) return [];
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  let memo = transcriptCache.get(file);
+  if (!memo || memo.stamp !== stamp) memo = remember(transcriptCache, file, { stamp, byCommand: new Map() });
+  const cached = memo.byCommand.get(command);
+  if (cached) return cached;
   const ids: string[] = [];
   const input = createReadStream(file, { encoding: "utf8" });
   const lines = createInterface({ input, crlfDelay: Infinity });
@@ -269,6 +288,7 @@ async function scanTranscript(file: string, command: string): Promise<string[]> 
     lines.close();
     input.destroy();
   }
+  memo.byCommand.set(command, ids);
   return ids;
 }
 
@@ -276,13 +296,16 @@ async function scanTranscript(file: string, command: string): Promise<string[]> 
  * Recover the toolCall ids that ran a command, from the session transcript and
  * its subagent transcripts. Last resort when the id carried by the UI no
  * longer matches the recorded call (bridge / external agent rows, rewritten
- * ids, resumed sessions). Newest call first.
+ * ids, resumed sessions). Most recently written transcript first, newest call
+ * first within each.
  */
 export async function findToolCallIdsByCommand(sessionId: string, command: string): Promise<string[]> {
   if (!sessionId || !command) return [];
   const files = [...(await sessionFilesOf(sessionId)), ...(await subagentTranscriptsOf(sessionId))];
+  const stamped = await Promise.all(files.map(async (file) => ({ file, mtime: (await fsp.stat(file).catch(() => null))?.mtimeMs ?? 0 })));
+  stamped.sort((a, b) => b.mtime - a.mtime);
   const ids: string[] = [];
-  for (const file of files) {
+  for (const { file } of stamped) {
     const found = await scanTranscript(file, command);
     for (let i = found.length - 1; i >= 0; i--) ids.push(found[i]);
   }

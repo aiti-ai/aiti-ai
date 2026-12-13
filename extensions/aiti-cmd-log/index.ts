@@ -10,37 +10,19 @@
  * This extension is read-only over that store: a sidebar dock panel lists
  * sessions -> commands and shows the full output of one command.
  *
- * Directory resolution: PI_CMD_LOG_DIR wins, else agentDir()/cmd-logs. This
- * file is the single resolution point on the extension side (the plugin has
- * its own paths.ts with the same semantics).
+ * Directory resolution: PI_CMD_LOG_DIR wins, else agentDir()/cmd-logs; it lives
+ * in lookup.ts together with the cross-session / command-text resolution (the
+ * plugin has its own paths.ts with the same semantics).
  */
 import { createReadStream, promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
-import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import archiver from "archiver";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "./vendor/pi-cmd-log/src/config.ts";
-
-interface IndexEntry {
-  ts?: string;
-  sessionId?: string;
-  sessionName?: string;
-  cwd?: string;
-  toolCallId?: string;
-  command?: string;
-  wrapped?: string;
-  exitCode?: number | null;
-  isError?: boolean;
-  durationMs?: number;
-  truncated?: boolean;
-  teeLogs?: { path: string; bytes: number }[];
-  piTempFile?: string;
-  savedOutput?: string;
-  outputPreview?: string;
-}
+import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
 
 const DEFAULT_WINDOW = 262144; // 256 KiB per output request
 const MAX_WINDOW = 4 * 1024 * 1024;
@@ -118,15 +100,6 @@ function provisionPlugin(configDir: string, extDir: string): void {
   }
 }
 
-function cmdLogsDir(): string {
-  const env = process.env.PI_CMD_LOG_DIR?.trim();
-  return env ? env : join(agentDir(), "cmd-logs");
-}
-
-function indexDir(): string {
-  return join(cmdLogsDir(), "index");
-}
-
 /** Client-supplied session ids must stay a flat file name (no path traversal). */
 function safeSessionId(value: string): string | null {
   if (!value || value.includes("/") || value.includes("\\") || value.includes("..")) return null;
@@ -139,145 +112,6 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 
-/** Parse one session index; malformed/partial lines are skipped. */
-async function readSessionIndex(sessionId: string): Promise<IndexEntry[]> {
-  let raw: string;
-  try {
-    raw = await fsp.readFile(join(indexDir(), `${sessionId}.jsonl`), "utf8");
-  } catch {
-    return [];
-  }
-  const entries: IndexEntry[] = [];
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = JSON.parse(line);
-      if (parsed && typeof parsed === "object") entries.push(parsed);
-    } catch {
-      /* crash-torn half line */
-    }
-  }
-  return entries;
-}
-
-/**
- * Resolve one command's index entry. The given session is tried first; on a
- * miss every session index is scanned, because a toolCallId is globally unique
- * and the command may have run in another session (subagent child pi, a forked
- * or resumed session) while the chat row still shows the caller's session id.
- * When even the id is not found, the command text recovers the recorded ids
- * from the session transcript(s) (last resort).
- */
-async function resolveEntry(sessionId: string, toolCallId: string, command?: string): Promise<IndexEntry | null> {
-  const own = await readSessionIndex(sessionId);
-  const hit = own.find((e) => e.toolCallId === toolCallId);
-  if (hit) return hit;
-  const byId = await entryById(toolCallId);
-  if (byId) return byId;
-  if (command) {
-    for (const id of await findToolCallIdsByCommand(sessionId, command)) {
-      if (id === toolCallId) continue;
-      const recovered = await entryById(id);
-      if (recovered) return recovered;
-    }
-  }
-  return null;
-}
-
-/** One command's index entry in any session index. */
-async function entryById(toolCallId: string): Promise<IndexEntry | null> {
-  const names = await fsp.readdir(indexDir()).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!name.endsWith(".jsonl")) continue;
-    const entries = await readSessionIndex(name.slice(0, -".jsonl".length));
-    let hit: IndexEntry | undefined;
-    for (const e of entries) if (e.toolCallId === toolCallId) hit = e; // last line wins
-    if (hit) return hit;
-  }
-  return null;
-}
-
-/** Session transcript files for one session id (normally exactly one). */
-async function sessionFilesOf(sessionId: string): Promise<string[]> {
-  if (!/^[\w.-]+$/.test(sessionId)) return [];
-  const root = join(agentDir(), "sessions");
-  const suffix = `_${sessionId}.jsonl`;
-  const out: string[] = [];
-  for (const dir of await fsp.readdir(root).catch(() => [] as string[])) {
-    const names = await fsp.readdir(join(root, dir)).catch(() => [] as string[]);
-    for (const name of names) if (name.endsWith(suffix)) out.push(join(root, dir, name));
-  }
-  return out;
-}
-
-/** Subagent artifact transcripts whose run meta names this parent session. */
-async function subagentTranscriptsOf(sessionId: string): Promise<string[]> {
-  const root = join(agentDir(), "sessions");
-  const out: string[] = [];
-  for (const dir of await fsp.readdir(root).catch(() => [] as string[])) {
-    const artifacts = join(root, dir, "subagent-artifacts");
-    for (const name of await fsp.readdir(artifacts).catch(() => [] as string[])) {
-      if (!name.endsWith("_meta.json")) continue;
-      try {
-        const meta = JSON.parse(await fsp.readFile(join(artifacts, name), "utf8")) as { parentSessionId?: unknown };
-        if (String(meta?.parentSessionId ?? "") !== sessionId) continue;
-        const transcript = join(artifacts, `${name.slice(0, -"_meta.json".length)}_transcript.jsonl`);
-        if (await fsp.stat(transcript).then((s) => s.isFile()).catch(() => false)) out.push(transcript);
-      } catch {
-        /* unreadable meta: skip */
-      }
-    }
-  }
-  return out;
-}
-
-/** Append the bash toolCall ids of one parsed transcript entry matching the command. */
-function collectToolCallIds(entry: unknown, command: string, out: string[]): void {
-  const content = (entry as { message?: { content?: unknown } } | null)?.message?.content;
-  if (!Array.isArray(content)) return;
-  for (const block of content) {
-    const b = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: { command?: unknown } };
-    if (b?.type !== "toolCall" || b?.name !== "bash") continue;
-    if (String(b.arguments?.command ?? "") !== command) continue;
-    if (typeof b.id === "string" && b.id) out.push(b.id);
-  }
-}
-
-/** Stream one JSONL transcript and collect matching toolCall ids in file order. */
-async function scanTranscript(file: string, command: string): Promise<string[]> {
-  const ids: string[] = [];
-  const input = createReadStream(file, { encoding: "utf8" });
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  try {
-    for await (const line of lines) {
-      if (!line.includes("toolCall")) continue;
-      try {
-        collectToolCallIds(JSON.parse(line), command, ids);
-      } catch {
-        /* torn line */
-      }
-    }
-  } finally {
-    lines.close();
-    input.destroy();
-  }
-  return ids;
-}
-
-/**
- * Recover the toolCall ids that ran a command, from the session transcript and
- * its subagent transcripts. Newest call first.
- */
-async function findToolCallIdsByCommand(sessionId: string, command: string): Promise<string[]> {
-  if (!sessionId || !command) return [];
-  const files = [...(await sessionFilesOf(sessionId)), ...(await subagentTranscriptsOf(sessionId))];
-  const ids: string[] = [];
-  for (const file of files) {
-    const found = await scanTranscript(file, command);
-    for (let i = found.length - 1; i >= 0; i--) ids.push(found[i]);
-  }
-  return [...new Set(ids)];
-}
 
 async function listSessions() {
   const sessions: { id: string; name?: string; commands: number; lastTs?: string; bytes: number }[] = [];
