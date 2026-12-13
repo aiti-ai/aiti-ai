@@ -15,6 +15,7 @@
  */
 
 import type { SessionHandle } from "./types.ts";
+import { shortenText } from "../text-cut.ts";
 
 export type HandleActivityStage = "starting" | "thinking" | "responding" | "tool" | "awaiting";
 
@@ -81,7 +82,7 @@ function notify(): void {
 
 function cleanText(value: string, max: number): string {
   const text = value.replace(/\s+/g, " ").trim();
-  return text.length > max ? text.slice(0, Math.max(0, max - 1)) + "…" : text;
+  return shortenText(text, max);
 }
 
 function messageText(content: unknown): string {
