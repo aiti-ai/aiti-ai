@@ -538,7 +538,7 @@ function FullLogWindow(props: { cmdId: string; title: string; sessionId?: string
           <button className="cmdlog-btn" style={S.btn} onClick={winClose} aria-label="Close">✕</button>
         </div>
         <div style={S.winBody}>
-          <FollowView cmdId={props.cmdId} sessionId={props.sessionId} />
+          <FollowView cmdId={props.cmdId} sessionId={props.sessionId} command={props.title} />
         </div>
       </div>
     </div>
@@ -564,7 +564,7 @@ const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
 
 interface LogFile { path: string; bytes: number; content: string }
 
-function FollowView(props: { cmdId: string; sessionId?: string | null }) {
+function FollowView(props: { cmdId: string; sessionId?: string | null; command?: string | null }) {
   ensureCss();
   const [meta, setMeta] = useState<any>(null);
   const [ended, setEnded] = useState(false);
@@ -587,13 +587,13 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
   // This extension's archive API: reads the cmd-logs index directly, so it
   // serves finished commands of ANY age (chat-footer use case).
   const getArchive = (offset: number, maxChars: number) =>
-    getJsonUrl(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.sessionId || "")}&toolCallId=${encodeURIComponent(props.cmdId)}&offset=${offset}&maxChars=${maxChars}`);
+    getJsonUrl(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.sessionId || "")}&toolCallId=${encodeURIComponent(props.cmdId)}&offset=${offset}&maxChars=${maxChars}${props.command ? `&cmd=${encodeURIComponent(props.command)}` : ""}`);
   // aiti-cmd's live/full-log API: running commands + memory fallback. Its
   // on-disk resolution is session-independent (live registry by toolCallId,
   // cross-session index scan), so this also serves commands that ran in a
   // subagent child pi under another session id.
   const getLive = (offset: number, maxChars: number) =>
-    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}${props.sessionId ? `&session=${encodeURIComponent(props.sessionId)}` : ""}`);
+    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}${props.sessionId ? `&session=${encodeURIComponent(props.sessionId)}` : ""}${props.command ? `&cmd=${encodeURIComponent(props.command)}` : ""}`);
 
   const appendText = (s: string) => {
     const pre = preRef.current;
@@ -775,8 +775,8 @@ function FollowView(props: { cmdId: string; sessionId?: string | null }) {
           : null}
         <a className="cmdlog-btn" download=""
           href={apiUrl(st.mode === "archive" && props.sessionId
-            ? `/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.cmdId)}`
-            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download${props.sessionId ? `?session=${encodeURIComponent(props.sessionId)}` : ""}`)}
+            ? `/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.cmdId)}${props.command ? `&cmd=${encodeURIComponent(props.command)}` : ""}`
+            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download${props.sessionId ? `?session=${encodeURIComponent(props.sessionId)}` : ""}${props.command ? `${props.sessionId ? "&" : "?"}cmd=${encodeURIComponent(props.command)}` : ""}`)}
           title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}

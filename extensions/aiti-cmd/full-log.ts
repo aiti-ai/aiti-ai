@@ -25,6 +25,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, promises as fsp } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
@@ -59,6 +60,8 @@ export interface FullLogRef {
   memoryText: string;
   /** Still running (only then is the live registry consulted first). */
   running: boolean;
+  /** Command text shown by the UI; lets a drifted id be recovered from the session transcript. */
+  command?: string;
 }
 
 export interface FullLogSource {
@@ -133,35 +136,52 @@ export async function findIndexEntryAcrossSessions(toolCallId: string): Promise<
   for (const name of names) {
     if (!name.endsWith(".jsonl")) continue;
     const entries = await readSessionIndex(name.slice(0, -".jsonl".length));
-    for (const e of entries) if (e.toolCallId === toolCallId) return e;
+    let hit: IndexEntry | undefined;
+    for (const e of entries) if (e.toolCallId === toolCallId) hit = e; // last line wins
+    if (hit) return hit;
   }
   return undefined;
 }
 
-/** Resolve where a command's full output lives right now. */
-export async function resolveSource(ref: FullLogRef): Promise<FullLogSource> {
-  // Index first unless the command is known to be running (see the file header).
-  if (!ref.running) {
-    const hit = await findIndexEntry(ref.sessionId, ref.id);
-    const paths = hit ? await pathsFromIndex(hit) : null;
-    if (hit && paths) return { kind: "index", paths, command: hit.command, wrapped: hit.wrapped };
-  }
-  const livePath = join(cmdLogsDir(), "live", liveFileName(ref.id));
+/** The live registry entry of one id (tee captures of a running command). */
+async function readLiveSource(id: string): Promise<FullLogSource | null> {
+  const livePath = join(cmdLogsDir(), "live", liveFileName(id));
   try {
     const live = JSON.parse(await fsp.readFile(livePath, "utf8")) as LiveEntry;
-    if (String(live.toolCallId ?? "") === ref.id) {
-      const paths: string[] = [];
-      for (const p of live.teePaths ?? []) if (await isFile(p)) paths.push(p);
-      if (paths.length) return { kind: "live", paths, command: live.command, wrapped: live.wrapped };
-    }
+    if (String(live.toolCallId ?? "") !== id) return null;
+    const paths: string[] = [];
+    for (const p of live.teePaths ?? []) if (await isFile(p)) paths.push(p);
+    return paths.length ? { kind: "live", paths, command: live.command, wrapped: live.wrapped } : null;
   } catch {
-    /* no live entry */
+    return null;
   }
-  // Late index write, or a running call whose live capture has no usable path.
+}
+
+/** On-disk source for one id: index line first, then the live registry. */
+async function sourceForId(sessionId: string, id: string): Promise<FullLogSource | null> {
+  const hit = await findIndexEntry(sessionId, id);
+  const paths = hit ? await pathsFromIndex(hit) : null;
+  if (hit && paths) return { kind: "index", paths, command: hit.command, wrapped: hit.wrapped };
+  return readLiveSource(id);
+}
+
+/** Resolve where a command's full output lives right now. */
+export async function resolveSource(ref: FullLogRef): Promise<FullLogSource> {
+  // A running call has no index line yet: the live registry is authoritative.
   if (ref.running) {
-    const hit = await findIndexEntry(ref.sessionId, ref.id);
-    const paths = hit ? await pathsFromIndex(hit) : null;
-    if (hit && paths) return { kind: "index", paths, command: hit.command, wrapped: hit.wrapped };
+    const live = await readLiveSource(ref.id);
+    if (live) return live;
+  }
+  const source = await sourceForId(ref.sessionId, ref.id);
+  if (source) return source;
+  // Last resort: the id carried by the UI may have drifted from the recorded
+  // call; the session transcript still knows which id ran this command text.
+  if (ref.command) {
+    for (const id of await findToolCallIdsByCommand(ref.sessionId, ref.command)) {
+      if (id === ref.id) continue;
+      const recovered = await sourceForId(ref.sessionId, id);
+      if (recovered) return recovered;
+    }
   }
   return { kind: "memory", paths: [], command: undefined, wrapped: undefined };
 }
@@ -183,6 +203,90 @@ async function pathsFromIndex(hit: IndexEntry): Promise<string[] | null> {
   if (hit.savedOutput && (await isFile(hit.savedOutput))) saved.push(hit.savedOutput);
   else if (hit.piTempFile && (await isFile(hit.piTempFile))) saved.push(hit.piTempFile);
   return saved.length ? saved : null;
+}
+
+/** Session transcript files for one session id (normally exactly one). */
+async function sessionFilesOf(sessionId: string): Promise<string[]> {
+  if (!/^[\w.-]+$/.test(sessionId)) return [];
+  const root = join(agentDir(), "sessions");
+  const suffix = `_${sessionId}.jsonl`;
+  const out: string[] = [];
+  for (const dir of await fsp.readdir(root).catch(() => [] as string[])) {
+    const names = await fsp.readdir(join(root, dir)).catch(() => [] as string[]);
+    for (const name of names) if (name.endsWith(suffix)) out.push(join(root, dir, name));
+  }
+  return out;
+}
+
+/** Subagent artifact transcripts whose run meta names this parent session. */
+async function subagentTranscriptsOf(sessionId: string): Promise<string[]> {
+  const root = join(agentDir(), "sessions");
+  const out: string[] = [];
+  for (const dir of await fsp.readdir(root).catch(() => [] as string[])) {
+    const artifacts = join(root, dir, "subagent-artifacts");
+    for (const name of await fsp.readdir(artifacts).catch(() => [] as string[])) {
+      if (!name.endsWith("_meta.json")) continue;
+      try {
+        const meta = JSON.parse(await fsp.readFile(join(artifacts, name), "utf8")) as { parentSessionId?: unknown };
+        if (String(meta?.parentSessionId ?? "") !== sessionId) continue;
+        const transcript = join(artifacts, `${name.slice(0, -"_meta.json".length)}_transcript.jsonl`);
+        if (await isFile(transcript)) out.push(transcript);
+      } catch {
+        /* unreadable meta: skip */
+      }
+    }
+  }
+  return out;
+}
+
+/** Append the bash toolCall ids of one parsed transcript entry matching the command. */
+function collectToolCallIds(entry: unknown, command: string, out: string[]): void {
+  const content = (entry as { message?: { content?: unknown } } | null)?.message?.content;
+  if (!Array.isArray(content)) return;
+  for (const block of content) {
+    const b = block as { type?: unknown; id?: unknown; name?: unknown; arguments?: { command?: unknown } };
+    if (b?.type !== "toolCall" || b?.name !== "bash") continue;
+    if (String(b.arguments?.command ?? "") !== command) continue;
+    if (typeof b.id === "string" && b.id) out.push(b.id);
+  }
+}
+
+/** Stream one JSONL transcript and collect matching toolCall ids in file order. */
+async function scanTranscript(file: string, command: string): Promise<string[]> {
+  const ids: string[] = [];
+  const input = createReadStream(file, { encoding: "utf8" });
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      if (!line.includes("toolCall")) continue;
+      try {
+        collectToolCallIds(JSON.parse(line), command, ids);
+      } catch {
+        /* torn line */
+      }
+    }
+  } finally {
+    lines.close();
+    input.destroy();
+  }
+  return ids;
+}
+
+/**
+ * Recover the toolCall ids that ran a command, from the session transcript and
+ * its subagent transcripts. Last resort when the id carried by the UI no
+ * longer matches the recorded call (bridge / external agent rows, rewritten
+ * ids, resumed sessions). Newest call first.
+ */
+export async function findToolCallIdsByCommand(sessionId: string, command: string): Promise<string[]> {
+  if (!sessionId || !command) return [];
+  const files = [...(await sessionFilesOf(sessionId)), ...(await subagentTranscriptsOf(sessionId))];
+  const ids: string[] = [];
+  for (const file of files) {
+    const found = await scanTranscript(file, command);
+    for (let i = found.length - 1; i >= 0; i--) ids.push(found[i]);
+  }
+  return [...new Set(ids)];
 }
 
 /** Windowed read across an ordered file list (never loads a whole file). */
