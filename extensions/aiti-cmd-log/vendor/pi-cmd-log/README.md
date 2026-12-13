@@ -27,8 +27,9 @@ Three paths — pick one:
 
 1. **Automatic (recommended)** — install the
    [`aiti-cmd-log`](https://aiti.pw/extensions/) pi-web extension: its startup
-   provisions this plugin into `<agentDir>/extensions/` automatically (opt out
-   via `<aiti-cmd-log configDir>/plugin-provision.json` → `{"disabled": true}`,
+   declares this plugin in `settings.json` packages, and pi's own package
+   manager installs + reconciles it on every session start (opt out via
+   `<aiti-cmd-log configDir>/plugin-provision.json` → `{"disabled": true}`,
    or `AITI_CMD_LOG_NO_PLUGIN=1`).
 2. **Manual** — `pi install npm:@aiti-ai/pi-cmd-log` (the npm manifest ships it
    with `auto: false`, so pi-web never installs it on its own).
@@ -56,11 +57,13 @@ any time; it is regenerable.
 
 ## Safety
 
-The rewrite is conservative: commands with heredocs, command substitution,
-backticks, process substitution, `|&` pipelines, assignment-prefixed or
-path-qualified tail/head stages, and anything unbash reports errors for are
-left untouched (they are still indexed; `wrapped === command` marks them).
-Output can contain secrets; the store is readable by the local user only.
+The rewrite is conservative: commands with heredocs, process substitution,
+`|&` pipelines, assignment-prefixed or path-qualified tail/head stages, and
+anything unbash reports errors for are left untouched (they are still indexed;
+`wrapped === command` marks them). Command substitution and backticks are
+supported: unbash reports absolute positions, so the tee lands at the right
+offset inside `$(...)` / backticks. Output can contain secrets; the store is
+readable by the local user only.
 
 ## Viewer
 
