@@ -1,0 +1,16 @@
+[
+  "extensions/aiti-editor/vendor/diff-match-patch.js:TS1003",
+  "extensions/aiti-editor/vendor/diff-match-patch.js:TS2339",
+  "extensions/aiti-editor/vendor/diff-match-patch.js:TS2341",
+  "extensions/aiti-editor/vendor/diff-match-patch.js:TS2365",
+  "extensions/aiti-editor/vendor/diff-match-patch.js:TS2403",
+  "integrations/dsh-web-ext/aiti-devtools-dsh/src/client/index.ts:TS2307",
+  "integrations/dsh-web-ext/aiti-devtools-dsh/src/index.ts:TS2307",
+  "integrations/opencode-ext/aiti-devtools-opencode/src/index.ts:TS2307",
+  "integrations/vscode-ext/src/extension.ts:TS2304",
+  "integrations/vscode-ext/src/extension.ts:TS2307",
+  "packages/aiti-devtools-nuxt/src/module.ts:TS2307",
+  "packages/aiti-widget-interaction/dist/index.js:TS2339",
+  "packages/secret-mask-core/dist/index.js:TS2345",
+  "packages/secret-vault-core/dist/index.js:TS2345"
+]

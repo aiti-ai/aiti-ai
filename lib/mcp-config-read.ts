@@ -9,12 +9,13 @@ import type {
   McpConfigFileInfo,
   McpConfigFileProblem,
   McpProjectInfo,
+  ProjectMcpListing,
   McpResponse,
   McpScope,
   McpServerInfo,
   McpTransportKind,
   McpVariableReference,
-} from "./api-types";
+} from "./api-types.ts";
 import {
   isMcpDisabledByOperator,
   MCP_DISABLE_VARIABLE,
@@ -22,7 +23,7 @@ import {
   readBuiltinExtensionSwitches,
   type BuiltinExtensionName,
   type BuiltinExtensionSwitch,
-} from "./builtin-extensions";
+} from "./builtin-extensions.ts";
 import {
   CODEMODE_INLINE_BUDGET_DEFAULT,
   CODEMODE_INLINE_BUDGET_MAX,
@@ -31,21 +32,21 @@ import {
   readProjectCodemodeInlineBudget,
   readProjectCodemodeMode,
   readProjectCodemodeOverride,
-} from "./codemode-settings";
-import { getGlobalSettingsPath } from "./global-settings-file";
-import { mcpConfigKey, mcpEntryConfigKey } from "./mcp-config-key";
-import { jsonErrorMessage } from "./mcp-json-error";
-import { isMcpOverrideEntry, MCP_OVERRIDE_KEYS, mcpOverrideRefusal } from "./mcp-override";
-import { maskArgs, maskCommand, maskUrl } from "./mcp-secrets";
-import { mcpOAuthStoreKeys } from "./mcp-sign-out";
-import { readMcpHostInactive, withMcpStatuses } from "./mcp-status";
-import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE } from "./mcp-transport";
-import { realPathOrResolved, samePath } from "./paths";
-import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
-import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals";
-import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust";
-import { errorCode, errorMessage } from "./errors";
-import { isRecord } from "./is-record";
+} from "./codemode-settings.ts";
+import { getGlobalSettingsPath } from "./global-settings-file.ts";
+import { mcpConfigKey, mcpEntryConfigKey } from "./mcp-config-key.ts";
+import { jsonErrorMessage } from "./mcp-json-error.ts";
+import { isMcpOverrideEntry, MCP_OVERRIDE_KEYS, mcpOverrideRefusal } from "./mcp-override.ts";
+import { maskArgs, maskCommand, maskUrl } from "./mcp-secrets.ts";
+import { mcpOAuthStoreKeys } from "./mcp-sign-out.ts";
+import { readMcpHostInactive, withMcpStatuses } from "./mcp-status.ts";
+import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE } from "./mcp-transport.ts";
+import { realPathOrResolved, samePath } from "./paths.ts";
+import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
+import { loadPiSdkInternals, type PiSdkInternals } from "./pi-sdk-internals.ts";
+import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries } from "./project-trust.ts";
+import { errorCode, errorMessage } from "./errors.ts";
+import { isRecord } from "./is-record.ts";
 
 // What Settings › MCP and the trust dialog list (ADR 0006): the entries of the
 // global `mcp.json` and of a project's `.pi/mcp.json`, read from the files
@@ -426,6 +427,7 @@ function describeServer(
     sourcePath,
     configKey,
     enabled: config.enabled !== false,
+    excludedTools: Array.isArray(config.excludeTools) ? config.excludeTools.map(String) : [],
     validated: internals !== undefined,
     envNames: isRecord(config.env) ? Object.keys(config.env) : [],
     headerNames: isRecord(config.headers) ? Object.keys(config.headers) : [],
@@ -738,6 +740,23 @@ export interface ProjectMcpServers {
  * is trusted. The global file is read too, only to tell which project entries
  * replace a global one of their name.
  */
+/** Trust dialog listing: the servers the project's `.pi/mcp.json` declares, or the read
+ *  error. Files only — no server is spawned and no value resolved (ADR 0006), same stance
+ *  as GET /api/mcp. Shared by GET /api/project-trust and POST /api/project-trust/status so
+ *  the dialog can fetch it without a query string. */
+export async function listProjectMcpServers(
+  agentDir: string,
+  cwd: string,
+  allowedRoots: Set<string>,
+): Promise<ProjectMcpListing> {
+  try {
+    const { file, servers } = await readProjectMcpServers({ agentDir, cwd, allowedRoots });
+    return { mcpFile: file, mcpServers: servers };
+  } catch (error) {
+    return { mcpServers: [], mcpError: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export async function readProjectMcpServers(options: {
   agentDir: string;
   cwd: string;

@@ -1,0 +1,339 @@
+/**
+ * pi-cmd-log — wrapCommand matrix + store behavior.
+ *
+ * Run: node --experimental-strip-types --test test/cmd-log.test.mjs
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+const { wrapCommand } = await import("../src/wrap.ts");
+
+const factory = (seq) => `/logs/${seq}.log`;
+
+function wrapped(command) {
+  return wrapCommand(command, factory)?.wrapped ?? null;
+}
+
+function logs(command) {
+  return wrapCommand(command, factory)?.teeLogs ?? [];
+}
+
+test("wrap: inserts tee before pipe-fed tail/head", () => {
+  assert.equal(wrapped("cat x | tail -10"), "cat x | tee '/logs/0.log' | tail -10");
+  assert.equal(wrapped("cat x | head -5"), "cat x | tee '/logs/0.log' | head -5");
+  assert.equal(wrapped("cat x | grep y | tail -3"), "cat x | tee '/logs/0.log' | grep y | tail -3");
+  assert.equal(wrapped("cat x | tail -f"), "cat x | tee '/logs/0.log' | tail -f");
+  assert.equal(wrapped("cat x | tail -n 5"), "cat x | tee '/logs/0.log' | tail -n 5");
+});
+
+test("wrap: consecutive filter stages get one tee, at the first", () => {
+  const command = "cat x | head -5 | tail -2";
+  assert.equal(wrapped(command), "cat x | tee '/logs/0.log' | head -5 | tail -2");
+  assert.deepEqual(logs(command), ["/logs/0.log"]);
+});
+
+test("wrap: tail before a downstream stage still captures its input", () => {
+  assert.equal(wrapped("cat x | tail -10 | grep y"), "cat x | tee '/logs/0.log' | tail -10 | grep y");
+});
+
+test("wrap: tee is inserted inside the right and-or branch", () => {
+  assert.equal(wrapped("a && b | tail -3"), "a && b | tee '/logs/0.log' | tail -3");
+  assert.equal(wrapped("a || b | head -1"), "a || b | tee '/logs/0.log' | head -1");
+});
+
+test("wrap: no rewrite for tail/head as pipeline head", () => {
+  assert.equal(wrapped("tail -n 5 file"), null);
+  assert.equal(wrapped("head -1 file | grep x"), null);
+});
+
+test("wrap: no rewrite without tail/head substring", () => {
+  assert.equal(wrapped("echo hi"), null);
+  assert.equal(wrapped("grep -r foo ."), null);
+});
+
+test("wrap: quoted tail/head words are not commands", () => {
+  assert.equal(wrapped('echo "tail this"'), null);
+  assert.equal(wrapped("echo head"), null);
+});
+
+test("wrap: existing tee upstream suppresses insertion", () => {
+  assert.equal(wrapped("cat x | tee y | tail -1"), null);
+});
+
+test("wrap: command substitution and backticks are rewritten at absolute positions", () => {
+  assert.equal(wrapped("echo $(cat x | tail -1)"), "echo $(cat x | tee '/logs/0.log' | tail -1)");
+  assert.equal(wrapped("echo `cat x | tail -1`"), "echo `cat x | tee '/logs/0.log' | tail -1`");
+  assert.equal(wrapped('echo "$(seq 1 9 | head -2)"'), 'echo "$(seq 1 9 | tee \'/logs/0.log\' | head -2)"');
+  assert.equal(wrapped("echo $(echo $(seq 1 9 | tail -1))"), "echo $(echo $(seq 1 9 | tee '/logs/0.log' | tail -1))");
+});
+
+test("wrap: process substitution, heredoc and |& still skip the whole rewrite", () => {
+  assert.equal(wrapped("cat <(foo) | tail -2"), null);
+  assert.equal(wrapped("cat <<EOF | tail -1\nhi\nEOF"), null);
+  assert.equal(wrapped("cat x |& tail -1"), null);
+});
+
+test("wrap: the tee stage comes from the factory (bounded tee)", () => {
+  const result = wrapCommand("cat x | tail -1", factory, (logPath) => `btee ${logPath}`);
+  assert.equal(result.wrapped, "cat x | btee /logs/0.log | tail -1");
+  assert.deepEqual(result.teeLogs, ["/logs/0.log"]);
+});
+
+test("wrap: grep and other filters are captured like tail/head", () => {
+  assert.equal(wrapped("docker logs app 2>&1 | grep -E 'total'"), "docker logs app 2>&1 | tee '/logs/0.log' | grep -E 'total'");
+  assert.equal(wrapped("cat x | sort | uniq | head"), "cat x | tee '/logs/0.log' | sort | uniq | head");
+  assert.equal(wrapped("cat x | awk '{print $1}' | wc -l"), "cat x | tee '/logs/0.log' | awk '{print $1}' | wc -l");
+  // capture metadata: what the tee holds and which stage it precedes
+  assert.deepEqual(wrapCommand("seq 100|grep 1|tail -5", factory).teeCaptures,
+    [{ logPath: "/logs/0.log", before: "seq 100|", stage: "grep" }]);
+});
+
+test("wrap: every pipeline of one command gets its own capture", () => {
+  const command = "sleep 660; docker logs app 2>&1 | grep -E 'total'; docker logs app 2>&1 | grep '^x' | head -10; docker inspect app";
+  assert.equal(wrapped(command), "sleep 660; docker logs app 2>&1 | tee '/logs/0.log' | grep -E 'total'; docker logs app 2>&1 | tee '/logs/1.log' | grep '^x' | head -10; docker inspect app");
+});
+
+test("wrap: a filter as pipeline head leaves nothing to capture", () => {
+  assert.equal(wrapped("grep x file | head"), null);
+  assert.equal(wrapped("head -1 file | grep x"), null);
+});
+
+test("wrap: grep inside command substitution", () => {
+  assert.equal(wrapped("echo $(docker logs app 2>&1 | grep ok)"), "echo $(docker logs app 2>&1 | tee '/logs/0.log' | grep ok)");
+});
+
+test("wrap: config adds commands and disables builtins (loaded once)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-cfg-"));
+  const cfg = join(dir, "pi-cmd-log.json");
+  process.env.PI_CMD_LOG_CONFIG = cfg;
+  const config = await import("../src/config.ts");
+  try {
+    writeFileSync(cfg, JSON.stringify({ extraCommands: ["my-filter"], disabledCommands: ["tail"] }));
+    config.resetCaptureCommandsCache();
+    assert.equal(wrapped("cat x | tail -1"), null);
+    assert.equal(wrapped("cat x | my-filter -1"), "cat x | tee '/logs/0.log' | my-filter -1");
+    // malformed file → builtin defaults
+    writeFileSync(cfg, "{ not json");
+    config.resetCaptureCommandsCache();
+    assert.equal(wrapped("cat x | tail -1"), "cat x | tee '/logs/0.log' | tail -1");
+  } finally {
+    delete process.env.PI_CMD_LOG_CONFIG;
+    config.resetCaptureCommandsCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wrap: assignment prefix on the tail stage is skipped", () => {
+  assert.equal(wrapped("cat x | FOO=bar tail -1"), null);
+});
+
+test("wrap: absolute path tail is not rewritten (conservative)", () => {
+  assert.equal(wrapped("cat x | /usr/bin/tail -1"), null);
+});
+
+test("wrap: unparsable command returns null", () => {
+  assert.equal(wrapCommand("cat x | tail -1 |", factory), null);
+});
+
+test("wrap: log path is shell-quoted", () => {
+  const result = wrapCommand("cat x | tail -1", () => "/logs/it's here.log");
+  assert.equal(result.wrapped, "cat x | tee '/logs/it'\\''s here.log' | tail -1");
+});
+
+test("store: index roundtrip tolerates a torn line", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    await store.appendIndex({ sessionId: "s1", toolCallId: "t1", command: "c1", wrapped: "c1", ts: "2026-01-01T00:00:00.000Z", cwd: "/", exitCode: 0, isError: false, truncated: false, teeLogs: [], outputPreview: "p1" });
+    await store.appendIndex({ sessionId: "s1", toolCallId: "t2", command: "c2", wrapped: "c2", ts: "2026-01-01T00:00:01.000Z", cwd: "/", exitCode: 1, isError: true, truncated: false, teeLogs: [], outputPreview: "p2" });
+    const indexFile = join(dir, "index", "s1.jsonl");
+    writeFileSync(indexFile, `{"torn":`, { flag: "a" });
+    const entries = await store.readIndex("s1");
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].toolCallId, "t1");
+    assert.equal(entries[1].exitCode, 1);
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("store: readback prefers tee, then persisted temp file, then preview", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    await store.ensureDirs();
+    const tee = join(dir, "outputs", "tee.log");
+    const saved = join(dir, "outputs", "saved.log");
+    writeFileSync(tee, "FULL");
+    writeFileSync(saved, "PERSISTED");
+    const base = { sessionId: "s", toolCallId: "t", command: "c", wrapped: "c", ts: "", cwd: "/", exitCode: 0, isError: false, truncated: true, outputPreview: "PREVIEW" };
+    assert.equal((await store.readback({ ...base, teeLogs: [{ path: tee, bytes: 4 }] })).source, "tee");
+    assert.equal((await store.readback({ ...base, teeLogs: [], savedOutput: saved })).content, "PERSISTED");
+    assert.equal((await store.readback({ ...base, teeLogs: [], savedOutput: join(dir, "missing.log") })).source, "preview");
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("store: cleanup drops old index files and trims outputs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    await store.ensureDirs();
+    const old = join(dir, "index", "old.jsonl");
+    writeFileSync(old, "{}\n");
+    const past = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    const { utimesSync } = await import("node:fs");
+    utimesSync(old, past, past);
+    writeFileSync(join(dir, "outputs", "a.log"), "x".repeat(1024));
+    assert.equal(await store.cleanupIfDue(), true);
+    assert.equal(await store.cleanupIfDue(), false); // marker: not due again
+    assert.throws(() => readFileSync(old));
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cmd_log_list: lists finished and running captures with their paths", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    const ext = (await import("../src/index.ts")).default;
+    const tools = {};
+    ext({ on() {}, registerTool(t) { tools[t.name] = t; } });
+    assert.ok(tools.cmd_log_list, "list tool registered");
+    assert.equal(tools.cmd_log_read, undefined, "the read tool is gone");
+    await store.ensureDirs();
+    const tee = join(dir, "outputs", "x.log");
+    writeFileSync(tee, "FULL OUTPUT\n");
+    await store.appendIndex({ sessionId: "s1", toolCallId: "call_abc123", command: "seq 1 3 | tail -1", wrapped: "seq 1 3 | tee x | tail -1", ts: "2026-01-01T00:00:00.000Z", cwd: "/", exitCode: 0, isError: false, truncated: false, teeLogs: [{ path: tee, bytes: 12 }], outputPreview: "3" });
+    await store.writeLive({ ts: "2026-01-01T00:00:01.000Z", sessionId: "s1", toolCallId: "call_live", command: "sleep 5", wrapped: "sleep 5", teePaths: [] });
+    const ctx = { sessionManager: { getSessionId: () => "s1" } };
+    const res = await tools.cmd_log_list.execute("t", {}, null, null, ctx);
+    const text = res.content[0].text;
+    assert.match(text, /captured bash outputs · session s1/);
+    assert.match(text, /call_abc123/);
+    assert.ok(text.includes(tee), "tee path listed");
+    assert.match(text, /call_live[\s\S]*running/);
+    assert.match(text, /content after ---|`---` separator/);
+    const empty = await tools.cmd_log_list.execute("t", {}, null, null, { sessionManager: { getSessionId: () => "none" } });
+    assert.match(empty.content[0].text, /no captured bash outputs/);
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("live registry: write, resolve by hash, TTL cleanup", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    const id = "call_abc|fc_123";
+    await store.writeLive({ ts: "", sessionId: "s1", toolCallId: id, command: "seq 1 9 | tail -2", wrapped: "seq 1 9 | tee x | tail -2", teePaths: ["/tmp/x.log"] });
+    const file = join(dir, "live", store.liveFileName(id));
+    assert.equal(store.livePath(id), file);
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).teePaths[0], "/tmp/x.log");
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).toolCallId, id);
+    // no explicit removal: the one reclamation path is the TTL cleanup
+    const past = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    utimesSync(file, past, past);
+    await store.cleanupIfDue();
+    assert.throws(() => readFileSync(file));
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tool_call: tee logs start with a comment header and a separator", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-hdr-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const ext = (await import("../src/index.ts")).default;
+    const handlers = {};
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    const ctx = { sessionManager: { getSessionId: () => "sess1" }, cwd: "/tmp" };
+    const ev = { toolName: "bash", toolCallId: "call_hdr", input: { command: "seq 100|grep 1|tail -5" } };
+    await handlers.tool_call[0](ev, ctx);
+    assert.match(ev.input.command, /grep 1\|tail -5$/);
+    const files = readdirSync(join(dir, "outputs"));
+    assert.equal(files.length, 1);
+    const lines = readFileSync(join(dir, "outputs", files[0]), "utf8").split("\n");
+    assert.match(lines[0], /^# pi-cmd-log · tee #0 · .* · session sess1$/);
+    assert.equal(lines[1], "# command: seq 100|grep 1|tail -5");
+    assert.equal(lines[2], "# content after --- is the raw output of: seq 100|");
+    assert.equal(lines[3], "---");
+    assert.equal(lines.slice(4).join("\n"), ""); // payload starts after the separator newline
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("store: bounded tee caps the log but passes the whole stream through", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    await store.ensureDirs();
+    const log = join(dir, "outputs", "cap.log");
+    const input = Buffer.from(`${"x".repeat(10000)}\ntail\n`);
+    const run = spawnSync(process.execPath, [store.teeHelperPath(), log, "1234"], { input });
+    assert.equal(run.status, 0);
+    assert.deepEqual(run.stdout, input);            // model-visible stream untouched
+    assert.equal(readFileSync(log).length, 1234);   // capture capped
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capped tee: UTF-8 boundary backoff keeps the file valid UTF-8", async () => {
+  const { spawn } = await import("node:child_process");
+  const { writeFileSync, readFileSync, mkdirSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const store = await import("../src/store.ts");
+
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-cap-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  const helper = join(dir, "tee-capped.mjs");
+  // the helper is embedded in store.ts — extract it the way ensureDirs writes it
+  const src = readFileSync(new URL("../src/store.ts", import.meta.url), "utf8");
+  const start = src.indexOf('import { openSync, writeSync, closeSync, statSync } from "node:fs";');
+  const helperSrc = src.slice(start, src.indexOf("`;", start));
+  writeFileSync(helper, helperSrc, { mode: 0o600 });
+  mkdirSync(join(dir, "bin"), { recursive: true });
+
+  // Multibyte-dense payload: a small cap is guaranteed to cut inside a character.
+  const payload = Buffer.from("你好世界".repeat(50) + "\u001b[31m红色输出\u001b[0m", "utf8");
+  const log = join(dir, "capped.log");
+  const max = 100;
+  const child = spawn(process.execPath, [helper, log, String(max)], { stdio: ["pipe", "pipe", "inherit"] });
+  child.stdin.write(payload);
+  child.stdin.end();
+  await new Promise((res) => child.on("close", res));
+
+  const buf = readFileSync(log);
+  const fatal = new TextDecoder("utf-8", { fatal: true });
+  let text = "";
+  let decodeError = null;
+  try { text = fatal.decode(buf); } catch (e) { decodeError = e; }
+  assert.equal(decodeError, null, "capped log must be valid UTF-8: " + decodeError);
+  assert.ok(buf.length >= max - 3 && buf.length <= max, `cap respected (got ${buf.length})`);
+  assert.ok(text.startsWith("你好世界"), "content intact from the start");
+  assert.equal(child.exitCode, 0);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -16,6 +16,7 @@ import {
   removeMcpServer,
   setMcpServerEnabledInProject,
   setMcpServerExposure,
+  setMcpServerExcludedTools,
   setMcpServersEnabled,
   type McpConfigFileTarget,
   type McpEnabledOutcome,
@@ -101,9 +102,11 @@ async function validateProject(value: unknown): Promise<Project | Refusal> {
   return isMcpEntryRefusal(result) ? asRefusal(result) : result;
 }
 
-// GET /api/mcp?cwd=<absolute project folder>
+// GET /api/mcp — the project folder travels in the `x-mcp-cwd` request header
+// (never the URL: access logs / proxy logs / browser history keep URLs verbatim).
+// The `?cwd=` query param stays as a fallback for callers predating the header.
 export async function GET(req: Request) {
-  const value = new URL(req.url).searchParams.get("cwd");
+  const value = req.headers.get("x-mcp-cwd") ?? new URL(req.url).searchParams.get("cwd");
   let project: Project | undefined;
   if (value !== null) {
     const result = await validateProject(value);
@@ -236,6 +239,25 @@ async function setServerExposure(
   if (target instanceof Refusal) return target.response();
   try {
     const { value: outcome, path } = await setMcpServerExposure(target, server.name, exposure);
+    const refused = outcomeRefusal(outcome, path);
+    if (refused) return refused.response();
+  } catch (error) {
+    return writeRefusal(error).response();
+  }
+  return overviewResponse(agentDir, project);
+}
+
+/** Sets one server's per-tool exclusion list (`excludeTools`); an empty list clears the key. */
+async function setServerExcludedTools(
+  agentDir: string,
+  project: Project | undefined,
+  server: McpServerRef,
+  excludeTools: string[],
+) {
+  const target = writeTarget(server.scope, project, agentDir);
+  if (target instanceof Refusal) return target.response();
+  try {
+    const { value: outcome, path } = await setMcpServerExcludedTools(target, server.name, excludeTools);
     const refused = outcomeRefusal(outcome, path);
     if (refused) return refused.response();
   } catch (error) {
@@ -569,6 +591,7 @@ async function addServer(
 //   enable | disable | remove | sign-out: { scope, name }
 //   set-enabled: { enabled, servers: [{ scope, name }] } → per-server `results`
 //   set-exposure: { scope, name, exposure }
+//   set-excluded-tools: { scope, name, excludeTools } (empty list = clear)
 //   set-in-project: { name, enabled } → a global server on or off in `cwd`'s project alone
 //   undo: { token } (from a remove's `undo`)
 //   add: { text, scope, values?, secretReferences?, server?, name?, rawPi?, trustFolder?, confirmHostEnv? }
@@ -598,6 +621,10 @@ export async function POST(req: Request) {
 
   try {
     switch (body.action) {
+      // Read-only overview: the same payload GET /api/mcp answers, with cwd in the body so
+      // the project folder never lands in a URL/access log. Writes below act as before.
+      case "overview":
+        return await overviewResponse(agentDir, project);
       case "enable":
       case "disable":
       case "remove":
@@ -624,6 +651,15 @@ export async function POST(req: Request) {
         }
         return await setServerExposure(agentDir, project, { scope, name }, body.exposure);
       }
+      case "set-excluded-tools": {
+        const scope = readMcpScope(body.scope);
+        const name = readMcpServerName(body.name);
+        const list = Array.isArray(body.excludeTools) ? body.excludeTools : null;
+        if (!scope || name === undefined || !list || list.some((t: unknown) => typeof t !== "string" || !t.trim()) || list.length > 500) {
+          return mcpRefusalResponse(400, "invalid-request", 'scope must be "global" or "project", name a server name, and excludeTools a list of tool names (empty list = clear)');
+        }
+        return await setServerExcludedTools(agentDir, project, { scope, name }, list.map((t: string) => t.trim()));
+      }
       case "set-in-project": {
         const name = readMcpServerName(body.name);
         if (name === undefined || typeof body.enabled !== "boolean") {
@@ -640,7 +676,7 @@ export async function POST(req: Request) {
       case "add":
         return await addServer(agentDir, project, internals, body);
       default:
-        return mcpRefusalResponse(400, "invalid-request", "action must be add, enable, disable, remove, set-enabled, set-exposure, set-in-project, undo or sign-out");
+        return mcpRefusalResponse(400, "invalid-request", "action must be overview, add, enable, disable, remove, set-enabled, set-exposure, set-excluded-tools, set-in-project, undo or sign-out");
     }
   } catch (error) {
     return mcpRefusalResponse(500, "internal", errorMessage(error));

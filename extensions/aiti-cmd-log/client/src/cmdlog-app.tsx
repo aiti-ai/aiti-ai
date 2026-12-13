@@ -1,0 +1,834 @@
+/**
+ * aiti-cmd-log · client app (JSX + TS, vite lib build).
+ *
+ * Two faces on the ext-float-dock system:
+ *   - dock face: sidebarBlockItem → DockBody section chrome (left sidebar /
+ *     right panel / float, user-movable via the ⇱/⋮ zone menus), rendering the
+ *     session → command list → full-output browser;
+ *   - follow window: dialogs slot with a data-ext-float panel (aiti-float adds
+ *     maximize + small-screen fullscreen; drag/resize/geometry persistence are
+ *     host-side). Opened through the aiti-cmd-log.openFullLog client service —
+ *     aiti-cmd's running rows carry the open button only when this service
+ *     exists (no extension, no button). Never auto-opens.
+ */
+import { useState, useEffect, useRef, apiUrl, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
+import {
+  declareDockZones, isSidebarDockState, present, presentState, readBlockDismissed,
+  seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
+} from "@aiti-ai/ext-shared/ext-float-dock";
+
+export const CL_KEY = "aiti-cmd-log:panel";
+export const CL_ZONE = sidebarZoneOf(CL_KEY);
+const DOCK_STACK_SERVICE = "aiti-float.dockstack";
+
+export function tr(key: string, fallback?: string): string {
+  const v = trRaw(key);
+  return v && v !== key ? v : fallback || key;
+}
+
+// ---------- module-level window store (the follow window's open state) ----------
+const winState: { open: boolean; cmdId: string | null; title: string; sessionId: string | null } = { open: false, cmdId: null, title: "", sessionId: null };
+const winListeners = new Set<() => void>();
+function winNotify(): void {
+  for (const fn of winListeners) { try { fn(); } catch { /* one bad listener must not break the rest */ } }
+}
+export function winOpen(payload: { cmdId?: unknown; title?: unknown; sessionId?: unknown }): void {
+  winState.open = true;
+  winState.cmdId = payload?.cmdId ? String(payload.cmdId) : null;
+  winState.title = payload?.title ? String(payload.title) : "";
+  winState.sessionId = payload?.sessionId ? String(payload.sessionId) : null;
+  winNotify();
+}
+function winClose(): void {
+  if (!winState.open) return;
+  winState.open = false;
+  winNotify();
+}
+
+// ---------- formatting helpers ----------
+function fmtBytes(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+function fmtTime(ts?: string): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (x: number) => String(x).padStart(2, "0");
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+async function getJson(url: string): Promise<any> {
+  const res = await fetch(apiUrl(url), { cache: "no-store" });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+  return body;
+}
+
+// ---------- scoped stylesheet (hover states inline styles can't express) ----------
+const STYLE_ID = "aiti-cmd-log-css";
+function ensureCss(): void {
+  if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
+  const el = document.createElement("style");
+  el.id = STYLE_ID;
+  el.textContent = [
+    ".cmdlog-row { transition: background 120ms ease, border-color 120ms ease; }",
+    ".cmdlog-row:hover { background: var(--bg-hover, rgba(128,128,128,0.12)); }",
+    ".cmdlog-row.cmdlog-open { border-color: var(--accent, #4c8dd8); }",
+    ".cmdlog-btn { transition: border-color 120ms ease, color 120ms ease; }",
+    ".cmdlog-btn:hover { border-color: var(--accent, #4c8dd8); color: var(--accent, #4c8dd8); }",
+    ".cmdlog-select:focus { outline: none; border-color: var(--accent, #4c8dd8); }",
+    ".cmdlog-clear:hover { color: var(--accent, #4c8dd8); }",
+    ".cmdlog-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }",
+  ].join("\n");
+  document.head.appendChild(el);
+}
+
+// ---------- shared style tokens ----------
+const S: Record<string, any> = {
+  row: { display: "flex", alignItems: "center", gap: 6, minHeight: 24 },
+  headLabel: { fontSize: 11, fontWeight: 600, color: "var(--text-muted, inherit)", textTransform: "uppercase", letterSpacing: "0.4px", flexShrink: 0 },
+  select: { flex: 1, minWidth: 0, background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "3px 6px", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
+  acWrap: { position: "relative", flex: 1, minWidth: 0 },
+  acInput: { width: "100%", boxSizing: "border-box", background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "3px 6px", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  acDrop: { position: "absolute", left: 0, right: 0, top: "calc(100% + 4px)", zIndex: 20, background: "var(--bg-panel, var(--bg, #fff))", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 8, boxShadow: "0 10px 28px rgba(0,0,0,0.25)", maxHeight: 264, overflowY: "auto", padding: 4 },
+  acItem: (hl: boolean): Record<string, unknown> => ({ padding: "7px 9px", cursor: "pointer", borderRadius: 5, display: "flex", flexDirection: "column", gap: 2, background: hl ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : "transparent", borderLeft: "2px solid " + (hl ? "var(--accent, #4c8dd8)" : "transparent") }),
+  acName: { fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  acId: { fontSize: 10.5, opacity: 0.55, fontFamily: "var(--font-mono, monospace)" },
+  acEmpty: { padding: "8px 10px", fontSize: 11, opacity: 0.6 },
+  clear: { position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "var(--text-muted, inherit)", cursor: "pointer", fontSize: 11, lineHeight: 1, padding: "0 3px" },
+  item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid " + (open ? "var(--accent, #4c8dd8)" : "var(--border, rgba(128,128,128,0.18))"), background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
+  cmdRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
+  cmd: { fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 },
+  meta: { display: "flex", gap: 6, alignItems: "center", opacity: 0.7, fontSize: 10.5, flexWrap: "wrap" },
+  badge: { borderRadius: 3, padding: "0 4px", border: "1px solid currentColor", fontSize: 10 },
+  ok: { color: "var(--green, #46a758)" } as Record<string, unknown>,
+  err: { color: "var(--red, #e5484d)" } as Record<string, unknown>,
+  dim: { opacity: 0.6, fontSize: 11 },
+  pre: { margin: 0, fontFamily: "var(--font-mono, monospace)", fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-all", maxHeight: 280, overflowY: "auto", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border, rgba(128,128,128,0.12))" },
+  segWrap: { display: "flex", flexDirection: "column", gap: 6 },
+  segHead: { display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, opacity: 0.85, margin: "0 0 2px" },
+  segPath: { fontFamily: "var(--font-mono, monospace)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  tabs: { display: "flex", gap: 4, overflowX: "auto", paddingBottom: 2 },
+  tab: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" },
+  tabActive: { borderColor: "var(--accent, #4c8dd8)", color: "var(--accent, #4c8dd8)", fontWeight: 600 },
+  btn: { background: "none", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 4, padding: "1px 7px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" },
+  winMask: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 },
+  winPanel: { width: "860px", maxWidth: "96vw", height: "82vh", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: 12, background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit", boxShadow: "0 20px 60px rgba(0,0,0,0.35)", overflow: "hidden" },
+  winTitlebar: { display: "flex", alignItems: "center", gap: 8, padding: "4px 10px", borderBottom: "1px solid var(--border)", flexShrink: 0, minHeight: 30 },
+  winTitle: { fontSize: 13, fontWeight: 700, flexShrink: 0 },
+  winSubtitle: { fontSize: 12, color: "var(--text-muted)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "var(--font-mono, monospace)" },
+  winBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6, padding: "6px 10px 10px", overflow: "hidden" },
+  winHeader: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0, fontSize: 12 },
+  winPre: { flex: 1, minHeight: 0, margin: 0, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 8, borderRadius: 6, fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  settingsCard: { border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 8, padding: 8, display: "flex", flexDirection: "column", gap: 6, background: "var(--bg-hover, rgba(128,128,128,0.06))" },
+  captureGroup: { fontSize: 10.5, fontWeight: 700, opacity: 0.7, marginTop: 2 },
+  captureList: { display: "flex", flexWrap: "wrap", gap: 4 },
+  captureItem: { display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "0 5px" },
+  captureTag: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, border: "1px solid var(--accent, #4c8dd8)", color: "var(--accent, #4c8dd8)", borderRadius: 4, padding: "0 5px" },
+};
+
+// ---------- inline output (dock panel) ----------
+/** Fold window segments into one entry per file, keeping first-appearance order. */
+function groupSegments(segments: any[]) {
+  const out: { path: string; bytes: number; content: string; start: number }[] = [];
+  for (const s of segments) {
+    const found = out.find((f) => f.path === s.path);
+    if (found) {
+      found.content += String(s.content ?? "");
+      found.bytes = typeof s.bytes === "number" ? s.bytes : found.bytes;
+    } else {
+      out.push({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), start: Number(s.start ?? 0) });
+    }
+  }
+  return out;
+}
+
+function OutputView(props: { session: string; toolCallId: string; onClose: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [active, setActive] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (offset: number) => {
+    setBusy(true);
+    getJson(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.session)}&toolCallId=${encodeURIComponent(props.toolCallId)}&offset=${offset || 0}`)
+      .then((d) => setData((prev: any) => (prev && offset > 0
+        ? { ...d, content: prev.content + d.content, segments: [...(prev.segments ?? []), ...(d.segments ?? [])] }
+        : d)))
+      .catch((e) => setError(String((e && e.message) || e)))
+      .finally(() => setBusy(false));
+  };
+
+  useEffect(() => { setActive(0); load(0); }, [props.session, props.toolCallId]);
+
+  const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
+  const files = groupSegments(Array.isArray(data?.segments) ? data.segments : []);
+  const current = files.length ? files[Math.min(active, files.length - 1)] : null;
+  return (
+    <div style={{ ...S.row, borderTop: "1px solid var(--border, rgba(128,128,128,0.2))", marginTop: 3, paddingTop: 4, flexDirection: "column", alignItems: "stretch", gap: 4, cursor: "default" }} onClick={(e: any) => e.stopPropagation()}>
+      <div style={S.row}>
+        <span style={{ fontWeight: 600, flex: 1, fontSize: 11 }}>{tr("cl.output", "Output")}</span>
+        {data ? <span style={S.dim}>{`${sourceLabel} · ${fmtBytes(data.total)}`}</span> : null}
+        <button className="cmdlog-btn" style={S.btn} onClick={() => load(0)}>{busy ? "…" : tr("cl.refresh", "Refresh")}</button>
+        <a className="cmdlog-btn" href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.session)}&toolCallId=${encodeURIComponent(props.toolCallId)}`)}
+          download="" title={tr("cl.full.download", "Download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
+        <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
+      </div>
+      {error ? <div style={S.err}>{error}</div> : null}
+      {data ? (files.length
+        ? <div style={S.segWrap}>
+            {files.length > 1
+              ? <div style={S.tabs}>
+                  {files.map((f, i) => (
+                    <button key={`${f.path}-${i}`} className="cmdlog-btn" title={f.path}
+                      style={{ ...S.tab, ...(i === Math.min(active, files.length - 1) ? S.tabActive : {}) }}
+                      onClick={() => setActive(i)}>{`#${i} ${f.path.split(/[\\/]/).pop()}`}</button>
+                  ))}
+                </div>
+              : null}
+            {current
+              ? <div>
+                  <div style={S.segHead}>
+                    <span style={S.badge}>#{Math.min(active, files.length - 1)}</span>
+                    <span style={S.segPath} title={current.path}>{current.path}</span>
+                    <span>{fmtBytes(current.bytes)}{current.start ? ` · from ${current.start}` : ""}</span>
+                  </div>
+                  <pre key={Math.min(active, files.length - 1)} style={S.pre}>{current.content || ""}</pre>
+                </div>
+              : null}
+          </div>
+        : <pre style={S.pre}>{data.content || ""}</pre>)
+        : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
+      {data && data.nextOffset != null
+        ? <button className="cmdlog-btn" style={{ ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
+        : null}
+    </div>
+  );
+}
+
+// ---------- session picker (type-to-match autocomplete over name/id) ----------
+function sessionLabel(s: { id: string; name?: string }): string {
+  return s.name || s.id.slice(0, 8);
+}
+function SessionPicker(props: {
+  sessions: { id: string; name?: string; commands: number; lastTs?: string }[];
+  value: string;
+  onPick: (id: string) => void;
+  onRefresh: () => void;
+  onSettings: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [hl, setHl] = useState(0);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const selected = props.sessions.find((s) => s.id === props.value);
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? props.sessions.filter((s) => (s.name || "").toLowerCase().includes(q) || s.id.toLowerCase().includes(q))
+    : props.sessions;
+  const label = query || (selected ? sessionLabel(selected) : "");
+
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  const pick = (id: string) => {
+    setQuery("");
+    setOpen(false);
+    props.onPick(id);
+  };
+  const commitHl = () => {
+    const s = matches[hl];
+    if (s) pick(s.id);
+    else setOpen(false);
+  };
+
+  return (
+    <div style={S.row}>
+      <span style={S.headLabel}>{tr("cl.session", "Session")}</span>
+      <div ref={boxRef} style={S.acWrap}>
+        <input
+          ref={inputRef}
+          className="cmdlog-select"
+          style={{ ...S.acInput, paddingRight: query ? 22 : 6 }}
+          value={label}
+          placeholder={tr("cl.sessionPlaceholder", "Search sessions (name / id)…")}
+          onChange={(e: any) => { setQuery(e.target.value); setOpen(true); setHl(0); }}
+          onFocus={() => { setQuery(""); setOpen(true); setHl(0); }}
+          onKeyDown={(e: any) => {
+            if (e.key === "Enter") { e.preventDefault(); commitHl(); }
+            else if (e.key === "Escape") { setOpen(false); (e.target as HTMLInputElement).blur(); }
+            else if (e.key === "ArrowDown") { e.preventDefault(); setHl((h: number) => Math.min(h + 1, matches.length - 1)); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setHl((h: number) => Math.max(h - 1, 0)); }
+          }}
+        />
+        <button
+          className="cmdlog-clear"
+          style={S.clear as any}
+          title={tr("cl.sessionClear", "Clear")}
+          aria-label={tr("cl.sessionClear", "Clear")}
+          onClick={(e: any) => {
+            e.preventDefault();
+            setQuery("");
+            setHl(0);
+            setOpen(true);
+            inputRef.current?.focus();
+            }}
+          >✕</button>
+        {open ? (
+          <div style={S.acDrop}>
+            {matches.length === 0 ? <div style={S.acEmpty}>{tr("cl.sessionNoMatch", "No matching sessions")}</div> : matches.map((s, i) => (
+              <div key={s.id} style={S.acItem(i === hl)} onMouseEnter={() => setHl(i)} onClick={() => pick(s.id)}>
+                <div style={S.acName as any}>{sessionLabel(s)}</div>
+                <div style={S.acId as any}>{`${s.id.slice(0, 8)} · ${s.commands} · ${fmtTime(s.lastTs)}`}</div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <button className="cmdlog-btn" style={S.btn} onClick={props.onRefresh}>{tr("cl.refresh", "Refresh")}</button>
+      <button className="cmdlog-btn" style={S.btn} onClick={props.onSettings} title={tr("cl.captureSettings", "Capture settings")} aria-label={tr("cl.captureSettings", "Capture settings")}>⚙</button>
+    </div>
+  );
+}
+
+// ---------- capture-command settings ----------
+const CAPTURE_API = "/api/extensions/aiti-cmd-log/capture-commands";
+const COMMAND_RE = /^[A-Za-z0-9._+-]+$/;
+
+/** Inline settings card: manage the pi-cmd-log capture whitelist. */
+function CaptureSettings(props: { onClose: () => void }) {
+  const [cfg, setCfg] = useState<any>(null);
+  const [extra, setExtra] = useState<string[]>([]);
+  const [disabled, setDisabled] = useState<string[]>([]);
+  const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    getJson(CAPTURE_API)
+      .then((d) => { setCfg(d); setExtra(d.extra || []); setDisabled(d.disabled || []); })
+      .catch((e) => setError(String((e && e.message) || e)));
+  }, []);
+
+  const toggle = (name: string, on: boolean) =>
+    setDisabled((prev) => (on ? prev.filter((x) => x !== name) : [...prev, name]));
+  const add = () => {
+    const name = input.trim();
+    if (!name) return;
+    if (!COMMAND_RE.test(name)) { setError(tr("cl.captureInvalid", "Invalid command name")); return; }
+    setExtra((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    setDisabled((prev) => prev.filter((x) => x !== name));
+    setInput("");
+    setError(null);
+  };
+  const save = () => {
+    setBusy(true);
+    fetch(apiUrl(CAPTURE_API), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ extraCommands: extra, disabledCommands: disabled }),
+    })
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+        props.onClose();
+      })
+      .catch((e) => setError(String((e && e.message) || e)))
+      .finally(() => setBusy(false));
+  };
+
+  const builtin: string[] = Array.isArray(cfg?.builtin) ? cfg.builtin : [];
+  return (
+    <div style={S.settingsCard} onClick={(e: any) => e.stopPropagation()}>
+      <div style={S.row}>
+        <span style={{ fontWeight: 700, fontSize: 11 }}>{tr("cl.captureSettings", "Capture settings")}</span>
+        <div style={{ flex: 1 }} />
+        <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
+      </div>
+      {cfg?.path ? <div style={S.dim as any} title={cfg.path}>{cfg.path}</div> : null}
+      <div style={S.captureGroup}>{tr("cl.captureBuiltin", "Builtin filters")}</div>
+      <div style={S.captureList}>
+        {builtin.map((name) => (
+          <label key={name} style={S.captureItem} title={name}>
+            <input type="checkbox" checked={!disabled.includes(name)} onChange={(e: any) => toggle(name, e.target.checked)} />
+            {name}
+          </label>
+        ))}
+      </div>
+      <div style={S.captureGroup}>{tr("cl.captureExtra", "Custom filters")}</div>
+      <div style={S.captureList}>
+        {extra.length === 0 ? <span style={S.dim}>—</span> : extra.map((name) => (
+          <span key={name} style={S.captureTag}>
+            {name}
+            <button className="cmdlog-btn" style={{ border: "none", background: "none", color: "inherit", cursor: "pointer", padding: 0 }}
+              onClick={() => setExtra((prev) => prev.filter((x) => x !== name))}>✕</button>
+          </span>
+        ))}
+      </div>
+      <div style={S.row}>
+        <input value={input} placeholder={tr("cl.captureAddPlaceholder", "command name")}
+          style={{ ...S.acInput, flex: 1 }} onChange={(e: any) => setInput(e.target.value)}
+          onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+        <button className="cmdlog-btn" style={S.btn} onClick={add}>{tr("cl.captureAdd", "Add")}</button>
+      </div>
+      {error ? <div style={S.err}>{error}</div> : null}
+      <div style={S.row}>
+        <button className="cmdlog-btn" style={S.btn} disabled={busy} onClick={save}>{busy ? "…" : tr("cl.captureSave", "Save")}</button>
+        <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>{tr("cl.captureCancel", "Cancel")}</button>
+      </div>
+      <div style={S.dim}>{tr("cl.captureHint", "New pi sessions pick this up; running sessions keep their set.")}</div>
+    </div>
+  );
+}
+
+// ---------- dock panel body ----------
+function Panel(props: { visible?: boolean }) {
+  ensureCss();
+  const [sessions, setSessions] = useState<any[] | null>(null);
+  const [session, setSession] = useState("");
+  const [commands, setCommands] = useState<any[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The panel follows the chat's CURRENT session: on mount, when the list
+  // (re)loads, when the user switches chats, and when the dock re-expands.
+  const syncCurrent = (list: any[] | null) => {
+    const cur = sessionSnapshot()?.sessionId || null;
+    if (!cur) return;
+    if (list && list.some((s: any) => s.id === cur)) setSession(cur);
+  };
+
+  const loadSessions = () => {
+    getJson("/api/extensions/aiti-cmd-log/sessions")
+      .then((d) => {
+        const list = d.sessions || [];
+        setSessions(list);
+        setSession((prev: string) => {
+          const cur = sessionSnapshot()?.sessionId || null;
+          if (cur && list.some((s: any) => s.id === cur)) return cur; // follow the chat
+          if (prev && list.some((s: any) => s.id === prev)) return prev; // keep a valid user pick
+          return (list[0] && list[0].id) || "";
+        });
+        syncCurrent(list);
+      })
+      .catch((e) => setError(String((e && e.message) || e)));
+  };
+  const loadCommands = (sid: string) => {
+    if (!sid) return;
+    setCommands(null);
+    getJson(`/api/extensions/aiti-cmd-log/commands?session=${encodeURIComponent(sid)}`)
+      .then((d) => setCommands(d.commands || []))
+      .catch((e) => setError(String((e && e.message) || e)));
+  };
+
+  useEffect(() => { loadSessions(); }, []);
+  useEffect(() => { setOpenId(null); loadCommands(session); }, [session]);
+  // Live follow: the chat switched sessions while the panel is open.
+  useEffect(() => {
+    const off = subscribeSession((snap: any) => {
+      const cur = snap?.sessionId || null;
+      if (!cur || cur === session) return;
+      if (sessions && sessions.some((s: any) => s.id === cur)) { setSession(cur); syncCurrent(sessions); }
+      else loadSessions(); // switch to an unrecorded session → reload (it may appear once recorded)
+    });
+    return () => { try { off?.(); } catch { /* ignore */ } };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, sessions]);
+  // Dock re-expand (visible flips): re-sync to the current session.
+  useEffect(() => {
+    if (props.visible) syncCurrent(sessions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.visible]);
+
+  const rows: any[] = [];
+  if (sessions && sessions.length) {
+    rows.push(
+      <SessionPicker
+        key="session"
+        sessions={sessions}
+        value={session}
+        onPick={(id: string) => setSession(id)}
+        onRefresh={() => { loadSessions(); loadCommands(session); }}
+        onSettings={() => setSettingsOpen((v) => !v)}
+      />,
+    );
+  }
+  if (error) rows.push(<div key="err" style={S.err}>{error}</div>);
+  if (commands === null && session) rows.push(<div key="loading" style={S.dim}>{tr("cl.loading", "Loading…")}</div>);
+  if (commands && !commands.length) rows.push(<div key="empty" style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>);
+  for (const c of commands || []) {
+    const open = openId === c.toolCallId;
+    rows.push(
+      <div key={c.toolCallId} className={"cmdlog-row" + (open ? " cmdlog-open" : "")} style={{ ...S.item(open), flexDirection: "column" }} onClick={() => setOpenId(open ? null : c.toolCallId)}>
+        <div style={S.cmdRow}>
+          <span className="cmdlog-dot" style={{ background: c.isError ? "var(--red, #e5484d)" : "var(--green, #46a758)" }} />
+          <div style={S.cmd} title={c.command}>{c.command}</div>
+        </div>
+        <div style={S.meta as any}>
+          <span style={c.isError ? S.err : S.ok}>{`exit ${c.exitCode ?? "?"}`}</span>
+          {c.durationMs != null ? <span>{`${c.durationMs}ms`}</span> : null}
+          {c.hasTee ? <span style={S.badge as any}>{`${tr("cl.tee", "tee")} ${fmtBytes(c.teeBytes)}`}</span> : null}
+          {c.truncated ? <span style={S.badge as any}>{tr("cl.truncated", "truncated")}</span> : null}
+          <span>{fmtTime(c.ts)}</span>
+        </div>
+        {open ? <OutputView session={session} toolCallId={c.toolCallId} onClose={() => setOpenId(null)} /> : null}
+      </div>,
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0, padding: "4px 10px 8px" }}>
+      {settingsOpen ? <CaptureSettings onClose={() => setSettingsOpen(false)} /> : null}
+      {rows.length ? rows : <div style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>}
+    </div>
+  );
+}
+
+/** Dock face — unified DockBody chrome; renders only while docked (left sidebar / right panel / float). */
+export function CmdLogDockFace() {
+  const st = usePresent(CL_KEY);
+  const visible = isSidebarDockState(st);
+  if (!visible) return null;
+  return (
+    <DockBodyHost>
+      <Panel visible={visible} />
+    </DockBodyHost>
+  );
+}
+
+// DockBody needs the ext-float-dock import at module level; keep it here so the
+// dock face only pays for it when docked (same split as sysmon's app file).
+import { DockBody } from "@aiti-ai/ext-shared/ext-float-dock";
+function DockBodyHost(props: { children?: unknown }) {
+  return (
+    <DockBody itemKey={CL_KEY} title={tr("cl.dock.title", "Command log")} icon={{ url: apiUrl("/api/extensions/aiti-cmd-log/assets/icon.svg") }}
+      chrome="section" kind="dockable"
+      zones={[CL_ZONE, "right-panel"]} defaultZone={CL_ZONE}>
+      {props.children}
+    </DockBody>
+  );
+}
+
+// ---------- follow window (opened via the openFullLog service) ----------
+function FullLogWindow(props: { cmdId: string; title: string; sessionId?: string | null }) {
+  return (
+    <div style={S.winMask}>
+      <div data-ext-float="1" data-ext-float-w="860" data-ext-float-h="600" data-ext-float-full="1"
+        style={S.winPanel} onClick={(e: any) => e.stopPropagation()}>
+        <div style={S.winTitlebar}>
+          <span style={{ width: 18, height: 18, borderRadius: 5, background: "var(--bg-hover, rgba(128,128,128,0.12))", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "var(--accent, #4c8dd8)" }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M7 9l3 3-3 3" />
+              <path d="M13 15h4" />
+            </svg>
+          </span>
+          <span style={S.winTitle}>{tr("cl.win.title", "Full log")}</span>
+          <span title={winState.title || winState.cmdId || ""} style={S.winSubtitle}>$ {winState.title || winState.cmdId}</span>
+          <button className="cmdlog-btn" style={S.btn} onClick={winClose} aria-label="Close">✕</button>
+        </div>
+        <div style={S.winBody}>
+          <FollowView cmdId={props.cmdId} sessionId={props.sessionId} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Host-mounted dialogs slot: renders nothing until the service opens the window. */
+export function FullLogWindowSlot() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n: number) => n + 1);
+    winListeners.add(fn);
+    return () => { winListeners.delete(fn); };
+  }, []);
+  if (!winState.open || !winState.cmdId) return null;
+  return <FullLogWindow key={winState.cmdId} cmdId={winState.cmdId} title={winState.title} sessionId={winState.sessionId} />;
+}
+
+const FOLLOW_WINDOW_BYTES = 262144;
+const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
+const byteLenOf = (s: string) => new TextEncoder().encode(s).length;
+const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
+
+interface LogFile { path: string; bytes: number; content: string }
+
+function FollowView(props: { cmdId: string; sessionId?: string | null }) {
+  ensureCss();
+  const [meta, setMeta] = useState<any>(null);
+  const [ended, setEnded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const [tabs, setTabs] = useState<{ path: string; bytes: number }[]>([]);
+  const preRef = useRef<HTMLPreElement | null>(null);
+  const ref = useRef({ head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
+  const filesRef = useRef<LogFile[]>([]);
+  const offsetsRef = useRef(new Map<string, number>());
+  const activeRef = useRef(0);
+
+  function getJsonUrl(url: string): Promise<any> {
+    return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+      return body;
+    });
+  }
+  // This extension's archive API: reads the cmd-logs index directly, so it
+  // serves finished commands of ANY age (chat-footer use case).
+  const getArchive = (offset: number, maxChars: number) =>
+    getJsonUrl(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.sessionId || "")}&toolCallId=${encodeURIComponent(props.cmdId)}&offset=${offset}&maxChars=${maxChars}`);
+  // aiti-cmd's live/full-log API: running commands + memory fallback. Commands
+  // past its 5-min done TTL 404 here ("unknown pi-command").
+  const getLive = (offset: number, maxChars: number) =>
+    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}`);
+
+  const appendText = (s: string) => {
+    const pre = preRef.current;
+    if (!pre || !s) return;
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+    pre.appendChild(document.createTextNode(s));
+    let overflow = pre.textContent.length - BUFFER_CAP_CHARS;
+    while (overflow > 0 && pre.firstChild) {
+      const node = pre.firstChild;
+      const len = node.textContent?.length ?? 0;
+      if (len <= overflow) { pre.removeChild(node); overflow -= len; } else if (len > 0) { node.textContent = node.textContent!.slice(overflow); overflow = 0; }
+    }
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+  };
+  const prependText = (s: string) => {
+    const pre = preRef.current;
+    if (!pre || !s) return;
+    const before = pre.scrollHeight - pre.scrollTop;
+    pre.insertBefore(document.createTextNode(s), pre.firstChild);
+    pre.scrollTop = pre.scrollHeight - before;
+  };
+
+  const syncTabs = () => setTabs(filesRef.current.map((f) => ({ path: f.path, bytes: f.bytes })));
+  const renderActive = () => {
+    const pre = preRef.current;
+    if (pre) pre.textContent = filesRef.current[activeRef.current]?.content ?? "";
+  };
+  const pickTab = (i: number) => { activeRef.current = i; setActive(i); renderActive(); };
+  /** Replace the view with one window's per-file content (tail load / re-sync). */
+  const initFrom = (d: any) => {
+    const segs = Array.isArray(d.segments) && d.segments.length
+      ? d.segments
+      : [{ path: "", bytes: byteLenOf(d.content || ""), start: 0, content: d.content || "" }];
+    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? "") }));
+    offsetsRef.current = new Map(segs.map((s: any) => [String(s.path ?? ""), Number(s.start ?? 0) + byteLenOf(String(s.content ?? ""))] as [string, number]));
+    activeRef.current = 0;
+    setActive(0);
+    syncTabs();
+    renderActive();
+  };
+
+  const tailOf = (d: any) => {
+    const st = ref.current;
+    const seq = ++st.seq;
+    st.busy = true;
+    st.total = d.total || 0;
+    st.source = d.source;
+    setMeta(d);
+    const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
+    const next = d.mode === "archive"
+      ? getArchive(start, FOLLOW_WINDOW_BYTES)
+      : getLive(start, FOLLOW_WINDOW_BYTES);
+    return next.then((d1) => {
+      if (seq !== st.seq) return;
+      st.head = start;
+      initFrom(d1);
+      setError(null);
+      if (d.mode === "archive" || d.status === "done") setEnded(true);
+    }).finally(() => { st.busy = false; });
+  };
+
+  const loadTail = () => {
+    const st = ref.current;
+    const seq = ++st.seq;
+    st.busy = true;
+    // Archive first (finished commands of any age via the chat session id);
+    // live API when unrecorded / no session id (running + memory fallback).
+    const first = props.sessionId
+      ? getArchive(0, 2).then((d) => { st.mode = "archive"; return { ...d, mode: "archive" }; }).catch(() => getLive(0, 2).then((d) => { st.mode = "live"; return { ...d, mode: "live" }; }))
+      : getLive(0, 2).then((d) => { st.mode = "live"; return { ...d, mode: "live" }; });
+    first.then((d) => { if (seq === st.seq) tailOf(d); })
+      .catch((e) => {
+        if (seq !== st.seq) return;
+        setError(/unknown pi-command|not found|entry not found/i.test(String((e && e.message) || e))
+          ? tr("cl.full.apiMissing")
+          : String((e && e.message) || e));
+      })
+      .finally(() => { st.busy = false; });
+  };
+
+  useEffect(() => {
+    loadTail();
+    const topic = `cmd-${props.cmdId}`;
+    const sub = getExtService<(cb: (f: any) => void, topics: string[]) => { off?: () => void; ready?: Promise<void> }>("aiti-event-bus.subscribe-topics");
+    let off: (() => void) | null = null;
+    if (sub) {
+      const s = sub((f: any) => {
+        const st = ref.current;
+        if (st.mode === "archive") return; // finished entry — static content
+        if (f.evt === "fulllog") {
+          const path = String(f.path ?? "");
+          const offset = typeof f.offset === "number" ? f.offset : 0;
+          const data = String(f.data ?? "");
+          if (!data) return;
+          const dataBytes = byteLenOf(data);
+          let file = filesRef.current.find((x) => x.path === path);
+          if (!file) {
+            // A file the initial window did not cover: start its cursor at the
+            // frame's own offset so the first append is exact.
+            file = { path, bytes: 0, content: "" };
+            filesRef.current.push(file);
+            offsetsRef.current.set(path, offset);
+          }
+          const shown = offsetsRef.current.get(path) ?? 0;
+          if (offset > shown) { if (!st.busy) loadTail(); return; }
+          if (offset + dataBytes <= shown) return;
+          // Cursor and frame offsets are BYTES; skip the already-shown prefix in
+          // byte space so multibyte output is not cut mid-character.
+          const skip = Math.max(0, shown - offset);
+          const piece = skip > 0 ? new TextDecoder().decode(new TextEncoder().encode(data).subarray(skip)) : data;
+          if (!piece) return;
+          file.content += piece;
+          offsetsRef.current.set(path, offset + dataBytes);
+          file.bytes = Math.max(file.bytes, offset + dataBytes);
+          if (filesRef.current[activeRef.current] === file) appendText(piece);
+          syncTabs();
+        } else if (f.evt === "exit") {
+          setEnded(true);
+          if (!st.busy) loadTail(); // switch to the archive copy after exit
+        }
+      }, [topic]);
+      off = () => { try { s.off?.(); } catch { /* already gone */ } };
+    }
+    return () => { if (off) off(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cmdId]);
+
+  const st = ref.current;
+  const sourceLabel = meta
+    ? meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
+      : meta.source === "pi-temp" || meta.source === "index" ? tr("cl.full.sourceIndex")
+        : tr("cl.full.sourceMemory")
+    : "";
+  return (
+    <>
+      <div style={S.winHeader as any}>
+        {meta ? <span style={S.dim}>{sourceLabel}</span> : null}
+        {meta ? <span style={S.dim}>{fmtBytes(meta.total || 0)}</span> : null}
+        {ended
+          ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
+          : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
+        <div style={{ flex: 1 }} />
+        {st.head > 0
+          ? <button className="cmdlog-btn" style={S.btn} onClick={() => {
+              const s = ref.current;
+              if (s.busy) return;
+              s.busy = true;
+              const seq = ++s.seq;
+              const start = Math.max(0, s.head - FOLLOW_WINDOW_BYTES);
+              const fetcher = s.mode === "archive" ? getArchive(start, s.head - start) : getLive(start, s.head - start);
+              fetcher.then((d) => {
+                if (seq !== s.seq) return;
+                const segs = Array.isArray(d.segments) && d.segments.length
+                  ? d.segments
+                  : [{ path: "", bytes: 0, start: 0, content: d.content || "" }];
+                const activePath = filesRef.current[activeRef.current]?.path;
+                let activeAdded = "";
+                const missing: LogFile[] = [];
+                for (const seg of segs) {
+                  const path = String(seg.path ?? "");
+                  const content = String(seg.content ?? "");
+                  const file = filesRef.current.find((f) => f.path === path);
+                  if (file) file.content = content + file.content;
+                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content });
+                  if (path === activePath) activeAdded = content + activeAdded;
+                }
+                if (missing.length) {
+                  filesRef.current = [...missing, ...filesRef.current];
+                  activeRef.current += missing.length;
+                  setActive(activeRef.current);
+                }
+                syncTabs();
+                if (activeAdded) prependText(activeAdded);
+                s.head = start;
+              })
+                .catch((e) => setError(String((e && e.message) || e)))
+                .finally(() => { s.busy = false; });
+            }}>{tr("cl.full.moreEarlier")}</button>
+          : null}
+        <a className="cmdlog-btn" download=""
+          href={apiUrl(st.mode === "archive" && props.sessionId
+            ? `/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.cmdId)}`
+            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download`)}
+          title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
+      </div>
+      {error ? <div style={S.err}>{error}</div> : null}
+      {tabs.length > 1
+        ? <div style={S.tabs}>
+            {tabs.map((t, i) => (
+              <button key={`${t.path}-${i}`} className="cmdlog-btn" title={t.path}
+                style={{ ...S.tab, ...(i === active ? S.tabActive : {}) }}
+                onClick={() => pickTab(i)}>{`#${i} ${baseNameOf(t.path) || "output"}`}</button>
+            ))}
+          </div>
+        : null}
+      <pre ref={preRef} style={S.winPre} />
+    </>
+  );
+}
+
+// ---------- open/toggle (shared by the toolbar button + composer entry) ----------
+
+/** Explicit open: docks the panel expanded (clears collapse/dismissed records). */
+export function openDock(): void {
+  try {
+    writeBlockCollapsed(CL_KEY, false);
+    present(CL_KEY, `dock:${CL_ZONE}`);
+  } catch { /* ignore */ }
+}
+
+/** Toggle: docked/float → close; closed → open expanded. Visible feedback always. */
+export function toggleDock(): void {
+  try {
+    const st = presentState(CL_KEY);
+    if (isSidebarDockState(st) || st.startsWith("float")) present(CL_KEY, "close");
+    else openDock();
+  } catch { /* ignore */ }
+}
+
+/** Composer tools row entry: small icon button toggling the dock panel. */
+export function ComposerEntry() {
+  ensureCss();
+  const st = usePresent(CL_KEY);
+  const active = st !== "closed";
+  return (
+    <button
+      type="button"
+      title={tr("cl.toolbar.title", "Command log")}
+      aria-label={tr("cl.toolbar.label", "Command log")}
+      onClick={toggleDock}
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: 6, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : "var(--text-muted, inherit)" }}
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M7 9l3 3-3 3" />
+        <path d="M13 15h4" />
+      </svg>
+    </button>
+  );
+}
