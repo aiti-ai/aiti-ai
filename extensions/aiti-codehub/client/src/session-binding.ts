@@ -97,6 +97,8 @@ export interface CommitRule {
   layout: string;
   pattern: string;
   skipSources: string[];
+  allowPrefixes?: string[];
+  allowAutoCommits?: boolean;
   requireNeedsSession: boolean;
   trailerKey?: string;
   reinsert?: boolean;

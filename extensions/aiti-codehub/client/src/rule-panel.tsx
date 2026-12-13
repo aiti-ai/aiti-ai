@@ -52,6 +52,8 @@ export function onRuleScopeChange(cb: () => void): () => void {
 
 const LAYOUTS = ["auto", "inline", "lines", "refs", "trailer"] as const;
 const TEMPLATE_VARS = ["ref", "title", "type", "status", "provider", "url", "key", "number"];
+/** Yunxiao Codeup push-rule example regex (research doc §2.2) — one click fills it. */
+const YUNXIAO_PATTERN = "^(#\\[?[0-9]+\\]?|Merge |Revert |release-)";
 const btn = { border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 6, fontSize: 11, padding: "3px 9px", cursor: "pointer" } as const;
 
 function rowStyle(): Record<string, unknown> {
@@ -289,10 +291,34 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
           <Input value={testLine} onChange={setTestLine} placeholder={t("ch.rule.testPlaceholder")} style={{ flex: 1 }} />
           <span style={{ fontSize: 12, width: 16, textAlign: "center" }}>{patternHit === null ? "" : patternHit ? "✓" : "✗"}</span>
           <Btn small onClick={() => void runPreview()}>{t("ch.rule.previewBtn")}</Btn>
+          <Btn small onClick={() => patch({ pattern: YUNXIAO_PATTERN })} title={t("ch.rule.yunxiaoFillTitle")}>{t("ch.rule.yunxiaoFill")}</Btn>
         </div>
+        <div style={{ ...S.dim, fontSize: 10, padding: "0 0 4px 84px", lineHeight: 1.5 }}>{t("ch.rule.yunxiaoAlign")}</div>
         {preview ? (
           <pre style={{ margin: "4px 0 0 84px", padding: "6px 8px", background: "var(--bg-hover)", borderRadius: 6, fontSize: 10.5, fontFamily: "var(--font-mono)", whiteSpace: "pre-wrap" as const, color: "var(--text-muted)" }}>{preview}</pre>
         ) : null}
+        <div style={rowStyle()}>
+          <span style={{ width: 76, ...S.label }}>{t("ch.rule.allowPrefixes")}</span>
+          <Input
+            value={(rule.allowPrefixes || []).join(", ")}
+            onChange={(v) => patch({ allowPrefixes: v.split(/[,]/).map((s) => s.trim()).filter(Boolean) })}
+            style={{ flex: 1 }}
+            placeholder="release-, chore(release)"
+          />
+        </div>
+        <div style={{ ...S.dim, fontSize: 10, padding: "0 0 4px 84px" }}>{t("ch.rule.allowPrefixesHint")}</div>
+        <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "2px 0", marginLeft: 84 }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, cursor: "pointer" }}>
+            <input type="checkbox" checked={rule.allowAutoCommits !== false} onChange={(e) => patch({ allowAutoCommits: e.target.checked })} style={{ accentColor: "var(--accent)" }} />
+            {t("ch.rule.allowAutoCommits")}
+          </label>
+          {rule.mode === "require" ? (
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, cursor: "pointer" }} title={t("ch.rule.requireNeedsSessionTitle")}>
+              <input type="checkbox" checked={rule.requireNeedsSession === false} onChange={(e) => patch({ requireNeedsSession: !e.target.checked })} style={{ accentColor: "var(--accent)" }} />
+              {t("ch.rule.requireNeedsSessionOff")}
+            </label>
+          ) : null}
+        </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, marginLeft: 84 }}>
           <Btn small primary onClick={() => void save()} disabled={busy}>{t("ch.rule.save")}</Btn>
           <Btn small onClick={load}>{t("ch.common.retry")}</Btn>

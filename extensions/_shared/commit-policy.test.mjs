@@ -292,3 +292,63 @@ test("DEFAULT_COMMIT_RULE matches the plan defaults (D2/D3)", () => {
   assert.deepEqual(DEFAULT_COMMIT_RULE.skipSources, ["merge", "squash"]);
   assert.equal(DEFAULT_COMMIT_RULE.requireNeedsSession, true);
 });
+
+/* ── content exemptions (yunxiao enforcement alignment, plan §2.3) ── */
+
+test("allowAutoCommits (default true): Merge/Revert first lines are exempt — no injection, no block", () => {
+  const r = rule({ mode: "require" }); // even require does not block an exempt commit
+  const merge = applyCommitPolicy({ message: "Merge branch 'x' into master", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(merge.changed, false);
+  assert.equal(merge.blocked, false);
+  assert.ok(merge.note?.includes("exempt"));
+  const revert = applyCommitPolicy({ message: "Revert \"old change\"", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(revert.changed, false);
+  // "Merged" / "Mergeable" (not followed by a space) are NOT exempt
+  const notMerge = applyCommitPolicy({ message: "Merged stuff manually", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(notMerge.changed, true); // normal injection applies
+});
+
+test("allowAutoCommits=false: Merge/Revert are enforced like any other commit", () => {
+  const r = rule({ mode: "require", allowAutoCommits: false });
+  const out = applyCommitPolicy({ message: "Merge branch 'x'", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(out.message, "#123 Merge branch 'x'");
+  assert.equal(out.changed, true);
+  const none = applyCommitPolicy({ message: "Merge branch 'x'", rule: r, items: [], hasSession: true });
+  assert.equal(none.blocked, true);
+});
+
+test("allowPrefixes: first-line prefix hits are exempt; miss still enforced", () => {
+  const r = rule({ mode: "require", allowPrefixes: ["release-", "chore(release)"] });
+  const rel = applyCommitPolicy({ message: "release-1.2.3: bump versions", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(rel.changed, false);
+  assert.equal(rel.blocked, false);
+  const chore = applyCommitPolicy({ message: "chore(release): prepare v2", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(chore.changed, false);
+  const miss = applyCommitPolicy({ message: "release notes update", rule: r, items: [item("#123")], hasSession: true });
+  assert.equal(miss.message, "#123 release notes update"); // not a prefix hit (space after release)
+  assert.equal(miss.changed, true);
+});
+
+test("exempted commits stay untouched across passes (idempotent with exemptions)", () => {
+  const r = rule({ mode: "require", allowPrefixes: ["release-"] });
+  const first = applyCommitPolicy({ message: "release-2.0.0", rule: r, items: [item("#9")], hasSession: true });
+  const second = applyCommitPolicy({ message: first.message, rule: r, items: [item("#9")], hasSession: true });
+  assert.equal(second.message, first.message);
+  assert.equal(second.changed, false);
+});
+
+test("validateRule checks the new fields", () => {
+  assert.ok(validateRule({ ...rule(), allowPrefixes: ["release-"] }).ok);
+  assert.ok(!validateRule({ ...rule(), allowPrefixes: "release-" }).ok);
+  assert.ok(!validateRule({ ...rule(), allowPrefixes: ["x".repeat(81)] }).ok);
+  assert.ok(!validateRule({ ...rule(), allowAutoCommits: "yes" }).ok);
+});
+
+test("yunxiao push-rule regex example matches the shapes we exempt/produce (§2.2 alignment)", () => {
+  const yunxiao = /^(#\[?[0-9]+\]?|Merge |Revert |release-)/;
+  assert.ok(yunxiao.test("#42 fix login"));
+  assert.ok(yunxiao.test("Merge branch 'x'"));
+  assert.ok(yunxiao.test("Revert \"abc\""));
+  assert.ok(yunxiao.test("release-1.2.3 bump"));
+  assert.ok(!yunxiao.test("random commit"));
+});

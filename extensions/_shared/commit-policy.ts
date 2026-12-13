@@ -35,6 +35,11 @@ export interface CommitRule {
   pattern: string;
   /** prepare-commit-msg sources that must not be touched ("merge", "squash", ...). */
   skipSources: string[];
+  /** First line starting with any of these prefixes is exempt (release-,
+   *  chore(release) — pipeline-generated commits). Empty = no prefix exemptions. */
+  allowPrefixes?: string[];
+  /** Exempt `Merge `/`Revert ` first lines from enforcement/injection (default true). */
+  allowAutoCommits?: boolean;
   /** true (default): `require` only enforces with session context (C4). */
   requireNeedsSession: boolean;
   /** Trailer key for the `trailer` layout (default "Refs"). */
@@ -93,6 +98,8 @@ export const DEFAULT_COMMIT_RULE: CommitRule = {
   layout: "auto",
   pattern: DEFAULT_COMMIT_PATTERN,
   skipSources: ["merge", "squash"],
+  allowPrefixes: [],
+  allowAutoCommits: true,
   requireNeedsSession: true,
   trailerKey: "Refs",
   reinsert: false,
@@ -315,6 +322,30 @@ export function mergeTrailer(message: string, trailerKey: string, refs: string[]
 
 /* ───────────────────────────── apply (the single decision point) ───────────────────────────── */
 
+/** First line of the message (trimmed); empty string when the message is blank. */
+function firstLineOf(message: string): string {
+  const s = String(message || "");
+  const nl = s.indexOf("\n");
+  return (nl >= 0 ? s.slice(0, nl) : s).trim();
+}
+
+/**
+ * Content exemptions (yunxiao enforcement alignment, plan §2.3):
+ * `Merge `/`Revert ` auto commits (allowAutoCommits, default true) and any
+ * `allowPrefixes` hit on the first line. Exempted commits pass through:
+ * no injection, no blocking — the commit message is considered fine as-is.
+ */
+export function isExempted(message: string, rule: CommitRule): boolean {
+  const first = firstLineOf(message);
+  if (!first) return false;
+  if (rule.allowAutoCommits !== false && /^(Merge |Revert )/.test(first)) return true;
+  for (const prefix of rule.allowPrefixes || []) {
+    const p = String(prefix || "").trim();
+    if (p && first.startsWith(p)) return true;
+  }
+  return false;
+}
+
 export function applyCommitPolicy(input: ApplyInput): ApplyResult {
   const { message, items, source, hasSession } = input;
   const rule = input.rule && typeof input.rule === "object" ? input.rule : null;
@@ -326,6 +357,10 @@ export function applyCommitPolicy(input: ApplyInput): ApplyResult {
   const skip = (rule.skipSources || []).map((s) => String(s).toLowerCase());
   if (source && skip.includes(String(source).toLowerCase())) {
     return { ...base, note: `skipped source:${source}` };
+  }
+  // Content exemptions (auto commits / allowPrefixes): the message is already fine as-is.
+  if (isExempted(message, rule)) {
+    return { ...base, note: "exempt commit (auto/prefix) — left untouched" };
   }
 
   const enforceWithoutSession = rule.mode === "require" && rule.requireNeedsSession === false;
@@ -415,6 +450,16 @@ export function validateRule(rule: Partial<CommitRule> | null | undefined): Rule
     if (!Array.isArray(rule.skipSources) || rule.skipSources.some((s) => typeof s !== "string")) {
       errors.push("skipSources must be an array of strings");
     }
+  }
+  if (rule.allowPrefixes !== undefined) {
+    if (!Array.isArray(rule.allowPrefixes) || rule.allowPrefixes.some((s) => typeof s !== "string")) {
+      errors.push("allowPrefixes must be an array of strings");
+    } else if (rule.allowPrefixes.some((s) => String(s).length > 80)) {
+      errors.push("allowPrefixes entries are too long (max 80 each)");
+    }
+  }
+  if (rule.allowAutoCommits !== undefined && typeof rule.allowAutoCommits !== "boolean") {
+    errors.push("allowAutoCommits must be a boolean");
   }
   return { ok: errors.length === 0, errors };
 }
