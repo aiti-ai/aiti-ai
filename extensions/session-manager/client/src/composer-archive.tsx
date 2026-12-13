@@ -23,7 +23,7 @@ import {
 } from "./store";
 import { showConfirm } from "./confirm-dialog";
 import { showToast } from "./toast";
-import { composerArchiveAction, type ComposerArchiveKind } from "./composer-archive.pure";
+import { composerArchiveAction, isRunningId, type ComposerArchiveKind } from "./composer-archive.pure";
 import {
   armPending, cancelPending, canonicalId, resetViewIfArchived, usePendingArchive,
 } from "./pending-archive-state";
@@ -54,12 +54,19 @@ function rowOf(bare: string): Record<string, unknown> | undefined {
 
 /** Descendants that can go through the pi archive pipeline (fork / subagent chains, leaves
  *  first as returned by collectSubtreeIds). External-source children are removed through their
- *  own hide pipeline, so they are neither counted nor archived here. */
-function archivableChildIds(rootId: string): string[] {
-  return collectSubtreeIds(store.sessions ?? [], rootId).filter((id) => {
+ *  own hide pipeline, so they are neither counted nor archived here; running children cannot be
+ *  archived (the server guard would skip them) and are reported separately so the confirmation
+ *  can say so instead of optimistically hiding a live row. */
+function subtreeChildren(rootId: string): { archivable: string[]; running: number } {
+  const archivable: string[] = [];
+  let running = 0;
+  for (const id of collectSubtreeIds(store.sessions ?? [], rootId)) {
     const child = rowOf(canonicalId(id));
-    return !child || typeof child.agent !== "string" || child.agent === "pi";
-  });
+    if (child && typeof child.agent === "string" && child.agent !== "pi") continue;
+    if (isRunningId(store.running, id)) { running += 1; continue; }
+    archivable.push(id);
+  }
+  return { archivable, running };
 }
 
 /** Grace minutes from the extman feature (string, fractions allowed) for the arm toast. */
@@ -85,10 +92,7 @@ export function ComposerArchiveButton(props: SlotProps) {
     || (typeof row?.agent === "string" && row.agent !== "pi");
   const kind: ComposerArchiveKind = isExt ? "ext" : "pi";
   const rowId = typeof row?.id === "string" ? row.id : rawId;
-  const running = props.streaming === true
-    || store.running.has(bare)
-    || store.running.has(rawId)
-    || store.running.has(`pi:${bare}`);
+  const running = props.streaming === true || isRunningId(store.running, rawId);
   const pending = pendingState.items.some((i) => i.sessionId === bare);
   const action = composerArchiveAction({ pending, running, kind });
   const title = kind === "ext"
@@ -189,7 +193,7 @@ export function ComposerArchiveButton(props: SlotProps) {
       openMenu(rowId, btnRef.current);
       return;
     }
-    const childIds = row ? archivableChildIds(String(row.id)) : [];
+    const { archivable: childIds, running: runningChildren } = row ? subtreeChildren(String(row.id)) : { archivable: [], running: 0 };
     if (action === "arm") {
       // Every click confirms first: arming schedules an automatic archive on its own.
       const minutes = graceMinutes();
@@ -214,9 +218,11 @@ export function ComposerArchiveButton(props: SlotProps) {
     // action === "archive": one light confirmation (the sidebar's is a menu item, this is a
     // toolbar button next to send — an accidental tap must not archive the session).
     if (childIds.length) {
+      const message = t("sm.composerArchiveChildrenConfirm", { count: childIds.length })
+        + (runningChildren ? ` ${t("sm.composerArchiveChildrenRunning", { count: runningChildren })}` : "");
       showConfirm({
         title: t("sm.composerArchiveTitle"),
-        message: t("sm.composerArchiveChildrenConfirm", { count: childIds.length }),
+        message,
         confirmLabel: t("sm.composerArchiveTogether", { count: childIds.length }),
         actions: [{ label: t("sm.composerArchiveOnly"), onConfirm: async () => { await archiveNow([rowId]); } }],
         onConfirm: async () => { await archiveNow([rowId, ...childIds]); },

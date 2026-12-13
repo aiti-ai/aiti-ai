@@ -27,9 +27,11 @@ import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { t } from "./host-shim";
 import { act, archiveSessions, archiveExtSession, deleteLiveSession, hideExtSession, collectSubtreeIds, useStore, beginOptimisticRemoval } from "./store";
+import { isRunningId } from "./composer-archive.pure";
 import { showConfirm } from "./confirm-dialog";
 import { ensureReadability, SIc } from "./helpers";
-import { resetViewIfArchived } from "./pending-archive-state";
+import { resetViewIfArchived, canonicalId } from "./pending-archive-state";
+import { showToast } from "./toast";
 
 type Mode = "resolved" | "unresolved" | "direct" | "delete";
 /* 内容自适应宽度：弹层容器 width:auto 贴合内容（不再固定 172/224，避免手机上近半屏宽 + 右侧大片空白）；
@@ -159,6 +161,11 @@ export function ArchiveMenuHost() {
 
   // 该会话是否有子会话（subagents/forks）：渲染期算一次，决定 › 显示与 hover 展开
   const childIds = collectSubtreeIds(store.sessions, open.sessionId);
+  // Running children cannot be archived (the server guard skips them) and must not be
+  // optimistically hidden: the archive batch carries idle children only. Delete keeps the
+  // whole subtree (the host stops a running agent before deleting).
+  const archiveChildIds = childIds.filter((id) => !isRunningId(store.running, id));
+  const kidsFor = (mode: Mode): string[] => (mode === "delete" ? childIds : archiveChildIds);
   const hasKids = childIds.length > 0;
 
   // 「真归档」按源能力显隐：名单来自服务端（lib/agents/registry.archiveCapableAgents ——
@@ -181,46 +188,63 @@ export function ArchiveMenuHost() {
     // failure; on success no rollback, prune clears automatically after refreshSessions lands.
     const involved = together && childIds.length ? [sessionId, ...childIds] : [sessionId];
     const rowOf = (id: string) => (store.sessions ?? []).find((r) => String(r.id) === String(id)) as Record<string, unknown> | undefined;
-    const rollback = beginOptimisticRemoval(involved.map((id) => {
+    const rollbacks = new Map(involved.map((id) => {
       const row = rowOf(id);
-      return mode === "delete"
+      const entry = mode === "delete"
         ? { id, bucket: "live" as const }
         : { id, bucket: "live" as const, ...(row ? { row, to: "archived" as const } : {}) };
+      return [id, beginOptimisticRemoval([entry])] as const;
     }));
+    // One rollback per row: a partially skipped archive batch restores only the skipped rows
+    // (a kept marker would hide a still-live row until the 30s TTL).
+    const rollbackAll = () => { for (const rb of rollbacks.values()) rb(); };
+    let mainSkipped = false;
     try {
       if (mode === "delete") {
         if (together && childIds.length) {
           // 先删子会话（叶子优先，core 重挂扫描已无可挂子级）
           for (const cid of childIds) {
             const e = await deleteLiveSession(cid);
-            if (e) { rollback(); setErr(`${t("sm.deleteFailed") ?? "删除失败"}：${e}`); return; }
+            if (e) { rollbackAll(); setErr(`${t("sm.deleteFailed") ?? "删除失败"}：${e}`); return; }
           }
         }
         const e = await deleteLiveSession(sessionId);
-        if (e) { rollback(); setErr(`${t("sm.deleteFailed") ?? "删除失败"}：${e}`); return; }
+        if (e) { rollbackAll(); setErr(`${t("sm.deleteFailed") ?? "删除失败"}：${e}`); return; }
       } else {
         if (mode === "resolved" || mode === "unresolved") {
           const tagPath = mode === "resolved" ? t("sm.archiveTagResolved") : t("sm.archiveTagUnresolved");
           const ok = await act("assign", { sessionId, path: tagPath });
-          if (!ok) { rollback(); setErr(`${sessionId.slice(0, 8)} tag 失败`); return; }
+          if (!ok) { rollbackAll(); setErr(`${sessionId.slice(0, 8)} tag 失败`); return; }
         }
         const ids = together && childIds.length ? [sessionId, ...childIds] : [sessionId];
         const r = await archiveSessions(ids);
         if (!r.ok) {
-          rollback();
+          rollbackAll();
           // 全部被守卫跳过：区分「会话在打开/运行中（或未被索引）」与真实失败，避免误导
           setErr(r.skippedIds.length
             ? `${sessionId.slice(0, 8)} 无法归档：会话正在打开/运行中（或未被索引），请先关闭页面或等待结束`
             : `${sessionId.slice(0, 8)} 归档失败`);
           return;
         }
+        // Partially skipped (a child started running while the menu was open): restore just
+        // those rows and say so; the archived ones keep their markers until landing.
+        const skipped = new Set(r.skippedIds.map((id) => canonicalId(id)));
+        for (const [id, rollback] of [...rollbacks]) {
+          if (!skipped.has(canonicalId(id))) continue;
+          rollback();
+          rollbacks.delete(id);
+        }
+        if (skipped.size) showToast(t("sm.archiveSkipped", { count: skipped.size }));
+        mainSkipped = skipped.has(canonicalId(sessionId));
       }
       closeArchiveMenu();
       closeSubMenu();
-      // Reset view if the archived/deleted session was the one on screen
-      const mainRow = rowOf(sessionId);
-      const mainCwd = typeof mainRow?.cwd === "string" ? mainRow.cwd : undefined;
-      resetViewIfArchived(sessionId, mainCwd);
+      if (!mainSkipped) {
+        // Reset view if the archived/deleted session was the one on screen
+        const mainRow = rowOf(sessionId);
+        const mainCwd = typeof mainRow?.cwd === "string" ? mainRow.cwd : undefined;
+        resetViewIfArchived(sessionId, mainCwd);
+      }
     } finally {
       setBusy(false);
     }
@@ -231,7 +255,7 @@ export function ArchiveMenuHost() {
     setErr(null);
     // 有子会话（subagents/forks）→ 就地展开二级子菜单；无子会话直接执行
     // hover 已展开（sub === mode）时点击保持展开（不 toggle 关闭，避免点文字反而收起）
-    if (hasKids) {
+    if (kidsFor(mode).length) {
       openSubMenu(mode);
       return;
     }
@@ -306,12 +330,12 @@ export function ArchiveMenuHost() {
         cursor: busy ? "default" : "pointer", whiteSpace: "nowrap",
         color: danger ? ensureReadability("var(--danger, #f87171)") : "var(--text)", opacity: busy ? 0.5 : 1,
       }}
-      onMouseEnter={(e) => { if (!busy) { e.currentTarget.style.background = "var(--bg-hover)"; if (hasKids) openSubMenu(mode); } }}
+      onMouseEnter={(e) => { if (!busy) { e.currentTarget.style.background = "var(--bg-hover)"; if (kidsFor(mode).length) openSubMenu(mode); } }}
       onMouseLeave={(e) => { if (sub !== mode) e.currentTarget.style.background = "none"; }}
     >
       <span style={{ display: "flex", alignItems: "center" }}>{icon}</span>
       <span style={{ flex: 1 }}>{label}</span>
-      {hasKids && <span style={{ fontSize: 10, color, fontWeight: 700, opacity: 0.9 }}>{busy ? "…" : "›"}</span>}
+      {kidsFor(mode).length > 0 && <span style={{ fontSize: 10, color, fontWeight: 700, opacity: 0.9 }}>{busy ? "…" : "›"}</span>}
     </button>
   );
 
@@ -326,7 +350,7 @@ export function ArchiveMenuHost() {
     : sub === "delete" ? t("sm.archiveDelete")
     : "";
   const isDelete = sub === "delete";
-  const count = childIds.length;
+  const count = sub ? kidsFor(sub).length : childIds.length;
 
   return (
     <>
@@ -456,7 +480,7 @@ export function ArchiveMenuHost() {
           </div>
           {/* 同时处理（默认推荐，放上面） */}
           <button
-            onClick={() => void doRun(open.sessionId, sub, childIds, true)}
+            onClick={() => void doRun(open.sessionId, sub, count ? kidsFor(sub) : [], true)}
             disabled={busy}
             style={{
               display: "flex", width: "100%", padding: "6px 9px",

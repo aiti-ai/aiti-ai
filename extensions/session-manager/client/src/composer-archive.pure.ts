@@ -37,3 +37,15 @@ export type ComposerArchiveFace = "idle" | "pending";
 export function composerArchiveFace(input: Pick<ComposerArchiveInput, "pending">): ComposerArchiveFace {
   return input.pending ? "pending" : "idle";
 }
+
+/**
+ * Running check tolerant of the id spellings in play: host running ids may be bare uuids,
+ * "pi:<uuid>" (host row ids) or composite external ids ("agent:sid"). A fork/subagent child
+ * must be recognized as running under every spelling before it is put on an archive batch.
+ */
+export function isRunningId(running: ReadonlySet<string> | null | undefined, id: string | null | undefined): boolean {
+  if (!id || !running || typeof running.has !== "function") return false;
+  const raw = String(id);
+  const bare = raw.startsWith("pi:") ? raw.slice(3) : raw;
+  return running.has(raw) || running.has(bare) || running.has(`pi:${bare}`);
+}

@@ -137,6 +137,19 @@ test("immediate archive with children: two actions, together archives the whole 
   assert.deepEqual(mod.storeCalls.archive.at(-1), ["main"], "secondary archives only the main session");
 });
 
+test("running children stay out of the archive batch and are reported", async (t) => {
+  const mod = await loadComposer(t);
+  mod.__setStore({ sessions: [{ id: "main" }, { id: "child" }, { id: "grand" }], archived: [], running: new Set(["pi:child"]) });
+  mod.__setKids(["child", "grand"]);
+  const tree = mod.ComposerArchiveButton({ sessionId: "main", streaming: false, cwd: "/w" });
+  await tree.props.onClick();
+  const opts = mod.confirms.at(-1);
+  assert.equal(opts.confirmLabel, "sm.composerArchiveTogether", "only the idle child counts");
+  assert.match(opts.message, /sm\.composerArchiveChildrenRunning/, "the confirm says running children are skipped");
+  await opts.onConfirm();
+  assert.deepEqual(mod.storeCalls.archive.at(-1), ["main", "grand"], "running child excluded, idle grandchild kept");
+});
+
 test("a partially skipped batch rolls back only the skipped child", async (t) => {
   const mod = await loadComposer(t);
   mod.__setStore(storeWith(["main", "child", "grand"]));

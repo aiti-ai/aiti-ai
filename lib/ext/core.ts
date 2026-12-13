@@ -8,7 +8,7 @@
  */
 import { homedir } from "os";
 import { listAllSessions, resolveSessionPath, getSessionEntries, buildSessionContext, findBridgeSessionFileById } from "../session-reader.ts";
-import { getRunningRpcSessionIds, getAliveRpcSessionIds, stopIdleRpcSession } from "../rpc-manager.ts";
+import { getAliveRpcSessionIds, stopIdleRpcSession } from "../rpc-manager.ts";
 import { allowFileRoot, isFilePathAllowedNow } from "../file-access.ts";
 import { readModelsConfig, writeModelsConfig } from "../models-config-store.ts";
 import { generateImages as coreGenerateImages, listImageModels as coreListImageModels, registerImageProvider as coreRegisterImageProvider } from "../image-generation.ts";
@@ -16,6 +16,7 @@ import { readLiveHandleSession } from "./core-live-session.ts";
 import { readExternalColdHistory, isExternalCompositeId } from "../external-cold-read.ts";
 import { normalizeRawMessages } from "../normalize.ts";
 import { rebindHandle } from "../session/handle-store.ts";
+import { mergedRunningIds } from "../running-broadcast.ts";
 import type { ExtCoreApi } from "./types.ts";
 
 export { readLiveHandleSession };
@@ -26,7 +27,11 @@ export function makeExtCore(): ExtCoreApi {
       return listAllSessions(options?.refresh ? { force: true } : {});
     },
     async getRunningSessionIds() {
-      return getRunningRpcSessionIds();
+      // The full host running set (rpc ∪ handle ∪ bridge), the same union /api/agent/running
+      // serves. Fork/subagent runs are tracked as backend handles or through the TUI bridge
+      // rather than as rpc wrappers, so an rpc-only answer let disk-mutation guards
+      // (archive/move) treat a running session as idle and move its file mid-run.
+      return mergedRunningIds();
     },
     async getAliveSessionIds() {
       return getAliveRpcSessionIds();
