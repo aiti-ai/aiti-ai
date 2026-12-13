@@ -28,7 +28,7 @@ import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/too
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { TurnWrittenFiles } from "./TurnWrittenFiles.tsx";
-import { ExtSlot } from "./ExtSlots.tsx";
+import { ExtSlot, getExtClientService, ensureExtMaterialized } from "./ExtSlots.tsx";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { parseSkillExpansion, skillExpansionToCommand } from "@/lib/slash-display";
@@ -1234,7 +1234,17 @@ function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming,
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
     const duration = toolCallDurations?.get(tc.toolCallId);
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} />;
+    // Bash commands piping into tail/head get a "Log" footer (expanded only,
+    // rendered after the result): opens the aiti-cmd-log follow window with the
+    // full captured output + download. Dumb text gate — lookup failures surface
+    // in the follow window itself.
+    const cmdText = tc.toolName === "bash" && tc.input && typeof (tc.input as { command?: unknown }).command === "string"
+      ? (tc.input as { command: string }).command
+      : null;
+    const logFooter = cmdText && /\|\s*(?:tail|head)\b/.test(cmdText)
+      ? <BashFullLogFooter toolCallId={tc.toolCallId} command={cmdText} sessionId={sessionId} />
+      : null;
+    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} resultFooter={logFooter} />;
   }
   return null;
 }
@@ -1481,6 +1491,41 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 // what it offers acts on the result the reader is looking at.
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
+/**
+ * "Log" footer for bash tool calls whose command pipes into tail/head: opens the
+ * aiti-cmd-log follow window (full output + download). Dumb gate upstream — the
+ * button renders for any matched command; not-found / cleaned-up cases surface
+ * inside the follow window itself, a missing extension surfaces as this hint.
+ */
+function BashFullLogFooter({ toolCallId, command, sessionId }: { toolCallId: string; command: string; sessionId?: string }) {
+  const { t } = useI18n();
+  const [hint, setHint] = useState<string | null>(null);
+  const open = async () => {
+    try {
+      await ensureExtMaterialized("aiti-cmd-log").catch(() => {});
+      const svc = getExtClientService<{ open?: (p: { cmdId: string; title: string }) => void }>("aiti-cmd-log.openFullLog");
+      if (svc?.open) { svc.open({ cmdId: toolCallId, title: command, sessionId }); return; }
+      setHint(t("chat.cmdLogNoExt"));
+    } catch {
+      setHint(t("chat.cmdLogOpenFailed"));
+    }
+  };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, marginLeft: "auto", minWidth: 0 }}>
+      <button
+        type="button"
+        onClick={open}
+        title={t("chat.cmdLogButton")}
+        style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}
+      >
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></svg>
+        {t("chat.cmdLogButton")}
+      </button>
+      {hint ? <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{hint}</span> : null}
+    </span>
+  );
+}
+
 function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
