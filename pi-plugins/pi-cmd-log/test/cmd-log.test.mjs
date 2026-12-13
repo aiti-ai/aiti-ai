@@ -4,6 +4,7 @@
  * Run: node --experimental-strip-types --test test/cmd-log.test.mjs
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,16 +64,23 @@ test("wrap: existing tee upstream suppresses insertion", () => {
   assert.equal(wrapped("cat x | tee y | tail -1"), null);
 });
 
-test("wrap: unsafe constructs skip the whole rewrite", () => {
-  // command substitution and backticks
-  assert.equal(wrapped("echo $(cat x | tail -1)"), null);
-  assert.equal(wrapped("echo `cat x | tail -1`"), null);
-  // process substitution
+test("wrap: command substitution and backticks are rewritten at absolute positions", () => {
+  assert.equal(wrapped("echo $(cat x | tail -1)"), "echo $(cat x | tee '/logs/0.log' | tail -1)");
+  assert.equal(wrapped("echo `cat x | tail -1`"), "echo `cat x | tee '/logs/0.log' | tail -1`");
+  assert.equal(wrapped('echo "$(seq 1 9 | head -2)"'), 'echo "$(seq 1 9 | tee \'/logs/0.log\' | head -2)"');
+  assert.equal(wrapped("echo $(echo $(seq 1 9 | tail -1))"), "echo $(echo $(seq 1 9 | tee '/logs/0.log' | tail -1))");
+});
+
+test("wrap: process substitution, heredoc and |& still skip the whole rewrite", () => {
   assert.equal(wrapped("cat <(foo) | tail -2"), null);
-  // heredoc
   assert.equal(wrapped("cat <<EOF | tail -1\nhi\nEOF"), null);
-  // |& pipeline
   assert.equal(wrapped("cat x |& tail -1"), null);
+});
+
+test("wrap: the tee stage comes from the factory (bounded tee)", () => {
+  const result = wrapCommand("cat x | tail -1", factory, (logPath) => `btee ${logPath}`);
+  assert.equal(result.wrapped, "cat x | btee /logs/0.log | tail -1");
+  assert.deepEqual(result.teeLogs, ["/logs/0.log"]);
 });
 
 test("wrap: assignment prefix on the tail stage is skipped", () => {
@@ -200,6 +208,24 @@ test("live registry: write, resolve by hash, TTL cleanup", async () => {
     utimesSync(file, past, past);
     await store.cleanupIfDue();
     assert.throws(() => readFileSync(file));
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("store: bounded tee caps the log but passes the whole stream through", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    await store.ensureDirs();
+    const log = join(dir, "outputs", "cap.log");
+    const input = Buffer.from(`${"x".repeat(10000)}\ntail\n`);
+    const run = spawnSync(process.execPath, [store.teeHelperPath(), log, "1234"], { input });
+    assert.equal(run.status, 0);
+    assert.deepEqual(run.stdout, input);            // model-visible stream untouched
+    assert.equal(readFileSync(log).length, 1234);   // capture capped
   } finally {
     delete process.env.PI_CMD_LOG_DIR;
     rmSync(dir, { recursive: true, force: true });

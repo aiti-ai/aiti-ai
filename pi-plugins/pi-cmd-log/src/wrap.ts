@@ -1,12 +1,14 @@
 /**
- * wrapCommand: insert `tee <log>` before pipe-fed tail/head stages so the part
+ * wrapCommand: insert a tee stage before pipe-fed tail/head stages so the part
  * of the stream they consume and discard is preserved on disk.
  *
  * The rewrite is conservative by design: it either produces a command with
  * identical semantics (tee only copies the stream) or leaves the command
- * untouched. Skipped forms: heredocs, command substitution / backticks,
- * process substitution, `|&` pipelines, and tail/head stages carrying an
- * assignment or redirect prefix (a tee inserted there would steal the prefix).
+ * untouched. Skipped forms: heredocs, process substitution, `|&` pipelines,
+ * and tail/head stages carrying an assignment or redirect prefix (a tee
+ * inserted there would steal the prefix). Command substitution / backticks
+ * are supported: unbash reports absolute positions for the nested pipeline,
+ * so the insertion lands at the right offset in the original command.
  */
 import { parse } from "unbash";
 
@@ -24,7 +26,7 @@ interface Insertion {
 }
 
 /** Node types whose presence anywhere in the command disables the rewrite. */
-const UNSAFE_TYPES = new Set(["HereDoc", "CommandExpansion", "ProcessSubstitution"]);
+const UNSAFE_TYPES = new Set(["HereDoc", "ProcessSubstitution"]);
 
 function walk(node: unknown, visit: (n: any) => void, seen = new WeakSet<object>()): void {
   if (!node || typeof node !== "object") return;
@@ -59,16 +61,21 @@ function commandName(cmd: any): string | undefined {
   return typeof name.value === "string" ? name.value : typeof name.text === "string" ? name.text : undefined;
 }
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
  * Rewrite `command` for logging. `logPathFactory(seq)` returns the tee log path
- * for the seq-th insertion (0-based). Returns null when nothing was rewritten
- * (no tail/head, unparsable, or a skipped construct).
+ * for the seq-th insertion (0-based); `teeCommandFactory` turns one log path
+ * into the tee stage to insert (defaults to a plain `tee <log>`). Returns null
+ * when nothing was rewritten (no tail/head, unparsable, or a skipped construct).
  */
-export function wrapCommand(command: string, logPathFactory: (seq: number) => string): WrapResult | null {
+export function wrapCommand(
+  command: string,
+  logPathFactory: (seq: number) => string,
+  teeCommandFactory: (logPath: string) => string = (logPath) => `tee ${shellQuote(logPath)}`,
+): WrapResult | null {
   // Fast path: most commands never mention tail/head, so skip parsing entirely.
   if (!command.includes("tail") && !command.includes("head")) return null;
 
@@ -118,7 +125,7 @@ export function wrapCommand(command: string, logPathFactory: (seq: number) => st
       const pos = typeof commands[i].pos === "number" ? commands[i].pos : -1;
       if (pos < 0) continue;
       const logPath = logPathFactory(insertions.length);
-      insertions.push({ pos, text: `tee ${shellQuote(logPath)} | `, logPath });
+      insertions.push({ pos, text: `${teeCommandFactory(logPath)} | `, logPath });
     }
   }
   if (!insertions.length) return null;
