@@ -99,3 +99,5 @@ dist/
 .next.pre-*
 pnpm-lock.yaml
 extensions/node_modules.stale-*
+!extensions/aiti-cmd-log/vendor/unbash/dist/
+!extensions/aiti-cmd-log/vendor/unbash/dist/**
