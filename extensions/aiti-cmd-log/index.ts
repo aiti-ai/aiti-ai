@@ -308,14 +308,15 @@ export default {
   icon: "icon.svg",
   client: "dist/aiti-cmd-log-client.mjs",
   clientDependsOn: ["aiti-float"],
+  // Lazy: the panel never shows by default, so there is nothing to paint at boot.
+  // The toolbar / composerTools static entries below render as placeholders; the
+  // first click materializes the client (staticClickForwarder) and forwards the
+  // onClick — the dock face then registers into the sidebar slot on demand.
   ui: {
-    // Eager bundle: the auto-dock restore-default-presence in register() needs the
-    // client at page start.
-    clientImmediately: true,
-    sidebarExplorerDock: [{ id: "panel", label: "i18n:cl.dock.title", icon: "icons/log.svg" }],
-    // Toolbar toggle = re-open entry after a user close (sysmon gauge-button precedent);
-    // also makes the extension a bar-capable entry in the app-center pin grid (with icon).
+    // Toolbar toggle = open/close the dock panel; also makes the extension a
+    // bar-capable entry in the app-center pin grid (with icon).
     toolbar: [{ id: "aiti-cmd-log-open", label: "i18n:cl.toolbar.label", title: "i18n:cl.toolbar.title", icon: "icons/log.svg" }],
+    composerTools: [{ id: "aiti-cmd-log-entry", label: "i18n:cl.toolbar.label", title: "i18n:cl.toolbar.title", icon: "icons/log.svg" }],
     i18n: {
       en: {
         "ext.displayName": "Command Log",
