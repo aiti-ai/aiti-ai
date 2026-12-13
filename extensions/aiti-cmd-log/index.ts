@@ -17,7 +17,9 @@
 import { createReadStream, promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { Readable } from "node:stream";
+// @ts-expect-error archiver ships no type declarations
 import archiver from "archiver";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
@@ -317,6 +319,9 @@ export default {
     // bar-capable entry in the app-center pin grid (with icon).
     toolbar: [{ id: "aiti-cmd-log-open", label: "i18n:cl.toolbar.label", title: "i18n:cl.toolbar.title", icon: "icons/log.svg" }],
     composerTools: [{ id: "aiti-cmd-log-entry", label: "i18n:cl.toolbar.label", title: "i18n:cl.toolbar.title", icon: "icons/log.svg" }],
+    // The dock face registers this slot from the client (lazy v2: nothing to
+    // paint at boot) — the declaration tells the host the slot set up front.
+    sidebarExplorerDock: [],
     i18n: {
       en: {
         "ext.displayName": "Command Log",
@@ -417,7 +422,10 @@ export default {
           archive.append(Buffer.from(String(entry.outputPreview ?? "")), { name: "output-preview.log" });
         }
         void archive.finalize();
-        return new Response(Readable.toWeb(archive as unknown as Readable), {
+        // archiver is a Readable-compatible stream; toWeb typing resolves via @types/node
+        const passthrough = new PassThrough();
+        archive.pipe(passthrough);
+        return new Response(passthrough as unknown as BodyInit, {
           headers: {
             ...headers,
             "content-type": "application/zip",
