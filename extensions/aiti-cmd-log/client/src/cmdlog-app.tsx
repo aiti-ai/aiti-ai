@@ -13,8 +13,8 @@
  */
 import { useState, useEffect, useRef, apiUrl, getExtService, t as trRaw } from "./host-shim";
 import {
-  declareDockZones, isSidebarDockState, readBlockDismissed, seedBlockCollapsedDefault,
-  seedDockDefault, sidebarZoneOf, usePresent, FLOAT_INSTALLED_EVENT,
+  declareDockZones, isSidebarDockState, present, presentState, readBlockDismissed,
+  seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 
 export const CL_KEY = "aiti-cmd-log:panel";
@@ -506,6 +506,26 @@ export function FullLogWindowSlot() {
   return <FullLogWindow key={winState.cmdId} />;
 }
 
+
+// ---------- open/toggle (shared by the toolbar button + composer entry) ----------
+
+/** Explicit open: docks the panel expanded (clears collapse/dismissed records). */
+export function openDock(): void {
+  try {
+    writeBlockCollapsed(CL_KEY, false);
+    present(CL_KEY, `dock:${CL_ZONE}`);
+  } catch { /* ignore */ }
+}
+
+/** Toggle: docked/float → close; closed → open expanded. Visible feedback always. */
+export function toggleDock(): void {
+  try {
+    const st = presentState(CL_KEY);
+    if (isSidebarDockState(st) || st.startsWith("float")) present(CL_KEY, "close");
+    else openDock();
+  } catch { /* ignore */ }
+}
+
 /** Composer tools row entry: small icon button toggling the dock panel. */
 export function ComposerEntry() {
   ensureCss();
@@ -516,7 +536,7 @@ export function ComposerEntry() {
       type="button"
       title={tr("cl.toolbar.title", "Command log")}
       aria-label={tr("cl.toolbar.label", "Command log")}
-      onClick={() => winOpenToggle()}
+      onClick={toggleDock}
       style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: 6, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : "var(--text-muted, inherit)" }}
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -526,11 +546,4 @@ export function ComposerEntry() {
       </svg>
     </button>
   );
-}
-
-/** Shared toggle for the toolbar button + composer entry. */
-function winOpenToggle(): void {
-  const st = usePresentSnapshot(CL_KEY);
-  if (isSidebarDockState(st) || st.startsWith("float")) winClose();
-  else winOpen({ cmdId: null, title: "" }); // not used — real toggle lives in entry's toggleDock
 }

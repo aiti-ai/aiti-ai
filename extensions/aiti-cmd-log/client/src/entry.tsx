@@ -16,11 +16,8 @@
  * Build: node tools/build-client.mjs   Deploy: node tools/deploy.mjs
  */
 import { __setCtx } from "./host-shim";
-import {
-  declareDockZones, isSidebarDockState, seedDockDefault, sidebarZoneOf,
-  present, presentState, writeBlockCollapsed,
-} from "@aiti-ai/ext-shared/ext-float-dock";
-import { CmdLogDockFace, FullLogWindowSlot, winOpen, CL_KEY, CL_ZONE, tr } from "./cmdlog-app";
+import { declareDockZones, seedDockDefault, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
+import { CmdLogDockFace, ComposerEntry, FullLogWindowSlot, winOpen, toggleDock, CL_KEY, CL_ZONE, tr } from "./cmdlog-app";
 
 const FULLLOG_SERVICE = "aiti-cmd-log.openFullLog";
 
@@ -33,22 +30,6 @@ export default function register(ctx: Record<string, any>) {
   // the toolbar toggle (all funnel into openDock()/toggleDock() below).
   declareDockZones(CL_KEY, [CL_ZONE, "right-panel"], CL_ZONE);
   seedDockDefault(CL_KEY, CL_ZONE);
-
-  /** Explicit open: docks the panel expanded (clears collapse/dismissed records). */
-  function openDock(): void {
-    try {
-      writeBlockCollapsed(CL_KEY, false);
-      present(CL_KEY, `dock:${CL_ZONE}`);
-    } catch { /* ignore */ }
-  }
-  /** Toggle: docked/float → close; closed → open expanded. */
-  function toggleDock(): void {
-    try {
-      const st = presentState(CL_KEY);
-      if (isSidebarDockState(st) || st.startsWith("float")) present(CL_KEY, "close");
-      else openDock();
-    } catch { /* ignore */ }
-  }
 
   // Dock face takes over the manifest static slot (same item id "panel").
   ctx.registerItems?.("sidebarExplorerDock", [{
@@ -68,7 +49,7 @@ export default function register(ctx: Record<string, any>) {
       // ExtItemIcon contract: {svg} / emoji / ".svg" asset path — {url} is NOT
       // supported by the toolbar button renderer (silent no-icon/no-render).
       icon: "icons/log.svg",
-      onClick: toggleDock,
+      onClick: () => toggleDock(),
       // Pin into the always-visible cluster: without an order the button sorts by
       // manifest (alphabetical) order and lands deep in the ⋯ More overflow.
       order: 1,
@@ -78,15 +59,8 @@ export default function register(ctx: Record<string, any>) {
   // Follow window lives here; aiti-cmd's running rows open it through this
   // service (their button does not exist without it).
   ctx.registerItems?.("dialogs", [{ id: "aiti-cmd-log-fulllog", render: FullLogWindowSlot }]);
+  ctx.registerItems?.("composerTools", [{ id: "aiti-cmd-log-entry", render: ComposerEntry, meta: { label: tr("cl.toolbar.label", "Command log"), title: tr("cl.toolbar.title", "Command log") } }]);
   const unregisterSvc = ctx.registerExtService?.(FULLLOG_SERVICE, { open: winOpen });
-
-  // Composer tools row (desktop icon row under the input; mobile ＋ sheet) — the
-  // chat-composer entry point alongside the toolbar toggle and the app center card.
-  ctx.registerItems?.("composerTools", [{
-    id: "aiti-cmd-log-entry",
-    render: ComposerEntry,
-    meta: { label: tr("cl.toolbar.label", "Command log"), title: tr("cl.toolbar.title", "Command log") },
-  }]);
 
   return () => { try { unregisterSvc?.(); } catch { /* ignore */ } };
 }
