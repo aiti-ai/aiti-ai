@@ -1243,8 +1243,9 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       const value = host?.display;
       setCurrent(value === "default" || value === undefined ? "default" : value === "sys" ? "sys" : Number(value));
     } catch {
-      // A failed probe is "unsupported" for this button: stay invisible.
-      setSupported(null);
+      // A failed probe is "unsupported" for this button: stay invisible (and
+      // drop the probing placeholder) instead of retrying forever.
+      setSupported(false);
     }
   }
 
@@ -1290,7 +1291,24 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     if (next) void load();
   }
 
-  if (!sessionId || supported !== true) return null;
+  if (!sessionId || supported === false) return null;
+  // Probing (supported === null): the status request can take seconds, and a
+  // 0-width item that pops in later re-wraps the whole composer action row under
+  // the user's thumb. Reserve the final footprint now (same text, padding, border
+  // and height, dimmed + disabled) and only swap the color when the probe lands.
+  if (supported === null) {
+    return (
+      <span style={{ position: "relative", display: "inline-flex" }}>
+        <button type="button" disabled data-session-display-pending="1"
+          aria-label={t("会话显示环境")} title={t("会话显示环境")}
+          style={small
+            ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + C.border, background: C.panel, color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0, opacity: 0.5 }
+            : { width: 32, height: 32, border: "none", background: "none", color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: 0.5 }}>
+          {small ? t("会话显示环境") : <Ic size={15} paths={ICONS.monitor} />}
+        </button>
+      </span>
+    );
+  }
   const mode: "auto" | "sys" | "virtual" = current === "default" ? "auto" : current === "sys" ? "sys" : "virtual";
   const color = mode === "auto" ? "#94a3b8" : mode === "sys" ? "#22c55e" : "#a5b4fc";
   const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : ":" + current;
