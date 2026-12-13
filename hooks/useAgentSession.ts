@@ -5367,11 +5367,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     addNotice({ type: "success", message: `Default model: ${provider}/${modelId}` });
     setNewSessionDefaultModel({ provider, modelId });
-    if (displayModel?.provider !== provider || displayModel?.modelId !== modelId) {
-      await handleModelChange(provider, modelId);
-    }
+    // The star is Ctrl+S plus a pick: apply it to this chat too, unconditionally. Guarding on
+    // the shown model skipped the switch whenever that value was stale (a session started
+    // behind the composer still showed the default), and a redundant set_model is a no-op
+    // in the wrapper (reselecting the unchanged model writes nothing).
+    await handleModelChange(provider, modelId);
     reloadModelsQuietly();
-  }, [addNotice, displayModel, handleModelChange, reloadModelsQuietly, saveDefaultPreferences]);
+  }, [addNotice, handleModelChange, reloadModelsQuietly, saveDefaultPreferences]);
   /**
    * Fork this session into a side chat and open its tab: `/side` and the selected-text
    * popover. `prompt` is its first message, `name` what to call it instead of that
