@@ -307,7 +307,7 @@ function Panel() {
     );
   }
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0, padding: "2px 0" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0, padding: "4px 10px 8px" }}>
       {rows.length ? rows : <div style={S.dim}>{tr("cl.empty", "No logged commands yet.")}</div>}
     </div>
   );
