@@ -1047,6 +1047,16 @@ async function startReservedRpcSession(
     // after creation. randomUUID (v4) is fine: file names sort by their
     // timestamp prefix; the id is only a same-timestamp tiebreaker.
     sessionManager = SessionManager.create(cwd, undefined, { id: randomUUID() });
+    // Force persistence: SessionManager.create is lazy (the header only lands with the
+    // first append), so a reserved session that never receives a prompt leaves no file
+    // at all — and a later cross-instance send then appends into a headerless file
+    // (2026-12-13 orphan 75e9cc6e). Same force-flush as the job provider / subagents.
+    try {
+      (sessionManager as unknown as { _rewriteFile?: () => void })._rewriteFile?.();
+      (sessionManager as unknown as { flushed?: boolean }).flushed = true;
+    } catch (e) {
+      console.warn("[rpc] reserved-session force-flush to disk failed (continuing):", e instanceof Error ? e.message : e);
+    }
   }
   // The file's header id is authoritative for every hook below (the caller's
   // key may be a temp `__new__…` key), so read the id back from the manager.
