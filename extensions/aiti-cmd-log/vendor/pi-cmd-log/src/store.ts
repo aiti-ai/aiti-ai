@@ -177,6 +177,22 @@ export async function writeLive(entry: LiveEntry): Promise<void> {
   await fsp.writeFile(livePath(entry.toolCallId), JSON.stringify(entry), { mode: FILE_MODE });
 }
 
+/** Live entries of one session (running commands; TTL-reclaimed, so stale ones may linger). */
+export async function readLiveEntries(sessionId: string): Promise<LiveEntry[]> {
+  const out: LiveEntry[] = [];
+  const names = await fsp.readdir(liveDir()).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const entry = JSON.parse(await fsp.readFile(join(liveDir(), name), "utf8")) as LiveEntry;
+      if (String(entry.sessionId) === sessionId) out.push(entry);
+    } catch {
+      /* torn or vanished */
+    }
+  }
+  return out;
+}
+
 /** New tee log path for one insertion. */
 export function newTeePath(seq: number): string {
   const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}-${seq}`;

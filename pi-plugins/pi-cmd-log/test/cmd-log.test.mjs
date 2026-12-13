@@ -204,7 +204,7 @@ test("store: cleanup drops old index files and trims outputs", async () => {
   }
 });
 
-test("cmd_log_read: id forms, readback and pagination", async () => {
+test("cmd_log_list: lists finished and running captures with their paths", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-"));
   process.env.PI_CMD_LOG_DIR = dir;
   try {
@@ -212,24 +212,23 @@ test("cmd_log_read: id forms, readback and pagination", async () => {
     const ext = (await import("../src/index.ts")).default;
     const tools = {};
     ext({ on() {}, registerTool(t) { tools[t.name] = t; } });
+    assert.ok(tools.cmd_log_list, "list tool registered");
+    assert.equal(tools.cmd_log_read, undefined, "the read tool is gone");
     await store.ensureDirs();
     const tee = join(dir, "outputs", "x.log");
     writeFileSync(tee, "FULL OUTPUT\n");
-    const entry = { sessionId: "s1", toolCallId: "call_abc123", command: "seq 1 3 | tail -1", wrapped: "seq 1 3 | tee x | tail -1", ts: "", cwd: "/", exitCode: 0, isError: false, truncated: false, outputPreview: "3" };
-    await store.appendIndex({ ...entry, teeLogs: [{ path: tee, bytes: 12 }] });
+    await store.appendIndex({ sessionId: "s1", toolCallId: "call_abc123", command: "seq 1 3 | tail -1", wrapped: "seq 1 3 | tee x | tail -1", ts: "2026-01-01T00:00:00.000Z", cwd: "/", exitCode: 0, isError: false, truncated: false, teeLogs: [{ path: tee, bytes: 12 }], outputPreview: "3" });
+    await store.writeLive({ ts: "2026-01-01T00:00:01.000Z", sessionId: "s1", toolCallId: "call_live", command: "sleep 5", wrapped: "sleep 5", teePaths: [] });
     const ctx = { sessionManager: { getSessionId: () => "s1" } };
-
-    for (const id of ["latest", "call_abc123", "call_ab", "1"]) {
-      const res = await tools.cmd_log_read.execute("t", { id }, null, null, ctx);
-      assert.equal(res.isError, undefined, `id ${id}`);
-      assert.match(res.content[0].text, /FULL OUTPUT/, `id ${id}`);
-    }
-    const page = await tools.cmd_log_read.execute("t", { id: "latest", offset: 5, maxChars: 1000 }, null, null, ctx);
-    assert.match(page.content[0].text, /OUTPUT/);
-    assert.doesNotMatch(page.content[0].text.split("\n\n").slice(-1)[0], /FULL/);
-
-    const missing = await tools.cmd_log_read.execute("t", { id: "nope" }, null, null, ctx);
-    assert.equal(missing.isError, true);
+    const res = await tools.cmd_log_list.execute("t", {}, null, null, ctx);
+    const text = res.content[0].text;
+    assert.match(text, /captured bash outputs · session s1/);
+    assert.match(text, /call_abc123/);
+    assert.ok(text.includes(tee), "tee path listed");
+    assert.match(text, /call_live[\s\S]*running/);
+    assert.match(text, /---- full output from:/);
+    const empty = await tools.cmd_log_list.execute("t", {}, null, null, { sessionManager: { getSessionId: () => "none" } });
+    assert.match(empty.content[0].text, /no captured bash outputs/);
   } finally {
     delete process.env.PI_CMD_LOG_DIR;
     rmSync(dir, { recursive: true, force: true });
@@ -275,8 +274,11 @@ test("tool_call: tee logs start with a comment header and a separator", async ()
     assert.match(lines[0], /^# pi-cmd-log · tee #0 · .* · session sess1$/);
     assert.equal(lines[1], "# command: seq 100|grep 1|tail -5");
     assert.match(lines[2], /upstream of `grep`/);
-    assert.equal(lines[3], "---- full output from: seq 100| ----");
-    assert.equal(lines.slice(4).join("\n"), ""); // payload starts after the separator newline
+    const sep = lines.findIndex((l) => l.startsWith("---- full output from:"));
+    assert.ok(sep > 0, "separator present");
+    assert.ok(lines.slice(0, sep).some((l) => /RAW captured output/.test(l)), "header explains the separator");
+    assert.equal(lines[sep], "---- full output from: seq 100| ----");
+    assert.equal(lines.slice(sep + 1).join("\n"), ""); // payload starts after the separator newline
   } finally {
     delete process.env.PI_CMD_LOG_DIR;
     rmSync(dir, { recursive: true, force: true });

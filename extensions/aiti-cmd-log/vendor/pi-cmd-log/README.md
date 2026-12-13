@@ -20,10 +20,11 @@ transcript, or pi's truncation temp file. This extension preserves it:
 - **live registry** — while a command runs, its tee paths are discoverable at
   `live/<sha1(toolCallId)>.json` (the aiti-cmd viewer reads this to tail a
   running command). Finished entries are reclaimed only by the TTL cleanup.
-- **`cmd_log_read` tool** — the agent can read any logged command's full output
-  back. `id` accepts a toolCallId (or prefix), `latest` / `latest-N`, or a
-  1-based index number; readback order: tee captures → persisted copy → pi's
-  temp file → the model-visible preview.
+- **`cmd_log_list` tool** — the agent can list this session's captured bash
+  outputs (finished and running) with their on-disk log paths, then read a path
+  with its own file tool. Each log starts with a `#` comment header and a
+  separator line starting with `---- full output from:`: everything after it is
+  the raw output, so the AI knows how to parse it without another tool.
 
 ## Install
 
@@ -68,6 +69,8 @@ command and the filter the tee sits before, then a fixed separator line:
 # pi-cmd-log · tee #0 · 2026-12-13T09:49:22.282Z · session <id>
 # command: seq 100|grep 1|tail -5
 # this file holds everything upstream of `grep` (later stages see only its output)
+# the next line is the separator: everything after it is the RAW captured output,
+# byte for byte (binary included) - cut there to recover the original stream.
 ---- full output from: seq 100| ----
 <raw stream>
 ```
