@@ -1,7 +1,10 @@
 import { readFileSync, writeFileSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
-const IDX = join(process.env.HOME, ".pi/agent/cmd-logs/index");
+import { agentDir } from "@aiti-ai/ext-shared/paths";
+
+// Same resolution as the viewer: PI_CMD_LOG_DIR wins, else <agentDir>/cmd-logs.
+const IDX = join(process.env.PI_CMD_LOG_DIR?.trim() || join(agentDir(), "cmd-logs"), "index");
 const API = "http://127.0.0.1:30142/dev/api/extensions/session-manager/sessions?fmt=2";
 
 const j = await (await fetch(API)).json();
