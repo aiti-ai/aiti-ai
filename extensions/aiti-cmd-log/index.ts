@@ -14,10 +14,10 @@
  * file is the single resolution point on the extension side (the plugin has
  * its own paths.ts with the same semantics).
  */
-import { promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { Readable } from "node:stream";
-import { buildZip } from "./zip.js";
+import archiver from "archiver";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
@@ -344,7 +344,7 @@ export default {
         "cl.full.sourceLive": "live tee capture",
         "cl.full.sourceIndex": "on-disk archive",
         "cl.full.sourceMemory": "memory rolling window (no disk copy)",
-        "cl.full.apiMissing": "aiti-cmd does not know this command (not installed, or outside its retention)",
+        "cl.full.apiMissing": "Full log not found — it may not have been captured (plugin absent, or the command was conservatively skipped), or it has been cleaned up",
       },
       "zh-CN": {
         "ext.displayName": "命令日志",
@@ -372,7 +372,7 @@ export default {
         "cl.full.sourceLive": "tee 实时捕获",
         "cl.full.sourceIndex": "磁盘存档",
         "cl.full.sourceMemory": "内存滚动窗（无磁盘全量）",
-        "cl.full.apiMissing": "aiti-cmd 不认识这条命令（未安装或已超出其保留范围）",
+        "cl.full.apiMissing": "未找到完整日志：可能当时未捕获（插件未装或命令被保守跳过），或已过保留期被清理",
       },
     },
   },
@@ -403,36 +403,27 @@ export default {
         if (entry.savedOutput && existsSync(entry.savedOutput)) paths.push(entry.savedOutput);
         else if (entry.piTempFile && existsSync(entry.piTempFile)) paths.push(entry.piTempFile);
         const safeId = toolCallId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 60);
-        const headers = {
-          "content-type": "text/plain; charset=utf-8",
-          "content-disposition": `attachment; filename="cmdlog-${safeId}.log"`,
-          "cache-control": "no-store",
-        };
-        if (!paths.length) return new Response(String(entry.outputPreview ?? ""), { headers });
+        const headers = { "cache-control": "no-store" };
 
-        // Multiple captures (e.g. `x | head -5 | tee` chains): a zip keeps each
-        // tee file separate and ordered. Built in memory on purpose — multi-tee
-        // commands are rare and their captures are small; the single-file path
-        // below stays streamed for arbitrarily large logs.
-        if (paths.length >= 2) {
-          const entries = paths.map((path, i) => ({ name: `${i + 1}-${basename(path)}`, data: readFileSync(path) }));
-          const zip = buildZip(entries);
-          return new Response(new Uint8Array(zip), {
-            headers: {
-              ...headers,
-              "content-type": "application/zip",
-              "content-disposition": `attachment; filename="cmdlog-${safeId}.zip"`,
-            },
-          });
-        }
-
-        async function* concat() {
-          for (const path of paths) {
-            const stream = createReadStream(path);
-            for await (const chunk of stream) yield Buffer.from(chunk);
+        // Everything downloads as a zip (streamed by archiver — no memory
+        // ceiling): ordered entries for multi-capture commands, and the stored
+        // preview text as a fallback entry when nothing landed on disk.
+        const archive = archiver("zip", { zlib: { level: 6 } });
+        if (paths.length) {
+          for (const [i, path] of paths.entries()) {
+            archive.append(createReadStream(path), { name: `${i + 1}-${basename(path)}` });
           }
+        } else {
+          archive.append(Buffer.from(String(entry.outputPreview ?? "")), { name: "output-preview.log" });
         }
-        return new Response(Readable.toWeb(Readable.from(concat())) as unknown as BodyInit, { headers });
+        void archive.finalize();
+        return new Response(Readable.toWeb(archive as unknown as Readable), {
+          headers: {
+            ...headers,
+            "content-type": "application/zip",
+            "content-disposition": `attachment; filename="cmdlog-${safeId}.zip"`,
+          },
+        });
       }
 
       if (p.length === 0 || p[0] === "sessions") {

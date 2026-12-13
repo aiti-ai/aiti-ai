@@ -76,6 +76,40 @@ function resolveEntryId(entries: CmdLogEntry[], id: string): CmdLogEntry | undef
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const sessionNameCache = new Map<string, string | undefined>();
+
+/**
+ * Display name for the session: the pi title when one was set, else a slice of
+ * the first user message (matches pi-web's sidebar naming convention for
+ * untitled/headless sessions, which never write a session_info entry).
+ * Walked once per session per process and cached — getEntries() copies the
+ * whole session, so this must not run per bash call.
+ */
+function sessionDisplayName(ctx: any, sessionId: string): string | undefined {
+  if (sessionNameCache.has(sessionId)) return sessionNameCache.get(sessionId);
+  let name: string | undefined;
+  try {
+    const sm = ctx?.sessionManager;
+    const titled = typeof sm?.getSessionName === "function" ? sm.getSessionName() : undefined;
+    if (titled) {
+      name = titled;
+    } else if (typeof sm?.getEntries === "function") {
+      for (const entry of sm.getEntries()) {
+        const msg = (entry as { message?: { role?: string; content?: unknown } }).message;
+        if (entry?.type !== "message" || msg?.role !== "user") continue;
+        const content = msg.content;
+        const text = Array.isArray(content)
+          ? content.filter((c: { type?: string }) => c?.type === "text").map((c: { text?: string }) => c.text ?? "").join(" ")
+          : typeof content === "string" ? content : "";
+        const cleaned = text.replace(/\s+/g, " ").trim();
+        if (cleaned) { name = cleaned.slice(0, 60); break; }
+      }
+    }
+  } catch { name = undefined; }
+  sessionNameCache.set(sessionId, name);
+  return name;
+}
+
 export default function piCmdLog(pi: any) {
   const pending = new Map<string, PendingCall>();
 
@@ -138,9 +172,7 @@ export default function piCmdLog(pi: any) {
       const savedOutput = truncated && piTempFile ? plannedPersistPath(event.toolCallId) : undefined;
       if (savedOutput && piTempFile) void copyPiTempFile(piTempFile, savedOutput);
 
-      const sessionName = typeof ctx?.sessionManager?.getSessionName === "function"
-        ? String(ctx.sessionManager.getSessionName() || "") || undefined
-        : undefined;
+      const sessionName = sessionDisplayName(ctx, String(sessionId));
       await appendIndex({
         ts: new Date(rec.ts).toISOString(),
         sessionId: String(sessionId),
