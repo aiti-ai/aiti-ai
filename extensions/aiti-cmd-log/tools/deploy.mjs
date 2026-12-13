@@ -36,7 +36,7 @@ try {
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });
-  for (const f of ["package.json", "index.ts", "zip.ts", "icon.svg"]) {
+  for (const f of ["package.json", "index.ts", "icon.svg"]) {
     copyFileSync(resolve(root, f), resolve(extDir, f));
     console.log("[deploy] file → " + resolve(extDir, f));
   }

@@ -35,7 +35,8 @@
     "README.zh-CN.md"
   ],
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.22"
+    "@aiti-ai/ext-shared": "^0.1.22",
+    "archiver": "^5.3.2"
   },
   "repository": {
     "type": "git",
