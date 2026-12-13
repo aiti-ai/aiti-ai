@@ -218,14 +218,15 @@ function SessionPicker(props: {
         />
         <button
           className="cmdlog-clear"
-            title={tr("cl.sessionClear", "Clear")}
-            aria-label={tr("cl.sessionClear", "Clear")}
-            onClick={(e: any) => {
-              e.preventDefault();
-              setQuery("");
-              setHl(0);
-              setOpen(true);
-              inputRef.current?.focus();
+          style={S.clear as any}
+          title={tr("cl.sessionClear", "Clear")}
+          aria-label={tr("cl.sessionClear", "Clear")}
+          onClick={(e: any) => {
+            e.preventDefault();
+            setQuery("");
+            setHl(0);
+            setOpen(true);
+            inputRef.current?.focus();
             }}
           >✕</button>
         {open ? (
