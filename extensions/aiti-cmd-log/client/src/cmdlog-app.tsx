@@ -93,11 +93,11 @@ const S: Record<string, any> = {
   list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 },
   acWrap: { position: "relative", flex: 1, minWidth: 0 },
   acInput: { width: "100%", boxSizing: "border-box", background: "var(--bg-input, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "3px 6px", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
-  acDrop: { position: "absolute", left: 0, right: 0, top: "calc(100% + 3px)", zIndex: 20, background: "var(--bg-panel, var(--bg, #fff))", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 6, boxShadow: "0 8px 24px rgba(0,0,0,0.2)", maxHeight: 240, overflowY: "auto" },
-  acItem: (hl: boolean): Record<string, unknown> => ({ padding: "5px 8px", cursor: "pointer", background: hl ? "var(--bg-hover, rgba(128,128,128,0.12))" : "transparent", display: "flex", flexDirection: "column", gap: 1 }),
-  acName: { fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  acId: { fontSize: 10.5, opacity: 0.6, fontFamily: "var(--font-mono, monospace)" },
-  acEmpty: { padding: "6px 8px", fontSize: 11, opacity: 0.6 },
+  acDrop: { position: "absolute", left: 0, right: 0, top: "calc(100% + 4px)", zIndex: 20, background: "var(--bg-panel, var(--bg, #fff))", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 8, boxShadow: "0 10px 28px rgba(0,0,0,0.25)", maxHeight: 264, overflowY: "auto", padding: 4 },
+  acItem: (hl: boolean): Record<string, unknown> => ({ padding: "7px 9px", cursor: "pointer", borderRadius: 5, display: "flex", flexDirection: "column", gap: 2, background: hl ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : "transparent", borderLeft: "2px solid " + (hl ? "var(--accent, #4c8dd8)" : "transparent") }),
+  acName: { fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  acId: { fontSize: 10.5, opacity: 0.55, fontFamily: "var(--font-mono, monospace)" },
+  acEmpty: { padding: "8px 10px", fontSize: 11, opacity: 0.6 },
   clear: { position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "var(--text-muted, inherit)", cursor: "pointer", fontSize: 11, lineHeight: 1, padding: "0 3px" },
   item: (open: boolean): Record<string, unknown> => ({ display: "flex", flexDirection: "column", gap: 3, padding: "6px 8px", borderRadius: 6, cursor: "pointer", border: "1px solid " + (open ? "var(--accent, #4c8dd8)" : "var(--border, rgba(128,128,128,0.18))"), background: open ? "var(--bg-hover, rgba(128,128,128,0.10))" : "transparent" }),
   cmdRow: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 },
@@ -142,6 +142,8 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
         <span style={{ fontWeight: 600, flex: 1, fontSize: 11 }}>{tr("cl.output", "Output")}</span>
         {data ? <span style={S.dim}>{`${sourceLabel} · ${fmtBytes(data.total)}`}</span> : null}
         <button className="cmdlog-btn" style={S.btn} onClick={() => load(0)}>{busy ? "…" : tr("cl.refresh", "Refresh")}</button>
+        <a className="cmdlog-btn" href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.session)}&toolCallId=${encodeURIComponent(props.toolCallId)}`)}
+          download="" title={tr("cl.full.download", "Download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
         <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
@@ -214,7 +216,7 @@ function SessionPicker(props: {
             else if (e.key === "ArrowUp") { e.preventDefault(); setHl((h: number) => Math.max(h - 1, 0)); }
           }}
         />
-        {query ? (
+        {(
           <button
             className="cmdlog-clear"
             title={tr("cl.sessionClear", "Clear")}

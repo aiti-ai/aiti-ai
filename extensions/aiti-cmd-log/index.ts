@@ -16,6 +16,7 @@
  */
 import { promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
@@ -383,6 +384,37 @@ export default {
       const p: string[] = ctx?.path ?? [];
       const params: URLSearchParams = ctx?.searchParams ?? new URL(req.url).searchParams;
       if (req.method !== "GET") return json({ ok: false, error: "method not allowed" }, 405);
+
+      // GET /download?session&toolCallId → the whole recorded output as an
+      // attachment: tee captures → persisted copies → pi temp file, streamed
+      // (never fully buffered); entries with nothing on disk fall back to the
+      // stored preview text so the button always yields something.
+      if (p[0] === "download") {
+        const session = safeSessionId(params.get("session") ?? "");
+        const toolCallId = params.get("toolCallId") ?? "";
+        if (!session || !toolCallId) return json({ ok: false, error: "session and toolCallId required" }, 400);
+        const entries = await readSessionIndex(session);
+        const entry = entries.find((e) => e.toolCallId === toolCallId);
+        if (!entry) return json({ ok: false, error: "entry not found" }, 404);
+        const paths: string[] = [];
+        for (const t of entry.teeLogs ?? []) if (t.path && existsSync(t.path)) paths.push(t.path);
+        if (entry.savedOutput && existsSync(entry.savedOutput)) paths.push(entry.savedOutput);
+        else if (entry.piTempFile && existsSync(entry.piTempFile)) paths.push(entry.piTempFile);
+        const safeId = toolCallId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 60);
+        const headers = {
+          "content-type": "text/plain; charset=utf-8",
+          "content-disposition": `attachment; filename="cmdlog-${safeId}.log"`,
+          "cache-control": "no-store",
+        };
+        if (!paths.length) return new Response(String(entry.outputPreview ?? ""), { headers });
+        async function* concat() {
+          for (const path of paths) {
+            const stream = createReadStream(path);
+            for await (const chunk of stream) yield Buffer.from(chunk);
+          }
+        }
+        return new Response(Readable.toWeb(Readable.from(concat())) as unknown as BodyInit, { headers });
+      }
 
       if (p.length === 0 || p[0] === "sessions") {
         return json({ ok: true, dir: cmdLogsDir(), sessions: await listSessions() });
