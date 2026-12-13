@@ -15,10 +15,10 @@
  *
  * Build: node tools/build-client.mjs   Deploy: node tools/deploy.mjs
  */
-import { __setCtx, apiUrl } from "./host-shim";
+import { __setCtx } from "./host-shim";
 import {
-  declareDockZones, seedBlockCollapsedDefault, seedDockDefault, sidebarZoneOf,
-  readBlockDismissed, present, FLOAT_INSTALLED_EVENT,
+  declareDockZones, isSidebarDockState, seedBlockCollapsedDefault, seedDockDefault,
+  sidebarZoneOf, present, presentState, readBlockDismissed, FLOAT_INSTALLED_EVENT,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { CmdLogDockFace, FullLogWindowSlot, winOpen, CL_KEY, CL_ZONE, tr } from "./cmdlog-app";
 
@@ -58,18 +58,29 @@ export default function register(ctx: Record<string, any>) {
   ctx.registerItems?.("sidebarExplorerDock", [{
     id: "panel",
     render: CmdLogDockFace,
-    meta: { title: tr("cl.dock.title", "Command log"), icon: { url: apiUrl("/api/extensions/aiti-cmd-log/assets/icons/log.svg") }, priority: 6 },
+    meta: { title: tr("cl.dock.title", "Command log"), icon: "icons/log.svg", priority: 6 },
   }]);
 
-  // Toolbar toggle: re-open entry after a user close (explicit present clears the
-  // dismissed record); also makes the extension a bar-capable app-center entry.
+  // Toolbar TOGGLE: docked/float → close (visible feedback either way); closed →
+  // dock (explicit present clears the dismissed record). Also makes the extension
+  // a bar-capable app-center entry.
   ctx.registerItems?.("toolbar", [{
     id: "aiti-cmd-log-open",
     meta: {
       label: tr("cl.toolbar.label", "Command log"),
       title: tr("cl.toolbar.title", "Command log"),
-      icon: { url: apiUrl("/api/extensions/aiti-cmd-log/assets/icons/log.svg") },
-      onClick: () => { try { present(CL_KEY, `dock:${CL_ZONE}`); } catch { /* ignore */ } },
+      // ExtItemIcon contract: {svg} / emoji / ".svg" asset path — {url} is NOT
+      // supported by the toolbar button renderer (silent no-icon/no-render).
+      icon: "icons/log.svg",
+      onClick: () => {
+        try {
+          const st = presentState(CL_KEY);
+          present(CL_KEY, isSidebarDockState(st) || st === "open" || st.startsWith("float") ? "close" : `dock:${CL_ZONE}`);
+        } catch { /* ignore */ }
+      },
+      // Pin into the always-visible cluster: without an order the button sorts by
+      // manifest (alphabetical) order and lands deep in the ⋯ More overflow.
+      order: 1,
     },
   }]);
 
