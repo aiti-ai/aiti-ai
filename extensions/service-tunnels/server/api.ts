@@ -29,6 +29,7 @@ import {
   removeExposeInject,
   type SelfExposeOptions,
 } from "./integration.ts";
+import { normalizeUpstreamPayload } from "./upstream.ts";
 
 /**
  * portmap 参数白名单（深度 1：只收标量键；sshRouter.* 复杂参数走 CLI——
@@ -472,6 +473,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
             startedAt: getExposeStartedAt(e.name) ?? null,
             params: cfg ? exposeParams(cfg) : null,
             serviceBasePath: binding?.serviceBasePath ?? null,
+            upstream: (binding as { upstream?: unknown } | undefined)?.upstream ?? (e as { upstream?: unknown }).upstream ?? null,
             // 回环域名(*.localhost)的 vhost URL——必须带 pi-web 真实端口才可点
             // (库端 baseUrl 只输出首个部署域,localhost 域名被漏掉)。
             altUrls: (e.mode === "proxy" || e.mode === "both") && running
@@ -574,6 +576,8 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         portmap?: Record<string, unknown>;
         /** mode ipv6 直连入口地址。 */
         ipv6?: { address?: string };
+        /** Upstream request override (Host/header/path rewrite + response fixes). */
+        upstream?: Record<string, unknown>;
       };
       if (b.tunnel === "command") {
         return json({ error: "tunnel type 'command' is not allowed" }, 400);
@@ -606,6 +610,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
           serviceBasePath: b.serviceBasePath,
           inject: b.inject,
           loginInfoButton: b.loginInfoButton === true,
+          upstream: normalizeUpstreamPayload(b.upstream),
         });
         saveLastUsedExpose({
           provider: b.provider ?? null,
@@ -616,6 +621,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
           serviceBasePath: typeof b.serviceBasePath === "string" ? b.serviceBasePath : "",
           inject: Array.isArray(b.inject) ? b.inject.filter((s) => typeof s === "string") : undefined,
           loginInfoButton: b.loginInfoButton === true,
+          upstream: normalizeUpstreamPayload(b.upstream),
           tunnelParams: (b.tunnelParams ?? {}) as Record<string, string>,
           providerParams: (b.providerParams ?? {}) as Record<string, string>,
         } as ExposePresetConfig);
@@ -981,7 +987,8 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
             return json({ error: "presetConfig required" }, 400);
           }
           try {
-            const saved = await saveExposePreset(p.name, p.presetConfig);
+            const cfg = { ...p.presetConfig, upstream: normalizeUpstreamPayload(p.presetConfig.upstream) };
+            const saved = await saveExposePreset(p.name, cfg);
             return json({ saved, presets: listExposePresets() });
           } catch (e) {
             return json({ error: String(e) }, 400);

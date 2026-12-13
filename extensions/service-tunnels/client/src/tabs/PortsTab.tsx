@@ -624,6 +624,15 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [injectSel, setInjectSel] = useState<string[]>([]);
   // 登录信息按钮（库内置注入：FAB 显示登录用户名 + 退出登录，可拖动四边停靠）
   const [loginInfoButton, setLoginInfoButton] = useState(false);
+  // Upstream request override (Host / headers / path rewrite) — advanced section, http(s) only
+  const [upOpen, setUpOpen] = useState(false);
+  const [upHost, setUpHost] = useState("");
+  const [upHeaders, setUpHeaders] = useState("");
+  const [upStrip, setUpStrip] = useState("");
+  const [upAdd, setUpAdd] = useState("");
+  const [upPattern, setUpPattern] = useState("");
+  const [upReplacement, setUpReplacement] = useState("");
+  const [upResponseAuto, setUpResponseAuto] = useState(true);
   const [presetBusy, setPresetBusy] = useState(false);
   // 预填（上次使用/方案）后，端口协议探测不再覆盖表单——用户保存的选优先生效
   const prefilledRef = useRef(false);
@@ -647,6 +656,41 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     setTimeout(() => setMode("tunnel"), 0);
   }
 
+  /** Header textarea → record: 'Name: value' sets, 'Name:' removes. Malformed
+   *  lines are ignored here; the library rejects invalid names/values. */
+  const parseHeaderLines = (text: string): Record<string, string | null> => {
+    const out: Record<string, string | null> = {};
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const idx = line.indexOf(":");
+      if (idx <= 0) continue;
+      const name = line.slice(0, idx).trim();
+      const value = line.slice(idx + 1).trim();
+      if (name) out[name] = value === "" ? null : value;
+    }
+    return out;
+  };
+  const formatHeaderLines = (headers?: Record<string, string | null>): string =>
+    Object.entries(headers ?? {}).map(([k, v]) => `${k}: ${v ?? ""}`).join("\n");
+  /** Current form → upstream override (undefined when everything is empty or protocol is tcp). */
+  const currentUpstream = (): Record<string, unknown> | undefined => {
+    if (protocol === "tcp") return undefined;
+    const headers = parseHeaderLines(upHeaders);
+    const rewrite = {
+      ...(upStrip.trim() ? { stripPrefix: upStrip.trim() } : {}),
+      ...(upAdd.trim() ? { addPrefix: upAdd.trim() } : {}),
+      ...(upPattern.trim() ? { pattern: upPattern, ...(upReplacement ? { replacement: upReplacement } : {}) } : {}),
+    };
+    const u = {
+      ...(upHost.trim() ? { host: upHost.trim() } : {}),
+      ...(Object.keys(headers).length ? { headers } : {}),
+      ...(Object.keys(rewrite).length ? { rewrite } : {}),
+      ...(!upResponseAuto ? { response: { redirect: false, cookiePath: false, forwardedPrefix: false } } : {}),
+    };
+    return Object.keys(u).length ? u : undefined;
+  };
+
   const applyPresetConfig = (cfg: {
     provider: string | null;
     tunnel: string;
@@ -656,6 +700,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     serviceBasePath?: string;
     inject?: string[];
     loginInfoButton?: boolean;
+    upstream?: { host?: string; headers?: Record<string, string | null>; rewrite?: { stripPrefix?: string; addPrefix?: string; pattern?: string; replacement?: string }; response?: { redirect?: boolean; cookiePath?: boolean; forwardedPrefix?: boolean } };
     tunnelParams: Record<string, string>;
     providerParams: Record<string, string>;
   }) => {
@@ -663,6 +708,14 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     setProvider(cfg.provider ?? "none");
     setInjectSel(Array.isArray(cfg.inject) ? cfg.inject.filter((s) => typeof s === "string") : []);
     setLoginInfoButton(cfg.loginInfoButton === true);
+    setUpHost(cfg.upstream?.host ?? "");
+    setUpHeaders(formatHeaderLines(cfg.upstream?.headers));
+    setUpStrip(cfg.upstream?.rewrite?.stripPrefix ?? "");
+    setUpAdd(cfg.upstream?.rewrite?.addPrefix ?? "");
+    setUpPattern(cfg.upstream?.rewrite?.pattern ?? "");
+    setUpReplacement(cfg.upstream?.rewrite?.replacement ?? "");
+    const resp = cfg.upstream?.response;
+    setUpResponseAuto(!(resp && (resp.redirect === false || resp.cookiePath === false || resp.forwardedPrefix === false)));
     setTunnel(cfg.tunnel || "cloudflared");
     setProtocol(cfg.protocol ?? "http");
     setMode(cfg.protocol === "tcp" ? "tunnel" : (cfg.mode ?? "tunnel"));
@@ -836,6 +889,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     const tp = overrides?.tunnelParams ?? tunnelParams;
     const pp = overrides?.providerParams ?? providerParams;
     const bp = overrides && "serviceBasePath" in overrides ? overrides.serviceBasePath : serviceBasePath;
+    const upstreamBody = currentUpstream();
     setBusy(true);
     setError(null);
     fetch(apiUrl("/api/extensions/service-tunnels/status"), {
@@ -859,6 +913,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         ...(bp ? { serviceBasePath: bp } : {}),
         ...(injectSel.length ? { inject: injectSel } : {}),
         ...(loginInfoButton ? { loginInfoButton: true } : {}),
+        ...(upstreamBody ? { upstream: upstreamBody } : {}),
       }),
     })
       .then((r) => r.json())
@@ -977,6 +1032,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     providerParams: { ...providerParams },
     inject: [...injectSel],
     loginInfoButton,
+    ...(currentUpstream() ? { upstream: currentUpstream() } : {}),
     // 一键动作：方案应用后自动执行（enroll/expose/开启注入源）
     actions: {
       ...(presetActions.enroll ? { enroll: true } : {}),
@@ -1293,6 +1349,50 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           style={{ width: 90, padding: "2px 6px", border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg)", color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)" }}
         />
       </div>
+      {/* Upstream request override (Host / headers / path rewrite) — advanced, http(s) only */}
+      {protocol !== "tcp" && (
+        <div style={{ marginTop: 8 }}>
+          <button type="button" onClick={() => setUpOpen((v) => !v)}
+            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--text-dim)", fontSize: 10 }}>
+            {upOpen ? "▾" : "▸"} {t("services.upstreamTitle")}
+          </button>
+          {upOpen && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, paddingLeft: 2 }}>
+              <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.upstreamHint")}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68 }}>{t("services.upstreamHost")}</span>
+                <input value={upHost} onChange={(e) => setUpHost(e.target.value)} placeholder={t("services.upstreamHostPlaceholder")}
+                  style={{ ...select, flex: 1, minWidth: 180, fontFamily: "var(--font-mono)" }} />
+              </div>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
+                <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68, paddingTop: 4 }}>{t("services.upstreamHeaders")}</span>
+                <textarea value={upHeaders} onChange={(e) => setUpHeaders(e.target.value)}
+                  placeholder={t("services.upstreamHeadersPlaceholder")} rows={3}
+                  title={t("services.upstreamHeadersHint")}
+                  style={{ ...select, flex: 1, minWidth: 180, resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 10 }} />
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68 }}>URL</span>
+                <input value={upStrip} onChange={(e) => setUpStrip(e.target.value)} placeholder={t("services.upstreamStripPrefix")}
+                  style={{ ...select, width: 110, fontFamily: "var(--font-mono)" }} />
+                <input value={upAdd} onChange={(e) => setUpAdd(e.target.value)} placeholder={t("services.upstreamAddPrefix")}
+                  style={{ ...select, width: 110, fontFamily: "var(--font-mono)" }} />
+                <input value={upPattern} onChange={(e) => setUpPattern(e.target.value)} placeholder={t("services.upstreamPattern")}
+                  style={{ ...select, width: 150, fontFamily: "var(--font-mono)" }} />
+                <input value={upReplacement} onChange={(e) => setUpReplacement(e.target.value)} placeholder={t("services.upstreamReplacement")}
+                  style={{ ...select, width: 130, fontFamily: "var(--font-mono)" }} />
+              </div>
+              <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.upstreamRewriteHint")}</div>
+              <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10, cursor: "pointer", color: upResponseAuto ? "var(--text)" : "var(--text-dim)" }}
+                title={t("services.upstreamResponseAutoHint")}>
+                <input type="checkbox" checked={upResponseAuto} onChange={(e) => setUpResponseAuto(e.target.checked)}
+                  style={{ accentColor: "var(--accent)", cursor: "pointer" }} />
+                {t("services.upstreamResponseAuto")}
+              </label>
+            </div>
+          )}
+        </div>
+      )}
       {/* 登录信息按钮（库内置注入）：FAB 显示登录用户名 + 退出登录——仅带认证 provider */}
       {provider && provider !== "none" && protocol !== "tcp" && (
         <label style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 8, fontSize: 10, cursor: "pointer", color: loginInfoButton ? "var(--text)" : "var(--text-dim)" }} title={t("services.loginInfoButtonHint")}>

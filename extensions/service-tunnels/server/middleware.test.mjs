@@ -19,7 +19,7 @@ mkdirSync(join(process.env.AITI_SERVICE_TUNNELS_DIR, "service-tunnels", "cache")
 
 const { serviceTunnelsMiddleware } = await import("./middleware.ts");
 
-function mockSt({ resolveKind = "deny", resolveBody = "not enrolled", resolvePipeUrl, resolveTarget } = {}) {
+function mockSt({ resolveKind = "deny", resolveBody = "not enrolled", resolvePipeUrl, resolveTarget, resolveUpstream } = {}) {
   const st = {
     proxy: {
       parseHost: (host) => {
@@ -27,10 +27,10 @@ function mockSt({ resolveKind = "deny", resolveBody = "not enrolled", resolvePip
         return m ? { port: Number(m[1]), suffix: m[3], label: m[2] } : null;
       },
       resolve: async (args) => {
-        if (resolveKind === "pipe") return { kind: "pipe", port: 5173, url: resolvePipeUrl ?? "/" };
+        if (resolveKind === "pipe") return { kind: "pipe", port: 5173, url: resolvePipeUrl ?? "/", ...(resolveUpstream ? { upstream: resolveUpstream } : {}) };
         if (resolveKind === "deny-auth") return { kind: "deny-auth", wwwAuthenticate: 'Basic realm="services"' };
         if (resolveKind === "redirect") return { kind: "redirect", location: "https://login.example.com/" };
-        if (resolveKind === "forward") return { kind: "forward", target: resolveTarget ?? "http://127.0.0.1:5173/path" };
+        if (resolveKind === "forward") return { kind: "forward", target: resolveTarget ?? "http://127.0.0.1:5173/path", ...(resolveUpstream ? { upstream: resolveUpstream } : {}) };
         return { kind: "deny", body: resolveBody };
       },
     },
@@ -151,6 +151,27 @@ test("vhost pipe → handled + x-middleware-rewrite（纯 Response 语义）", a
   assert.match(r.response.headers.get("x-middleware-rewrite"), /^http:\/\/127\.0\.0\.1:5173/);
 });
 
+test("vhost pipe with upstream override → rewritten path + Host/header on the request", async () => {
+  reset();
+  globalThis.__piServiceTunnels = mockSt({
+    resolveKind: "pipe",
+    resolvePipeUrl: "/ext/a?q=1",
+    resolveUpstream: {
+      host: "app.internal:8080",
+      headers: { "X-Tenant": "acme", "X-Forwarded-Host": null },
+      rewrite: { stripPrefix: "/ext" },
+    },
+  });
+  const req = new Request("http://5173.localhost/ext/a?q=1", { headers: { host: "5173.localhost" } });
+  const r = await serviceTunnelsMiddleware(req);
+  assert.equal(r.handled, true);
+  assert.equal(r.response.headers.get("x-middleware-rewrite"), "http://127.0.0.1:5173/a?q=1");
+  assert.equal(req.headers.get("host"), "app.internal:8080");
+  assert.equal(req.headers.get("x-tenant"), "acme");
+  assert.equal(req.headers.get("x-forwarded-host"), null);
+  assert.equal(req.headers.get("x-forwarded-prefix"), "/ext");
+});
+
 test("SSRF 防线：pipe 目标为协议相对/绝对 URL → 403（绝不转发到外部主机）", async () => {
   for (const evil of ["//evil.example.com:9999/x", "http://evil.example.com/x"]) {
     reset();
@@ -201,6 +222,40 @@ test("vhost forward（HTML）→ 手动转发，上游 Host = 目标地址（非
     assert.ok(!r.response.headers.get("x-middleware-rewrite"), "HTML 不应再走 rewrite（rewrite 丢 Host 改动）");
     const body = await r.response.text();
     assert.equal(body, `host=127.0.0.1:${port}`, "上游收到的 Host 必须是目标地址，否则链式 pi-web 网关会按自己的空登记 403");
+  } finally {
+    server.close();
+  }
+});
+
+test("vhost forward with upstream override → path rewrite + Host/header + Location mapping", async () => {
+  reset();
+  const http = await import("node:http");
+  const seen = {};
+  const server = http.createServer((req, res) => {
+    seen.host = req.headers.host;
+    seen.tenant = req.headers["x-tenant"];
+    seen.url = req.url;
+    res.writeHead(302, { location: `http://127.0.0.1:${server.address().port}/bar/x` });
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  globalThis.__piServiceTunnels = mockSt({
+    resolveKind: "forward",
+    resolveTarget: `http://127.0.0.1:${port}/base/path`,
+    resolveUpstream: {
+      host: "app.internal:8080",
+      headers: { "X-Tenant": "acme" },
+      rewrite: { stripPrefix: "/base", addPrefix: "/bar" },
+    },
+  });
+  try {
+    const r = await serviceTunnelsMiddleware(new Request("http://5173.localhost/base/path", { headers: { host: "5173.localhost", accept: "text/html" } }));
+    assert.equal(r.handled, true);
+    assert.equal(seen.url, "/bar/path");
+    assert.equal(seen.host, "app.internal:8080");
+    assert.equal(seen.tenant, "acme");
+    assert.equal(r.response.headers.get("location"), "http://5173.localhost/base/x");
   } finally {
     server.close();
   }

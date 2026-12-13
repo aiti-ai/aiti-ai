@@ -28,6 +28,16 @@ import {
   issueSelfForwardToken,
   isValidSelfForwardToken,
 } from "./proxy-shared.ts";
+import {
+  applyUpstreamRewrite,
+  expandUpstreamVariables,
+  externalPrefixPath,
+  mapUpstreamCookiePath,
+  mapUpstreamLocation,
+  upstreamPrefixMap,
+  upstreamVarsFromRequest,
+  type UpstreamRequestOverride,
+} from "./upstream.ts";
 
 /** 宿主 proxy.ts 同款：从 globalThis 读库实例（扩展启动时创建）。 */
 function liveServiceTunnels(): unknown | null {
@@ -117,6 +127,7 @@ interface StProxyLike {
       url?: string;
       location?: string;
       target?: string;
+      upstream?: UpstreamRequestOverride;
     }>;
   };
   exposes?: () => Array<Record<string, unknown> & { site?: string; name?: string; url?: string | null; running?: boolean; port?: number }>;
@@ -228,7 +239,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           const injected = await aitiInjectHtml(decision.port ?? 0, request.url, aitiSnippet);
           if (injected) return { handled: true, response: injected };
         }
-        const url = new URL(decision.url ?? "/", `http://127.0.0.1:${decision.port}`);
+        const url = new URL(applyUpstreamRewrite(decision.url ?? "/", decision.upstream?.rewrite), `http://127.0.0.1:${decision.port}`);
         // 纵深防御：decision.url 理论上只含相对路径（库 mapServicePath 产物），但
         // 若被传入协议相对/绝对路径（//host 或 http://host），URL 构造会覆盖 host →
         // 开放代理/SSRF。强制目标 hostname 回环（Next 已在 middleware 前规范化
@@ -251,6 +262,18 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           request.headers.set("x-forwarded-host", host);
           request.headers.set("x-forwarded-proto", request.headers.get("x-forwarded-proto") ?? "http");
           request.headers.set("host", `127.0.0.1:${decision.port}`);
+        } else if (decision.upstream) {
+          const up = decision.upstream;
+          const vars = upstreamVarsFromRequest(request);
+          request.headers.set("host", up.host ? expandUpstreamVariables(up.host, vars) : host);
+          for (const [name, value] of Object.entries(up.headers ?? {})) {
+            if (value === null) request.headers.delete(name);
+            else request.headers.set(name, expandUpstreamVariables(value, vars));
+          }
+          const map = upstreamPrefixMap(up.rewrite);
+          if (map && up.response?.forwardedPrefix !== false && map.externalPrefix !== "/" && !request.headers.has("x-forwarded-prefix")) {
+            request.headers.set("x-forwarded-prefix", externalPrefixPath(map));
+          }
         } else {
           request.headers.set("host", host);
         }
@@ -276,16 +299,19 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
         } catch {
           return { handled: true, response: new Response("service-tunnels: invalid forward target", { status: 403, headers: { "cache-control": "no-store" } }) };
         }
+        const targetUrl = new URL(target);
+        const upstream = decision.upstream;
+        const upstreamPath = applyUpstreamRewrite(targetUrl.pathname + targetUrl.search, upstream?.rewrite);
+        const effectiveTarget = new URL(upstreamPath, targetUrl.origin).toString();
         try {
-          const turl = new URL(target);
-          const tport = turl.port ? parseInt(turl.port, 10) : 0;
+          const tport = targetUrl.port ? parseInt(targetUrl.port, 10) : 0;
           const injectIds = tport ? resolveExposeInject(tport) : undefined;
           // 传「外部页面 URL」（基于 Host 头构造，含 vhost 子域）而非内部 request.url（host 是
           // 127.0.0.1）——注入源（如 aiti-cpu-meter）需要按页面地址推断脚本 host（vhost 子域 →
           // pi-web 父域），内部 URL 无外部 host 信息无法推断
           const snippet = tport ? (injectIds ? aitiInjectSnippetAllowed(tport, externalPageUrl(request), request.method, injectIds) : null) : null;
           if (snippet) {
-            const injected = await aitiInjectHtml(tport, turl.pathname + turl.search, snippet);
+            const injected = await aitiInjectHtml(tport, upstreamPath, snippet);
             if (injected) return { handled: true, response: injected };
           }
         } catch (err) {
@@ -299,15 +325,33 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
         // 其他方法统一手动转发；仅 websocket 升级仍走 rewrite（node:http 无法 upgrade）。
         const isUpgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
         if (isUpgrade) {
-          request.headers.set("host", host);
+          const vars = upstreamVarsFromRequest(request);
+          request.headers.set("host", upstream?.host ? expandUpstreamVariables(upstream.host, vars) : host);
+          for (const [name, value] of Object.entries(upstream?.headers ?? {})) {
+            if (value === null) request.headers.delete(name);
+            else request.headers.set(name, expandUpstreamVariables(value, vars));
+          }
           return { handled: true, response: new Response(null, {
-            headers: { "x-middleware-rewrite": target },
+            headers: { "x-middleware-rewrite": effectiveTarget },
           }) };
         }
         try {
           const fwdHeaders: Record<string, string> = {};
           for (const [k, v] of request.headers.entries()) fwdHeaders[k] = v;
-          fwdHeaders["host"] = new URL(target).host;
+          fwdHeaders["host"] = targetUrl.host;
+          if (upstream) {
+            const vars = upstreamVarsFromRequest(request);
+            if (upstream.host) fwdHeaders["host"] = expandUpstreamVariables(upstream.host, vars);
+            for (const [name, value] of Object.entries(upstream.headers ?? {})) {
+              const key = name.toLowerCase();
+              if (value === null) delete fwdHeaders[key];
+              else fwdHeaders[key] = expandUpstreamVariables(value, vars);
+            }
+            const map = upstreamPrefixMap(upstream.rewrite);
+            if (map && upstream.response?.forwardedPrefix !== false && map.externalPrefix !== "/" && !fwdHeaders["x-forwarded-prefix"]) {
+              fwdHeaders["x-forwarded-prefix"] = externalPrefixPath(map);
+            }
+          }
           delete fwdHeaders["content-length"];
           delete fwdHeaders["transfer-encoding"];
           delete fwdHeaders["connection"];
@@ -318,7 +362,7 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           delete fwdHeaders["accept-encoding"];
           const upstreamRes = await new Promise<InstanceType<typeof IncomingMessage>>((resolve, reject) => {
             const upstreamReq = httpRequest(
-              target,
+              effectiveTarget,
               { method: request.method, headers: fwdHeaders },
               (res: InstanceType<typeof IncomingMessage>) => resolve(res),
             );
@@ -328,12 +372,21 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
           });
           const outHeaders = new Headers();
           const fwdProto = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.replace(/:$/, "") ?? "http";
+          const map = upstreamPrefixMap(upstream?.rewrite);
           for (const [k, v] of Object.entries(upstreamRes.headers)) {
             if (["transfer-encoding", "connection", "content-length"].includes(k)) continue;
-            // 上游相对 Location（如 vite base=/dev 的 302 → /dev/）：基于 vhost 转绝对，
-            // 否则 Next 对响应头里相对 Location 的解析（new URL 单参）会 500。
-            if (k === "location" && typeof v === "string" && v.startsWith("/")) {
-              outHeaders.set(k, `${fwdProto}://${host}${v}`);
+            if (k === "location" && typeof v === "string") {
+              // Map the upstream prefix back first (strip/add), then make a relative
+              // external path absolute against the vhost.
+              const loc = map && upstream?.response?.redirect !== false ? mapUpstreamLocation(v, targetUrl.origin, map) : v;
+              // Relative upstream Location (e.g. vite base=/dev → 302 /dev/): make it
+              // absolute against the vhost, otherwise Next's single-argument URL
+              // parsing of a relative Location returns 500.
+              outHeaders.set(k, loc.startsWith("/") ? `${fwdProto}://${host}${loc}` : loc);
+              continue;
+            }
+            if (k === "set-cookie" && map && upstream?.response?.cookiePath !== false) {
+              for (const c of Array.isArray(v) ? v : [String(v)]) outHeaders.append(k, mapUpstreamCookiePath(c, map));
               continue;
             }
             if (Array.isArray(v)) for (const x of v) outHeaders.append(k, x);

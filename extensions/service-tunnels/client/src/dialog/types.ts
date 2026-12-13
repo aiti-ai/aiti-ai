@@ -55,6 +55,17 @@ export interface ExposeInfo {
   startedAt?: number | null;
   /** Tunnel params (masked secrets) — for the detail modal. */
   params?: Record<string, string> | null;
+  /** Upstream request override (Host/header/path rewrite + response fixes). */
+  upstream?: UpstreamRequestOverride | null;
+}
+
+/** Mirror of the library's upstream override shape (client bundle is built
+ *  against the published library floor, see server/upstream.ts). */
+export interface UpstreamRequestOverride {
+  host?: string;
+  headers?: Record<string, string | null>;
+  rewrite?: { stripPrefix?: string; addPrefix?: string; pattern?: string; replacement?: string };
+  response?: { redirect?: boolean; cookiePath?: boolean; forwardedPrefix?: boolean };
 }
 
 export interface ServicesResponse {
