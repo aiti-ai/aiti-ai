@@ -565,13 +565,13 @@ const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
 interface LogFile { path: string; bytes: number; content: string }
 
 /**
- * The command text rides in the query string for the drifted-id recovery.
- * Cap it below common proxy request-line limits (~8 KiB): a very long command
- * falls back to id-only resolution instead of breaking the whole request.
+ * Unified command-matching rule (keep in sync with lookup.ts and aiti-cmd's
+ * full-log.ts): the command is matched on its first CMD_MATCH_CHARS characters
+ * and only that prefix is sent, so a multi-KB command stays under proxy limits.
  */
-const CMD_PARAM_MAX = 4000;
+const CMD_MATCH_CHARS = 500;
 function appendCmd(qs: URLSearchParams, command?: string | null): void {
-  if (command && encodeURIComponent(command).length <= CMD_PARAM_MAX) qs.set("cmd", command);
+  if (command) qs.set("cmd", command.slice(0, CMD_MATCH_CHARS));
 }
 
 function FollowView(props: { cmdId: string; sessionId?: string | null; command?: string | null }) {

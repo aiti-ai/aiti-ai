@@ -1492,6 +1492,13 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
 /**
+ * Unified command-matching rule (keep in sync with aiti-cmd-log's lookup.ts and
+ * aiti-cmd's full-log.ts): logs resolve on the first CMD_MATCH_CHARS characters
+ * of the command, so a multi-KB command stays under proxy URL limits.
+ */
+const CMD_MATCH_CHARS = 500;
+
+/**
  * "Log" footer for bash tool calls whose command pipes into tail/head: opens the
  * aiti-cmd-log follow window (full output + download). Dumb gate upstream — the
  * button renders for any matched command; not-found / cleaned-up cases surface
@@ -1524,7 +1531,7 @@ function BashFullLogFooter({ toolCallId, command, sessionId }: { toolCallId: str
       </button>
       {sessionId ? (
         <a
-          href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}`)}
+          href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}${command ? `&cmd=${encodeURIComponent(command.slice(0, CMD_MATCH_CHARS))}` : ""}`)}
           download=""
           title={t("chat.cmdLogDownload")}
           style={{ display: "inline-flex", alignItems: "center", background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, textDecoration: "none" }}

@@ -138,6 +138,20 @@ test("resolve: command text recovers a drifted toolCall id", async () => {
   }
 });
 
+test("findToolCallIdsByCommand: long commands match on the shared prefix", async () => {
+  const dir = setup();
+  try {
+    const long = "printf '%s' " + "x".repeat(600) + " | tail -1";
+    const sessions = join(dir, "agent", "sessions", "--proj--");
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(join(sessions, `2026-01-01T00-00-00-000Z_${SESSION}.jsonl`), JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: ID, name: "bash", arguments: { command: long } }] } }) + "\n");
+    const ids = await fullLog.findToolCallIdsByCommand(SESSION, long.slice(0, fullLog.CMD_MATCH_CHARS));
+    assert.deepEqual(ids, [ID]);
+  } finally {
+    teardown(dir);
+  }
+});
+
 test("readWindow: offsets across multiple files and memory fallback", async () => {
   const dir = setup();
   try {

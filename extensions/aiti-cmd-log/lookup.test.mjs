@@ -77,6 +77,19 @@ test("resolveEntry: recovers a drifted id from the session transcript", async ()
   }
 });
 
+test("resolveEntry: long commands match on the shared prefix", async () => {
+  const dir = setup();
+  try {
+    const long = "printf '%s' " + "x".repeat(600) + " | tail -1";
+    writeFileSync(join(dir, "index", "child.jsonl"), line(ID, long));
+    writeSession(dir, SESSION, [[ID, long]]);
+    const entry = await lookup.resolveEntry(SESSION, "drifted|id", long.slice(0, lookup.CMD_MATCH_CHARS));
+    assert.equal(entry?.toolCallId, ID);
+  } finally {
+    teardown(dir);
+  }
+});
+
 test("resolveEntry: unknown stays null", async () => {
   const dir = setup();
   try {
