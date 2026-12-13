@@ -1,7 +1,7 @@
 {
   "name": "@aiti-ai/pi-cmd-log",
-  "version": "0.1.8",
-  "description": "Keep the full output of bash tool calls: tee-capture the stream behind `| tail` / `| head`, persist pi's truncated-output temp files, index them per session, and read them back with the cmd_log_read tool. Consumed by the aiti-cmd-log viewer. A pi package.",
+  "version": "0.1.9",
+  "description": "Keep the full output of bash tool calls: tee-capture the stream behind `| tail` / `| head`, persist pi's truncated-output temp files, index them per session, and list them back with the cmd_log_list tool. Consumed by the aiti-cmd-log viewer. A pi package.",
   "keywords": [
     "pi",
     "pi-package",
@@ -56,6 +56,6 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "5aa93cc1a1562656",
+  "contentHash": "3bb02fed655ece4b",
   "devDependencies": {}
 }

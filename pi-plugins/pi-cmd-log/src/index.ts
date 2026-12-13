@@ -7,7 +7,7 @@
  *   tool_execution_end       append an index line, persist pi's truncated-output
  *                             temp file, run lazy retention cleanup
  *
- * Plus a cmd_log_read tool so the agent can pull the full output back.
+ * Plus a cmd_log_list tool so the agent can find the full output on disk.
  *
  * Data: <pi agent dir>/cmd-logs (see paths.ts), 0700 dirs / 0600 files.
  */
@@ -21,11 +21,10 @@ import {
   newTeePath,
   plannedPersistPath,
   readIndex,
-  readback,
+  readLiveEntries,
   seedTeeLog,
   statTeeLogs,
   writeLive,
-  type CmdLogEntry,
 } from "./store.ts";
 
 interface PendingCall {
@@ -35,21 +34,10 @@ interface PendingCall {
   ts: number;
 }
 
-const READ_DESCRIPTION =
-  "Read the full output of an earlier bash command from this session's command log. " +
-  "The log keeps what `| tail` / `| head` consumed and discarded, and pi's own truncated long output. " +
-  "id: a toolCallId (or its prefix), `latest` / `latest-N`, or a 1-based index number. " +
-  "Use it when a previous command's output was truncated or when you need the part a tail/head hid.";
-
-const READ_PARAMS = {
-  type: "object",
-  properties: {
-    id: { type: "string", description: "toolCallId (or prefix), latest / latest-N, or 1-based index number" },
-    offset: { type: "number", description: "Character offset into the output (default 0)" },
-    maxChars: { type: "number", description: "Maximum characters to return (default 200000)" },
-  },
-  required: ["id"],
-};
+const LIST_DESCRIPTION =
+  "List this session's captured bash outputs (finished and running): command, exit code and the on-disk log paths. " +
+  "Read a path with your own file read tool or `cat`; every log starts with a '#' comment header and a separator line " +
+  "starting with `---- full output from:` - everything after that line is the raw captured output (binary-safe).";
 
 function textOfResult(result: any): string {
   const content = result?.content;
@@ -58,23 +46,6 @@ function textOfResult(result: any): string {
     .filter((part: any) => part?.type === "text" && typeof part.text === "string")
     .map((part: any) => part.text)
     .join("\n");
-}
-
-function resolveEntryId(entries: CmdLogEntry[], id: string): CmdLogEntry | undefined {
-  const query = id.trim();
-  if (!query) return undefined;
-  if (/^latest(-\d+)?$/.test(query)) {
-    const n = query === "latest" ? 0 : Number(query.slice("latest-".length));
-    return entries[entries.length - 1 - n];
-  }
-  if (/^\d+$/.test(query)) {
-    const index = Number(query) - 1;
-    return index >= 0 ? entries[index] : undefined;
-  }
-  const exact = entries.find((e) => e.toolCallId === query);
-  if (exact) return exact;
-  const matches = entries.filter((e) => typeof e.toolCallId === "string" && e.toolCallId.startsWith(query));
-  return matches.length === 1 ? matches[0] : undefined;
 }
 
 const sessionNameCache = new Map<string, string | undefined>();
@@ -132,6 +103,8 @@ export function teeHeaderText(opts: { command: string; capture: TeeCapture; inde
     `# pi-cmd-log · tee #${index} · ${ts} · session ${sessionId}`,
     ...cmdLines,
     `# this file holds everything upstream of \`${capture.stage}\` (later stages see only its output)`,
+    "# the next line is the separator: everything after it is the RAW captured output,",
+    "# byte for byte (binary included) - cut there to recover the original stream.",
     `---- full output from: ${upstream} ----`,
     "",
   ].join("\n");
@@ -233,46 +206,56 @@ export default function piCmdLog(pi: any) {
   });
 
   pi.registerTool({
-    name: "cmd_log_read",
-    label: "cmd_log_read",
-    description: READ_DESCRIPTION,
-    promptSnippet: "Read full bash output (cmd_log_read) when a command's output was truncated or tail/head hid it",
-    parameters: READ_PARAMS,
-    async execute(_toolCallId: string, params: { id?: string; offset?: number; maxChars?: number }, _signal: unknown, _onUpdate: unknown, ctx: any) {
+    name: "cmd_log_list",
+    label: "cmd_log_list",
+    description: LIST_DESCRIPTION,
+    promptSnippet: "List captured bash outputs and their log paths (cmd_log_list)",
+    parameters: {
+      type: "object",
+      properties: {
+        limit: { type: "number", description: "Max entries, newest first (default 50, max 500)" },
+      },
+      required: [],
+    },
+    async execute(_toolCallId: string, params: { limit?: number }, _signal: unknown, _onUpdate: unknown, ctx: any) {
       const sessionId = ctx?.sessionManager?.getSessionId?.();
       if (!sessionId) {
-        return { content: [{ type: "text", text: "cmd_log_read failed: no session id" }], isError: true };
+        return { content: [{ type: "text", text: "cmd_log_list failed: no session id" }], isError: true };
       }
-      const entries = await readIndex(String(sessionId));
-      if (!entries.length) {
-        return { content: [{ type: "text", text: "cmd_log_read: no logged commands in this session yet" }], isError: true };
-      }
-      const entry = resolveEntryId(entries, String(params?.id ?? ""));
-      if (!entry) {
-        const recent = entries
-          .slice(-5)
-          .map((e, i) => `${entries.length - Math.min(5, entries.length) + i + 1}. ${String(e.toolCallId ?? "?").slice(0, 12)}  ${String(e.command ?? "").slice(0, 80)}`)
-          .join("\n");
-        return {
-          content: [{ type: "text", text: `cmd_log_read: no unique entry for id "${params?.id}". Recent entries:\n${recent}` }],
-          isError: true,
-        };
-      }
-      const back = await readback(entry);
-      const offset = Math.max(0, Number(params?.offset ?? 0) || 0);
-      const maxChars = Math.min(1_000_000, Math.max(1000, Number(params?.maxChars ?? 200_000) || 200_000));
-      const window = back.content.slice(offset, offset + maxChars);
-      const more = offset + maxChars < back.content.length;
-      const header = [
-        `id: ${entry.toolCallId}`,
-        `command: ${entry.command}`,
-        entry.wrapped !== entry.command ? `wrapped: ${entry.wrapped}` : undefined,
-        `exitCode: ${entry.exitCode ?? "null"}  isError: ${entry.isError}  source: ${back.source}  bytes: ${back.content.length}`,
-        more ? `[showing chars ${offset}-${offset + maxChars}; continue with offset=${offset + maxChars}]` : undefined,
+      const sid = String(sessionId);
+      const limit = Math.min(500, Math.max(1, Number(params?.limit ?? 50) || 50));
+      const entries = await readIndex(sid);
+      const indexed = new Set(entries.map((e) => String(e.toolCallId)));
+      const running = (await readLiveEntries(sid)).filter((live) => !indexed.has(String(live.toolCallId)));
+      const rows: any[] = [
+        ...entries.map((entry, i) => ({ ...entry, index: i + 1, running: false })),
+        ...running.map((entry) => ({ ...entry, index: null, running: true })),
       ]
-        .filter(Boolean)
-        .join("\n");
-      return { content: [{ type: "text", text: `${header}\n\n${window}` }] };
+        .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
+        .slice(0, limit);
+      if (!rows.length) {
+        return { content: [{ type: "text", text: "cmd_log_list: no captured bash outputs in this session yet" }] };
+      }
+      const oneLine = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
+      const lines = [
+        `captured bash outputs · session ${sid} · ${rows.length} of ${entries.length + running.length} (newest first)`,
+        "Each log begins with a '#' header; the line starting with '---- full output from:' is the separator: everything after it is the raw output.",
+        "",
+      ];
+      for (const row of rows) {
+        const teePaths: string[] = row.running
+          ? (row.teePaths ?? [])
+          : (row.teeLogs ?? []).map((tee: { path: string; bytes?: number }) => `${tee.path} (${tee.bytes ?? 0} B)`);
+        const bytes = row.running ? undefined : (row.teeLogs ?? []).reduce((sum: number, tee: { bytes?: number }) => sum + (tee.bytes || 0), 0);
+        lines.push(
+          `#${row.index ?? "-"}  ${String(row.toolCallId ?? "").slice(0, 32)}  ${row.ts ?? ""}  ${row.running ? "running" : `exit ${row.exitCode ?? "?"}`}${bytes !== undefined ? `  ${bytes} B` : ""}  ${oneLine(row.command).slice(0, 200)}`,
+        );
+        for (const tee of teePaths) lines.push(`    tee: ${tee}`);
+        if (!row.running && row.savedOutput) lines.push(`    saved: ${row.savedOutput}`);
+        else if (!row.running && row.piTempFile) lines.push(`    pi-temp: ${row.piTempFile}`);
+        lines.push("");
+      }
+      return { content: [{ type: "text", text: lines.join("\n") }] };
     },
   });
 }

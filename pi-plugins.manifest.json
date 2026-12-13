@@ -14,7 +14,7 @@
     },
     {
       "pkg": "@aiti-ai/pi-plan-sandbox",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "auto": false,
       "note": "In development; not auto-provisioned. Install manually with: pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7"
     },
@@ -26,9 +26,9 @@
     },
     {
       "pkg": "@aiti-ai/pi-cmd-log",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "auto": false,
-      "note": "Full bash output logging (tee-captures the stream behind | tail/head, persists truncation temp files, cmd_log_read tool). Not auto-provisioned: installing the aiti-cmd-log pi-web extension provisions it automatically; manual install: pi install npm:@aiti-ai/pi-cmd-log@0.1.8"
+      "note": "Full bash output logging (tee-captures the stream behind | tail/head, persists truncation temp files, cmd_log_list tool). Not auto-provisioned: installing the aiti-cmd-log pi-web extension provisions it automatically; manual install: pi install npm:@aiti-ai/pi-cmd-log@0.1.9"
     }
   ]
 }
