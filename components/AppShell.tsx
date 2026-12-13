@@ -179,7 +179,7 @@ import { useResizablePanel } from "@/hooks/useResizablePanel";
  *  extension composite id ("extId:itemId"). */
 type TopbarItemId = string;
 import { onExtClientServiceChange } from "./ExtSlots.tsx";
-import { isExtBootSettled, onExtBootSettled } from "@/lib/ext-boot-signal";
+import { isExtBootSettled, onExtBootSettled, isExtIdleSettled, onExtIdleSettled, isExtIdleStarted, onExtIdleStarted } from "@/lib/ext-boot-signal";
 import { useAudio } from "@/hooks/useAudio";
 import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-prefetch";
 import { copyText } from "@/lib/clipboard";
@@ -3921,14 +3921,33 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // toolbar entries morph up to three times while clients load (static manifest button →
   // thin-shell render → heavy-chunk re-registration), which reads as three different
   // styles flashing through. Builtins render their final form immediately, so only
-  // EXTENSION entries render as a skeleton until the boot batch settles (or a 3s
+  // EXTENSION entries render as a skeleton until the boot batch settles (or the
   // watchdog fires — never hold the bar hostage), then swap once to their final form.
+  // The watchdog is the same anti-deadlock ceiling as the phone "+" row (20s): the bar
+  // must not morph piecemeal while the batch is still registering (measured: a 3s
+  // ceiling swapped 21→22 items and then 22→16→15 as the overflow measurement chased
+  // every late item). A settled boot paints immediately, so the ceiling only matters
+  // right after a page load.
   const [extBootSettled, setExtBootSettled] = useState(() => isExtBootSettled());
+  // The idle prefetch batch registers after boot too; once it has started, hold the
+  // skeleton through it. If it never starts (no interaction yet), a short grace lets
+  // the bar paint instead of waiting for the 30s no-interaction arm.
+  const [extIdleSettled, setExtIdleSettled] = useState(() => isExtIdleSettled());
+  const [extIdleStarted, setExtIdleStarted] = useState(() => isExtIdleStarted());
+  const [extIdleGraceElapsed, setExtIdleGraceElapsed] = useState(false);
   useEffect(() => {
-    const off = onExtBootSettled(() => setExtBootSettled(true));
-    const t = window.setTimeout(() => setExtBootSettled(true), 3000);
-    return () => { off(); window.clearTimeout(t); };
+    const offBoot = onExtBootSettled(() => setExtBootSettled(true));
+    const offIdle = onExtIdleSettled(() => setExtIdleSettled(true));
+    const offIdleStart = onExtIdleStarted(() => setExtIdleStarted(true));
+    const t = window.setTimeout(() => { setExtBootSettled(true); setExtIdleGraceElapsed(true); }, 20000);
+    return () => { offBoot(); offIdle(); offIdleStart(); window.clearTimeout(t); };
   }, []);
+  useEffect(() => {
+    if (!extBootSettled || extIdleSettled || extIdleStarted || extIdleGraceElapsed) return;
+    const t = window.setTimeout(() => setExtIdleGraceElapsed(true), 2000);
+    return () => window.clearTimeout(t);
+  }, [extBootSettled, extIdleSettled, extIdleStarted, extIdleGraceElapsed]);
+  const extRowSettled = extBootSettled && (extIdleSettled || (!extIdleStarted && extIdleGraceElapsed));
   const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [svcTick, setSvcTick] = useState(0);
@@ -4132,7 +4151,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // The settle flip swaps skeletons for real buttons (same ids, different widths):
     // the row's own width doesn't change so its ResizeObserver won't fire — re-measure
     // explicitly when the tier flips.
-  }, [rowKey, extBootSettled]);
+  }, [rowKey, extRowSettled]);
 
   const branchIndex = rowItems.indexOf("branch");
   const branchOverflowed = branchIndex >= 0 && branchIndex > cutoffIndex;
@@ -4870,7 +4889,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     </div>
   );
   const entryOrSkeleton = (item: TopbarItemId): React.ReactNode =>
-    !extBootSettled && item.includes(":") ? skeletonEntry(item) : entryNode(item);
+    !extRowSettled && item.includes(":") ? skeletonEntry(item) : entryNode(item);
   const rowEntryNodes = rowItems.slice(0, cutoffIndex + 1).map(entryOrSkeleton);
   const stripEntryNodes = rowItems.map((item, idx) => (
     <div key={idx} style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>

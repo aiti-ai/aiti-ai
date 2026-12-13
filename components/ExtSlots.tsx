@@ -88,7 +88,7 @@ import {
   setBootGraph,
 } from "./ext-client-loader.ts";
 import type { PiWebBootGraph } from "@/lib/ext/client-modules";
-import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed, isExtBootSettled, onExtBootSettled } from "@/lib/ext-boot-signal";
+import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed, isExtBootSettled, onExtBootSettled, notifyExtIdleSettled, notifyExtIdleStarted } from "@/lib/ext-boot-signal";
 import {
   activeKeybindings,
   clearRuntimeBindingsOf,
@@ -1060,7 +1060,7 @@ const idleMaterializeScheduled = new Set<string>();
  *  Idempotent per page load; failures are silent (the slot trigger path remains). */
 function scheduleIdleMaterialize(ids: string[]): void {
   const fresh = ids.filter((id) => !idleMaterializeScheduled.has(id));
-  if (fresh.length === 0) return;
+  if (fresh.length === 0) { notifyExtIdleSettled(); return; }
   for (const id of fresh) idleMaterializeScheduled.add(id);
   const run = async () => {
     // Connection-pool courtesy: while a media element is buffering, postpone —
@@ -1070,10 +1070,13 @@ function scheduleIdleMaterialize(ids: string[]): void {
     for (const id of fresh) {
       try { await ensureExtMaterialized(id); } catch { /* extension absent/disabled — stay silent */ }
     }
+    // Every opted-in extension has registered (or failed): consumers holding a
+    // placeholder for this batch may now paint their final form.
+    notifyExtIdleSettled();
   };
   try {
     const conn = (navigator as unknown as { connection?: { saveData?: boolean } }).connection;
-    if (conn?.saveData) return;
+    if (conn?.saveData) { notifyExtIdleSettled(); return; }
     // Interaction-gated idle prefetch: the first idle window right after boot fires
     // while hydration is still chunking the main thread, so the ~1MB of prefetch
     // bundles land inside the LCP window. Wait for the user's first interaction
@@ -1083,6 +1086,7 @@ function scheduleIdleMaterialize(ids: string[]): void {
     const arm = () => {
       if (armed) return;
       armed = true;
+      notifyExtIdleStarted();
       const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
       if (typeof ric === "function") ric(() => { void run(); }, { timeout: 8000 });
       else setTimeout(() => { void run(); }, 3000);

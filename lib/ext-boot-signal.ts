@@ -40,6 +40,69 @@ export function onExtBootSettled(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+// ── Idle prefetch settle (the opportunistic post-boot batch) ─────
+// Lazy extensions that opted into `ui.prefetchOnIdle` materialize after boot, in
+// the first idle window (interaction-gated). Their runtime registrations land
+// later than the boot batch, which is exactly the "row still grows after the
+// skeleton swapped" jitter consumers care about. This signal lets a consumer
+// hold its placeholder until the idle batch is done too.
+
+let idleSettled = false;
+const idleListeners = new Set<() => void>();
+let idleStarted = false;
+const idleStartedListeners = new Set<() => void>();
+
+/** The idle prefetch batch actually started (interaction-gated arm fired). Lets a
+ *  consumer tell "idle is about to register things" from "idle will not run soon". */
+export function notifyExtIdleStarted(): void {
+  if (idleStarted) return;
+  idleStarted = true;
+  for (const fn of [...idleStartedListeners]) {
+    try { fn(); } catch { /* consumer exceptions do not propagate */ }
+  }
+  idleStartedListeners.clear();
+}
+
+/** Whether the idle prefetch batch started. */
+export function isExtIdleStarted(): boolean {
+  return idleStarted;
+}
+
+/** Subscribes to the idle-started signal (fires synchronously once if already started). */
+export function onExtIdleStarted(fn: () => void): () => void {
+  if (idleStarted) {
+    try { fn(); } catch { /* consumer exceptions do not propagate */ }
+    return () => {};
+  }
+  idleStartedListeners.add(fn);
+  return () => idleStartedListeners.delete(fn);
+}
+
+/** Idle prefetch batch finished (or there was nothing to prefetch). Idempotent. */
+export function notifyExtIdleSettled(): void {
+  if (idleSettled) return;
+  idleSettled = true;
+  for (const fn of [...idleListeners]) {
+    try { fn(); } catch { /* consumer exceptions do not propagate */ }
+  }
+  idleListeners.clear();
+}
+
+/** Whether the idle prefetch batch settled. */
+export function isExtIdleSettled(): boolean {
+  return idleSettled;
+}
+
+/** Subscribes to the idle settle signal (fires synchronously once if already settled). Returns an unsubscribe function. */
+export function onExtIdleSettled(fn: () => void): () => void {
+  if (idleSettled) {
+    try { fn(); } catch { /* consumer exceptions do not propagate */ }
+    return () => {};
+  }
+  idleListeners.add(fn);
+  return () => idleListeners.delete(fn);
+}
+
 // ── Event bus deployment verdict (unified SSE port plan v2: deployment
 // fact, not runtime guessing) ──────
 // Set by the host (ExtSlots.fetchManifestData) after the manifest is fetched:
