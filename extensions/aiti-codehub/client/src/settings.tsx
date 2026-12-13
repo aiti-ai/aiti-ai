@@ -254,6 +254,38 @@ export function SettingsPanel(p: { compact?: boolean }) {
     }
   }
 
+  /** Persist the chosen OAuth profile immediately: picking a mode must take effect
+   * before the next sign-in (otherwise the server still uses the old preset). */
+  async function selectOauthProfile(profile: "read" | "write" | "custom"): Promise<void> {
+    if (!current) return;
+    const next = {
+      ...form,
+      oauthProfile: profile,
+      clientId: profile === "write" ? current.auth.oauth?.writeClientId || "" : "",
+      clientSecret: profile === "custom" ? form.clientSecret : "",
+    };
+    setForm(next);
+    setBusy("save");
+    try {
+      await saveConfig({
+        provider: current.id,
+        config: {
+          authType: next.authType,
+          clientId: next.clientId || undefined,
+          ...(profile === "custom" && next.clientSecret ? { clientSecret: next.clientSecret } : {}),
+          oauthProfile: profile,
+        },
+      });
+      await load();
+      setForm((cur) => ({ ...cur, oauthProfile: profile }));
+      toast(t("ch.settings.oauthModeSaved"));
+    } catch (e) {
+      setErr(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function oauthLogin(): Promise<void> {
     if (!current) return;
     setBusy("oauth");
@@ -618,9 +650,9 @@ export function SettingsPanel(p: { compact?: boolean }) {
                     <div style={{ marginBottom: 8 }}>
                       <label style={S.label}>{t("ch.settings.oauthMode")}</label>
                       <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-                        <Btn small primary={form.oauthProfile === "read"} onClick={() => setForm({ ...form, oauthProfile: "read", clientId: "", clientSecret: "" })}>{t("ch.settings.oauthModeRead")}</Btn>
-                        <Btn small primary={form.oauthProfile === "write"} onClick={() => setForm({ ...form, oauthProfile: "write", clientId: current.auth.oauth?.writeClientId || "", clientSecret: "" })}>{t("ch.settings.oauthModeWrite")}</Btn>
-                        <Btn small primary={form.oauthProfile === "custom"} onClick={() => setForm({ ...form, oauthProfile: "custom", clientId: "", clientSecret: "" })}>{t("ch.settings.oauthModeCustom")}</Btn>
+                        <Btn small primary={form.oauthProfile === "read"} onClick={() => void selectOauthProfile("read")}>{t("ch.settings.oauthModeRead")}</Btn>
+                        <Btn small primary={form.oauthProfile === "write"} onClick={() => void selectOauthProfile("write")}>{t("ch.settings.oauthModeWrite")}</Btn>
+                        <Btn small primary={form.oauthProfile === "custom"} onClick={() => void selectOauthProfile("custom")}>{t("ch.settings.oauthModeCustom")}</Btn>
                       </div>
                       {form.oauthProfile === "custom" ? (
                         <>
