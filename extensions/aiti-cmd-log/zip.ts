@@ -1,11 +1,17 @@
 /**
- * Minimal zip writer for attachment downloads — no external dependencies.
+ * Streaming zip writer for attachment downloads — no external dependencies.
  *
- * Deflate entries (node:zlib), table-based CRC32, UTF-8 names. Everything is
- * built in memory: callers gate on total size (the multi-file zip path here
- * only triggers for a command's own tee captures, which are small).
+ * zipFilesStream(paths) yields the archive chunk by chunk (local header →
+ * deflated chunks → data descriptor per entry, central directory + EOCD at
+ * the end), so arbitrarily large logs download without ever being fully
+ * buffered. Uses zip flag bit 3 (data descriptor): sizes/CRC are written
+ * after each entry's data. Deflate entries via node:zlib; CRC32 is a
+ * table-based incremental implementation.
  */
-import { deflateRawSync } from "node:zlib";
+import { createReadStream, createDeflateRaw } from "node:fs";
+import { Readable } from "node:stream";
+import { basename } from "node:path";
+import { createDeflateRaw } from "node:zlib";
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -17,10 +23,17 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(buf: Buffer): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+/** Incremental CRC32 (zip standard). update() feeds chunks; digest() finalizes. */
+export class Crc32 {
+  private c = 0xffffffff;
+  update(buf: Buffer): void {
+    let c = this.c;
+    for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    this.c = c;
+  }
+  digest(): number {
+    return (this.c ^ 0xffffffff) >>> 0;
+  }
 }
 
 function dosDateTime(d: Date): { time: number; date: number } {
@@ -29,60 +42,24 @@ function dosDateTime(d: Date): { time: number; date: number } {
   return { time, date };
 }
 
-export interface ZipEntry { name: string; data: Buffer }
-
-/** Build a zip archive from in-memory entries (deflate-compressed). */
-export function buildZip(entries: ZipEntry[]): Buffer {
-  const { time, date } = dosDateTime(new Date());
-  const local: Buffer[] = [];
-  const central: Buffer[] = [];
-  let offset = 0;
-  for (const e of entries) {
-    const nameBuf = Buffer.from(e.name, "utf8");
-    const compressed = deflateRawSync(e.data);
-    const crc = crc32(e.data);
-    const head = Buffer.alloc(30);
-    head.writeUInt32LE(0x04034b50, 0); // local file header signature
-    head.writeUInt16LE(20, 4);         // version needed
-    head.writeUInt16LE(0, 6);          // flags
-    head.writeUInt16LE(8, 8);          // method: deflate
-    head.writeUInt16LE(time, 10);
-    head.writeUInt16LE(date, 12);
-    head.writeUInt32LE(crc, 14);
-    head.writeUInt32LE(compressed.length, 18);
-    head.writeUInt32LE(e.data.length, 22);
-    head.writeUInt16LE(nameBuf.length, 26);
-    head.writeUInt16LE(0, 28);
-    local.push(head, nameBuf, compressed);
-
-    const cen = Buffer.alloc(46);
-    cen.writeUInt32LE(0x02014b50, 0);  // central directory signature
-    cen.writeUInt16LE(20, 4);          // version made by
-    cen.writeUInt16LE(20, 6);          // version needed
-    cen.writeUInt16LE(0, 8);           // flags
-    cen.writeUInt16LE(8, 10);          // method: deflate
-    cen.writeUInt16LE(time, 12);
-    cen.writeUInt16LE(date, 14);
-    cen.writeUInt32LE(crc, 16);
-    cen.writeUInt32LE(compressed.length, 20);
-    cen.writeUInt32LE(e.data.length, 24);
-    cen.writeUInt16LE(nameBuf.length, 28);
-    cen.writeUInt16LE(0, 30);          // extra len
-    cen.writeUInt16LE(0, 32);          // comment len
-    cen.writeUInt16LE(0, 34);          // disk start
-    cen.writeUInt16LE(0, 36);          // internal attrs
-    cen.writeUInt32LE(0, 38);          // external attrs
-    cen.writeUInt32LE(offset, 42);     // local header offset
-    central.push(cen, nameBuf);
-    offset += 30 + nameBuf.length + compressed.length;
-  }
-  const centralBuf = Buffer.concat(central);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);   // EOCD signature
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);      // central directory offset
-  eocd.writeUInt16LE(0, 20);
-  return Buffer.concat([...local, centralBuf, eocd]);
+/** Yield-to-consumer adapter: zlib deflate readable side consumed by the caller. */
+async function* deflated(path: string, crc: Crc32, counter: { size: number }): AsyncGenerator<Buffer> {
+  const def = createDeflateRaw();
+  const source = createReadStream(path);
+  // A data listener alongside pipe() is fine: both consumers receive every
+  // chunk — crc sees the uncompressed bytes, deflate gets its input; pipe owns
+  // the file→deflate backpressure.
+  source.on("data", (c: Buffer) => { crc.update(c); counter.size += c.length; });
+  const pump = new Promise<void>((resolve, reject) => {
+    source.on("error", reject);
+    source.on("end", () => def.end());
+    def.on("error", reject);
+  });
+  const done = (async () => {
+    for await (const chunk of def) yield chunk as Buffer;
+  })();
+  // drain the deflate iterator while the source finishes feeding it
+  const drain = (async () => { for await (const chunk of done) yield chunk; })();
+  await pump;
+  await drain.bmm;
 }
