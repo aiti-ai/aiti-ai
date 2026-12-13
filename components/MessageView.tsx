@@ -1234,17 +1234,17 @@ function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming,
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
     const duration = toolCallDurations?.get(tc.toolCallId);
-    // Bash commands piping into tail/head get a "Log" footer (expanded only,
-    // rendered after the result): opens the aiti-cmd-log follow window with the
-    // full captured output + download. Dumb text gate — lookup failures surface
-    // in the follow window itself.
+    // Bash commands get the Log actions in the card header (never gated on a
+    // result): a long-running command with no output yet is exactly when the
+    // full log matters. The window's own not-found state covers the no-capture /
+    // cleaned cases; a call that never ran has nothing to show.
     const cmdText = tc.toolName === "bash" && tc.input && typeof (tc.input as { command?: unknown }).command === "string"
       ? (tc.input as { command: string }).command
       : null;
-    const logFooter = cmdText && /\|\s*(?:tail|head)\b/.test(cmdText)
-      ? <BashFullLogFooter toolCallId={tc.toolCallId} command={cmdText} sessionId={sessionId} />
+    const logActions = cmdText && !toolsNotRun
+      ? <BashFullLogActions toolCallId={tc.toolCallId} command={cmdText} sessionId={sessionId} settled={result !== undefined} />
       : null;
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} resultFooter={logFooter} />;
+    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} headerActions={logActions} />;
   }
   return null;
 }
@@ -1499,15 +1499,18 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 const CMD_MATCH_CHARS = 500;
 
 /**
- * "Log" footer for bash tool calls whose command pipes into tail/head: opens the
- * aiti-cmd-log follow window (full output + download). Dumb gate upstream — the
- * button renders for any matched command; not-found / cleaned-up cases surface
- * inside the follow window itself, a missing extension surfaces as this hint.
+ * Log actions for bash tool calls, rendered in the card's header row (top area,
+ * right end) instead of under the finished result: they exist from the moment the
+ * command starts, so a long-running command with no output yet can still be read.
+ * Opens the aiti-cmd-log follow window (full output + download). The command-text
+ * gate upstream is dumb; not-found / cleaned-up cases surface inside the follow
+ * window itself, a missing extension surfaces as this hint.
  */
-function BashFullLogFooter({ toolCallId, command, sessionId }: { toolCallId: string; command: string; sessionId?: string }) {
+function BashFullLogActions({ toolCallId, command, sessionId, settled }: { toolCallId: string; command: string; sessionId?: string; settled: boolean }) {
   const { t } = useI18n();
   const [hint, setHint] = useState<string | null>(null);
   const open = async () => {
+    setHint(null);
     try {
       await ensureExtMaterialized("aiti-cmd-log").catch(() => {});
       const svc = getExtClientService<{ open?: (p: { cmdId: string; title: string; sessionId?: string }) => void }>("aiti-cmd-log.openFullLog");
@@ -1517,32 +1520,32 @@ function BashFullLogFooter({ toolCallId, command, sessionId }: { toolCallId: str
       setHint(t("chat.cmdLogOpenFailed"));
     }
   };
-  const sessionIdProp = sessionId || undefined;
+  const btnStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, lineHeight: 1.5, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" };
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, marginLeft: "auto", minWidth: 0 }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "0 6px", flexShrink: 0, alignSelf: "flex-end", minWidth: 0 }}>
       <button
         type="button"
         onClick={open}
         title={t("chat.cmdLogButton")}
-        style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}
+        style={btnStyle}
       >
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></svg>
         {t("chat.cmdLogButton")}
       </button>
-      {sessionId ? (
+      {sessionId && settled ? (
         <a
           href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}${command ? `&cmd=${encodeURIComponent(command.slice(0, CMD_MATCH_CHARS))}` : ""}`)}
           download=""
           title={t("chat.cmdLogDownload")}
-          style={{ display: "inline-flex", alignItems: "center", background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, textDecoration: "none" }}
+          style={{ ...btnStyle, textDecoration: "none" }}
         >⤓</a>
       ) : null}
-      {hint ? <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{hint}</span> : null}
+      {hint ? <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>{hint}</span> : null}
     </span>
   );
 }
 
-function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode }) {
+function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter, headerActions }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode; headerActions?: ReactNode }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
@@ -1688,6 +1691,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
             <polyline points="2 3.5 5 6.5 8 3.5" />
           </svg>
         </button>
+        {headerActions}
         {subagent && onOpenSubagent && (
           <button
             type="button"
