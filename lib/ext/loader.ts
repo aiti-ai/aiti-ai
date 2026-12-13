@@ -112,6 +112,19 @@ interface JitiInternalFactory {
 }
 
 let jitiInternalFactory: JitiInternalFactory | null | undefined;
+let jitiPkgJsonPath: string | null | undefined;
+
+/** Resolve jiti's package.json path (cache; null when unavailable). */
+function jitiPackageJson(): string | null {
+  if (jitiPkgJsonPath === undefined) {
+    try {
+      jitiPkgJsonPath = findPackageJsonPath("jiti/package.json", import.meta.url) ?? null;
+    } catch {
+      jitiPkgJsonPath = null;
+    }
+  }
+  return jitiPkgJsonPath;
+}
 
 /** Lazily resolve jiti's internal factory (the same module the public wrapper wraps).
  * `jiti/dist/jiti.cjs` is not in the package exports map — build the real path from the
@@ -123,7 +136,7 @@ function jitiInternal(): JitiInternalFactory | null {
       // MODULE_NOT_FOUND in the built server — go through the runtime-require seam.
       // jiti/dist/jiti.cjs is outside the exports map, so resolve via the package.json
       // path helper (handles both runtimes' export-map quirks) and require the file.
-      const pkgJsonPath = findPackageJsonPath("jiti/package.json", import.meta.url);
+      const pkgJsonPath = jitiPackageJson();
       if (!pkgJsonPath) throw new Error("jiti package.json not found");
       const path = join(dirname(pkgJsonPath), "dist", "jiti.cjs");
       const req = getRuntimeRequire(pkgJsonPath);
@@ -136,6 +149,41 @@ function jitiInternal(): JitiInternalFactory | null {
   return jitiInternalFactory;
 }
 
+/**
+ * jiti's babel transform, which the public wrapper injects as `opts.transform`.
+ * The internal entry does NOT inject it: when a native import fails (e.g. a
+ * deployed extension importing the host SDK by bare id, resolvable only through
+ * jiti's virtualModules/alias) jiti falls back to its transpile pipeline and
+ * crashes with "e.opts.transform is not a function" unless we provide it. The
+ * public wrapper lazy-requires dist/babel.cjs for exactly this reason (it is a
+ * ~1.5MB module), so mirror that: resolve the path here, require on first use.
+ */
+let jitiBabelTransform: ((...args: unknown[]) => unknown) | null | undefined;
+
+function jitiTransformPath(): string | null {
+  const pkgJsonPath = jitiPackageJson();
+  if (!pkgJsonPath) return null;
+  const path = join(dirname(pkgJsonPath), "dist", "babel.cjs");
+  return existsSync(path) ? path : null;
+}
+
+function lazyJitiTransform(...args: unknown[]): unknown {
+  if (jitiBabelTransform === undefined) {
+    try {
+      const path = jitiTransformPath();
+      const pkgJsonPath = jitiPackageJson();
+      if (!path || !pkgJsonPath) throw new Error("jiti babel transform not found");
+      const req = getRuntimeRequire(pkgJsonPath);
+      const mod = req(path) as ((...a: unknown[]) => unknown) | { default?: (...a: unknown[]) => unknown };
+      jitiBabelTransform = (typeof mod === "function" ? mod : mod?.default) ?? null;
+    } catch {
+      jitiBabelTransform = null;
+    }
+  }
+  if (!jitiBabelTransform) throw new Error("jiti babel transform unavailable");
+  return jitiBabelTransform(...args);
+}
+
 /** Create the jiti instance for one extension load. See the Bun block comment above. */
 function createExtensionJiti(entry: string, opts: Record<string, unknown>): JitiLike {
   const bunGlobal = (globalThis as { Bun?: { ModuleGraph?: new () => { import(id: string): Promise<unknown> } } }).Bun;
@@ -146,7 +194,7 @@ function createExtensionJiti(entry: string, opts: Record<string, unknown>): Jiti
       function onError(err: unknown): void {
         throw err;
       }
-      return internal(pathToFileURL(entry).href, opts, {
+      return internal(pathToFileURL(entry).href, { ...opts, transform: lazyJitiTransform }, {
         onError,
         nativeImport: (id) => graph.import(id),
         // Never pass the imported createRequire as a value: bundled Next code drops
