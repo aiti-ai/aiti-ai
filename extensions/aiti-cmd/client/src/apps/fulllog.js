@@ -90,6 +90,10 @@ export function createFullLogView(kit) {
           } else if (f.evt === "exit") {
             setEnded(true);
             setStatus("done");
+            // Memory-source commands (no pi-cmd-log plugin) never had disk frames:
+            // their final rolling window only exists server-side, so pull it once now.
+            // Disk paths lose nothing here (the last output event already pumped it).
+            if (!busy) load(0);
           }
         }, [topic]);
         kit.aliveAdd?.(topic);
