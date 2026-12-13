@@ -183,6 +183,15 @@ export function newTeePath(seq: number): string {
   return join(outputsDir(), `${id}.log`);
 }
 
+/**
+ * Seed a fresh tee log with its annotation header; the captured stream is
+ * appended after it. Everything after the separator line stays byte-raw, so a
+ * binary capture is recoverable by cutting at the separator.
+ */
+export async function seedTeeLog(path: string, header: string): Promise<void> {
+  await fsp.writeFile(path, header, { mode: FILE_MODE, flag: "w" });
+}
+
 /** Deterministic persistent path for a pi temp file copy. */
 export function plannedPersistPath(toolCallId: string): string {
   const hash = createHash("sha1").update(toolCallId).digest("hex").slice(0, 12);

@@ -20,17 +20,30 @@
 import { parse } from "unbash";
 import { captureCommands } from "./config.ts";
 
+export interface TeeCapture {
+  /** Log file this capture writes. */
+  logPath: string;
+  /** The original command text upstream of the tee (what the capture holds). */
+  before: string;
+  /** The filter stage the tee was inserted before (command name). */
+  stage: string;
+}
+
 export interface WrapResult {
   /** Rewritten command (always differs from the input). */
   wrapped: string;
   /** Tee log paths in command order. */
   teeLogs: string[];
+  /** Per-insertion capture metadata (header annotation, one per tee log). */
+  teeCaptures: TeeCapture[];
 }
 
 interface Insertion {
   pos: number;
   text: string;
   logPath: string;
+  before: string;
+  stage: string;
 }
 
 /** Node types whose presence anywhere in the command disables the rewrite. */
@@ -138,7 +151,7 @@ export function wrapCommand(
       const pos = typeof commands[i].pos === "number" ? commands[i].pos : -1;
       if (pos < 0) continue;
       const logPath = logPathFactory(insertions.length);
-      insertions.push({ pos, text: `${teeCommandFactory(logPath)} | `, logPath });
+      insertions.push({ pos, text: `${teeCommandFactory(logPath)} | `, logPath, before: command.slice(0, pos).trimEnd(), stage: name });
       break; // one tee per pipeline: later filters see a subset of this capture
     }
   }
@@ -150,5 +163,6 @@ export function wrapCommand(
     wrapped = wrapped.slice(0, ins.pos) + ins.text + wrapped.slice(ins.pos);
   }
   const teeLogs = [...insertions].sort((a, b) => a.pos - b.pos).map((ins) => ins.logPath);
-  return { wrapped, teeLogs };
+  const teeCaptures = [...insertions].sort((a, b) => a.pos - b.pos).map((ins) => ({ logPath: ins.logPath, before: ins.before, stage: ins.stage }));
+  return { wrapped, teeLogs, teeCaptures };
 }

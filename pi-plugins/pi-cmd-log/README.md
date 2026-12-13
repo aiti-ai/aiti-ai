@@ -59,6 +59,24 @@ keeping the newest 50 files), live entries 24 h. Cleanup is lazy — it runs at
 most once per 24 h, triggered by an index write. Delete the whole directory
 any time; it is regenerable.
 
+## Log file header
+
+Every tee capture starts with a comment header naming the session, the
+command and the filter the tee sits before, then a fixed separator line:
+
+```
+# pi-cmd-log · tee #0 · 2026-12-13T09:49:22.282Z · session <id>
+# command: seq 100|grep 1|tail -5
+# this file holds everything upstream of `grep` (later stages see only its output)
+---- full output from: seq 100| ----
+<raw stream>
+```
+
+Everything after the separator line's newline is the byte-exact captured
+stream, so a binary capture is recovered by cutting there. The command text in
+the comments is line-prefixed with `#`, so it cannot fake a separator: the
+first separator line is always the real one.
+
 ## Configuration
 
 The set of commands treated as filters is configurable in
