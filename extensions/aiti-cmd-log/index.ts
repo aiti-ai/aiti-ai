@@ -306,10 +306,15 @@ export default {
     // client at page start.
     clientImmediately: true,
     sidebarExplorerDock: [{ id: "panel", label: "i18n:cl.dock.title", icon: "icons/log.svg" }],
+    // Toolbar toggle = re-open entry after a user close (sysmon gauge-button precedent);
+    // also makes the extension a bar-capable entry in the app-center pin grid (with icon).
+    toolbar: [{ id: "aiti-cmd-log-open", label: "i18n:cl.toolbar.label", title: "i18n:cl.toolbar.title", icon: "icons/log.svg" }],
     i18n: {
       en: {
         "ext.displayName": "Command Log",
         "cl.dock.title": "Command log",
+        "cl.toolbar.label": "Command log",
+        "cl.toolbar.title": "Command log: full output of past bash calls (toggle the dock panel)",
         "cl.session": "Session",
         "cl.sessionPlaceholder": "Search sessions (name / id)…",
         "cl.sessionNoMatch": "No matching sessions",
@@ -335,6 +340,8 @@ export default {
       "zh-CN": {
         "ext.displayName": "命令日志",
         "cl.dock.title": "命令日志",
+        "cl.toolbar.label": "命令日志",
+        "cl.toolbar.title": "命令日志：bash 命令全量输出（开关停靠面板）",
         "cl.session": "会话",
         "cl.sessionPlaceholder": "搜索会话（名称 / id）…",
         "cl.sessionNoMatch": "没有匹配的会话",

@@ -313,7 +313,8 @@ export function CmdLogDockFace() {
 import { DockBody } from "@aiti-ai/ext-shared/ext-float-dock";
 function DockBodyHost(props: { children?: unknown }) {
   return (
-    <DockBody itemKey={CL_KEY} title={tr("cl.dock.title", "Command log")} chrome="section" kind="dockable"
+    <DockBody itemKey={CL_KEY} title={tr("cl.dock.title", "Command log")} icon={{ url: apiUrl("/api/extensions/aiti-cmd-log/assets/icon.svg") }}
+      chrome="section" kind="dockable"
       zones={[CL_ZONE, "right-panel"]} defaultZone={CL_ZONE}>
       {props.children}
     </DockBody>
