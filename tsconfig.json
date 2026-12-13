@@ -99,7 +99,9 @@
     ".next-bn/dev/types/**/*.ts",
     ".next-bb/types/**/*.ts",
     ".next-bb/dev/types/**/*.ts",
-    ".next-e2e/types/**/*.ts"
+    ".next-e2e/types/**/*.ts",
+    ".next-preflight/types/**/*.ts",
+    ".next-preflight/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
