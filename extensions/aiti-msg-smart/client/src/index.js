@@ -850,7 +850,7 @@ export default function register(ctx) {
           view.rerender();
         }, ex.status.providers.map((p) => ({ value: p, label: p === "none" ? "none (no auth)" : p }))), "provider")));
       if (ex.status.userManagers.includes(f.provider)) {
-        nodes.push(urlField(T.exposeSite, urlSelect(f.site, (e) => { f.site = e.target.value; }, [{ value: "", label: "default" }, ...ex.status.sites.map((s) => ({ value: s, label: s }))]), "site"));
+        nodes.push(urlField(T.exposeSite, urlSelect(f.site, (e) => { f.site = e.target.value; }, [{ value: "", label: "default" }, ...ex.status.sites.filter((s) => s !== "default").map((s) => ({ value: s, label: s }))]), "site"));
       }
       const authSpecs = ex.status.authProviderSchemas[f.provider];
       if (f.provider !== "none" && authSpecs && authSpecs.length) {
