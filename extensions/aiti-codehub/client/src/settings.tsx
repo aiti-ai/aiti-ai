@@ -260,7 +260,10 @@ export function SettingsPanel(p: { compact?: boolean }) {
    * before the next sign-in (otherwise the server still uses the old preset). */
   async function selectOauthProfile(profile: "read" | "write" | "custom"): Promise<void> {
     if (!current) return;
-    const next = {
+    // Record<string, any>: keeps the index signature so later reads of fields set
+    // by the form reset (e.g. authType) stay valid — the object literal spread
+    // alone drops it and tsc flags `next.authType` below.
+    const next: Record<string, any> = {
       ...form,
       oauthProfile: profile,
       clientId: profile === "write" ? current.auth.oauth?.writeClientId || "" : "",
