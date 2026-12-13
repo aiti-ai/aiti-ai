@@ -23,6 +23,9 @@ export default {
     },
   ],
   ui: {
+    // Runtime-registered entry (client/src/entry.tsx registers the agent badge in the
+    // composer row): declared so the host can predict and settle the row.
+    composerTools: [],
     i18n: {
       "zh-CN": {
         "ext.displayName": "Agent 标识",
