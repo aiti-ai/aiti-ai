@@ -5742,6 +5742,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     hideIcon
                     ariaKeyShortcut={modelShortcutAria}
                     shortcutCommand="composer.openModelSelector"
+                    defaultValue={defaultModel}
+                    onSetDefault={onSetDefaultModel}
                     onOpenChange={setModelPanelOpen}
                     openRequest={modelSelectorOpenRequest}
                   />
@@ -6615,6 +6617,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       hideIcon
                       ariaKeyShortcut={modelShortcutAria}
                       shortcutCommand="composer.openModelSelector"
+                      defaultValue={defaultModel}
+                      onSetDefault={onSetDefaultModel}
                     />
                   </div>
                 </div>
