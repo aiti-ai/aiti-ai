@@ -36,6 +36,10 @@ import { readToolCardExpanded, toolToggleIconName } from "./tool-card-state.js";
 import { elToDom as miniToDom } from "./el-to-dom.js";
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
 import { copyText } from "@aiti-ai/ext-shared/clipboard";
+import {
+  analyzeUrl, maskUrl, suggestBasePath, normalizeStatus,
+  tunnelChoices, paramDefaults, buildExposeBody, composeResultUrls, isOpenableUrl,
+} from "./url-expose.js";
 
 const state = { opening: null };
 
@@ -146,6 +150,41 @@ export default function register(ctx) {
     quoteCode: tr("chat.quoteCode") || "把该行引用到输入框",
     quoteSelection: tr("chat.quoteSelection") || "把选中片段引用到当前会话输入框",
     quotePara: tr("chat.quotePara") || "把整段引用到输入框",
+    // URL confirmation + local expose (service-tunnels HTTP API)
+    urlConfirmTitle: tr("url.confirm.title") || "链接",
+    urlOpen: tr("url.confirm.open") || "打开链接",
+    urlExpose: tr("url.confirm.expose") || "暴露",
+    urlBack: tr("url.confirm.back") || "返回",
+    urlLocalHint: tr("url.confirm.localHint") || "本机/局域网地址",
+    urlOpenBlocked: tr("url.confirm.openBlocked") || "浏览器拦截了新窗口，请复制链接后手动打开",
+    exposeTitle: tr("url.expose.title") || "暴露参数",
+    exposeLoading: tr("url.expose.loading") || "正在读取 service-tunnels 配置…",
+    exposeUnavailable: tr("url.expose.unavailable") || "未安装或未启用 service-tunnels",
+    exposeMode: tr("url.expose.mode") || "方式",
+    exposeProtocol: tr("url.expose.protocol") || "协议",
+    exposeTunnel: tr("url.expose.tunnel") || "隧道",
+    exposeProvider: tr("url.expose.provider") || "认证",
+    exposeSite: tr("url.expose.site") || "站点",
+    exposePort: tr("url.expose.port") || "端口",
+    exposeBasePath: tr("url.expose.basePath") || "Base Path",
+    exposeTunnelParams: tr("url.expose.tunnelParams") || "隧道参数",
+    exposeAuthParams: tr("url.expose.authParams") || "认证参数",
+    exposeAllowDownload: tr("url.expose.allowDownload") || "允许下载隧道工具",
+    exposeRiskNone: tr("url.expose.riskNone") || "无认证公开到公网，我明白风险",
+    exposeOwnHost: tr("url.expose.ownHost") || "确认该地址属于本机",
+    exposeSelfPort: tr("url.expose.selfPort") || "这是 pi-web 自身端口，建议用 Self 页签",
+    exposeExisting: tr("url.expose.existing") || "已暴露",
+    exposeStop: tr("url.expose.stop") || "停止暴露",
+    exposeSubmit: tr("url.expose.submit") || "开始暴露",
+    exposeBusy: tr("url.expose.busy") || "暴露中…",
+    exposeResult: tr("url.expose.result") || "暴露结果",
+    exposeError: tr("url.expose.error") || "暴露失败",
+    exposeOpenPanel: tr("url.expose.openPanel") || "打开完整面板",
+    exposeModeUnsupported: tr("url.expose.modeUnsupported") || "当前环境未检测到此能力，仍可尝试",
+    exposeIpv6Manual: tr("url.expose.ipv6Manual") || "手动地址",
+    exposeRiskHint: tr("url.expose.riskHint") || "暴露会把本机服务公开到公网；没有认证时任何人可访问。",
+    exposePortmap: tr("url.expose.portmap") || "路由器映射",
+    exposeIpv6: tr("url.expose.ipv6") || "IPv6 地址",
   };
 
   /**
@@ -489,6 +528,415 @@ export default function register(ctx) {
     if (overlayState.layer) { overlayState.layer.remove(); overlayState.layer = null; }
   }
 
+  // ── URL confirmation + local expose (service-tunnels HTTP API) ──
+  // State lives on `view` because the card is rebuilt on every structural change;
+  // text inputs update state without a rebuild so the caret is not stolen.
+  const urlMonoStyle = { fontFamily: "var(--font-mono)", fontSize: 11 };
+  const urlInputStyle = {
+    padding: "3px 6px", fontSize: 11, background: "var(--bg)", color: "var(--text)",
+    border: "1px solid var(--border)", borderRadius: 5, minWidth: 0, maxWidth: "100%",
+  };
+  const urlBtnStyle = {
+    padding: "3px 9px", fontSize: 11, borderRadius: 6, cursor: "pointer",
+    border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)",
+  };
+  const urlPrimaryStyle = { ...urlBtnStyle, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 600 };
+  const urlDangerStyle = { ...urlBtnStyle, color: "var(--danger, #f87171)" };
+  const urlGroupStyle = { display: "flex", flexDirection: "column", gap: 4, padding: "5px 7px", border: "1px solid var(--border)", borderRadius: 6 };
+  const urlGroupTitle = { fontSize: 9.5, fontWeight: 600, color: "var(--text-dim)" };
+  const apiPath = (p) => (typeof ctx.apiUrl === "function" ? ctx.apiUrl(p) : p);
+
+  function localKindHint(kind) {
+    return kind === "loopback" ? "loopback" : kind === "private" ? "LAN" : kind === "link-local" ? "link-local" : kind === "local-name" ? "mDNS" : "";
+  }
+
+  function openUrlTarget(view, url) {
+    let win = null;
+    try { win = (rcx.win || window).open("about:blank", "_blank"); } catch (e) {}
+    if (!win) { view.urlOpenBlocked = true; view.rerender(); return; }
+    try { win.opener = null; } catch (e) {}
+    try { win.location.href = url; } catch (e) { try { win.location = url; } catch (e2) {} }
+    view.urlOpenBlocked = false;
+    view.rerender();
+  }
+
+  function copyUrlTarget(view, url) {
+    copyText(url, rcx.doc || document).then((ok) => {
+      if (view.closed) return;
+      view.urlCopied = ok ? "ok" : "fail";
+      view.rerender();
+      setTimeout(() => { if (!view.closed) { view.urlCopied = null; view.rerender(); } }, 1500);
+    });
+  }
+
+  function openUrlPanel(view, url, prev, keepExpose) {
+    view.urlAsk = url;
+    view.urlPrev = prev || null;
+    if (!keepExpose) view.expose = null;
+    view.urlCopied = null;
+    view.urlOpenBlocked = false;
+    view.setHold(true);
+    view.rerender();
+  }
+
+  function closeUrlPanel(view) {
+    if (view.urlPrev) { view.urlAsk = view.urlPrev; view.urlPrev = null; view.rerender(); return; }
+    if (view.bareUrl) { view.close(); return; }
+    view.urlAsk = null;
+    view.expose = null;
+    view.urlCopied = null;
+    view.urlOpenBlocked = false;
+    view.setHold(false);
+    view.rerender();
+  }
+
+  function ensureExpose(view, analysis) {
+    if (view.expose && !view.expose.unavailable && !view.expose.failed) return view.expose;
+    const port = analysis.port;
+    let lang = "en";
+    try { lang = (rcx.doc && rcx.doc.documentElement && rcx.doc.documentElement.lang) || navigator.language || "en"; } catch (e) {}
+    const ex = {
+      open: true, loading: true, local: analysis.kind, port, status: null,
+      form: null, existing: [], busy: false, error: null, result: null,
+      ipv6Cands: null, ipv6Public: [], selfPort: null, unavailable: false,
+    };
+    view.expose = ex;
+    view.rerender();
+    Promise.allSettled([
+      fetch(apiPath("/api/extensions/service-tunnels/status?lang=" + encodeURIComponent(lang)), { cache: "no-store" })
+        .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
+      fetch(apiPath("/api/extensions/service-tunnels/status?detect=" + port), { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([statusRes, detectRes]) => {
+      if (view.closed || view.expose !== ex) return;
+      ex.loading = false;
+      if (statusRes.status !== "fulfilled") { ex.unavailable = true; view.rerender(); return; }
+      const status = normalizeStatus(statusRes.value);
+      const detect = detectRes.status === "fulfilled" && detectRes.value ? detectRes.value : null;
+      ex.status = status;
+      ex.selfPort = status.self && status.self.port ? Number(status.self.port) : null;
+      const protocol = detect && detect.protocol ? detect.protocol : "http";
+      const choices = tunnelChoices(status, protocol);
+      const tunnel = choices.length ? choices[0].id : "cloudflared";
+      const provider = status.providers.includes(status.defaultProvider) ? status.defaultProvider : "none";
+      let pagePath = "";
+      try { pagePath = (rcx.win || window).location.pathname; } catch (e) {}
+      ex.form = {
+        mode: "tunnel",
+        protocol,
+        tunnel,
+        provider,
+        site: "",
+        port,
+        basePath: suggestBasePath(analysis, status.self && status.self.port, status.self && status.self.basePath, pagePath),
+        tunnelParams: paramDefaults(status.tunnelSchemas[tunnel]),
+        providerParams: paramDefaults(status.authProviderSchemas[provider]),
+        portmap: { method: "auto", gateway: "", externalPort: "", leaseSeconds: "" },
+        ipv6: "auto", ipv6Manual: "",
+        allowToolDownload: false,
+        riskConfirm: false,
+        ownHostConfirm: analysis.kind === "loopback",
+      };
+      ex.existing = status.exposes.filter((e) => Number(e.port) === port);
+      view.rerender();
+    });
+    return ex;
+  }
+
+  function loadIpv6(view) {
+    const ex = view.expose;
+    if (!ex || ex.ipv6Cands) return;
+    fetch(apiPath("/api/extensions/service-tunnels/ipv6-addresses"), { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.ipv6Cands = Array.isArray(d && d.addresses) ? d.addresses : [];
+        ex.ipv6Public = Array.isArray(d && d.public) ? d.public : [];
+        view.rerender();
+      })
+      .catch(() => {
+        if (view.closed || view.expose !== ex) return;
+        ex.ipv6Cands = [];
+        view.rerender();
+      });
+  }
+
+  function submitExpose(view) {
+    const ex = view.expose;
+    if (!ex || !ex.form || ex.busy) return;
+    const f = ex.form;
+    const port = Number(f.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) { ex.error = "port 1-65535"; view.rerender(); return; }
+    if ((f.provider === "none" || f.protocol === "tcp") && !f.riskConfirm) { ex.error = T.exposeRiskNone; view.rerender(); return; }
+    if (ex.local && ex.local !== "loopback" && !f.ownHostConfirm) { ex.error = T.exposeOwnHost; view.rerender(); return; }
+    ex.busy = true;
+    ex.error = null;
+    ex.submittedBasePath = f.basePath;
+    view.rerender();
+    fetch(apiPath("/api/extensions/service-tunnels/status"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(buildExposeBody(f)),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.busy = false;
+        if (d && d.error) {
+          ex.error = String(d.error);
+        } else {
+          ex.result = d;
+          if (d && d.name) {
+            ex.existing = [...ex.existing.filter((e) => e.name !== d.name), { name: d.name, port, url: d.url, mode: d.mode, running: true }];
+          }
+        }
+        view.rerender();
+      })
+      .catch((e) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.busy = false;
+        ex.error = String(e);
+        view.rerender();
+      });
+  }
+
+  function stopExpose(view, name) {
+    const ex = view.expose;
+    if (!ex || !name) return;
+    ex.busy = true;
+    view.rerender();
+    fetch(apiPath("/api/extensions/service-tunnels/status"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "tunnel-stop", name }),
+    })
+      .then((r) => r.json())
+      .then(() => {
+        if (view.closed || view.expose !== ex) return;
+        ex.existing = ex.existing.filter((e) => e.name !== name);
+        if (ex.result && ex.result.name === name) ex.result = null;
+        ex.busy = false;
+        view.rerender();
+      })
+      .catch((e) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.busy = false;
+        ex.error = String(e);
+        view.rerender();
+      });
+  }
+
+  function openServiceTunnels(view, tab) {
+    const port = Number((view.expose && view.expose.form && view.expose.form.port) || (analyzeUrl(view.urlAsk) || {}).port || 0);
+    const run = () => {
+      let svc = null;
+      try { svc = ctx.getExtService ? ctx.getExtService("service-tunnels.open-dialog") : null; } catch (e) {}
+      if (typeof svc === "function") { try { svc(tab || "ports", port ? { port } : undefined); return; } catch (e) {} }
+      if (view.expose) { view.expose.error = T.exposeUnavailable; view.rerender(); }
+    };
+    try {
+      const p = ctx.ensureMaterialized ? ctx.ensureMaterialized("service-tunnels") : null;
+      if (p && typeof p.then === "function") p.then(run, run); else run();
+    } catch (e) { run(); }
+  }
+
+  function urlField(label, control, key) {
+    return h("label", { key, style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "var(--text-dim)", minWidth: 0, maxWidth: "100%" } },
+      h("span", { style: { whiteSpace: "nowrap" } }, label), control);
+  }
+  function urlSelect(value, onChange, options, extra, props) {
+    return h("select", { value: String(value ?? ""), onChange, style: { ...urlInputStyle, ...(extra || {}) }, ...(props || {}) },
+      ...options.map((o) => h("option", { key: String(o.value), value: String(o.value) }, o.label)));
+  }
+  function urlTextInput(value, onValue, extra) {
+    return h("input", {
+      type: "text", value: String(value ?? ""),
+      onChange: (e) => onValue(e.target.value),
+      onInput: (e) => onValue(e.target.value),
+      style: { ...urlInputStyle, ...(extra || {}) },
+    });
+  }
+  function urlCheck(checked, onChange, label, title, key) {
+    return h("label", { key, style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "var(--text-muted)", cursor: "pointer" }, title: title || "" },
+      h("input", { type: "checkbox", checked: !!checked, onChange: (e) => onChange(!!e.target.checked), style: { accentColor: "var(--accent)" } }),
+      label);
+  }
+  function schemaFields(specs, values, setValue, prefix) {
+    const rows = [];
+    for (const s of Array.isArray(specs) ? specs : []) {
+      if (!s || typeof s.key !== "string") continue;
+      const label = s.label || s.key;
+      if (s.fixed) {
+        rows.push(urlField(label, h("span", { style: { ...urlMonoStyle, color: "var(--text-muted)", wordBreak: "break-all" } }, String(s.value ?? values[s.key] ?? "-")), prefix + s.key));
+        continue;
+      }
+      const v = values[s.key] !== undefined ? values[s.key] : (s.default !== undefined && s.default !== null ? s.default : "");
+      if (Array.isArray(s.options) && s.options.length) {
+        rows.push(urlField(label, urlSelect(v, (e) => setValue(s.key, e.target.value), s.options.map((o) => ({ value: o.value, label: o.label || o.value }))), prefix + s.key));
+      } else if (s.type === "boolean") {
+        rows.push(urlCheck(v === true || v === "true", (on) => setValue(s.key, on ? "true" : "false"), label, s.description || "", prefix + s.key));
+      } else {
+        rows.push(urlField(label, h("input", {
+          type: s.type === "password" ? "password" : s.type === "number" ? "number" : "text",
+          value: String(v ?? ""),
+          placeholder: s.placeholder || "",
+          onChange: (e) => setValue(s.key, e.target.value),
+          onInput: (e) => setValue(s.key, e.target.value),
+          style: { ...urlInputStyle, width: s.type === "number" ? 80 : 150 },
+        }), prefix + s.key));
+      }
+      if (s.description) rows.push(h("div", { key: prefix + s.key + "-desc", style: { fontSize: 9.5, color: "var(--text-dim)", marginLeft: 4 } }, s.description));
+    }
+    return rows;
+  }
+
+  function exposeSection(view) {
+    const ex = view.expose;
+    if (!ex) return [];
+    if (ex.loading) return [h("div", { key: "ex-loading", style: { fontSize: 10.5, color: "var(--text-dim)" } }, T.exposeLoading)];
+    if (ex.unavailable) return [h("div", { key: "ex-un", style: { fontSize: 10.5, color: "var(--text-dim)" } }, T.exposeUnavailable)];
+    const f = ex.form;
+    if (!f) return [];
+    const nodes = [];
+    nodes.push(h("div", { key: "ex-title", style: { fontSize: 10, fontWeight: 600, color: "var(--text-dim)" } }, T.exposeTitle));
+    nodes.push(h("div", { key: "ex-risk", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.exposeRiskHint));
+    const caps = (ex.status && ex.status.exposeModes) || [];
+    const modeOpts = ["tunnel", "proxy", "both", "portmap", "ipv6"].map((m2) => ({ value: m2, label: m2 }));
+    nodes.push(h("div", { key: "ex-row1", style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
+      urlField(T.exposeMode, urlSelect(f.mode, (e) => {
+        f.mode = e.target.value;
+        if (f.mode === "ipv6") loadIpv6(view);
+        view.rerender();
+      }, modeOpts, undefined, { disabled: f.protocol === "tcp" }), "mode"),
+      urlField(T.exposeProtocol, urlSelect(f.protocol, (e) => {
+        f.protocol = e.target.value;
+        if (f.protocol === "tcp") f.mode = "tunnel";
+        const choices = tunnelChoices(ex.status, f.protocol);
+        if (choices.length && !choices.some((c) => c.id === f.tunnel)) {
+          f.tunnel = choices[0].id;
+          f.tunnelParams = paramDefaults(ex.status.tunnelSchemas[f.tunnel]);
+        }
+        view.rerender();
+      }, [{ value: "http", label: "http" }, { value: "https", label: "https" }, { value: "tcp", label: "tcp" }]), "proto"),
+      urlField(T.exposePort, h("input", {
+        type: "number", min: 1, max: 65535, value: String(f.port),
+        onChange: (e) => { f.port = e.target.value; }, onInput: (e) => { f.port = e.target.value; },
+        style: { ...urlInputStyle, width: 76 },
+      }), "port")));
+    if ((f.mode === "portmap" && caps.length && !caps.includes("portmap")) || (f.mode === "ipv6" && caps.length && !caps.includes("ipv6"))) {
+      nodes.push(h("div", { key: "ex-cap", style: { fontSize: 9.5, color: "var(--warn, #b45309)" } }, T.exposeModeUnsupported));
+    }
+    if (f.mode === "tunnel" || f.mode === "both") {
+      const choices = tunnelChoices(ex.status, f.protocol);
+      nodes.push(h("div", { key: "ex-row2", style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
+        urlField(T.exposeTunnel, urlSelect(f.tunnel, (e) => {
+          f.tunnel = e.target.value;
+          f.tunnelParams = paramDefaults(ex.status.tunnelSchemas[f.tunnel]);
+          view.rerender();
+        }, choices.map((c) => ({ value: c.id, label: c.id + (c.favorite ? " ★" : "") }))), "tunnel")));
+      const specs = ex.status.tunnelSchemas[f.tunnel];
+      if (specs && specs.length) {
+        nodes.push(h("div", { key: "ex-tp", style: urlGroupStyle },
+          h("div", { style: urlGroupTitle }, T.exposeTunnelParams),
+          ...schemaFields(specs, f.tunnelParams, (k, v) => { f.tunnelParams[k] = v; }, "tp-")));
+      }
+    }
+    if (f.protocol !== "tcp") {
+      nodes.push(h("div", { key: "ex-row3", style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
+        urlField(T.exposeProvider, urlSelect(f.provider, (e) => {
+          f.provider = e.target.value;
+          f.providerParams = paramDefaults(ex.status.authProviderSchemas[f.provider]);
+          if (!ex.status.userManagers.includes(f.provider)) f.site = "";
+          view.rerender();
+        }, ex.status.providers.map((p) => ({ value: p, label: p === "none" ? "none (no auth)" : p }))), "provider")));
+      if (ex.status.userManagers.includes(f.provider)) {
+        nodes.push(urlField(T.exposeSite, urlSelect(f.site, (e) => { f.site = e.target.value; }, [{ value: "", label: "default" }, ...ex.status.sites.map((s) => ({ value: s, label: s }))]), "site"));
+      }
+      const authSpecs = ex.status.authProviderSchemas[f.provider];
+      if (f.provider !== "none" && authSpecs && authSpecs.length) {
+        nodes.push(h("div", { key: "ex-ap", style: urlGroupStyle },
+          h("div", { style: urlGroupTitle }, T.exposeAuthParams),
+          ...schemaFields(authSpecs, f.providerParams, (k, v) => { f.providerParams[k] = v; }, "ap-")));
+      }
+    }
+    nodes.push(urlField(T.exposeBasePath, urlTextInput(f.basePath, (v) => { f.basePath = v; }, { width: 110 }), "bp"));
+    if (f.mode === "portmap") {
+      nodes.push(h("div", { key: "ex-pm", style: urlGroupStyle },
+        h("div", { style: urlGroupTitle }, T.exposePortmap),
+        h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" } },
+          urlField("method", urlSelect(f.portmap.method, (e) => { f.portmap.method = e.target.value; }, [{ value: "auto", label: "auto" }, { value: "upnp", label: "UPnP" }, { value: "pcp", label: "NAT-PMP/PCP" }, { value: "ssh-router", label: "ssh-router" }]), "pm-method"),
+          urlField("gateway", urlTextInput(f.portmap.gateway, (v) => { f.portmap.gateway = v; }, { width: 110 }), "pm-gw"),
+          urlField("external", h("input", { type: "number", value: f.portmap.externalPort, onChange: (e) => { f.portmap.externalPort = e.target.value.replace(/\D/g, ""); }, onInput: (e) => { f.portmap.externalPort = e.target.value.replace(/\D/g, ""); }, style: { ...urlInputStyle, width: 70 } }), "pm-ext"),
+          urlField("lease", h("input", { type: "number", value: f.portmap.leaseSeconds, onChange: (e) => { f.portmap.leaseSeconds = e.target.value.replace(/\D/g, ""); }, onInput: (e) => { f.portmap.leaseSeconds = e.target.value.replace(/\D/g, ""); }, style: { ...urlInputStyle, width: 70 } }), "pm-lease"))));
+    }
+    if (f.mode === "ipv6") {
+      nodes.push(h("div", { key: "ex-v6", style: urlGroupStyle },
+        h("div", { style: urlGroupTitle }, T.exposeIpv6),
+        h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" } },
+          urlSelect(f.ipv6, (e) => { f.ipv6 = e.target.value; if (f.ipv6 !== "auto") loadIpv6(view); view.rerender(); }, [
+            { value: "auto", label: "auto" },
+            ...((ex.ipv6Cands || []).map((a) => ({ value: a.address, label: `[${a.address}] (${a.iface}${ex.ipv6Public.includes(a.address) ? ", public" : ""})` }))),
+            { value: "__manual", label: T.exposeIpv6Manual },
+          ]),
+          f.ipv6 === "__manual" ? urlTextInput(f.ipv6Manual, (v) => { f.ipv6Manual = v; }, { width: 160 }) : null)));
+    }
+    nodes.push(urlCheck(f.allowToolDownload, (on) => { f.allowToolDownload = on; }, T.exposeAllowDownload, "", "allow-dl"));
+    if (f.provider === "none" || f.protocol === "tcp") nodes.push(urlCheck(f.riskConfirm, (on) => { f.riskConfirm = on; }, T.exposeRiskNone, "", "risk"));
+    if (ex.local && ex.local !== "loopback") nodes.push(urlCheck(f.ownHostConfirm, (on) => { f.ownHostConfirm = on; }, T.exposeOwnHost, "", "own-host"));
+    if (ex.selfPort && Number(f.port) === Number(ex.selfPort)) {
+      nodes.push(h("div", { key: "ex-self", style: { fontSize: 10, color: "var(--warn, #b45309)", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+        T.exposeSelfPort,
+        h("button", { type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "self"); } }, T.exposeOpenPanel)));
+    }
+    if (ex.existing.length) {
+      nodes.push(h("div", { key: "ex-existing", style: { display: "flex", flexDirection: "column", gap: 3 } },
+        h("div", { style: urlGroupTitle }, T.exposeExisting),
+        ...ex.existing.map((e) => h("div", { key: "e-" + (e.name || e.url), style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+          h("span", { style: { ...urlMonoStyle, wordBreak: "break-all", flex: 1, minWidth: 0 } }, e.url || e.name || ""),
+          h("button", { type: "button", style: urlDangerStyle, onClick: (ev) => { ev.stopPropagation(); stopExpose(view, e.name); } }, T.exposeStop)))));
+    }
+    nodes.push(h("div", { key: "ex-submit", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+      h("button", { type: "button", disabled: ex.busy, style: ex.busy ? { ...urlPrimaryStyle, opacity: 0.6, cursor: "default" } : urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); submitExpose(view); } }, ex.busy ? T.exposeBusy : T.exposeSubmit),
+      h("button", { type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
+    if (ex.error) nodes.push(h("div", { key: "ex-err", style: { fontSize: 10.5, color: "var(--danger, #f87171)", wordBreak: "break-word" } }, T.exposeError + ": " + ex.error));
+    if (ex.result) {
+      const urls = composeResultUrls(ex.result, view.urlAsk, ex.submittedBasePath !== undefined ? ex.submittedBasePath : f.basePath);
+      if (urls.length) {
+        nodes.push(h("div", { key: "ex-res", style: { display: "flex", flexDirection: "column", gap: 3 } },
+          h("div", { style: urlGroupTitle }, T.exposeResult),
+          ...urls.map((u) => h("div", { key: u, style: { display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" } },
+            h("button", { type: "button", title: u, style: { ...urlMonoStyle, flex: 1, minWidth: 0, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "3px 6px", color: "var(--accent)", cursor: "pointer" }, onClick: (ev) => { ev.stopPropagation(); openUrlPanel(view, u, view.urlAsk, true); } }, u),
+            h("button", { type: "button", style: urlBtnStyle, onClick: (ev) => { ev.stopPropagation(); copyUrlTarget(view, u); } }, T.copy)))));
+      }
+    }
+    return [h("div", { key: "expose-panel", style: { display: "flex", flexDirection: "column", gap: 5, padding: "6px 7px", border: "1px solid var(--border)", borderRadius: 6, background: "color-mix(in srgb, var(--bg-hover) 55%, transparent)", maxHeight: "min(58vh, 430px)", overflow: "auto" } }, ...nodes)];
+  }
+
+  function urlPanelSection(view) {
+    const raw = view.urlAsk;
+    if (!raw) return null;
+    const info = analyzeUrl(raw);
+    const shown = maskUrl(raw);
+    const rows = [];
+    rows.push(h("div", { key: "u-head", style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+      h("span", { style: { fontSize: 10, fontWeight: 600, color: "var(--text-dim)" } }, T.urlConfirmTitle),
+      info && info.local ? h("span", { style: { fontSize: 9, padding: "0 6px", borderRadius: 8, background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)" } }, localKindHint(info.kind) || T.urlLocalHint) : null));
+    rows.push(h("div", {
+      key: "u-text", "data-msg-smart-selectable": "1", title: shown,
+      style: { ...urlMonoStyle, fontSize: 11.5, lineHeight: 1.45, wordBreak: "break-all", userSelect: "text", padding: "5px 7px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, maxHeight: 96, overflow: "auto" },
+    }, shown));
+    const btns = [
+      h("button", { key: "copy", type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); copyUrlTarget(view, raw); } }, iconEl("copy"), view.urlCopied === "ok" ? T.copied : view.urlCopied === "fail" ? T.copyFail : T.copy),
+      isOpenableUrl(raw) ? h("button", { key: "open", type: "button", style: urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); openUrlTarget(view, raw); } }, T.urlOpen) : null,
+    ];
+    if (info && info.local) btns.push(h("button", { key: "expose", type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); ensureExpose(view, info); } }, T.urlExpose));
+    btns.push(h("button", { key: "back", type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); closeUrlPanel(view); } }, T.urlBack));
+    rows.push(h("div", { key: "u-btns", style: { display: "flex", flexWrap: "wrap", gap: 4 } }, ...btns));
+    if (view.urlOpenBlocked) rows.push(h("div", { key: "u-blocked", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.urlOpenBlocked));
+    rows.push(...exposeSection(view));
+    return h("div", { key: "url-panel", style: { display: "flex", flexDirection: "column", gap: 5, maxWidth: "100%" } }, ...rows);
+  }
+
   // 卡片内容（不含定位包装）；overlayStyle 为 null 时 in-flow 渲染
   function buildCardNode(info, view, overlayStyle) {
     // Action button maxWidth follows the viewport (220..440): long URLs / file paths /
@@ -501,6 +949,7 @@ export default function register(ctx) {
     const itemBtnStyle = (item, fallbackTone, extra) => ({ ...abStyle, ...actionToneStyle(item, fallbackTone).style, ...(extra || {}) });
     // Semantic sections: one 1px divider between sections (empty sections are skipped).
     const sections = [];
+    if (view.urlAsk) sections.push(urlPanelSection(view));
 
     // ── 顶部固定：复制全文 + 引用全文 + 新会话引用（三按钮统一——点击段落/行/划选场景一致，
     //    永远最前，异步识别到达重渲染时位置不跳动）；代码块行 → 复制/引用该行；
@@ -622,7 +1071,7 @@ export default function register(ctx) {
         ...actionBtns.map((a) =>
           h("button", {
             key: a.id, type: "button",
-            onClick: (e) => { e.stopPropagation(); a.onClick(view.fullText, info.cwd); view.close(); },
+            onClick: (e) => { e.stopPropagation(); a.onClick(view.fullText, info.cwd); if (!a.keepOpen) view.close(); },
             title: a.title,
             // hover 高亮：优先 provider 给的精确匹配文本（match），无则退回 label（截断时可能匹配不到，自然降级不高亮）
             onMouseEnter: (e) => { if (view && view.element) highlightSegment(view, a.match || a.label); },
@@ -646,7 +1095,13 @@ export default function register(ctx) {
     const card = h("span", {
       "data-msg-smart-card": "1",
       style: { ...cardStyle, ...(overlayStyle || {}) },
-      onMouseDown: (e) => e.preventDefault(),
+      onMouseDown: (e) => {
+        // Keep the source selection for button clicks, but never swallow the
+        // default for form controls or selectable text (focus/caret/selection).
+        const target = e.target;
+        if (target && target.closest && target.closest("input,textarea,select,option,[data-msg-smart-selectable]")) return;
+        e.preventDefault();
+      },
       onClick: (e) => e.stopPropagation(),
       onMouseEnter: () => { if (view.onCardEnter) view.onCardEnter(); },
       onMouseLeave: () => { if (view.onCardLeave) view.onCardLeave(); },
@@ -1037,7 +1492,7 @@ export default function register(ctx) {
       // 选区折叠后点击才走这里
       if (selectionNonCollapsed() && !info.isSelection) return;
       // user 消息段落不做识别弹层（core 已不广播；此处兑底防御）——只留固定引用按钮
-      if (messageRole === "user") return;
+      if (messageRole === "user" && !info.bareUrl) return;
       // 同段再点 = 关闭（toggle）
       if (state.opening && state.opening.pid === paragraphId) {
         state.opening.close();
@@ -1095,6 +1550,8 @@ export default function register(ctx) {
       const view = {
         fullText, onPick, onNewSession, segments,
         paths: [], providerActions: [], extraActions: [], providerPending: 0,
+        urlAsk: info.bareUrl || null, urlPrev: null, urlCopied: null, urlOpenBlocked: false, expose: null,
+        holdDismiss: !!info.bareUrl, bareUrl: info.bareUrl || null,
         isCode: !!isLineEl(info.element),
         isThought: !!(info.element && info.element.hasAttribute && info.element.hasAttribute("data-thinking-content")),
         isSelection: !!info.isSelection,
@@ -1125,7 +1582,9 @@ export default function register(ctx) {
       const clearDismiss = () => { if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null; } };
       const armDismiss = () => {
         clearDismiss();
+        if (view.holdDismiss) return; // URL panel / expose form holds the card open
         dismissTimer = setTimeout(() => {
+          if (view.holdDismiss) return;
           // 触发瞬间鼠标仍悬停在卡片/按钮上（含卡片重渲染后场景）→ 顺延计时不消失
           if ((rcx.doc || document).querySelector("[data-msg-smart-card]:hover")) { armDismiss(); return; }
           try { view.close(); } catch (e) {}
@@ -1155,6 +1614,8 @@ export default function register(ctx) {
 
       const render = () => renderCard(info, view);
       currentRender = render;
+      view.rerender = render;
+      view.setHold = (on) => { view.holdDismiss = !!on; if (on) clearDismiss(); else armDismiss(); };
 
       // file 校验（异步）：相对路径拼 cwd，走 POST /api/files/get 的 probe 模式存在性探测。
       //   probe 命中返回 {exists:true, isDir}（目录/文件一次判明，替代旧 meta/list 双试）；
@@ -1256,9 +1717,9 @@ export default function register(ctx) {
         const maxUrl = Math.round(40 * budgetFactor());
         for (const url of extractUrls(text).slice(0, 2)) {
           view.extraActions.push({
-            id: "url:" + url, type: "url", label: url.length > maxUrl ? url.slice(0, maxUrl) + "…" : url,
-            title: T.openUrl + ": " + url, // full URL stays visible on hover (label may truncate)
-            onClick: () => { try { window.open(url, "_blank", "noopener"); } catch (e) {} },
+            id: "url:" + url, type: "url", keepOpen: true, label: url.length > maxUrl ? url.slice(0, maxUrl) + "…" : url,
+            title: T.openUrl + ": " + maskUrl(url), // masked host stays visible on hover (label may truncate)
+            onClick: () => { if (view.urlAsk !== url) openUrlPanel(view, url, null); },
           });
         }
       }
@@ -1458,6 +1919,7 @@ export default function register(ctx) {
       rowIndex: null,
       paragraphId: selectionState.pid,
       isSelection: true,
+      bareUrl: ext && ext.bareUrl ? ext.bareUrl : undefined,
       click: ext && ext.click ? ext.click : undefined,
       // 外部容器可自带 messageRole（顶层路径从消息容器 dataset 读）；decorateQuote/caps 同理并入
       messageRole: ext && ext.messageRole ? ext.messageRole
@@ -1477,6 +1939,35 @@ export default function register(ctx) {
     if (!paragraphHandler) { closeSelectionCard(); return; }
     paragraphHandler(info);
   }
+  // Bare links in chat messages / markdown previews: the anchor itself used to navigate
+  // immediately. Route it through the same URL confirmation panel (expose included) by
+  // synthesizing the ph-compatible info the selection card already uses. Modifier clicks
+  // keep native behavior (open in new tab etc.).
+  if (featureEnabled("recognizer.url") && typeof ctx.registerParagraphClick === "function") {
+    document.addEventListener("click", (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      let target = e.target;
+      if (target && target.nodeType === 3) target = target.parentElement;
+      if (!target || !target.closest) return;
+      const link = target.closest("a[href]");
+      if (!link || link.closest("[data-msg-smart-card]")) return;
+      const rawHref = link.getAttribute("href") || "";
+      if (!/^https?:\/\//i.test(rawHref)) return; // internal/relative links keep native behavior
+      const message = link.closest("[data-chat-msg-role], .markdown-file-preview");
+      if (!message) return;
+      e.preventDefault();
+      e.stopPropagation();
+      let range = null;
+      try { range = document.createRange(); range.selectNodeContents(link); } catch (err) {}
+      openSelectionCard(rawHref, range, link, {
+        bareUrl: rawHref,
+        messageRole: message.dataset ? message.dataset.chatMsgRole : undefined,
+        // Only the URL section is useful for a bare link.
+        caps: { question: false, file: false, fileExternalRoots: false, summary: false, providers: false, url: true },
+      });
+    }, true);
+  }
+
   if (featureEnabled("recognizer.selection")) {
     document.addEventListener("pointerup", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;

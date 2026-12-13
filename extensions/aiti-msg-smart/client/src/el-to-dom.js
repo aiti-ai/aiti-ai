@@ -47,6 +47,11 @@ export function elToDom(node, doc, ns) {
   const isSvg = node.type === "svg";
   const childNs = isSvg ? SVG_NS : ns;
   const el = isSvg || ns ? doc.createElementNS(childNs, node.type) : doc.createElement(node.type);
+  // Form state must land on PROPERTIES, not attributes: setAttribute("value") only
+  // sets the default, and a <select> ignores it until its options exist. Value for
+  // select/textarea is therefore deferred until after the children are appended.
+  let deferredValue;
+  const tag = String(node.type).toLowerCase();
   for (const k of Object.keys(props)) {
     if (k === "children" || k === "key") continue;
     const v = props[k];
@@ -60,6 +65,9 @@ export function elToDom(node, doc, ns) {
       }
     }
     else if (k === "className") el.className = String(v);
+    else if (k === "value" && (tag === "select" || tag === "textarea")) { deferredValue = String(v); }
+    else if (k === "value" && tag === "input") { try { el.value = String(v); } catch { el.setAttribute(k, String(v)); } }
+    else if (k === "checked" || k === "selected") { try { el[k] = Boolean(v); } catch {} }
     else if (k.startsWith("on") && typeof v === "function") {
       const ev = k.slice(2).toLowerCase();
       el.addEventListener(ev, v); // native event: stopPropagation/currentTarget behave like React's synthetic event
@@ -73,5 +81,6 @@ export function elToDom(node, doc, ns) {
   }
   const kd = elToDom(props.children, doc, childNs);
   if (kd) el.appendChild(kd);
+  if (deferredValue !== undefined) { try { el.value = deferredValue; } catch {} }
   return el;
 }

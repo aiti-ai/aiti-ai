@@ -167,3 +167,30 @@ test("function components receive the svg namespace context through recursion", 
 function elLike(type, props) {
   return { type, props: props || {} };
 }
+
+test("form controls: value/checked land on properties, select after its options exist", () => {
+  const doc = fakeDoc();
+  const select = elToDom({
+    type: "select",
+    props: {
+      value: "b",
+      onChange: () => {},
+      children: [
+        { type: "option", props: { value: "a", children: "A" } },
+        { type: "option", props: { value: "b", children: "B" } },
+      ],
+    },
+  }, doc);
+  assert.equal(select.value, "b"); // property, assigned after children
+  assert.equal(select.attrs.value, undefined); // never only an attribute
+
+  const checkbox = elToDom({ type: "input", props: { type: "checkbox", checked: true, onChange: () => {} } }, doc);
+  assert.equal(checkbox.checked, true);
+
+  const text = elToDom({ type: "input", props: { value: "hello", onInput: () => {} } }, doc);
+  assert.equal(text.value, "hello");
+  assert.equal(typeof text.listeners.input, "object");
+
+  const area = elToDom({ type: "textarea", props: { value: "multi\nline" } }, doc);
+  assert.equal(area.value, "multi\nline");
+});
