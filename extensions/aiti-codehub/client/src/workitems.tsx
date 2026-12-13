@@ -277,9 +277,41 @@ export function WorkItemsPanel() {
   function toggleMulti(key: string, value: string, single = false): void {
     setSelected((prev) => {
       const cur = prev[key] || [];
-      if (cur.includes(value)) return { ...prev, [key]: cur.filter((v) => v !== value) };
-      return { ...prev, [key]: single ? [value] : [...cur, value] };
+      const next = cur.includes(value)
+        ? { ...prev, [key]: cur.filter((v) => v !== value) }
+        : { ...prev, [key]: single ? [value] : [...cur, value] };
+      /* filters take effect live: reload from page 1 with the new selection */
+      void loadItemsWith(next, 1, false);
+      return next;
     });
+  }
+
+  /** loadItems reads `selected` from closure state, which lags one render — pass the
+   * fresh selection explicitly for live filter application. */
+  function loadItemsWith(sel: Record<string, string[]>, nextPage = 1, append = false): Promise<void> {
+    if (!provider || !scope) return Promise.resolve();
+    setLoading(true);
+    setErr(null);
+    return listWorkItems({
+      provider: provider.id,
+      scope,
+      keyword: keyword.trim() || undefined,
+      types: sel.type,
+      statuses: sel.status,
+      states: sel.state,
+      assignee: assignee.trim() || undefined,
+      labels: labels ? labels.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+      excludeTerminal: exclude,
+      page: nextPage,
+      pageSize: undefined,
+    })
+      .then((res) => {
+        setPage(nextPage);
+        setData((prev) => (append && prev ? { ...res, items: [...prev.items, ...res.items] } : res));
+        void getState().then((st) => setUsageMap(st.usage || {})).catch(() => { /* ignore */ });
+      })
+      .catch((e) => setErr(friendlyError(e)))
+      .finally(() => setLoading(false));
   }
 
   function openDetail(item: WorkItem): void {
