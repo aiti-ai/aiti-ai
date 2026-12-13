@@ -1,0 +1,56 @@
+# aiti-cmd-log（命令日志查看器）
+
+浏览 bash 命令的**完整输出**——被 `| tail` / `| head` 消费丢弃的部分、pi 自身截断的
+长输出——数据来自 [pi-cmd-log](https://aiti.pw/extensions/) pi 插件的落盘记录。
+
+两个入口：
+
+- **侧栏面板**（命令日志 dock）：选会话 → 命令列表（exit 码 / 耗时 / tee 大小 /
+  截断徽标）→ 单条全量输出；窗口化分段读，GB 级日志也不会整文件进内存。
+- **跟随窗口**（agent 命令的 `tail -f`）：aiti-cmd 的运行中命令行上带
+  「日志/tail」按钮（仅当本扩展安装时出现），点击打开独立浮窗，像 tail -f 一样
+  跟随该命令的磁盘全量输出，支持**下载**完整日志。命令结束跟随自动停止；
+  窗口绝不自动弹出。
+
+## 安装
+
+暂不在默认 npm bundled 里——需显式安装：
+
+```sh
+pi-web 扩展管理 → 搜索 @aiti-ai/aiti-cmd-log
+# 或
+npm install @aiti-ai/aiti-cmd-log
+```
+
+安装本扩展会**自动注册 `pi-cmd-log` pi 插件**（随包内置）到
+`<agentDir>/extensions/`，此后所有 pi 会话（TUI 与 pi-web）都开始记录命令全量
+输出。 opt-out：`<configDir>/plugin-provision.json` → `{"disabled": true}` 或
+环境变量 `AITI_CMD_LOG_NO_PLUGIN=1`。不装本扩展则两者都不安装；插件也可独立
+安装：`pi install npm:@aiti-ai/pi-cmd-log`。
+
+## 集成关系
+
+| 对象 | 效果 |
+|---|---|
+| `pi-cmd-log` 插件 | 本扩展自动注册（见上）；一切数据之源 |
+| `aiti-cmd` | 其 running 行出现「日志/tail」按钮，经 `aiti-cmd-log.openFullLog` 客户端服务打开跟随窗；其 full-log API 承载运行中命令数据 |
+| 都不装 | 本扩展侧栏面板仍可独立浏览既有 `cmd-logs` 存储 |
+
+## 数据
+
+只读访问 pi-cmd-log 存储 `<pi agent dir>/cmd-logs`（可用 `PI_CMD_LOG_DIR`
+覆盖）。本扩展不写该目录；整目录可随时删除，可再生。
+
+## 本地开发
+
+```sh
+node tools/sync-plugin-vendor.mjs   # 从 pi-plugins/pi-cmd-log 刷新 vendor/
+npm run build:client                # 刷新 dist/
+```
+
+`pi-plugins/pi-cmd-log` 变更后必须重新同步 vendor——那是实际注册进 agent 目录的副本。
+
+## 测试
+
+服务端数据层测试见兄弟扩展 `aiti-cmd`（`full-log.test.mjs`）；本扩展客户端由
+容器 e2e 全链路覆盖。
