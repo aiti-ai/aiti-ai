@@ -1916,6 +1916,10 @@ export function collapseViewersIfCovering() {
 }
 export const managerOpen = makeFlag();
 export const kanbanOpen = makeFlag();
+/** Centered tag-assign dialog (app-center "Session tags" card → session-manager.tags.open).
+ *  Lives in an always-mounted dialogs-slot host: the top-bar tags widget is clipped into
+ *  the app-center overflow on phones and never mounts there (tags-assign.tsx). */
+export const tagsAssignOpen = makeFlag();
 
 // 顶栏搜索框 → 全部会话面板的待消费查询词（提交时设置，面板打开时注入）
 export let pendingSearch = "";

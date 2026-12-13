@@ -61,6 +61,7 @@ import {
   refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
   onTagsChangedFrame, onSessionCreatedFrame, onSessionActivityFrame, onOmpRebindFrame, subscribeRunningFrames, panelOpen, kanbanOpen,
   managerOpen, SM_PANEL_KEY, ARCHIVED_VIEWER_KEY, EXT_VIEWER_KEY, useFlag, openViewer, openExtViewer,
+  tagsAssignOpen,
 } from "./store";
 // Cross-extension reuse (inlined at build time): aiti-folder's workspace switcher and folder
 // browser pull in aiti-folder's own host-shim copy — register() hands that copy the same ctx,
@@ -71,7 +72,8 @@ import { __setCtx as setAitiFolderCtx } from "../../../aiti-folder/client/src/ho
 // goes into lazy chunks; this file keeps only the eager shell (store/sidebar rows/topbar tags)
 // + lazy slot wrappers (lazyExtView/LazyMount: import only while active, safe for the
 // always-mounted dialogs/pages slots).
-import { TopbarTags, RowActions, triggerTopbarTagPicker } from "./topbar";
+import { TopbarTags, RowActions } from "./topbar";
+import { TagsAssignDialogHost } from "./tags-assign";
 import { ConfirmDialogHost } from "./confirm-dialog";
 import { RelatedDocsHost } from "./related-docs";
 import { SessionExportHost } from "./export-dialog";
@@ -578,6 +580,9 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
     { id: "tags-manager", render: TagManagerLazy },
     // 标签弹层常驻宿主：侧栏行 hover 卸载不影响弹层（模块级状态，见 tag-ui.tsx）
     { id: "tag-popover", render: TagPopoverHost },
+    // Tag-assign dialog host (app-center "Session tags" card → session-manager.tags.open):
+    // always mounted here so it works when the top-bar tags widget is clipped away (phones).
+    { id: "tags-assign", render: TagsAssignDialogHost },
     // 归档 4 选项常驻宿主：同 tag-popover 模式，行 hover 卸载不影响弹层
     { id: "archive-popover", render: ArchiveMenuHostLazy },
     // 自绘确认弹窗宿主（替换浏览器原生 confirm/alert 的彻底删除确认等）
@@ -655,15 +660,13 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   const disposeUploadSvc = typeof ctx.registerExtService === "function"
     ? ctx.registerExtService("session-manager.uploadWorkspace", { open: openWorkspaceUploadDialog })
     : null;
-  // Cross-extension opener for the Tag manager dialog (widget-merge rev 15, 2026-12-05):
-  // the app-center's Session tags widget card used to render a second TopbarTags whose
-  // inline TagPicker anchors to real click coordinates — a synthetic card click could
-  // never open it ("no reaction"). The card now calls this service instead: managerOpen
-  // drives the Tag manager dialog (view/edit/assign/delete — the full manager), which is
-  // coordinate-free and opens as the dialogs floating layer. Older hosts without
-  // registerExtService degrade to the old in-tile behavior.
+  // Cross-extension opener for the tag-assign dialog (app-center "Session tags" card).
+  // The dialog itself lives in the always-mounted dialogs-slot host (tags-assign.tsx): a
+  // top-bar-owned modal never opened on phones, where the tags widget is clipped into
+  // the app-center overflow and unmounted. Older hosts without registerExtService
+  // degrade to the old in-tile behavior.
   const disposeTagsSvc = typeof ctx.registerExtService === "function"
-    ? ctx.registerExtService("session-manager.tags.open", { open: () => triggerTopbarTagPicker() })
+    ? ctx.registerExtService("session-manager.tags.open", { open: () => tagsAssignOpen.onOpen() })
     : null;
 
   // 跨扩展唤起归档查看器通道：sm:open-archived { detail: { id: <sid> } }。
