@@ -22,11 +22,14 @@ pi-web 扩展管理 → 搜索 @aiti-ai/aiti-cmd-log
 npm install @aiti-ai/aiti-cmd-log
 ```
 
-安装本扩展会**自动注册 `pi-cmd-log` pi 插件**（随包内置）到
-`<agentDir>/extensions/`，此后所有 pi 会话（TUI 与 pi-web）都开始记录命令全量
-输出。 opt-out：`<configDir>/plugin-provision.json` → `{"disabled": true}` 或
-环境变量 `AITI_CMD_LOG_NO_PLUGIN=1`。不装本扩展则两者都不安装；插件也可独立
-安装：`pi install npm:@aiti-ai/pi-cmd-log`。
+安装本扩展会**自动注册 `pi-cmd-log` pi 插件**——往
+`<agentDir>/settings.json` 的 packages 里声明（固定
+`npm:@aiti-ai/pi-cmd-log@<x.y.z>`）：由 pi 官方包管理器安装，并在每次会话启动
+时 reconcile——TUI 与 pi-web 全部开始记录命令全量输出。registry 不可达或版本
+未发布时，pi 警告、跳过、稍后重试——**会话绝不因插件而挂**。opt-out：
+`<configDir>/plugin-provision.json` → `{"disabled": true}` 或环境变量
+`AITI_CMD_LOG_NO_PLUGIN=1`。不装本扩展则两者都不安装；插件也可独立安装：
+`pi install npm:@aiti-ai/pi-cmd-log`。
 
 ## 集成关系
 
@@ -44,11 +47,11 @@ npm install @aiti-ai/aiti-cmd-log
 ## 本地开发
 
 ```sh
-node tools/sync-plugin-vendor.mjs   # 从 pi-plugins/pi-cmd-log 刷新 vendor/
+node tools/sync-plugin-vendor.mjs   # 从 pi-plugins/pi-cmd-log 刷新 vendor/（声明版本来源）
 npm run build:client                # 刷新 dist/
 ```
 
-`pi-plugins/pi-cmd-log` 变更后必须重新同步 vendor——那是实际注册进 agent 目录的副本。
+`pi-plugins/pi-cmd-log` 发版后须重新同步 vendor 并 bump 本扩展依赖声明——settings 声明的版本来自 vendor。
 
 ## 测试
 
