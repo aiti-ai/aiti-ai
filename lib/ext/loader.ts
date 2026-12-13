@@ -5,10 +5,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
-import { createRequire } from "module";
 import { createJiti as createJitiPublic } from "jiti";
 import { findPackageJsonPath } from "../package-json-path.ts";
-import { getRuntimeRequire } from "../runtime-require.ts";
+import { getRuntimeCreateRequire, getRuntimeRequire } from "../runtime-require.ts";
 import { jitiCacheDir, webRoot } from "./data-dir.ts";
 import type { PiWebExtension } from "./types.ts";
 
@@ -108,7 +107,7 @@ interface JitiInternalFactory {
   (
     id: string,
     opts: Record<string, unknown>,
-    internal: { onError: (e: unknown) => void; nativeImport: (id: string) => Promise<unknown>; createRequire: typeof createRequire },
+    internal: { onError: (e: unknown) => void; nativeImport: (id: string) => Promise<unknown>; createRequire: (anchor: string) => unknown },
   ): JitiLike;
 }
 
@@ -150,7 +149,10 @@ function createExtensionJiti(entry: string, opts: Record<string, unknown>): Jiti
       return internal(pathToFileURL(entry).href, opts, {
         onError,
         nativeImport: (id) => graph.import(id),
-        createRequire,
+        // Never pass the imported createRequire as a value: bundled Next code drops
+        // the import binding, leaving a bare identifier the built server cannot
+        // resolve ("createRequire is not defined" on Bun, i.e. every extension).
+        createRequire: getRuntimeCreateRequire(),
       });
     }
   }

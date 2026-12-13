@@ -34,10 +34,32 @@ export interface RuntimeRequire {
  *   user's install does not have. Pass a path that exists at runtime
  *   (`join(pkgDir, "package.json")`, `process.execPath`).
  */
-export function getRuntimeRequire(anchor: string = process.execPath): RuntimeRequire {
+interface RuntimeModule {
+  createRequire: (anchor: string) => RuntimeRequire;
+}
+
+/** The real `module` builtin, or a named floor error (never a silent undefined). */
+function runtimeModule(): RuntimeModule {
   const builtin = typeof process.getBuiltinModule === "function" ? process.getBuiltinModule("module") : undefined;
   if (!builtin?.createRequire) {
     throw new Error("pi-web requires Node.js 22.19+ — process.getBuiltinModule(\"module\") is unavailable");
   }
-  return builtin.createRequire(anchor) as RuntimeRequire;
+  return builtin as unknown as RuntimeModule;
+}
+
+/**
+ * `module.createRequire` itself, through the same seam: for libraries that take
+ * the factory instead of a ready-made require (jiti's internal entry anchors a
+ * require per module). A bare `createRequire` reference is just as dangerous as
+ * a call when bundled: the bundler drops the import binding and the built
+ * server dies with "createRequire is not defined" (first hit on Bun-only code
+ * paths, where every extension load fails).
+ */
+export function getRuntimeCreateRequire(): (anchor: string) => RuntimeRequire {
+  const builtin = runtimeModule();
+  return (anchor) => builtin.createRequire(anchor);
+}
+
+export function getRuntimeRequire(anchor: string = process.execPath): RuntimeRequire {
+  return runtimeModule().createRequire(anchor);
 }
