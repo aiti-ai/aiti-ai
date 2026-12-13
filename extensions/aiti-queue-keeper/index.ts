@@ -31,6 +31,8 @@ export default {
     },
   ],
   ui: {
+    // Runtime-registered entry (client/src/entry.tsx: the queue import button in the composer row).
+    composerTools: [],
     queuePanel: [{ id: "panel", label: "队列面板" }],
     provides: ["queue-panel"],
     // i18n：49 个 chat.queue* fork key 随 UI 外迁（core 已删除同名 key，恢复上游 key 集）；

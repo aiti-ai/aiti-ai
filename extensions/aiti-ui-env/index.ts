@@ -990,6 +990,9 @@ export default {
 
   ui: {
     clientImmediately: true, // composer session-display picker must exist before the panel is opened
+    // Runtime-registered entry (client/src/entry.tsx): the session display picker needs
+    // this declaration so the host can settle the composer row before painting it.
+    composerTools: [],
     // id 与 client 注册对齐（ui-env-toolbar——原 ui-env 为历史错位，M1 审计发现）
     toolbar: [{ id: "ui-env-toolbar", label: "i18n:uiEnv.open", title: "i18n:uiEnv.toolbarTitle", icon: "icons/monitor.svg" }],
     // aiti-float dock v3：停靠槽静态声明（懒扩展物化触发 + 静态入口；id 与 client 注册一致）

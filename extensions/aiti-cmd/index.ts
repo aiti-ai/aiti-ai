@@ -131,6 +131,8 @@ export default {
   ],
 
   ui: {
+    // Runtime-registered entry (client/src/index.js: the run-status button in the composer row).
+    composerTools: [],
     // Always-on: the composerTools run-status entry must be visible before the first open,
     // which a lazy client cannot provide (static slot items carry no render). Bundle ~600KB raw
     // / ~136KB gzip (xterm included) — accepted trade-off, see docs/aiti-cmd-three-apps-split-plan.md §2.4.

@@ -257,6 +257,8 @@ export default {
   ],
 
   ui: {
+    // Runtime-registered entry (client/src/entry.tsx: the timeline button in the composer row).
+    composerTools: [],
     toolbar: [
       { id: "aiti-git-trace-watch", label: "i18n:gt.watch.short", title: "i18n:gt.watch.app.title", icon: "icons/git-branch.svg" },
       { id: "aiti-git-trace-timeline", label: "i18n:gt.timeline.short", title: "i18n:gt.timeline.app.title", icon: "icons/git-commit-horizontal.svg" },

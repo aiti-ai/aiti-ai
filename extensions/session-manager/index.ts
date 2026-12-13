@@ -535,6 +535,8 @@ const ext = {
      *  会话删除由本扩展接管（先归档、再在归档记录上删除），
      *  core 侧栏据此隐藏内置删除按钮。 */
     provides: ["session-delete"],
+    // Runtime-registered entry (client/src/entry.tsx: the composer archive button).
+    composerTools: [],
     toolbar: [{ id: "sessions", label: "Sessions", title: "i18n:sm.allSessions", icon: "icons/message-square.svg" }],
     sidebar: [{ id: "sessions", label: "Sessions", title: "i18n:sm.allSessions", badge: true }],
     sidebarProjects: [{ id: "clone", label: "项目 / Projects", title: "左侧会话列表接管（SidebarClone）" }],
