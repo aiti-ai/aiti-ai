@@ -564,6 +564,16 @@ const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
 
 interface LogFile { path: string; bytes: number; content: string }
 
+/**
+ * The command text rides in the query string for the drifted-id recovery.
+ * Cap it below common proxy request-line limits (~8 KiB): a very long command
+ * falls back to id-only resolution instead of breaking the whole request.
+ */
+const CMD_PARAM_MAX = 4000;
+function appendCmd(qs: URLSearchParams, command?: string | null): void {
+  if (command && encodeURIComponent(command).length <= CMD_PARAM_MAX) qs.set("cmd", command);
+}
+
 function FollowView(props: { cmdId: string; sessionId?: string | null; command?: string | null }) {
   ensureCss();
   const [meta, setMeta] = useState<any>(null);
@@ -586,14 +596,34 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   }
   // This extension's archive API: reads the cmd-logs index directly, so it
   // serves finished commands of ANY age (chat-footer use case).
-  const getArchive = (offset: number, maxChars: number) =>
-    getJsonUrl(`/api/extensions/aiti-cmd-log/output?session=${encodeURIComponent(props.sessionId || "")}&toolCallId=${encodeURIComponent(props.cmdId)}&offset=${offset}&maxChars=${maxChars}${props.command ? `&cmd=${encodeURIComponent(props.command)}` : ""}`);
+  const getArchive = (offset: number, maxChars: number) => {
+    const qs = new URLSearchParams({ session: props.sessionId || "", toolCallId: props.cmdId, offset: String(offset), maxChars: String(maxChars) });
+    appendCmd(qs, props.command);
+    return getJsonUrl(`/api/extensions/aiti-cmd-log/output?${qs.toString()}`);
+  };
   // aiti-cmd's live/full-log API: running commands + memory fallback. Its
   // on-disk resolution is session-independent (live registry by toolCallId,
   // cross-session index scan), so this also serves commands that ran in a
   // subagent child pi under another session id.
-  const getLive = (offset: number, maxChars: number) =>
-    getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?offset=${offset}&maxChars=${maxChars}${props.sessionId ? `&session=${encodeURIComponent(props.sessionId)}` : ""}${props.command ? `&cmd=${encodeURIComponent(props.command)}` : ""}`);
+  const getLive = (offset: number, maxChars: number) => {
+    const qs = new URLSearchParams({ offset: String(offset), maxChars: String(maxChars) });
+    if (props.sessionId) qs.set("session", props.sessionId);
+    appendCmd(qs, props.command);
+    return getJsonUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log?${qs.toString()}`);
+  };
+  /** Download link of the current mode (same parameters as the window reads). */
+  const downloadHref = (archive: boolean): string => {
+    if (archive && props.sessionId) {
+      const qs = new URLSearchParams({ session: props.sessionId, toolCallId: props.cmdId });
+      appendCmd(qs, props.command);
+      return `/api/extensions/aiti-cmd-log/download?${qs.toString()}`;
+    }
+    const qs = new URLSearchParams();
+    if (props.sessionId) qs.set("session", props.sessionId);
+    appendCmd(qs, props.command);
+    const suffix = qs.toString();
+    return `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download${suffix ? `?${suffix}` : ""}`;
+  };
 
   const appendText = (s: string) => {
     const pre = preRef.current;
@@ -774,9 +804,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
             }}>{tr("cl.full.moreEarlier")}</button>
           : null}
         <a className="cmdlog-btn" download=""
-          href={apiUrl(st.mode === "archive" && props.sessionId
-            ? `/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.cmdId)}${props.command ? `&cmd=${encodeURIComponent(props.command)}` : ""}`
-            : `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download${props.sessionId ? `?session=${encodeURIComponent(props.sessionId)}` : ""}${props.command ? `${props.sessionId ? "&" : "?"}cmd=${encodeURIComponent(props.command)}` : ""}`)}
+          href={apiUrl(downloadHref(st.mode === "archive"))}
           title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
