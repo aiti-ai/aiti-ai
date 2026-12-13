@@ -285,7 +285,7 @@ export async function runArchive(
     // 静默留下「文件入 .pwarc 但无记录、restore 无门」的孤儿。显式剔除并计入 skippedIds。
     const unindexed = candidates.filter((c) => !r.index.getSession(c.sessionId));
     if (unindexed.length) {
-      skippedIds = [...skippedIds, ...unindexed.map((c) => c.sessionId)];
+      skippedIds = [...skippedIds, ...unindexed.map((c) => asAsked(c.sessionId))];
       candidates = candidates.filter((c) => !unindexed.includes(c));
     }
     if (candidates.length === 0) return { archived: 0, deleted: 0, packageName: null, sizeBytes: 0, candidates: 0, skippedIds, ...(alreadyArchived.length ? { alreadyArchived } : {}) };

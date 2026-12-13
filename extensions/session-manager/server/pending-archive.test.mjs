@@ -56,9 +56,9 @@ function setup(over = {}) {
     now: c.now,
     setTimer: c.setTimer,
     clearTimer: c.clearTimer,
-    archive: async (rowId, sessionId) => {
-      calls.archive.push({ rowId, sessionId });
-      const outcome = over.archive ? over.archive(rowId, sessionId) : { archivedIds: [sessionId] };
+    archive: async (rowId, sessionId, childIds) => {
+      calls.archive.push({ rowId, sessionId, ...(childIds?.length ? { childIds } : {}) });
+      const outcome = over.archive ? over.archive(rowId, sessionId, childIds) : { archivedIds: [sessionId] };
       return typeof outcome === "function" ? outcome() : outcome;
     },
     lookup: async (sessionId) => (rows.has(sessionId) ? rows.get(sessionId) : null),
@@ -445,5 +445,108 @@ test("deadline lock contention leaves the action to the other process", async ()
     await t.clock.advance(180_000);
     assert.deepEqual(t.calls.archive, [], "lock holder wins");
     assert.equal(t.instance.snapshot().items[0]?.state, "countdown", "entry stays for the owner's frame");
+  } finally { t.cleanup(); }
+});
+
+/* ── children: the pending entry may carry a fork/subagent subtree ── */
+
+test("arm with childIds persists them and the deadline archives the whole subtree", async () => {
+  const t = setup();
+  try {
+    t.calls.running.add("sp1");
+    const r = await t.instance.arm({
+      sessionId: "sp1", rowId: "pi:sp1", childIds: ["pi:c1", "c2", "sp1", "c1"],
+    });
+    assert.equal(r.mode, "pending");
+    assert.deepEqual(r.item.childIds, ["pi:c1", "c2"], "deduped, main excluded, spelling kept");
+    assert.deepEqual(t.readState().items[0].childIds, ["pi:c1", "c2"]);
+    t.row("sp1", "completed");
+    t.instance.onRunEnd("sp1", "completed");
+    await t.clock.advance(180_000);
+    assert.deepEqual(t.calls.archive, [{ rowId: "pi:sp1", sessionId: "sp1", childIds: ["pi:c1", "c2"] }]);
+    assert.equal(t.instance.snapshot().items.length, 0);
+  } finally { t.cleanup(); }
+});
+
+test("arm merges childIds into an existing entry", async () => {
+  const t = setup();
+  try {
+    t.calls.running.add("sp2");
+    await t.instance.arm({ sessionId: "sp2", childIds: ["c1"] });
+    await t.instance.arm({ sessionId: "sp2", childIds: ["c1", "c2"] });
+    assert.deepEqual(t.instance.snapshot().items[0].childIds, ["c1", "c2"]);
+    assert.equal(t.readState().items.length, 1);
+  } finally { t.cleanup(); }
+});
+
+test("children skipped at the deadline are counted on the archived event", async () => {
+  const t = setup({ archive: () => ({ archivedIds: ["sp3"], skippedIds: ["c1", "c2"] }) });
+  try {
+    t.calls.running.add("sp3");
+    await t.instance.arm({ sessionId: "sp3", childIds: ["c1", "c2"] });
+    t.row("sp3", "completed");
+    t.instance.onRunEnd("sp3", "completed");
+    await t.clock.advance(180_000);
+    const event = t.calls.published.map((p) => p.event).filter(Boolean).find((e) => e.kind === "archived");
+    assert.ok(event, "archived event published");
+    assert.equal(event.skipped, 2);
+    assert.equal(t.instance.snapshot().items.length, 0);
+  } finally { t.cleanup(); }
+});
+
+test("main skipped at the deadline returns to waiting even when a child was archived", async () => {
+  const t = setup({ archive: () => ({ archivedIds: ["c1"], skippedIds: ["sp4"] }) });
+  try {
+    t.calls.running.add("sp4");
+    await t.instance.arm({ sessionId: "sp4", childIds: ["c1"] });
+    t.row("sp4", "completed");
+    t.instance.onRunEnd("sp4", "completed");
+    await t.clock.advance(180_000);
+    const item = t.instance.snapshot().items[0];
+    assert.equal(item.state, "waiting");
+    assert.equal(item.deadline, undefined);
+    const events = t.calls.published.map((p) => p.event).filter(Boolean);
+    assert.equal(events.filter((e) => e.kind === "archived").length, 0);
+  } finally { t.cleanup(); }
+});
+
+test("clearFor prunes a child from a surviving entry", async () => {
+  const t = setup();
+  try {
+    t.calls.running.add("sp5");
+    await t.instance.arm({ sessionId: "sp5", childIds: ["pi:c1", "c2"] });
+    t.instance.clearFor(["pi:c1"]);
+    assert.deepEqual(t.instance.snapshot().items[0].childIds, ["c2"]);
+    t.instance.clearFor(["c2"]);
+    assert.equal(t.instance.snapshot().items[0].childIds, undefined);
+  } finally { t.cleanup(); }
+});
+
+test("an explicit empty childIds clears them; omitting the field keeps them", async () => {
+  const t = setup();
+  try {
+    t.calls.running.add("sp6");
+    await t.instance.arm({ sessionId: "sp6", childIds: ["c1", "c2"] });
+    assert.deepEqual(t.instance.snapshot().items[0].childIds, ["c1", "c2"]);
+    await t.instance.arm({ sessionId: "sp6", childIds: [] });
+    assert.equal(t.instance.snapshot().items[0].childIds, undefined, "explicit empty clears");
+    assert.equal(t.readState().items[0].childIds, undefined, "cleared on disk too");
+    await t.instance.arm({ sessionId: "sp6", childIds: ["c3"] });
+    await t.instance.arm({ sessionId: "sp6" });
+    assert.deepEqual(t.instance.snapshot().items[0].childIds, ["c3"], "absent field keeps them");
+  } finally { t.cleanup(); }
+});
+
+test("the deadline settles a child's own pending entry", async () => {
+  const t = setup({ archive: (_rowId, sessionId, childIds) => ({ archivedIds: [sessionId, ...(childIds ?? [])] }) });
+  try {
+    t.calls.running.add("sp7");
+    t.calls.running.add("c7");
+    await t.instance.arm({ sessionId: "c7" });
+    await t.instance.arm({ sessionId: "sp7", childIds: ["c7"] });
+    t.row("sp7", "completed");
+    t.instance.onRunEnd("sp7", "completed");
+    await t.clock.advance(180_000);
+    assert.equal(t.instance.snapshot().items.length, 0, "parent and child entries are both settled");
   } finally { t.cleanup(); }
 });

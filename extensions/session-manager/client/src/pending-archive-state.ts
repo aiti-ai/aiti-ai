@@ -23,6 +23,8 @@ export interface PendingRow {
   rowId: string;
   cwd?: string;
   title?: string;
+  /** Descendants archived together with the main session when the pending entry fires. */
+  childIds?: string[];
   armedAt: number;
   state: "waiting" | "countdown";
   deadline?: number;
@@ -35,6 +37,8 @@ export interface PendingEvent {
   title?: string;
   cwd?: string;
   reason?: string;
+  /** Archived event: child sessions skipped at the deadline (still running). */
+  skipped?: number;
   at: number;
 }
 
@@ -139,7 +143,9 @@ export function toastCancelReason(reason: string | undefined, title: string): vo
 function toastForEvent(event: PendingEvent): void {
   const title = event.title || event.sessionId.slice(0, 8);
   if (event.kind === "archived") {
-    showToast(t("sm.pendingArchived", { title }));
+    showToast(event.skipped
+      ? t("sm.pendingArchivedSkipped", { title, count: event.skipped })
+      : t("sm.pendingArchived", { title }));
     refreshListChannels({ force: true });
     resetViewIfArchived(event.sessionId, event.cwd);
     return;
@@ -213,12 +219,19 @@ export interface ArmResult {
  * Arm a pending archive (call only after the user confirmed). The server never archives nor
  * judges the run from this call — the normal-finish verdict is applied at the deadline.
  */
-export async function armPending(sessionId: string, cwd?: string, title?: string): Promise<ArmResult> {
+export async function armPending(sessionId: string, cwd?: string, title?: string, childIds?: string[]): Promise<ArmResult> {
   try {
     const res = await fetch(apiUrl(`${API}/arm`), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sessionId, ...(cwd ? { cwd } : {}), ...(title ? { title } : {}) }),
+      body: JSON.stringify({
+        sessionId,
+        ...(cwd ? { cwd } : {}),
+        ...(title ? { title } : {}),
+        // An explicit empty list clears children from an existing pending entry; omitting the
+        // argument leaves them untouched.
+        ...(Array.isArray(childIds) ? { childIds } : {}),
+      }),
     });
     if (!res.ok) return { mode: "unsupported" };
     const data = (await res.json()) as ArmResult;

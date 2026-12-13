@@ -43,6 +43,9 @@ export interface PendingItem {
   rowId: string;
   cwd?: string;
   title?: string;
+  /** Descendant row ids archived together with the main session when this entry fires
+   *  (caller spelling, deduped, main session excluded). */
+  childIds?: string[];
   armedAt: number;
   /** Terminal time of the run whose settlement started this countdown (absent when the
    *  countdown came from the idle evaluation at arming time). */
@@ -61,6 +64,8 @@ export interface PendingEvent {
   title?: string;
   cwd?: string;
   reason?: CancelReason;
+  /** Archived event: child sessions skipped at the deadline (still running / unindexed). */
+  skipped?: number;
   at: number;
 }
 
@@ -95,8 +100,9 @@ export interface PendingArchiveOptions {
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
-  /** Archive one session through the regular archive pipeline (runArchive with explicit ids). */
-  archive: (rowId: string, sessionId: string) => Promise<ArchiveOutcome>;
+  /** Archive one session (plus optional descendants) through the regular archive pipeline
+   *  (runArchive with explicit ids; the main row is first). */
+  archive: (rowId: string, sessionId: string, childIds?: string[]) => Promise<ArchiveOutcome>;
   /** Session row lookup (name/cwd/lastRun); null = gone / not indexed. */
   lookup?: (sessionId: string) => Promise<SessionLookupRow | null>;
   /** Whether the session is running right now (arm decides pending vs immediate archive). */
@@ -119,7 +125,7 @@ export interface PendingArchiveInstance {
    * The normal-finish verdict is applied at the deadline (`fire`), so a run that fails while the
    * user is away is simply never archived.
    */
-  arm(input: { sessionId: string; rowId?: string; cwd?: string; title?: string }): Promise<{
+  arm(input: { sessionId: string; rowId?: string; cwd?: string; title?: string; childIds?: string[] }): Promise<{
     mode: "pending" | "unsupported";
     item?: PendingItem;
   }>;
@@ -181,6 +187,23 @@ export function canonicalSessionId(id: string): string {
   return raw.startsWith("pi:") ? raw.slice(3) : raw;
 }
 
+/** Dedupe descendant ids (caller spelling kept) and drop the main session itself. */
+function normalizeChildIds(mainSessionId: string, raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>([canonicalSessionId(mainSessionId)]);
+  const out: string[] = [];
+  for (const value of raw) {
+    if (typeof value !== "string") continue;
+    const id = value.trim();
+    if (!id) continue;
+    const bare = canonicalSessionId(id);
+    if (seen.has(bare)) continue;
+    seen.add(bare);
+    out.push(id);
+  }
+  return out;
+}
+
 function emptyState(): StateFile {
   return { version: 1, seq: 0, items: [], events: [] };
 }
@@ -232,7 +255,11 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
       return {
         version: 1,
         seq: Number(parsed.seq) || 0,
-        items: Array.isArray(parsed.items) ? parsed.items.filter(isItem).map((i) => ({ ...i })) : [],
+        items: Array.isArray(parsed.items) ? parsed.items.filter(isItem).map((i) => {
+          const { childIds: rawChildIds, ...rest } = i;
+          const childIds = normalizeChildIds(i.sessionId, rawChildIds);
+          return { ...rest, ...(childIds.length ? { childIds } : {}) };
+        }) : [],
         events: Array.isArray(parsed.events) ? parsed.events.filter(isEvent).slice(-EVENT_LIMIT) : [],
       };
     } catch {
@@ -289,6 +316,27 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
     const [item] = state.items.splice(idx, 1);
     clearItemTimer(item.sessionId);
     return item;
+  }
+
+  /** Settle ids archived elsewhere (manual archive, a parent entry's deadline): drop their own
+   *  pending entries and prune them from surviving child lists. No disk refresh — callers own
+   *  the state snapshot they are mutating. */
+  function dropForArchived(ids: string[]): boolean {
+    const bareIds = new Set(ids.map(canonicalSessionId));
+    if (!bareIds.size) return false;
+    let changed = false;
+    for (const item of state.items) {
+      if (!item.childIds?.length) continue;
+      const kept = item.childIds.filter((cid) => !bareIds.has(canonicalSessionId(cid)));
+      if (kept.length === item.childIds.length) continue;
+      if (kept.length) item.childIds = kept;
+      else delete item.childIds;
+      changed = true;
+    }
+    for (const id of bareIds) {
+      if (removeItem(id)) changed = true;
+    }
+    return changed;
   }
 
   function armTimer(sessionId: string, dueMs: number, deadline: number): void {
@@ -456,26 +504,35 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
             return;
           }
         }
-        const outcome = await opts.archive(item.rowId, item.sessionId);
+        const outcome = await opts.archive(item.rowId, item.sessionId, item.childIds);
         const archived = [...(outcome.archivedIds ?? []), ...(outcome.alreadyArchived ?? [])];
         if (archived.some((id) => canonicalSessionId(id) === item.sessionId)) {
           const current = state.items.find((i) => i.sessionId === item.sessionId);
           removeItem(item.sessionId);
+          let event: PendingEvent | null = null;
           if (current) {
             const title = current.title ?? row.name ?? row.firstMessage?.slice(0, 60);
-            const event = pushEvent({ kind: "archived", sessionId: current.sessionId, ...(title ? { title } : {}), cwd: current.cwd ?? row.cwd, at: now() });
-            save();
-            publish(event);
-          } else {
-            save();
-            publish(null);
+            const skipped = (outcome.skippedIds ?? [])
+              .filter((id) => canonicalSessionId(id) !== item.sessionId).length;
+            event = pushEvent({ kind: "archived", sessionId: current.sessionId, ...(title ? { title } : {}), cwd: current.cwd ?? row.cwd, ...(skipped ? { skipped } : {}), at: now() });
           }
+          // Children archived with this entry settle their own pending entries too.
+          dropForArchived(archived);
+          save();
+          publish(event);
           return;
         }
         if ((outcome.skippedIds ?? []).some((id) => canonicalSessionId(id) === item.sessionId)) {
           // Still running: back to waiting; the next agent_settled re-arms the countdown.
           const live = state.items.find((i) => i.sessionId === item.sessionId);
-          if (live) { live.state = "waiting"; delete live.deadline; save(); publish(null); }
+          if (live) {
+            live.state = "waiting";
+            delete live.deadline;
+            // Children that did get archived are done even though the main row stayed live.
+            dropForArchived(archived);
+            save();
+            publish(null);
+          }
           return;
         }
         retryOrGiveUp(item, "pending-archive: archive pipeline did not archive the session");
@@ -520,8 +577,25 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
       refreshFromDisk();
       const bare = canonicalSessionId(input.sessionId);
       if (!bare || bare.includes(":")) return { mode: "unsupported" };
+      const childIds = normalizeChildIds(bare, input.childIds);
       const existing = state.items.find((i) => i.sessionId === bare);
-      if (existing) return { mode: "pending", item: { ...existing } };
+      if (existing) {
+        // An explicit child list updates the entry: non-empty merges (a later arming call may
+        // bring more descendants), empty clears ("this session only"). Omitting it keeps the
+        // entry untouched.
+        if (input.childIds !== undefined) {
+          const merged = childIds.length
+            ? normalizeChildIds(bare, [...(existing.childIds ?? []), ...childIds])
+            : [];
+          if (merged.length !== (existing.childIds?.length ?? 0)) {
+            if (merged.length) existing.childIds = merged;
+            else delete existing.childIds;
+            save();
+            publish(null);
+          }
+        }
+        return { mode: "pending", item: { ...existing } };
+      }
       let running = false;
       try { running = await opts.isRunning(bare); } catch { running = false; }
       const item: PendingItem = {
@@ -529,6 +603,7 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
         rowId: input.rowId ?? bare,
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(input.title ? { title: input.title } : {}),
+        ...(childIds.length ? { childIds } : {}),
         armedAt: now(),
         state: "waiting",
       };
@@ -585,11 +660,7 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
 
     clearFor(ids) {
       refreshFromDisk();
-      let changed = false;
-      for (const id of ids) {
-        if (removeItem(canonicalSessionId(id))) changed = true;
-      }
-      if (changed) { save(); publish(null); }
+      if (dropForArchived(ids)) { save(); publish(null); }
     },
 
     snapshot(sinceSeq = 0) {
