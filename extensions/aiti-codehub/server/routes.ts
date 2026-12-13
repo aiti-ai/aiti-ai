@@ -287,7 +287,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         const provider = inst.adapter;
         const patchIn = (body.config && typeof body.config === "object" ? body.config : {}) as Record<string, unknown>;
         const patch: Partial<ProviderConfig> = {};
-        const allowed: Array<keyof ProviderConfig> = ["authType", "token", "refreshToken", "clientId", "clientSecret", "orgId", "baseUrl", "redirectUri", "ghHost", "ghUser", "username"];
+        const allowed: Array<keyof ProviderConfig> = ["authType", "token", "refreshToken", "clientId", "clientSecret", "orgId", "baseUrl", "redirectUri", "ghHost", "ghUser", "username", "oauthProfile"];
         for (const key of allowed) {
           if (key in patchIn) (patch as Record<string, unknown>)[key] = patchIn[key];
         }
