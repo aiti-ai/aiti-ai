@@ -8,7 +8,6 @@ import {
   getState,
   getWorkItem,
   listScopes,
-  getWorkItem,
   listWorkItems,
   markSeen,
   toggleFavorite,
