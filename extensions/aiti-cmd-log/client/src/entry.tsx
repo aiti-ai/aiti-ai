@@ -17,41 +17,37 @@
  */
 import { __setCtx } from "./host-shim";
 import {
-  declareDockZones, isSidebarDockState, seedBlockCollapsedDefault, seedDockDefault,
-  sidebarZoneOf, present, presentState, readBlockDismissed, FLOAT_INSTALLED_EVENT,
+  declareDockZones, isSidebarDockState, seedDockDefault, sidebarZoneOf,
+  present, presentState, writeBlockCollapsed,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { CmdLogDockFace, FullLogWindowSlot, winOpen, CL_KEY, CL_ZONE, tr } from "./cmdlog-app";
 
-const DOCK_STACK_SERVICE = "aiti-float.dockstack";
 const FULLLOG_SERVICE = "aiti-cmd-log.openFullLog";
 
 export default function register(ctx: Record<string, any>) {
   // Must run before any JSX component renders (host-shim holds ctx module-level).
   __setCtx(ctx);
 
-  // Dock identity: zones + default dock position + collapsed-by-default seed
-  // (single-expand accordion must not auto-open the panel on every page load).
+  // Dock identity: zones + default dock position only. The panel NEVER shows by
+  // itself — the user opens it via the app center card, the composer entry or
+  // the toolbar toggle (all funnel into openDock()/toggleDock() below).
   declareDockZones(CL_KEY, [CL_ZONE, "right-panel"], CL_ZONE);
   seedDockDefault(CL_KEY, CL_ZONE);
-  seedBlockCollapsedDefault(CL_KEY, true);
 
-  // Restore-default-presence dock (Tasks-block semantics): once per mount, only
-  // after the aiti-float state machine is live; a user ⋮-close (dismissed) is
-  // respected — re-open goes through the dock's own menu (explicit present).
-  let docked = false;
-  const dockNow = () => {
-    if (docked || readBlockDismissed(CL_KEY)) return;
-    docked = true;
-    try { present(CL_KEY, `dock:${CL_ZONE}`, { auto: true }); } catch { /* ignore */ }
-  };
-  if (ctx.getExtService?.(DOCK_STACK_SERVICE)) dockNow();
-  else {
-    window.addEventListener(FLOAT_INSTALLED_EVENT, dockNow, { once: true });
-    if (typeof ctx.onExtServiceChange === "function") {
-      ctx.onExtServiceChange((key: string, phase: string) => {
-        if (key === DOCK_STACK_SERVICE && phase === "up") dockNow();
-      });
-    }
+  /** Explicit open: docks the panel expanded (clears collapse/dismissed records). */
+  function openDock(): void {
+    try {
+      writeBlockCollapsed(CL_KEY, false);
+      present(CL_KEY, `dock:${CL_ZONE}`);
+    } catch { /* ignore */ }
+  }
+  /** Toggle: docked/float → close; closed → open expanded. */
+  function toggleDock(): void {
+    try {
+      const st = presentState(CL_KEY);
+      if (isSidebarDockState(st) || st.startsWith("float")) present(CL_KEY, "close");
+      else openDock();
+    } catch { /* ignore */ }
   }
 
   // Dock face takes over the manifest static slot (same item id "panel").
@@ -72,12 +68,7 @@ export default function register(ctx: Record<string, any>) {
       // ExtItemIcon contract: {svg} / emoji / ".svg" asset path — {url} is NOT
       // supported by the toolbar button renderer (silent no-icon/no-render).
       icon: "icons/log.svg",
-      onClick: () => {
-        try {
-          const st = presentState(CL_KEY);
-          present(CL_KEY, isSidebarDockState(st) || st.startsWith("float") ? "close" : `dock:${CL_ZONE}`);
-        } catch { /* ignore */ }
-      },
+      onClick: toggleDock,
       // Pin into the always-visible cluster: without an order the button sorts by
       // manifest (alphabetical) order and lands deep in the ⋯ More overflow.
       order: 1,
@@ -88,7 +79,14 @@ export default function register(ctx: Record<string, any>) {
   // service (their button does not exist without it).
   ctx.registerItems?.("dialogs", [{ id: "aiti-cmd-log-fulllog", render: FullLogWindowSlot }]);
   const unregisterSvc = ctx.registerExtService?.(FULLLOG_SERVICE, { open: winOpen });
-  return () => { try { unregisterSvc?.(); } catch { /* ignore */ } };
 
-  console.log("[aiti-cmd-log] client ready (dock face + follow window service)");
+  // Composer tools row (desktop icon row under the input; mobile ＋ sheet) — the
+  // chat-composer entry point alongside the toolbar toggle and the app center card.
+  ctx.registerItems?.("composerTools", [{
+    id: "aiti-cmd-log-entry",
+    render: ComposerEntry,
+    meta: { label: tr("cl.toolbar.label", "Command log"), title: tr("cl.toolbar.title", "Command log") },
+  }]);
+
+  return () => { try { unregisterSvc?.(); } catch { /* ignore */ } };
 }

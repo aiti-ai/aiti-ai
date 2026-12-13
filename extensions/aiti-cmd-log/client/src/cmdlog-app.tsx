@@ -216,9 +216,8 @@ function SessionPicker(props: {
             else if (e.key === "ArrowUp") { e.preventDefault(); setHl((h: number) => Math.max(h - 1, 0)); }
           }}
         />
-        {(
-          <button
-            className="cmdlog-clear"
+        <button
+          className="cmdlog-clear"
             title={tr("cl.sessionClear", "Clear")}
             aria-label={tr("cl.sessionClear", "Clear")}
             onClick={(e: any) => {
@@ -229,7 +228,6 @@ function SessionPicker(props: {
               inputRef.current?.focus();
             }}
           >✕</button>
-        ) : null}
         {open ? (
           <div style={S.acDrop}>
             {matches.length === 0 ? <div style={S.acEmpty}>{tr("cl.sessionNoMatch", "No matching sessions")}</div> : matches.map((s, i) => (
@@ -506,4 +504,33 @@ export function FullLogWindowSlot() {
   }, []);
   if (!winState.open || !winState.cmdId) return null;
   return <FullLogWindow key={winState.cmdId} />;
+}
+
+/** Composer tools row entry: small icon button toggling the dock panel. */
+export function ComposerEntry() {
+  ensureCss();
+  const st = usePresent(CL_KEY);
+  const active = st !== "closed";
+  return (
+    <button
+      type="button"
+      title={tr("cl.toolbar.title", "Command log")}
+      aria-label={tr("cl.toolbar.label", "Command log")}
+      onClick={() => winOpenToggle()}
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: 6, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : "var(--text-muted, inherit)" }}
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M7 9l3 3-3 3" />
+        <path d="M13 15h4" />
+      </svg>
+    </button>
+  );
+}
+
+/** Shared toggle for the toolbar button + composer entry. */
+function winOpenToggle(): void {
+  const st = usePresentSnapshot(CL_KEY);
+  if (isSidebarDockState(st) || st.startsWith("float")) winClose();
+  else winOpen({ cmdId: null, title: "" }); // not used — real toggle lives in entry's toggleDock
 }
