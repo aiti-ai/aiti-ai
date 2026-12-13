@@ -43,6 +43,10 @@ export function TopbarTags(props: any) {
   // 见 entry.tsx 常驻订阅 + onTagsChangedFrame；不再因切会话/回前台/focus 重复拉取）。
   useEffect(() => { void ensureTags(); }, []);
   const [editing, setEditing] = useState(false);
+  /** Fixed-position anchor of the inline editor popover. The top-bar slot has a
+   *  fixed width (the tags widget must not resize the bar while tag data loads),
+   *  so the editor cannot live in the row flow: it opens as a fixed popover. */
+  const [editPos, setEditPos] = useState<{ top: number; left: number } | null>(null);
 
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<{ id: string; path: string }[]>([]);
@@ -176,44 +180,64 @@ export function TopbarTags(props: any) {
     <span
       style={{
         display: "flex", alignItems: "center", gap: 4,
-        padding: "0 8px", fontSize: 11, color: "var(--text-muted)",
+        // Fixed slot: tag data arrives asynchronously (empty → 1 chip → N chips) and an
+        // intrinsic-width widget re-wraps the whole top bar on every update. The chips
+        // stay in the editor popover; the row only carries the entry and the count.
+        width: 36, boxSizing: "border-box", padding: "0 4px", fontSize: 11, color: "var(--text-muted)",
         whiteSpace: "nowrap", overflow: "hidden", flexShrink: 0, position: "relative",
       }}
     >
-      <span style={{ color: "var(--text-dim)", marginRight: 2 }}>{t("sm.tags")}</span>
-      {session && showFavIcon && (
-        <button
-          title={fav ? t("sm.unfavorite") : t("sm.favorite")}
-          onClick={() => void act(fav ? "unfavorite" : "favorite", { sessionId: session.id })}
-          style={{ background: "none", border: "none", cursor: "pointer", color: fav ? "var(--warn, #f59e0b)" : "var(--text-dim)", fontSize: 12, padding: 0 }}
-        >{fav ? "★" : "☆"}</button>
-      )}
-      {/* §3.4: chips are clickable — add to the panel filter（上限 2 个 + 计数：窄顶栏行也能保持 tag 区可见） */}
-      {(isNewSession ? pending : tagIds).slice(0, 2).map((tidOrPath) => {
-        if (isNewSession) {
-          return (
-            <span
-              key={tidOrPath}
-              title={tidOrPath}
-              style={{ padding: "1px 7px", borderRadius: 9, fontSize: 10, background: "var(--bg-hover)", color: "var(--text-muted)", border: "1px solid var(--border)" }}
-            >{"⌛" + tidOrPath.split("/").pop()}</span>
-          );
-        }
-        // §3.4: chips removable (×) + click adds to the panel filter
-        return (
-          <TagChip
-            key={tidOrPath} tagId={tidOrPath} data={data}
-            onClick={() => toggleSharedFilter(tidOrPath)}
-            onRemove={() => void act("unassign", { sessionId: session.id, tagId: tidOrPath })}
-          />
-        );
-      })}
-      {(isNewSession ? pending : tagIds).length > 2 && (
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{`+${(isNewSession ? pending : tagIds).length - 2}`}</span>
-      )}
-      {isNewSession && <span style={{ fontSize: 10, color: "var(--warn, #f59e0b)" }}>{t("sm.noSession")}</span>}
+      <button
+        type="button"
+        title={`${t("sm.tags")} (${(isNewSession ? pending : tagIds).length})`}
+        aria-label={t("sm.tags")}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setEditPos({ top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - 260)) });
+          setEditing(true);
+        }}
+        style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 11, padding: 0, display: "inline-flex", alignItems: "center", gap: 1, minWidth: 0 }}
+      >
+        {/* Same 36px footprint as the boot skeleton: the icon carries the entry, the
+            count carries the state, and tag data arriving never resizes the bar. */}
+        <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 2H2v10l9.29 9.29a1 1 0 0 0 1.42 0l8.58-8.58a1 1 0 0 0 0-1.42z" />
+          <line x1={7} y1={7} x2={7.01} y2={7} />
+        </svg>
+      </button>
       {editing ? (
-        <span ref={editRef} style={{ position: "relative", display: "inline-flex" }}>
+        <span ref={editRef} style={{ position: "fixed", top: editPos?.top ?? 60, left: editPos?.left ?? 8, zIndex: 321, display: "inline-flex", alignItems: "center", background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 7, padding: 4 }}>
+        {session && showFavIcon && (
+          <button
+            title={fav ? t("sm.unfavorite") : t("sm.favorite")}
+            onClick={() => void act(fav ? "unfavorite" : "favorite", { sessionId: session.id })}
+            style={{ background: "none", border: "none", cursor: "pointer", color: fav ? "var(--warn, #f59e0b)" : "var(--text-dim)", fontSize: 12, padding: 0 }}
+          >{fav ? "★" : "☆"}</button>
+        )}
+        {/* §3.4: chips are clickable — add to the panel filter (max 2 + count keeps the tag area visible in a narrow top bar) */}
+        {(isNewSession ? pending : tagIds).slice(0, 2).map((tidOrPath) => {
+          if (isNewSession) {
+            return (
+              <span
+                key={tidOrPath}
+                title={tidOrPath}
+                style={{ padding: "1px 7px", borderRadius: 9, fontSize: 10, background: "var(--bg-hover)", color: "var(--text-muted)", border: "1px solid var(--border)" }}
+              >{"⌛" + tidOrPath.split("/").pop()}</span>
+            );
+          }
+          // §3.4: chips removable (×) + click adds to the panel filter
+          return (
+            <TagChip
+              key={tidOrPath} tagId={tidOrPath} data={data}
+              onClick={() => toggleSharedFilter(tidOrPath)}
+              onRemove={() => void act("unassign", { sessionId: session.id, tagId: tidOrPath })}
+            />
+          );
+        })}
+        {(isNewSession ? pending : tagIds).length > 2 && (
+          <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{`+${(isNewSession ? pending : tagIds).length - 2}`}</span>
+        )}
+        {isNewSession && <span style={{ fontSize: 10, color: "var(--warn, #f59e0b)" }}>{t("sm.noSession")}</span>}
           <input
             autoFocus={true}
             value={input}
@@ -290,9 +314,10 @@ export function TopbarTags(props: any) {
         <button
           title={t("sm.addTag")}
           onClick={(e) => {
-            setEditing(true);
             // user req: the tag picker opens automatically with the editor
             const r = e.currentTarget.getBoundingClientRect();
+            setEditPos({ top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - 260)) });
+            setEditing(true);
             setPickPos({ top: r.bottom + 4, left: Math.max(8, r.right - 240) });
           }}
           style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 13, padding: "0 2px" }}
