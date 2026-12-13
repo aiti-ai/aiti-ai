@@ -1520,6 +1520,17 @@ function BashFullLogActions({ toolCallId, command, sessionId, settled }: { toolC
       setHint(t("chat.cmdLogOpenFailed"));
     }
   };
+  // Running: aiti-cmd's live log (what has been written so far, incomplete by
+  // nature). Settled: aiti-cmd-log's archive of the final output.
+  const liveQs = new URLSearchParams();
+  if (sessionId) liveQs.set("session", sessionId);
+  if (command) liveQs.set("cmd", command.slice(0, CMD_MATCH_CHARS));
+  const liveSuffix = liveQs.toString();
+  const downloadHref = !settled
+    ? apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(toolCallId)}/full-log/download${liveSuffix ? `?${liveSuffix}` : ""}`)
+    : sessionId
+      ? apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}${command ? `&cmd=${encodeURIComponent(command.slice(0, CMD_MATCH_CHARS))}` : ""}`)
+      : null;
   const btnStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, lineHeight: 1.5, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" };
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "0 6px", flexShrink: 0, alignSelf: "flex-end", minWidth: 0 }}>
@@ -1532,9 +1543,9 @@ function BashFullLogActions({ toolCallId, command, sessionId, settled }: { toolC
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></svg>
         {t("chat.cmdLogButton")}
       </button>
-      {sessionId && settled ? (
+      {downloadHref ? (
         <a
-          href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}${command ? `&cmd=${encodeURIComponent(command.slice(0, CMD_MATCH_CHARS))}` : ""}`)}
+          href={downloadHref}
           download=""
           title={t("chat.cmdLogDownload")}
           style={{ ...btnStyle, textDecoration: "none" }}
