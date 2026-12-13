@@ -87,7 +87,7 @@ test("clipped entries are clipped, not overflowed into a second mechanism", () =
   // The cutoff still measures real widths (same mechanism as before)…
   assert.match(source, /const cutoff = row\.clientWidth - 4; \/\/ 4px tolerance/);
   assert.match(source, /const entryOrSkeleton = \(item: TopbarItemId\): React\.ReactNode =>/);
-  assert.match(source, /!extBootSettled && item\.includes\(":"\) \? skeletonEntry\(item\) : entryNode\(item\)/);
+  assert.match(source, /!extRowSettled && item\.includes\(":"\) \? skeletonEntry\(item\) : entryNode\(item\)/);
   // …but its only consumer is the fallback menu (the app center is the primary surface).
   assert.match(source, /const overflowItems = rowItems\.slice\(cutoffIndex \+ 1\);/);
   // Every reader of the clipped tail lives in the fallback menu builder (one consumer).
@@ -95,12 +95,20 @@ test("clipped entries are clipped, not overflowed into a second mechanism", () =
   assert.equal(tailReaders, 3, "overflowItems: declaration + two fallback-menu reads");
 });
 
-test("toolbar extension entries render as skeletons until the boot batch settles", () => {
+test("toolbar extension entries render as skeletons until boot + idle prefetch settle", () => {
   // session-manager-takeover style: builtins render their final form immediately;
   // extension entries (static → thin shell → heavy chunk) hold a fixed skeleton until
-  // the boot settle (or the 3s watchdog) and then swap ONCE to their final form.
+  // the boot batch settles, the opportunistic idle prefetch batch settles (short
+  // grace when it never runs), or the anti-deadlock ceiling fires, and then swap
+  // ONCE to their final form.
   assert.match(source, /const \[extBootSettled, setExtBootSettled\] = useState\(\(\) => isExtBootSettled\(\)\);/);
   assert.match(source, /onExtBootSettled\(\(\) => setExtBootSettled\(true\)\)/);
-  assert.match(source, /window\.setTimeout\(\(\) => setExtBootSettled\(true\), 3000\)/);
-  assert.match(source, /\}, \[rowKey, extBootSettled\]\);/);
+  assert.match(source, /window\.setTimeout\(\(\) => \{ setExtBootSettled\(true\); setExtIdleGraceElapsed\(true\); \}, 20000\)/);
+  assert.match(source, /const \[extIdleSettled, setExtIdleSettled\] = useState\(\(\) => isExtIdleSettled\(\)\);/);
+  assert.match(source, /onExtIdleSettled\(\(\) => setExtIdleSettled\(true\)\)/);
+  assert.match(source, /const \[extIdleStarted, setExtIdleStarted\] = useState\(\(\) => isExtIdleStarted\(\)\);/);
+  assert.match(source, /onExtIdleStarted\(\(\) => setExtIdleStarted\(true\)\)/);
+  assert.match(source, /const extRowSettled = extBootSettled && \(extIdleSettled \|\| \(!extIdleStarted && extIdleGraceElapsed\)\);/);
+  assert.match(source, /window\.setTimeout\(\(\) => setExtIdleGraceElapsed\(true\), 2000\)/);
+  assert.match(source, /\}, \[rowKey, extRowSettled\]\);/);
 });
