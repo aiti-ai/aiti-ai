@@ -184,6 +184,36 @@ function lazyJitiTransform(...args: unknown[]): unknown {
   return jitiBabelTransform(...args);
 }
 
+/**
+ * Register the host SDK as a Bun virtual module so native imports resolve it.
+ * Bun's runtime plugin `onResolve` does not fire for bare specifiers
+ * (oven-sh/bun#44603 / #40579), but `builder.module(specifier, () => ({ exports,
+ * loader: "object" }))` does: the extension's `import ... from
+ * "@earendil-works/pi-coding-agent"` then hits Bun's native path instead of
+ * falling back to jiti transpilation, while the named exports stay the exact
+ * same objects as the host's (no second SDK instance). Subpath imports are not
+ * covered by an exact-specifier module registration; those still take jiti's
+ * alias path. Process-global and registered once.
+ */
+let sdkModulePluginRegistered = false;
+
+function registerSdkModulePlugin(sdk: Record<string, unknown>): void {
+  if (sdkModulePluginRegistered) return;
+  const bunPlugin = (globalThis as { Bun?: { plugin?: (plugin: unknown) => void } }).Bun?.plugin;
+  if (typeof bunPlugin !== "function") return;
+  try {
+    bunPlugin({
+      name: "pi-web-host-sdk",
+      setup(build: { module: (specifier: string, callback: () => unknown) => void }) {
+        build.module(HOST_SDK_ID, () => ({ exports: sdk, loader: "object" }));
+      },
+    });
+    sdkModulePluginRegistered = true;
+  } catch (e) {
+    console.error("[ext] host SDK virtual module registration failed, native import stays unavailable:", e instanceof Error ? e.message : e);
+  }
+}
+
 /** Create the jiti instance for one extension load. See the Bun block comment above. */
 function createExtensionJiti(entry: string, opts: Record<string, unknown>): JitiLike {
   const bunGlobal = (globalThis as { Bun?: { ModuleGraph?: new () => { import(id: string): Promise<unknown> } } }).Bun;
@@ -315,6 +345,7 @@ export async function loadExtensionFromEntry(entry: string, options: LoadExtensi
   // comment); when direct injection is unavailable, fall back to alias dir
   // resolution (not passed at all when the host has no SDK, preserving old behavior).
   const sdk = await hostSdkModule();
+  if (sdk) registerSdkModulePlugin(sdk);
   const codeDir = options.dir ?? dirname(entry);
   // pi-plugin packages may omit @aiti-ai/ext-shared from their dependency tree (or
   // ship an older copy that the host's other extensions do not share). Resolve from
