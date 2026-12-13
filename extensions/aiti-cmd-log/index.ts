@@ -14,7 +14,7 @@
  * file is the single resolution point on the extension side (the plugin has
  * its own paths.ts with the same semantics).
  */
-import { promises as fsp, readFileSync, writeFileSync } from "node:fs";
+import { promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
@@ -90,7 +90,7 @@ function provisionPlugin(configDir: string, extDir: string): void {
       : [...packages, settingsSource];
     const tmp = `${settingsFile}.${process.pid}.tmp`;
     writeFileSync(tmp, `${JSON.stringify({ ...settings, packages: next }, null, 2)}\n`);
-    fsp.renameSync(tmp, settingsFile);
+    renameSync(tmp, settingsFile);
     console.log(`[aiti-cmd-log] declared ${settingsSource} in settings.json packages — pi installs/reconciles it on session start`);
 
     // Drop our old materialized copy (pre-settings-mechanism installs): a dir
@@ -100,7 +100,7 @@ function provisionPlugin(configDir: string, extDir: string): void {
       try {
         const legacyPkg = readJsonSafe(join(legacy, "package.json"));
         if (legacyPkg?.name === PLUGIN_PKG_NAME) {
-          fsp.rmSync(legacy, { recursive: true, force: true });
+          rmSync(legacy, { recursive: true, force: true });
           console.log("[aiti-cmd-log] removed legacy materialized plugin dir (now managed via settings)");
         }
       } catch { /* inspect failure = leave it */ }
