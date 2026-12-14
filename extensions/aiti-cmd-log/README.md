@@ -14,7 +14,10 @@ Two surfaces:
   carry a `日志/tail` button (only when this extension is installed) that opens
   an independent floating window following a command's on-disk full output
   while it runs, with **download** for the whole log. The follow stops by
-  itself when the command ends; the window never auto-opens.
+  itself when the command ends; the window never auto-opens. The pump runs in
+  this extension's server (fs.watch on the shared log files), so it follows
+  detached agent sessions and works from any pi-web instance that can read the
+  same `cmd-logs` directory.
 
 ## Install
 
