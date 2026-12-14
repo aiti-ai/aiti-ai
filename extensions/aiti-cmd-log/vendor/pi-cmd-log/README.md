@@ -4,7 +4,9 @@ Full command output logging for pi bash tool calls.
 
 When a command pipes into a filtering command (`tail`, `head`, `grep`, …),
 the discarded part of the stream never reaches the terminal, the session
-transcript, or pi's truncation temp file. This extension preserves it:
+transcript, or pi's truncation temp file; when it redirects its own output
+into a file (`build > log`), that output never reaches the tool at all.
+This extension preserves both:
 
 - **tee capture** — `cat x | tail -10` is rewritten to
   `cat x | tee <log> | tail -10` before execution, so the full stream lands on
@@ -25,10 +27,12 @@ transcript, or pi's truncation temp file. This extension preserves it:
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,
-  wrapped command, exit code, duration, tee logs, temp file, preview).
-- **live registry** — while a command runs, its tee paths are discoverable at
-  `live/<sha1(toolCallId)>.json` (the aiti-cmd viewer reads this to tail a
-  running command). Finished entries are reclaimed only by the TTL cleanup.
+  wrapped command, exit code, duration, tee logs, redirect logs, temp file,
+  preview).
+- **live registry** — while a command runs, its tee paths and redirect paths
+  are discoverable at `live/<sha1(toolCallId)>.json` (the aiti-cmd viewer reads
+  this to tail a running command, redirected output included). Finished entries
+  are reclaimed only by the TTL cleanup.
 - **`cmd_log_list` tool** — the agent can list this session's captured bash
   outputs (finished and running) with their on-disk log paths, then read a path
   with its own file tool. Each log starts with a `#` comment header and a
@@ -59,10 +63,16 @@ Everything lives under `<pi agent dir>/cmd-logs` (override with
 
 ```
 index/<sessionId>.jsonl   one line per bash call
-outputs/<id>.log          tee captures and persisted pi temp files
-live/<hash>.json          in-flight call: tee paths (TTL-reclaimed)
+outputs/<id>.log          tee captures, persisted pi temp files and copies of
+                          the command's own redirect files (redirect-*.log)
+live/<hash>.json          in-flight call: tee paths + redirect paths
+                          (TTL-reclaimed)
 .last-clean               cleanup marker
 ```
+
+Redirect copies keep the path the command wrote to (`source` in the index
+line), so a viewer can show where a log came from even after the original
+(e.g. a `/tmp` build log) is gone.
 
 Retention: index files 7 days, outputs capped at 500 MB (oldest first, always
 keeping the newest 50 files), live entries 24 h. Cleanup is lazy — it runs at
@@ -85,6 +95,9 @@ Everything after the separator line's newline is the byte-exact captured
 stream, so a binary capture is recovered by cutting there. The command text in
 the comments is line-prefixed with `#`, so it cannot fake the separator: the
 first `---` line is always the real one.
+
+Redirect copies are raw: they are byte-for-byte copies of the file the command
+wrote, with no header and no separator.
 
 ## Configuration
 
