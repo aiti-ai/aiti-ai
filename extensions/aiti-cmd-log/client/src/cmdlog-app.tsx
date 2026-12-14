@@ -401,26 +401,34 @@ function Panel(props: { visible?: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The panel follows the chat's CURRENT session: on mount, when the list
-  // (re)loads, when the user switches chats, and when the dock re-expands.
+  // The panel follows the chat's CURRENT session: on mount, when the chat
+  // actually switches, and when the dock re-expands. A manual pick in the
+  // picker survives running-session snapshots: those fire constantly while the
+  // chat streams and must never force the panel back to the chat session.
+  const chatSessionRef = useRef<string | null>(sessionSnapshot()?.sessionId || null);
   const syncCurrent = (list: any[] | null) => {
     const cur = sessionSnapshot()?.sessionId || null;
+    chatSessionRef.current = cur;
     if (!cur) return;
     if (list && list.some((s: any) => s.id === cur)) setSession(cur);
   };
 
-  const loadSessions = () => {
+  // follow=true (mount / chat switch / dock re-expand) moves to the chat's
+  // session; otherwise the current selection is kept (the Refresh button must
+  // not yank the panel away from what the user picked).
+  const loadSessions = (follow = false) => {
     getJson("/api/extensions/aiti-cmd-log/sessions")
       .then((d) => {
         const list = d.sessions || [];
         setSessions(list);
         setSession((prev: string) => {
-          const cur = sessionSnapshot()?.sessionId || null;
-          if (cur && list.some((s: any) => s.id === cur)) return cur; // follow the chat
+          if (follow) {
+            const cur = sessionSnapshot()?.sessionId || null;
+            if (cur && list.some((s: any) => s.id === cur)) return cur;
+          }
           if (prev && list.some((s: any) => s.id === prev)) return prev; // keep a valid user pick
           return (list[0] && list[0].id) || "";
         });
-        syncCurrent(list);
       })
       .catch((e) => setError(String((e && e.message) || e)));
   };
@@ -432,15 +440,17 @@ function Panel(props: { visible?: boolean }) {
       .catch((e) => setError(String((e && e.message) || e)));
   };
 
-  useEffect(() => { loadSessions(); }, []);
+  useEffect(() => { loadSessions(true); }, []);
   useEffect(() => { setOpenId(null); loadCommands(session); }, [session]);
   // Live follow: the chat switched sessions while the panel is open.
   useEffect(() => {
     const off = subscribeSession((snap: any) => {
       const cur = snap?.sessionId || null;
-      if (!cur || cur === session) return;
-      if (sessions && sessions.some((s: any) => s.id === cur)) { setSession(cur); syncCurrent(sessions); }
-      else loadSessions(); // switch to an unrecorded session → reload (it may appear once recorded)
+      // Same chat: a snapshot (streaming, status change) - never override a pick.
+      if (!cur || cur === chatSessionRef.current) return;
+      chatSessionRef.current = cur;
+      if (sessions && sessions.some((s: any) => s.id === cur)) setSession(cur);
+      else loadSessions(true); // switch to an unrecorded session → reload (it may appear once recorded)
     });
     return () => { try { off?.(); } catch { /* ignore */ } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
