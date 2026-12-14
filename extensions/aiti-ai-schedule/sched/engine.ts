@@ -85,6 +85,10 @@ export class Engine {
   liveSessions = new Map<string, { cwd: string; steer: (t: string) => Promise<void>; startedAt: number }>();
   /** 一次性会话 invoke 的 pending 等待（sessionId → resolve）——由扩展入口把 onAgentSettled 接进来 */
   pendingInvokes = new Map<string, { resolve: (text: string) => void; reject: (e: Error) => void; timer: any }>();
+  /** Sessions that exited on timeout (sessionId → whether they settled after the timeout):
+   *  confirm the old session is no longer running before retrying; abort is not guaranteed
+   *  to take effect, so a blind retry repeats execution and pushes (2026-12-14). */
+  private timedOutSessions = new Map<string, { settled: boolean }>();
   events: EngineEvents;
   /** 结果送达回调（集成方案 §4.3，index.ts startup 注入；内核不感知外部实现） */
   outbound: OutboundFn | null;
@@ -491,7 +495,11 @@ export class Engine {
         const p = e.plan!;
         const r = await this.executePlan(p);
         text = r.text; error = r.error; sessionId = r.sessionId; model = r.model;
-        if (r.error) throw new Error(r.error);
+        if (r.error) {
+          // A session that exited on timeout may still be running: record its sessionId and check before retrying (see the retry pre-check below)
+          if (r.sessionId && /超时/.test(r.error)) (e as any).lastTimedOutSessionId = r.sessionId;
+          throw new Error(r.error);
+        }
       }
     } catch (err: any) {
       // 失败重试 1 次（方案 §5），间隔 60s —— 用简单串行重试（不占并发窗口太久）
@@ -564,6 +572,24 @@ export class Engine {
       setTimeout(async () => {
         (e as any).retryScheduled = false;
         if (!this.entries.has(e.key) || !e.enabled || !this.triggerEnabled()) return;
+        // Pre-check before a timeout retry: never redo while the old session is still running or already finished (otherwise duplicate pushes and side effects).
+        // The next run after a skip is handled by nextRunAt (already advanced to the next slot when triggered).
+        const prevSid = (e as any).lastTimedOutSessionId as string | undefined;
+        if (prevSid) {
+          (e as any).lastTimedOutSessionId = undefined;
+          const st = await this.checkTimedOutSession(prevSid);
+          if (st !== "gone") {
+            const why = st === "running" ? "上次运行仍在执行"
+              : st === "finished" ? "上次运行已在超时后完成"
+              : "无法确认上次运行状态";
+            const msg = why + "（sessionId=" + prevSid + "），跳过重试，等待下一次调度";
+            const skipId = "r_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            this.store.appendRun({ ...base, id: skipId, at: new Date().toISOString(), status: "skipped", ms: 0, error: msg });
+            this.events.emit("run", { targetId: e.key, kind: e.kind, name: e.name, at: new Date().toISOString(), status: "skipped", error: msg });
+            console.log("[aiti-ai-schedule] " + e.name + "：" + msg);
+            return;
+          }
+        }
         try {
           e.running = true;
           const retryStart = Date.now();
@@ -673,6 +699,8 @@ export class Engine {
     const result = await new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingInvokes.delete(sessionId);
+        this.timedOutSessions.set(sessionId, { settled: false });
+        if (this.timedOutSessions.size > 50) this.timedOutSessions.delete(this.timedOutSessions.keys().next().value as string);
         this.abortSession(apiOrigin, basePath, sessionId);
         reject(new Error("一次性会话执行超时（" + Math.round(timeoutMs / 1000) + "s）· sessionId=" + sessionId));
       }, timeoutMs);
@@ -680,6 +708,33 @@ export class Engine {
     }).catch((e) => ({ __err: String(e.message || e) })) as any;
     if (result && result.__err) return { error: result.__err, sessionId };
     return { text: String(result), sessionId, model: data?.model?.modelId || p.model || null };
+  }
+
+  /** Timed-out session state: running=still running; finished=completed after the timeout (or alive but idle); gone=gone, safe to retry; unknown=not found (skip conservatively). */
+  private async checkTimedOutSession(sessionId: string): Promise<"running" | "finished" | "gone" | "unknown"> {
+    const rec = this.timedOutSessions.get(sessionId);
+    this.timedOutSessions.delete(sessionId);
+    if (rec?.settled) return "finished";
+    const apiOrigin = process.env.AITI_AI_SCHEDULE_API_ORIGIN || "http://127.0.0.1:" + (process.env.PORT || "3000");
+    const basePath = process.env.PI_WEB_BASE_PATH || "";
+    const opt = { signal: AbortSignal.timeout(5000) };
+    try {
+      const resp = await fetch(apiOrigin + basePath + "/api/agent/running", opt);
+      if (!resp.ok) return "unknown";
+      const data: any = await resp.json().catch(() => null);
+      const ids: string[] = Array.isArray(data?.runningSessionIds) ? data.runningSessionIds : [];
+      if (ids.includes(sessionId)) return "running";
+      // Not in the running set: check whether the session is still alive (the window where it just ended and has not settled yet)
+      const sr = await fetch(apiOrigin + basePath + "/api/session-backends/" + encodeURIComponent(sessionId), opt);
+      if (sr.status === 404) return "gone";
+      if (!sr.ok) return "unknown";
+      const sd: any = await sr.json().catch(() => null);
+      if (sd?.running) return "running";
+      if (sd?.alive) return "finished"; // alive but not running = just ended/idle; conservatively treat as finished
+      return "gone";
+    } catch {
+      return "unknown";
+    }
   }
 
   /** Timeout kills the one-shot session too (fire-and-forget): engine giving up waiting
@@ -693,6 +748,8 @@ export class Engine {
 
   /** onAgentSettled 接线：resolve 等待中的一次性会话。 */
   settle(sessionId: string, text: string) {
+    const timedOut = this.timedOutSessions.get(sessionId);
+    if (timedOut) timedOut.settled = true; // completed after the timeout → the retry pre-check skips it
     const w = this.pendingInvokes.get(sessionId);
     if (w) {
       clearTimeout(w.timer);
