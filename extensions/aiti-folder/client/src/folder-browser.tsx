@@ -482,7 +482,7 @@ import { folderActions } from "./folder-actions";
 // ── 目录行「+」菜单：对该目录新建文件/文件夹、上传文件/文件夹（目标=该目录，非根）。──
 // 菜单用 fixed 视口定位（树容器 overflow 滚动会裁剪 absolute 弹层）；hovered 传入以在
 // 菜单打开后鼠标移出时保持渲染（否则 onMouseLeave 卸载弹层）。
-function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: string) => void; onRefresh?: () => void; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; t: TFn; root: string; cwd: string; /** Git Review scope: nested-repo rows pass their own dir (plan §3.5); default = open root */ gitScope?: string }) {
+function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: string) => void; onRefresh?: () => void; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; t: TFn; root: string; cwd: string; /** Git Review scope: nested-repo rows pass their own dir (plan §3.5); default = open root */ gitScope?: string; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void }) {
   const { dir, hovered, onChanged, onRefresh, onOpenFile, onAtMention, onTrash, t: tt, root, cwd, gitScope } = props;
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<string | null>(null); // "file" | "folder" | null
@@ -492,7 +492,22 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
   const [renameMode, setRenameMode] = useState(false);
   const [renameName, setRenameName] = useState("");
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const opsRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null), dirRef = useRef<HTMLInputElement | null>(null);
+  // Right-click on the row: the same menu, anchored at the pointer.
+  useEffect(() => {
+    const a = props.anchor;
+    if (!a) return;
+    const menuWidth = 230, mh = 400;
+    const left = Math.max(8, Math.min(a.x, window.innerWidth - menuWidth - 8));
+    const overflowDown = a.y + 4 + mh > window.innerHeight;
+    const overflowUp = a.y - mh - 4 < 0;
+    const top = overflowDown && !overflowUp ? Math.max(8, a.y - mh - 4) : overflowDown && overflowUp ? 8 : a.y + 4;
+    const zf = opsRef.current ? zoomFactorOf(opsRef.current) : 1;
+    setPos({ left: left / zf, top: top / zf });
+    setOpen(true);
+    props.onAnchorConsumed?.();
+  }, [props.anchor]);
   useEffect(()=>{ if(!open) return; const h=(e:any)=>{ if(!(e.target as Element).closest?.("[data-dirops]")) setOpen(false); }; const w=()=>setOpen(false); document.addEventListener("mousedown",h); document.addEventListener("wheel", w, {passive:true} as any); return ()=>{ document.removeEventListener("mousedown",h); document.removeEventListener("wheel", w); }; }, [open]);
   const doCreate = async ()=>{
     const n = name.trim(); if(!n||!kind||busy) return;
@@ -587,7 +602,7 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
   };
   const visible = hovered || open || !!transfer;
   return (
-    <div data-dirops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, zIndex:40, display: visible?undefined:"none" }}>
+    <div ref={opsRef} data-dirops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, zIndex:40, display: visible?undefined:"none" }}>
       <button type="button" onClick={toggle} title={tt("files.rename")+" / "+tt("files.insertPath")+" / "+tt("files.download")+" / "+tt("files.trash")+" / "+tt("files.newFile")}
         style={{ width:24, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background: open?"var(--bg-selected)":"var(--bg-panel)", color: open?"var(--accent)":"var(--text-dim)", cursor:"pointer", fontSize:14, fontWeight:700, lineHeight:1, transition:"color 0.12s, background 0.12s" }}>⋮</button>
       {open ? (
@@ -670,9 +685,24 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
 
 // ── 文件行操作区（与文件夹 DirOpsMenu 同款：大屏悬停显示操作按钮；小屏无悬停→点击后部等效悬停，
 // 再点「+」展开菜单。点击文件名仍开文件；点击操作区不冒泡到行）。
-function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string }) {
+function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void }) {
   const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, staged, gitOp, onRequestDiscard, gitScope } = props;
   const [open, setOpen] = useState(false); const [pos, setPos] = useState<{left:number;top:number}|null>(null);
+  const opsRef = useRef<HTMLDivElement | null>(null);
+  // Right-click on the row: the same menu, anchored at the pointer.
+  useEffect(() => {
+    const a = props.anchor;
+    if (!a) return;
+    const menuWidth = 230, mh = 360;
+    const left = Math.max(8, Math.min(a.x, window.innerWidth - menuWidth - 8));
+    const overflowDown = a.y + 4 + mh > window.innerHeight;
+    const overflowUp = a.y - mh - 4 < 0;
+    const top = overflowDown && !overflowUp ? Math.max(8, a.y - mh - 4) : overflowDown && overflowUp ? 8 : a.y + 4;
+    const zf = opsRef.current ? zoomFactorOf(opsRef.current) : 1;
+    setPos({ left: left / zf, top: top / zf });
+    setOpen(true);
+    props.onAnchorConsumed?.();
+  }, [props.anchor]);
   const [renameMode, setRenameMode] = useState(false);
   const [renameName, setRenameName] = useState("");
   const [msg, setMsg] = useState<any>(null);
@@ -713,7 +743,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
   const doRenameFile = async ()=>{ const n=renameName.trim(); if(!n||!renameMode) return; try{ const r=await fetch(apiUrl("/api/extensions/aiti-folder/rename"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:filePath,newName:n})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok){ void uiAlert({ message: d.error || ("HTTP " + r.status), kind: "error" }); return; } setRenameMode(false); setRenameName(""); setOpen(false); onRefresh && onRefresh(); }catch(e:any){ void uiAlert({ message: e && e.message ? e.message : String(e), kind: "error" }); } };
   const visible = hovered || open || !!transfer;
   return (
-    <div data-fileops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, display:"flex", alignItems:"center", gap:3, zIndex:40, visibility:visible?"visible":"hidden" }}>
+    <div ref={opsRef} data-fileops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, display:"flex", alignItems:"center", gap:3, zIndex:40, visibility:visible?"visible":"hidden" }}>
       {!quickOnly && onAtMention ? <button onClick={e=>{e.stopPropagation(); handleAt();}} title={tt("files.insertPathTitle")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}>@</button> : null}
       {!quickOnly && onTrash ? <button onClick={e=>{e.stopPropagation(); handleTrash();}} title={tt("files.trash")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--danger, #ef4444)", cursor:"pointer", lineHeight:1, flexShrink:0 }}><MiTrash/></button> : null}
       {!quickOnly ? <button onClick={()=>doDownload()} title={tt("files.download")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}><MiDownload/></button> : null}
@@ -823,6 +853,7 @@ function BucketHead(p: { label: string; count: number; batches?: Array<{ id: str
 function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (x: { path: string; name: string; isDir: boolean }) => void; t: TFn; onRefresh: () => void; staged?: boolean; untracked?: boolean; onGitIgnore?: (rel: string) => void; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope (nested repo files = nested dir; default = open root) */ gitScope?: string }) {
   const { st, root, cwd, onOpenFile, onAtMention, onTrash, t: tt, onRefresh, staged, untracked, onGitIgnore, gitOp, onRequestDiscard } = o;
   const [hovered, setHovered] = useState(false);
+  const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
   const rel = relFromBase(st.filePath, root) || st.filePath;
   // Width-aware relative path label (same fit-to-width scheme as the tree rows).
   const [relLabel, relLabelRef] = useFitLabel(rel, "path");
@@ -834,6 +865,7 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
   return (
     <div onClick={()=>onOpenFile(st.filePath)} title={st.filePath}
       onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
+      onContextMenu={(e:any)=>{ e.preventDefault(); e.stopPropagation(); setHovered(true); setCtxAnchor({ x: e.clientX, y: e.clientY }); }}
       style={{ position:"relative", display:"flex", alignItems:"center", gap:6, paddingLeft:10, paddingRight:8, height:24, cursor:"pointer", borderRadius:4, userSelect:"none", background:hovered?"var(--bg-hover)":"transparent" }}>
       <GitBadge status={st} t={tt} />
       <span ref={relLabelRef} style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{relLabel}</span>
@@ -845,7 +877,7 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
           {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : ct("git.discardConfirm", { path: rel }); if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run: () => { if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } } }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } }); } }, "ds", "#d6a84b")}
         </span>
       ) : null}
-      <FileOpsMenu filePath={st.filePath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} />
+      <FileOpsMenu filePath={st.filePath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} />
     </div>
   );
 }
@@ -1322,6 +1354,8 @@ function TreeNode(o: any) {
   const [loading, setLoading] = useState(false);
   const childWindow = useTreeWindow(children, node.fullPath);
   const [hovered, setHovered] = useState(false);
+  // Right-click point: the row's own ⋮ menu opens there (same items as the hover menu).
+  const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
   // Width-aware name label: full name while it fits the actual span width; the
   // head+…+tail fit search only kicks in when the text really overflows.
   const [nameLabel, nameLabelRef] = useFitLabel(node.name, "name");
@@ -1401,6 +1435,7 @@ function TreeNode(o: any) {
   return (
     <div key="row">
       <div key="row-inner" data-file-node={node.fullPath} onClick={node.isDir?handleClick:handleRowClick} onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
+        onContextMenu={(e:any)=>{ e.preventDefault(); e.stopPropagation(); setHovered(true); setCtxAnchor({ x: e.clientX, y: e.clientY }); }}
         draggable={!node.isDir}
         onDragStart={(e:any)=>{ try { e.dataTransfer.setData("text/plain", buildAtText(node.fullPath) + " "); e.dataTransfer.setData("application/x-aiti-file-path", node.fullPath); e.dataTransfer.effectAllowed = "copyLink"; } catch { /* noop */ } }}
         style={{ position:"relative", display:"flex", alignItems:"center", gap:4, paddingLeft:8+depth*14, paddingRight:8, height:24, cursor:"pointer", background: node.fullPath===hlPath ? "rgba(79,142,247,0.18)" : (selSelected?"rgba(79,142,247,0.10)":(hovered?"var(--bg-hover)":"transparent")), borderRadius:4, userSelect:"none" }}>
@@ -1422,7 +1457,7 @@ function TreeNode(o: any) {
             <span style={{width:6,height:6,borderRadius:"50%",background:"#d6a84b"}} />
           </span>
         ) : null}
-        {(node.isDir) ? <DirOpsMenu dir={node.fullPath} hovered={hovered} onChanged={handleChanged} onRefresh={handleRefreshTree} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} t={tt} root={root} cwd={cwd} gitScope={myScope} /> : null}
+        {(node.isDir) ? <DirOpsMenu dir={node.fullPath} hovered={hovered} onChanged={handleChanged} onRefresh={handleRefreshTree} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} t={tt} root={root} cwd={cwd} gitScope={myScope} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} /> : null}
         {(node.isDir && hovered) ? (
           <button onClick={e=>{e.stopPropagation(); handleRefreshTree();}} title={tt("files.refresh")} aria-label={tt("files.refresh")}
             style={{position:"absolute",right:128,top:"50%",transform:"translateY(-50%)",display:"flex",alignItems:"center",justifyContent:"center",height:20,width:22,padding:0,background:"var(--bg-panel)",border:"1px solid var(--border)",borderRadius:4,color:"var(--text-muted)",cursor:"pointer"}}><MiRefresh/></button>
@@ -1439,7 +1474,7 @@ function TreeNode(o: any) {
           <button onClick={e=>{e.stopPropagation(); onOpenFolder(node.fullPath, node.name);}} title={tt("files.openInPanel")}
             style={{position:"absolute",right:32,top:"50%",transform:"translateY(-50%)",display:"flex",alignItems:"center",justifyContent:"center",height:20,padding:"0 8px",background:"var(--bg-panel)",border:"1px solid var(--border)",borderRadius:4,color:"var(--accent)",cursor:"pointer",fontSize:11,fontWeight:600,whiteSpace:"nowrap"}}>{tt("files.open")}</button>
         ) : null}
-        {(!node.isDir && (onAtMention||onTrash)) ? <FileOpsMenu filePath={node.fullPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={handleChanged} gitScope={parentGitScope} /> : null}
+        {(!node.isDir && (onAtMention||onTrash)) ? <FileOpsMenu filePath={node.fullPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={handleChanged} gitScope={parentGitScope} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} /> : null}
       </div>
       {/* Nested git repo chip + inline changes section (mounted when the parent scan flagged this dir) */}
       {(node.isDir && isGitRepo) ? (

@@ -1085,18 +1085,29 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const buildMessageMenu = useCallback((): ContextMenuTriggerTarget | null => {
     const target = messageMenuTarget.current;
     if (!target) return null;
-    const { message, entryId, forkEntryId, branchPointId, element } = target;
+    const { message, entryId, forkEntryId, element } = target;
     const text = contextMenuText(message);
     const selection = currentSelectionText().trim();
     const sid = sessionIdRef.current ?? session?.id;
     const items: SidebarMenuItem[] = [];
-    if (text) {
-      items.push({ type: "item", id: "copy-message", label: t("ctx.message.copy"), onSelect: () => { void copyText(text); } });
+    // The hover action row is the single source of message actions (the host's
+    // copy / edit / fork and every extension's): the menu lists the same
+    // buttons and presses them, so the two sets can never drift.
+    const seen = new Set<string>();
+    for (const button of Array.from(element.querySelectorAll<HTMLButtonElement>("[data-message-actions] button"))) {
+      if (button.disabled) continue;
+      const label = (button.getAttribute("aria-label") ?? button.title ?? button.textContent ?? "").trim().replace(/\s+/g, " ");
+      if (!label || seen.has(label.toLowerCase())) continue;
+      seen.add(label.toLowerCase());
+      items.push({ type: "item", id: `hover-${items.length}`, label, onSelect: () => button.click() });
     }
+    // Actions the hover row does not offer.
     if (selection) {
       items.push({ type: "item", id: "copy-selection", label: t("ctx.message.copySelection"), onSelect: () => { void copyText(selection); } });
     }
-    if (chatInputRef?.current) {
+    // The hover row may already offer a quote action (under its own label).
+    const hoverHasQuote = [...seen].some((label) => label.includes("quote"));
+    if (chatInputRef?.current && (selection || text) && !hoverHasQuote) {
       items.push({
         type: "item",
         id: "quote",
@@ -1104,31 +1115,30 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         onSelect: () => chatInputRef.current?.insertQuote(buildQuotedSelection(selection || text)),
       });
     }
-    if (message.role === "user") {
-      const canEditFromHere = !sessionBusy && !isNew && (sessionCap("navigateTree") || sessionCap("fork"));
-      if (canEditFromHere && entryId) {
-        items.push({ type: "item", id: "edit-from-here", label: t("ctx.message.editHere"), onSelect: () => { void handleEditFromHereMark(entryId, message, branchPointId); } });
-      }
+    if (message.role === "user" && onAskInNewChat && entryId && sid) {
+      items.push({ type: "item", id: "ask-new-chat", label: t("ctx.message.askNewChat"), onSelect: () => { void onAskInNewChat(selection || text, sid, entryId); } });
+    }
+    // No hover row (a tool-only reply, the streaming tail): keep the basics.
+    if (items.length === 0 && text) {
+      items.push({ type: "item", id: "copy-message", label: t("ctx.message.copy"), onSelect: () => { void copyText(text); } });
+    }
+    if (items.length === 0) {
       const forkAt = forkEntryId ?? entryId;
-      if (!isNew && sessionCap("fork") && forkAt) {
-        items.push({ type: "item", id: "fork", label: t("ctx.message.fork"), onSelect: () => forkFromMessage(forkAt, message) });
+      if (forkAt && !isNew && sessionCap("fork")) {
+        items.push({
+          type: "item",
+          id: "fork",
+          label: t("ctx.message.fork"),
+          onSelect: () => {
+            if (message.role === "user") forkFromMessage(forkAt, message);
+            else void runColdAction(forkAt, (mapped) => { void handleFork(mapped, { value: "", images: [] }); return true; });
+          },
+        });
       }
-      if (onAskInNewChat && entryId && sid) {
-        items.push({ type: "item", id: "ask-new-chat", label: t("ctx.message.askNewChat"), onSelect: () => { void onAskInNewChat(selection || text, sid, entryId); } });
-      }
-    } else if (entryId && !isNew && sessionCap("fork")) {
-      // An assistant entry forks at itself: the new session keeps the reply and
-      // opens an empty composer after it.
-      items.push({
-        type: "item",
-        id: "fork",
-        label: t("ctx.message.fork"),
-        onSelect: () => { void runColdAction(entryId, (mapped) => { void handleFork(mapped, { value: "", images: [] }); return true; }); },
-      });
     }
     if (items.length === 0) return null;
     return { items, opts: { ariaLabel: t("ctx.aria.message"), surface: "message", element } };
-  }, [t, chatInputRef, sessionIdRef, session?.id, sessionBusy, isNew, sessionCap, handleEditFromHereMark, forkFromMessage, onAskInNewChat, runColdAction, handleFork]);
+  }, [t, chatInputRef, sessionIdRef, session?.id, onAskInNewChat, isNew, sessionCap, forkFromMessage, runColdAction, handleFork]);
   const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu);
 
   // Send: with a pending marker, rewind the session first (the point where it actually

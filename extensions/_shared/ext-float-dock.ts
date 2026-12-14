@@ -358,14 +358,16 @@ export function DockBody(props: {
   // The ⋮ main menu / ⇱ position menu share one fixed popup (v3: menus can be long —
   // maxHeight+overflowY; inner scrolling is exempt from "any container scroll closes";
   // outside mousedown / outside scroll still close).
-  const [menu, setMenu] = useState<{ kind: "position" | "main"; anchor: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ kind: "position" | "main" | "context"; anchor: HTMLElement; /** Right-click: the popup hangs at the pointer, not beside the anchor. */ point?: { x: number; y: number } } | null>(null);
   const [menuEl, setMenuEl] = useState<HTMLElement | null>(null);
   const [menuBtnEl, setMenuBtnEl] = useState<HTMLElement | null>(null);
   const [posBtnEl, setPosBtnEl] = useState<HTMLElement | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   useEffect(() => {
     if (!menu || !menuEl || !menu.anchor) return;
-    const b = menu.anchor.getBoundingClientRect();
+    const b = menu.point
+      ? ({ left: menu.point.x, top: menu.point.y, right: menu.point.x, bottom: menu.point.y } as DOMRect)
+      : menu.anchor.getBoundingClientRect();
     const m = menuEl.getBoundingClientRect();
     const gap = 4, pad = 8;
     let top = b.bottom + gap;
@@ -462,7 +464,11 @@ export function DockBody(props: {
       style: { position: "absolute" as const, top: -5, right: -4, fontSize: 9, lineHeight: "13px", color: "var(--text-muted, #888)", background: "var(--bg-panel, #1a1a1a)", border: "1px solid var(--border, #444)", borderRadius: 7, padding: "0 3px" },
     }, String(a.badge)) : null);
   // ── ⋮ main menu (three sections: tools overflow / content-registered menu items / block operations) ──
-  const buildMainMenu = (): DockMenuRow[] => {
+  // The block close item, shared verbatim by the ⋮ menu and the right-click menu.
+  const closeRow = (): DockMenuRow => ({ type: "item", label: menuWord("close"), icon: dockIconEl("x", 13), run: () => (props.onClose ? props.onClose() : closePanel(itemKey)) });
+  const canClose = kind === "dockable" && chrome === "section" && props.hideCloseItem !== true;
+  const buildMainMenu = (opts?: { includeClose?: boolean }): DockMenuRow[] => {
+    const includeClose = opts?.includeClose !== false;
     const out: DockMenuRow[] = [];
     // "Move" icon-row builder (optional pin button first): when menuItems carry a
     // moveRow slot, insert there (moved up); otherwise fall back to the block section's
@@ -519,8 +525,8 @@ export function DockBody(props: {
     if (Array.isArray(props.extraMenuItems)) {
       for (const m of props.extraMenuItems) ops.push({ type: "item", label: m.label, icon: m.icon, hint: m.hint, active: m.active, alwaysRun: m.alwaysRun, run: m.run });
     }
-    if (kind === "dockable" && chrome === "section" && props.hideCloseItem !== true) {
-      ops.push({ type: "item", label: menuWord("close"), icon: dockIconEl("x", 13), run: () => (props.onClose ? props.onClose() : closePanel(itemKey)) });
+    if (includeClose && canClose) {
+      ops.push(closeRow());
     }
     if (ops.length > 0) {
       if (out.length > 0) out.push({ type: "sep" });
@@ -529,12 +535,27 @@ export function DockBody(props: {
     }
     return out;
   };
-  const positionRows: DockMenuRow[] = menu?.kind === "position"
+  const positionRows: DockMenuRow[] = (menu?.kind === "position" || menu?.kind === "context")
     // v5 icon row (plan §3.4): unified model (float → each dock position) + one row of
     // unambiguous zone icons
     ? [{ type: "icons" as const, label: menuWord("zones"), items: positionMenuModel(itemKey, allZones, defaultZone, state, { onNewWindow: props.onNewWindow }) }]
     : [];
-  const menuRows: DockMenuRow[] = menu?.kind === "position" ? positionRows : (menu?.kind === "main" ? buildMainMenu() : []);
+  // Right-click fusion (user ruling): dock zones first, close second, then the ⋮
+  // menu's own rows unchanged — one menu, never poorer than the ⋮ it replaces.
+  const contextRows: DockMenuRow[] = menu?.kind === "context" ? (() => {
+    const out: DockMenuRow[] = [];
+    if (showDetach) {
+      // The zones icons row carries its own label (same row as the ⇱ menu).
+      out.push(...positionRows);
+      out.push({ type: "sep" });
+    }
+    if (canClose) {
+      out.push(closeRow());
+      out.push({ type: "sep" });
+    }
+    return out.concat(buildMainMenu({ includeClose: false }));
+  })() : [];
+  const menuRows: DockMenuRow[] = menu?.kind === "position" ? positionRows : (menu?.kind === "main" ? buildMainMenu() : contextRows);
   const renderMenuRow = (it: DockMenuRow, i: number) => {
     if (it.type === "sep") return h("div", { key: `sep-${i}`, style: { height: 1, background: "var(--border, #444)", margin: "3px 4px", opacity: 0.7, flexShrink: 0 } });
     if (it.type === "head") return h("div", { key: `head-${i}`, style: { fontSize: 10, color: "var(--text-dim, #888)", fontWeight: 600, padding: "4px 10px 2px", letterSpacing: 0.3, userSelect: "none", whiteSpace: "nowrap" as const } }, it.label);
@@ -604,7 +625,7 @@ export function DockBody(props: {
     style: {
       position: "fixed", zIndex: 2147483600, background: "var(--bg-panel, #1a1a1a)",
       border: "1px solid var(--border, #444)", borderRadius: 8, padding: 4, display: "flex", flexDirection: "column", gap: 2,
-      boxShadow: "0 8px 24px rgba(0,0,0,0.4)", minWidth: menu?.kind === "position" ? 190 : 150,
+      boxShadow: "0 8px 24px rgba(0,0,0,0.4)", minWidth: menu?.kind === "main" ? 150 : 190,
       // Width cap (420px) below the viewport cap: one long label row must wrap, not
       // stretch the popup into a banner across the main area.
       maxWidth: "min(calc(100vw - 16px), 420px)",
@@ -667,7 +688,7 @@ export function DockBody(props: {
     const r = el.getBoundingClientRect();
     requestBlockDrop(dragged, blockKey, (e.clientY - r.top) < r.height / 2);
   };
-  const headerProps: any = { ref: setHeaderEl, style: { display: "flex", alignItems: "center", gap: 4, padding: "4px 8px", borderBottom: "1px solid var(--border, #333)", flexShrink: 0, minWidth: 0 }, onClick: (e: any) => { if (e.target && typeof e.target.closest === "function" && e.target.closest("button")) return; toggleCollapsed(); } };
+  const headerProps: any = { ref: setHeaderEl, style: { display: "flex", alignItems: "center", gap: 4, padding: "4px 8px", borderBottom: "1px solid var(--border, #333)", flexShrink: 0, minWidth: 0 }, onClick: (e: any) => { if (e.target && typeof e.target.closest === "function" && e.target.closest("button")) return; toggleCollapsed(); }, onContextMenu: (e: any) => { e.preventDefault(); e.stopPropagation(); setMenuPos(null); setMenu({ kind: "context", anchor: (menuBtnEl ?? e.currentTarget) as HTMLElement, point: { x: e.clientX, y: e.clientY } }); } };
   if (chrome === "section" && kind !== "reserved") {
     // Drag handle only for dockable blocks (reserved = fixed-order resident blocks, e.g.
     // projects: no "drag to reorder" tooltip, not a drag handle; click-to-collapse unaffected).
@@ -734,11 +755,11 @@ export function DockBody(props: {
         menu?.kind === "position" ? menuNode as ReactNode : null,
       ) : null,
       h("span", { style: { position: "relative", display: "inline-flex", flexShrink: 0 } },
-        h("button", { ref: setMenuBtnEl, type: "button", title: menuWord("actions"), "aria-label": menuWord("actions"), "aria-haspopup": "menu", "aria-expanded": menu?.kind === "main" ? "true" : "false",
+        h("button", { ref: setMenuBtnEl, type: "button", title: menuWord("actions"), "aria-label": menuWord("actions"), "aria-haspopup": "menu", "aria-expanded": menu?.kind === "main" || menu?.kind === "context" ? "true" : "false",
           style: { ...btnBase, fontSize: 12, fontWeight: 700 },
-          onClick: () => { if (menu?.kind === "main") { setMenu(null); } else { setMenuPos(null); setMenu({ kind: "main", anchor: menuBtnEl! }); } },
-          onKeyDown: (e: any) => { if (e.key === "Escape" && menu?.kind === "main") setMenu(null); } }, "⋮"),
-        menu?.kind === "main" ? menuNode as ReactNode : null,
+          onClick: () => { if (menu?.kind === "main" || menu?.kind === "context") { setMenu(null); } else { setMenuPos(null); setMenu({ kind: "main", anchor: menuBtnEl! }); } },
+          onKeyDown: (e: any) => { if (e.key === "Escape" && (menu?.kind === "main" || menu?.kind === "context")) setMenu(null); } }, "⋮"),
+        (menu?.kind === "main" || menu?.kind === "context") ? menuNode as ReactNode : null,
       ),
     ),
     (!collapsed || keepAlive) && h("div", { style: { flex: collapsed ? "0 0 0" : 1, minHeight: 0, overflow: "hidden", display: collapsed ? "none" : "flex", flexDirection: "column" } }, children),

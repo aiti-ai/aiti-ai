@@ -43,6 +43,8 @@ import { DelimitedTable } from "./DelimitedTable.tsx";
 import { FrontmatterCard } from "./FrontmatterCard.tsx";
 import { FileTextEditor } from "./FileTextEditor.tsx";
 import { copyText } from "@/lib/clipboard";
+import { useContextMenu } from "./ContextMenu.tsx";
+import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import {
   endFileDraft,
   getFileDraft,
@@ -1827,6 +1829,8 @@ function TextFileViewer({
   const initialScrollTop = initialState?.scrollTop ?? 0;
   const initialScrollLeft = initialState?.scrollLeft ?? 0;
   const [displayMode, setDisplayMode] = useState<DisplayMode>(requestedInitialDisplayMode);
+  // Right-click on the viewer toolbar: its own actions as menu items (same handlers).
+  const fileToolbarMenu = useContextMenu();
   const [wrapLines, setWrapLines] = useState(initialWrapLines);
   const [watching, setWatching] = useState(false);
   // Connection-pool starvation yields (anti-deadlock): starved/epoch are watch-effect deps; see useConnStarvation
@@ -2531,6 +2535,46 @@ function TextFileViewer({
     <div className="file-viewer-shell" style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", position: "relative" }}>
       <div
         className="file-viewer-toolbar"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          const items: SidebarMenuItem[] = [];
+          for (const mode of displayModes) {
+            items.push({
+              type: "item",
+              id: `mode-${mode}`,
+              label: DISPLAY_MODE_LABELS[mode],
+              checked: effectiveDisplayMode === mode,
+              onSelect: () => updateDisplayMode(mode),
+            });
+          }
+          if (editing) {
+            items.push({ type: "separator", id: "sep-edit" });
+            items.push({ type: "item", id: "save", label: t("files.save"), disabled: saving || changedOnDisk, disabledReason: changedOnDisk ? t("files.changedOnDisk") : undefined, onSelect: () => void saveDraft() });
+            items.push({ type: "item", id: "cancel-edit", label: t("files.cancelEdit"), onSelect: cancelEditing });
+          } else if (!isBinary && !isDeletedDiff && data?.edit) {
+            items.push({ type: "separator", id: "sep-edit" });
+            items.push({ type: "item", id: "edit", label: t("files.edit"), disabled: !data.edit.editable, disabledReason: data.edit.editable ? undefined : t(NOT_EDITABLE_KEYS[data.edit.reason]), onSelect: startEditing });
+          }
+          items.push({ type: "separator", id: "sep-misc" });
+          if ((editing || effectiveDisplayMode === "source" || (effectiveDisplayMode === "diff" && diffLayout === "stacked")) && !isBinary) {
+            items.push({ type: "item", id: "wrap", label: wrapLines ? t("i18n.disableWrap") : t("i18n.enableWrap"), onSelect: toggleWrapLines });
+          }
+          if (onAtMention) {
+            items.push({ type: "item", id: "mention", label: t("files.insertPath"), onSelect: () => onAtMention(getRelativeFilePath(filePath, cwd), false) });
+          }
+          items.push({ type: "item", id: "copy-path", label: t("ctx.file.copyPath"), onSelect: () => { void copyText(filePath); } });
+          items.push({
+            type: "item",
+            id: "timeline",
+            label: t("files.timelineTitle"),
+            onSelect: () => {
+              try {
+                window.dispatchEvent(new CustomEvent("aiti-git-trace-open", { detail: { kind: "timeline", data: { sessionId: sourceSessionId || undefined, view: "file", file: filePath } } }));
+              } catch { /* noop */ }
+            },
+          });
+          fileToolbarMenu.open({ clientX: event.clientX, clientY: event.clientY }, items, { ariaLabel: t("ctx.aria.file"), surface: "file-toolbar", element: event.currentTarget });
+        }}
         style={{
           display: "flex",
           alignItems: "center",
@@ -2543,6 +2587,7 @@ function TextFileViewer({
           flexShrink: 0,
         }}
       >
+        {fileToolbarMenu.element}
         <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
           {getRelativeFilePath(filePath, cwd)}
         </span>
