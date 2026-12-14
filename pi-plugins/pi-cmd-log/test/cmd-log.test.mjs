@@ -414,3 +414,19 @@ test("tool hooks: a redirected command is indexed with a persisted redirect log"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("redirect: a literal cd in the command moves relative targets", () => {
+  assert.deepEqual(redirectTargets("cd /tmp && make > out.log", "/work"), ["/tmp/out.log"]);
+  assert.deepEqual(redirectTargets("cd sub; make > out.log", "/work"), ["/work/sub/out.log"]);
+  assert.deepEqual(redirectTargets("cd .. && make > out.log", "/work/sub"), ["/work/out.log"]);
+  assert.deepEqual(redirectTargets("cd ~ && make > out.log", "/work"), [join(process.env.HOME || "", "out.log")]);
+  assert.deepEqual(redirectTargets("cd /tmp && make > /abs.log", "/work"), ["/abs.log"]);
+  // subshell / command substitution keep their cd to themselves
+  assert.deepEqual(redirectTargets("(cd sub && make > out.log); make > other.log", "/work"), ["/work/sub/out.log", "/work/other.log"]);
+  assert.deepEqual(redirectTargets("echo $(cd /tmp && make > x.log)", "/work"), ["/tmp/x.log"]);
+  // an unresolvable cd: relative target skipped, absolute kept
+  assert.deepEqual(redirectTargets("cd $DIR && make > out.log", "/work"), []);
+  assert.deepEqual(redirectTargets("cd $DIR && make > /abs.log", "/work"), ["/abs.log"]);
+  // cd without an argument goes home
+  assert.deepEqual(redirectTargets("cd; make > out.log", "/work"), [join(process.env.HOME || "", "out.log")]);
+});
