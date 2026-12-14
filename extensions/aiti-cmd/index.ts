@@ -18,15 +18,11 @@ import { createRunner, type RunOptions } from "./runner.js";
 import { createPiCommands } from "./pi-commands.js";
 import { fullLogStream, readIncrement, readWindow, resolveSource, type FullLogRef } from "./full-log.js";
 import { randomBytes } from "node:crypto";
-import { watch } from "node:fs";
-import { dirname } from "node:path";
 
 let audit: ReturnType<typeof createAudit> | null = null;
 let store: ReturnType<typeof createStore> | null = null;
 let runner: ReturnType<typeof createRunner> | null = null;
 let piCommands: ReturnType<typeof createPiCommands> | null = null;
-/** fs.watch handles per command (follow mode); closed on entry end and shutdown/reload. */
-const fullLogWatchers = new Map<string, Map<string, ReturnType<typeof watch>>>();
 // 数据目录（startup 捕获，api 处统一引用，不裸读 ctx.*）——新旧 core 双轨（过渡期）：
 // 新 core = configDir（持久）+ cacheDir（可重建）；旧 core（如 prod 未同步）只有 dataDir。
 // 取值序 configDir → dataDir：新 core 上 dataDir 属性「访问即抛」，configDir 在前短路绝不触它。
@@ -1175,9 +1171,8 @@ export default {
       if (typeof (runner as { reattach?: () => Promise<number> }).reattach === "function") {
         void runner.reattach().then((n) => { if (n) console.log("[aiti-cmd] 重新接管 " + n + " 个 detached 终端会话"); }).catch(() => {});
       }
-      // Follow mode: read positions per command/tee file, advanced by fs.watch on the
-      // files (the model-visible stream does not tick while e.g. `tail -25` buffers it)
-      // and by output events; frames ride the existing cmd-{id} topic.
+      // Follow mode: read positions per command/tee file, advanced when an output event
+      // arrives (the existing cmd-{id} stream is the clock; no watcher, no new topic).
       // Frames publish through the RAW bus on purpose: the follower window is rendered by
       // the aiti-cmd-log extension, which cannot participate in this extension's internal
       // /alive heartbeat contract (a stale entry from a closed inline view would mute the
@@ -1191,48 +1186,8 @@ export default {
       };
       const fullLogOffsets = new Map<string, Map<string, number>>();
       const fullLogPumping = new Set<string>();
-      // A pump requested while another is reading (bursty output, or a watch
-      // event landing mid-read) re-runs once instead of being dropped.
-      const fullLogDirty = new Set<string>();
-      // fs.watch per command path: the model-visible stream does NOT tick while
-      // a filter such as `tail -25` buffers it, so output events alone cannot
-      // drive the follow of exactly the commands this feature exists for.
-      const closeFullLogWatchers = (id: string) => {
-        const watched = fullLogWatchers.get(id);
-        if (!watched) return;
-        for (const w of watched.values()) { try { w.close(); } catch { /* already gone */ } }
-        fullLogWatchers.delete(id);
-      };
-      const watchFullLogSources = (id: string, paths: string[]) => {
-        let watched = fullLogWatchers.get(id);
-        if (!watched) { watched = new Map(); fullLogWatchers.set(id, watched); }
-        const map = watched;
-        for (const path of paths) {
-          if (map.has(path)) continue;
-          try {
-            const w = watch(path, () => { void pumpFullLog(id); });
-            w.on?.("error", () => { try { w.close(); } catch {} map.delete(path); });
-            map.set(path, w);
-            continue;
-          } catch { /* not created yet */ }
-          // A redirect target appears only when the command opens it: watch its
-          // directory until then, then swap to the file itself.
-          const dirKey = `dir:${dirname(path)}`;
-          if (map.has(dirKey)) continue;
-          try {
-            const w = watch(dirname(path), () => {
-              try { w.close(); } catch {}
-              map.delete(dirKey);
-              watchFullLogSources(id, paths);
-            });
-            w.on?.("error", () => { try { w.close(); } catch {} map.delete(dirKey); });
-            map.set(dirKey, w);
-          } catch { /* nothing to watch */ }
-        }
-      };
       const pumpFullLog = async (id: string) => {
-        if (!piCommands) return;
-        if (fullLogPumping.has(id)) { fullLogDirty.add(id); return; }
+        if (!piCommands || fullLogPumping.has(id)) return;
         fullLogPumping.add(id);
         try {
           const snap = piCommands.get(id, true);
@@ -1240,25 +1195,14 @@ export default {
           const ref: FullLogRef = { id, sessionId: String(snap.sessionId ?? ""), memoryText: "", running: snap.status === "running" };
           const source = await resolveSource(ref);
           if (!source.paths.length) return;
-          watchFullLogSources(id, source.paths);
           let offsets = fullLogOffsets.get(id);
           if (!offsets) { offsets = new Map(); fullLogOffsets.set(id, offsets); }
           for (const frame of await readIncrement(source.paths, offsets)) {
             rawBusPublish(`cmd-${id}`, { evt: "fulllog", path: frame.path, offset: frame.offset, data: frame.data });
           }
-        } catch { /* follow is best effort */ } finally {
-          fullLogPumping.delete(id);
-          if (fullLogDirty.delete(id)) void pumpFullLog(id);
-        }
+        } catch { /* follow is best effort */ } finally { fullLogPumping.delete(id); }
       };
-      piCommands = createPiCommands(publish, {
-        // Start following at command start: the model-visible stream does not tick
-        // while a filter like `tail -25` buffers it, so output events alone would
-        // attach nothing for exactly the commands worth following.
-        onEntryStart: (id) => { void pumpFullLog(id); },
-        onOutput: pumpFullLog,
-        onEntryEnd: (id) => { fullLogOffsets.delete(id); closeFullLogWatchers(id); },
-      });
+      piCommands = createPiCommands(publish, { onOutput: pumpFullLog, onEntryEnd: (id) => fullLogOffsets.delete(id) });
       piCommands.lateCatchUp(); // 扩展加载晚于 wrapper 创建：扫 registry 补订阅存量会话
 
       // 统一集成锚点（aiti-cmd-exec-integration-plan.md §3.2，对齐 codebuddy §9.3）：进程内共享
@@ -1311,10 +1255,6 @@ export default {
       console.log("[aiti-cmd] 就绪：node-pty=" + (runner.diag().nodePty ? "可用" : "降级 script") + " · 保留 " + audit.retentionDays + " 天 · configDir=" + dirCfg);
     },
     shutdown() {
-      try {
-        for (const watched of fullLogWatchers.values()) for (const w of watched.values()) { try { w.close(); } catch { /* already gone */ } }
-        fullLogWatchers.clear();
-      } catch { /* shutdown must not throw */ }
       try { piCommands?.dispose(); } catch {}
       audit = null; store = null; runner = null; piCommands = null;
     },
