@@ -2104,8 +2104,12 @@ async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerCo
     service.manager = "systemd";
     service.name = form.serviceName;
   } else if (cli) {
+    // The restart spawns the server as a child of the assistant, whose environment
+    // (scheduled task / detached launcher) does NOT carry this instance's env.
+    // Without it the restarted server silently falls back to the default data /
+    // extensions dirs. Same whitelist as register-service.
     service.stop = { cmd: node, args: [cli, "stop", "--port", String(port)], timeout: "60s" };
-    service.start = { cmd: node, args: [cli, "start", "-p", String(port), "-H", self.hostname, "--no-open"], timeout: "120s" };
+    service.start = { cmd: node, args: [cli, "start", "-p", String(port), "-H", self.hostname, "--no-open"], env: sampledRegisterEnv(), timeout: "120s" };
   } else {
     return null; // no supervisor identified and no CLI to drive — cannot orchestrate
   }

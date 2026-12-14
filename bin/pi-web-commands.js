@@ -90,6 +90,14 @@ async function runCommand(options, {
     case "open": {
       const selected = records.selectRunRecord(await list(), options.port);
       if (!selected.record) {
+        if (options.command === "stop") {
+          // Idempotent: stopping an already-stopped server is success. The
+          // upgrade assistant calls stop inside its stop window, where the
+          // server may have exited already; a nonzero exit there aborted the
+          // rollback path.
+          log(selected.error);
+          return 0;
+        }
         error(selected.error);
         return 1;
       }
