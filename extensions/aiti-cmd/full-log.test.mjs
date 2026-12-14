@@ -222,3 +222,35 @@ test("readIncrement: new bytes only, offsets advance, rotation restarts", async 
     teardown(dir);
   }
 });
+
+test("resolve: a running command's own redirect files are readable live", async () => {
+  const dir = setup();
+  try {
+    const tee = join(dir, "outputs", "live-tee.log");
+    const redirected = join(dir, "build.log");
+    writeFileSync(tee, "piped");
+    writeFileSync(redirected, "build output so far\n");
+    writeFileSync(join(dir, "live", fullLog.liveFileName(ID)), JSON.stringify({ toolCallId: ID, command: "make > build.log 2>&1", teePaths: [tee], redirectPaths: [redirected, join(dir, "missing.log")] }));
+    const source = await fullLog.resolveSource({ id: ID, sessionId: SESSION, memoryText: "", running: true });
+    assert.equal(source.kind, "live");
+    assert.deepEqual(source.paths, [tee, redirected]);
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("resolve: persisted redirect logs join the index source", async () => {
+  const dir = setup();
+  try {
+    const redirect = join(dir, "outputs", "redirect-1.log");
+    writeFileSync(redirect, "redirected\n");
+    writeFileSync(join(dir, "index", `${SESSION}.jsonl`), JSON.stringify({ toolCallId: ID, command: "make > build.log", redirectLogs: [{ path: redirect, bytes: 11, source: "/tmp/build.log" }] }) + "\n");
+    const source = await fullLog.resolveSource({ id: ID, sessionId: SESSION, memoryText: "", running: false });
+    assert.equal(source.kind, "index");
+    assert.deepEqual(source.paths, [redirect]);
+    const win = await fullLog.readWindow(source, { id: ID, sessionId: SESSION, memoryText: "", running: false }, 0, 1024);
+    assert.equal(win.content, "redirected\n");
+  } finally {
+    teardown(dir);
+  }
+});

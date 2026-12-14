@@ -39,6 +39,8 @@ export interface IndexEntry {
   isError?: boolean;
   truncated?: boolean;
   teeLogs?: { path: string; bytes?: number }[];
+  /** Persisted copies of the command's own output-redirect files (`cmd > log`). */
+  redirectLogs?: { path: string; bytes?: number; source?: string }[];
   piTempFile?: string;
   savedOutput?: string;
   outputPreview?: string;
@@ -59,6 +61,8 @@ interface LiveEntry {
   command?: string;
   wrapped?: string;
   teePaths?: string[];
+  /** Output-redirect files of the command, readable while it runs. */
+  redirectPaths?: string[];
 }
 
 export interface FullLogRef {
@@ -163,7 +167,7 @@ export async function findIndexEntryAcrossSessions(toolCallId: string): Promise<
   return undefined;
 }
 
-/** The live registry entry of one id (tee captures of a running command). */
+/** The live registry entry of one id (tee captures and own redirect files of a running command). */
 async function readLiveSource(id: string): Promise<FullLogSource | null> {
   const livePath = join(cmdLogsDir(), "live", liveFileName(id));
   try {
@@ -171,6 +175,7 @@ async function readLiveSource(id: string): Promise<FullLogSource | null> {
     if (String(live.toolCallId ?? "") !== id) return null;
     const paths: string[] = [];
     for (const p of live.teePaths ?? []) if (await isFile(p)) paths.push(p);
+    for (const p of live.redirectPaths ?? []) if (await isFile(p)) paths.push(p);
     return paths.length ? { kind: "live", paths, command: live.command, wrapped: live.wrapped } : null;
   } catch {
     return null;
@@ -214,10 +219,11 @@ async function findIndexEntry(sessionId: string, toolCallId: string): Promise<In
   return hit ?? (await findIndexEntryAcrossSessions(toolCallId));
 }
 
-/** A readable copy for one index line (tee captures, then persisted temp copies). */
+/** A readable copy for one index line (tee captures, own redirect files, then persisted temp copies). */
 async function pathsFromIndex(hit: IndexEntry): Promise<string[] | null> {
   const tee: string[] = [];
   for (const t of hit.teeLogs ?? []) if (t.path && (await isFile(t.path))) tee.push(t.path);
+  for (const r of hit.redirectLogs ?? []) if (r.path && (await isFile(r.path))) tee.push(r.path);
   if (tee.length) return tee;
   const saved: string[] = [];
   if (hit.savedOutput && (await isFile(hit.savedOutput))) saved.push(hit.savedOutput);
