@@ -7,7 +7,8 @@
  * `icon: p?.icon` was always null. Rather than fetching third-party favicons
  * (privacy + offline), resolve a stable local glyph:
  *
- *   1. provider.icon when a future catalog version supplies one (string or { emoji })
+ *   1. provider.icon when the catalog supplies one (string or { emoji }); sxcu-imported
+ *      providers carry a favicon URL here, which the client renders as an <img>
  *   2. ordered keyword rules over the target id (ids are domain-ish: "imgur.com",
  *      "0x0.st (URL shortener)", "aliyun-oss", "gitee-gist", …)
  *   3. null → the client keeps its category/status glyph
@@ -40,6 +41,17 @@ const RULES = [
   [/webhook|httpreq|httpbin/, "🔗"],
   [/\bfile\b|gofile|transfer|dropfile|filebin|tmpfiles|uguu|fuwa|fuck\.it|catbox/, "📦"],
 ];
+
+/**
+ * True when an icon value is a remote image URL (content-share provider favicon)
+ * rather than a text glyph. The client renders these as <img> with a glyph fallback.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isIconUrl(value) {
+  const v = typeof value === "string" ? value.trim() : "";
+  return /^(https?:)?\/\/\S+$/i.test(v) || /^data:image\//i.test(v);
+}
 
 /**
  * Resolve the glyph for one target.
