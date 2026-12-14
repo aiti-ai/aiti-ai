@@ -17,6 +17,7 @@ import { readExternalColdHistory, isExternalCompositeId } from "../external-cold
 import { normalizeRawMessages } from "../normalize.ts";
 import { rebindHandle } from "../session/handle-store.ts";
 import { isLaunching, listEntries, probeEndpoint } from "../agent-starter/registry.ts";
+import { getWrapperStarter } from "../agent-starter/index.ts";
 import { mergedRunningIds } from "../running-broadcast.ts";
 import type { ExtCoreApi } from "./types.ts";
 
@@ -60,7 +61,16 @@ export function makeExtCore(): ExtCoreApi {
       return ids;
     },
     async stopAliveSession(id, opts) {
-      return stopIdleRpcSession(id, opts);
+      const verdict = await stopIdleRpcSession(id, opts);
+      if (verdict !== "missing" || !opts?.force) return verdict;
+      // Not an rpc handle of this process: a detached agent-starter wrapper may still own
+      // the session from outside the rpc registry. An explicit (forced) archive/move may
+      // release an idle one, exactly like an idle rpc handle; a running session is refused.
+      const wrapper = await getWrapperStarter().catch(() => undefined);
+      if (!wrapper || !wrapper.describe(id)) return verdict;
+      if (mergedRunningIds().includes(id)) return "running";
+      const stopped = await wrapper.kill(id).catch(() => false);
+      return stopped ? "stopped" : "still-alive";
     },
     async getHomeDir() {
       return homedir();
