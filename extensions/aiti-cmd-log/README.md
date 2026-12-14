@@ -1,13 +1,14 @@
 # aiti-cmd-log
 
 Browse the **full output** of past bash commands — the part that `| tail` /
-`| head` consumed and discarded, and pi's own truncated long output — recorded
-by the [pi-cmd-log](https://aiti.pw/extensions/) pi plugin.
+`| head` consumed and discarded, output the command redirected into its own
+file (`build > log`), and pi's own truncated long output — recorded by the
+[pi-cmd-log](https://aiti.pw/extensions/) pi plugin.
 
 Two surfaces:
 
 - **Sidebar panel** (command log dock): pick a session → command list (exit
-  code, duration, tee size, truncated badges) → full output of one command,
+  code, duration, tee/redirect size, truncated badges) → full output of one command,
   windowed so even GB-sized logs never load whole.
 - **Follow window** (`tail -f` for agent commands): aiti-cmd's running rows
   carry a `日志/tail` button (only when this extension is installed) that opens
