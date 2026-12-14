@@ -74,6 +74,13 @@ export const projectSelection = (root: string, key: string): ProjectSelection =>
 // ---------- 会话列表虚拟化（宿主 SessionSidebar 同一套窗口数学） ----------
 
 export const SESSION_LIST_ITEM_HEIGHT = 54;
+/** Extra height of the third line a running row shows (stage detail / last input). */
+export const SESSION_RUN_EXTRA_HEIGHT = 18;
+
+/** Row height: running rows with a third line grow, every other row stays 54px. */
+export function sessionRowHeight(hasRunLine: boolean): number {
+  return SESSION_LIST_ITEM_HEIGHT + (hasRunLine ? SESSION_RUN_EXTRA_HEIGHT : 0);
+}
 
 export function getSessionListIndices(count: number, scrollTop: number, viewportHeight: number, focusedIndex = -1): number[] {
   const overscan = 8;
@@ -83,6 +90,43 @@ export function getSessionListIndices(count: number, scrollTop: number, viewport
   const indices = Array.from({ length: end - start }, (_, offset) => start + offset);
   if (focusedIndex >= 0 && focusedIndex < start) indices.unshift(focusedIndex);
   if (focusedIndex >= end && focusedIndex < count) indices.push(focusedIndex);
+  return indices;
+}
+
+/**
+ * Windowed row indices for a list with per-row heights (running rows carry an
+ * extra line). Linear offset walk: the sidebar list is a few thousand rows at
+ * most and this runs once per scroll frame.
+ */
+export function getVariableListIndices(
+  heights: readonly number[],
+  scrollTop: number,
+  viewportHeight: number,
+  focusedIndex = -1,
+): number[] {
+  const count = heights.length;
+  if (count === 0) return [];
+  const overscan = 8;
+  const viewport = viewportHeight || 600;
+  let start = 0;
+  let offset = 0;
+  while (start < count && offset + heights[start] <= scrollTop) {
+    offset += heights[start];
+    start++;
+  }
+  start = Math.max(0, start - overscan);
+  let end = start;
+  let visible = 0;
+  while (end < count && (visible < viewport || end === start)) {
+    visible += heights[end];
+    end++;
+  }
+  end = Math.min(count, end + overscan);
+  const indices = Array.from({ length: end - start }, (_, i) => start + i);
+  if (focusedIndex >= 0 && focusedIndex < count) {
+    if (focusedIndex < start) indices.unshift(focusedIndex);
+    else if (focusedIndex >= end) indices.push(focusedIndex);
+  }
   return indices;
 }
 

@@ -161,6 +161,19 @@ export function queuedCount(activity: RunActivityLike | undefined): number {
 }
 
 /**
+ * Third sidebar line for a running row: pending UI first, then the first queued
+ * text, then the last user input. Empty when the row has nothing extra to say.
+ */
+export function runExtraLine(activity: RunActivityLike | undefined): string {
+  const pending = pendingHint(activity);
+  if (pending) return `⏳ ${pending}`;
+  const queue = queueTexts(activity);
+  if (queue.length) return `↳ ${queue[0]}`;
+  if (activity?.input) return `› ${activity.input}`;
+  return "";
+}
+
+/**
  * Stages worth a chip in a two-line sidebar row. Generic running/starting keep the
  * spinner: a chip only helps when it says what the session is actually doing.
  */

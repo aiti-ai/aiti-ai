@@ -122,3 +122,16 @@ test("runViewSignature: stable for equal state, changes with displayed fields", 
   assert.notEqual(base, mod.runViewSignature(activity, false, "handle"));
   assert.notEqual(base, mod.runViewSignature({ ...activity, queued: 2 }, false, "rpc"));
 });
+
+test("runExtraLine: pending first, then queue, then last input; empty otherwise", () => {
+  assert.equal(
+    mod.runExtraLine({ sessionId: "a", stage: "awaiting", pending: [{ id: "1", kind: "tool", title: "ask_user" }] }),
+    "⏳ tool: ask_user",
+  );
+  assert.equal(
+    mod.runExtraLine({ sessionId: "a", stage: "tool", queue: { steering: ["s1"], followUp: ["f1"] } }),
+    "↳ s1",
+  );
+  assert.equal(mod.runExtraLine({ sessionId: "a", stage: "thinking", input: "hello" }), "› hello");
+  assert.equal(mod.runExtraLine(undefined), "");
+});

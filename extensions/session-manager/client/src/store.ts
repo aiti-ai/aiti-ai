@@ -10,7 +10,7 @@ import { present as presentDock, presentState, openFloat, closePanel } from "@ai
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { decodeSessionsPayload, decodeArchivedPayload, decodeRowV2 } from "../../server/payload.ts";
 import { coversMainArea } from "./float-yield.pure";
-import { runViewSignature } from "./running-activity.pure";
+import { runExtraLine, runViewSignature } from "./running-activity.pure";
 import type { SessionInfo } from "./sidebar/pure";
 import {
   PIN_TAG_NAME, findPinTagId, isSessionPinned,
@@ -136,6 +136,24 @@ export function useSessionRunView(id: string): {
     awaiting: store.awaiting.has(key),
     sourceKind: store.runningSources[key],
   };
+}
+
+/**
+ * Third-line text for running sidebar rows. Subscribes to a compact signature
+ * of just that text, so tool/token churn does not re-render the dock.
+ */
+export function useSessionRunLines(ids: Iterable<string>): ReadonlyMap<string, string> {
+  const list = [...new Set([...ids].map(String))].sort();
+  useSyncExternalStore(
+    subscribeActivity,
+    () => list.map((id) => `${id}:${runExtraLine(store.runActivity.get(id))}`).join("\n"),
+  );
+  const out = new Map<string, string>();
+  for (const id of list) {
+    const line = runExtraLine(store.runActivity.get(id));
+    if (line) out.set(id, line);
+  }
+  return out;
 }
 
 /** 就地改名单行（乐观更新，2026-09-12）：重命名成功后立即在本地 store 生效——

@@ -19,17 +19,16 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { apiUrl, t, getLocale } from "./host-shim";
-import { useStore, refreshSessions, refreshListChannels, refreshWorkspaces, refreshProjectSessions, isProjectSessionsLoaded, noteDraftSession, removePendingDraft, ensureTags, togglePinSession, togglePinProject, hidePendingRow, hasLoadedSessionsOnce, subscribePendingRemovals, collapsePanelIfCovering, type WorkspaceEntry } from "./store";
+import { useStore, refreshSessions, refreshListChannels, refreshWorkspaces, refreshProjectSessions, isProjectSessionsLoaded, noteDraftSession, removePendingDraft, ensureTags, togglePinSession, togglePinProject, hidePendingRow, hasLoadedSessionsOnce, subscribePendingRemovals, collapsePanelIfCovering, useSessionRunLines, type WorkspaceEntry } from "./store";
 import { matchesTags, tagPath } from "./helpers";
 import {
-  SESSION_LIST_ITEM_HEIGHT,
   PROJECTS_COLLAPSED_KEY,
   LAST_CUSTOM_CWD_STORAGE_KEY,
   WORKSPACES_CHANGED_EVENT,
   buildSessionTree,
   displayCwd,
   flattenSessionTree,
-  getSessionListIndices,
+  getVariableListIndices,
   loadHiddenWorkspaces,
   loadLastCustomCwd,
   normalizeWorkspaceKey,
@@ -38,6 +37,7 @@ import {
   pinnedSessionIds,
   projectSelection,
   saveLastCustomCwd,
+  sessionRowHeight,
   sessionsForProject,
   workspaceKeyOf,
   type ProjectSelection,
@@ -199,6 +199,7 @@ export function SidebarList(props: SidebarDockProps) {
   // /api/agent/running（初始快照）+ 本扩展 SSE 集合变化帧（运行开始/结束）。
   // props.runningSessionIds 为宿主 SSE 旧通道，刷新后无初始帧会恒空——弃用。
   const runningSessionIds = store.running as Set<string>;
+  const runLines = useSessionRunLines(runningSessionIds);
   const storeRevRef = useRef(0);
   const lastSessionsRef = useRef(sessions);
   if (lastSessionsRef.current !== sessions) {
@@ -718,6 +719,7 @@ export function SidebarList(props: SidebarDockProps) {
         locale={locale}
         isPinned={pinnedIds.has(row.node.session.id)}
         onTogglePin={() => void togglePinSession(row.node.session.id)}
+        runLine={runLines.get(String(row.node.session.id))}
       />
     </div>
   );
@@ -1043,18 +1045,27 @@ export function SidebarList(props: SidebarDockProps) {
                   ))}
                 </div>
               ) : (() => {
-                // 树虚拟化：DFS 拍平成可见行数组（折叠子树不展开），窗口只挂载可见 ± overscan 行
+                // Tree virtualization: DFS the visible rows (collapsed subtrees skipped) and mount
+                // only the window around the viewport. Row heights vary (running rows with a third
+                // line are taller), so rows are placed by prefix sum and windowed by height.
                 const flatRows = flattenSessionTree(sessionTree, 0, collapsedIds);
-                const indices = getSessionListIndices(
-                  flatRows.length,
+                const heights = flatRows.map((row) => sessionRowHeight(runLines.has(String(row.node.session.id))));
+                const offsets: number[] = new Array(heights.length);
+                let totalHeight = 0;
+                for (let i = 0; i < heights.length; i++) {
+                  offsets[i] = totalHeight;
+                  totalHeight += heights[i];
+                }
+                const indices = getVariableListIndices(
+                  heights,
                   listScrollTop,
                   listViewportH,
                   flatRows.findIndex((row) => row.node.session.id === focusedSessionId),
                 );
                 return (
-                  <div style={{ position: "relative", height: flatRows.length * SESSION_LIST_ITEM_HEIGHT }}>
+                  <div style={{ position: "relative", height: totalHeight }}>
                     {indices.map((index) => renderTreeRow(flatRows[index], {
-                      position: "absolute", top: index * SESSION_LIST_ITEM_HEIGHT, left: 0, right: 0,
+                      position: "absolute", top: offsets[index], left: 0, right: 0,
                     }))}
                   </div>
                 );
