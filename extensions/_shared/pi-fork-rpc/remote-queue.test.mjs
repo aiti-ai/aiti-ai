@@ -15,6 +15,7 @@ const { createRemotePiQueueSupport } = await import(modPath);
 function rig() {
   const clears = [];
   const reinjections = [];
+  let onReinject = null;
   const support = createRemotePiQueueSupport({
     clearRemote: async () => {
       clears.push(1);
@@ -23,7 +24,10 @@ function rig() {
       // return value is customized per case (see the clearRemoteResult override).
       return rigClearResult;
     },
-    reinject: async (text, kind, images) => { reinjections.push({ text, kind, ...(images ? { images } : {}) }); },
+    reinject: async (text, kind, images) => {
+      reinjections.push({ text, kind, ...(images ? { images } : {}) });
+      onReinject?.();
+    },
   });
   let rigClearResult = { steering: [], followUp: [] };
   return {
@@ -31,6 +35,8 @@ function rig() {
     reinjections,
     clearCount: () => clears.length,
     setClearResult: (r) => { rigClearResult = r; },
+    /** Simulate the child's own queue_update answers to the re-inject frames. */
+    setOnReinject: (fn) => { onReinject = fn; },
     feed(steering, followUp) { support.observeFrame({ type: "queue_update", steering, followUp }); },
   };
 }
@@ -216,6 +222,77 @@ test("hydrate: a frame arrived before the queued clear runs -> skip (frames auth
   await Promise.all([first, second]);
   assert.equal(t.clearCount(), 1, "only the explicit clear runs; hydrate skips after seeing the frame");
   assert.deepEqual(t.reinjections, [], "hydrate does not re-inject (the frame synced it)");
+});
+
+test("hydrate: seeded attachments survive the clear+re-inject round-trip", async () => {
+  // After a pi-web restart the child still holds the queue, but clear_queue reports text
+  // only. The handle seeds the mirror from the host's durable queue sidecar first, so a
+  // reattach must not turn the queued images into text-only copies.
+  const t = rig();
+  const IMG = { data: "AAAA", mimeType: "image/png" };
+  t.support.seedMirror([{ kind: "followUp", text: "pic", images: [IMG] }]);
+  t.setClearResult({ steering: [], followUp: ["pic"] });
+  await t.support.hydrate();
+  assert.deepEqual(t.reinjections, [
+    { text: "pic", kind: "followUp", images: [{ type: "image", data: "AAAA", mimeType: "image/png" }] },
+  ], "the cleared entry is re-injected WITH its image");
+  const row = t.support.exportEntries().live.find((e) => e.text === "pic");
+  assert.deepEqual(row?.images?.[0]?.data, "AAAA", "the mirror keeps the payload for the queue-row viewer");
+});
+
+test("hydrate: every cleared entry is re-injected, seeded or not", async () => {
+  const t = rig();
+  t.support.seedMirror([{ kind: "steer", text: "s1", images: [{ data: "AAAA", mimeType: "image/png" }] }]);
+  t.setClearResult({ steering: ["s1"], followUp: ["unknown"] });
+  await t.support.hydrate();
+  assert.deepEqual(t.reinjections.map((r) => r.text), ["s1", "unknown"], "nothing the clear wiped is dropped");
+  assert.deepEqual(t.reinjections[0].images, [{ type: "image", data: "AAAA", mimeType: "image/png" }]);
+  assert.equal(t.reinjections[1].images, undefined, "an entry the seed does not know degrades to text-only");
+});
+
+test("hydrate: frames during the round-trip keep the seeded images on their rows", async () => {
+  const t = rig();
+  t.support.seedMirror([{ kind: "followUp", text: "pic", images: [{ data: "AAAA", mimeType: "image/png" }] }]);
+  t.setClearResult({ steering: [], followUp: ["pic"] });
+  // The frame after the clear wipes the seeded row, the re-inject frame rebuilds it without payloads.
+  t.setOnReinject(() => { t.feed([], []); t.feed([], ["pic"]); });
+  await t.support.hydrate();
+  const row = t.support.exportEntries().live.find((e) => e.text === "pic");
+  assert.deepEqual(row?.images?.[0]?.data, "AAAA", "the frame-built row gets its payload merged back");
+});
+
+test("hydrate: an image-only queued message keeps its payload", async () => {
+  // clear_queue reports it as "" (contentText of an image-only message), so the seed's
+  // empty-text entry is the only place the image lives.
+  const t = rig();
+  t.support.seedMirror([{ kind: "followUp", text: "", images: [{ data: "AAAA", mimeType: "image/png" }] }]);
+  t.setClearResult({ steering: [], followUp: [""] });
+  await t.support.hydrate();
+  assert.deepEqual(t.reinjections, [
+    { text: "", kind: "followUp", images: [{ type: "image", data: "AAAA", mimeType: "image/png" }] },
+  ], "the payload goes back with the empty text");
+});
+
+test("hydrate: an empty cleared entry without payloads is not re-injected", async () => {
+  const t = rig();
+  t.setClearResult({ steering: [], followUp: [""] });
+  await t.support.hydrate();
+  assert.deepEqual(t.reinjections, [], "nothing to restore");
+});
+
+test("hydrate: a failed re-inject leaves the mirror truthful", async () => {
+  const t = rig();
+  const IMG = { data: "AAAA", mimeType: "image/png" };
+  t.support.seedMirror([
+    { kind: "followUp", text: "a", images: [IMG] },
+    { kind: "followUp", text: "b", images: [IMG] },
+  ]);
+  t.setClearResult({ steering: [], followUp: ["a", "b"] });
+  let calls = 0;
+  t.setOnReinject(() => { calls += 1; if (calls === 2) throw new Error("backend gone"); });
+  await assert.rejects(() => t.support.hydrate(), /backend gone/);
+  assert.deepEqual(t.support.snapshot().followUp, ["a"], "only what actually went back is mirrored");
+  assert.equal(t.support.needsHydrate(), true, "a retry can still reconcile");
 });
 
 test("stale hints from a re-inject do not steal the next enqueue's images", async () => {

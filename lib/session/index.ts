@@ -74,7 +74,8 @@ export { createLocalHandle } from "./local.ts";
 export { HandleSessionAdapter, handleModelToClient, type WrappedSessionLike } from "./handle-adapter.ts";
 
 import { getProvider, findProvidersForAgent, listProviders, DEFAULT_PROVIDER_TYPE, type SessionProvider } from "./providers.ts";
-import type { CreateSessionOptions } from "./providers.ts";
+import type { CreateSessionOptions, QueueSeedEntry } from "./providers.ts";
+import { loadQueue } from "../queue-store.ts";
 import { BridgeOccupiedError } from "./types.ts";
 import type { SessionCapabilities, SessionHandle } from "./types.ts";
 import { getHandle as lookupHandle, putHandle, putHandleAt, listAllHandles } from "./handle-store.ts";
@@ -270,6 +271,27 @@ function attachDetachedInFlightMap(): Map<string, Promise<DetachedRecovery>> {
   return globalThis.__detachedAttachInFlight;
 }
 
+/**
+ * Image-bearing entries of the session's durable queue mirror, shaped as the seed
+ * a reattached backend receives (attached.queueSeed). Only entries with payloads
+ * are worth seeding: the child reports its own text, the images are what the
+ * clear+re-inject round-trip cannot recover. Entries without images stay out so
+ * the seed never competes with the child's authoritative text lists.
+ */
+function queueSeedFor(sessionFile: string | undefined): QueueSeedEntry[] | undefined {
+  if (!sessionFile) return undefined;
+  try {
+    const entries: QueueSeedEntry[] = [];
+    for (const entry of loadQueue(sessionFile)) {
+      if (entry.kind === "composer" || !entry.images?.length) continue;
+      entries.push({ kind: entry.kind, text: entry.text, images: entry.images });
+    }
+    return entries.length > 0 ? entries : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function attachDetachedSessionOnce(
   sessionId: string,
   sessionFile?: string,
@@ -333,13 +355,28 @@ async function attachDetachedSession(
     return { status: "blocked", reason: `detached attach failed: ${message}` };
   }
   let lastError: unknown;
+  // The live process still holds its queue, but the reattached handle's mirror
+  // restarts empty and warm-up rebuilds it by clear+re-inject (the RPC clear
+  // reports text only). Hand the durable sidecar's payloads along or the queued
+  // attachments are destroyed by the very step that restores the queue.
+  // Every attach door (prompt POST, attach route, external open) may know only
+  // the id, and the single-flight below shares one attempt: resolve the file
+  // here so the seed never depends on which caller started the flight.
+  const queueFile = sessionFile ?? (await findSessionPathById(nativeId).catch(() => null)) ?? undefined;
+  const queueSeed = queueSeedFor(queueFile);
   for (const provider of candidates) {
     try {
       const handle = await provider.createSession({
         ...(sessionFile ? { sessionFile } : {}),
         sessionId: nativeId,
         ...(entry.cwd ? { cwd: entry.cwd } : {}),
-        attached: { child, sessionId: nativeId, agentKey: entry.agentKey, ...(entry.cwd ? { cwd: entry.cwd } : {}) },
+        attached: {
+          child,
+          sessionId: nativeId,
+          agentKey: entry.agentKey,
+          ...(entry.cwd ? { cwd: entry.cwd } : {}),
+          ...(queueSeed ? { queueSeed } : {}),
+        },
       });
       // A backend that learns its native id late may announce it right after the
       // adopt (omp): keep the registry entry addressable by that id.

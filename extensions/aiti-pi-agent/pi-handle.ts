@@ -19,7 +19,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, unlinkSync } f
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
-import { createRemotePiQueueSupport } from "./fork-rpc/remote-queue.ts";
+import { createRemotePiQueueSupport, type RemoteQueueSeedEntry } from "./fork-rpc/remote-queue.ts";
 import { capabilitiesFor, type PiForkCommands, type PiForkSpec } from "./fork-rpc/spec.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -265,6 +265,10 @@ export interface AttachedChildOptions {
   agentKey?: string;
   /** True workspace of the adopted process (core passes the wrapper registry entry's cwd); falls back to the host process cwd. */
   cwd?: string;
+  /** The live queue this process still holds, as the host's durable queue sidecar knows it
+   *  (text + images): warm-up's hydrate rebuilds the mirror through clear+re-inject and the
+   *  RPC clear reports text only, so without this seed the queued attachments are lost. */
+  queueSeed?: RemoteQueueSeedEntry[];
 }
 
 interface PendingUI {
@@ -605,10 +609,17 @@ export class PiSpawnHandle extends RpcChildHost {
       agentStarter?: AgentStarterLike;
       /** Core recovery: adopt this live process instead of spawning. */
       attached?: AttachedChildOptions;
+      /** Durable queue sidecar entries (host): seeded into the remote queue mirror on a reattach. */
+      queueSeed?: RemoteQueueSeedEntry[];
     },
     spec: PiForkSpec = PI_SPEC,
   ): Promise<PiSpawnHandle> {
-    if (opts.attached) return PiSpawnHandle.attach(opts.attached, spec);
+    if (opts.attached) {
+      return PiSpawnHandle.attach(
+        { ...opts.attached, ...(opts.queueSeed?.length ? { queueSeed: opts.queueSeed } : {}) },
+        spec,
+      );
+    }
     const resolved = resolveForkCli(spec);
     console.log(`[aiti-pi-agent] spawn resolve: origin=${resolved ? resolved.origin : "null"} pkgDir=${process.env.PI_WEB_PKG_DIR ?? "<unset>"}`);
     if (!resolved) {
@@ -697,7 +708,9 @@ export class PiSpawnHandle extends RpcChildHost {
           stdio: ["pipe", "pipe", "pipe"],
           env: launch.env,
         });
-    const handle = await PiSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd());
+    const handle = await PiSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd(), {
+      ...(opts.queueSeed?.length ? { queueSeed: opts.queueSeed } : {}),
+    });
     const relay = (child as { uiRelay?: boolean }).uiRelay === true;
     if (relay) {
       handle.attachUiBridgeRelay(child as unknown as { ui: NodeJS.ReadableStream; writeUi: (b: Buffer | string) => boolean; on: (e: string, cb: (...a: unknown[]) => void) => void });
@@ -717,9 +730,12 @@ export class PiSpawnHandle extends RpcChildHost {
     recordId: string,
     child: ChildProcess,
     cwd: string,
-    options: { awaitWarmup?: boolean; warmupTimeoutMs?: number } = {},
+    options: { awaitWarmup?: boolean; warmupTimeoutMs?: number; queueSeed?: RemoteQueueSeedEntry[] } = {},
   ): Promise<PiSpawnHandle> {
     const handle = new PiSpawnHandle(spec, recordId, child, cwd);
+    // Seed before warm-up: hydrate rebuilds the child queue by clear+re-inject and clear_queue
+    // reports text only, so the mirror must already know the queued payloads to keep them.
+    if (options.queueSeed?.length) handle.rq.seedMirror(options.queueSeed);
     await handle.whenReady;
     if (!handle.alive()) {
       // fail-loud（加固 P1-5）：进程启动即崩时给清晰错误，替代静默死 handle
@@ -752,6 +768,7 @@ export class PiSpawnHandle extends RpcChildHost {
     const handle = await PiSpawnHandle.adopt(spec, opts.sessionId, opts.child, opts.cwd || process.cwd(), {
       awaitWarmup: true,
       warmupTimeoutMs: ATTACH_WARMUP_TIMEOUT_MS,
+      ...(opts.queueSeed?.length ? { queueSeed: opts.queueSeed } : {}),
     });
     // Ui relay: the wrapper serves the child's UI socket itself and carries the
     // frames on ch5, replaying its journal in the handshake we just read. Adopting
@@ -1121,7 +1138,10 @@ export class PiSpawnHandle extends RpcChildHost {
       // request() already unwraps frame.data (wire.ts resolves msg.data).
       state = (await this.request({ type: "get_state" }, { timeoutMs })) as typeof state;
     } catch {
-      return; // read failure never blocks adoption (model arrives via model_select)
+      // Read failure never blocks adoption (model arrives via model_select). The
+      // reattach seed, if any, stays: the sidecar is the last known queue and a
+      // later frame (full snapshot) reconciles it.
+      return;
     }
     // A resumed child restores the level from the transcript and never re-announces it as
     // a change, so the warm-up read is the only place the host can learn it.
@@ -1149,6 +1169,11 @@ export class PiSpawnHandle extends RpcChildHost {
       } catch (e) {
         console.warn(`[aiti-pi-agent] remote queue hydrate failed: ${e instanceof Error ? e.message : String(e)}`);
       }
+    } else if (pending === 0 && this.rq.needsHydrate()) {
+      // The sidecar seed describes a queue the child no longer holds (the detached
+      // child drained it while pi-web was down, or a stale write): drop it instead of
+      // showing phantom queue rows forever.
+      this.rq.resetMirror();
     }
   }
 

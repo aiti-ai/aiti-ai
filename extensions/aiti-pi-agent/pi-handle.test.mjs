@@ -633,6 +633,60 @@ test("attach 预热：get_state 回显 model + pending>0 时 hydrate 远端队�
   assert.deepEqual(handle.getModel(), { id: "m1", provider: "p1" }, "首个 state 读取即可拿到启动模型");
 });
 
+test("attach 预热：queueSeed 的图片随 hydrate 重注入（重启不丢排队图片）", async () => {
+  const child = fakeChild();
+  const IMG = { type: "image", data: "QUJD", mimeType: "image/png" };
+  // The host's durable queue sidecar knows the payload; clear_queue itself reports text only.
+  const attachPromise = PiSpawnHandle.attach(
+    { child, sessionId: "attach-2", queueSeed: [{ kind: "followUp", text: "q1", images: [IMG] }] },
+    PI_SPEC,
+  );
+  await later(360);
+  for (const frame of child.frames().filter((f) => f.type === "get_state")) {
+    child.stdout.write(JSON.stringify({
+      id: frame.id, type: "response", command: "get_state", success: true, data: { pendingMessageCount: 1 },
+    }) + "\n");
+  }
+  await later(80);
+  const clear = child.frames().find((f) => f.type === "clear_queue");
+  assert.ok(clear, "pending>0 且未同步 → hydrate 发 clear_queue");
+  child.stdout.write(JSON.stringify({
+    id: clear.id, type: "response", command: "clear_queue", success: true, data: { steering: [], followUp: ["q1"] },
+  }) + "\n");
+  await later(100);
+  const reinject = child.frames().find((f) => f.type === "follow_up" && f.message === "q1");
+  assert.ok(reinject, "清出的条目按原 kind 重注入");
+  assert.deepEqual(reinject.images, [IMG], "重注入必须带上 seed 的图片（否则排队图片被 hydrate 销毁）");
+  child.stdout.write(JSON.stringify({
+    id: reinject.id, type: "response", command: "follow_up", success: true, data: { disposition: "queued" },
+  }) + "\n");
+  const handle = await attachPromise;
+  assert.ok(handle.queueManage, "queueManage 存在");
+  const list = await handle.queueManage({ action: "list" });
+  assert.deepEqual(list.followUpHasImages, [true], "镜像仍带附件标记");
+});
+
+test("attach 预热：子进程队列已空时丢弃 seed（不显示幻影队列行）", async () => {
+  const child = fakeChild();
+  const IMG = { type: "image", data: "QUJD", mimeType: "image/png" };
+  const attachPromise = PiSpawnHandle.attach(
+    { child, sessionId: "attach-3", queueSeed: [{ kind: "followUp", text: "drained", images: [IMG] }] },
+    PI_SPEC,
+  );
+  await later(360);
+  for (const frame of child.frames().filter((f) => f.type === "get_state")) {
+    child.stdout.write(JSON.stringify({
+      id: frame.id, type: "response", command: "get_state", success: true, data: { pendingMessageCount: 0 },
+    }) + "\n");
+  }
+  const handle = await attachPromise;
+  assert.ok(handle.queueManage, "queueManage 存在");
+  const list = await handle.queueManage({ action: "list" });
+  assert.deepEqual(list.followUp, [], "子进程已经没有排队消息：sidecar 旧条目不得显示");
+  assert.deepEqual(list.followUpHasImages, [], "附件标记同样丢弃");
+  assert.equal(child.frames().some((f) => f.type === "clear_queue"), false, "pending=0 不发 clear_queue");
+});
+
 test("handle 级：getSessionStats 转发 pi 线命令 get_session_stats（全量统计一次拿全）", async () => {
   const { createHandleForTest, PI_SPEC } = await import("./pi-handle.ts");
   const child = fakeChild();
