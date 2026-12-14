@@ -165,7 +165,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
 
   useEffect(() => { setActive(0); load(0); }, [props.session, props.toolCallId]);
 
-  const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "redirect" ? tr("cl.full.sourceRedirect") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
+  const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "redirect" ? "" : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
   const files = groupSegments(Array.isArray(data?.segments) ? data.segments : []);
   const current = files.length ? files[Math.min(active, files.length - 1)] : null;
   return (
@@ -575,7 +575,7 @@ const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
 const byteLenOf = (s: string) => new TextEncoder().encode(s).length;
 const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
 
-interface LogFile { path: string; bytes: number; content: string }
+interface LogFile { path: string; bytes: number; content: string; /** Original redirect target, when path is our persisted copy. */ source?: string }
 
 /**
  * Unified command-matching rule (keep in sync with lookup.ts and aiti-cmd's
@@ -593,7 +593,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
-  const [tabs, setTabs] = useState<{ path: string; bytes: number }[]>([]);
+  const [tabs, setTabs] = useState<{ path: string; bytes: number; source?: string }[]>([]);
   const preRef = useRef<HTMLPreElement | null>(null);
   const ref = useRef({ head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
   const filesRef = useRef<LogFile[]>([]);
@@ -659,7 +659,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     pre.scrollTop = pre.scrollHeight - before;
   };
 
-  const syncTabs = () => setTabs(filesRef.current.map((f) => ({ path: f.path, bytes: f.bytes })));
+  const syncTabs = () => setTabs(filesRef.current.map((f) => ({ path: f.path, bytes: f.bytes, source: f.source })));
   const renderActive = () => {
     const pre = preRef.current;
     if (pre) pre.textContent = filesRef.current[activeRef.current]?.content ?? "";
@@ -670,7 +670,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     const segs = Array.isArray(d.segments) && d.segments.length
       ? d.segments
       : [{ path: "", bytes: byteLenOf(d.content || ""), start: 0, content: d.content || "" }];
-    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? "") }));
+    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), source: typeof s.source === "string" ? s.source : undefined }));
     offsetsRef.current = new Map(segs.map((s: any) => [String(s.path ?? ""), Number(s.start ?? 0) + byteLenOf(String(s.content ?? ""))] as [string, number]));
     activeRef.current = 0;
     setActive(0);
@@ -765,16 +765,17 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   }, [props.cmdId]);
 
   const st = ref.current;
+  const activeTab = tabs[Math.min(active, Math.max(0, tabs.length - 1))];
   const sourceLabel = meta
-    ? meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
-      : meta.source === "redirect" ? tr("cl.full.sourceRedirect")
+    ? meta.source === "redirect" ? "" // the file path below says what it is
+      : meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
         : meta.source === "pi-temp" || meta.source === "index" ? tr("cl.full.sourceIndex")
           : tr("cl.full.sourceMemory")
     : "";
   return (
     <>
       <div style={S.winHeader as any}>
-        {meta ? <span style={S.dim}>{sourceLabel}</span> : null}
+        {meta && sourceLabel ? <span style={S.dim}>{sourceLabel}</span> : null}
         {meta ? <span style={S.dim}>{fmtBytes(meta.total || 0)}</span> : null}
         {ended
           ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
@@ -801,7 +802,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
                   const content = String(seg.content ?? "");
                   const file = filesRef.current.find((f) => f.path === path);
                   if (file) file.content = content + file.content;
-                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content });
+                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content, source: typeof seg.source === "string" ? seg.source : undefined });
                   if (path === activePath) activeAdded = content + activeAdded;
                 }
                 if (missing.length) {
@@ -831,6 +832,12 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
             ))}
           </div>
         : null}
+      {activeTab?.path ? (
+        <div style={S.segHead as any}>
+          <span style={S.segPath} title={activeTab.path}>{activeTab.source || activeTab.path}</span>
+          <span style={S.dim}>{fmtBytes(activeTab.bytes)}</span>
+        </div>
+      ) : null}
       <pre ref={preRef} style={S.winPre} />
     </>
   );

@@ -221,11 +221,14 @@ async function readOutput(sessionId: string, toolCallId: string, offset: number,
     for (const p of paths) if (await fsp.stat(p).then((s) => s.isFile()).catch(() => false)) existing.push(p);
     if (!existing.length) continue;
     const win = await readWindow(existing, offset, maxChars);
+    // Name a persisted redirect copy by the file the command wrote: the copy's
+    // own name is an implementation detail.
+    const redirectSource = new Map((entry.redirectLogs ?? []).map((r) => [r.path, r.source]));
     return {
       ok: true as const,
       source,
       content: win.content,
-      segments: win.segments,
+      segments: win.segments.map((seg) => (redirectSource.has(seg.path) ? { ...seg, source: redirectSource.get(seg.path) } : seg)),
       total: win.total,
       offset,
       // Byte-accurate cursor: content.length counts characters, and a CJK /
@@ -323,7 +326,6 @@ export default {
         "cl.full.moreEarlier": "Load earlier",
         "cl.full.download": "Download the full log",
         "cl.full.sourceLive": "live tee capture",
-        "cl.full.sourceRedirect": "redirected log (the command's own > file)",
         "cl.full.sourceIndex": "on-disk archive",
         "cl.full.sourceMemory": "memory rolling window (no disk copy)",
         "cl.full.apiMissing": "Full log not found — it may not have been captured (plugin absent, or the command was conservatively skipped), or it has been cleaned up",
@@ -362,7 +364,6 @@ export default {
         "cl.full.moreEarlier": "加载较早内容",
         "cl.full.download": "下载完整日志",
         "cl.full.sourceLive": "tee 实时捕获",
-        "cl.full.sourceRedirect": "重定向日志（命令自写的 > 文件）",
         "cl.full.sourceIndex": "磁盘存档",
         "cl.full.sourceMemory": "内存滚动窗（无磁盘全量）",
         "cl.full.apiMissing": "未找到完整日志：可能当时未捕获（插件未装或命令被保守跳过），或已过保留期被清理",
