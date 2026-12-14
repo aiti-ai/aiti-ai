@@ -74,6 +74,8 @@ export interface SessionIndex {
   lastMessageText(sessionId: string): string;
   /** 批量 lastMessageText 兜底（merged 列表用，一条 SQL）。 */
   lastMessageTextBatch(sessionIds: string[]): Map<string, string>;
+  /** Last user message text: seeds the run-activity input line when a subscription attaches mid-run. */
+  lastUserMessageText(sessionId: string): string;
   getSession(id: string): IndexedSessionRow | undefined;
   /** Composite ext id → every wrapper row bound to it (ACP takeover sessions: the index
    *  rows key the pi wrapper session uuid and only carry the composite id in ext_id —
@@ -1007,6 +1009,12 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     /** §14.4: fallback for rows indexed before the last_message migration. */
     lastMessageText(sessionId) {
       const r = db.prepare("SELECT text FROM messages WHERE session_id = ? AND role IN ('user','assistant') ORDER BY rowid DESC LIMIT 1").get(sessionId) as { text: string } | undefined;
+      return r?.text ?? "";
+    },
+
+    /** Last user message text (role='user', file order). Empty when the session has none. */
+    lastUserMessageText(sessionId) {
+      const r = db.prepare("SELECT text FROM messages WHERE session_id = ? AND role = 'user' ORDER BY rowid DESC LIMIT 1").get(sessionId) as { text: string } | undefined;
       return r?.text ?? "";
     },
 

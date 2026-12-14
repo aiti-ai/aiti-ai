@@ -226,6 +226,31 @@ test("session-index: refreshExtTimestamps 只前进 modified/name，不动消息
   }
 });
 
+test("session-index: lastUserMessageText 取最后一条用户消息", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-idx-lastuser-"));
+  try {
+    const index = openSessionIndex(join(dir, "index.sqlite"));
+    index.upsertExtParsed("zcode", "sess_u", "/tmp/x.db#session:sess_u", {
+      meta: {
+        path: "/tmp/x.db#session:sess_u", id: "sess_u", cwd: "/work",
+        created: "2026-01-01T00:00:00.000Z", modified: "2026-01-01T00:00:04.000Z",
+        messageCount: 4, firstMessage: "first question", lastMessage: "final answer",
+      },
+      messages: [
+        { entryId: "1", role: "user", ts: null, model: undefined, provider: undefined, toolName: undefined, text: "first question" },
+        { entryId: "2", role: "assistant", ts: null, model: "m1", provider: "p1", toolName: undefined, text: "final answer" },
+        { entryId: "3", role: "user", ts: null, model: undefined, provider: undefined, toolName: undefined, text: "newer question" },
+        { entryId: "4", role: "assistant", ts: null, model: "m1", provider: "p1", toolName: undefined, text: "final answer" },
+      ],
+    });
+    assert.equal(index.lastUserMessageText("zcode:sess_u"), "newer question");
+    assert.equal(index.lastUserMessageText("unknown"), "");
+    index.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("session-index: archived sessions survive live-file removal", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-idx-"));
   try {

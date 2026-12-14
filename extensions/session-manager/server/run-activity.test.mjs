@@ -10,8 +10,8 @@ import test from "node:test";
 const mod = await import("./run-activity.ts");
 const {
   noteRunEvent, dropRunActivity, beginRunActivityReconcile, endRunActivityReconcile,
-  snapshotRunActivities, pruneRunActivities, bindRunActivityPublisher, resetRunActivityBusState,
-  __setRunActivityMinIntervalForTest, __resetRunActivityForTest, __peekRunActivity,
+  snapshotRunActivities, pruneRunActivities, bindRunActivityPublisher, bindRunActivityInputSource,
+  resetRunActivityBusState, __setRunActivityMinIntervalForTest, __resetRunActivityForTest, __peekRunActivity,
 } = mod;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -239,4 +239,35 @@ test("dropRunActivity：显式结束清理", () => {
   dropRunActivity("s1");
   assert.equal(__peekRunActivity("s1"), undefined);
   assert.deepEqual(snapshotRunActivities(), []);
+});
+
+test("接上时从历史补 input：建条目即填，真实消息仍覆盖", () => {
+  setup();
+  bindRunActivityInputSource((id) => (id === "s1" ? "  old prompt  " : ""));
+  noteRunEvent("s1", agentStart());
+  assert.equal(__peekRunActivity("s1").input, "old prompt");
+  noteRunEvent("s1", userStart("new prompt"));
+  assert.equal(__peekRunActivity("s1").input, "new prompt");
+});
+
+test("re-attach：已有条目缺 input 时由 reconcile 补回，已有值不动", () => {
+  setup();
+  noteRunEvent("s1", agentStart());
+  assert.equal(__peekRunActivity("s1").input, undefined);
+  bindRunActivityInputSource(() => "history prompt");
+  beginRunActivityReconcile("s1");
+  endRunActivityReconcile("s1");
+  assert.equal(__peekRunActivity("s1").input, "history prompt");
+  noteRunEvent("s1", userStart("live prompt"));
+  beginRunActivityReconcile("s1");
+  endRunActivityReconcile("s1");
+  assert.equal(__peekRunActivity("s1").input, "live prompt");
+});
+
+test("input 源报错：静默保留空行，不打断事件流", () => {
+  setup();
+  bindRunActivityInputSource(() => { throw new Error("db closed"); });
+  noteRunEvent("s1", agentStart());
+  assert.equal(__peekRunActivity("s1").input, undefined);
+  assert.equal(__peekRunActivity("s1").stage, "thinking");
 });

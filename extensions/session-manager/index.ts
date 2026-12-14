@@ -12,7 +12,7 @@ import { readTagData } from "./server/tags-store.ts";
 import { runtime, syncIndex, runArchive, loadSettings, saveSettings, closeRuntime, type ExtCoreLike } from "./server/runtime.ts";
 import { bindActivityPublisher, publishSessionActivity, resetActivityBusState } from "./server/activity-bus.ts";
 import {
-  beginRunActivityReconcile, bindRunActivityPublisher, dropRunActivity,
+  beginRunActivityReconcile, bindRunActivityInputSource, bindRunActivityPublisher, dropRunActivity,
   endRunActivityReconcile, noteRunEvent, resetRunActivityBusState,
 } from "./server/run-activity.ts";
 import { getPendingArchive, startPendingArchive, stopPendingArchive, verdictForRun } from "./server/pending-archive.ts";
@@ -391,6 +391,19 @@ const ext = {
       };
       bindActivityPublisher(publishToBus);
       bindRunActivityPublisher(publishToBus);
+      // Run-activity input backfill: when a subscription attaches mid-run, the user
+      // message that started it was delivered before we listened. Entry creation /
+      // reconcile read it back from the index (server/run-activity.ts). A takeover
+      // wrapper is keyed by the pi session uuid and carries the external session as
+      // ext_id (messages live under the composite id), so fall back to that id.
+      bindRunActivityInputSource((sessionId) => {
+        if (!smConfigDir) return "";
+        const index = runtime(smConfigDir).index;
+        const direct = index.lastUserMessageText(sessionId);
+        if (direct) return direct;
+        const extId = index.getSession(sessionId)?.extId;
+        return extId ? index.lastUserMessageText(extId) : "";
+      });
       // 数据分层（config/state/cache）：归档包落 state/archive（archivePackagesDir，见 session-archive.ts）；
       // 存量迁移由部署流程的一次性脚本负责（scripts/migrate-state-tier.mjs），扩展不带运行时迁移。
       // extDir → 索引 worker bundle 定位（dist/index-worker.mjs；缺失时门面自动回落主线程）
