@@ -82,7 +82,12 @@ const TOPIC_PILIST = "cmd-pilist";
 
 export function createPiCommands(
   publish?: (type: string, data: Record<string, unknown>) => void,
-  hooks?: { onOutput?: (id: string) => void; onEntryEnd?: (id: string) => void },
+  hooks?: {
+    /** A new command entry exists (start of a bash tool call or `!` command). */
+    onEntryStart?: (id: string) => void;
+    onOutput?: (id: string) => void;
+    onEntryEnd?: (id: string) => void;
+  },
 ) {
   const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void; abortBash?: () => void }>();
   const entries = new Map<string, PiCmdEntry>();
@@ -173,6 +178,7 @@ export function createPiCommands(
       };
       entries.set(id, entry);
       publishList();
+      try { hooks?.onEntryStart?.(id); } catch { /* follow must not break the stream */ }
     } else if (e.type === "tool_execution_update") {
       if (e.toolName !== "bash" || !id) return;
       // 订阅晚于 start（扩展 reload / lateCatchUp 前已在跑）→ 建兜底条目，命令原文未知
@@ -220,6 +226,7 @@ export function createPiCommands(
       };
       entries.set(id, entry);
       publishList();
+      try { hooks?.onEntryStart?.(id); } catch { /* follow must not break the stream */ }
       return;
     }
     if (e.type === "bash_output") {
@@ -258,6 +265,7 @@ export function createPiCommands(
       };
       entries.set(id, entry);
       publishList();
+      try { hooks?.onEntryStart?.(id); } catch { /* follow must not break the stream */ }
     }
     return entry;
   }
