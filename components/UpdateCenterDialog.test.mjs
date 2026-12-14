@@ -138,3 +138,19 @@ test("the shell renders without a DOM (server render parity)", () => {
   assert.match(html, /Pi &amp; plugins \(0\)/);
   assert.match(html, /Pi runtime/);
 });
+
+test("the update check runs once per page, in the pill that owns the update center", () => {
+  // The three-source check moved out of ChatWindow into the update center; the
+  // page-level singleton keeps a later header from re-asking (and from growing
+  // a pill in its first paint).
+  assert.match(source, /let summaryCheck: Promise<UpdateSummaryState> \| null = null;\s*let summaryValue: UpdateSummaryState \| null = null;/);
+  assert.match(source, /summaryCheck \?\?= checkUpdateSummary\(cwd\)/);
+  assert.match(source, /useState<UpdateSummaryState \| null>\(\(\) => summaryValue\);/);
+  assert.match(source, /if \(summaryValue\) return;\s*let cancelled = false;/);
+  // Every source is asked through apiUrl (basePath deployments).
+  assert.match(source, /fetch\(apiUrl\("\/api\/app-update"\)/);
+  assert.match(source, /apiUrl\(`\/api\/extensions\/aiti-extman\/updates\$\{force \? "\?force=1" : ""\}`\)/);
+  assert.match(source, /apiUrl\(`\/api\/pi-update\?\$\{query\}`\)/);
+  // No polling: one check per page, one forced re-check when the dialog opens.
+  assert.doesNotMatch(source, /setInterval|setTimeout\(\s*\(\)\s*=>\s*void loadAll/);
+});

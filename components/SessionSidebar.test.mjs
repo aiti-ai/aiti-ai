@@ -438,7 +438,7 @@ test("the layout, the tab and the fold chosen last never change the first render
   assert.doesNotMatch(clientHtml, /role="tablist"/);
 });
 
-test("the files show the composer bar's picker in one row below the sessions, asking for a project until it has one", () => {
+test("the files show the project/worktree picker in one row below the sessions, asking for a project until it has one", () => {
   const html = render({ selectedCwd: "/work/alpha" });
   const filesPanel = html.slice(html.indexOf('id="session-sidebar-panel-files"'));
   // Before the sidebar has a cwd: the project box asks for one.

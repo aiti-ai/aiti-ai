@@ -578,10 +578,6 @@ const ext = {
     sessionRowMeta: [{ id: "session-tags", label: "i18n:feat.session-tags" }],
     sessionRowActions: [{ id: "star", label: "star", title: "i18n:it.star.title" }],
     workspacePickerActions: [{ id: "manage", label: "i18n:it.manage-workspaces.label" }],
-    newSessionContextTrailing: [{ id: "upload", label: "i18n:it.upload-workspace.label" }],
-    // 新建会话条 Workspace×Backend 盒子后面的尾随按钮（方案 session-manager-workspace-upload-plan.md §12）：
-    // 上传工作区捷径——上传/解压后经宿主 "pi-web.newSession" 服务 setCwd 把新会话切到解压目录；
-    // 旧宿主无此插槽/服务 → 静默降级（按钮不渲染 / 上传后仅 toast）。
     // 新建会话「分支 / Worktree」选择器（欢迎页 Workspace×Backend 之间；方案
     // docs/pi-web-new-session-branch-worktree-plan.md）：渲染插槽 + preparer 注册面成对声明。
     // 旧宿主不认识这两个插槽键 → 仅多两个无人消费的声明，无害（版本错配降级）。
