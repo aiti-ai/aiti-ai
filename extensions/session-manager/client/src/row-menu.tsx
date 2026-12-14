@@ -55,7 +55,10 @@ export type MenuItem = {
   danger?: boolean;
   disabled?: boolean;
   onClick: () => void;
-};
+} | { key: string; sep: true };
+
+/** Group boundary for the row menu (rendered as a thin divider, skipped by keyboard walk). */
+export const MENU_SEP: MenuItem = { key: "sep", sep: true };
 
 const rowMenuState = {
   open: null as null | {
@@ -263,15 +266,10 @@ function pushPinItem(items: MenuItem[], pin: { pinned: boolean; onToggle: () => 
 
 /** 两种行都适用的尾部项：相关文档 / 引用到输入框 / 导出 / 时间线 + 扩展主题项。 */
 function pushCommonRowItems(items: MenuItem[], sess: any, extras?: { anchor: () => HTMLElement | null }): void {
-  items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
-  // `#` session reference: append the token to the open composer (host expands it at send time).
+  // Reference & share group first, then inspect; the caller appends the organize group
+  // (tags / archive) after one more separator.
   items.push({ key: "insert-into-chat", icon: <SIc name="messageSquare" size={13} />, label: t("sm.insertIntoChat") ?? "引用到输入框", onClick: () => insertSessionReference(sess) });
-  // Portable JSON export: lets the user @-reference the session file from any other agent session.
-  items.push({
-    key: "export-json", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
-    onClick: () => openExportDialog({ id: sess.id, agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
-  });
-  items.push({ key: "timeline", icon: "⎇", label: t("sm.timeline") ?? "时间线", onClick: () => openSessionTimeline(sess.id) });
+  items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
   // External row-menu actions via topic extension point (e.g. aiti-msg-share's
   // "share session"). Providers register at client boot and gate themselves via match().
   try {
@@ -282,12 +280,19 @@ function pushCommonRowItems(items: MenuItem[], sess: any, extras?: { anchor: () 
       items.push({ key: "ext:" + a.id, icon: extTopicIcon(a.icon), label: a.label, onClick: () => a.onClick(sess) });
     }
   } catch { /* topic unavailable — no external actions */ }
+  items.push({
+    key: "export-json", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
+    onClick: () => openExportDialog({ id: sess.id, agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
+  });
+  items.push(MENU_SEP);
+  items.push({ key: "timeline", icon: "⎇", label: t("sm.timeline") ?? "时间线", onClick: () => openSessionTimeline(sess.id) });
   // Completion items (tag / archive): the menu should offer everything the row can do.
   // Both anchor back at the row element, evaluated at click time (the row may have
   // unmounted its hover buttons while the menu is open). Archive reuses the row's 📦
   // ArchiveMenu semantics (with-children / true-archive / remove / restore) via its
   // lazy chunk; the tag popover is the same one the tag chips open.
   if (extras) {
+    items.push(MENU_SEP);
     items.push({
       key: "tag", icon: <SIc name="tag" size={13} />, label: t("sm.tags") ?? "Tags",
       onClick: () => { void import("./tag-ui").then((m) => m.openTagPopoverAt(sess.id, extras.anchor())).catch(() => { /* chunk load failed */ }); },
@@ -315,6 +320,8 @@ export function buildLivePiRowMenuItems(opts: {
 }): MenuItem[] {
   const { sess, running, startRename, onMove } = opts;
   const items: MenuItem[] = [];
+  // Group 1: manage (pin / rename / auto-name / move); group 2: lifecycle; group 3+:
+  // reference & share → timeline → tags / archive (pushCommonRowItems).
   pushPinItem(items, opts.pin);
   items.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: startRename });
   if (!running) {
@@ -335,6 +342,7 @@ export function buildLivePiRowMenuItems(opts: {
       },
     });
     items.push({ key: "move", icon: <SIc name="folder" size={13} />, label: t("sm.move") ?? "移动到…", onClick: onMove });
+    items.push(MENU_SEP);
     // "Start in process": only on cold pi sessions that were last hosted
     // detached (detachPref row flag from the core) — converts back to plain
     // in-process hosting and clears the survive-restart marker.
@@ -354,6 +362,7 @@ export function buildLivePiRowMenuItems(opts: {
       label: t("sm.detachStart") ?? "跨重启启动",
       onClick: () => { void reopenDetached(sess.id); },
     });
+    items.push(MENU_SEP);
   }
   pushCommonRowItems(items, sess, opts.extras);
   return items;
@@ -370,9 +379,14 @@ export function buildExtRowMenuItems(opts: {
   extras?: { anchor: () => HTMLElement | null };
 }): MenuItem[] {
   const items: MenuItem[] = [];
-  pushPinItem(items, opts.pin);
+  const head: MenuItem[] = [];
+  pushPinItem(head, opts.pin);
   if (opts.startRename) {
-    items.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: opts.startRename });
+    head.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: opts.startRename });
+  }
+  if (head.length) {
+    items.push(...head);
+    items.push(MENU_SEP);
   }
   pushCommonRowItems(items, opts.sess, opts.extras);
   return items;
@@ -504,10 +518,14 @@ export function RowMenuHost() {
         display: "flex", flexDirection: "column", gap: 1,
       }}
     >
-      {open.items.map((it) => (
+      {open.items.map((it, itemIndex) => (
+        "sep" in it && it.sep ? (
+          <div key={`sep-${itemIndex}`} role="separator" style={{ height: 1, background: "var(--border, #444)", margin: "3px 4px", opacity: 0.7, flexShrink: 0 }} />
+        ) : (
         <button
           key={it.key}
           role="menuitem"
+          data-menu-key={it.key}
           tabIndex={-1}
           disabled={it.disabled}
           onClick={(e) => { e.stopPropagation(); closeRowMenu(true); it.onClick(); }}
@@ -524,6 +542,7 @@ export function RowMenuHost() {
           <span style={{ width: 14, display: "flex", justifyContent: "center" }}>{it.icon}</span>
           {it.label}
         </button>
+        )
       ))}
     </div>
   );
