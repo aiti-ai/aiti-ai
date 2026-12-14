@@ -80,7 +80,6 @@ import { shortenPath } from "@/lib/display-path";
 import { splitBeforeForkSuffix } from "@/lib/session-fork-name";
 import {
   mergeProjectChoices,
-  newSessionContextKey,
   newSessionCwdIsGone,
   newSessionCwdOf,
   newSessionTargetForProject,
@@ -251,12 +250,10 @@ interface Props {
   onInsertSessionReference?: (session: SessionInfo) => void;
   /** A side chat's search hit: its parent opens, then the side chat's tab. */
   onSelectSideChat: (session: SessionInfo) => void;
-  /** projectKey: the target's project identity when it is known (a group's "+", the composer's bar). */
+  /** projectKey: the target's project identity when it is known (a group's "+"). */
   onNewSession?: (sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => void;
-  /** What the bar above a fresh composer moves through (`SessionSidebarControl`). */
+  /** The host's handle on the sidebar (`SessionSidebarControl`). */
   controlRef?: Ref<SessionSidebarControl>;
-  /** The sidebar's cwd as the bar above a fresh composer shows it; reported when that changes. */
-  onNewSessionContextChange?: (context: NewSessionContext | null) => void;
   initialSessionId?: string | null;
   /** `initialSessionId` is the URL's `?session=`: a toast says so when it is gone. */
   initialSessionLinked?: boolean;
@@ -301,27 +298,15 @@ interface Props {
 }
 
 /**
- * How the bar above a fresh composer (components/NewSessionContextBar.tsx)
- * moves it: the sidebar keeps the cwd and the project identity, so every
- * move goes through here, as the sidebar's own "+" buttons do.
+ * How the host moves a fresh composer: the sidebar keeps the cwd and the
+ * project identity, so every move goes through here, as the sidebar's own
+ * "+" buttons do.
  */
 export interface SessionSidebarControl {
   /** Identity, then the sidebar's cwd, then `onNewSession`, as any new session. */
   startNewSessionIn(target: NewSessionTarget): void;
   /** The header "+" (Ctrl+Alt+N too): false when the sidebar has no folder to start in; true also when it asks for one because that folder is gone. */
   startNewSession(): boolean;
-  /**
-   * Opens the folder picker; the validated folder goes to `onPicked`, which
-   * decides whether to start there. Focus goes back to `returnFocusTo` when
-   * the picker closes without moving the composer.
-   */
-  openFolderForNewSession(onPicked: (target: NewSessionTarget) => void, returnFocusTo: HTMLElement | null): void;
-  /** "Use default directory": today's ~/pi-cwd folder, validated as the folder picker's, goes to `onPicked`. */
-  openDefaultDirectoryForNewSession(onPicked: (target: NewSessionTarget) => void): void;
-  /** Lists the worktrees of the sidebar's cwd again (the composer's worktree menu opening). */
-  refreshWorktrees(): void;
-  /** Creates a worktree of `project` and lists it at once; the caller starts the session in it. */
-  createWorktree(project: ProjectChoice, branch: string): Promise<{ path: string } | { error: string }>;
   /** Opens a listed session as picking it from the list does (a side chat as
    *  its parent's tab, as a search hit opens it); false when it is not listed. */
   openSession(sessionId: string): boolean;
@@ -540,7 +525,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, onOpenById, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenFolder, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, fileExplorerRef: fileExplorerRefProp, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, onOpenById, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenFolder, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, fileExplorerRef: fileExplorerRefProp, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
@@ -733,7 +718,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     openForFiles: handleCustomPathClick,
     openForNewSession: openFolderForNewSession,
     openDefaultDirectory,
-    openDefaultDirectoryForNewSession,
     cancel: cancelCustomPath,
     rememberProject,
   } = useCustomProjectPath({ onSelectCwd: setSelectedCwd, focusAfterCommit: focusOpenerAfterCommit });
@@ -1323,11 +1307,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     startNewSessionIn: (target) => startNewSessionInRef.current(target),
     startNewSession: () => startNewSessionRef.current(),
     openSession: (sessionId) => openSessionRef.current(sessionId),
-    openFolderForNewSession,
-    openDefaultDirectoryForNewSession,
-    refreshWorktrees: reloadWorktrees,
-    createWorktree,
-  }), [createWorktree, openDefaultDirectoryForNewSession, openFolderForNewSession, reloadWorktrees]);
+  }), []);
 
   // Where the "+" buttons start: the sidebar's cwd, or its project's root
   // once the cwd is known to be a removed worktree, its folder gone (#1875)
@@ -1511,8 +1491,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   // What both pickers show for this cwd: the project, its worktrees where the
   // files tab offers them (the top of a git checkout), every project. The
-  // tree is rebuilt on every refresh and running poll; the bar above a fresh
-  // composer hears of it only when something it shows changed.
+  // tree is rebuilt on every refresh and running poll.
   const newSessionContext = useMemo<NewSessionContext | null>(() => {
     if (!selectedCwd || !selectedProject) return null;
     const listed = showWorktreeSwitcher && worktreeState !== null;
@@ -1524,12 +1503,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       projects: projectChoiceList,
     };
   }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, projectChoiceList, projectNames]);
-  const newSessionContextRef = useRef(newSessionContext);
-  newSessionContextRef.current = newSessionContext;
-  const newSessionContextSignature = newSessionContextKey(newSessionContext);
-  useEffect(() => {
-    onNewSessionContextChange?.(newSessionContextRef.current);
-  }, [newSessionContextSignature, onNewSessionContextChange]);
 
   // Picking a session in another group makes its project current. The group
   // that was current keeps its look instead of folding up under the pointer

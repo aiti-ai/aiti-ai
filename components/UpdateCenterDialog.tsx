@@ -124,7 +124,7 @@ async function fetchPiStatus(cwd: string, force: boolean): Promise<PiUpdateStatu
 }
 
 // One check per page: every fresh composer mounts the header again, and the
-// pill should not re-ask three sources on each move of the new-session bar.
+// pill should not re-ask three sources on each remount of the new-session header.
 let summaryCheck: Promise<UpdateSummaryState> | null = null;
 let summaryValue: UpdateSummaryState | null = null;
 

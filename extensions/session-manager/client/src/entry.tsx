@@ -628,8 +628,7 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   // 新建会话条（ChatWindow Workspace×Backend flex 行，方案 session-manager-workspace-upload-plan.md §12.1）：
   // 上传按钮注册为 newSessionSelectors 首条目——渲染序 = Workspace select 之后紧贴下拉（用户指定位置），
   // Branch/Worktree 选择器与 Backend 之前；上传完成后经宿主 "pi-web.newSession" 服务 setCwd 切换 Workspace
-  // （旧宿主无服务降级 toast）。注：右上角 newSessionContextBar 侧的 newSessionContextTrailing 插槽已撤
-  // （bar 实际渲染在版本信息旁，用户不可理解；宿主插槽机制保留，扩展端不再注册）。
+  // (hosts without the service fall back to a toast).
   ctx.registerItems?.("newSessionSelectors", [
     { id: "upload", render: NewSessionUploadButton },
     { id: "picker", render: NewSessionPicker },

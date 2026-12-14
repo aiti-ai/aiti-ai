@@ -108,7 +108,7 @@ extensions/aiti-example/
 - **会话**：`sidebarProjects`、`sessionRowActions`、`sessionRowLeading`、`sessionRowMeta`、`workspacePickerActions`、`sessionStats`、`sessionStatsInline`、`sessionInfoPanel`
 - **Composer 区域**：`chatInputTop`、`chatOverlay`、`composerTools`、`composerAffix`、`userMessageActions`、`assistantMessageActions`、`assistantMessageFooter`、`compactLead`、`modelInfoLead`、`queuePanel`
 - **Dock 与对话框**：`dialogs`、`pages`、`rightFileDock`、`sidebarExplorerDock`、`sidebarTasks`、`terminalDock`
-- **接管**：`fileViewer`、`pathPicker`、`modelSelector`、`modelSelectorFooter`、`settingsModels`、`settingsAgents`、`settingsAgentsFeature`、`noWorkspaceGuide`、`newSessionWidgets`、`newSessionSelectors`、`newSessionWorkspacePicker`、`newSessionPreparers`、`newSessionBackendOptions`、`newSessionContextTrailing`、`sessionRequestCard`、`recoveryDialog`、`sidebarContent`
+- **接管**：`fileViewer`、`pathPicker`、`modelSelector`、`modelSelectorFooter`、`settingsModels`、`settingsAgents`、`settingsAgentsFeature`、`noWorkspaceGuide`、`newSessionWidgets`、`newSessionSelectors`、`newSessionWorkspacePicker`、`newSessionPreparers`、`newSessionBackendOptions`、`sessionRequestCard`、`recoveryDialog`、`sidebarContent`
 
 条目携带 `meta: { label, icon, onClick }`（声明式——宿主渲染按钮）或 `render`（自绘），可选 `feature: "<featureId>"` 开关，以及用于懒加载两阶段协议的 `static: true` 标记。
 

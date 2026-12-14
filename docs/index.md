@@ -63,7 +63,7 @@ change touches before making it.
 |---|---|
 | [docs/agents/sessions.md](./agents/sessions.md) | AgentSession lifecycle, forks, SSE, caches, queues, debug panel |
 | [docs/agents/chat-transcript.md](./agents/chat-transcript.md) | Transcript rendering, Markdown, tool cards, streaming |
-| [docs/agents/session-sidebar.md](./agents/session-sidebar.md) | Session sidebar, search, new-session bar, `#` mentions |
+| [docs/agents/session-sidebar.md](./agents/session-sidebar.md) | Session sidebar, search, `#` mentions |
 | [docs/agents/tools.md](./agents/tools.md) | Tool presets, Chat only, codemode, MCP policy |
 | [docs/agents/mcp-runtime.md](./agents/mcp-runtime.md) | Per-session MCP host and `/mcp` |
 | [docs/agents/mcp-settings.md](./agents/mcp-settings.md) | Settings › MCP reads, writes and undo |

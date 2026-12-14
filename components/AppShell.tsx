@@ -146,7 +146,6 @@ import { ConnectionBanner } from "./ConnectionBanner.tsx";
 // 上游 SessionSidebarControl/SelectSessionOptions 仅类型引用：组件本体走下方
 // SessionSidebarLazy 动态加载（接管态不进主包），type-only import 运行时擦除、无打包代价。
 import type { SelectSessionOptions, SessionSidebarControl } from "./SessionSidebar.tsx";
-import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar.tsx";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator.tsx";
 import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel.tsx";
 import { DebugPanelBoundary } from "./DebugPanelBoundary.tsx";
@@ -200,14 +199,7 @@ import { sidebarOpenAtBreakpoint, toggleSidebarOpen } from "@/lib/sidebar-open";
 import { forgetRequestedCwd } from "@/lib/forget-requested-cwd";
 import { clearTabOpenSession, getTabOpen, setTabOpenNewSession, setTabOpenSession } from "@/lib/tab-session";
 import { mergeCatalogRow } from "./session-catalog-helpers.ts";
-import {
-  contextForCwd,
-  type NewSessionContext,
-  type NewSessionMove,
-  type NewSessionOptions,
-  type NewSessionTarget,
-  type ProjectChoice,
-} from "@/lib/new-session-context";
+import type { NewSessionOptions } from "@/lib/new-session-context";
 import {
   clearLastOpen,
   clearLastOpenSessionById,
@@ -649,21 +641,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const [newSessionWorkspace, setNewSessionWorkspace] = useState<string | null>(null);
   const [newSessionDraftId, setNewSessionDraftId] = useState("initial");
   const activeNewSessionDraftKeyRef = useRef<string | null>(null);
-  // The bar above a fresh composer (NewSessionContextBar): the sidebar reports
-  // what it shows and carries out its moves, which remount the composer. Its
-  // model and reasoning picks, as it last reported them, go along with the
-  // draft to the composer that replaces it, which takes them once.
+  // The composer's model and reasoning picks, as it last reported them, go
+  // along with the draft to the composer that replaces it, which takes them once.
   const sidebarControlRef = useRef<SessionSidebarControl | null>(null);
-  const [sidebarNewSessionContext, setSidebarNewSessionContext] = useState<NewSessionContext | null>(null);
-  // The bar's last move until the sidebar reports that cwd (a commit later),
-  // so the bar of the new composer shows the target's project, and a worktree
-  // it just created, from its first frame.
-  const newSessionMoveRef = useRef<NewSessionMove | null>(null);
-  const handleSidebarNewSessionContext = useCallback((context: NewSessionContext | null) => {
-    if (context && context.cwd === newSessionMoveRef.current?.cwd) newSessionMoveRef.current = null;
-    setSidebarNewSessionContext(context);
-  }, []);
-  const newSessionBarFocusRef = useRef<NewSessionContextControl | null>(null);
   const newSessionChoicesRef = useRef<NewSessionChoices | null>(null);
   const [carriedNewSessionChoices, setCarriedNewSessionChoices] = useState<NewSessionChoices | null>(null);
   const handleNewSessionChoicesChange = useCallback((choices: NewSessionChoices) => {
@@ -2310,11 +2290,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // Queued for the same reason as the pick write: on phones router.replace here is
     // dropped by the switch's own commits and the param survived.
     queueUrlWrite(inAppPathname("/"));
-    // The fresh composer takes the caret once it renders (#1313), unless the
-    // move came from the new-session bar, whose control keeps focus instead
-    // (newSessionBarFocusRef), or a phone would raise the keyboard for it.
-    // A dialog still open over the page (Ctrl+Alt+N under Settings) keeps it.
-    if (!isMobile && !newSessionBarFocusRef.current) {
+    // The fresh composer takes the caret once it renders (#1313), unless a
+    // phone would raise the keyboard for it. A dialog still open over the
+    // page (Ctrl+Alt+N under Settings) keeps it.
+    if (!isMobile) {
       requestAnimationFrame(() => {
         if (document.activeElement?.closest("[aria-modal='true']")) return;
         chatInputRef.current?.focus();
@@ -3696,27 +3675,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     activeNewSessionDraftKeyRef.current = newSessionDraftKey;
   }, [newSessionDraftKey]);
 
-  // The bar above a fresh composer. Only a fresh composer moves, and only
-  // somewhere else: the folder in use would remount it for nothing. The
-  // control the move came from takes focus in the bar of the new composer.
-  const handlePickNewSessionContext = useCallback((target: NewSessionTarget, from: NewSessionContextControl) => {
-    if (selectedSession !== null || !effectiveNewSessionCwd || target.cwd === effectiveNewSessionCwd) return;
-    newSessionBarFocusRef.current = from;
-    // A worktree just created already left its move, with the branch.
-    if (target.projectKey && target.projectRoot && newSessionMoveRef.current?.cwd !== target.cwd) {
-      newSessionMoveRef.current = { cwd: target.cwd, project: { key: target.projectKey, root: target.projectRoot }, branch: null };
-    }
-    sidebarControlRef.current?.startNewSessionIn({ ...target, carryComposer: true });
-  }, [effectiveNewSessionCwd, selectedSession]);
-  // The folder picker answers later: its pick runs the newest closure, guard included.
-  const pickNewSessionContextRef = useRef(handlePickNewSessionContext);
-  pickNewSessionContextRef.current = handlePickNewSessionContext;
   // ── "pi-web.newSession" host service (slot-extra red line: data only in extra, callbacks live here):
-  //    extensions move the fresh composer to a cwd (session-manager's upload-workspace trailing button
-  //    on the new-session bar). Goes through handleNewSession directly — the same final action as the
-  //    sidebar's startNewSessionIn (draft parking/restore + composer remount), without depending on
-  //    sidebarControlRef (null while an extension takes over sidebarContent). Getter delegates to the
-  //    latest closure (same ref pattern as hostUiRef); registers once on mount; absent on older hosts.
+  //    extensions move the fresh composer to a cwd (session-manager's upload-workspace button
+  //    in the welcome page's workspace picker). Goes through handleNewSession directly — the same
+  //    final action as the sidebar's startNewSessionIn (draft parking/restore + composer remount),
+  //    without depending on sidebarControlRef (null while an extension takes over sidebarContent).
+  //    Getter delegates to the latest closure (same ref pattern as hostUiRef); registers once on
+  //    mount; absent on older hosts.
   const newSessionSvcRef = useRef({ setCwd: (_path: string) => {}, setTarget: (_path: string | null) => {}, getCwd: (): string | null => null });
   newSessionSvcRef.current.setCwd = (path: string) => {
     if (typeof path !== "string" || !path) return;
@@ -3741,39 +3706,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       get getCwd() { return newSessionSvcRef.current.getCwd; },
     });
   }, []);
-  const handleOpenFolderForNewSession = useCallback((opener: HTMLElement | null) => {
-    sidebarControlRef.current?.openFolderForNewSession((target) => pickNewSessionContextRef.current(target, "project"), opener);
-  }, []);
-  const handleDefaultDirectoryForNewSession = useCallback(() => {
-    sidebarControlRef.current?.openDefaultDirectoryForNewSession((target) => pickNewSessionContextRef.current(target, "project"));
-  }, []);
-  const handleRefreshNewSessionWorktrees = useCallback(() => {
-    sidebarControlRef.current?.refreshWorktrees();
-  }, []);
-  const handleCreateNewSessionWorktree = useCallback(async (project: ProjectChoice, branch: string) => {
-    const control = sidebarControlRef.current;
-    if (!control) throw new Error("The session sidebar is not mounted");
-    const result = await control.createWorktree(project, branch);
-    // The bar moves there next, before any report lists it.
-    if ("path" in result) newSessionMoveRef.current = { cwd: result.path, project, branch };
-    return result;
-  }, []);
-  const handleNewSessionBarFocusDone = useCallback(() => {
-    newSessionBarFocusRef.current = null;
-  }, []);
-  const newSessionContextBar = selectedSession === null && effectiveNewSessionCwd ? (
-    <NewSessionContextBar
-      context={contextForCwd(sidebarNewSessionContext, effectiveNewSessionCwd, newSessionMoveRef.current)}
-      mobile={isMobile}
-      initialFocus={newSessionBarFocusRef.current}
-      onInitialFocusDone={handleNewSessionBarFocusDone}
-      onPick={handlePickNewSessionContext}
-      onUseDefaultDirectory={handleDefaultDirectoryForNewSession}
-      onOpenFolder={handleOpenFolderForNewSession}
-      onRefreshWorktrees={handleRefreshNewSessionWorktrees}
-      onCreateWorktree={handleCreateNewSessionWorktree}
-    />
-  ) : null;
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? targetNewSessionCwd;
   // While restoring initial session from URL, don't show the placeholder
@@ -5133,7 +5065,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             onSelectSideChat={handleSelectSideChat}
             onNewSession={handleNewSession}
             controlRef={sidebarControlRef}
-            onNewSessionContextChange={handleSidebarNewSessionContext}
             initialSessionId={initialSessionId}
             skipInitialProjectSelection={initialNavigation.requestedCwd !== null}
             onInitialRestoreDone={handleInitialRestoreDone}
@@ -6564,7 +6495,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               workspaceOptions={newSessionWorkspaceOptions}
               onNewSessionWorkspaceChange={handleNewSessionWorkspaceChange}
               newSessionDraftKey={newSessionDraftKey}
-              newSessionContextBar={newSessionContextBar}
               initialNewSessionChoices={selectedSession === null ? carriedNewSessionChoices : null}
               onNewSessionChoicesChange={handleNewSessionChoicesChange}
               onAgentEnd={handleAgentEnd}

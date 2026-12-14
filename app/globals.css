@@ -2595,13 +2595,8 @@ pre, code {
 }
 
 /* The empty new-session page's header above the composer (ChatWindow): the
-   brand, then the project and worktree (NewSessionContextBar), as inline
-   boxes that wrap, and the versions floated right of the first line. The bar
-   stays beside the brand while its boxes fit there whole, path and branch
-   included, and otherwise drops to a line of its own under it (a phone, a
-   chat squeezed between the sidebar and the file panel, a long path): the room
-   they need decides, not the viewport. Below the float, that line has the
-   whole width. Every box is 40px tall with its vertical margins, the float
+   brand as an inline box that wraps, and the versions floated right of the
+   first line. Every box is 40px tall with its vertical margins, the float
    too, so the first line is 40px whatever it holds and the next one starts
    where the float ends. */
 .new-session-hero {
@@ -2657,17 +2652,8 @@ pre, code {
   white-space: nowrap;
 }
 
-/* Under the brand, the first box's path lines up with the logo; beside it,
-   the box's own padding makes up the gap. 29px boxes on the row's 40px. */
-.new-session-context {
-  display: inline-block;
-  max-width: calc(100% + 10px);
-  margin: 5px 0 6px -10px;
-  vertical-align: middle;
-}
-
 /* The project and worktree picker (ProjectWorktreePicker), as the sidebar
-   drew it on main, in both places: two grey boxes in the header buttons'
+   drew it on main: two grey boxes in the header buttons'
    material, 11px, the project's whole path and the worktree's branch in code
    type, cut at their left. Side by side above a fresh composer (inline,
    without the box until hovered), one under the other in the sidebar's
@@ -2861,12 +2847,6 @@ pre, code {
 @media (pointer: coarse) {
   .project-picker-button {
     min-height: 36px;
-  }
-
-  /* Still 40px with the taller boxes. */
-  .new-session-context {
-    margin-top: 2px;
-    margin-bottom: 2px;
   }
 }
 
@@ -3513,9 +3493,5 @@ span.token.table {
   }
   html[data-keyboard-open] .chat-input-shell {
     padding-bottom: 6px !important;
-  }
-  /* Tapping it would close the keyboard anyway. */
-  html[data-keyboard-open] .new-session-context {
-    display: none !important;
   }
 }
