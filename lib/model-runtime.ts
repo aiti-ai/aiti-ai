@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { rememberProviderModels } from "./deferred-provider-models.ts";
 import { serializeByKey } from "./key-serializer.ts";
 import { llamaCppExtension } from "./pi-sdk-internals.ts";
@@ -85,11 +85,13 @@ export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir(
 export function hasProjectExtensionOverrides(cwd: string, settingsManager: SettingsManager): boolean {
   if (!cwd || !settingsManager.isProjectTrusted()) return false;
   const project = settingsManager.getProjectSettings();
-  return Boolean(
-    (project.extensions && project.extensions.length > 0)
-    || (project.packages && project.packages.length > 0)
-    || existsSync(join(cwd, ".pi", "extensions")),
-  );
+  if (project.extensions && project.extensions.length > 0) return true;
+  if (project.packages && project.packages.length > 0) return true;
+  // cwd comes from the request: normalize it and keep the probe inside that root.
+  const root = resolve(cwd);
+  const probe = join(root, ".pi", "extensions");
+  if (!probe.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
+  return existsSync(probe);
 }
 
 /**
