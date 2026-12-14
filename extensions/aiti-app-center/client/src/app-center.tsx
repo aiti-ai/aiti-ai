@@ -1174,6 +1174,20 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
  *  resolveBarItems: pinned id → toolbar barId (consumed by the host's pinned segment; sync pure
  *  resolution). */
 export function createAppCenterApi(ctx: Record<string, any>) {
+  // The toolbar/app catalog as pure structure (no extension manifests): the same
+  // source for pinned-id → barId and barId → card-id resolution.
+  const toolbarCatalog = (): AppDescriptor[] | null => {
+    const getSlotItems = ctx.getSlotItems as ((s: string) => any[]) | undefined;
+    if (typeof getSlotItems !== "function") return null;
+    const pick = (slot: string) => (getSlotItems(slot) ?? []).map((it: any) => ({ ...it, slot }));
+    return buildApps({
+      exts: [],
+      slotItems: [...pick("toolbar"), ...pick("commands"), ...pick("sidebarFooter"), ...pick("rightFileDock")],
+      featureState: {},
+      openPanel: () => {},
+      locale: currentUiLocale(),
+    });
+  };
   return {
     renderAppCenter: (opts?: { header?: any; emptyFallback?: any; onItemRun?: () => void }) => (
       <AppCenter ctx={ctx} header={opts?.header} emptyFallback={opts?.emptyFallback} onItemRun={opts?.onItemRun} />
@@ -1186,16 +1200,8 @@ export function createAppCenterApi(ctx: Record<string, any>) {
      *  plain string strip (no catalog needed). */
     resolveBarItems: (pinnedIds: string[]): Array<string | null> => {
       if (!Array.isArray(pinnedIds)) return [];
-      const getSlotItems = ctx.getSlotItems as ((s: string) => any[]) | undefined;
-      if (typeof getSlotItems !== "function") return pinnedIds.map(() => null);
-      const pick = (slot: string) => (getSlotItems(slot) ?? []).map((it: any) => ({ ...it, slot }));
-      const apps = buildApps({
-        exts: [],
-        slotItems: [...pick("toolbar"), ...pick("commands"), ...pick("sidebarFooter"), ...pick("rightFileDock")],
-        featureState: {},
-        openPanel: () => {},
-        locale: currentUiLocale(),
-      });
+      const apps = toolbarCatalog();
+      if (!apps) return pinnedIds.map(() => null);
       const byId = new Map(apps.map((a) => [a.id, a]));
       return pinnedIds.map((id) => {
         if (typeof id !== "string" || !id) return null;
@@ -1208,6 +1214,15 @@ export function createAppCenterApi(ctx: Record<string, any>) {
         if (id.startsWith("widget:")) return id.slice("widget:".length);
         return byId.get(id)?.barId ?? null;
       });
+    },
+    /** Reverse of resolveBarItems: the card id a host bar id comes from (null = unknown).
+     *  Used by the host-toolbar right-click request handler, which only knows the bar id. */
+    resolveCardId: (barId: string): string | null => {
+      if (typeof barId !== "string" || !barId) return null;
+      if (!barId.includes(":")) return `builtin:${barId}`;
+      const apps = toolbarCatalog();
+      if (!apps) return null;
+      return apps.find((app) => app.barId === barId)?.id ?? null;
     },
   };
 }

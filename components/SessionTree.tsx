@@ -140,7 +140,7 @@ export interface SessionTreeProps {
   onDeleteCancel(): void;
   /** A group's "+": a new session in that project at once, or the folder picker when its folder is gone (focus back to `opener` on Cancel). */
   onGroupNew(project: SidebarProject, opener: HTMLElement): void;
-  onGroupMenu(project: SidebarProject, opener: HTMLElement): void;
+  onGroupMenu(project: SidebarProject, opener: HTMLElement, anchor?: SidebarMenuAnchor): void;
   /** An unpinned empty group's "Pin to keep": without sessions, only a pin keeps it listed. */
   onPinEmptyGroup(project: SidebarProject): void;
   /** An archive header's toggle; `all` (Alt+click): every archive group follows this one. */
@@ -672,6 +672,7 @@ const SessionRowView = memo(function SessionRowView({
       className={className}
       style={rowStyle(top, height)}
       data-row-key={row.key}
+      data-ctx-surface="session-row"
       onClick={() => handlers.current.onSelectFamily(family)}
       onContextMenu={(event) => handlers.current.onRowContextMenu(row, event)}
       // Read ahead for a mouse or pen only: a finger lands on a row at the
@@ -969,6 +970,15 @@ const GroupRowView = memo(function GroupRowView({
       className={className}
       style={rowStyle(top, height)}
       data-row-key={row.key}
+      data-ctx-surface="project-group"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        const anchor: SidebarMenuAnchor = event.clientX === 0 && event.clientY === 0
+          ? { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align: "start" }
+          : { kind: "point", x: event.clientX, y: event.clientY };
+        handlers.current.onGroupMenu(project, event.currentTarget, anchor);
+      }}
       onPointerDown={canDrag ? (event) => drag.onPointerDown(event, project.key) : undefined}
     >
       <button

@@ -14,6 +14,8 @@ import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, 
 import { useMathMarkdownPlugins } from "@/lib/use-math-plugins";
 import { isPlantUmlLang } from "@/lib/plantuml.ts";
 import { useI18n } from "@/hooks/useI18n";
+import { fileChipMenuItems } from "@/lib/context-menu-items";
+import { useContextMenu, useContextMenuTrigger } from "./ContextMenu.tsx";
 import { copyText } from "@/lib/clipboard";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { MermaidBlock, CodeBlock } from "./MermaidBlock.tsx";
@@ -144,6 +146,18 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
   }, [normalizedMarkdown, isStreaming]);
   // Thin extension point for paragraph clicks: when handlers are registered (extensions loaded) semantic blocks become clickable; without extensions paragraphs render as plain elements.
   const handlers = useParagraphClickHandlers();
+  // Local file links carry a right-click menu (open / copy path / copy relative). One
+  // menu per body: a link records itself on press, the builder reads it at open time.
+  const { t: translate } = useI18n();
+  const fileMenu = useContextMenu();
+  const fileMenuTarget = useRef<{ filePath: string; element: HTMLElement } | null>(null);
+  const fileMenuTrigger = useContextMenuTrigger(fileMenu.open, () => {
+    const target = fileMenuTarget.current;
+    if (!target) return null;
+    const items = fileChipMenuItems(target.filePath, translate, { cwd, onOpen: onOpenFile });
+    if (items.length === 0) return null;
+    return { items, opts: { ariaLabel: translate("ctx.aria.file"), surface: "file-chip", element: target.element } };
+  });
   // Math plugins loaded on demand (P1.2): katex/remark-math are not pulled in when the body has no math markers (saves ~300KB on first paint)
   // Upstream keepLineBreaks (typed line breaks in user messages): swap in the plugin list containing remarkKeepLineBreaks, math plugins are still appended on demand
   const { remark: activeRemarkPlugins, rehype: activeMathRehypePlugins } = useMathMarkdownPlugins(
@@ -258,7 +272,18 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
 
       return (
         <MarkdownLinkContext.Provider value={true}>
-          <a href={href} {...props} onClick={handleClick}>
+          <a
+            href={href}
+            {...props}
+            onClick={handleClick}
+            data-ctx-surface="file-chip"
+            data-file-path={fileLink.path}
+            onContextMenu={(event) => { fileMenuTarget.current = { filePath: fileLink.path, element: event.currentTarget }; fileMenuTrigger.onContextMenu(event); }}
+            onPointerDown={(event) => { fileMenuTarget.current = { filePath: fileLink.path, element: event.currentTarget }; fileMenuTrigger.onPointerDown(event); }}
+            onPointerMove={fileMenuTrigger.onPointerMove}
+            onPointerUp={fileMenuTrigger.onPointerUp}
+            onPointerCancel={fileMenuTrigger.onPointerCancel}
+          >
             {children}
           </a>
         </MarkdownLinkContext.Provider>
@@ -358,7 +383,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
         </div>
       );
     },
-  }), [cwd, isStreaming, onOpenFile, onNavigateLink, messageRole, handlers, clickTags, messageId, sessionId]);
+  }), [cwd, isStreaming, onOpenFile, onNavigateLink, messageRole, handlers, clickTags, messageId, sessionId, fileMenuTrigger]);
 
   return (
     <div className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
@@ -370,6 +395,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
       >
         {renderText}
       </MemoizedMarkdown>
+      {fileMenu.element}
     </div>
   );
 }

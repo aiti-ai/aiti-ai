@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.48",
+  "version": "0.1.49",
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
@@ -15,6 +15,7 @@
     "./check-ext-globals": "./check-ext-globals.mjs",
     "./controlled-login": "./controlled-login.mjs",
     "./controlled-login-dialog": "./controlled-login-dialog.mjs",
+    "./context-menu": "./context-menu.ts",
     "./convert-saveas": "./convert-saveas.ts",
     "./clipboard": "./clipboard.ts",
     "./commit-policy": "./commit-policy.ts",

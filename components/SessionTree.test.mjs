@@ -201,7 +201,7 @@ test("a group's ⋯ shows its open menu; its + starts a session at once", () => 
 test("an idle session row shows its short time, branch and both actions", () => {
   const root = session("idle", { isWorktree: true, branch: "feat/rows" });
   const html = rowMarkup(render({ rows: [sessionRow(root)] }), "session:group:idle");
-  assert.match(html, /^<div class="session-tree-row session-tree-session" style="top:0;height:32px" data-row-key="session:group:idle">/);
+  assert.match(html, /^<div class="session-tree-row session-tree-session" style="top:0;height:32px" data-row-key="session:group:idle"[^>]*>/);
   // Nothing before the title: it gets the room; the time sits at the right.
   assert.match(html, /<button type="button" class="session-tree-main" title="[^"]*"><span class="session-tree-title">first idle<\/span><span class="session-tree-branch">⑂ feat\/rows<\/span><span class="session-tree-meta">5m<\/span>/);
   assert.match(html, /title="first idle\n3 msgs · 5 minutes ago · ⑂ feat\/rows"/);
@@ -516,9 +516,11 @@ test("row controls stop clicks from also selecting the row and keys skip IME com
   assert.match(source, /if \(isImeKey\(event\)\) return;\s*if \(event\.key === "Enter"\)/);
   assert.match(source, /if \(event\.key !== "Escape" \|\| isImeKey\(event\)\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*handlers\.current\.onDeleteCancel\(\);/);
   // Only a normal row reacts to clicks and right-clicks; rename and confirm return earlier.
-  assert.equal((source.match(/onContextMenu=/g) ?? []).length, 1);
-  assert.ok(source.indexOf("onContextMenu=") > source.indexOf("if (renaming) {"));
-  assert.ok(source.indexOf("onContextMenu=") > source.indexOf("if (confirming) {"));
+  // Two: the session row and the project group header.
+  assert.equal((source.match(/onContextMenu=/g) ?? []).length, 2);
+  const rowContext = source.indexOf("onContextMenu={(event) => handlers.current.onRowContextMenu(row, event)}");
+  assert.ok(rowContext > source.indexOf("if (renaming) {"));
+  assert.ok(rowContext > source.indexOf("if (confirming) {"));
   assert.match(source, /handlers\.current\.onOpenRowMenu\(row, anchorOf\(button\), button\)/);
   assert.match(source, /align: "end"/);
 });
@@ -603,7 +605,7 @@ test("group headers can be dragged within their band; nothing is drawn while idl
   assert.match(html, /^<div class="session-tree">/);
   assert.doesNotMatch(html, /session-tree-drag-|session-tree-drop-line|is-group-dragging|is-drag-armed/);
   // Headers keep their markup: the drag adds listeners, no attributes (and never draggable="true").
-  assert.match(rowMarkup(html, "group:/work/b"), /^<div class="session-tree-row session-tree-group is-current" style="top:36px;height:28px" data-row-key="group:\/work\/b">/);
+  assert.match(rowMarkup(html, "group:/work/b"), /^<div class="session-tree-row session-tree-group is-current" style="top:36px;height:28px" data-row-key="group:\/work\/b"[^>]*>/);
   assert.doesNotMatch(html, /draggable/);
 
   // A band needs a second group, and the tree needs onMoveGroup.
@@ -825,7 +827,7 @@ test("group headers draw nothing for a drag while idle", () => {
   assert.match(html, /^<div class="session-tree">/);
   assert.doesNotMatch(html, /session-tree-drag-|session-tree-drop-line|is-group-dragging|is-drag-armed/);
   // Headers keep their markup: the drag adds listeners, no attributes (and never draggable="true").
-  assert.match(rowMarkup(html, "group:/work/b"), /^<div class="session-tree-row session-tree-group is-current" style="top:28px;height:28px" data-row-key="group:\/work\/b">/);
+  assert.match(rowMarkup(html, "group:/work/b"), /^<div class="session-tree-row session-tree-group is-current" style="top:28px;height:28px" data-row-key="group:\/work\/b"[^>]*>/);
   assert.doesNotMatch(html, /draggable/);
 });
 

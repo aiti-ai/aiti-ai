@@ -34,6 +34,9 @@ import {
   replaceArgumentCompletion,
 } from "@/lib/composer-argument-completion";
 import type { ExtensionStatusItem, ExtensionWidgetItem } from "@/lib/types";
+import { copyText } from "@/lib/clipboard";
+import { useContextMenu, useContextMenuTrigger } from "./ContextMenu.tsx";
+import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { stripAnsi } from "@/lib/ansi";
 import { contextUrgency, CTX_BREATHE_CSS, type CtxUrgency } from "@/lib/context-urgency";
 import type { ContextUsage } from "@/lib/pi-types";
@@ -2554,6 +2557,43 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     });
   }, []);
 
+  // ── Attachment chips context menu ─────────────────────────────────────────
+  // One menu for every image/file chip in the composer: the chip records itself
+  // on right-click, the builder reads the current attachment by index.
+  const attachmentMenu = useContextMenu();
+  const attachmentTarget = useRef<{ kind: "image" | "file"; index: number; element: HTMLElement } | null>(null);
+  const copyAttachedImage = async (image: AttachedImage) => {
+    try {
+      const blob = await (await fetch(`data:${image.mimeType};base64,${image.data}`)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ [image.mimeType]: blob })]);
+    } catch { /* clipboard unavailable or refused: the menu item is a best effort */ }
+  };
+  const attachmentTrigger = useContextMenuTrigger(attachmentMenu.open, () => {
+    const target = attachmentTarget.current;
+    if (!target) return null;
+    const items: SidebarMenuItem[] = [];
+    if (target.kind === "image") {
+      const image = attachedImages[target.index];
+      if (!image) return null;
+      items.push({ type: "item", id: "preview", label: t("ctx.composer.preview"), onSelect: () => target.element.querySelector<HTMLButtonElement>("button")?.click() });
+      items.push({ type: "item", id: "copy-image", label: t("ctx.composer.copyImage"), onSelect: () => { void copyAttachedImage(image); } });
+      items.push({ type: "item", id: "remove", label: t("ctx.composer.remove"), danger: true, onSelect: () => removeImage(target.index) });
+    } else {
+      const file = attachedFiles[target.index];
+      if (!file) return null;
+      items.push({ type: "item", id: "copy-name", label: t("ctx.composer.copyName"), onSelect: () => { void copyText(file.filename); } });
+      items.push({ type: "item", id: "remove", label: t("ctx.composer.remove"), danger: true, onSelect: () => removeAttachedFile(target.index) });
+    }
+    return {
+      items,
+      opts: {
+        ariaLabel: t(target.kind === "image" ? "ctx.aria.image" : "ctx.aria.attachment"),
+        surface: target.kind === "image" ? "composer-image" : "composer-file",
+        element: target.element,
+      },
+    };
+  });
+
   const clearInput = useCallback(() => {
     valueRef.current = "";
     setValue("");
@@ -4863,7 +4903,16 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {attachedImages.length > 0 && (
           <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
             {attachedImages.map((img, i) => (
-              <div key={i} style={{ position: "relative", flexShrink: 0 }}>
+              <div
+                key={i}
+                data-ctx-surface="composer-image"
+                style={{ position: "relative", flexShrink: 0 }}
+                onContextMenu={(event) => { attachmentTarget.current = { kind: "image", index: i, element: event.currentTarget }; attachmentTrigger.onContextMenu(event); }}
+                onPointerDown={(event) => { attachmentTarget.current = { kind: "image", index: i, element: event.currentTarget }; attachmentTrigger.onPointerDown(event); }}
+                onPointerMove={attachmentTrigger.onPointerMove}
+                onPointerUp={attachmentTrigger.onPointerUp}
+                onPointerCancel={attachmentTrigger.onPointerCancel}
+              >
                 {/* v4 12th review: click the thumbnail to preview (reusing the same
                     ImagePreview as message images) — src passes a stable
                     data URL: the blob previewUrl gets revoked by revokeImagePreview
@@ -4900,12 +4949,21 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {attachedFiles.length > 0 && (
           <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
             {attachedFiles.map((f, i) => (
-              <div key={`${f.filename}-${i}`} style={{
-                display: "flex", alignItems: "center", gap: 5,
-                padding: "5px 9px", borderRadius: 6,
-                background: "var(--bg-hover)", border: "1px solid var(--border)",
-                fontSize: 11, color: "var(--text)", maxWidth: 220,
-              }}>
+              <div
+                key={`${f.filename}-${i}`}
+                data-ctx-surface="composer-file"
+                style={{
+                  display: "flex", alignItems: "center", gap: 5,
+                  padding: "5px 9px", borderRadius: 6,
+                  background: "var(--bg-hover)", border: "1px solid var(--border)",
+                  fontSize: 11, color: "var(--text)", maxWidth: 220,
+                }}
+                onContextMenu={(event) => { attachmentTarget.current = { kind: "file", index: i, element: event.currentTarget }; attachmentTrigger.onContextMenu(event); }}
+                onPointerDown={(event) => { attachmentTarget.current = { kind: "file", index: i, element: event.currentTarget }; attachmentTrigger.onPointerDown(event); }}
+                onPointerMove={attachmentTrigger.onPointerMove}
+                onPointerUp={attachmentTrigger.onPointerUp}
+                onPointerCancel={attachmentTrigger.onPointerCancel}
+              >
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   📎 {f.filename}
                 </span>
@@ -4921,6 +4979,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
             ))}
           </div>
         )}
+        {attachmentMenu.element}
 
         {/* Main input */}
         <div style={{ position: "relative", minWidth: 0 }}>

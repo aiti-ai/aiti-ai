@@ -7,6 +7,8 @@ import { useTheme } from "@/hooks/useTheme";
 import { useI18n } from "@/hooks/useI18n";
 import { usePrismLanguage } from "@/hooks/usePrismLanguages";
 import { copyText } from "@/lib/clipboard";
+import { codeBlockMenuItems } from "@/lib/context-menu-items";
+import { useContextMenu, useContextMenuTrigger } from "./ContextMenu.tsx";
 import { takeHighlightBudget, waitForHighlight } from "@/lib/highlight-queue";
 import { prismLanguageReady } from "@/lib/prism-languages";
 
@@ -409,8 +411,37 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
     }, () => {});
   };
 
+  // Right-click (and long press): the same actions as the header's copy button,
+  // plus copy-as-Markdown and download.
+  const menu = useContextMenu();
+  const trigger = useContextMenuTrigger(menu.open, () => ({
+    items: codeBlockMenuItems(t, {
+      onCopy: copy,
+      onCopyMarkdown: () => { void copyText(`\`\`\`${lang || ""}\n${code}\n\`\`\``); },
+      onDownload: () => {
+        const extension = lang ? `.${lang.replace(/[^a-z0-9+#-]/gi, "")}` : ".txt";
+        const url = URL.createObjectURL(new Blob([code], { type: "text/plain;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `snippet${extension}`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      },
+    }),
+    opts: { ariaLabel: t("ctx.aria.code"), surface: "codeblock" },
+  }));
+
   return (
-    <div className="markdown-code-block" dir="ltr">
+    <div
+      className="markdown-code-block"
+      dir="ltr"
+      data-ctx-surface="codeblock"
+      onContextMenu={trigger.onContextMenu}
+      onPointerDown={trigger.onPointerDown}
+      onPointerMove={trigger.onPointerMove}
+      onPointerUp={trigger.onPointerUp}
+      onPointerCancel={trigger.onPointerCancel}
+    >
       <div className="markdown-code-header">
         <span className="markdown-code-lang">{lang || "text"}</span>
         <div className="markdown-code-actions">
@@ -454,6 +485,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
           </SyntaxHighlighter>
         </Suspense>
       )}
+      {menu.element}
     </div>
   );
 });

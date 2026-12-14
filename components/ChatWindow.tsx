@@ -59,6 +59,9 @@ import { MessageView, estimateTokens } from "./MessageView.tsx";
 import { SessionStallDialog, SessionStallHint } from "./SessionStallHint.tsx";
 import { runningToolCommand, STALL_SNOOZE_MS } from "@/lib/stall-detection";
 import { killRunningToolCommand } from "@/lib/tool-command-kill-client";
+import { copyText } from "@/lib/clipboard";
+import { useContextMenu, useContextMenuTrigger, type ContextMenuTriggerTarget } from "./ContextMenu.tsx";
+import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { UpdateStatusPill } from "./UpdateCenterDialog.tsx";
 import { getExtClientService } from "./ExtSlots.tsx";
 import { SessionRequestCardHost } from "./SessionRequestSlot.tsx";
@@ -191,6 +194,8 @@ interface Props {
   /** Current display model changed (AppShell's session-info "remaining quota" section pins the current provider by this). */
   onDisplayModelChange?: (model: { provider: string; modelId: string } | null) => void;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
+  /** Reveals a file in the sidebar file tree (message/file-chip context menu). */
+  onRevealFile?: (filePath: string) => void;
   /** Files dropped onto the chat were written into the working directory. */
   onFilesUploaded?: () => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
@@ -358,7 +363,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -1070,6 +1075,61 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     setEditFromHerePending(null);
     chatInputRef?.current?.clearInput?.();
   }, [chatInputRef]);
+
+  // ── Message context menu ──────────────────────────────────────────────────
+  // One trigger shared by every message wrapper: the wrapper records which
+  // message was pressed, the builder assembles items from this render's
+  // handlers (the same ones the hover actions use, so the two never drift).
+  const messageMenu = useContextMenu();
+  const messageMenuTarget = useRef<{ message: AgentMessage; entryId?: string; forkEntryId?: string; branchPointId: string | null; element: HTMLElement } | null>(null);
+  const buildMessageMenu = useCallback((): ContextMenuTriggerTarget | null => {
+    const target = messageMenuTarget.current;
+    if (!target) return null;
+    const { message, entryId, forkEntryId, branchPointId, element } = target;
+    const text = contextMenuText(message);
+    const selection = currentSelectionText().trim();
+    const sid = sessionIdRef.current ?? session?.id;
+    const items: SidebarMenuItem[] = [];
+    if (text) {
+      items.push({ type: "item", id: "copy-message", label: t("ctx.message.copy"), onSelect: () => { void copyText(text); } });
+    }
+    if (selection) {
+      items.push({ type: "item", id: "copy-selection", label: t("ctx.message.copySelection"), onSelect: () => { void copyText(selection); } });
+    }
+    if (chatInputRef?.current) {
+      items.push({
+        type: "item",
+        id: "quote",
+        label: t("ctx.message.quote"),
+        onSelect: () => chatInputRef.current?.insertQuote(buildQuotedSelection(selection || text)),
+      });
+    }
+    if (message.role === "user") {
+      const canEditFromHere = !sessionBusy && !isNew && (sessionCap("navigateTree") || sessionCap("fork"));
+      if (canEditFromHere && entryId) {
+        items.push({ type: "item", id: "edit-from-here", label: t("ctx.message.editHere"), onSelect: () => { void handleEditFromHereMark(entryId, message, branchPointId); } });
+      }
+      const forkAt = forkEntryId ?? entryId;
+      if (!isNew && sessionCap("fork") && forkAt) {
+        items.push({ type: "item", id: "fork", label: t("ctx.message.fork"), onSelect: () => forkFromMessage(forkAt, message) });
+      }
+      if (onAskInNewChat && entryId && sid) {
+        items.push({ type: "item", id: "ask-new-chat", label: t("ctx.message.askNewChat"), onSelect: () => { void onAskInNewChat(selection || text, sid, entryId); } });
+      }
+    } else if (entryId && !isNew && sessionCap("fork")) {
+      // An assistant entry forks at itself: the new session keeps the reply and
+      // opens an empty composer after it.
+      items.push({
+        type: "item",
+        id: "fork",
+        label: t("ctx.message.fork"),
+        onSelect: () => { void runColdAction(entryId, (mapped) => { void handleFork(mapped, { value: "", images: [] }); return true; }); },
+      });
+    }
+    if (items.length === 0) return null;
+    return { items, opts: { ariaLabel: t("ctx.aria.message"), surface: "message", element } };
+  }, [t, chatInputRef, sessionIdRef, session?.id, sessionBusy, isNew, sessionCap, handleEditFromHereMark, forkFromMessage, onAskInNewChat, runColdAction, handleFork]);
+  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu);
 
   // Send: with a pending marker, rewind the session first (the point where it actually
   // takes effect), then send the edited message.
@@ -2808,6 +2868,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     modelNames={modelNames}
                     cwd={messageCwd}
                     onOpenFile={onOpenFile}
+                    onRevealFile={onRevealFile}
                     onOpenSubagent={onOpenSubagent}
                     entryId={entryIds[idx]}
                     searchBlock={entryIds[idx] === pendingSearchScroll?.entryId ? searchBlock : undefined}
@@ -2869,8 +2930,23 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   );
                 }
                 if (!isVisible || currentRefIdx === undefined) return renderedView;
+                const bindMessageMenu = (element: HTMLElement) => {
+                  messageMenuTarget.current = { message: msg, entryId: entryIds[idx], forkEntryId: liveEntryId, branchPointId: prevAssistantEntryId ?? null, element };
+                };
                 return (
-                  <div key={`${keyPrefix}-${messageKey}`} data-entry-id={entryIds[idx]} data-chat-msg-role={msg.role} ref={options.attachRef === false ? undefined : attachVisibleRef(idx, currentRefIdx)} style={{ contentVisibility: "auto", containIntrinsicSize: "auto 160px" } as React.CSSProperties}>
+                  <div
+                    key={`${keyPrefix}-${messageKey}`}
+                    data-entry-id={entryIds[idx]}
+                    data-chat-msg-role={msg.role}
+                    data-ctx-surface="message"
+                    onContextMenu={(event) => { bindMessageMenu(event.currentTarget); messageMenuTrigger.onContextMenu(event); }}
+                    onPointerDown={(event) => { bindMessageMenu(event.currentTarget); messageMenuTrigger.onPointerDown(event); }}
+                    onPointerMove={messageMenuTrigger.onPointerMove}
+                    onPointerUp={messageMenuTrigger.onPointerUp}
+                    onPointerCancel={messageMenuTrigger.onPointerCancel}
+                    ref={options.attachRef === false ? undefined : attachVisibleRef(idx, currentRefIdx)}
+                    style={{ contentVisibility: "auto", containIntrinsicSize: "auto 160px" } as React.CSSProperties}
+                  >
                     {renderedView}
                   </div>
                 );
@@ -3511,6 +3587,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       {isEmptyNew && nswCustomizeOpen && (
         <NewSessionWidgetsCustomize onClose={() => setNswCustomizeOpen(false)} />
       )}
+      {messageMenu.element}
     </div>
     </WebCardContext.Provider>
   );
@@ -3551,6 +3628,20 @@ function currentSelectionText(): string {
   } catch {
     return "";
   }
+}
+
+/** A message's plain text: its string content, or its text blocks joined. */
+function contextMenuText(message: AgentMessage): string {
+  const content = (message as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((block): block is { type: "text"; text: string } =>
+      typeof block === "object" && block !== null
+      && (block as { type?: unknown }).type === "text"
+      && typeof (block as { text?: unknown }).text === "string")
+    .map((block) => block.text)
+    .join("\n");
 }
 
 /** The card's accent, carried by its dot (the text itself stays muted). */
