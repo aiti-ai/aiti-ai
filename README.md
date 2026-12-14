@@ -71,7 +71,12 @@ bun --bun "$(command -v pi-web)" # same flags as `pi-web`
 ```
 
 From a checkout the equivalent is `bun --bun node_modules/next/dist/bin/next build --webpack`
-followed by `bun --bun node_modules/next/dist/bin/next start`. Development is the one place we
+followed by `bun --bun node_modules/next/dist/bin/next start`. Extension client bundles are
+build products and not in the source tree: after a fresh checkout (and after a git-channel
+upgrade) run `npm run local -- --build-only` once to build every extension's client, or
+`npm run local -- --build-only --only aiti-cmd,aiti-float` for a subset. Without it the pages
+fall back to the built-in UI and the extension panel reports "Client bundle missing".
+Development is the one place we
 still recommend Node: `next dev` on Bun only works with `--webpack` (Turbopack stalls page
 requests there), and that path compiles several times slower than Node+Turbopack. Details,
 measurements and the known differences: [Runtime support](https://aiti.pw/guide/runtime.html).
