@@ -250,6 +250,7 @@ import { sideChatHit } from "@/lib/session-search-hit";
 import { getRecentProjects } from "@/lib/project-groups";
 import { skillExpansionToCommand } from "@/lib/slash-display";
 import { getLastSettingsSection, settingsSectionRequiresProject, type SettingsSection } from "@/lib/settings-navigation";
+import { parseSessionOpenDetail } from "@/lib/session-open-channel";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { claimDoneChime } from "@/lib/done-chime";
 import { readJsonOrThrow } from "@/lib/fetch-json";
@@ -2200,12 +2201,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   handleSelectSessionRef.current = handleSelectSession;
   useEffect(() => {
     const handler = (e: Event) => {
-      const id = (e as CustomEvent).detail?.id;
-      if (typeof id !== "string" || !id) return;
+      const detail = parseSessionOpenDetail((e as CustomEvent).detail);
+      if (!detail) return;
+      const { id, entryId, blockIndex } = detail;
       // P0-A: a single request uses the lightweight meta endpoint (~1KB); on 404 fall
       // back to the single /api/sessions/<id> (info shape, no full list pull and no
       // forced rescan) — no longer falling back to a full refresh=1.
-      const selectById = (s: SessionInfo) => handleSelectSessionRef.current(s);
+      const selectById = (s: SessionInfo) => handleSelectSessionRef.current(s, false, entryId, blockIndex);
       void fetch(apiUrl(`/api/sessions/${encodeURIComponent(id)}/meta`))
         .then((r) => (r.status === 404 ? fetch(apiUrl(`/api/sessions/${encodeURIComponent(id)}`)) : r))
         .then((r) => (r.ok ? (r.json() as Promise<{ session?: SessionInfo; info?: SessionInfo; sessions?: SessionInfo[] }>) : null))

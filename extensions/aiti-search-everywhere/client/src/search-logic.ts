@@ -1,0 +1,103 @@
+/**
+ * search-logic — the pure half of Search Everywhere: the double-Shift gesture,
+ * prefix parsing (IDEA ranges and VS Code operators are one state), range
+ * cycling and cross-platform path joining.
+ *
+ * No JSX and no host calls, so `node --test` exercises exactly what the palette
+ * runs.
+ */
+
+/** One range of the palette; `""` is "everything". */
+export type SearchPrefix = "" | ">" | "/" | "s" | "d" | "w" | "?";
+
+/** The ranges Tab cycles through (help is not a range: `?` opens the help). */
+export const RANGE_ORDER: Exclude<SearchPrefix, "?">[] = ["", ">", "s", "/", "d", "w"];
+
+export interface KeyLike {
+  key: string;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  metaKey?: boolean;
+  repeat?: boolean;
+  isComposing?: boolean;
+}
+
+/**
+ * The double-Shift gesture: two bare Shift presses within `windowMs`, with no
+ * other key between them, no modifier, no auto-repeat and no IME composition.
+ * Returns a stateful predicate; the returned true consumes the pair.
+ */
+export function createDoubleShiftDetector(windowMs = 400): (event: KeyLike, now?: number) => boolean {
+  let lastShiftAt = 0;
+  return (event, now = Date.now()) => {
+    if (event.key !== "Shift" || event.repeat || event.isComposing
+      || event.ctrlKey || event.altKey || event.metaKey) {
+      lastShiftAt = 0;
+      return false;
+    }
+    if (lastShiftAt && now - lastShiftAt <= windowMs) {
+      lastShiftAt = 0;
+      return true;
+    }
+    lastShiftAt = now;
+    return false;
+  };
+}
+
+/**
+ * Splits the input into range + query. `>`/`/`/`?` are one-character operators
+ * (VS Code style); `s `, `d ` and `w ` need the space so a session titled
+ * "search" is still searchable without being read as a range.
+ */
+export function parsePrefix(input: string): { prefix: SearchPrefix; query: string } {
+  const text = input;
+  if (text.startsWith(">")) return { prefix: ">", query: text.slice(1).trimStart() };
+  if (text.startsWith("/")) return { prefix: "/", query: text.slice(1).trimStart() };
+  if (text.startsWith("?")) return { prefix: "?", query: text.slice(1).trimStart() };
+  for (const prefix of ["s", "d", "w"] as const) {
+    if (text.startsWith(`${prefix} `)) return { prefix, query: text.slice(2) };
+  }
+  return { prefix: "", query: text };
+}
+
+/** The input text a range chip writes (the inverse of parsePrefix). */
+export function rangeInput(prefix: SearchPrefix): string {
+  if (prefix === ">") return ">";
+  if (prefix === "/") return "/";
+  if (prefix === "s" || prefix === "d" || prefix === "w") return `${prefix} `;
+  return "";
+}
+
+/** Tab / Shift+Tab over the ranges. */
+export function nextRange(prefix: SearchPrefix, direction: 1 | -1): SearchPrefix {
+  const current = RANGE_ORDER.indexOf(prefix as Exclude<SearchPrefix, "?">);
+  const index = current === -1 ? 0 : current;
+  return RANGE_ORDER[(index + direction + RANGE_ORDER.length) % RANGE_ORDER.length];
+}
+
+/** Per-provider cap: everything mode stays a summary, a chosen range goes deep. */
+export function groupLimit(prefix: SearchPrefix): number {
+  return prefix === "" ? 5 : 20;
+}
+
+/**
+ * Joins a relative index path onto the workspace directory. The separator
+ * follows the base (Windows drive paths keep `\`), and an already-absolute
+ * relative path is returned as-is.
+ */
+export function joinPath(base: string, relative: string): string {
+  if (/^(?:[a-zA-Z]:[\\/]|[\\/])/.test(relative)) return relative;
+  const sep = base.includes("\\") ? "\\" : "/";
+  const trimmedBase = base.replace(/[\\/]+$/, "");
+  const trimmedRel = relative.replace(/^[\\/]+/, "");
+  // The index speaks "/" even on Windows; align it with the base's separator.
+  const normalizedRel = sep === "\\" ? trimmedRel.replace(/\//g, "\\") : trimmedRel.replace(/\\/g, "/");
+  return `${trimmedBase}${sep}${normalizedRel}`;
+}
+
+/** The final path segment, for a file/tab title. */
+export function baseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}

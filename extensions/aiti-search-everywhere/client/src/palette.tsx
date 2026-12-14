@@ -1,0 +1,342 @@
+/**
+ * palette — the centered Search Everywhere dialog.
+ *
+ * It owns only its own state (query, groups, selection). Providers are queried
+ * through the public registry with a debounce and one AbortController per
+ * query; a stale response is dropped by version, and one failing provider never
+ * hides the others. Keyboard: ↑↓ select, Enter open, Tab/Shift+Tab range,
+ * `?` help, Esc close.
+ */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "./host-shim";
+import { groupLimit, nextRange, parsePrefix, rangeInput, type SearchPrefix } from "./search-logic";
+import { loadRecents, pushRecent, saveRecents } from "./recents";
+import type { RecentEntry, SearchProvider, SearchProviderRegistry, SearchResult } from "./provider-api";
+
+export interface OpenState {
+  isOpen(): boolean;
+  set(open: boolean): void;
+  subscribe(cb: () => void): () => void;
+}
+
+export function createOpenState(): OpenState {
+  let open = false;
+  const listeners = new Set<() => void>();
+  return {
+    isOpen: () => open,
+    set(value) {
+      if (open === value) return;
+      open = value;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(cb) {
+      listeners.add(cb);
+      return () => { listeners.delete(cb); };
+    },
+  };
+}
+
+interface Group {
+  provider: SearchProvider;
+  results: SearchResult[];
+}
+
+interface Row {
+  provider: SearchProvider;
+  result: SearchResult;
+}
+
+const RANGES: Array<{ prefix: Exclude<SearchPrefix, "?">; labelKey: string }> = [
+  { prefix: "", labelKey: "se.range.all" },
+  { prefix: ">", labelKey: "se.range.commands" },
+  { prefix: "s", labelKey: "se.range.sessions" },
+  { prefix: "/", labelKey: "se.range.files" },
+];
+
+const OVERLAY = {
+  position: "fixed", inset: 0, zIndex: 2147483100,
+  background: "rgba(0,0,0,.35)",
+  display: "flex", alignItems: "flex-start", justifyContent: "center",
+  paddingTop: "10vh",
+} as const;
+
+const PANEL = {
+  width: "min(720px, 92vw)", maxHeight: "70vh",
+  display: "flex", flexDirection: "column", overflow: "hidden",
+  background: "var(--bg-panel,#fff)", color: "var(--text,#1a1a1a)",
+  border: "1px solid var(--border,#ddd)", borderRadius: 12,
+  boxShadow: "0 24px 80px rgba(0,0,0,.35)",
+} as const;
+
+const HEAD = {
+  display: "flex", alignItems: "center", gap: 8,
+  padding: "10px 14px", borderBottom: "1px solid var(--border,#eee)",
+} as const;
+
+const INPUT = {
+  flex: 1, minWidth: 0, fontSize: 14, padding: "2px 0",
+  border: "none", outline: "none", background: "transparent", color: "inherit",
+} as const;
+
+const CHIPS = { display: "flex", flexWrap: "wrap", gap: 6, padding: "8px 14px 4px" } as const;
+
+const CHIP = {
+  padding: "2px 9px", fontSize: 11, borderRadius: 999,
+  border: "1px solid var(--border,#ddd)", background: "transparent",
+  color: "var(--text-muted,#666)", cursor: "pointer",
+} as const;
+
+const CHIP_ON = {
+  // One `border` declaration, never `border` + `borderColor` (React rewrites
+  // the shorthand and warns about the mix).
+  border: "1px solid var(--accent,#2563eb)", color: "var(--accent,#2563eb)",
+  background: "color-mix(in srgb, var(--accent,#2563eb) 10%, transparent)",
+} as const;
+
+const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80 } as const;
+
+const GROUP = {
+  fontSize: 10, textTransform: "uppercase", letterSpacing: ".08em",
+  color: "var(--text-dim,#999)", padding: "8px 8px 2px",
+} as const;
+
+const ROW = {
+  display: "flex", alignItems: "center", gap: 8,
+  padding: "6px 8px", borderRadius: 6, cursor: "pointer", fontSize: 12.5,
+} as const;
+
+const ROW_ON = { background: "var(--bg-selected,rgba(37,99,235,.12))" } as const;
+
+const BADGE = {
+  fontSize: 10, padding: "0 5px", borderRadius: 4, flexShrink: 0,
+  border: "1px solid var(--border,#ddd)", color: "var(--text-muted,#777)",
+} as const;
+
+const TITLE = { flexShrink: 0, maxWidth: "55%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+
+const SUB = {
+  color: "var(--text-muted,#888)", fontSize: 11,
+  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0,
+} as const;
+
+const MUTED = { color: "var(--text-dim,#999)", fontSize: 11, padding: "8px 8px 4px" } as const;
+
+const FOOT = {
+  borderTop: "1px solid var(--border,#eee)", padding: "5px 14px",
+  fontSize: 10.5, color: "var(--text-dim,#999)",
+} as const;
+
+const KBD = {
+  fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 11,
+  border: "1px solid var(--border,#ddd)", borderRadius: 4, padding: "0 5px",
+  minWidth: 22, textAlign: "center", display: "inline-block",
+} as const;
+
+export function Palette({ registry, state }: { registry: SearchProviderRegistry; state: OpenState }) {
+  const [open, setOpen] = useState(state.isOpen());
+  useEffect(() => state.subscribe(() => setOpen(state.isOpen())), [state]);
+  return open ? <PaletteBody registry={registry} onClose={() => state.set(false)} /> : null;
+}
+
+function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; onClose: () => void }) {
+  const [input, setInput] = useState("");
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [providerTick, setProviderTick] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const versionRef = useRef(0);
+  const storage = typeof window !== "undefined" ? window.localStorage : null;
+  const [recents, setRecents] = useState<RecentEntry[]>(() => loadRecents(storage));
+
+  const { prefix, query } = useMemo(() => parsePrefix(input), [input]);
+  const rows = useMemo<Row[]>(
+    () => groups.flatMap((group) => group.results.map((result) => ({ provider: group.provider, result }))),
+    [groups],
+  );
+
+  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => registry.subscribe(() => setProviderTick((n) => n + 1)), [registry]);
+
+  useEffect(() => {
+    const version = ++versionRef.current;
+    if (prefix === "?") {
+      setGroups([]);
+      setBusy(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setBusy(true);
+      const providers = registry.list().filter((provider) => prefix === "" || provider.prefix === prefix);
+      void Promise.allSettled(providers.map(async (provider) => ({
+        provider,
+        results: await provider.search({ query, signal: controller.signal, limit: groupLimit(prefix) }),
+      }))).then((settled) => {
+        if (controller.signal.aborted || version !== versionRef.current) return;
+        const next: Group[] = [];
+        for (const item of settled) {
+          if (item.status === "fulfilled" && item.value.results.length) next.push(item.value);
+        }
+        setGroups(next);
+        setSelected(0);
+        setBusy(false);
+      });
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [prefix, query, registry, providerTick]);
+
+  const remember = (provider: SearchProvider, result: SearchResult) => {
+    if (result.recent === undefined || !provider.openRecent) return;
+    const next = pushRecent(recents, {
+      providerId: provider.id,
+      id: result.id,
+      title: result.title,
+      subtitle: result.subtitle,
+      at: Date.now(),
+      target: result.recent,
+    });
+    setRecents(next);
+    saveRecents(storage, next);
+  };
+
+  const run = (row: Row | undefined) => {
+    if (!row) return;
+    remember(row.provider, row.result);
+    onClose();
+    try {
+      void Promise.resolve(row.result.run()).catch(() => { /* the action owns its errors */ });
+    } catch {
+      // The action owns its errors; the palette is already closed.
+    }
+  };
+
+  const openRecent = (entry: RecentEntry) => {
+    const provider = registry.list().find((item) => item.id === entry.providerId);
+    if (!provider?.openRecent) {
+      const next = recents.filter((item) => item !== entry);
+      setRecents(next);
+      saveRecents(storage, next);
+      return;
+    }
+    onClose();
+    try {
+      void Promise.resolve(provider.openRecent(entry.target)).catch(() => { /* stale target */ });
+    } catch {
+      // Stale target: drop silently next time.
+    }
+  };
+
+  const onKeyDown = (event: { key: string; shiftKey?: boolean; preventDefault?: () => void }) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault?.();
+      setSelected((index) => Math.min(index + 1, rows.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault?.();
+      setSelected((index) => Math.max(index - 1, 0));
+    } else if (event.key === "Enter") {
+      event.preventDefault?.();
+      run(rows[selected]);
+    } else if (event.key === "Escape") {
+      event.preventDefault?.();
+      onClose();
+    } else if (event.key === "Tab") {
+      event.preventDefault?.();
+      setInput(rangeInput(nextRange(prefix, event.shiftKey ? -1 : 1)));
+    }
+  };
+
+  const help = (
+    <div style={{ padding: 8, fontSize: 12, lineHeight: 1.9 }}>
+      {([
+        [">", t("se.help.commands")],
+        ["/", t("se.help.files")],
+        ["s ", t("se.help.sessions")],
+        ["?", t("se.help.help")],
+        ["Tab", t("se.help.tab")],
+        ["↑↓ / Enter / Esc", t("se.help.nav")],
+      ] as Array<[string, string]>).map(([key, text]) => (
+        <div key={key} style={{ display: "flex", gap: 10, alignItems: "baseline" }}>
+          <code style={KBD}>{key}</code>
+          <span>{text}</span>
+        </div>
+      ))}
+    </div>
+  );
+
+  return (
+    <div style={OVERLAY} onMouseDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div style={PANEL} role="dialog" aria-modal="true" aria-label={t("se.open.label")}>
+        <div style={HEAD}>
+          <span style={{ opacity: 0.55 }}>⌕</span>
+          <input
+            ref={inputRef}
+            style={INPUT}
+            value={input}
+            placeholder={t("se.placeholder")}
+            aria-label={t("se.placeholder")}
+            aria-controls="se-results"
+            aria-activedescendant={rows.length ? `se-row-${selected}` : undefined}
+            onChange={(event: { target: { value: string } }) => setInput(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          {busy ? <span style={MUTED}>{t("se.searching")}</span> : null}
+        </div>
+        <div style={CHIPS}>
+          {RANGES.map((range) => (
+            <button
+              key={range.prefix || "all"}
+              type="button"
+              style={{ ...CHIP, ...(prefix === range.prefix ? CHIP_ON : {}) }}
+              onClick={() => setInput(rangeInput(range.prefix))}
+            >{t(range.labelKey)}</button>
+          ))}
+        </div>
+        <div id="se-results" style={BODY} role="listbox">
+          {prefix === "?" ? help : null}
+          {prefix !== "?" && input === "" && recents.length > 0 ? (
+            <div>
+              <div style={GROUP}>{t("se.recent")}</div>
+              {recents.map((entry) => (
+                <div key={`recent:${entry.providerId}:${entry.id}`} style={ROW} onClick={() => openRecent(entry)}>
+                  <span style={BADGE}>↺</span>
+                  <span style={TITLE}>{entry.title}</span>
+                  {entry.subtitle ? <span style={SUB}>{entry.subtitle}</span> : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {prefix !== "?" ? groups.map((group) => (
+            <div key={group.provider.id}>
+              <div style={GROUP}>{group.provider.label}</div>
+              {group.results.map((result) => {
+                const index = rows.findIndex((row) => row.result === result);
+                return (
+                  <div
+                    key={result.id}
+                    id={`se-row-${index}`}
+                    role="option"
+                    aria-selected={index === selected}
+                    style={{ ...ROW, ...(index === selected ? ROW_ON : {}) }}
+                    onMouseEnter={() => setSelected(index)}
+                    onClick={() => run({ provider: group.provider, result })}
+                  >
+                    {result.badge ? <span style={BADGE}>{result.badge}</span> : null}
+                    <span style={TITLE}>{result.title}</span>
+                    {result.subtitle ? <span style={SUB}>{result.subtitle}</span> : null}
+                  </div>
+                );
+              })}
+            </div>
+          )) : null}
+          {prefix !== "?" && !busy && groups.length === 0 ? <div style={MUTED}>{t("se.empty")}</div> : null}
+        </div>
+        <div style={FOOT}>{t("se.hint")}</div>
+      </div>
+    </div>
+  );
+}
