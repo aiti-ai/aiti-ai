@@ -109,6 +109,10 @@ export class GenericAgentHandle {
 		this.abortRequested = false;
 		this.lastActivity = this.deps.now();
 		this.pushHistory({ role: "user", text, ts: this.lastActivity });
+		this.emit({
+			type: "message_end",
+			message: { role: "user", content: [{ type: "text", text }], timestamp: this.lastActivity },
+		});
 		this.emit({ type: "message_start", role: "assistant", sessionId: this.id });
 
 		const launch = resolveCliLaunch({

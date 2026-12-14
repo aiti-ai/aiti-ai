@@ -563,3 +563,22 @@ test("plain prompt 撞上运行中的子进程 → 自动改 followUp 重发（�
   feedResponse(h, retry.id, { disposition: "queued" });
   await p;
 });
+
+test("run-activity frames: tool_execution_start (with args) and user message_end pass through verbatim", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(OMP_SPEC, "t-activity", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  feed(h, { type: "tool_execution_start", toolCallId: "tc_1", toolName: "bash", args: { command: "ls -la" } });
+  feed(h, { type: "message_end", message: { role: "user", content: [{ type: "text", text: "查一下状态" }], timestamp: 123 } });
+  feed(h, { type: "tool_execution_end", toolCallId: "tc_1", toolName: "bash" });
+  await later();
+  const start = events.find((e) => e.type === "tool_execution_start");
+  assert.equal(start?.toolCallId, "tc_1");
+  assert.equal(start?.toolName, "bash");
+  assert.deepEqual(start?.args, { command: "ls -la" });
+  const user = events.find((e) => e.type === "message_end" && e.message?.role === "user");
+  assert.equal(user?.message?.content?.[0]?.text, "查一下状态");
+  assert.equal(user?.message?.timestamp, 123);
+  assert.equal(events.find((e) => e.type === "tool_execution_end")?.toolCallId, "tc_1");
+});

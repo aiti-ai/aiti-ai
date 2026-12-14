@@ -75,7 +75,8 @@ test("createSession：handle 事件流冒烟（真实 spawn node -e）", async (
 	});
 	await handle.prompt("smoke task");
 	const msgs = await handle.getMessages();
-	assert.equal(events[0], "message_start");
+	assert.equal(events[0], "message_end");
+	assert.ok(events.includes("message_start"));
 	assert.equal(events[events.length - 1], "agent_settled");
 	assert.ok(events.includes("message_update"));
 	assert.equal(text, "ok from good-job");
@@ -161,7 +162,7 @@ test("POST /reload：全量重建注册表；POST /selftest：generic 句柄事�
 
 	const st = await (await api("POST", ["selftest"], {})).json();
 	assert.equal(st.ok, true);
-	assert.deepEqual(st.events, ["message_start", "message_update", "message_end", "agent_settled"]);
+	assert.deepEqual(st.events, ["message_end", "message_start", "message_update", "message_end", "agent_settled"]);
 	assert.equal(st.text, "hello from generic");
 });
 
