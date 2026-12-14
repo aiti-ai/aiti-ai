@@ -131,6 +131,17 @@ const S: Record<string, any> = {
   captureTag: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, border: "1px solid var(--accent, #4c8dd8)", color: "var(--accent, #4c8dd8)", borderRadius: 4, padding: "0 5px" },
 };
 
+/** Circular-arrow refresh icon (line style, matches the other inline icons). */
+function RefreshIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="23 4 23 10 17 10" />
+      <polyline points="1 20 1 14 7 14" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+    </svg>
+  );
+}
+
 // ---------- inline output (dock panel) ----------
 /** Fold window segments into one entry per file, keeping first-appearance order. */
 function groupSegments(segments: any[]) {
@@ -173,7 +184,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
       <div style={S.row}>
         <span style={{ fontWeight: 600, flex: 1, fontSize: 11 }}>{tr("cl.output", "Output")}</span>
         {data ? <span style={S.dim}>{`${sourceLabel} · ${fmtBytes(data.total)}`}</span> : null}
-        <button className="cmdlog-btn" style={S.btn} onClick={() => load(0)}>{busy ? "…" : tr("cl.refresh", "Refresh")}</button>
+        <button className="cmdlog-btn" style={S.btn} onClick={() => load(0)} title={tr("cl.refresh", "Refresh")} aria-label={tr("cl.refresh", "Refresh")}>{busy ? "…" : <RefreshIcon />}</button>
         <a className="cmdlog-btn" href={apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.session)}&toolCallId=${encodeURIComponent(props.toolCallId)}`)}
           download="" title={tr("cl.full.download", "Download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
         <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>✕</button>
@@ -296,7 +307,7 @@ function SessionPicker(props: {
           </div>
         ) : null}
       </div>
-      <button className="cmdlog-btn" style={S.btn} onClick={props.onRefresh}>{tr("cl.refresh", "Refresh")}</button>
+      <button className="cmdlog-btn" style={S.btn} onClick={props.onRefresh} title={tr("cl.refresh", "Refresh")} aria-label={tr("cl.refresh", "Refresh")}><RefreshIcon /></button>
       <button className="cmdlog-btn" style={S.btn} onClick={props.onSettings} title={tr("cl.captureSettings", "Capture settings")} aria-label={tr("cl.captureSettings", "Capture settings")}>⚙</button>
     </div>
   );
