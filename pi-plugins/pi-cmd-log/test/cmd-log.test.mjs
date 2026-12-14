@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -336,4 +336,81 @@ test("capped tee: UTF-8 boundary backoff keeps the file valid UTF-8", async () =
   assert.ok(text.startsWith("你好世界"), "content intact from the start");
   assert.equal(child.exitCode, 0);
   rmSync(dir, { recursive: true, force: true });
+});
+
+// ── redirect capture: the command's own `> file` output is a log too ────────
+const { redirectTargets } = await import("../src/redirect.ts");
+
+test("redirect: output redirects resolve against cwd, ~ and $HOME", () => {
+  const cwd = "/work";
+  assert.deepEqual(redirectTargets("make > build.log 2>&1", cwd), ["/work/build.log"]);
+  assert.deepEqual(redirectTargets("make > /tmp/a.log", cwd), ["/tmp/a.log"]);
+  assert.deepEqual(redirectTargets("make 2>> err.log", cwd), ["/work/err.log"]);
+  assert.deepEqual(redirectTargets("make &> all.log", cwd), ["/work/all.log"]);
+  assert.deepEqual(redirectTargets("make > ~/x.log", cwd), [join(process.env.HOME || "", "x.log")]);
+  assert.deepEqual(redirectTargets('make > "$HOME/y z.log"', cwd), [join(process.env.HOME || "", "y z.log")]);
+  assert.deepEqual(redirectTargets("make > 'q.log'", cwd), ["/work/q.log"]);
+});
+
+test("redirect: fd dups, devices, inputs and unresolved expansions are skipped", () => {
+  assert.deepEqual(redirectTargets("make 2>&1", "/w"), []);
+  assert.deepEqual(redirectTargets("make > /dev/null", "/w"), []);
+  assert.deepEqual(redirectTargets("make > /dev/stdout 2> /dev/stderr", "/w"), []);
+  assert.deepEqual(redirectTargets("cat < in.txt", "/w"), []);
+  assert.deepEqual(redirectTargets("cat <<EOF > heredoc.txt\nx\nEOF", "/w"), ["/w/heredoc.txt"]);
+  assert.deepEqual(redirectTargets('make > "$OUT/x.log"', "/w"), []);
+  assert.deepEqual(redirectTargets("make > `pwd`/x.log", "/w"), []);
+  assert.deepEqual(redirectTargets("echo plain", "/w"), []);
+  assert.deepEqual(redirectTargets("make > a.log 2> a.log", "/w"), ["/w/a.log"]);
+  assert.deepEqual(redirectTargets("make | tail -1", "/w"), []);
+  assert.deepEqual(redirectTargets("make > ", "/w"), []);
+});
+
+test("store: redirect files are persisted into outputs/", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-rd-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const store = await import("../src/store.ts");
+    await store.ensureDirs();
+    const src = join(dir, "own-build.log");
+    writeFileSync(src, "BUILD OUTPUT\n");
+    const logs = await store.persistRedirectLogs("call_rd", [src, join(dir, "missing.log")]);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].source, src);
+    assert.equal(logs[0].bytes, 13);
+    assert.ok(logs[0].path.startsWith(join(dir, "outputs")));
+    assert.equal(readFileSync(logs[0].path, "utf8"), "BUILD OUTPUT\n");
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tool hooks: a redirected command is indexed with a persisted redirect log", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-rd2-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const ext = (await import("../src/index.ts")).default;
+    const handlers = {};
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    const ctx = { sessionManager: { getSessionId: () => "sess-rd" }, cwd: dir };
+    const ev = { toolName: "bash", toolCallId: "call_rd2", input: { command: "make > build.log 2>&1" } };
+    await handlers.tool_call[0](ev, ctx);
+    // live registry carries the redirect path (followable while running);
+    // writeLive is fire-and-forget, so give the write a tick to land
+    const liveFile = join(dir, "live", (await import("../src/store.ts")).liveFileName("call_rd2"));
+    for (let i = 0; i < 50 && !existsSync(liveFile); i++) await new Promise((r) => setTimeout(r, 10));
+    const live = JSON.parse(readFileSync(liveFile, "utf8"));
+    assert.deepEqual(live.redirectPaths, [join(dir, "build.log")]);
+    writeFileSync(join(dir, "build.log"), "compiled\n");
+    await handlers.tool_execution_end[0]({ toolName: "bash", toolCallId: "call_rd2", isError: false, result: { content: [{ type: "text", text: "compiled" }] }, durationMs: 3 }, ctx);
+    const entries = await (await import("../src/store.ts")).readIndex("sess-rd");
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].redirectLogs.length, 1);
+    assert.equal(entries[0].redirectLogs[0].source, join(dir, "build.log"));
+    assert.equal(readFileSync(entries[0].redirectLogs[0].path, "utf8"), "compiled\n");
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
