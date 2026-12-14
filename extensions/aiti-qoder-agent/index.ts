@@ -1649,9 +1649,18 @@ export class QoderHandle {
         this.liveHistoryPush(cardMsg);
         if (!this.loading) this.emit({ type: "message_end", message: cardMsg });
       }
+      // Synthesize pi-native tool events: the host's run-activity tracker and the
+      // page's phase chip read tool_execution_* only, so a card-only stream left the
+      // status line on "Waiting for model" and the sidebar run summary on "thinking".
+      // Same start/end-only contract as aiti-acp-agent (no update: ACP streams no
+      // partial result).
+      if (id && !alreadyCarded && !this.loading) {
+        this.emit({ type: "tool_execution_start", toolCallId: id, toolName: name, args: input });
+      }
       if (status === "completed" || status === "failed") {
         this.toolCallOpen.delete(id);
         this.emitToolResult(id, name, input, u, edits, diff.path);
+        if (id && !this.loading) this.emit({ type: "tool_execution_end", toolCallId: id, toolName: name });
       }
       return;
     }
@@ -1660,7 +1669,9 @@ export class QoderHandle {
     if (status !== "completed" && status !== "failed") return; // in_progress etc.
     const open = this.toolCallOpen.get(id);
     this.toolCallOpen.delete(id);
-    this.emitToolResult(id, open?.name ?? name, open?.input ?? {}, u, open?.edits ?? [], open?.path);
+    const endName = open?.name ?? name;
+    this.emitToolResult(id, endName, open?.input ?? {}, u, open?.edits ?? [], open?.path);
+    if (id && !this.loading) this.emit({ type: "tool_execution_end", toolCallId: id, toolName: endName });
   }
 
   private emitToolResult(id: string, name: string, input: unknown, u: Record<string, unknown>, edits: ToolEdit[] = [], path?: string): void {
