@@ -10,7 +10,7 @@ import test from "node:test";
 const mod = await import("../src/running-activity.pure.ts");
 const {
   sessionOrigin, rowStage, stageLabel, stageTone, needsAttention, attentionCount,
-  pendingHint, pendingExtra, queueTexts, queuedCount, commandPreview,
+  pendingHint, pendingExtra, queueTexts, queuedCount, commandPreview, isShellToolName,
 } = mod;
 
 test("sessionOrigin：relation 优先于 agent；TUI/RPC/Web；外部 agent 返回 null", () => {
@@ -44,6 +44,18 @@ test("stageLabel：tool 优先显示解析出的命令名，其余给 i18n key",
   assert.deepEqual(stageLabel("tool", "bash", "for f in *.ts; do node $f; done"), { text: "node" });
   assert.deepEqual(stageLabel("tool"), { text: "tool" });
   assert.deepEqual(stageLabel("awaiting"), { key: "sm.stage.awaiting" });
+});
+
+test("isShellToolName：各家 agent 的 shell 工具名都认（大小写/ +N 后缀）", () => {
+  for (const name of ["bash", "Bash", "shell", "PowerShell", "run_shell_command", "Terminal", "exec"]) {
+    assert.equal(isShellToolName(name), true, name);
+  }
+  assert.equal(isShellToolName("bash +1"), true);
+  assert.equal(isShellToolName("read"), false);
+  assert.equal(isShellToolName(undefined), false);
+  // Only shell tools parse their command: a read tool's path must never become a chip name.
+  assert.deepEqual(stageLabel("tool", "read", "git status"), { text: "read" });
+  assert.deepEqual(stageLabel("tool", "Bash", "git status"), { text: "git" });
 });
 
 test("commandPreview：折叠空白并截断", () => {

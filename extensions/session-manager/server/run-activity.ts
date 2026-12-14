@@ -242,8 +242,8 @@ function toolLabel(tools: Map<string, RunningTool>): { label?: string; command?:
   };
 }
 
-/** Raw bash command, capped but whitespace-preserved (the client's parser needs it). */
-function bashCommand(command: unknown): string | undefined {
+/** Raw command text, capped but whitespace-preserved (the client's parser needs it). */
+function commandText(command: unknown): string | undefined {
   const raw = str(command);
   if (!raw) return undefined;
   if (raw.length <= COMMAND_MAX) return raw;
@@ -406,10 +406,7 @@ export function noteRunEvent(sessionId: string, event: EventRecord, now: number 
       const toolCallId = str(event.toolCallId);
       const toolName = str(event.toolName);
       if (toolCallId && toolName) {
-        entry.tools.set(toolCallId, {
-          name: toolName,
-          ...(toolName === "bash" ? { command: bashCommand(rec(event.args)?.command) } : {}),
-        });
+        entry.tools.set(toolCallId, { name: toolName, command: commandText(rec(event.args)?.command) });
       }
       entry.running = true;
       break;
@@ -428,7 +425,7 @@ export function noteRunEvent(sessionId: string, event: EventRecord, now: number 
     case "bash_execution_start": {
       const bashId = str(event.id) || "bash";
       entry.running = true;
-      entry.tools.set(`bash:${bashId}`, { name: "bash", command: bashCommand(event.command) });
+      entry.tools.set(`bash:${bashId}`, { name: "bash", command: commandText(event.command) });
       break;
     }
     case "bash_execution_end": {

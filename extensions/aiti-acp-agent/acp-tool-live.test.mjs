@@ -170,6 +170,7 @@ test("fork: tool_call emits tool_execution_start with the call's id/name", async
     { id: "tc_f1", name: "Bash" },
     "start 事件带协议 id + 机器名",
   );
+  assert.deepEqual(start?.args, { command: "sleep 5" }, "start 带原始入参（运行中 chip 解析命令）");
   assert.equal(start?.result, undefined, "start 无 result（不建卡）");
 });
 
