@@ -105,6 +105,8 @@ const sent = (g.__smRunActivitySent ??= new Map());
 const DEFAULT_MIN_INTERVAL_MS = 700;
 let minIntervalMs = DEFAULT_MIN_INTERVAL_MS;
 let publishFn: ((type: string, data: Record<string, unknown>) => void) | null = null;
+/** Index lookup for the last user message, bound at startup (null in tests / before startup). */
+let inputSource: ((sessionId: string) => string) | null = null;
 /** Ids whose subscription is being re-established; replay events must not publish. */
 const reconciling = new Set<string>();
 
@@ -204,6 +206,20 @@ function classifyRequest(req: Record<string, unknown>, tools: Map<string, Runnin
     return toolCallId && tools.has(toolCallId) ? { blocking: true, toolCallId } : { blocking: false };
   }
   return { blocking: true, ...(toolCallId ? { toolCallId } : {}) };
+}
+
+/**
+ * A run that started before this subscription existed (extension reload, idle-GC
+ * rebuild, a run driven over RPC) delivered its user message before we listened,
+ * so no message event will repopulate the input line. Read it back from history
+ * when the entry has none; a real message event always overwrites it afterwards.
+ */
+function seedInputFromHistory(entry: RunActivityEntry): void {
+  if (!inputSource || entry.input) return;
+  try {
+    const text = cleanText(String(inputSource(entry.sessionId) || ""), INPUT_MAX);
+    if (text) entry.input = text;
+  } catch { /* index unavailable: the input line simply stays empty */ }
 }
 
 function emptyEntry(sessionId: string, now: number): RunActivityEntry {
@@ -368,6 +384,7 @@ export function noteRunEvent(sessionId: string, event: EventRecord, now: number 
   if (!entry) {
     if (!createsEntry) return;
     entry = emptyEntry(id, now);
+    seedInputFromHistory(entry);
     registry.set(id, entry);
   }
 
@@ -505,6 +522,9 @@ export function beginRunActivityReconcile(sessionId: string): void {
   reconciling.add(id);
   const entry = registry.get(id);
   if (!entry) return;
+  // Re-attached entry from before a reload: its input line may be the only gap the
+  // replay cannot refill (user messages are not replayed).
+  seedInputFromHistory(entry);
   entry.running = true;
   entry.tools.clear();
   entry.pending.clear();
@@ -558,9 +578,15 @@ export function bindRunActivityPublisher(fn: ((type: string, data: Record<string
   publishFn = fn;
 }
 
+/** Bind the last-user-message lookup (session index); unbind on shutdown. */
+export function bindRunActivityInputSource(fn: ((sessionId: string) => string) | null): void {
+  inputSource = fn;
+}
+
 /** Shutdown / reload: drop the publisher and pending timers, keep the registry. */
 export function resetRunActivityBusState(): void {
   publishFn = null;
+  inputSource = null;
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
   sent.clear();
@@ -575,6 +601,7 @@ export function __setRunActivityMinIntervalForTest(ms: number): void {
 
 /** Tests: clear everything. */
 export function __resetRunActivityForTest(): void {
+  inputSource = null;
   registry.clear();
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
