@@ -16,6 +16,7 @@ import { readLiveHandleSession } from "./core-live-session.ts";
 import { readExternalColdHistory, isExternalCompositeId } from "../external-cold-read.ts";
 import { normalizeRawMessages } from "../normalize.ts";
 import { rebindHandle } from "../session/handle-store.ts";
+import { isLaunching, listEntries, probeEndpoint } from "../agent-starter/registry.ts";
 import { mergedRunningIds } from "../running-broadcast.ts";
 import type { ExtCoreApi } from "./types.ts";
 
@@ -35,6 +36,28 @@ export function makeExtCore(): ExtCoreApi {
     },
     async getAliveSessionIds() {
       return getAliveRpcSessionIds();
+    },
+    async getHostedAgentSessionIds() {
+      // A detached agent process (agent-starter) outlives its pi-web handle: once the
+      // idle handle is released, the registry file is the only trace that a process
+      // still owns the session file. The registry is on disk and shared by every
+      // instance, so archive/move guards can see a live agent they do not host.
+      // Only a definitively dead endpoint counts as gone: a probe timeout must never
+      // green-light moving a file under a live agent.
+      const entries = listEntries();
+      // Probing is parallel: a stale entry's socket connect may wait for the timeout.
+      // A launch still in flight has no socket yet (ENOENT reads as dead): keep it, as
+      // pruneDeadEntries does.
+      const states = await Promise.all(entries.map(async (entry) => {
+        if (isLaunching(entry)) return "alive" as const;
+        return probeEndpoint(entry.socket).catch(() => "unknown" as const);
+      }));
+      const ids: string[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        if (states[i] === "dead") continue;
+        ids.push(entries[i].sessionId, ...(entries[i].aliases ?? []));
+      }
+      return ids;
     },
     async stopAliveSession(id, opts) {
       return stopIdleRpcSession(id, opts);
