@@ -2393,7 +2393,12 @@ export class QoderHandle {
     for (const img of options?.images ?? []) {
       prompt.push({ type: "image", data: img.data, mimeType: img.mimeType });
     }
-    this.liveHistory.push({ role: "user", content: historyUserContent(text, options?.images) });
+    const userMessage = { role: "user", content: historyUserContent(text, options?.images), timestamp: Date.now() };
+    this.liveHistory.push(userMessage);
+    // Echo the prompt as a live user message (pi-native backends do the same): the
+    // host's run-activity tracker reads `input` from user message events, and the
+    // page folds the echo into its optimistic bubble by key, so it never doubles.
+    if (!this.loading) this.emit({ type: "message_end", message: userMessage });
     await this.sendPromptTurn(prompt, "primary");
   }
 
@@ -2539,8 +2544,9 @@ export class QoderHandle {
     for (const img of images ?? []) {
       prompt.push({ type: "image", data: img.data, mimeType: img.mimeType });
     }
-    const historyEntry = { role: "user", content: historyUserContent(text, images) };
+    const historyEntry = { role: "user", content: historyUserContent(text, images), timestamp: Date.now() };
     this.liveHistory.push(historyEntry);
+    if (!this.loading) this.emit({ type: "message_end", message: historyEntry });
     const mirrorId = `acp-steer-${++this.steerSeq}`;
     this.q.registerSteer(mirrorId, text, images);
     this.pendingSteers.set(mirrorId, { abandoned: false });
