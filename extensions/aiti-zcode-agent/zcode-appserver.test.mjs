@@ -362,6 +362,8 @@ test("app-server 通道：工具全流程（toolcall 流式 + 执行事件 + too
   const types = s.events.map((e) => e.type);
   // key ordering: text… → toolcall_end → [streaming segment sealed by message_end(assistant)] → tool_execution_start → update → end → toolResult card → new message_start → …
   assert.ok(types.includes("tool_execution_start"));
+  const startEvt = s.events.find((e) => e.type === "tool_execution_start");
+  assert.deepEqual(startEvt.args, { command: "pwd" }, "执行帧缺 input 时用流式 tool_call 的最终入参回填 args");
   assert.ok(types.includes("tool_execution_update"));
   assert.ok(types.includes("tool_execution_end"));
   const firstAssistantEnd = s.events.find((e) => e.type === "message_end" && e.message?.role === "assistant");

@@ -306,9 +306,16 @@ test("方案 X 直播: item.started/completed → 原生 toolCall+toolResult 同
   assert.equal(res?.content[0].text, "LIVE-PROBE-OK", "输出收掉尾换行");
   assert.equal(res?.isError, undefined, "exit 0 不标错误");
   const liveEnds = events.filter((e) => e.type === "message_end");
-  assert.equal(liveEnds.length, 2, "直播恰好两条（调用 + 结果）");
+  assert.equal(liveEnds.length, 3, "直播三条（用户回声 + 调用 + 结果）");
+  const userEcho = liveEnds.find((e) => e.message?.role === "user");
+  assert.equal(userEcho?.message?.content, "跑个命令");
+  assert.equal(typeof userEcho?.message?.timestamp, "number");
   assert.equal(events.some((e) => e.type === "message_end" && e.message?.customType), false, "不再发 🛠/✅❌ custom 工具卡");
-  assert.ok(events.some((e) => e.type === "tool_execution_end" && e.toolName === "bash"), "tool_execution_end 保留（宿主统计面口径不变）");
+  const startEvt = events.find((e) => e.type === "tool_execution_start");
+  assert.equal(startEvt?.toolCallId, "item_1");
+  assert.equal(startEvt?.toolName, "bash", "exec_command 走 bash 口径（命令摘要可读）");
+  assert.deepEqual(startEvt?.args, { command: "/bin/bash -lc 'echo LIVE-PROBE-OK'" }, "cmd → command 供宿主抽命令");
+  assert.ok(events.some((e) => e.type === "tool_execution_end" && e.toolCallId === "item_1" && e.toolName === "bash"), "tool_execution_end 带 toolCallId（宿主运行态清除）");
   await handle.dispose();
 });
 
@@ -325,7 +332,9 @@ test("方案 X 直播: started 帧缺席 → completed 补发调用条，结果�
   assert.equal(toolCalls(msgs).length, 1, "补发一条调用条目");
   assert.equal(toolCalls(msgs)[0].content[0].toolCallId, "item_1");
   assert.equal(msgs.find((m) => m.role === "toolResult")?.toolCallId, "item_1", "补发的调用与结果同 id");
-  assert.equal(events.filter((e) => e.type === "message_end").length, 2);
+  assert.equal(events.filter((e) => e.type === "message_end").length, 3);
+  assert.ok(events.some((e) => e.type === "tool_execution_start" && e.toolCallId === "item_1"), "补发调用条时同步补 tool_execution_start");
+  assert.ok(events.some((e) => e.type === "tool_execution_end" && e.toolCallId === "item_1"));
   await handle.dispose();
 });
 

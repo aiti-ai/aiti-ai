@@ -546,7 +546,11 @@ class CursorHandle {
       });
       return;
     }
-    this.history.push({ role: "user", content: userHistoryContent(text, opts?.images) });
+    const userMessage = { role: "user" as const, content: userHistoryContent(text, opts?.images), timestamp: Date.now() };
+    this.history.push(userMessage);
+    // Echo the user turn as a live message_end so the host run-activity input
+    // line reflects the last prompt.
+    this.emit({ type: "message_end", message: userMessage });
     void this.runTurn(text, opts?.images).catch((err) => {
       this.finishTurn(this.lastText, `cursor agent spawn failed: ${err instanceof Error ? err.message : String(err)}`);
     });

@@ -294,6 +294,10 @@ export abstract class CodebuddyHandleBase {
     };
     this.liveHistory.push(message);
     this.emit({ type: "message_end", message });
+    for (const t of toolCalls) {
+      if (!t.id || !t.name) continue;
+      this.emit({ type: "tool_execution_start", toolCallId: t.id, toolName: t.name, args: t.input });
+    }
   }
 
   /**
@@ -314,6 +318,7 @@ export abstract class CodebuddyHandleBase {
       };
       this.liveHistory.push(message);
       this.emit({ type: "message_end", message });
+      if (r.callId) this.emit({ type: "tool_execution_end", toolCallId: r.callId, ...(open?.name ? { toolName: open.name } : {}) });
     }
   }
 

@@ -267,7 +267,7 @@ function captureStarter(calls) {
 
 test("图片：prompt(images) → --image 临时文件已写入，镜像落宿主同形 base64 块，收尾删目录", async () => {
   const { readFileSync, existsSync } = await import("node:fs");
-  const { h } = await makeHandle();
+  const { h, events } = await makeHandle();
   const calls = [];
   h.starter = captureStarter(calls);
   h.aliveFlag = true;
@@ -276,6 +276,9 @@ test("图片：prompt(images) → --image 临时文件已写入，镜像落宿�
   await tick();
 
   assert.equal(calls.length, 1, "一轮一次 spawn");
+  const echo = events.find((e) => e.type === "message_end" && e.message?.role === "user");
+  assert.ok(echo, "prompt 应发 user message_end 回声（run-activity input 来源）");
+  assert.equal(typeof echo.message.timestamp, "number");
   const args = calls[0].args;
   const i = args.indexOf("--image");
   assert.ok(i > 0, "argv 带 --image（隐藏参数）");

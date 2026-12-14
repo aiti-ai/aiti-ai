@@ -1900,7 +1900,13 @@ export class AcpHandle {
     this.clearAbortFallback();
     this.running = true;
     this.partialText = "";
-    this.liveHistory.push({ role: "user", content: userHistoryContent(text, options?.images) });
+    this.liveHistory.push({ role: "user", content: userHistoryContent(text, options?.images), timestamp: Date.now() });
+    // Echo the user turn as a live message_end so the host run-activity input
+    // line reflects the last prompt (mirrors the peer-turn path above).
+    this.emit({
+      type: "message_end",
+      message: { role: "user", content: userHistoryContent(text, options?.images), timestamp: Date.now() },
+    });
     const blocks: Array<Record<string, unknown>> = [];
     for (const img of options?.images ?? []) {
       blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });

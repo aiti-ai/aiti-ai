@@ -393,8 +393,10 @@ class CodexHandle {
             }
           } else if (TOOL_ITEM_TYPES.has(itemType)) {
             const output = this.recordToolCallEnd(item);
+            const callId = String(item.id ?? "");
             this.emit({
               type: "tool_execution_end",
+              ...(callId ? { toolCallId: callId } : {}),
               toolName: itemType === "command_execution" ? "bash" : codexToolCallOf(item).toolName,
               summary: output.slice(0, 200),
             });
@@ -524,6 +526,16 @@ class CodexHandle {
     };
     this.liveHistory.push(message);
     this.emit({ type: "message_end", message });
+    if (callId) {
+      // Feed the host run-activity pipeline; command_execution mirrors the
+      // tool_execution_end naming convention ("bash") and maps cmd → command.
+      this.emit({
+        type: "tool_execution_start",
+        toolCallId: callId,
+        toolName: toolName === "exec_command" ? "bash" : toolName,
+        args: toolName === "exec_command" ? { command: input.cmd } : input,
+      });
+    }
   }
 
   /**
@@ -561,7 +573,11 @@ class CodexHandle {
       return;
     }
     this.running = true;
-    this.liveHistory.push({ role: "user", content: userHistoryContent(text, options?.images) });
+    const userMessage = { role: "user" as const, content: userHistoryContent(text, options?.images), timestamp: Date.now() };
+    this.liveHistory.push(userMessage);
+    // Echo the user turn as a live message_end so the host run-activity input
+    // line reflects the last prompt.
+    this.emit({ type: "message_end", message: userMessage });
     // 受理即发：前端 spinner「等待模型」立刻出现（CLI 冷启动可能数秒）。
     // wire 层丢弃 turn_started，前端流式态只认 agent_start/agent_end 对。
     this.emit({ type: "agent_start" });

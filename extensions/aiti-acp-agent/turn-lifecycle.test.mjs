@@ -155,6 +155,15 @@ test("镜像带图: prompt(images) → 出站 image 块不变，liveHistory 落�
   ], "镜像与宿主乐观气泡同形（否则纯文本版顶替，图消失）");
 });
 
+test("prompt echoes the user message as a live message_end（run-activity input 来源）", async () => {
+  const { h, events } = makeHandle();
+  h.rpc = () => Promise.resolve({ stopReason: "end_turn" });
+  await h.prompt("查一下状态");
+  const echo = events.find((e) => e.type === "message_end" && e.message?.role === "user");
+  assert.equal(echo?.message?.content, "查一下状态");
+  assert.equal(typeof echo?.message?.timestamp, "number");
+});
+
 test("镜像只有图没有文字：只留图块；无图保持字符串 content", async () => {
   const { h } = makeHandle();
   h.rpc = () => Promise.resolve({ stopReason: "end_turn" });
