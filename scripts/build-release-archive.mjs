@@ -107,6 +107,24 @@ function packIntoNodeModules(appDir, spec, destRel) {
   return true;
 }
 
+// next.config.ts → next.config.mjs: the archive has no platform SWC binary, and
+// Next loads a TS config through SWC. Pre-transpiling the config keeps `next
+// start` working with plain JS. Idempotent; esbuild is a root dependency.
+function transpileNextConfig(appDir) {
+  const configTs = join(appDir, "next.config.ts");
+  if (!existsSync(configTs)) {
+    console.log("[release] next.config: no TS config to transpile");
+    return;
+  }
+  const outfile = join(appDir, "next.config.mjs");
+  const r = spawnSync(join(REPO, "node_modules", ".bin", OS === "win32" ? "esbuild.cmd" : "esbuild"),
+    [configTs, "--outfile=" + outfile, "--format=esm", "--platform=node", "--target=node20", "--log-level=error"],
+    { encoding: "utf8", windowsHide: true });
+  if (r.status !== 0) throw new Error(`next.config.ts transpile failed: ${(r.stderr || r.stdout || "").trim().slice(-300)}`);
+  rmSync(configTs);
+  console.log("[release] next.config: next.config.ts → next.config.mjs (serve needs no SWC)");
+}
+
 // universal 后处理：单包通吃所有平台 + 生产包死重清理。幂等（各项存在才处理）。
 function postProcessUniversal(appDir) {
   const nm = join(appDir, "node_modules");
@@ -304,6 +322,14 @@ if (!POSTPROCESS_ONLY) {
 
 // ---- 4) universal 后处理：抹平平台差异 + 删死重 ----
 postProcessUniversal(appDir);
+
+// ---- 4.5) next.config.ts → next.config.mjs ----
+// The universal archive drops @next/swc-<platform> (production serve does not
+// need SWC), but Next loads a TypeScript config THROUGH SWC - on a host without
+// the platform binary `next start` dies with "Failed to load SWC binary". Ship
+// the config pre-transpiled as plain ESM instead; the .ts stays in the npm
+// package and the source tree.
+transpileNextConfig(appDir);
 
 // ---- 5) 自检：关键构件齐全（扩展 dist / .next / patches / 无 node_modules 嵌套残留）----
 const listing = execSync(`find . -path ./node_modules -prune -o -type f -print`, { windowsHide: true, cwd: appDir, encoding: "utf8", shell: true });
