@@ -291,6 +291,8 @@ export default {
     // The dock face registers this slot from the client (lazy v2: nothing to
     // paint at boot) — the declaration tells the host the slot set up front.
     sidebarExplorerDock: [],
+    // Follow view docked in the right panel (registered by the client when docked).
+    rightFileDock: [],
     i18n: {
       en: {
         "ext.displayName": "Command Log",
@@ -320,6 +322,8 @@ export default {
         "cl.captureInvalid": "Invalid command name (letters, digits, . _ + - only)",
         "cl.captureHint": "Which commands get a tee before them (first filter of a pipeline). Saved to the pi-cmd-log config file; new pi sessions pick it up (running sessions keep their set).",
         "cl.win.title": "Full log",
+        "cl.win.dock": "Dock to the right panel",
+        "cl.win.float": "Float as a window",
         "cl.win.close": "Close window",
         "cl.full.following": "following (tail -f)",
         "cl.full.ended": "command ended · follow stopped",
@@ -358,6 +362,8 @@ export default {
         "cl.captureInvalid": "命令名非法（仅限字母、数字、. _ + -）",
         "cl.captureHint": "哪些命令前会插 tee（每条管道的第一个过滤命令）。保存到 pi-cmd-log 配置文件；新 pi 会话生效（运行中的会话保持原集合）。",
         "cl.win.title": "完整日志",
+        "cl.win.dock": "停靠到右侧面板",
+        "cl.win.float": "浮动为窗口",
         "cl.win.close": "关闭窗口",
         "cl.full.following": "跟随中（tail -f）",
         "cl.full.ended": "命令已结束 · 跟随停止",

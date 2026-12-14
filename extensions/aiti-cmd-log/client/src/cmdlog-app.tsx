@@ -13,7 +13,7 @@
  */
 import { useState, useEffect, useRef, apiUrl, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
 import {
-  declareDockZones, isSidebarDockState, present, presentState, readBlockDismissed,
+  declareDockZones, isSidebarDockState, onPresentChange, present, presentState, readBlockDismissed,
   seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 
@@ -27,12 +27,37 @@ export function tr(key: string, fallback?: string): string {
 }
 
 // ---------- module-level window store (the follow window's open state) ----------
-const winState: { open: boolean; cmdId: string | null; title: string; sessionId: string | null } = { open: false, cmdId: null, title: "", sessionId: null };
+/** Follow view dock key: the same view as the floating window, docked in the right panel. */
+export const FL_KEY = "aiti-cmd-log:fulllog";
+export const FL_ZONE = "right-panel";
+
+interface WinState { open: boolean; cmdId: string | null; title: string; sessionId: string | null; docked: boolean }
+const winState: WinState = { open: false, cmdId: null, title: "", sessionId: null, docked: false };
 const winListeners = new Set<() => void>();
 function winNotify(): void {
   for (const fn of winListeners) { try { fn(); } catch { /* one bad listener must not break the rest */ } }
 }
+// The present-state machine (aiti-float) may load after this bundle: subscribe on
+// the first follow-window use, never at register time, or the callback would be
+// stranded on the fallback layer that the real API later replaces.
+let presentSyncBound = false;
+export function bindPresentSync(): void {
+  if (presentSyncBound) return;
+  presentSyncBound = true;
+  try {
+    onPresentChange((detail) => { if (detail.key === FL_KEY) winSyncDocked(String(detail.state)); });
+  } catch { presentSyncBound = false; }
+}
+
 export function winOpen(payload: { cmdId?: unknown; title?: unknown; sessionId?: unknown }): void {
+  bindPresentSync();
+  // A docked follow whose tab was closed by the host: go back to the float
+  // instead of opening into a tab that no longer exists.
+  if (winState.docked) {
+    let st = "closed";
+    try { st = presentState(FL_KEY); } catch { /* ignore */ }
+    if (st !== `docked:${FL_ZONE}`) winState.docked = false;
+  }
   winState.open = true;
   winState.cmdId = payload?.cmdId ? String(payload.cmdId) : null;
   winState.title = payload?.title ? String(payload.title) : "";
@@ -42,6 +67,38 @@ export function winOpen(payload: { cmdId?: unknown; title?: unknown; sessionId?:
 function winClose(): void {
   if (!winState.open) return;
   winState.open = false;
+  winState.docked = false;
+  winNotify();
+}
+/** Dock the follow view into the right panel (float titlebar button). */
+export function winDock(): void {
+  bindPresentSync();
+  try { present(FL_KEY, `dock:${FL_ZONE}`); } catch { /* ignore */ }
+  winState.open = true;
+  winState.docked = true;
+  winNotify();
+}
+/** Bring the follow view back to a floating window (docked face button). */
+export function winFloat(): void {
+  try { present(FL_KEY, "float"); } catch { /* ignore */ }
+  winState.docked = false;
+  winNotify();
+}
+
+/** Present-state sync: the host moved or closed the docked follow tab. */
+export function winSyncDocked(state: string): void {
+  if (state === "closed") {
+    if (!winState.open && !winState.docked) return;
+    winState.open = false;
+    winState.docked = false;
+  } else if (state === "floating") {
+    if (!winState.docked) return;
+    winState.docked = false;
+  } else if (state === `docked:${FL_ZONE}`) {
+    return;
+  } else {
+    return;
+  }
   winNotify();
 }
 
@@ -559,6 +616,8 @@ function FullLogWindow(props: { cmdId: string; title: string; sessionId?: string
           </span>
           <span style={S.winTitle}>{tr("cl.win.title", "Full log")}</span>
           <span title={winState.title || winState.cmdId || ""} style={S.winSubtitle}>$ {winState.title || winState.cmdId}</span>
+          <button className="cmdlog-btn" style={S.btn} onClick={winDock}
+            title={tr("cl.win.dock", "Dock to the right panel")} aria-label={tr("cl.win.dock", "Dock to the right panel")}>⇱</button>
           <button className="cmdlog-btn" style={S.btn} onClick={winClose} aria-label="Close">✕</button>
         </div>
         <div style={S.winBody}>
@@ -573,12 +632,43 @@ function FullLogWindow(props: { cmdId: string; title: string; sessionId?: string
 export function FullLogWindowSlot() {
   const [, force] = useState(0);
   useEffect(() => {
+    bindPresentSync();
     const fn = () => force((n: number) => n + 1);
     winListeners.add(fn);
     return () => { winListeners.delete(fn); };
   }, []);
-  if (!winState.open || !winState.cmdId) return null;
+  if (!winState.open || winState.docked || !winState.cmdId) return null;
   return <FullLogWindow key={winState.cmdId} cmdId={winState.cmdId} title={winState.title} sessionId={winState.sessionId} />;
+}
+
+/**
+ * Right-panel face of the follow view (rightFileDock item "fulllog"): the same
+ * FollowView the floating window shows, rendered only while the dock state is
+ * docked:right-panel. The host TabBar tab owns close/move; the row's ↗ brings
+ * the view back to a floating window.
+ */
+export function FullLogDockFace() {
+  const st = usePresent(FL_KEY);
+  const [, force] = useState(0);
+  useEffect(() => {
+    bindPresentSync();
+    const fn = () => force((n: number) => n + 1);
+    winListeners.add(fn);
+    return () => { winListeners.delete(fn); };
+  }, []);
+  if (st !== `docked:${FL_ZONE}` || !winState.open || !winState.cmdId) return null;
+  return (
+    <DockBody itemKey={FL_KEY} zone={FL_ZONE} title={tr("cl.win.title", "Full log")} chrome="tab" zones={[FL_ZONE]} defaultZone={FL_ZONE}>
+      <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, padding: "4px 8px 8px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, paddingBottom: 4 }}>
+          <span title={winState.title || winState.cmdId || ""} style={S.winSubtitle}>$ {winState.title || winState.cmdId}</span>
+          <button className="cmdlog-btn" style={S.btn} onClick={winFloat}
+            title={tr("cl.win.float", "Float as a window")} aria-label={tr("cl.win.float", "Float as a window")}>↗</button>
+        </div>
+        <FollowView key={winState.cmdId} cmdId={winState.cmdId} sessionId={winState.sessionId} command={winState.title} />
+      </div>
+    </DockBody>
+  );
 }
 
 const FOLLOW_WINDOW_BYTES = 262144;
