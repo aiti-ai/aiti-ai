@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../host-shim";
 import { truncateRunErrorText, type SessionLastRun } from "./pure";
+import { stageLabel, stageTone, type RunStage, type SessionOrigin } from "../running-activity.pure";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
 
 /** 左省略路径标签（宿主 PathLabel 复制：rtl 容器让省略号出现在左侧）。 */
@@ -184,7 +185,62 @@ export function RunningSessionIndicator() {
   );
 }
 
-/** 未读波点（宿主 UnreadSessionIndicator 复制）。 */
+/** Compact run-stage pill for sidebar rows (same label/tone as the running-sessions menu). */
+export function RunStageChip({ stage, tool, attention = false, maxWidth = 96 }: {
+  stage: RunStage;
+  tool?: string;
+  attention?: boolean;
+  maxWidth?: number;
+}) {
+  const label = stageLabel(stage, tool);
+  const tone = stageTone(stage);
+  const text = label.text ?? t(label.key ?? "sm.stage.running");
+  return (
+    <span
+      data-sm-run-stage-chip={stage}
+      title={text}
+      aria-label={text}
+      style={{
+        flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px",
+        borderRadius: 999, border: `1px solid ${tone.border}`, color: tone.color, background: tone.background,
+        whiteSpace: "nowrap", maxWidth, overflow: "hidden", textOverflow: "ellipsis",
+        display: "inline-flex", alignItems: "center", gap: 4,
+      }}
+    >
+      {attention && (
+        <span
+          aria-hidden="true"
+          className="sm-breathe"
+          style={{
+            width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
+            background: "var(--warn, #f59e0b)",
+            animation: "sm-breathe 1.6s ease-in-out infinite",
+          }}
+        />
+      )}
+      {text}
+    </span>
+  );
+}
+
+/** Origin badge for a running sidebar row (Web / RPC / TUI / Sub / Side). */
+export function RunOriginBadge({ origin }: { origin: SessionOrigin }) {
+  const key = `sm.origin.${origin.key}`;
+  const label = t(key) !== key ? t(key) : origin.fallback;
+  return (
+    <span
+      data-sm-run-origin={origin.key}
+      title={label}
+      style={{
+        flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "14px", padding: "0 5px",
+        borderRadius: 4, color: "var(--text-muted)", background: "rgba(107,114,128,0.07)",
+        border: "1px solid rgba(107,114,128,0.17)",
+      }}
+    >{label}</span>
+  );
+}
+
+/** Unread dot (copy of the host UnreadSessionIndicator). */
 export function UnreadSessionIndicator() {
   return (
     <span

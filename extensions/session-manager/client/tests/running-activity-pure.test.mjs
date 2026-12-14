@@ -93,3 +93,32 @@ test("queueTexts / queuedCount：steer 在前，服务端计数优先", () => {
   assert.equal(queuedCount({ sessionId: "a", stage: "tool", queue: { steering: ["s"], followUp: [] } }), 1);
   assert.equal(queuedCount(undefined), 0);
 });
+
+test("stageChipVisible: only informative stages get a chip, generic running keeps the spinner", () => {
+  for (const stage of ["awaiting", "tool", "thinking", "responding", "compacting", "retrying"]) {
+    assert.equal(mod.stageChipVisible(stage), true, stage);
+  }
+  assert.equal(mod.stageChipVisible("running"), false);
+  assert.equal(mod.stageChipVisible("starting"), false);
+});
+
+test("rowNeedsAttention: activity pending wins, awaiting is the fallback", () => {
+  assert.equal(mod.rowNeedsAttention({ sessionId: "a", stage: "awaiting", pending: [{ id: "1", kind: "confirm" }] }, false), true);
+  assert.equal(mod.rowNeedsAttention({ sessionId: "a", stage: "thinking", pending: [] }, true), false);
+  assert.equal(mod.rowNeedsAttention(undefined, true), true);
+  assert.equal(mod.rowNeedsAttention(undefined, false), false);
+});
+
+test("runViewSignature: stable for equal state, changes with displayed fields", () => {
+  const activity = {
+    sessionId: "a", stage: "tool", tool: "bash",
+    pending: [{ id: "1", kind: "confirm", title: "Allow?" }],
+    queue: { steering: ["s"], followUp: [] }, queued: 1, input: "go on",
+  };
+  const base = mod.runViewSignature(activity, false, "rpc");
+  assert.equal(base, mod.runViewSignature({ ...activity }, false, "rpc"));
+  assert.notEqual(base, mod.runViewSignature({ ...activity, stage: "responding" }, false, "rpc"));
+  assert.notEqual(base, mod.runViewSignature(activity, true, "rpc"));
+  assert.notEqual(base, mod.runViewSignature(activity, false, "handle"));
+  assert.notEqual(base, mod.runViewSignature({ ...activity, queued: 2 }, false, "rpc"));
+});
