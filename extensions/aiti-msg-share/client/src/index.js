@@ -8,6 +8,7 @@
  */
 import QRCode from "qrcode";
 import { uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
+import { isIconUrl } from "../../lib/provider-icons.mjs";
 
 const RECENT_KEY = "pi-web:recent-share-targets";
 const API = (path) => `/api/extensions/aiti-msg-share/${path}`;
@@ -275,6 +276,25 @@ async function refresh(force = false) {
   } catch (e) { set({ loading: false, error: e.message, errorDetail: e.detail || "catalog/history" }); }
 }
 
+/** Target icon node: a glyph renders as text; a favicon URL (content-share provider
+ *  metadata) renders as an <img> and degrades to the fallback glyph on load error. */
+function iconView(value, fallback) {
+  const v = typeof value === "string" ? value.trim() : "";
+  const fb = fallback || "🔗";
+  if (!isIconUrl(v)) return h("span", null, v || fb);
+  return h("span", { style: { display: "inline-flex", alignItems: "center", flexShrink: 0 } },
+    h("img", { src: v, alt: "", width: 14, height: 14, loading: "lazy", referrerPolicy: "no-referrer",
+      style: { width: 14, height: 14, borderRadius: 3, objectFit: "contain", flexShrink: 0 },
+      onError: (e) => {
+        const img = e?.currentTarget || e?.target;
+        if (!img) return;
+        img.style.display = "none";
+        const fbEl = img.nextSibling;
+        if (fbEl && fbEl.style) fbEl.style.display = "";
+      } }),
+    h("span", { style: { display: "none" } }, fb));
+}
+
 function targetCard(target, selected, badge) {
   const disabled = target.status === "dead" || target.status === "legacy" || target.enabled === false;
   return h("button", { type: "button", key: target.id, disabled,
@@ -285,7 +305,8 @@ function targetCard(target, selected, badge) {
       border: "1px solid " + (selected ? "var(--accent, #4d8dff)" : "var(--border, #34363c)"), borderRadius: 8,
       background: selected ? "rgba(77, 141, 255, 0.15)" : "var(--bg-hover, #25272c)", color: disabled ? "var(--text-muted, #8b909b)" : "var(--text, #d8dade)",
       fontSize: 12, cursor: "pointer", opacity: disabled ? 0.45 : 1 } },
-    h("span", null, target.icon || STATUS_ICONS[badge] || "🔗"),
+    target.icon ? iconView(target.icon, target.category === "archive" ? "📓" : "🔗")
+      : h("span", null, STATUS_ICONS[badge] || "🔗"),
     // Provider glyph first; the source marker (recent/recommended) stays as a small secondary hint.
     ...(target.icon && STATUS_ICONS[badge]
       ? [h("span", { style: { fontSize: 10, color: "var(--text-muted, #8b909b)" } }, STATUS_ICONS[badge])] : []),
@@ -854,7 +875,7 @@ function shareDialog() {
     btn(shareT("share.manage"), () => set({ manager: true,
       ...(state.errorTarget ? { editing: state.errorTarget } : {}) })),
     btn(state.busy ? shareT("share.uploading") : shareT("share.action"), doShare, { primary: true, disabled: state.busy }));
-  return h("div", { "data-ext-float": "1", "data-ext-float-w": "640", "data-ext-float-h": "520",
+  return h("div", { "data-ext-float": "1", "data-ext-float-w": "820", "data-ext-float-h": "640",
     style: { background: "var(--bg-panel, #1e2021)", border: "1px solid var(--border, #34363c)", borderRadius: 10,
       boxShadow: "0 14px 44px #000a", overflow: "hidden", font: "13px/1.5 system-ui, sans-serif", color: "var(--text, #d8dade)",
       display: "flex", flexDirection: "column", maxHeight: "88vh" } }, head, body, footer);
@@ -874,7 +895,7 @@ function managerDialog() {
       form: { ...((t.values && !Array.isArray(t.values)) ? t.values : {}) } }),
     style: { display: "flex", alignItems: "center", gap: 7, padding: "5px 8px", borderRadius: 7, cursor: "pointer",
       background: state.editing === t.id ? "rgba(77, 141, 255, 0.15)" : "none", opacity: t.status === "dead" ? 0.5 : 1 } },
-    h("span", null, t.status === "dead" ? "💀" : (t.icon || (t.category === "archive" ? "📓" : "🔗"))),
+    t.status === "dead" ? h("span", null, "💀") : iconView(t.icon, t.category === "archive" ? "📓" : "🔗"),
     h("div", { style: { flex: 1, minWidth: 0 } },
       h("div", { style: { fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, t.name || t.id),
       h("div", { style: { fontSize: 10, color: "var(--text-muted, #8b909b)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },

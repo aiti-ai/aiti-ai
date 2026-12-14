@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveProviderIcon } from "../lib/provider-icons.mjs";
+import { isIconUrl, resolveProviderIcon } from "../lib/provider-icons.mjs";
 
 test("exact curated ids win", () => {
   assert.equal(resolveProviderIcon("aliyun-oss"), "☁️");
@@ -36,6 +36,18 @@ test("unknown ids return null so the client keeps its category glyph", () => {
   assert.equal(resolveProviderIcon(""), null);
   assert.equal(resolveProviderIcon(undefined), null);
   assert.equal(resolveProviderIcon(null), null);
+});
+
+test("favicon URLs are recognized as images, glyphs are not", () => {
+  assert.equal(isIconUrl("https://gitee.com/favicon.ico"), true);
+  assert.equal(isIconUrl("http://example.com/icon.png"), true);
+  assert.equal(isIconUrl("//example.com/favicon.ico"), true);
+  assert.equal(isIconUrl("data:image/png;base64,AAAA"), true);
+  assert.equal(isIconUrl("🔒"), false);
+  assert.equal(isIconUrl("★"), false);
+  assert.equal(isIconUrl(""), false);
+  assert.equal(isIconUrl(null), false);
+  assert.equal(isIconUrl({ emoji: "🅰️" }), false);
 });
 
 test("future provider metadata wins; invalid metadata falls through", () => {
