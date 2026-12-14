@@ -19,8 +19,9 @@
  *     new-session/share/file/folder-open/reveal/command/url/bookmark/code) | short text/emoji;
  *     type is the semantic fallback ("command" for aiti-cmd, "share" for msg-share).
  *     "icons/x.svg" asset paths are not resolvable inside cards — they degrade to type.
- *     Built-in buttons use fixed names: copy / quote / quote-line (per-segment quote) /
- *     new-session / file (open) / folder-open (directory) / reveal (locate) / url.
+ *     Built-in buttons use fixed names: copy / quote / fill (plain insert, no `>`) /
+ *     quote-line (per-segment quote) / new-session / file (open) / folder-open
+ *     (directory) / reveal (locate) / url.
  *   - 复制全文：长段落附加动作
  * 异步（file 校验 / provider 识别）到达后重渲染同一卡片。
  * 「同一时刻只开一个」模块级 state（切段先关旧段、同段再点=关闭 toggle）。
@@ -126,6 +127,9 @@ export default function register(ctx) {
   };
   const T = {
     quote: tr("it.quote.label") || "引用",
+    fill: tr("it.fill.label") || "填充",
+    fillTip: tr("chat.fillTip") || "把该内容填入输入框（不带引用标记）",
+    fillMsgTip: tr("chat.fillMsgTip") || "把这条消息填入输入框（不带引用标记）",
     quoteReply: tr("chat.quoteReply") || "引用回复",
     quoteFull: tr("chat.quoteFull") || "引用全文",
     quoteLine: tr("chat.quoteLine") || "引用单句",
@@ -964,6 +968,11 @@ export default function register(ctx) {
         key: "quote-full", type: "button", title: view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); view.onPick(formatQuote(view.fullText)); },
       }, iconEl("quote"), T.quote),
+      // Fill = insert the text itself (no `> ` quote markers) into the composer.
+      h("button", {
+        key: "fill-full", type: "button", title: T.fillTip, style: toneBtnStyle("content"),
+        onClick: (e) => { e.stopPropagation(); view.onPick(view.fullText); },
+      }, iconEl("fill"), T.fill),
       view.onNewSession && h("button", {
         key: "quote-new-session", type: "button", title: T.newSessionTip, style: toneBtnStyle("outbound"),
         onClick: (e) => { e.stopPropagation(); view.onNewSession(formatQuote(view.fullText)); },
@@ -2000,13 +2009,11 @@ export default function register(ctx) {
     }, true);
   }
 
-  // ── user 消息操作区「💬 引用」（userMessageActions slot，与 📌 收藏 同排；不检测，纯引用）
-  function UserQuoteFull(props) {
-    const text = props.text ?? "";
-    if (!text.trim()) return null;
+  // ── user message actions: quote / fill (userMessageActions slot, same row as 📌 save; no detection) ──
+  function UserActionBtn(props) {
     return h("button", {
-      title: T.quoteMsgTip,
-      onClick: () => { try { ctx.appendText(formatQuote(text)); } catch (e) {} },
+      title: props.tip,
+      onClick: props.onClick,
       style: {
         display: "flex", alignItems: "center", gap: 4,
         padding: "3px 8px", height: 22,
@@ -2017,9 +2024,30 @@ export default function register(ctx) {
       },
       onMouseEnter: (e) => { e.currentTarget.style.color = "var(--accent)"; },
       onMouseLeave: (e) => { e.currentTarget.style.color = "var(--text-dim)"; },
-    }, iconEl("quote"), T.quote);
+    }, iconEl(props.icon), props.label);
   }
-  try { ctx.registerItems("userMessageActions", [{ id: "aiti-msg-smart-quote", render: UserQuoteFull, meta: { label: "i18n:it.quote.label" } }]); } catch (e) {}
+  function UserQuoteFull(props) {
+    const text = props.text ?? "";
+    if (!text.trim()) return null;
+    return h(UserActionBtn, {
+      icon: "quote", label: T.quote, tip: T.quoteMsgTip,
+      onClick: () => { try { ctx.appendText(formatQuote(text)); } catch (e) {} },
+    });
+  }
+  function UserFillFull(props) {
+    const text = props.text ?? "";
+    if (!text.trim()) return null;
+    return h(UserActionBtn, {
+      icon: "fill", label: T.fill, tip: T.fillMsgTip,
+      onClick: () => { try { ctx.appendText(text); } catch (e) {} },
+    });
+  }
+  try {
+    ctx.registerItems("userMessageActions", [
+      { id: "aiti-msg-smart-quote", render: UserQuoteFull, meta: { label: "i18n:it.quote.label" } },
+      { id: "aiti-msg-smart-fill", render: UserFillFull, meta: { label: "i18n:it.fill.label" } },
+    ]);
+  } catch (e) {}
 
   // ── 内联 code 点击弹层（可扩展主题 inline-code-action）：
   //    行内 <code>（不在 <pre>/代码块内）点击 → 复制代码 + 弹小动作层。

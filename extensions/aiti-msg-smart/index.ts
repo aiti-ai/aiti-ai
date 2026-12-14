@@ -40,6 +40,7 @@ export default {
       // 查不到返回 key 原文——新增 T.* 词条必须同步补齐三表，否则按钮显示裸 key。
       "zh-CN": {
         "it.quote.label": "引用",
+        "it.fill.label": "填充",
         "ext.displayName": "消息智能",
         "feat.group.recognizer": "识别器",
         "chat.quoteReply": "引用回复",
@@ -58,6 +59,8 @@ export default {
         "chat.newSessionTip": "把该内容引用到新建会话的输入框（15 秒内有效）",
         "chat.openUrl": "新窗口打开",
         "chat.quoteMsgTip": "把这条消息引用到输入框",
+        "chat.fillTip": "把该内容填入输入框（不带引用标记）",
+        "chat.fillMsgTip": "把这条消息填入输入框（不带引用标记）",
         "chat.copyThought": "复制该行思考",
         "chat.copyCode": "复制该行代码",
         "chat.copySelection": "复制选中片段",
@@ -120,6 +123,7 @@ export default {
       
         "chat.quoteReply": "Quote reply",
         "it.quote.label": "Quote",
+        "it.fill.label": "Fill",
         "chat.quoteFull": "Quote full",
         "chat.quoteLine": "Quote line",
         "chat.copy": "Copy",
@@ -135,6 +139,8 @@ export default {
         "chat.newSessionTip": "Quote into a new session's composer (valid for 15 s)",
         "chat.openUrl": "Open in new window",
         "chat.quoteMsgTip": "Quote this message into the composer",
+        "chat.fillTip": "Fill into the composer (no quote markers)",
+        "chat.fillMsgTip": "Fill this message into the composer (no quote markers)",
         "chat.copyThought": "Copy this thought line",
         "chat.copyCode": "Copy this code line",
         "chat.copySelection": "Copy selection",
@@ -180,6 +186,7 @@ export default {
       },
       "zh-TW": {
         "it.quote.label": "引用",
+        "it.fill.label": "填入",
         "ext.displayName": "訊息智慧",
         "chat.quoteReply": "引用回覆",
         "chat.quoteFull": "引用全文",
@@ -194,6 +201,8 @@ export default {
         "chat.newSessionTip": "把該內容引用到新建會話的輸入框（15 秒內有效）",
         "chat.openUrl": "新視窗開啟",
         "chat.quoteMsgTip": "把這條訊息引用到輸入框",
+        "chat.fillTip": "把該內容填入輸入框（不帶引用標記）",
+        "chat.fillMsgTip": "把這條訊息填入輸入框（不帶引用標記）",
         "chat.copyThought": "複製該行思考",
         "chat.copyCode": "複製該行程式碼",
         "chat.copySelection": "複製選取片段",
