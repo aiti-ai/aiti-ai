@@ -2270,6 +2270,8 @@ export const zhCNLocale: LocalePlugin = {
     "i18n.packageEnabled": "包已启用。",
     "i18n.sessionReloaded": "会话已重新加载。",
     "i18n.thinking": "思考",
+    "i18n.thinkingEncrypted": "已推理 · 内容加密",
+    "i18n.thinkingEncryptedDetail": "提供方以加密形式返回了这段推理，无法在此显示。pi 无法解密；它会原样回传给模型以延续推理。",
     "i18n.largeMessageReveal": "消息内容过大（{size}）。点击以纯文本查看 — 已禁用 markdown 渲染以避免页面卡顿。",
     "i18n.loadingThinking": "正在加载思考内容...",
     "i18n.copyMessage": "复制消息",

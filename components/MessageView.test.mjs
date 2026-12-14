@@ -1519,3 +1519,34 @@ test("an apply_patch header's file list never ends in half an emoji", () => {
   assert.match(html, new RegExp(`${"a".repeat(119)}<`));
   assert.doesNotMatch(html, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
 });
+
+test("shows encrypted reasoning instead of dropping an empty thinking block", () => {
+  const html = renderMessage({
+    role: "assistant",
+    content: [{ type: "thinking", thinking: "", encryptedReasoning: true }],
+    usage: {
+      input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 63,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  });
+  assert.match(html, /Reasoning encrypted/);
+  assert.match(html, /63 tokens/);
+});
+
+test("a provider summary fills an otherwise empty thinking block", () => {
+  const html = renderMessage({
+    role: "assistant",
+    content: [{ type: "thinking", thinking: "", reasoningSummary: "Provider summary line" }],
+  });
+  assert.match(html, /Provider summary line/);
+  assert.doesNotMatch(html, /Reasoning encrypted/);
+});
+
+test("an empty thinking block with nothing to show is still dropped", () => {
+  const html = renderMessage({
+    role: "assistant",
+    content: [{ type: "thinking", thinking: "" }, { type: "text", text: "answer" }],
+  });
+  assert.doesNotMatch(html, /aria-label="Thinking/);
+  assert.match(html, /answer/);
+});
