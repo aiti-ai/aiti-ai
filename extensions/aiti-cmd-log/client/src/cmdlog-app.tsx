@@ -824,12 +824,26 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
 
   useEffect(() => {
     loadTail();
+    // Ask this extension's own server to pump increments: it runs in the
+    // instance serving this page, so following needs only the shared files
+    // (detached agent sessions and cross-instance pages included).
+    void fetch(apiUrl("/api/extensions/aiti-cmd-log/follow"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session: props.sessionId || "", toolCallId: props.cmdId, cmd: props.command || "" }),
+    }).catch(() => {});
     const topic = `cmd-${props.cmdId}`;
     const sub = getExtService<(cb: (f: any) => void, topics: string[]) => { off?: () => void; ready?: Promise<void> }>("aiti-event-bus.subscribe-topics");
     let off: (() => void) | null = null;
     if (sub) {
       const s = sub((f: any) => {
         const st = ref.current;
+        if (f.evt === "fulllog-end") {
+          // The server saw the command finish: settle and switch to the archive.
+          setEnded(true);
+          if (!st.busy) loadTail();
+          return;
+        }
         if (st.mode === "archive") return; // finished entry — static content
         if (f.evt === "fulllog") {
           const path = String(f.path ?? "");
@@ -865,7 +879,14 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
       }, [topic]);
       off = () => { try { s.off?.(); } catch { /* already gone */ } };
     }
-    return () => { if (off) off(); };
+    return () => {
+      if (off) off();
+      void fetch(apiUrl("/api/extensions/aiti-cmd-log/unfollow"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ toolCallId: props.cmdId }),
+      }).catch(() => {});
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.cmdId]);
 
