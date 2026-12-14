@@ -19,7 +19,7 @@
  */
 import { createHash } from "node:crypto";
 import { promises as fsp, watch, type FSWatcher } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { cmdLogsDir, indexDir, readSessionIndex } from "./lookup.ts";
 
 const CHUNK = 64 * 1024;
@@ -29,9 +29,9 @@ const MAX_FOLLOWS = 16;
 const MAX_LIFETIME_MS = 30 * 60 * 1000;
 
 export interface FollowRequest {
+  /** Empty when the window was opened off the running list (live registry only). */
   session: string;
   toolCallId: string;
-  command?: string;
 }
 
 export interface FollowResult {
@@ -128,6 +128,23 @@ async function resolveSource(req: FollowRequest): Promise<{ paths: string[]; fin
   return { paths: [...(live?.teePaths ?? []), ...(live?.redirectPaths ?? [])], finished: false };
 }
 
+/**
+ * Length of the complete UTF-8 prefix of buf. At EOF an invalid tail is kept
+ * (it is the file's real end, not a chunk split), so trailing bytes are never
+ * withheld forever.
+ */
+function utf8CompleteLength(buf: Buffer, atEof: boolean): number {
+  let end = buf.length;
+  let steps = 0;
+  while (end > 0 && steps < 3 && (buf[end - 1] & 0xc0) === 0x80) { end -= 1; steps += 1; }
+  if (end === 0) return atEof ? buf.length : 0;
+  const lead = buf[end - 1];
+  const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  const have = buf.length - (end - 1);
+  if (have >= need) return buf.length;
+  return atEof ? buf.length : end - 1;
+}
+
 export function createFollowManager(publish: FramePublisher): FollowManager {
   const follows = new Map<string, Follow>();
 
@@ -163,8 +180,14 @@ export function createFollowManager(publish: FramePublisher): FollowManager {
           const buf = Buffer.alloc(len);
           const { bytesRead } = await fh.read(buf, 0, len, pos);
           if (!bytesRead) break;
-          publish(`cmd-${f.id}`, { evt: "fulllog", path, offset: pos, data: buf.subarray(0, bytesRead).toString("utf8") });
-          pos += bytesRead;
+          // Cut at a UTF-8 boundary: a character split by the chunk edge is read
+          // with the next chunk instead of turning into a replacement char.
+          const keep = utf8CompleteLength(buf.subarray(0, bytesRead), pos + bytesRead >= st.size);
+          if (keep <= 0) break;
+          // bytes = raw size: the client advances by it even if decoding replaced
+          // an invalid sequence (binary logs keep exact offsets).
+          publish(`cmd-${f.id}`, { evt: "fulllog", path, offset: pos, bytes: keep, data: buf.subarray(0, keep).toString("utf8") });
+          pos += keep; // an incomplete tail is read (whole) by the next iteration
         }
         f.offsets.set(path, pos);
       } finally {
@@ -184,8 +207,9 @@ export function createFollowManager(publish: FramePublisher): FollowManager {
       } catch { /* not created yet */ }
       const dirKey = `dir:${dirname(path)}`;
       if (f.watchers.has(dirKey)) continue;
+      const base = basename(path);
       try {
-        const w = watch(dirname(path), () => { void pump(f.id); });
+        const w = watch(dirname(path), (_evt, name) => { if (name && name !== base) return; void pump(f.id); });
         w.on?.("error", () => { try { w.close(); } catch { /* ignore */ } f.watchers.delete(dirKey); });
         f.watchers.set(dirKey, w);
       } catch { /* nothing to watch */ }
@@ -203,8 +227,9 @@ export function createFollowManager(publish: FramePublisher): FollowManager {
         if (dirWatch) { try { dirWatch.close(); } catch { /* ignore */ } f.watchers.delete(indexDirKey); }
       } catch {
         if (!f.watchers.has(indexDirKey)) {
+          const indexName = `${f.session.replace(/[^a-zA-Z0-9._-]/g, "_")}.jsonl`;
           try {
-            const w = watch(indexDir(), () => { void pump(f.id); });
+            const w = watch(indexDir(), (_evt, name) => { if (name && name !== indexName) return; void pump(f.id); });
             w.on?.("error", () => { try { w.close(); } catch { /* ignore */ } f.watchers.delete(indexDirKey); });
             f.watchers.set(indexDirKey, w);
           } catch { /* index dir gone: nothing to watch */ }

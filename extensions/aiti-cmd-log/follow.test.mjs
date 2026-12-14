@@ -118,3 +118,62 @@ test("follow: no disk source reports why, and stopAll closes", async () => {
     teardown(dir);
   }
 });
+
+test("follow: a UTF-8 character split by the 64 KiB chunk edge is read whole", async () => {
+  const dir = setup();
+  const id = "call_utf8";
+  const tee = join(dir, "outputs", "big.log");
+  writeFileSync(tee, "head\n");
+  writeFileSync(join(dir, "live", `${hash(id)}.json`), JSON.stringify({ toolCallId: id, teePaths: [tee], redirectPaths: [] }));
+  const frames = [];
+  const mgr = createFollowManager((topic, data) => frames.push({ topic, ...data }));
+  try {
+    assert.equal((await mgr.start({ session: "s1", toolCallId: id })).following, true);
+    // 65535 ASCII bytes then a 3-byte CJK char: the 64 KiB chunk edge lands inside it.
+    const payload = "a".repeat(65535) + "中" + "b".repeat(2000);
+    appendFileSync(tee, payload);
+    const want = Buffer.byteLength(payload);
+    const done = await waitFor(() => {
+      const got = frames.filter((f) => f.evt === "fulllog").reduce((n, f) => n + (f.bytes ?? 0), 0);
+      return got >= want ? frames.filter((f) => f.evt === "fulllog") : null;
+    }, 8000);
+    assert.ok(done, "all payload frames arrive");
+    const data = done.map((f) => f.data).join("");
+    assert.equal(data, payload);
+    assert.ok(!data.includes("\uFFFD"), "no replacement char");
+    let pos = 5; // the file had 5 bytes before the follow started
+    for (const f of done) {
+      assert.equal(f.offset, pos, "frames are contiguous");
+      pos += f.bytes;
+    }
+    assert.equal(pos, 5 + want);
+  } finally {
+    mgr.stopAll();
+    teardown(dir);
+  }
+});
+
+test("follow: unfollow (last subscriber) stops the frames", async () => {
+  const dir = setup();
+  const id = "call_unsub";
+  const tee = join(dir, "outputs", "u.log");
+  writeFileSync(tee, "x\n");
+  writeFileSync(join(dir, "live", `${hash(id)}.json`), JSON.stringify({ toolCallId: id, teePaths: [tee] }));
+  const frames = [];
+  const mgr = createFollowManager((topic, data) => frames.push({ topic, ...data }));
+  try {
+    await mgr.start({ session: "s1", toolCallId: id });
+    await mgr.start({ session: "s1", toolCallId: id }); // second window: refcounted
+    mgr.stop(id);
+    appendFileSync(tee, "still followed\n");
+    assert.ok(await waitFor(() => frames.find((f) => String(f.data).includes("still followed"))), "one subscriber left keeps it");
+    mgr.stop(id);
+    const count = frames.length;
+    appendFileSync(tee, "after stop\n");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(frames.length, count, "no frames after the last unfollow");
+  } finally {
+    mgr.stopAll();
+    teardown(dir);
+  }
+});
