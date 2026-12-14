@@ -47,6 +47,18 @@ test("browser-reserved combinations are refused, chords with Alt are not reserve
   for (const spec of ["mod+alt+w", "alt+w", "mod+shift+m", "ctrl+k", "mod+1"]) {
     assert.equal(isBrowserReserved(spec), false, spec);
   }
+  // Shift variants are free except the tab/window keys (measured: mod+shift+p
+  // reaches the page in Chrome; Firefox keeps it for private browsing).
+  for (const spec of ["mod+shift+p", "mod+shift+a", "mod+shift+s"]) {
+    assert.equal(isBrowserReserved(spec), false, spec);
+  }
+  for (const spec of ["mod+shift+n", "mod+shift+w"]) {
+    assert.equal(isBrowserReserved(spec), true, spec);
+  }
+  // A chord is judged by its first stroke only: mod+k starts it, so the
+  // reserved-looking second stroke (mod+s) is the page's once the chord began.
+  assert.equal(isBrowserReserved("mod+k mod+s"), false);
+  assert.equal(isBrowserReserved("mod+w mod+s"), true);
 });
 
 test("merge replaces the same command+chord and keeps the rest", () => {

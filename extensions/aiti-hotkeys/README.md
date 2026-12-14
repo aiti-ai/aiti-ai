@@ -38,6 +38,13 @@ Category: System tools · Tags: `shortcuts` · `keybindings` · `hotkeys` · `re
 | `⇧⌘M` / `Ctrl+Shift+M` | Open the model selector | this extension |
 | `⌥⌘C` / `Ctrl+Alt+C` | Compact the context | this extension |
 | `⌘/` / `Ctrl+/`, `?` (no text focus) | Shortcut cheat sheet | this extension |
+| `⇧⌘A` / `Ctrl+Shift+A` (or `⇧⌘P` / `Ctrl+Shift+P`, not on Firefox) | Open the app center (command catalog) | this extension |
+| `⌘B` / `Ctrl+B`, or `Alt+1` | Toggle the sidebar | this extension |
+| `⌘J` / `Ctrl+J` (not on Firefox), or `⌥⌘J` / `Ctrl+Alt+J` | Toggle the right panel | this extension |
+| ``⌘` `` / ``Ctrl+` ``, or `Alt+F12` | Open a terminal | this extension |
+| `⌘,` / `Ctrl+,`, or `⌥⌘S` / `Ctrl+Alt+S` | Open settings | this extension |
+| `⌘K ⌘S` / `Ctrl+K Ctrl+S`, or `⌥⌘K` / `Ctrl+Alt+K` | Keyboard shortcut settings | this extension |
+| `/` (no text focus) | Focus the input box | this extension |
 | `⌃⌥N` / `Ctrl+Alt+N` | New session | host defaults |
 | `Esc` | Stop the running agent | host defaults |
 

@@ -133,6 +133,11 @@ function w(key: keyof typeof WORDS): string {
 const CORE_ACTION_TITLES: Record<string, [string, string]> = {
   "core.agent.stop": ["Stop the running agent", "停止当前运行"],
   "core.session.new": ["New session", "新建会话"],
+  "core.sidebar.toggle": ["Toggle the sidebar", "开合侧栏"],
+  "core.rightPanel.toggle": ["Toggle the right panel", "开合右侧面板"],
+  "core.terminal.open": ["Open a terminal", "打开终端"],
+  "core.settings.open": ["Open settings", "打开设置"],
+  "core.appCenter.open": ["Open the app center", "打开应用中心"],
   "composer.openModelSelector": ["Select model", "选择模型"],
   "composer.focus": ["Focus the composer", "聚焦输入框"],
   "composer.compact": ["Compact the context", "压缩上下文"],
