@@ -7,7 +7,7 @@
  * local to this extension so `_shared` deploys don't cascade.
  *
  * Every clickable action button in the popover card renders one icon:
- *   - built-ins map to a fixed name (copy / quote / new-session / file / folder-open /
+ *   - built-ins map to a fixed name (copy / quote / fill / new-session / file / folder-open /
  *     reveal / url) — see buildCardNode in index.js;
  *   - external topic providers (msg-file-action / msg-popover-top-action /
  *     msg-popover-action / inline-code-action) resolve through resolveActionIcon():
@@ -46,6 +46,14 @@ export const ACTION_ICON_NODES = {
     P("M21 12H8"),
     P("M21 19H8"),
     P("M3 12v7"),
+  ],
+  /** Fill into the input box: I-beam cursor beside an input frame (lucide text-cursor-input). */
+  fill: [
+    P("M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1"),
+    P("M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5"),
+    P("M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"),
+    P("M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"),
+    P("M9 7v10"),
   ],
   /** Quote into a new session: speech bubble with plus (lucide message-square-plus). */
   "new-session": [
@@ -114,7 +122,7 @@ const hasName = (name) =>
  *   (e.g. "command" for inline-code providers)
  * @returns {{kind:"name"|"svg"|"text", value:string}|null} null = no icon, render none
  *
- * Provider-visible semantic names: copy / quote / quote-line / new-session / share /
+ * Provider-visible semantic names: copy / quote / quote-line / fill / new-session / share /
  * file / folder-open / reveal / command / url / bookmark / code / chevron-down / chevron-up.
  * The chevron names are also used by the popover's tool-card expand/collapse action.
  */
