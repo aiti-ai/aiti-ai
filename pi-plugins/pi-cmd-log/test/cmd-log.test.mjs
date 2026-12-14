@@ -430,3 +430,8 @@ test("redirect: a literal cd in the command moves relative targets", () => {
   // cd without an argument goes home
   assert.deepEqual(redirectTargets("cd; make > out.log", "/work"), [join(process.env.HOME || "", "out.log")]);
 });
+
+test("redirect: a cd inside a pipeline stage does not leak", () => {
+  assert.deepEqual(redirectTargets("cd /tmp | cat; make > out.log", "/work"), ["/work/out.log"]);
+  assert.deepEqual(redirectTargets("cd /tmp | cat > piped.log", "/work"), ["/work/piped.log"]);
+});
