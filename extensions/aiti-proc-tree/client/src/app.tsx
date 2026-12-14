@@ -37,6 +37,7 @@ interface ProcNode {
   state?: string;
   cpu: number | null;
   mem: number | null;
+  subtreeMem: number | null;
   etimeMs: number | null;
   cmd?: string;
   canKill: boolean;
@@ -137,7 +138,7 @@ function groupOf(node: ProcNode): { key: string; label: string } {
   return { key: "other", label: "其它" };
 }
 
-type SortKey = "name" | "pid" | "cpu" | "mem" | "etime";
+type SortKey = "name" | "pid" | "cpu" | "mem" | "memTree" | "etime";
 
 /** Windows Task Manager semantics: click a header to sort, click again to flip;
  *  name/pid start ascending, numeric columns start descending. */
@@ -145,6 +146,7 @@ function sortNodes(list: ProcNode[], key: SortKey, dir: 1 | -1): ProcNode[] {
   const val = (n: ProcNode): number => {
     if (key === "cpu") return n.cpu == null ? -1 : n.cpu;
     if (key === "mem") return n.mem == null ? -1 : n.mem;
+    if (key === "memTree") return n.subtreeMem == null ? -1 : n.subtreeMem;
     if (key === "etime") return n.etimeMs == null ? -1 : n.etimeMs;
     return n.pid;
   };
@@ -306,6 +308,7 @@ function ProcRow(props: {
       <span style={{ width: m.pid, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{node.pid}</span>
       <span style={{ width: m.cpu, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: (node.cpu || 0) >= 70 ? "#d4574e" : "var(--text)" }}>{fmtCpu(node.cpu)}</span>
       <span style={{ width: m.mem, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtBytes(node.mem, 0) : fmtBytes(node.mem)}</span>
+      <span title={t("子树内存提示")} style={{ width: m.memTree, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtBytes(node.subtreeMem, 0) : fmtBytes(node.subtreeMem)}</span>
       {tiny ? null : (
         <span style={{ width: m.etime, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtDuration(node.etimeMs).replace(/ \d+s$/, "") : fmtDuration(node.etimeMs)}</span>
       )}
@@ -419,6 +422,8 @@ function DetailDrawer(props: { pid: number; narrow: boolean; onClose: () => void
             <Field k={t("用户")} v={data.detail?.user || node?.user || ""} lw={fw} />
             <Field k={t("工作目录")} v={data.detail?.cwd || node?.cwd || ""} lw={fw} />
             <Field k={t("来源")} v={(node?.source || "") + (node?.transport ? " · " + node.transport : "")} lw={fw} />
+            <Field k={t("内存")} v={fmtBytes(node?.mem)} lw={fw} />
+            <Field k={t("子树内存")} v={fmtBytes(node?.subtreeMem)} lw={fw} />
             {data.sessionName ? <Field k={t("会话")} v={data.sessionName} lw={fw} /> : null}
             {node?.url ? <Field k="URL" v={node.url} lw={fw} /> : null}
             {node?.socket ? <Field k={t("套接字 / Unit")} v={node.socket} lw={fw} /> : null}
@@ -674,6 +679,7 @@ function ProcTreeApp() {
     ["pid", "PID", m.pid, false],
     ["cpu", "CPU", m.cpu, false],
     ["mem", t("内存"), m.mem, true],
+    ["memTree", t("子树内存"), m.memTree, true],
   ];
   if (!tiny) columns.push(["etime", t("时长"), m.etime, true]);
 
@@ -891,7 +897,7 @@ function ProcTreeApp() {
                 <span
                   key={key}
                   onClick={() => applySort(key)}
-                  title={right ? t("点击排序（再次点击切换升/降序）") : t("点击排序")}
+                  title={key === "memTree" ? t("子树内存提示") + " · " + t("点击排序（再次点击切换升/降序）") : right ? t("点击排序（再次点击切换升/降序）") : t("点击排序")}
                   style={{ width, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none", display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}
                 >{label}<SortArrow active={sortKey === key} dir={sortDir} /></span>
               ))}

@@ -24,8 +24,11 @@ only for the visible set. Toggle `showUnknown` for a read-only stat-level list.
 
 ## Controls
 
-- Five sortable columns (name / PID / CPU / memory / age; click a header to
-  sort, click again to flip). Click any row for the detail drawer: full
+- Six sortable columns (name / PID / CPU / memory / subtree memory / age;
+  click a header to sort, click again to flip). Subtree memory sums a process
+  and every descendant below it (RSS; shared pages count once per process, so
+  the hover tooltip warns the total can overstate). Click any row for the
+  detail drawer: full
   command line, cwd, whitelisted env vars, TCP listen ports, parent/children,
   plus End process / End subtree actions for killable nodes and Open terminal
   (terminals) / Open session (external agents). Listen ports are fetched on
@@ -58,8 +61,8 @@ floating panel is resizable, and on phones it runs edge-to-edge.
   then the panel.
 - ≤480px of row width: compact columns, always-visible row actions, no ⋯
   (tapping the row already opens the detail view).
-- ≤380px: the age column drops; name / PID / CPU / memory keep single-line
-  values instead of wrapping.
+- ≤380px: the age column drops; name / PID / CPU / memory / subtree memory
+  keep single-line values instead of wrapping.
 - A docked detail drawer (wide panels) reserves its 320px and the table
   reflows, so no column ever hides underneath it.
 

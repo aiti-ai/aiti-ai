@@ -26,17 +26,18 @@ export interface RowMetrics {
   pid: number;
   cpu: number;
   mem: number;
+  memTree: number;
   etime: number;
   actions: number;
   padX: number;
 }
 
 export function rowMetrics(compact: boolean, tiny: boolean): RowMetrics {
-  if (!compact) return { gap: 6, indent: 14, nameMin: 90, pid: 62, cpu: 52, mem: 66, etime: 66, actions: 56, padX: 8 };
+  if (!compact) return { gap: 6, indent: 14, nameMin: 90, pid: 62, cpu: 52, mem: 66, memTree: 66, etime: 66, actions: 56, padX: 8 };
   // Compact widths are sized so the deepest rows still fit a 360px-wide phone
   // without horizontal overflow (the name shrinks first, age drops on the
   // smallest panels). `tiny` only disables the age column at the call site.
-  return { gap: 4, indent: 12, nameMin: tiny ? 52 : 64, pid: 50, cpu: 42, mem: 44, etime: 40, actions: 20, padX: 6 };
+  return { gap: 4, indent: 12, nameMin: tiny ? 52 : 64, pid: 50, cpu: 42, mem: 44, memTree: 44, etime: 40, actions: 20, padX: 6 };
 }
 
 export interface LayoutTiers {

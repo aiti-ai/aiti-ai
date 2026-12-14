@@ -110,6 +110,30 @@ test("buildTree keeps only the ecosystem closure and links detached roots", () =
   assert.equal(agent.parentPid, 200);
 });
 
+test("buildTree rolls descendant memory into subtreeMem", () => {
+  const raw = new Map([
+    [100, { pid: 100, ppid: 1, state: "S" }],
+    [101, { pid: 101, ppid: 100, state: "S" }],
+    [102, { pid: 102, ppid: 101, state: "S" }],
+    [103, { pid: 103, ppid: 102, state: "S" }],
+    [200, { pid: 200, ppid: 1, state: "S" }],
+  ]);
+  const details = new Map([
+    [100, { mem: 1000 }],
+    [101, { mem: 200 }],
+    [102, { mem: 30 }],
+    [103, { mem: 5 }],
+    [200, { mem: 999 }], // outside the visible set
+  ]);
+  const tree = core.buildTree({ raw, details, rows: [], selfPid: 101, cliPid: 100, mode: "dev" });
+  const byPid = new Map(tree.nodes.map((n) => [n.pid, n]));
+  assert.equal(byPid.get(103).subtreeMem, 5);
+  assert.equal(byPid.get(102).subtreeMem, 35);
+  assert.equal(byPid.get(101).subtreeMem, 235);
+  assert.equal(byPid.get(100).subtreeMem, 1235);
+  assert.equal(byPid.has(200), false);
+});
+
 test("parseProcNetListen keeps LISTEN rows and decodes v4/v6", () => {
   const tcp = [
     "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt  uid  timeout inode",
