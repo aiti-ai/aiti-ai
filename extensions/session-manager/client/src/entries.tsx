@@ -16,10 +16,10 @@ import {
   hidePendingRow, subscribePendingRemovals, collapsePanelIfCovering,
   useRunActivity, refreshRunActivity,
 } from "./store";
-import { sessionTitle, agentBadge, fmtRelative } from "./helpers";
+import { sessionTitle, agentBadge, fmtRelative, ensureReadability } from "./helpers";
 import {
   sessionOrigin, rowStage, stageLabel, stageTone, needsAttention, attentionCount,
-  pendingHint, pendingExtra, queueTexts, queuedCount,
+  pendingHint, pendingExtra, queueTexts, queuedCount, commandPreview,
 } from "./running-activity.pure";
 
 export function SidebarEntry() {
@@ -348,7 +348,7 @@ export function SidebarSessionsMenu(props: {
           const activity = isRunning ? activityMap.get(sid) : undefined;
           const awaiting = s.awaiting.has(sid);
           const stage = rowStage(activity, awaiting, isRunning);
-          const label = stageLabel(stage, activity?.tool);
+          const label = stageLabel(stage, activity?.tool, activity?.toolCommand);
           const tone = stageTone(stage);
           const origin = sessionOrigin(x, s.runningSources[sid]);
           const pending = pendingHint(activity);
@@ -359,6 +359,7 @@ export function SidebarSessionsMenu(props: {
             sessionTitle(x),
             ...(x.cwd ? [x.cwd] : []),
             ...(x.branch ? ["⎇ " + x.branch] : []),
+            ...(activity?.toolCommand ? ["$ " + commandPreview(activity.toolCommand)] : []),
             ...(pending ? ["⏳ " + pending + (extraPending ? ` +${extraPending}` : "")] : []),
             ...(queue.length ? [queue.map((q) => "↳ " + q).join("\n")] : []),
             ...(activity?.input ? ["› " + activity.input] : []),
@@ -388,7 +389,7 @@ export function SidebarSessionsMenu(props: {
                         data-sm-run-stage-chip={stage}
                         style={{
                           flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px",
-                          borderRadius: 999, border: `1px solid ${tone.border}`, color: tone.color, background: tone.background,
+                          borderRadius: 999, border: `1px solid ${tone.border}`, color: ensureReadability(tone.color), background: tone.background,
                           whiteSpace: "nowrap", maxWidth: 96, overflow: "hidden", textOverflow: "ellipsis",
                           display: "inline-flex", alignItems: "center", gap: 4,
                         }}

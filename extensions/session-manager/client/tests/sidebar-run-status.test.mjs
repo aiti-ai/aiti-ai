@@ -43,13 +43,14 @@ test("parts: stage chip and origin badge are exported", () => {
   assert.match(parts, /export function RunStageChip\(/);
   assert.match(parts, /export function RunOriginBadge\(/);
   assert.match(parts, /data-sm-run-stage-chip=\{stage\}/);
+  assert.match(parts, /color: ensureReadability\(tone\.color\)/);
   assert.match(parts, /data-sm-run-origin=\{origin\.key\}/);
   assert.match(parts, /className="sm-breathe"/);
 });
 
 test("row: uses the per-row view, renders chip/origin/third line, height follows the line", () => {
   assert.match(row, /useSessionRunView\(session\.id\)/);
-  assert.match(row, /<RunStageChip stage=\{stage\} tool=\{activity\?\.tool\} attention=\{attention\} \/>/);
+  assert.match(row, /<RunStageChip stage=\{stage\} tool=\{activity\?\.tool\} command=\{activity\?\.toolCommand\} attention=\{attention\} \/>/);
   assert.match(row, /<RunOriginBadge origin=\{origin\} \/>/);
   assert.match(row, /data-sm-row-line/);
   assert.match(row, /height: sessionRowHeight\(Boolean\(runLine\)\)/);

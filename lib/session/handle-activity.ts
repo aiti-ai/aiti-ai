@@ -31,6 +31,8 @@ export interface HandleActivityView {
   source: "handle";
   stage: HandleActivityStage;
   tool?: string;
+  /** Raw command of the first running tool, capped; the client parses it for the chip. */
+  toolCommand?: string;
   tools: string[];
   input?: string;
   inputAt?: number;
@@ -41,8 +43,14 @@ export interface HandleActivityView {
   updatedAt: number;
 }
 
+interface RunningTool {
+  name: string;
+  /** Raw bash command (capped) forwarded to the client for parsing and tooltips. */
+  command?: string;
+}
+
 interface HandleActivityState {
-  tools: Map<string, string>;
+  tools: Map<string, RunningTool>;
   input?: string;
   inputAt?: number;
   queue: { steering: string[]; followUp: string[] };
@@ -62,6 +70,7 @@ let states = (g.__aitiHandleActivity ??= new WeakMap());
 const listeners = (g.__aitiHandleActivityListeners ??= new Set());
 
 const INPUT_MAX = 140;
+const COMMAND_MAX = 4096;
 const QUEUE_ITEM_MAX = 120;
 const QUEUE_KEEP = 20;
 
@@ -83,6 +92,12 @@ function notify(): void {
 function cleanText(value: string, max: number): string {
   const text = value.replace(/\s+/g, " ").trim();
   return shortenText(text, max);
+}
+
+/** Raw bash command, capped but whitespace-preserved (the client's parser needs it). */
+function bashCommand(command: unknown): string | undefined {
+  const raw = typeof command === "string" ? command : "";
+  return raw ? shortenText(raw, COMMAND_MAX) : undefined;
 }
 
 function messageText(content: unknown): string {
@@ -172,7 +187,10 @@ export function noteHandleActivityEvent(handle: SessionHandle, type: string, eve
     case "tool_execution_start": {
       const id = typeof event.toolCallId === "string" ? event.toolCallId : "";
       const name = typeof event.toolName === "string" ? event.toolName : "";
-      if (id && name) state.tools.set(id, name);
+      if (id && name) {
+        const args = event.args && typeof event.args === "object" ? event.args as Record<string, unknown> : undefined;
+        state.tools.set(id, { name, ...(name === "bash" ? { command: bashCommand(args?.command) } : {}) });
+      }
       break;
     }
     case "tool_execution_end": {
@@ -182,7 +200,7 @@ export function noteHandleActivityEvent(handle: SessionHandle, type: string, eve
     }
     case "bash_execution_start": {
       const id = typeof event.id === "string" && event.id ? event.id : "bash";
-      state.tools.set(`bash:${id}`, "bash");
+      state.tools.set(`bash:${id}`, { name: "bash", command: bashCommand(event.command) });
       break;
     }
     case "bash_execution_end": {
@@ -234,7 +252,8 @@ export function getHandleActivityView(handle: SessionHandle, running: boolean): 
   } catch { /* an older backend without the caps */ }
   if (!running && pendingUi === 0 && !state) return undefined;
 
-  const tools = [...(state?.tools.values() ?? []), ...pendingTools.map((tool) => tool.name)];
+  const runningTools = [...(state?.tools.values() ?? [])];
+  const tools = [...runningTools.map((tool) => tool.name), ...pendingTools.map((tool) => tool.name)];
   const stage: HandleActivityStage = pendingUi > 0
     ? "awaiting"
     : tools.length > 0
@@ -247,11 +266,13 @@ export function getHandleActivityView(handle: SessionHandle, running: boolean): 
   const pending: HandleActivityPending[] = pendingTools.map((tool) => ({ id: tool.id, kind: "tool", title: tool.name }));
   for (let i = pending.length; i < pendingUi; i++) pending.push({ id: `ui-${i}`, kind: "ui", title: "waiting for input" });
   const firstTool = tools.length > 1 ? `${tools[0]} +${tools.length - 1}` : tools[0];
+  const firstCommand = runningTools[0]?.command;
   return {
     sessionId: handle.id,
     source: "handle",
     stage,
     ...(firstTool ? { tool: firstTool } : {}),
+    ...(firstCommand ? { toolCommand: firstCommand } : {}),
     tools,
     ...(state?.input ? { input: state.input } : {}),
     ...(state?.inputAt ? { inputAt: state.inputAt } : {}),

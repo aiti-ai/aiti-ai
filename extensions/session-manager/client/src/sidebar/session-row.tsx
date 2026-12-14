@@ -24,7 +24,7 @@ import { SIc } from "../helpers";
 // 均从已加载模块调用。
 const menuChunk = () => Promise.all([import("../row-menu"), import("../move-dialog")]);
 import { markPendingRemoval, clearPendingRemoval, isPendingRemoval, subscribePendingRemovals, applySessionNameLocal, deleteLiveSession, useSessionRunView } from "../store";
-import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, sessionOrigin } from "../running-activity.pure";
+import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, sessionOrigin, commandPreview } from "../running-activity.pure";
 import { showToast } from "../toast";
 
 export interface SessionTreeItemProps {
@@ -166,6 +166,7 @@ function SessionItem({
   const pending = isRunning ? pendingHint(activity) : "";
   const extraPending = isRunning ? pendingExtra(activity) : 0;
   const runTip = [
+    ...(activity?.toolCommand ? [`$ ${commandPreview(activity.toolCommand)}`] : []),
     ...(pending ? [`⏳ ${pending}${extraPending ? ` +${extraPending}` : ""}`] : []),
     ...(isRunning ? queueTexts(activity).map((q) => `↳ ${q}`) : []),
     ...(activity?.input ? [`› ${activity.input}`] : []),
@@ -449,7 +450,7 @@ function SessionItem({
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
                 {title}
               </span>
-              {showStageChip && <RunStageChip stage={stage} tool={activity?.tool} attention={attention} />}
+              {showStageChip && <RunStageChip stage={stage} tool={activity?.tool} command={activity?.toolCommand} attention={attention} />}
               {/* 置顶徽标（📌 固定 tag；dock 传入 isPinned 才渲染） */}
               {isPinned && (
                 <span

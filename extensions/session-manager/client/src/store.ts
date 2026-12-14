@@ -42,6 +42,8 @@ export interface RunActivityRow {
   source?: string;
   stage: string;
   tool?: string;
+  /** Raw command of the first running tool, capped by the server. */
+  toolCommand?: string;
   tools: string[];
   input?: string;
   inputAt?: number;
@@ -936,11 +938,13 @@ function normalizeActivityFrame(raw: Record<string, unknown>): RunActivityRow | 
     }
   }
   const queue = raw.queue && typeof raw.queue === "object" ? raw.queue as Record<string, unknown> : {};
+  const toolCommand = activityString(raw.toolCommand);
   return {
     sessionId,
     ...(activityString(raw.source) ? { source: activityString(raw.source) } : {}),
     stage: activityString(raw.stage) || "running",
     ...(activityString(raw.tool) ? { tool: activityString(raw.tool) } : {}),
+    ...(toolCommand ? { toolCommand } : {}),
     tools: activityStrings(raw.tools, 20),
     ...(activityString(raw.input) ? { input: activityString(raw.input) } : {}),
     ...(typeof raw.inputAt === "number" ? { inputAt: raw.inputAt } : {}),
@@ -955,7 +959,7 @@ function normalizeActivityFrame(raw: Record<string, unknown>): RunActivityRow | 
 /** Content signature: a duplicate frame (bus + fallback path) must not re-render. */
 function activitySignature(a: RunActivityRow): string {
   return JSON.stringify([
-    a.source ?? "", a.stage, a.tool ?? "", a.tools, a.input ?? "",
+    a.source ?? "", a.stage, a.tool ?? "", a.toolCommand ?? "", a.tools, a.input ?? "",
     a.pending.map((p) => `${p.id}:${p.kind}:${p.title ?? ""}`),
     a.queue.steering, a.queue.followUp, a.queued,
   ]);
