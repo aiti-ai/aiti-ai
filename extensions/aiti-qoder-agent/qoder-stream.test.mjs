@@ -84,6 +84,13 @@ test("tool_call → assistant toolCall 卡（_meta.qoder.toolName 优先）；co
   assert.equal(card?.content?.[0]?.toolCallId, "call_1");
   assert.deepEqual(card?.content?.[0]?.input, { command: "sleep 2" });
 
+  // pi-native tool events feed the host run-activity tracker (sidebar run summary)
+  // and the page's running-tools phase.
+  const started = events.find((e) => e.type === "tool_execution_start");
+  assert.equal(started?.toolCallId, "call_1");
+  assert.equal(started?.toolName, "Bash");
+  assert.deepEqual(started?.args, { command: "sleep 2" });
+
   stub.notify({
     sessionUpdate: "tool_call_update",
     toolCallId: "call_1",
@@ -96,6 +103,9 @@ test("tool_call → assistant toolCall 卡（_meta.qoder.toolName 优先）；co
     .find((m) => m?.role === "toolResult");
   assert.equal(result?.toolName, "Bash");
   assert.equal(result?.content?.[0]?.text, "done", "content[].text 优先于 rawOutput");
+  const ended = events.find((e) => e.type === "tool_execution_end");
+  assert.equal(ended?.toolCallId, "call_1");
+  assert.equal(ended?.toolName, "Bash");
   await h.dispose();
 });
 
