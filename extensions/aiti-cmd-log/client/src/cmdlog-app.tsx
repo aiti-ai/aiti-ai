@@ -830,7 +830,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     void fetch(apiUrl("/api/extensions/aiti-cmd-log/follow"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ session: props.sessionId || "", toolCallId: props.cmdId, cmd: props.command || "" }),
+      body: JSON.stringify({ session: props.sessionId || "", toolCallId: props.cmdId }),
     }).catch(() => {});
     const topic = `cmd-${props.cmdId}`;
     const sub = getExtService<(cb: (f: any) => void, topics: string[]) => { off?: () => void; ready?: Promise<void> }>("aiti-event-bus.subscribe-topics");
@@ -850,7 +850,9 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           const offset = typeof f.offset === "number" ? f.offset : 0;
           const data = String(f.data ?? "");
           if (!data) return;
-          const dataBytes = byteLenOf(data);
+          // bytes = raw bytes the server read (exact even for invalid UTF-8);
+          // older publishers only send data, so fall back to its encoded size.
+          const dataBytes = typeof f.bytes === "number" ? f.bytes : byteLenOf(data);
           let file = filesRef.current.find((x) => x.path === path);
           if (!file) {
             // A file the initial window did not cover: start its cursor at the

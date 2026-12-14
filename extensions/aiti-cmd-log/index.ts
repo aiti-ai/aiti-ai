@@ -411,12 +411,14 @@ export default {
       // POST /follow {session,toolCallId,cmd} → watch this command's on-disk
       // sources and publish increments on cmd-<id>; /unfollow stops it.
       if (p[0] === "follow" && req.method === "POST") {
-        const body = await req.json().catch(() => null) as { session?: unknown; toolCallId?: unknown; cmd?: unknown } | null;
-        const session = safeSessionId(typeof body?.session === "string" ? body.session : "");
+        const body = await req.json().catch(() => null) as { session?: unknown; toolCallId?: unknown } | null;
+        // session is optional: a running command resolves from the live registry
+        // by toolCallId alone (the follow window opened off the running list).
+        const session = typeof body?.session === "string" && body.session ? safeSessionId(body.session) : "";
         const toolCallId = typeof body?.toolCallId === "string" ? body.toolCallId : "";
-        if (!session || !toolCallId) return json({ ok: false, error: "session and toolCallId required" }, 400);
+        if (session === null || !toolCallId) return json({ ok: false, error: "toolCallId required" }, 400);
         if (!followManager) return json({ ok: false, error: "follow unavailable" }, 503);
-        const result = await followManager.start({ session, toolCallId, command: typeof body?.cmd === "string" ? body.cmd : undefined });
+        const result = await followManager.start({ session, toolCallId });
         return json({ ok: true, ...result });
       }
       if (p[0] === "unfollow" && req.method === "POST") {
