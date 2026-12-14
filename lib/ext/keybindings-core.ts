@@ -28,6 +28,16 @@ export interface CoreKeybindingHost {
   focusComposer?(): boolean;
   /** Compacts the current session's context. */
   compactSession?(): boolean;
+  /** Toggles the session sidebar. */
+  toggleSidebar?(): boolean;
+  /** Toggles the right panel (files, terminal, subagent tabs). */
+  toggleRightPanel?(): boolean;
+  /** Opens (or focuses) a terminal tab for the active project. */
+  openTerminal?(): boolean;
+  /** Opens Settings on the last section the user visited. */
+  openSettings?(): boolean;
+  /** Opens the app center (the command catalog). */
+  openAppCenter?(): boolean;
 }
 
 /**
@@ -72,6 +82,36 @@ export function registerCoreKeyActions(host: CoreKeybindingHost): () => void {
       title: "Compact the context",
       category: ["composer"],
       run: () => host.compactSession?.() ?? false,
+    }),
+    registerKeyAction("core", {
+      id: "core.sidebar.toggle",
+      title: "Toggle the sidebar",
+      category: ["ui"],
+      run: () => host.toggleSidebar?.() ?? false,
+    }),
+    registerKeyAction("core", {
+      id: "core.rightPanel.toggle",
+      title: "Toggle the right panel",
+      category: ["ui"],
+      run: () => host.toggleRightPanel?.() ?? false,
+    }),
+    registerKeyAction("core", {
+      id: "core.terminal.open",
+      title: "Open a terminal",
+      category: ["ui"],
+      run: () => host.openTerminal?.() ?? false,
+    }),
+    registerKeyAction("core", {
+      id: "core.settings.open",
+      title: "Open settings",
+      category: ["ui"],
+      run: () => host.openSettings?.() ?? false,
+    }),
+    registerKeyAction("core", {
+      id: "core.appCenter.open",
+      title: "Open the app center",
+      category: ["ui"],
+      run: () => host.openAppCenter?.() ?? false,
     }),
   ];
   return () => {

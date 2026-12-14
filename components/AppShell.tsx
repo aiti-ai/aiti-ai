@@ -2310,6 +2310,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     setContextValue("sidebarReady", Boolean(activeCwd));
   }, [activeCwd]);
 
+  // Late-bound host actions: their handlers are declared further down this
+  // component (source order), while the shortcut registry reads them at
+  // keypress time through this ref.
+  const kbHostRef = useRef<{
+    openTerminal?: () => boolean;
+    openSettings?: () => boolean;
+    openAppCenter?: () => boolean;
+  }>({});
+
   useGlobalKeyboardShortcuts({
     onNewSession: (cwd: string) => {
       if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);
@@ -2337,6 +2346,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       (compact as () => void)();
       return true;
     },
+    toggleSidebar: () => { handleSidebarToggle(); return true; },
+    toggleRightPanel: () => { handleRightPanelToggle(); return true; },
+    openTerminal: () => kbHostRef.current.openTerminal?.() ?? false,
+    openSettings: () => kbHostRef.current.openSettings?.() ?? false,
+    openAppCenter: () => kbHostRef.current.openAppCenter?.() ?? false,
     ensureExtension: (id: string) => ensureExtMaterialized(id),
   });
 
@@ -3266,6 +3280,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (isMobile) setSidebarOpen(false);
   }, [terminalTabs, isMobile, revealFileTabOnOpen]);
 
+  // `core.terminal.open`: the same tab the sidebar's terminal button would open.
+  useEffect(() => {
+    kbHostRef.current.openTerminal = () => {
+      if (!activeCwd) return false;
+      handleOpenTerminal(activeCwd);
+      return true;
+    };
+  }, [activeCwd, handleOpenTerminal]);
+
   // closing finalization (upstream #695 semantics + local removal in takeover mode):
   // restart swaps in a new id in place once termination completes (wait for the old
   // process to die before creating the new one — docs/terminal.md Lifecycle); in
@@ -3708,6 +3731,14 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   }, []);
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? targetNewSessionCwd;
+
+  // `core.settings.open`: same destination as the top bar's gear.
+  useEffect(() => {
+    kbHostRef.current.openSettings = () => {
+      setSettingsSection(getLastSettingsSection(projectTrustCwd));
+      return true;
+    };
+  }, [projectTrustCwd]);
   // While restoring initial session from URL, don't show the placeholder
   const showPlaceholder = initialSessionRestored && !showChat;
 
@@ -4214,6 +4245,19 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       void ensureExtMaterialized("aiti-app-center").catch(() => { /* ignore */ });
     }
   }, [moreOpen]);
+
+  // `core.appCenter.open`: the open half of the ⋯ toggle (no close when it is
+  // already open).
+  useEffect(() => {
+    kbHostRef.current.openAppCenter = () => {
+      setActiveTopPanel(null);
+      setMoreOpen(true);
+      if (!getExtClientService("aiti-app-center.api")) {
+        void ensureExtMaterialized("aiti-app-center").catch(() => { /* ignore */ });
+      }
+      return true;
+    };
+  }, []);
 
   // Top-bar built-ins → app-center cards (pi-web.builtinApps bridge): labels resolve
   // live (locale) and run closures bind the latest handlers; availability/state gating

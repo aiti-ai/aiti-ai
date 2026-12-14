@@ -76,6 +76,16 @@ interface HostKeybindingCapabilities {
   focusComposer?: () => boolean;
   /** Compacts the current session's context (`composer.compact`). */
   compactSession?: () => boolean;
+  /** Toggles the session sidebar (`core.sidebar.toggle`). */
+  toggleSidebar?: () => boolean;
+  /** Toggles the right panel (`core.rightPanel.toggle`). */
+  toggleRightPanel?: () => boolean;
+  /** Opens or focuses a terminal tab (`core.terminal.open`). */
+  openTerminal?: () => boolean;
+  /** Opens Settings (`core.settings.open`). */
+  openSettings?: () => boolean;
+  /** Opens the app center (`core.appCenter.open`). */
+  openAppCenter?: () => boolean;
 }
 
 interface UseGlobalKeyboardShortcutsOptions extends HostKeybindingCapabilities {
@@ -104,11 +114,21 @@ export function useGlobalKeyboardShortcuts(options: UseGlobalKeyboardShortcutsOp
     openModelSelector: options.openModelSelector,
     focusComposer: options.focusComposer,
     compactSession: options.compactSession,
+    toggleSidebar: options.toggleSidebar,
+    toggleRightPanel: options.toggleRightPanel,
+    openTerminal: options.openTerminal,
+    openSettings: options.openSettings,
+    openAppCenter: options.openAppCenter,
   });
   capsRef.current = {
     openModelSelector: options.openModelSelector,
     focusComposer: options.focusComposer,
     compactSession: options.compactSession,
+    toggleSidebar: options.toggleSidebar,
+    toggleRightPanel: options.toggleRightPanel,
+    openTerminal: options.openTerminal,
+    openSettings: options.openSettings,
+    openAppCenter: options.openAppCenter,
   };
 
   useEffect(() => {
@@ -123,6 +143,11 @@ export function useGlobalKeyboardShortcuts(options: UseGlobalKeyboardShortcutsOp
       openModelSelector: () => capsRef.current.openModelSelector?.() ?? false,
       focusComposer: () => capsRef.current.focusComposer?.() ?? false,
       compactSession: () => capsRef.current.compactSession?.() ?? false,
+      toggleSidebar: () => capsRef.current.toggleSidebar?.() ?? false,
+      toggleRightPanel: () => capsRef.current.toggleRightPanel?.() ?? false,
+      openTerminal: () => capsRef.current.openTerminal?.() ?? false,
+      openSettings: () => capsRef.current.openSettings?.() ?? false,
+      openAppCenter: () => capsRef.current.openAppCenter?.() ?? false,
     }, { ensureExtension });
   }, [activeCwd, onNewSession, ensureExtension]);
 }

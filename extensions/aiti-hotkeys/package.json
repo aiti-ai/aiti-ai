@@ -53,6 +53,76 @@
         "key": "shift+?",
         "when": "!textInputFocus && !dialogOpen",
         "title": "i18n:kb.help"
+      },
+      {
+        "command": "core.appCenter.open",
+        "key": "mod+shift+a",
+        "when": "!dialogOpen",
+        "title": "i18n:kb.appCenter"
+      },
+      {
+        "command": "core.appCenter.open",
+        "key": "mod+shift+p",
+        "when": "!dialogOpen",
+        "title": "i18n:kb.appCenter"
+      },
+      {
+        "command": "core.sidebar.toggle",
+        "key": "mod+b",
+        "title": "i18n:kb.sidebar"
+      },
+      {
+        "command": "core.sidebar.toggle",
+        "key": "alt+1",
+        "title": "i18n:kb.sidebar"
+      },
+      {
+        "command": "core.rightPanel.toggle",
+        "key": "mod+j",
+        "title": "i18n:kb.rightPanel"
+      },
+      {
+        "command": "core.rightPanel.toggle",
+        "key": "mod+alt+j",
+        "title": "i18n:kb.rightPanel"
+      },
+      {
+        "command": "core.terminal.open",
+        "key": "mod+`",
+        "title": "i18n:kb.terminal"
+      },
+      {
+        "command": "core.terminal.open",
+        "key": "alt+f12",
+        "title": "i18n:kb.terminal"
+      },
+      {
+        "command": "core.settings.open",
+        "key": "mod+,",
+        "title": "i18n:kb.settings"
+      },
+      {
+        "command": "core.settings.open",
+        "key": "mod+alt+s",
+        "title": "i18n:kb.settings"
+      },
+      {
+        "command": "ext.aiti-hotkeys.manage",
+        "key": "mod+k mod+s",
+        "when": "!dialogOpen",
+        "title": "i18n:kb.hotkeysManager"
+      },
+      {
+        "command": "ext.aiti-hotkeys.manage",
+        "key": "mod+alt+k",
+        "when": "!dialogOpen",
+        "title": "i18n:kb.hotkeysManager"
+      },
+      {
+        "command": "composer.focus",
+        "key": "/",
+        "when": "!textInputFocus && !terminalFocus && !dialogOpen",
+        "title": "i18n:kb.focusComposer"
       }
     ]
   },

@@ -42,13 +42,17 @@ export interface BindingDiffRow {
  * open a window instead of typing, so the recorder refuses them outright.
  */
 export function isBrowserReserved(spec: string): boolean {
-  const tokens = spec.split("+");
+  // Only the first stroke of a chord can be taken by the browser: once it is
+  // consumed as a chord prefix, the later strokes belong to the page.
+  const first = spec.trim().split(/\s+/)[0] ?? "";
+  const tokens = first.split("+");
   const key = tokens.pop() ?? "";
   const main = tokens.includes("mod") || tokens.includes("meta");
   if (!main || tokens.includes("alt")) return false;
+  // A Shift variant is free except for the tab/window keys the browser keeps.
+  if (tokens.includes("shift")) return key === "t" || key === "n" || key === "w";
   const bare = new Set(["w", "t", "n", "r", "p", "s", "f", "q", "h", "l", "tab"]);
-  if (bare.has(key)) return true;
-  return tokens.includes("shift") && (key === "t" || key === "n" || key === "w");
+  return bare.has(key);
 }
 
 /** Builds a one-stroke spec ("ctrl+shift+m") from a keydown, or null. */
