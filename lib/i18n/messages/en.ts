@@ -2231,6 +2231,8 @@ export const enMessages = {
   "i18n.packageEnabled": "Package enabled.",
   "i18n.sessionReloaded": "Session reloaded.",
   "i18n.thinking": "Thinking",
+  "i18n.thinkingEncrypted": "Reasoning encrypted",
+  "i18n.thinkingEncryptedDetail": "The provider returned this reasoning encrypted, so it cannot be shown here. pi cannot decrypt it; it is sent back to the model unchanged so the reasoning continues.",
   "i18n.largeMessageReveal": "Message content is very large ({size}). Click to view as plain text — markdown rendering is disabled to keep the page responsive.",
   "i18n.loadingThinking": "Loading thinking...",
   "i18n.copyMessage": "Copy message",

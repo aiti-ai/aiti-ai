@@ -1105,7 +1105,7 @@ function AssistantMessageView({
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {blockItems.map(({ block, originalIndex }) => (
-          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} toolsNotRun={aborted || providerError !== null} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} toolClocks={toolClocks} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} />
+          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} toolsNotRun={aborted || providerError !== null} isStreaming={isStreaming} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} toolClocks={toolClocks} cwd={cwd} onOpenFile={onOpenFile} onOpenSubagent={onOpenSubagent} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} reasoningTokens={message.usage?.reasoning} />
         ))}
       </div>
 
@@ -1223,12 +1223,12 @@ function AssistantMessageView({
   );
 }
 
-function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming, streamingDuration, toolCallDurations, toolClocks, cwd, onOpenFile, onOpenSubagent, sessionId, entryId, blockIndex }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; toolsNotRun?: boolean; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; toolClocks?: ToolClocks; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; sessionId?: string; entryId?: string; blockIndex: number }) {
+function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming, streamingDuration, toolCallDurations, toolClocks, cwd, onOpenFile, onOpenSubagent, sessionId, entryId, blockIndex, reasoningTokens }: { block: AssistantContentBlock; searchTarget?: boolean; toolResults?: Map<string, ToolResultMessage>; toolsNotRun?: boolean; isStreaming?: boolean; streamingDuration?: number; toolCallDurations?: Map<string, number>; toolClocks?: ToolClocks; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; onOpenSubagent?: (sessionId: string, label: string) => void; sessionId?: string; entryId?: string; blockIndex: number; reasoningTokens?: number }) {
   if (block.type === "text") {
     return <div data-message-text data-search-target={searchTarget || undefined}><TextBlock block={block as TextContent} isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} sessionId={sessionId} /></div>;
   }
   if (block.type === "thinking") {
-    return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} isStreaming={isStreaming} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} />;
+    return <ThinkingBlock block={block as ThinkingContent} duration={streamingDuration} isStreaming={isStreaming} sessionId={sessionId} entryId={entryId} blockIndex={blockIndex} reasoningTokens={reasoningTokens} />;
   }
   if (block.type === "toolCall") {
     const tc = block as ToolCallContent;
@@ -1270,13 +1270,14 @@ const THINKING_TAIL_FADE_MASK_STYLE: CSSProperties = {
   maskSize: "100% 100%",
 };
 
-export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId, blockIndex }: {
+export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId, blockIndex, reasoningTokens }: {
   block: ThinkingContent;
   duration?: number;
   isStreaming?: boolean;
   sessionId?: string;
   entryId?: string;
   blockIndex: number;
+  reasoningTokens?: number;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(isThinkingExpandedByDefault);
@@ -1285,7 +1286,10 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
   const [error, setError] = useState<string | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
-  const preview = getThinkingPreview(block.thinking);
+  const summary = block.reasoningSummary?.trim() ?? "";
+  const visibleThinking = block.thinking.trim() !== "" ? block.thinking : summary;
+  const encryptedOnly = visibleThinking.trim() === "" && block.encryptedReasoning === true;
+  const preview = getThinkingPreview(visibleThinking);
 
   // ── Streaming collapsed-row marquee (mirrors zcode reasoning roll) ──
   // Enabled only while "streaming + collapsed": the preview takes the last non-empty line (the
@@ -1294,7 +1298,7 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
   // visible; a left/right gradient mask is applied on overflow.
   // History/expanded states never enter this branch (empty tail, zero extra render cost).
   const tailActive = !!isStreaming && !expanded;
-  const tail = useMemo(() => (tailActive ? getThinkingTailPreview(block.thinking) : ""), [tailActive, block.thinking]);
+  const tail = useMemo(() => (tailActive ? getThinkingTailPreview(visibleThinking) : ""), [tailActive, visibleThinking]);
   const [tailShown, setTailShown] = useState(tail);
   const [tailOverflow, setTailOverflow] = useState(false);
   const tailWrapRef = useRef<HTMLSpanElement | null>(null);
@@ -1378,7 +1382,7 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
       <button
         type="button"
         aria-expanded={expanded}
-        aria-label={`${t("i18n.thinking")}${preview ? `: ${preview}` : ""}`}
+        aria-label={`${t("i18n.thinking")}${preview ? `: ${preview}` : encryptedOnly ? `: ${t("i18n.thinkingEncrypted")}` : ""}`}
         title={t("i18n.thinking")}
         onClick={() => setExpanded((v) => !v)}
         style={{
@@ -1417,10 +1421,13 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
             ? t("i18n.thinking")
             : tailActive && tailShown
               ? <ReactMarkdown allowedElements={[]} unwrapDisallowed skipHtml>{tailShown}</ReactMarkdown>
-              : (preview ? <ReactMarkdown allowedElements={[]} unwrapDisallowed skipHtml>{preview}</ReactMarkdown> : "...")}
+              : (preview ? <ReactMarkdown allowedElements={[]} unwrapDisallowed skipHtml>{preview}</ReactMarkdown> : encryptedOnly ? t("i18n.thinkingEncrypted") : "...")}
         </span>
         {duration !== undefined && (
           <span style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
+        )}
+        {reasoningTokens !== undefined && reasoningTokens > 0 && (
+          <span style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>· {reasoningTokens.toLocaleString()} tokens</span>
         )}
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: expanded ? "rotate(180deg)" : "none", transition: "transform 0.15s" }}>
           <polyline points="2 3.5 5 6.5 8 3.5" />
@@ -1442,7 +1449,9 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
             overflowWrap: "anywhere",
           }}
         >
-           {loading ? t("i18n.loadingThinking") : error ?? stripAnsi(block.deferred ? content ?? "" : block.thinking)}
+           {encryptedOnly
+             ? t("i18n.thinkingEncryptedDetail")
+             : loading ? t("i18n.loadingThinking") : error ?? stripAnsi(block.deferred ? content ?? "" : visibleThinking)}
         </div>
       )}
     </div>

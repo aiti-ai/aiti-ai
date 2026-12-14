@@ -190,7 +190,9 @@ export function hasTurnRef(message: TurnAnchorMessage, isAnchor: boolean): boole
 }
 
 export function isEmptyThinkingBlock(block: AssistantContentBlock, options: DisplayOptions = {}): block is ThinkingContent {
-  return block.type === "thinking" && !block.deferred && !options.isStreaming && block.thinking.trim() === "";
+  if (block.type !== "thinking" || block.deferred || options.isStreaming || block.thinking.trim() !== "") return false;
+  // Encrypted reasoning and provider summaries still have something to say.
+  return !block.encryptedReasoning && !block.reasoningSummary?.trim();
 }
 
 export function getDisplayableAssistantBlocks(

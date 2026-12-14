@@ -2130,6 +2130,8 @@ export const zhTWLocale: LocalePlugin = {
     "i18n.packageEnabled": "套件已啟用。",
     "i18n.sessionReloaded": "工作階段已重新載入。",
     "i18n.thinking": "思考",
+    "i18n.thinkingEncrypted": "已推理 · 內容加密",
+    "i18n.thinkingEncryptedDetail": "提供方以加密形式回傳了這段推理，無法在此顯示。pi 無法解密；它會原樣回傳給模型以延續推理。",
     "i18n.largeMessageReveal": "訊息內容過大（{size}）。點選即可用純文字查看；為保持頁面流暢，已停用 Markdown 轉譯。",
     "i18n.loadingThinking": "正在載入思考內容...",
     "i18n.copyMessage": "複製訊息",

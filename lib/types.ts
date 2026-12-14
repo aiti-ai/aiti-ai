@@ -54,6 +54,10 @@ export interface ThinkingContent {
   thinking: string;
   /** Historical content is a short preview; full reasoning is loaded on demand. */
   deferred?: boolean;
+  /** The provider returned encrypted reasoning; set by the browser projection (the ciphertext is never sent). */
+  encryptedReasoning?: boolean;
+  /** Plain-text summary extracted from the provider reasoning item, when present. */
+  reasoningSummary?: string;
 }
 
 export interface ToolCallContent {
@@ -78,6 +82,8 @@ export interface AgentUsage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** Reasoning tokens the provider reported, when it does. */
+  reasoning?: number;
   cost: {
     input: number;
     output: number;

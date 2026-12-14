@@ -2227,6 +2227,8 @@ export const koLocale: LocalePlugin = {
     "i18n.packageEnabled": "패키지를 활성화했습니다.",
     "i18n.sessionReloaded": "세션을 새로고침했습니다.",
     "i18n.thinking": "사고 과정",
+    "i18n.thinkingEncrypted": "추론 내용 암호화됨",
+    "i18n.thinkingEncryptedDetail": "제공자가 이 추론을 암호화하여 반환했으므로 여기에 표시할 수 없습니다. pi는 복호화할 수 없으며, 추론을 이어갈 수 있도록 그대로 모델에 다시 전달됩니다.",
     "i18n.largeMessageReveal": "메시지 용량이 매우 큽니다({size}). 브라우저 멈춤 방지를 위해 Markdown 렌더링을 생략했습니다 — 클릭하면 일반 텍스트로 봅니다.",
     "i18n.loadingThinking": "사고 내용 불러오는 중...",
     "i18n.copyMessage": "메시지 복사",
