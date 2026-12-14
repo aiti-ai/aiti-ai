@@ -397,7 +397,7 @@ export function applyCommitPolicy(input: ApplyInput): ApplyResult {
       const firstBreak = trimmed.indexOf("\n");
       const subject = firstBreak >= 0 ? trimmed.slice(0, firstBreak) : trimmed;
       const rest = firstBreak >= 0 ? trimmed.slice(firstBreak) : "";
-      next = `${header} ${subject}${rest}`.replace(/\s+$/, "");
+      next = `${header} ${subject}${rest}`.trimEnd();
     } else {
       next = `${header}\n\n${trimmed}`;
     }
@@ -520,7 +520,10 @@ export function buildRuleChain(input: ChainInput): string[] {
 function normalizeScope(p: string): string {
   let s = String(p || "").trim();
   if (!s) return "";
-  s = s.replace(/[\\/]+$/, "");
+  // Linear trim of trailing separators (an anchored /[\\/]+$/ backtracks quadratically).
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === "/" || s[end - 1] === "\\")) end -= 1;
+  s = s.slice(0, end);
   try {
     // Path normalization without importing node:path (keeps the runner standalone-friendly).
     const parts = s.split(/[\\/]/);

@@ -496,7 +496,10 @@ export default {
             writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
             renameSync(tmp, file);
           } catch (e) {
-            return json({ ok: false, error: String((e as Error)?.message ?? e) }, 500);
+            // Keep the cause in the server log; the client only gets a stable code
+            // (raw error messages can carry paths or stack details).
+            console.error("[aiti-cmd-log] capture config write failed:", e);
+            return json({ ok: false, error: "write-failed" }, 500);
           }
         }
         const cfg = readCaptureConfig();

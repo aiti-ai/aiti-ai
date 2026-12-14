@@ -128,10 +128,12 @@ const eq = (version) => ({ op: "eq", version });
  * comparators. Returns null for syntax this subset does not accept.
  */
 function expandToken(token) {
-  const m = /^(>=|<=|>|<|=|\^|~)?\s*(.+)$/.exec(token.trim());
-  if (!m) return null;
-  const op = m[1] ?? "";
-  const rest = m[2].trim();
+  const text = token.trim();
+  // Split the operator off without an ambiguous /(\s*)(.+)$/ tail: on
+  // whitespace-heavy input a backtracking engine explores every split.
+  const opMatch = /^(>=|<=|>|<|=|\^|~)/.exec(text);
+  const op = opMatch ? opMatch[1] : "";
+  const rest = text.slice(op.length).trim();
   if (!rest) return null;
   if (rest === "*" || /^[xX]$/.test(rest)) return [];
 

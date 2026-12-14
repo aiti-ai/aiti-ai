@@ -60,7 +60,7 @@ export function policyDirs(): PolicyDirs {
 /* ───────────────────────── atomic write + hash short circuit ───────────────────────── */
 
 function contentHash(text: string): string {
-  return createHash("sha1").update(text).digest("hex");
+  return createHash("sha256").update(text).digest("hex");
 }
 
 export function atomicWriteWithHash(file: string, text: string): "written" | "unchanged" {

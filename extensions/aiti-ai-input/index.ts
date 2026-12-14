@@ -1276,8 +1276,10 @@ export default {
         } catch (e) {
           // A missing model / provider error is a configuration state, not a server
           // failure: a 500 here shows up as a network error in the console and the
-          // composer loses its suggestion for every keystroke. Degrade to "no text".
-          return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), text: "" });
+          // composer loses its suggestion for every keystroke. Degrade to "no text"
+          // and keep the detailed cause in the server log.
+          console.warn("[aiti-ai-input] completion invoke failed:", e);
+          return json({ ok: false, error: "invoke-failed", text: "" });
         }
         let text = "";
         let diff: DiffSeg[] = [];
