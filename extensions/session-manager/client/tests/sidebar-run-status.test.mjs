@@ -56,6 +56,13 @@ test("row: uses the per-row view, renders chip/origin/third line, height follows
   assert.match(row, /height: sessionRowHeight\(Boolean\(runLine\)\)/);
 });
 
+test("row: queued count chip matches the running-sessions dropdown", () => {
+  assert.match(row, /queuedCount\(activity\)/);
+  assert.match(row, /data-sm-row-queued=\{queued\}/);
+  assert.match(row, /t\("sm\.queued"\)\.replace\("\{n\}", String\(queued\)\)/);
+  assert.match(row, /\+\{queued\}<\/span>/);
+});
+
 test("dock: run lines drive per-row heights and prefix-sum windowing", () => {
   assert.match(dock, /const runLines = useSessionRunLines\(runningSessionIds\)/);
   assert.match(dock, /runLine=\{runLines\.get\(String\(row\.node\.session\.id\)\)\}/);
