@@ -23,10 +23,13 @@ import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "./vendor/pi-cmd-log/src/config.ts";
 import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
+import { createFollowManager, type FollowManager } from "./follow.ts";
 
 const DEFAULT_WINDOW = 262144; // 256 KiB per output request
 const MAX_WINDOW = 4 * 1024 * 1024;
 const PLUGIN_DIR_NAME = "pi-cmd-log";
+/** Live follow pump for the follow window (created in startup, closed on shutdown). */
+let followManager: FollowManager | null = null;
 const PLUGIN_PKG_NAME = "@aiti-ai/pi-cmd-log";
 
 function readJsonSafe(file: string): { name?: string; version?: string; disabled?: boolean; packages?: unknown[] } | null {
@@ -383,12 +386,46 @@ export default {
       try {
         provisionPlugin(String(ctx?.configDir ?? ""), dirname(fileURLToPath(import.meta.url)));
       } catch { /* provisioning is best effort */ }
+      // Follow pump: this instance owns the watchers, so the window follows a
+      // command no matter which process runs the agent (detached) or which
+      // pi-web instance serves the page (shared files).
+      try {
+        followManager = createFollowManager((topic, data) => {
+          const svc = (ctx?.services as { get?: (n: string) => { publish?: (t: string, d: Record<string, unknown>) => void } | undefined } | undefined);
+          (svc?.get?.("aiti-event-bus.publish-local") ?? svc?.get?.("aiti-event-bus.publish"))?.publish?.(topic, data);
+        });
+      } catch { followManager = null; }
+    },
+    shutdown() {
+      try { followManager?.stopAll(); } catch { /* ignore */ }
+      followManager = null;
     },
     async api(req: Request, ctx: any): Promise<Response> {
       const p: string[] = ctx?.path ?? [];
       const params: URLSearchParams = ctx?.searchParams ?? new URL(req.url).searchParams;
-      // GET-only surface, except the capture-command settings write.
-      if (req.method !== "GET" && !(p[0] === "capture-commands" && req.method === "POST")) return json({ ok: false, error: "method not allowed" }, 405);
+      // GET-only surface, except the capture-command settings write and the
+      // follow subscribe/unsubscribe of the follow window.
+      const postAllowed = req.method === "POST" && ["capture-commands", "follow", "unfollow"].includes(p[0]);
+      if (req.method !== "GET" && !postAllowed) return json({ ok: false, error: "method not allowed" }, 405);
+
+      // POST /follow {session,toolCallId,cmd} → watch this command's on-disk
+      // sources and publish increments on cmd-<id>; /unfollow stops it.
+      if (p[0] === "follow" && req.method === "POST") {
+        const body = await req.json().catch(() => null) as { session?: unknown; toolCallId?: unknown; cmd?: unknown } | null;
+        const session = safeSessionId(typeof body?.session === "string" ? body.session : "");
+        const toolCallId = typeof body?.toolCallId === "string" ? body.toolCallId : "";
+        if (!session || !toolCallId) return json({ ok: false, error: "session and toolCallId required" }, 400);
+        if (!followManager) return json({ ok: false, error: "follow unavailable" }, 503);
+        const result = await followManager.start({ session, toolCallId, command: typeof body?.cmd === "string" ? body.cmd : undefined });
+        return json({ ok: true, ...result });
+      }
+      if (p[0] === "unfollow" && req.method === "POST") {
+        const body = await req.json().catch(() => null) as { toolCallId?: unknown } | null;
+        const toolCallId = typeof body?.toolCallId === "string" ? body.toolCallId : "";
+        if (!toolCallId) return json({ ok: false, error: "toolCallId required" }, 400);
+        followManager?.stop(toolCallId);
+        return json({ ok: true });
+      }
 
       // GET /download?session&toolCallId → the whole recorded output as an
       // attachment: tee captures → persisted copies → pi temp file, streamed
