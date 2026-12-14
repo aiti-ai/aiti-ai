@@ -103,7 +103,9 @@
     ".next-preflight/types/**/*.ts",
     ".next-preflight/dev/types/**/*.ts",
     ".next-verify/types/**/*.ts",
-    ".next-verify/dev/types/**/*.ts"
+    ".next-verify/dev/types/**/*.ts",
+    ".next-prod-build/types/**/*.ts",
+    ".next-prod-build/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
