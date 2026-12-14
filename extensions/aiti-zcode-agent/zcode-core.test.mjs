@@ -110,6 +110,35 @@ test("buildCliArgs: mode 白名单校验 + resume + attach", () => {
   assert.deepEqual(b, ["--json", "--mode", "build", "--resume", "sess_x", "--attach", "/tmp/a.png", "--prompt", "go"]);
 });
 
+test("resolveNodeBin: Node 宿主用 execPath；Bun 宿主（prod `bun --bun`）用真 node", () => {
+  const exists = (hit) => (p) => p === hit;
+  // Node host: process.execPath is trustworthy (systemd PATH may lack nvm)
+  assert.equal(
+    core.resolveNodeBin({ env: { PATH: "/usr/bin" }, execPath: "/nvm/node", isBun: false, platform: "linux", fileExists: exists("/usr/bin/node") }),
+    "/nvm/node",
+  );
+  // Bun host: execPath is bun → skip to PATH's node
+  assert.equal(
+    core.resolveNodeBin({ env: { PATH: "/bun/bin:/usr/bin" }, execPath: "/bun/bin/bun", isBun: true, platform: "linux", fileExists: exists("/usr/bin/node") }),
+    "/usr/bin/node",
+  );
+  // PI_WEB_NODE_BIN wins over PATH on a Bun host
+  assert.equal(
+    core.resolveNodeBin({ env: { PI_WEB_NODE_BIN: "/opt/node", PATH: "/usr/bin" }, execPath: "/bun/bin/bun", isBun: true, platform: "linux", fileExists: (p) => p === "/usr/bin/node" || p === "/opt/node" }),
+    "/opt/node",
+  );
+  // ZCODE_NODE_PATH stays the highest-priority override
+  assert.equal(
+    core.resolveNodeBin({ env: { ZCODE_NODE_PATH: "/custom/node", PI_WEB_NODE_BIN: "/opt/node" }, execPath: "/bun/bin/bun", isBun: true, fileExists: () => true }),
+    "/custom/node",
+  );
+  // Bun host with no node anywhere: fall back to the current runtime (fail loudly at spawn)
+  assert.equal(
+    core.resolveNodeBin({ env: { PATH: "/bun/bin" }, execPath: "/bun/bin/bun", isBun: true, platform: "linux", fileExists: () => false }),
+    "/bun/bin/bun",
+  );
+});
+
 test("buildTurnEnv: env 注入通道（ZCODE_MODEL/BASE_URL/API_KEY/ENV/APP_VERSION）", () => {
   const env = core.buildTurnEnv({
     modelRef: "zai/GLM-5.3", providerId: "zai", apiKey: "k.s", appVersion: "3.11.2",

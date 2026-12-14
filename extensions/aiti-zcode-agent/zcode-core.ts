@@ -1737,11 +1737,38 @@ async function pickDownloadPage(f: FetchImpl, signal?: AbortSignal): Promise<str
 }
 
 /**
- * node executable: the pi-web service process itself runs on node → process.execPath is the most reliable
- * (dodges the systemd-PATH-missing-nvm pitfall); overridable via ZCODE_NODE_PATH.
+ * node executable for the zcode runtime (zcode.cjs is a Node program).
+ *
+ * The pi-web service can run on Node or Bun (prod runs `bun --bun`). On Node,
+ * process.execPath is the most reliable choice (dodges the systemd-PATH-missing-nvm pitfall).
+ * On Bun, process.execPath is bun itself and the zcode runtime does not start under it,
+ * so prefer a real Node: ZCODE_NODE_PATH > PI_WEB_NODE_BIN > PATH > the current runtime.
  */
-export function resolveNodeBin(): string {
-  return process.env.ZCODE_NODE_PATH || process.execPath;
+export function resolveNodeBin(opts: {
+  env?: NodeJS.ProcessEnv;
+  execPath?: string;
+  isBun?: boolean;
+  platform?: NodeJS.Platform;
+  fileExists?: (path: string) => boolean;
+} = {}): string {
+  const env = opts.env ?? process.env;
+  const execPath = opts.execPath ?? process.execPath;
+  const isBun = opts.isBun ?? Boolean(process.versions?.bun);
+  const platform = opts.platform ?? process.platform;
+  const fileExists = opts.fileExists ?? existsSync;
+  const explicit = env.ZCODE_NODE_PATH;
+  if (explicit) return explicit;
+  const piNode = env.PI_WEB_NODE_BIN;
+  if (piNode && fileExists(piNode)) return piNode;
+  if (!isBun) return execPath;
+  const separator = platform === "win32" ? ";" : ":";
+  const name = platform === "win32" ? "node.exe" : "node";
+  for (const dir of (env.PATH || "").split(separator)) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    if (fileExists(candidate)) return candidate;
+  }
+  return execPath;
 }
 
 /** Assembles the CLI argv (excluding the runtime path itself; execZcodeTurn handles the join). */
