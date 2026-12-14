@@ -76,7 +76,7 @@ export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[])
 // -- SidebarClone（宿主 SessionSidebar 复制版）及其宿主模块链所需：统一委托宿主真 hooks --
 export const useContext = <T,>(ctx: T): T => c<(c: T) => T>("useContext")(ctx);
 export const useReducer = (fn: (s: any, a: any) => any, init: any, initArg?: any) => c<(...a: unknown[]) => [any, (a: any) => void]>("useReducer")(fn, init, initArg);
-export const useSyncExternalStore = (sub: () => () => void, get: () => unknown, getServer?: () => unknown) => c<(...a: unknown[]) => unknown>("useSyncExternalStore")(sub, get, getServer);
+export const useSyncExternalStore = (sub: (onStoreChange: () => void) => () => void, get: () => unknown, getServer?: () => unknown) => c<(sub: (onStoreChange: () => void) => () => void, get: () => unknown, getServer?: () => unknown) => unknown>("useSyncExternalStore")(sub, get, getServer);
 export const useImperativeHandle = (ref: unknown, fn: () => unknown, deps?: unknown[]) => c<(...a: unknown[]) => void>("useImperativeHandle")(ref, fn, deps);
 export const useId = () => c<() => string>("useId")();
 export function createContext<T>(defaultValue: T) {

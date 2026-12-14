@@ -25,6 +25,7 @@ const serverRoot = join(here, "..", "..", "server");
 const HOST_SHIM_STUB = [
   "export function useState(v) { return [undefined, () => {}]; }",
   "export function useEffect(_f, _d) { /* noop */ }",
+  "export function useSyncExternalStore(_sub: () => () => void, get: () => unknown) { return get(); }",
   "export function apiUrl(p) { return '/dev' + p; }",
   "export function getExtService() { return undefined; }",
   "export function t(k) { return k; }",
@@ -46,6 +47,7 @@ function setupIsolation() {
   writeFileSync(join(clientSrc, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(clientSrc, "sidebar", "pure.ts"), readFileSync(join(srcRoot, "sidebar", "pure.ts"), "utf8"));
   writeFileSync(join(clientSrc, "float-yield.pure.ts"), readFileSync(join(srcRoot, "float-yield.pure.ts"), "utf8"));
+  writeFileSync(join(clientSrc, "running-activity.pure.ts"), readFileSync(join(srcRoot, "running-activity.pure.ts"), "utf8"));
   mkdirSync(join(dir, "node_modules", "@aiti-ai", "ext-shared"), { recursive: true });
   writeFileSync(join(dir, "node_modules", "@aiti-ai", "ext-shared", "package.json"), JSON.stringify({ name: "@aiti-ai/ext-shared", type: "module" }));
   writeFileSync(join(dir, "node_modules", "@aiti-ai", "ext-shared", "ext-float-dock-lite.ts"), EXT_FLOAT_STUB);

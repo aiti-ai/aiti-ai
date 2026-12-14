@@ -5,11 +5,12 @@
  * 数据刷新（ETag/304）、tag 动作（乐观锁 409 重试）、归档动作、pending tags 持久化。
  */
 
-import { useState, useEffect, apiUrl, getExtService, t } from "./host-shim";
+import { useState, useEffect, apiUrl, getExtService, t, useSyncExternalStore } from "./host-shim";
 import { present as presentDock, presentState, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { decodeSessionsPayload, decodeArchivedPayload, decodeRowV2 } from "../../server/payload.ts";
 import { coversMainArea } from "./float-yield.pure";
+import { runViewSignature } from "./running-activity.pure";
 import type { SessionInfo } from "./sidebar/pure";
 import {
   PIN_TAG_NAME, findPinTagId, isSessionPinned,
@@ -112,6 +113,29 @@ export function useRunActivity(): ReadonlyMap<string, RunActivityRow> {
   const [, force] = useState(0);
   useEffect(() => subscribeActivity(() => force((v) => v + 1)), []);
   return store.runActivity;
+}
+
+/* ── per-row run view (sidebar rows) ──
+ * Same activity channel, subscribed once per row with a signature snapshot: an
+ * activity frame only re-renders the rows whose displayed run state changed, never
+ * the whole sidebar tree. */
+export function sessionRunSnapshot(id: string): string {
+  const key = String(id);
+  return runViewSignature(store.runActivity.get(key), store.awaiting.has(key), store.runningSources[key]);
+}
+
+export function useSessionRunView(id: string): {
+  activity: RunActivityRow | undefined;
+  awaiting: boolean;
+  sourceKind: string | undefined;
+} {
+  const key = String(id);
+  useSyncExternalStore(subscribeActivity, () => sessionRunSnapshot(key));
+  return {
+    activity: store.runActivity.get(key),
+    awaiting: store.awaiting.has(key),
+    sourceKind: store.runningSources[key],
+  };
 }
 
 /** 就地改名单行（乐观更新，2026-09-12）：重命名成功后立即在本地 store 生效——

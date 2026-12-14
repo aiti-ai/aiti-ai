@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { apiUrl, t, getExtProvides, renderSlot } from "../host-shim";
 import { formatRelativeTime, skillExpansionToCommand, SESSION_LIST_ITEM_HEIGHT, type SessionInfo, type SessionTreeNode } from "./pure";
-import { RunningSessionIndicator, UnreadSessionIndicator, RunOutcomeIndicator, dispatchSessionRowContextMenu } from "./parts";
+import { RunningSessionIndicator, UnreadSessionIndicator, RunOutcomeIndicator, RunStageChip, RunOriginBadge, dispatchSessionRowContextMenu } from "./parts";
 import { focusAdjacentSessionRow } from "./row-keyboard";
 import { cancelHoverPrefetch, prefetchSessionNow, prefetchSessionOnHover } from "./prefetch";
 import { SIc } from "../helpers";
@@ -23,7 +23,8 @@ import { SIc } from "../helpers";
 // 一次后浏览器模块缓存，后续零延迟）。buildLivePiRowMenuItems/openRowMenu/showMoveDialog
 // 均从已加载模块调用。
 const menuChunk = () => Promise.all([import("../row-menu"), import("../move-dialog")]);
-import { markPendingRemoval, clearPendingRemoval, isPendingRemoval, subscribePendingRemovals, applySessionNameLocal, deleteLiveSession } from "../store";
+import { markPendingRemoval, clearPendingRemoval, isPendingRemoval, subscribePendingRemovals, applySessionNameLocal, deleteLiveSession, useSessionRunView } from "../store";
+import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, queuedCount, sessionOrigin } from "../running-activity.pure";
 import { showToast } from "../toast";
 
 export interface SessionTreeItemProps {
@@ -146,6 +147,24 @@ function SessionItem({
   useEffect(() => subscribePendingRemovals(() => setRemovalTick((v) => v + 1)), []);
   // 本行正在移除：自身 deleting 或扩展级 pending（面板触发时同步置灰左栏行）
   const removing = deleting || isPendingRemoval(session.id, "live");
+
+  // Live run state for this row only: the activity channel re-renders just the rows
+  // whose snapshot changed (see useSessionRunView).
+  const run = useSessionRunView(session.id);
+  const activity = isRunning ? run.activity : undefined;
+  const awaiting = Boolean(isRunning) && run.awaiting;
+  const stage = isRunning ? rowStage(activity, awaiting, true) : "running";
+  const attention = Boolean(isRunning) && rowNeedsAttention(activity, awaiting);
+  const showStageChip = Boolean(isRunning) && stageChipVisible(stage);
+  const origin = isRunning ? sessionOrigin(session, run.sourceKind) : null;
+  const pending = isRunning ? pendingHint(activity) : "";
+  const extraPending = isRunning ? pendingExtra(activity) : 0;
+  const queued = isRunning ? queuedCount(activity) : 0;
+  const runTip = [
+    ...(pending ? [`⏳ ${pending}${extraPending ? ` +${extraPending}` : ""}`] : []),
+    ...(isRunning ? queueTexts(activity).map((q) => `↳ ${q}`) : []),
+    ...(activity?.input ? [`› ${activity.input}`] : []),
+  ].join("\n");
 
   useEffect(() => {
     if (renaming) {
@@ -420,11 +439,12 @@ function SessionItem({
                 lineHeight: 1.4,
                 color: "var(--text)",
               }}
-              title={title}
+              title={runTip ? `${title}\n${runTip}` : title}
             >
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
                 {title}
               </span>
+              {showStageChip && <RunStageChip stage={stage} tool={activity?.tool} attention={attention} />}
               {/* 置顶徽标（📌 固定 tag；dock 传入 isPinned 才渲染） */}
               {isPinned && (
                 <span
@@ -483,15 +503,26 @@ function SessionItem({
                 </span>
               )}
             </div>
-            <div style={{ marginTop: 2, display: "flex", alignItems: "center", gap: 8, color: "var(--text-dim)", fontSize: 11, minWidth: 0 }}>
-              {isRunning && <RunningSessionIndicator />}
+            <div style={{ marginTop: 2, display: "flex", alignItems: "center", gap: 8, color: "var(--text-dim)", fontSize: 11, minWidth: 0, overflow: "hidden" }}>
+              {isRunning && !showStageChip && <RunningSessionIndicator />}
               {!isRunning && isUnread && <UnreadSessionIndicator />}
-              {/* 运行终态异常标记（failed/aborted/interrupted；completed 不显示） */}
+              {/* Run outcome marker (failed/aborted/interrupted; completed is hidden) */}
               {!isRunning && session.lastRun && session.lastRun.status !== "completed" && (
                 <RunOutcomeIndicator run={session.lastRun} />
               )}
-              <span title={session.modified}>{formatRelativeTime(session.modified, locale)}</span>
-              <span>{t("sidebar.messagesCount", { count: session.messageCount })}</span>
+              {origin && <RunOriginBadge origin={origin} />}
+              {pending && (
+                <span
+                  data-sm-row-pending
+                  title={`⏳ ${pending}${extraPending ? ` +${extraPending}` : ""}`}
+                  style={{ flex: "0 1 auto", minWidth: 0, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--warn, #b45309)" }}
+                >⏳ {pending}{extraPending > 0 ? ` +${extraPending}` : ""}</span>
+              )}
+              {queued > 0 && (
+                <span title={t("sm.queued").replace("{n}", String(queued))} style={{ flexShrink: 0, color: "var(--accent)" }}>+{queued}</span>
+              )}
+              <span title={session.modified} style={{ flexShrink: 0 }}>{formatRelativeTime(session.modified, locale)}</span>
+              <span style={{ flexShrink: 0 }}>{t("sidebar.messagesCount", { count: session.messageCount })}</span>
               {/* 行内 meta 扩展点（转圈/消息数所在第二行末尾）：如 aiti-plan-first 方案绑定标 + front-matter tags */}
               {renderSlot("sessionRowMeta", { currentSession: session as never })}
               {session.isWorktree && session.branch && (

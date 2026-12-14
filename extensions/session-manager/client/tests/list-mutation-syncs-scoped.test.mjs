@@ -27,6 +27,7 @@ const serverRoot = join(here, "..", "..", "server");
 const HOST_SHIM_STUB = [
   "export function useState(v) { return [undefined, () => {}]; }",
   "export function useEffect(_f, _d) { /* noop */ }",
+  "export function useSyncExternalStore(_sub: () => () => void, get: () => unknown) { return get(); }",
   "export function apiUrl(p) { return '/dev' + p; }",
   "export function getExtService() { return undefined; }",
   "export function t(k) { return k; }",
@@ -46,6 +47,7 @@ function setupIsolation() {
   mkdirSync(join(clientSrc, "sidebar"), { recursive: true });
   writeFileSync(join(clientSrc, "store.ts"), readFileSync(join(srcRoot, "store.ts"), "utf8"));
   writeFileSync(join(clientSrc, "float-yield.pure.ts"), readFileSync(join(srcRoot, "float-yield.pure.ts"), "utf8"));
+  writeFileSync(join(clientSrc, "running-activity.pure.ts"), readFileSync(join(srcRoot, "running-activity.pure.ts"), "utf8"));
   writeFileSync(join(clientSrc, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(clientSrc, "sidebar", "pure.ts"), readFileSync(join(srcRoot, "sidebar", "pure.ts"), "utf8"));
   mkdirSync(join(dir, "node_modules", "@aiti-ai", "ext-shared"), { recursive: true });

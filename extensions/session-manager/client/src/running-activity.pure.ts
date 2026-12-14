@@ -159,3 +159,39 @@ export function queuedCount(activity: RunActivityLike | undefined): number {
   if (typeof activity?.queued === "number") return activity.queued;
   return queueTexts(activity).length;
 }
+
+/**
+ * Stages worth a chip in a two-line sidebar row. Generic running/starting keep the
+ * spinner: a chip only helps when it says what the session is actually doing.
+ */
+export function stageChipVisible(stage: RunStage): boolean {
+  return stage !== "running" && stage !== "starting";
+}
+
+/** Row-level attention: a live activity entry is authoritative, awaiting is the fallback. */
+export function rowNeedsAttention(activity: RunActivityLike | undefined, awaiting: boolean): boolean {
+  if (activity) return (activity.pending?.length ?? 0) > 0;
+  return awaiting;
+}
+
+/**
+ * Stable per-row snapshot for `useSyncExternalStore`: an activity frame re-renders a
+ * sidebar row only when its displayed run state changed.
+ */
+export function runViewSignature(
+  activity: RunActivityLike | undefined,
+  awaiting: boolean,
+  sourceKind?: string,
+): string {
+  return JSON.stringify([
+    activity?.stage ?? "",
+    activity?.tool ?? "",
+    activity?.pending?.map((p) => `${p.id}:${p.kind}:${p.title ?? ""}`) ?? [],
+    activity?.queued ?? 0,
+    activity?.queue?.steering ?? [],
+    activity?.queue?.followUp ?? [],
+    activity?.input ?? "",
+    awaiting ? 1 : 0,
+    sourceKind ?? "",
+  ]);
+}
