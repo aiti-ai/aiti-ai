@@ -37,6 +37,12 @@
         "title": "i18n:kb.openModelSelector"
       },
       {
+        "command": "composer.openModelSelector",
+        "key": "mod+alt+m",
+        "when": "!terminalFocus && !dialogOpen",
+        "title": "i18n:kb.openModelSelector"
+      },
+      {
         "command": "composer.compact",
         "key": "mod+alt+c",
         "when": "!terminalFocus && !dialogOpen",

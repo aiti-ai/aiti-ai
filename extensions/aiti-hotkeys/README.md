@@ -35,7 +35,7 @@ Category: System tools · Tags: `shortcuts` · `keybindings` · `hotkeys` · `re
 
 | Key (macOS / Windows·Linux) | Action | Declared by |
 | --- | --- | --- |
-| `⇧⌘M` / `Ctrl+Shift+M` | Open the model selector | this extension |
+| `⇧⌘M` / `Ctrl+Shift+M`, or `⌥⌘M` / `Ctrl+Alt+M` | Open the model selector | this extension |
 | `⌥⌘C` / `Ctrl+Alt+C` | Compact the context | this extension |
 | `⌘/` / `Ctrl+/`, `?` (no text focus) | Shortcut cheat sheet | this extension |
 | `⇧⌘A` / `Ctrl+Shift+A` (or `⇧⌘P` / `Ctrl+Shift+P`, not on Firefox) | Open the app center (command catalog) | this extension |

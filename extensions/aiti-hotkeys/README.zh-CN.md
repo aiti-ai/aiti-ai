@@ -25,7 +25,7 @@
 
 | 键位（macOS / Windows·Linux） | 动作 | 来源 |
 | --- | --- | --- |
-| `⇧⌘M` / `Ctrl+Shift+M` | 打开模型选择器 | 本扩展 |
+| `⇧⌘M` / `Ctrl+Shift+M`，或 `⌥⌘M` / `Ctrl+Alt+M` | 打开模型选择器 | 本扩展 |
 | `⌥⌘C` / `Ctrl+Alt+C` | 压缩上下文 | 本扩展 |
 | `⌘/` / `Ctrl+/`，或 `?`（无文本焦点） | 快捷键速查 | 本扩展 |
 | `⇧⌘A` / `Ctrl+Shift+A`（或 `⇧⌘P` / `Ctrl+Shift+P`，Firefox 除外） | 打开应用中心（命令目录） | 本扩展 |
