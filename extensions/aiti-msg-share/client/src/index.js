@@ -730,12 +730,13 @@ function previewSection() {
           void applyRedaction(state.rawText, e.target.checked);
         } }), shareT("share.redactToggle"),
         state.redactHits.length ? ` (${state.redactHits.reduce((a, b) => a + b.count, 0)})` : "")),
-    h("textarea", { value: state.text, onInput: (e) => {
+    h("textarea", { value: state.text, rows: 8, onInput: (e) => {
       const v = e.target.value;
       // Direct edits replace the body; the stamp block (if any) stays as typed.
       set({ text: v, rawText: v, baseText: v, redactHits: [] });
     },
-      style: { width: "100%", minHeight: 100, resize: "vertical", background: "var(--bg-hover, #25272c)",
+      // rows=8 + minHeight sized for 8 lines (12px * 1.6 * 8 + padding/border) so the preview never starts tiny.
+      style: { width: "100%", minHeight: 174, resize: "vertical", background: "var(--bg-hover, #25272c)",
         border: "1px solid var(--border, #34363c)", color: "var(--text, #d8dade)", borderRadius: 8, padding: 9,
         font: "12px/1.6 ui-monospace, Consolas, monospace" } }),
     ...(state.redactHits.length ? [h("div", { style: { color: "#d9a13c", fontSize: 11, marginTop: 4 } },
