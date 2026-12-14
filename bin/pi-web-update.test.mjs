@@ -718,13 +718,19 @@ test("runningForInstall only blocks processes that point into this install", asy
     };
     // 111: another install on this host; 222: ours; 333: pid gone (blocked on the safe side).
     // The platform is pinned explicitly so the /proc-inspection semantics and the
-    // win32 conservative-blocking semantics are both exercised on every host.
+    // win32 command-line semantics are both exercised on every host.
     const kept = await runningForInstall(async () => records, install, { platform: "linux", readFile, readlink });
     assert.deepEqual(kept.map((record) => record.pid), [222, 333]);
-    // win32 has no /proc: recordReferencesInstall conservatively blocks every
-    // record — the update guard stays safe on hosts where inspection is impossible.
-    const winKept = await runningForInstall(async () => records, install, { platform: "win32", readFile, readlink });
-    assert.deepEqual(winKept.map((record) => record.pid), [111, 222, 333]);
+    // win32: the command line is read through CIM; a record whose process cannot be
+    // inspected (333) still blocks - the update guard stays safe when in doubt.
+    const spawnSync = (command, args) => {
+      const pid = Number(String(args.join(" ")).match(/ProcessId=(\d+)/)?.[1]);
+      if (pid === 111) return { stdout: "node C:\\other\\install\\bin\\pi-web.js --port 20341" };
+      if (pid === 222) return { stdout: `node ${install}\\bin\\pi-web.js` };
+      return { stdout: "" };
+    };
+    const winKept = await runningForInstall(async () => records, install, { platform: "win32", readFile, readlink, spawnSync });
+    assert.deepEqual(winKept.map((record) => record.pid), [222, 333]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
