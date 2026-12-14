@@ -6,6 +6,7 @@
  * - env ownership markers (AITI_PROC_TREE_*, PI_SUBAGENT_*, SERVICE_TUNNELS_*)
  * - registry row normalization (cmd-host / agent-starter / bridge / tunnels / subagents)
  * - logical tree merging (real ppid graph + registry roots)
+ * - subtree memory rollup (own RSS + every descendant)
  * - kill planning (uid / protected pids / subtree collection)
  * - display formatters
  *
@@ -578,6 +579,7 @@ export function buildTree(opts) {
       state: p.state || d.state || "",
       cpu,
       mem: d.mem == null ? null : d.mem,
+      subtreeMem: null,
       etimeMs: d.etimeMs == null ? null : d.etimeMs,
       cmd: d.cmd || undefined,
       canKill: !protectedReason,
@@ -615,6 +617,7 @@ export function buildTree(opts) {
       state: row.state || "",
       cpu: null,
       mem: null,
+      subtreeMem: null,
       etimeMs: null,
       cmd: undefined,
       canKill: false,
@@ -645,6 +648,24 @@ export function buildTree(opts) {
     return 1 + computeDepth(nodeByPid.get(node.parentPid), seen);
   };
   for (const node of nodes) node.depth = computeDepth(node, new Set());
+
+  // Subtree memory: each row answers "how much do this process and everything
+  // below it hold". Logical parent edges form a forest, so one deepest-first
+  // pass folds children into parents (the depth sort also breaks malformed
+  // cycles). RSS sums double-count shared pages across processes — the client
+  // tooltip says so; this is the conventional aggregate (cgroup-style) view.
+  const memSum = new Map();
+  for (const node of nodes) memSum.set(node.pid, node.mem == null ? 0 : node.mem);
+  for (const node of nodes.slice().sort((a, b) => b.depth - a.depth)) {
+    const parent = node.parentPid ? nodeByPid.get(node.parentPid) : null;
+    if (!parent || parent === node) continue;
+    memSum.set(parent.pid, (memSum.get(parent.pid) || 0) + (memSum.get(node.pid) || 0));
+  }
+  for (const node of nodes) {
+    const sum = memSum.get(node.pid) || 0;
+    // Unreadable own memory stays unknown unless a descendant contributes.
+    node.subtreeMem = node.mem == null && sum === 0 ? null : sum;
+  }
 
   let cpu = 0;
   let mem = 0;
