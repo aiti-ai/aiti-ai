@@ -106,6 +106,10 @@ test("方案 X: assistant tool_use → liveHistory 原生块 + 原生 toolCall �
   assert.equal(live[0].message.content[0].toolName, "Bash");
   assert.equal(live[0].message.model, "claude-sonnet-4-5");
   assert.equal(events.some((e) => e.type === "message_end" && e.message?.customType === "🛠 工具调用"), false, "不再发 🛠 custom 卡");
+  const start = events.find((e) => e.type === "tool_execution_start");
+  assert.equal(start?.toolCallId, "tc_1");
+  assert.equal(start?.toolName, "Bash");
+  assert.deepEqual(start?.args, { command: "pwd" });
 });
 
 test("方案 X: user tool_result → 原生 toolResult 条目（liveHistory + 直播，错误标记保真）", () => {
@@ -122,6 +126,17 @@ test("方案 X: user tool_result → 原生 toolResult 条目（liveHistory + �
   assert.equal(hist.length, 1, "toolResult 进 liveHistory（refetch 可折叠配对）");
   assert.equal(hist[0].toolCallId, "tc_2");
   assert.equal(events.some((e) => e.type === "message_end" && e.message?.customType === "❌ 工具失败"), false, "不再发 ❌ custom 卡");
+  const end = events.find((e) => e.type === "tool_execution_end");
+  assert.equal(end?.toolCallId, "tc_2");
+  assert.equal(end?.toolName, "Bash");
+});
+
+test("prompt echoes the user message as a live message_end（run-activity input 来源）", async () => {
+  const { h, events } = makeHandle();
+  await h.prompt("查一下状态");
+  const echo = messageEnds(events, "user").find((e) => e.message.content === "查一下状态");
+  assert.ok(echo, "prompt 应发 user message_end 回声");
+  assert.equal(typeof echo.message.timestamp, "number");
 });
 
 test("followUp 能力方法 + queueManage（D2/D3 契约）", async () => {

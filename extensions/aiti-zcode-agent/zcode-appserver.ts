@@ -623,6 +623,8 @@ export class AppServerSession {
   private seenToolStarts = new Set<string>();
   /** toolCallId → toolName (reverse lookup across streaming/event frames; result frames may lack toolName). */
   private toolNameByCallId = new Map<string, string>();
+  /** toolCallId → finalized streamed input (the execution frame's own input is often stripped). */
+  private toolInputByCallId = new Map<string, JsonRecord>();
 
   constructor(opts: AppServerSessionOpts) {
     this.opts = opts;
@@ -1397,7 +1399,9 @@ export class AppServerSession {
         const acc = this.stream.acc.get(idx);
         if (!acc || acc.kind !== "tool") break;
         const block = this.stream.blocks[idx];
-        if (block?.type === "toolCall") block.input = parseJsonInput(acc.rawInput);
+        const finalizedInput = parseJsonInput(acc.rawInput);
+        if (block?.type === "toolCall") block.input = finalizedInput;
+        this.toolInputByCallId.set(acc.toolCallId, finalizedInput);
         this.emitDelta({
           type: "toolcall_end",
           contentIndex: idx,
@@ -1538,7 +1542,10 @@ export class AppServerSession {
         this.maybeUpdateTaskList(toolName, p.input);
         // pi-native ordering: close the current streaming message segment before tool execution (the assistant message contains the toolCall block)
         this.closeStream();
-        this.emit({ type: "tool_execution_start", toolCallId, toolName });
+        const args = p.input && typeof p.input === "object" && !Array.isArray(p.input)
+          ? p.input as JsonRecord
+          : this.toolInputByCallId.get(toolCallId);
+        this.emit({ type: "tool_execution_start", toolCallId, toolName, ...(args ? { args } : {}) });
         break;
       }
       case "progress": {

@@ -551,6 +551,17 @@ export class ClaudeCodeHandle {
           provider: "aiti-claude-code-agent",
           timestamp: Date.now(),
         } });
+        for (const b of toolUseBlocks) {
+          const id = String(b.id ?? "");
+          if (!id) continue;
+          // Feed the host run-activity pipeline the live tool stage (bash chips).
+          this.emit({
+            type: "tool_execution_start",
+            toolCallId: id,
+            toolName: String(b.name),
+            args: (b.input ?? {}) as Record<string, unknown>,
+          });
+        }
       }
       const text = content
         .map((b) => (b as Record<string, unknown>).text)
@@ -583,6 +594,7 @@ export class ClaudeCodeHandle {
           };
           this.liveHistory.push(resultMsg);
           this.emit({ type: "message_end", message: resultMsg });
+          if (id) this.emit({ type: "tool_execution_end", toolCallId: id, ...(open?.name ? { toolName: open.name } : {}) });
         }
       }
       return;
@@ -872,7 +884,13 @@ export class ClaudeCodeHandle {
     if (!ok) throw new Error("[aiti-claude-code-agent] stdin closed");
     // 写成功后才置 running（加固 A4）：写失败抛错时 running 保持 false，队列不会被永久卡住
     this.running = true;
-    this.liveHistory.push({ role: "user", content: userHistoryContent(text, options?.images) });
+    this.liveHistory.push({ role: "user", content: userHistoryContent(text, options?.images), timestamp: Date.now() });
+    // Echo the user turn as a live message_end so the host run-activity input
+    // line reflects the last prompt.
+    this.emit({
+      type: "message_end",
+      message: { role: "user", content: userHistoryContent(text, options?.images), timestamp: Date.now() },
+    });
   }
 
   async abort(): Promise<void> {
