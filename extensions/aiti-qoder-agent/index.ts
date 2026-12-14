@@ -543,6 +543,50 @@ function catalogBadge(m: { is_free?: unknown; tags?: unknown; promotion?: { badg
 }
 
 /**
+ * 认证失效态：refresh_token 被拒（或刷新后仍 401/403/105）时记录最近一次原因。
+ * 驱动两处用户可见面：`/login/status` 的 authState=missing（agent-manager 红徽章 +
+ * 错误行，descriptor.extReportsAuthState）与聊天里回合收口的提示。任何一次认证调用
+ * 成功（目录/额度）或受控登录成功即清除。
+ */
+let authBroken: string | null = null;
+
+/** 错误是否指向"登录已失效"，而非网络/上游瞬时故障。 */
+export function isAuthFailure(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return /refresh_token 被拒绝|登录已失效|login expired|请重新登录|"code"\s*:\s*"?105"?|(?:model\/list|token refresh) HTTP 40[13]|\[acp\][^\n]*(401|403|unauthori[sz]ed)/i.test(msg);
+}
+
+function noteAuthFailure(error: unknown): void {
+  const msg = error instanceof Error ? error.message : String(error);
+  authBroken = msg;
+  console.warn(`[aiti-qoder-agent] Qoder 登录已失效：${msg}`);
+}
+
+function clearAuthFailure(): void {
+  authBroken = null;
+}
+
+/** 凭据文件存在且非空（与 manager 的 fs 探测同口径，供 status 的 authState 判定）。 */
+function hasQoderCredentials(): boolean {
+  return [".qoder-cn", ".qoder"].some((dir) => {
+    try { return statSync(join(homedir(), dir, ".auth", "user")).size > 0; } catch { return false; }
+  });
+}
+
+/** /login/status 的认证态合并（纯函数，供单测）：失效原因优先于文件探测。 */
+export function loginStatusPatch(
+  base: Record<string, unknown>,
+  broken: string | null,
+  hasCredentials: boolean,
+): Record<string, unknown> {
+  return {
+    ...base,
+    authState: broken || !hasCredentials ? "missing" : "ready",
+    ...(broken ? { error: broken } : {}),
+  };
+}
+
+/**
  * 模型目录核心（handle 方法与注册级静态 listModels 共用）：
  * 网关目录（WASM 签名拉取，client 可为 null——未就绪时静默降级为仅 pi 目录）
  * + pi 目录（models.json 实时扁平化，"pi" 分组）。当前模型置顶。
@@ -569,8 +613,10 @@ async function qoderCatalog(client: QoderClient | null, current?: { id: string; 
           ...(badge ? { badge } : {}),
         });
       }
+      clearAuthFailure(); // 目录拉取成功 = 认证可用
     } catch (e) {
-      console.warn("[aiti-qoder-agent] listModels failed:", e instanceof Error ? e.message : e);
+      if (isAuthFailure(e)) noteAuthFailure(e);
+      else console.warn("[aiti-qoder-agent] listModels failed:", e instanceof Error ? e.message : e);
     }
   }
   const piModels = await readPiModels();
@@ -2432,6 +2478,11 @@ export class QoderHandle {
     if (failure !== null) {
       this.running = false;
       console.warn(`[aiti-qoder-agent] session/prompt failed${kind === "steer" ? " (steer)" : ""}: ${failure}`);
+      if (isAuthFailure(failure)) {
+        noteAuthFailure(failure);
+        // 回合因认证失效收口：聊天里给出口（服务端日志之外唯一用户可见的提示）
+        if (kind === "primary") this.emitAuthExpiredNotice();
+      }
       // Steer-fallback turn end: the primary settled earlier with promptsInFlight>0
       // (skipping finishTurn), so the UI still reads "running" and the downgraded
       // followUp would sit idle until the next manual turn. Settle the UI now — the
@@ -2442,6 +2493,20 @@ export class QoderHandle {
       return;
     }
     this.finishTurn(result);
+  }
+
+  /** 认证失效收口的可见提示（live 转录一条助手消息；回放不落盘，仅引导用户去重新登录）。 */
+  private emitAuthExpiredNotice(): void {
+    const model = this.effectiveModel();
+    const message = {
+      role: "assistant",
+      content: [{ type: "text", text: "Qoder 登录已失效，请到 Agent 管理面板重新登录 Qoder 后重试。" }],
+      model: model?.id ?? "",
+      provider: model?.provider ?? "aiti-qoder-agent",
+      timestamp: Date.now(),
+    };
+    this.liveHistoryPush(message);
+    if (!this.loading) this.emit({ type: "message_end", message });
   }
 
   /**
@@ -3193,10 +3258,14 @@ async function quotaView(force: boolean): Promise<Response> {
   }
   try {
     const v = localQuotaFromUsage(await fetchQoderUsage(client));
+    clearAuthFailure(); // 额度查询成功 = 认证可用
     quotaCache = { at: Date.now(), ttl: QUOTA_TTL_MS, value: v };
     return Response.json(v);
   } catch (e) {
-    const v = { available: false, reason: "fetch-failed", note: e instanceof Error ? e.message : String(e), fetchedAt: Date.now() };
+    const msg = e instanceof Error ? e.message : String(e);
+    if (isAuthFailure(e)) noteAuthFailure(e);
+    // agent-manager 的失败 chip tooltip 读 `error`（note 保持兼容旧消费方）
+    const v = { available: false, reason: "fetch-failed", error: msg, note: msg, fetchedAt: Date.now() };
     quotaCache = { at: Date.now(), ttl: QUOTA_ERROR_TTL_MS, value: v };
     return Response.json(v);
   }
@@ -3525,6 +3594,13 @@ export default {
           }
           return bin;
         },
+        onSuccess: () => {
+          clearAuthFailure();
+          // 磁盘凭据已换：让下一次查询重建 WASM client（并跳过失败冷却与旧额度缓存）
+          sharedClient = null;
+          clientFailedAt = 0;
+          quotaCache = null;
+        },
         log: (m) => console.log(`[aiti-qoder-agent] ${m}`),
       });
       loginApi = mountControlledLoginApi(login);
@@ -3540,6 +3616,9 @@ export default {
         agent: "qoder",
         label: "Qoder CLI",
         modes: ["url"],
+        // /login/status 自报 authState（refresh 被拒 → missing + error），优于 fs 探测：
+        // 凭据文件还在、expire_time 还在未来时也能显示"请重新登录"。
+        extReportsAuthState: true,
         accountQuota: true, // 账号 credits 额度（GET /login/quota）
         dependencyHint: "Qoder 独立 CLI（qodercli / qoderclicn，CC 协议族 headless agent；非 IDE 启动命令 `qoder`）",
         auth: [
@@ -3579,6 +3658,14 @@ export default {
       // 注意：必须在受控登录层之前——controlled-login 对未知 /login/* 返回 404 Response 会吞路由
       if (ctx.path[0] === "login" && ctx.path[1] === "quota" && ctx.method === "GET") {
         return quotaView(ctx.searchParams?.get("force") === "1");
+      }
+      // /login/status：合并认证失效态（descriptor.extReportsAuthState → agent-manager
+      // 红徽章 + 错误行）。受控登录刚成功时先清除——下一次目录/额度查询会采纳新凭据。
+      if (ctx.path[0] === "login" && ctx.path[1] === "status" && ctx.method === "GET") {
+        const base = loginApi ? await loginApi(req, ctx) : null;
+        const body = base ? await base.json().catch(() => ({} as Record<string, unknown>)) : { state: "idle" };
+        if (body?.state === "success") clearAuthFailure();
+        return Response.json(loginStatusPatch(body, authBroken, hasQoderCredentials()));
       }
       const loginRes = loginApi ? await loginApi(req, ctx) : null;
       if (loginRes) return loginRes;

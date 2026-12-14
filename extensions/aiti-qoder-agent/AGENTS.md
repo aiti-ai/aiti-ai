@@ -77,6 +77,7 @@
 - 服务端会独立于凭据里的 `expire_time` 吊销 device token：`model/list` 回 403，`quota/usage` 回 HTTP 200 但 body 是 `{"code":"105","message":"Login expired"}`。旧逻辑把它当普通目录拉取失败静默降级 → 模型选择器只剩 pi/gateway 组（「qoder 模型又加载不出来」）。
 - `QoderClient` 现在按官方 CLI 的链路自愈：先重读磁盘凭据（CLI 可能已刷新，直接采用）→ 否则 `POST {openapiBase}/api/v1/deviceToken/refresh {refresh_token}` → WASM `generate_runtime_auth_fields` 用新 token 重生成 `encrypt_user_info/key` → `credential_storage_encrypt` 原子写回 `~/.qoder{,-cn}/.auth/user`（与 CLI 共用，别用内存态覆盖磁盘）→ 原请求重试一次。refresh 被 400/401 拒绝才是真登录失效，只有受控登录能修。
 - `qoder-core.mjs` 是原生 ESM 子模块，扩展热 reload **不会**换掉它：改它之后必须重启 pi-web 进程（`index.ts` 的改动可热 reload）。
+- 失效态是用户可见的一等状态（2026-12-14）：refresh 被拒/刷新后仍 401·403 时记录原因，经 `/login/status` 回 `authState:"missing"` + `error`（descriptor `extReportsAuthState`）→ agent-manager 红徽章与错误行（凭据文件还在、`expire_time` 在未来也照样红）；回合因此收口时聊天里补一条"请重新登录"提示；任何认证调用成功或受控登录成功即清除。额度失败视图同时带 `error`（面板 tooltip 读它）。
 
 ## 红线
 - 禁轮询（setInterval 拉取）；需要等待用事件/回调/SSE（桥的 SSE、aiti-event-bus topics）
