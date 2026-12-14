@@ -29,7 +29,8 @@ export function projectActivity(sessions: any[], running: Set<string>, unread: S
 }
 
 // ── git 状态 ──
-export const GIT_COLORS: Record<string, string> = { modified:"#d6a84b", added:"var(--ok, #4ade80)", deleted:"var(--danger, #f87171)", renamed:"#60a5fa", untracked:"var(--ok, #4ade80)", conflict:"var(--danger, #f87171)" };
+// VS Code git decoration palette (host vars switch Light+/Dark+ per theme; fallbacks = Light+).
+export const GIT_COLORS: Record<string, string> = { modified:"var(--git-modified, #895503)", added:"var(--git-added, #587c0c)", deleted:"var(--git-deleted, #ad0707)", renamed:"var(--git-renamed, #007100)", untracked:"var(--git-untracked, #007100)", conflict:"var(--git-conflict, #ad0707)" };
 export const GIT_KEYS: Record<string, string> = { modified:"files.modified", added:"files.added", deleted:"files.deleted", renamed:"files.renamed", untracked:"files.untracked", conflict:"files.conflict" };
 export function buildGitByPath(files: any[]) { const m=new Map<string, any>(); for (const f of files) m.set(normSlash(f.filePath), f); return m; }
 export function buildChangedDirs(files: any[], cwd?: string) {

@@ -64,11 +64,25 @@
   --danger: #b71c1c;
   --warning: #9a4a00;
   --success: #166534;
+  /* Git decorations (status letters, tree badges, diff stats): VS Code Light+ defaults. */
+  --git-added: #587c0c;
+  --git-modified: #895503;
+  --git-deleted: #ad0707;
+  --git-renamed: #007100;
+  --git-untracked: #007100;
+  --git-conflict: #ad0707;
 }
 html.dark {
   --danger: #ff8a8a;
   --warning: #fbbf24;
   --success: #4ade80;
+  /* Git decorations: VS Code Dark+ defaults. */
+  --git-added: #81b88b;
+  --git-modified: #e2c08d;
+  --git-deleted: #c74e39;
+  --git-renamed: #73c991;
+  --git-untracked: #73c991;
+  --git-conflict: #e4676b;
 }
 
 /* A diff's changed lines (tool cards and the file viewer alike): a tint of the change's
