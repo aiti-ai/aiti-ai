@@ -10,7 +10,7 @@ import test from "node:test";
 const mod = await import("../src/running-activity.pure.ts");
 const {
   sessionOrigin, rowStage, stageLabel, stageTone, needsAttention, attentionCount,
-  pendingHint, pendingExtra, queueTexts, queuedCount,
+  pendingHint, pendingExtra, queueTexts, queuedCount, commandPreview,
 } = mod;
 
 test("sessionOrigin：relation 优先于 agent；TUI/RPC/Web；外部 agent 返回 null", () => {
@@ -38,10 +38,18 @@ test("rowStage：活动优先；未知阶段归一 running；awaiting/ running �
   assert.equal(rowStage(undefined, false, true), "running");
 });
 
-test("stageLabel：tool 显示工具名，其余给 i18n key", () => {
+test("stageLabel：tool 优先显示解析出的命令名，其余给 i18n key", () => {
+  assert.deepEqual(stageLabel("tool", "bash", "cd /x && scp a b"), { text: "scp" });
   assert.deepEqual(stageLabel("tool", "bash"), { text: "bash" });
+  assert.deepEqual(stageLabel("tool", "bash", "for f in *.ts; do node $f; done"), { text: "node" });
   assert.deepEqual(stageLabel("tool"), { text: "tool" });
   assert.deepEqual(stageLabel("awaiting"), { key: "sm.stage.awaiting" });
+});
+
+test("commandPreview：折叠空白并截断", () => {
+  assert.equal(commandPreview("cd /x\n  && scp a b"), "cd /x && scp a b");
+  assert.equal(commandPreview(""), "");
+  assert.ok(commandPreview("x".repeat(300)).length <= 200);
 });
 
 test("stageTone：每个阶段都有完整三色，awaiting 用 warn", () => {
@@ -121,6 +129,7 @@ test("runViewSignature: stable for equal state, changes with displayed fields", 
   assert.notEqual(base, mod.runViewSignature(activity, true, "rpc"));
   assert.notEqual(base, mod.runViewSignature(activity, false, "handle"));
   assert.notEqual(base, mod.runViewSignature({ ...activity, queued: 2 }, false, "rpc"));
+  assert.notEqual(base, mod.runViewSignature({ ...activity, toolCommand: "scp a b" }, false, "rpc"));
 });
 
 test("runExtraLine: pending first, then queue, then last input; empty otherwise", () => {

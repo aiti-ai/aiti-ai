@@ -4,8 +4,9 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { t } from "../host-shim";
+import { ensureReadability } from "../helpers";
 import { truncateRunErrorText, type SessionLastRun } from "./pure";
-import { stageLabel, stageTone, type RunStage, type SessionOrigin } from "../running-activity.pure";
+import { stageLabel, stageTone, commandPreview, type RunStage, type SessionOrigin } from "../running-activity.pure";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
 
 /** 左省略路径标签（宿主 PathLabel 复制：rtl 容器让省略号出现在左侧）。 */
@@ -186,23 +187,26 @@ export function RunningSessionIndicator() {
 }
 
 /** Compact run-stage pill for sidebar rows (same label/tone as the running-sessions menu). */
-export function RunStageChip({ stage, tool, attention = false, maxWidth = 96 }: {
+export function RunStageChip({ stage, tool, command, attention = false, maxWidth = 96 }: {
   stage: RunStage;
   tool?: string;
+  command?: string;
   attention?: boolean;
   maxWidth?: number;
 }) {
-  const label = stageLabel(stage, tool);
+  const label = stageLabel(stage, tool, command);
   const tone = stageTone(stage);
   const text = label.text ?? t(label.key ?? "sm.stage.running");
+  const full = stage === "tool" && label.text && tool && label.text !== tool ? `${tool} · ${label.text}` : text;
+  const title = [full, command ? `$ ${commandPreview(command)}` : ""].filter(Boolean).join("\n");
   return (
     <span
       data-sm-run-stage-chip={stage}
-      title={text}
+      title={title}
       aria-label={text}
       style={{
         flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px",
-        borderRadius: 999, border: `1px solid ${tone.border}`, color: tone.color, background: tone.background,
+        borderRadius: 999, border: `1px solid ${tone.border}`, color: ensureReadability(tone.color), background: tone.background,
         whiteSpace: "nowrap", maxWidth, overflow: "hidden", textOverflow: "ellipsis",
         display: "inline-flex", alignItems: "center", gap: 4,
       }}

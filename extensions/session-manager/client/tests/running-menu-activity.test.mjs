@@ -29,6 +29,7 @@ test("store：活动帧走独立监听通道，不触发全局 emit", () => {
   assert.match(store, /function emitActivity\(\)/);
   assert.match(store, /export function onRunActivityFrame\(/);
   assert.match(store, /export async function refreshRunActivity\(/);
+  assert.match(store, /activityString\(raw\.toolCommand\)/);
   const body = store.match(/export function onRunActivityFrame[\s\S]*?\n}/)?.[0] ?? "";
   assert.ok(body.length > 0);
   assert.match(body, /emitActivity\(\)/);
@@ -47,6 +48,8 @@ test("运行中段：待处理优先，其次最近活动", () => {
 
 test("行渲染：阶段 chip / 来源 chip / 待处理 / 输入 / 队列", () => {
   assert.match(entries, /data-sm-run-stage-chip=\{stage\}/);
+  assert.match(entries, /color: ensureReadability\(tone\.color\)/);
+  assert.match(entries, /stageLabel\(stage, activity\?\.tool, activity\?\.toolCommand\)/);
   assert.match(entries, /data-sm-run-origin=\{isRunning \? origin\?\.key : undefined\}/);
   assert.match(entries, /pendingHint\(activity\)/);
   assert.match(entries, /activity\?\.input/);

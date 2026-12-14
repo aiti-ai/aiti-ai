@@ -28,7 +28,7 @@ const agentStart = () => ({ type: "agent_start" });
 const assistantStart = () => ({ type: "message_start", message: { role: "assistant", content: [] } });
 const assistantEnd = () => ({ type: "message_end", message: { role: "assistant", content: [] } });
 const userStart = (content) => ({ type: "message_start", message: { role: "user", content } });
-const toolStart = (id, name) => ({ type: "tool_execution_start", toolCallId: id, toolName: name, args: {} });
+const toolStart = (id, name, args = {}) => ({ type: "tool_execution_start", toolCallId: id, toolName: name, args });
 const toolEnd = (id, name) => ({ type: "tool_execution_end", toolCallId: id, toolName: name, result: {}, isError: false });
 
 test("assistant streaming → responding；message_end 回落 thinking", () => {
@@ -61,6 +61,29 @@ test("bash_execution_start/end 也计入 tool 阶段", () => {
   assert.equal(__peekRunActivity("s1").tool, "bash");
   noteRunEvent("s1", { type: "bash_execution_end", id: "b1" });
   assert.equal(__peekRunActivity("s1").stage, "thinking");
+});
+
+test("bash 工具转发命令原文，工具结束即清除", () => {
+  setup();
+  noteRunEvent("s1", agentStart());
+  noteRunEvent("s1", toolStart("t1", "bash", { command: "cd /x && scp a b" }));
+  assert.equal(__peekRunActivity("s1").tool, "bash");
+  assert.equal(__peekRunActivity("s1").toolCommand, "cd /x && scp a b");
+  noteRunEvent("s1", toolEnd("t1", "bash"));
+  assert.equal(__peekRunActivity("s1").toolCommand, undefined);
+});
+
+test("! 命令（bash_execution_start）同样带命令原文", () => {
+  setup();
+  noteRunEvent("s1", { type: "bash_execution_start", id: "b1", command: "for f in *.ts; do node $f; done" });
+  assert.equal(__peekRunActivity("s1").toolCommand, "for f in *.ts; do node $f; done");
+  noteRunEvent("s1", { type: "bash_execution_end", id: "b1" });
+});
+
+test("非 bash 工具不产生命令原文", () => {
+  setup();
+  noteRunEvent("s1", toolStart("t1", "read", { path: "/x/y.ts" }));
+  assert.equal(__peekRunActivity("s1").toolCommand, undefined);
 });
 
 test("阻塞 UI：awaiting 优先级最高，多个排队，关闭后回落", () => {

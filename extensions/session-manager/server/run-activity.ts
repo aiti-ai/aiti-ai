@@ -46,6 +46,8 @@ export interface RunActivityView {
   sessionId: string;
   stage: RunStage;
   tool?: string;
+  /** Raw command of the first running tool, capped; the client parses it for the chip. */
+  toolCommand?: string;
   tools: string[];
   input?: string;
   inputAt?: number;
@@ -65,11 +67,17 @@ interface PendingEntry {
   toolCallId?: string;
 }
 
+interface RunningTool {
+  name: string;
+  /** Raw bash command (capped) forwarded to the client for parsing and tooltips. */
+  command?: string;
+}
+
 interface RunActivityEntry {
   sessionId: string;
   running: boolean;
   startedAt?: number;
-  tools: Map<string, string>;
+  tools: Map<string, RunningTool>;
   pending: Map<string, PendingEntry>;
   queue: RunQueue;
   queuedCount: number;
@@ -101,6 +109,7 @@ let publishFn: ((type: string, data: Record<string, unknown>) => void) | null = 
 const reconciling = new Set<string>();
 
 const INPUT_MAX = 140;
+const COMMAND_MAX = 4096;
 const QUEUE_ITEM_MAX = 120;
 const QUEUE_KEEP = 20;
 const QUEUE_VIEW = 5;
@@ -183,7 +192,7 @@ function pendingTitle(req: Record<string, unknown>): string | undefined {
  * counted too - the card asks the person even though the host's awaiting set
  * treats panel cards as non-blocking.
  */
-function classifyRequest(req: Record<string, unknown>, tools: Map<string, string>): { blocking: boolean; toolCallId?: string } {
+function classifyRequest(req: Record<string, unknown>, tools: Map<string, RunningTool>): { blocking: boolean; toolCallId?: string } {
   const method = str(req.method);
   if (method === "select" || method === "confirm" || method === "input" || method === "editor") return { blocking: true };
   if (method !== "custom") return { blocking: false };
@@ -223,19 +232,32 @@ function stageOf(entry: RunActivityEntry): RunStage {
   return "starting";
 }
 
-function toolLabel(tools: Map<string, string>): string | undefined {
-  if (tools.size === 0) return undefined;
-  const names = [...tools.values()];
-  return names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0];
+function toolLabel(tools: Map<string, RunningTool>): { label?: string; command?: string } {
+  if (tools.size === 0) return {};
+  const list = [...tools.values()];
+  const first = list[0];
+  return {
+    label: list.length > 1 ? `${first.name} +${list.length - 1}` : first.name,
+    command: first.command,
+  };
+}
+
+/** Raw bash command, capped but whitespace-preserved (the client's parser needs it). */
+function bashCommand(command: unknown): string | undefined {
+  const raw = str(command);
+  if (!raw) return undefined;
+  if (raw.length <= COMMAND_MAX) return raw;
+  return `${[...raw].slice(0, COMMAND_MAX - 1).join("")}…`;
 }
 
 function runActivityView(entry: RunActivityEntry): RunActivityView {
-  const tool = toolLabel(entry.tools);
+  const { label, command } = toolLabel(entry.tools);
   return {
     sessionId: entry.sessionId,
     stage: stageOf(entry),
-    ...(tool ? { tool } : {}),
-    tools: [...entry.tools.values()],
+    ...(label ? { tool: label } : {}),
+    ...(command ? { toolCommand: command } : {}),
+    tools: [...entry.tools.values()].map((tool) => tool.name),
     ...(entry.input ? { input: entry.input } : {}),
     ...(entry.inputAt ? { inputAt: entry.inputAt } : {}),
     pending: [...entry.pending.entries()].map(([id, p]) => ({ id, kind: p.kind, ...(p.title ? { title: p.title } : {}) })),
@@ -251,6 +273,7 @@ function signature(view: RunActivityView): string {
   return JSON.stringify([
     view.stage,
     view.tool ?? "",
+    view.toolCommand ?? "",
     view.tools,
     view.input ?? "",
     view.pending.map((p) => `${p.id}:${p.kind}:${p.title ?? ""}`),
@@ -382,7 +405,12 @@ export function noteRunEvent(sessionId: string, event: EventRecord, now: number 
     case "tool_execution_start": {
       const toolCallId = str(event.toolCallId);
       const toolName = str(event.toolName);
-      if (toolCallId && toolName) entry.tools.set(toolCallId, toolName);
+      if (toolCallId && toolName) {
+        entry.tools.set(toolCallId, {
+          name: toolName,
+          ...(toolName === "bash" ? { command: bashCommand(rec(event.args)?.command) } : {}),
+        });
+      }
       entry.running = true;
       break;
     }
@@ -400,7 +428,7 @@ export function noteRunEvent(sessionId: string, event: EventRecord, now: number 
     case "bash_execution_start": {
       const bashId = str(event.id) || "bash";
       entry.running = true;
-      entry.tools.set(`bash:${bashId}`, "bash");
+      entry.tools.set(`bash:${bashId}`, { name: "bash", command: bashCommand(event.command) });
       break;
     }
     case "bash_execution_end": {
@@ -426,7 +454,7 @@ export function noteRunEvent(sessionId: string, event: EventRecord, now: number 
         break;
       }
       const title = verdict.toolCallId
-        ? entry.tools.get(verdict.toolCallId) ?? pendingTitle(event)
+        ? entry.tools.get(verdict.toolCallId)?.name ?? pendingTitle(event)
         : pendingTitle(event);
       entry.running = true;
       entry.pending.set(requestId, {
