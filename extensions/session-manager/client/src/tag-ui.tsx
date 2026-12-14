@@ -179,6 +179,12 @@ export function closeTagPopover() {
   tagPopoverState.open = null;
   for (const l of tagPopoverState.subs) l();
 }
+/** Imperative opener for menu items (the row menu's "Tags"): anchor at the row
+ *  element; null is a silent no-op (same contract as archive-menu's openAt). */
+export function openTagPopoverAt(sessionId: string, el: HTMLElement | null) {
+  if (!el) return;
+  openTagPopover(sessionId, el.getBoundingClientRect());
+}
 function openTagPopover(sessionId: string, rect: DOMRect) {
   tagPopoverState.open = { sessionId, top: rect.bottom + 4, left: Math.max(8, rect.right - 260) };
   for (const l of tagPopoverState.subs) l();

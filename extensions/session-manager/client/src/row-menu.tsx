@@ -104,12 +104,13 @@ export function closeRowMenu(restoreFocus = false) {
  *  rect 取触发按钮视口坐标（top/bottom/right），宿主按它钳位/上翻定位。
  *  触发元素可能是 null（如 React 合成事件在异步回调里 currentTarget 已置空）——
  *  无锚点则直接返回，不抛异常。调用面务必在同步代码里捕获元素再传入。 */
-export function openRowMenu(items: MenuItem[], trigger: HTMLElement | null) {
+export function openRowMenu(items: MenuItem[], trigger: HTMLElement | null, point?: { x: number; y: number }) {
   if (!trigger) return;
   const r = trigger.getBoundingClientRect();
   rowMenuState.open = {
     items,
-    rect: { top: r.top, bottom: r.bottom, right: r.right },
+    // Right-click anchors at the pointer; the ⋮ keeps its button-rect anchoring.
+    rect: point ? { top: point.y, bottom: point.y, right: point.x } : { top: r.top, bottom: r.bottom, right: r.right },
     trigger,
     row: trigger.closest<HTMLElement>("[data-sm-session-row]"),
   };
@@ -261,7 +262,7 @@ function pushPinItem(items: MenuItem[], pin: { pinned: boolean; onToggle: () => 
 }
 
 /** 两种行都适用的尾部项：相关文档 / 引用到输入框 / 导出 / 时间线 + 扩展主题项。 */
-function pushCommonRowItems(items: MenuItem[], sess: any): void {
+function pushCommonRowItems(items: MenuItem[], sess: any, extras?: { anchor: () => HTMLElement | null }): void {
   items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
   // `#` session reference: append the token to the open composer (host expands it at send time).
   items.push({ key: "insert-into-chat", icon: <SIc name="messageSquare" size={13} />, label: t("sm.insertIntoChat") ?? "引用到输入框", onClick: () => insertSessionReference(sess) });
@@ -281,6 +282,21 @@ function pushCommonRowItems(items: MenuItem[], sess: any): void {
       items.push({ key: "ext:" + a.id, icon: extTopicIcon(a.icon), label: a.label, onClick: () => a.onClick(sess) });
     }
   } catch { /* topic unavailable — no external actions */ }
+  // Completion items (tag / archive): the menu should offer everything the row can do.
+  // Both anchor back at the row element, evaluated at click time (the row may have
+  // unmounted its hover buttons while the menu is open). Archive reuses the row's 📦
+  // ArchiveMenu semantics (with-children / true-archive / remove / restore) via its
+  // lazy chunk; the tag popover is the same one the tag chips open.
+  if (extras) {
+    items.push({
+      key: "tag", icon: <SIc name="tag" size={13} />, label: t("sm.tags") ?? "Tags",
+      onClick: () => { void import("./tag-ui").then((m) => m.openTagPopoverAt(sess.id, extras.anchor())).catch(() => { /* chunk load failed */ }); },
+    });
+    items.push({
+      key: "archive", icon: <SIc name="archive" size={13} />, label: t("sm.archive") ?? "Archive",
+      onClick: () => { void import("./archive-menu").then((m) => m.openArchiveMenuAt(sess.id, extras.anchor())).catch(() => { /* chunk load failed */ }); },
+    });
+  }
 }
 
 /** 活动 pi 会话行菜单全量项（重命名/生成名字/移动到…/相关文档/时间线）。
@@ -295,6 +311,7 @@ export function buildLivePiRowMenuItems(opts: {
   autoNameBusy?: boolean;
   runAutoName?: () => void;
   pin?: { pinned: boolean; onToggle: () => void };
+  extras?: { anchor: () => HTMLElement | null };
 }): MenuItem[] {
   const { sess, running, startRename, onMove } = opts;
   const items: MenuItem[] = [];
@@ -338,7 +355,7 @@ export function buildLivePiRowMenuItems(opts: {
       onClick: () => { void reopenDetached(sess.id); },
     });
   }
-  pushCommonRowItems(items, sess);
+  pushCommonRowItems(items, sess, opts.extras);
   return items;
 }
 
@@ -350,13 +367,14 @@ export function buildExtRowMenuItems(opts: {
   sess: any;
   pin?: { pinned: boolean; onToggle: () => void };
   startRename?: () => void;
+  extras?: { anchor: () => HTMLElement | null };
 }): MenuItem[] {
   const items: MenuItem[] = [];
   pushPinItem(items, opts.pin);
   if (opts.startRename) {
     items.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: opts.startRename });
   }
-  pushCommonRowItems(items, opts.sess);
+  pushCommonRowItems(items, opts.sess, opts.extras);
   return items;
 }
 

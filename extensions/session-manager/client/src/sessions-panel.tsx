@@ -34,7 +34,7 @@ import { ArchiveMenu } from "./archive-menu";
 import { showConfirm } from "./confirm-dialog";
 import { showRelatedDocs } from "./related-docs";
 // Session-row "⋮" menu shared pieces (MenuItem / trigger / host / full menu for running pi sessions) — same source as SidebarDock rows
-import { RowMenu, closeRowMenu, isRowMenuOpen, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
+import { RowMenu, closeRowMenu, isRowMenuOpen, openRowMenu, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
 import { showToast } from "./toast";
 import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
 import { keepInAllSessions } from "./sessions-panel.pure";
@@ -1570,6 +1570,155 @@ export function SessionsPanel(props: any) {
   const row = (sess: any) => {
     // Removal in progress (archive/delete/remove-from-list, per bucket: live view vs archived view) → gray out + disable clicks
     const pending = isPendingRemoval(sess.id, sess.archived ? "archived" : "live");
+    // Row menu items, shared by the ⋮ button and right-click (one list, two openers).
+    const buildRowMenuItems = (): MenuItem[] => {
+        const isPi = !sess.agent || sess.agent === "pi";
+        const running = s.running.has(sess.id);
+        const items: MenuItem[] = [];
+        if (!sess.archived && isPi) {
+          items.push(...buildLivePiRowMenuItems({
+            sess,
+            running,
+            startRename: () => startRename(sess),
+            onMove: () => showMoveDialog(sess),
+            // The panel keeps its own rowBusy bookkeeping (same source as the row ⚡ button); when omitted, falls back to module-level runAutoNameSession
+            autoNameBusy: isBusy("auto:" + sess.id),
+            runAutoName: () => void doAutoName(sess),
+          }));
+        } else if (!sess.archived && !isPi) {
+          // External source rows (zcode/cursor and other read-only mirrors): the archive pipeline does not take them → offer view-layer "remove from list" (source data untouched, restorable).
+          // With child sessions (external subagent chains via parentSessionId) flatten to two items: remove together with children vs remove only itself
+          // (otherwise only the parent is removed and children are left orphaned) — same semantics as the row 📦 (ArchiveMenu) flattening.
+          // Explicit "view" entry: same path as clicking the row / the inline ⬇ button (openExtViewer).
+          // External-source rows used to offer only the view-layer "remove from list" item, so users
+          // could not find the raw-session viewer from the menu at all.
+          items.push({
+            key: "ext-view", icon: <SIc name="eye" size={13} />, label: t("sm.extView"),
+            onClick: () => { collapsePanelIfCovering(); openExtViewer(String(sess.id)); },
+          });
+          items.push({
+            key: "ext-export", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
+            onClick: () => openExportDialog({ id: String(sess.id), agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
+          });
+          // Sources that persist a name in their own format (claude/qoder/qodercn custom-title)
+          // came from the server as canRename; the rest stay name-less instead of a 404 edit.
+          if (sess.canRename === true) {
+            items.push({
+              key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名",
+              onClick: () => startRename(sess),
+            });
+          }
+          const extChildIds = collectSubtreeIds(store.sessions, String(sess.id));
+          const extHideRun = async (ids: string[]) => {
+            if (isBusy(sess.id)) return;
+            markBusy(sess.id);
+            // Optimistic removal: involved rows vanish on click + the archive group appears instantly; restore + toast on failure
+            const rowOf = (id: string) => (store.sessions ?? []).find((r) => String(r.id) === String(id)) as Record<string, unknown> | undefined;
+            const rollbacks = new Map<string, () => void>();
+            for (const id of ids) {
+              const row = rowOf(id);
+              rollbacks.set(id, beginOptimisticRemoval(row ? [{ id, bucket: "live", row, to: "archived" }] : [{ id, bucket: "live" }]));
+            }
+            for (const id of ids) {
+              const r = await hideExtSession(id, true);
+              if (!r.ok) {
+                rollbacks.get(id)?.(); rollbacks.delete(id);
+                showToast(`${String(id).slice(0, 8)} 移除失败${r.error ? `：${r.error}` : ""}`);
+                break;
+              }
+            }
+            markDone(sess.id);
+          };
+          if (extChildIds.length) {
+            items.push({
+              key: "ext-hide-all", icon: <SIc name="ban" size={13} />, label: t("sm.extFlatTogether", { count: extChildIds.length }) ?? `从列表移除（连同 ${extChildIds.length} 个子会话）`,
+              disabled: isBusy(sess.id),
+              onClick: () => void extHideRun([String(sess.id), ...extChildIds]),
+            });
+            items.push({
+              key: "ext-hide-self", icon: <SIc name="lock" size={13} />, label: t("sm.extFlatKeep") ?? "从列表移除（仅自己）",
+              disabled: isBusy(sess.id),
+              onClick: () => void extHideRun([String(sess.id)]),
+            });
+          } else {
+            items.push({
+              key: "ext-hide", icon: <SIc name="ban" size={13} />, label: t("sm.extRemove") ?? "从列表移除",
+              disabled: isBusy(sess.id),
+              onClick: () => void extHideRun([String(sess.id)]),
+            });
+          }
+        } else if (sess.archived) {
+          const isExtArchived = (sess as { archiveRef?: string }).archiveRef === "__ext__";
+          items.push({
+            key: "reopen", icon: <SIc name="folder" size={13} />, label: t("sm.reopen") ?? "重开（恢复并打开）",
+            disabled: isBusy(sess.id),
+            onClick: () => {
+              if (isBusy(sess.id)) return;
+              markBusy(sess.id);
+              // Optimistic bucket move: archived row hides instantly + live list appears instantly; rollback + toast on failure
+              const rollback = beginOptimisticRemoval([{ id: sess.id, bucket: "archived", row: sess as unknown as Record<string, unknown>, to: "live" }]);
+              void restoreSession(sess.id).then((ok) => {
+                if (!ok) { rollback(); showToast(`${t("sm.reopenFailed") ?? "重开失败"}：${sess.id.slice(0, 8)}`); return; }
+                // Ext-viewer archived row: after restore, take it over through the backend extension (same path as ⚡)
+                if (isExtArchived) {
+                  return openLiveSession(sess.id, sess.cwd).then((r) => {
+                    if (r.ok) resolveSelectSession(props)?.({ ...sess, archived: false, id: r.sessionId, transient: true });
+                  });
+                }
+                resolveSelectSession(props)?.({ ...sess, archived: false });
+                collapsePanelIfCovering();
+              }).finally(() => markDone(sess.id));
+            },
+          });
+          items.push({
+            key: "restore", icon: "↩️", label: t("sm.restore") ?? "恢复为普通会话",
+            disabled: isBusy(sess.id),
+            onClick: () => {
+              if (isBusy(sess.id)) return;
+              markBusy(sess.id);
+              // Optimistic removal: archived row hides instantly, rollback + toast on failure (failures
+              // must be visible — a silent rollback once looked like "no success and no error")
+              const rollback = beginOptimisticRemoval([{ id: sess.id, bucket: "archived" }]);
+              void restoreSession(sess.id)
+                .then((ok) => {
+                  if (!ok) {
+                    // Failures must be visible (aligned with reopen/delete paths): a server read/write path split once caused
+                    // restore 404 while this silently rolled back the style, so users only saw "neither success nor error"
+                    rollback();
+                    showToast(`${t("sm.restoreFailed") ?? "恢复失败"}：${sess.id.slice(0, 8)}`);
+                  }
+                })
+                .finally(() => markDone(sess.id));
+            },
+          });
+          if (!isExtArchived) items.push({
+            key: "delete", icon: <SIc name="trash" size={13} />, danger: true, label: t("sm.deleteArchive") ?? "彻底删除",
+            disabled: isBusy(sess.id),
+            onClick: () => {
+              if (isBusy(sess.id)) return;
+              // Custom confirm dialog (replaces native confirm)
+              showConfirm({
+                title: t("sm.deleteArchive") ?? "彻底删除",
+                message: t("sm.confirmDeleteArchive") ?? "彻底删除该已归档会话？先归档才能删除，删后不可恢复。",
+                confirmLabel: t("sm.archiveDelete") ?? "彻底删除",
+                danger: true,
+                onConfirm: () => {
+                  markBusy(sess.id);
+                  // Optimistic removal: rows leave the archive view on confirm; rollback + toast on failure
+                  const rollback = beginOptimisticRemoval([{ id: sess.id, bucket: "archived" }]);
+                  return deleteArchivedSession(sess.id)
+                    .then((ok) => { if (!ok) { rollback(); showToast(`${t("sm.deleteFailed") ?? "删除失败"}：${sess.id.slice(0, 8)}`); } })
+                    .finally(() => markDone(sess.id));
+                },
+              });
+            },
+          });
+          items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
+          // Archived pi sessions keep their ledger (archiving does not touch the git-trace configDir) → timeline still available; external mirror rows are not tracked, no entry point
+          if (!isExtArchived) items.push({ key: "timeline", icon: "⎇", label: t("sm.timeline") ?? "时间线", onClick: () => openSessionTimeline(sess.id) });
+        }
+        return items;
+    };
     return (
     <div
       key={sess.id}
@@ -1580,6 +1729,14 @@ export function SessionsPanel(props: any) {
       onClick={() => openRow(sess)}
       onKeyDown={(event) => handleRowKeyDown(event, sess)}
       onPointerDown={(event) => { if (event.button === 0 && !pending) prefetchSessionNow(sess.id); }}
+      onContextMenu={(event) => {
+        if (pending) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const items = buildRowMenuItems();
+        if (items.length === 0) return;
+        openRowMenu(items, event.currentTarget, { x: event.clientX, y: event.clientY });
+      }}
       style={{
         display: "flex", alignItems: "center", gap: 8, padding: "7px 10px",
         cursor: "pointer", borderRadius: 7,
@@ -1761,151 +1918,7 @@ export function SessionsPanel(props: any) {
           live pi 全量项经 buildLivePiRowMenuItems（row-menu.tsx）—— 与 SidebarDock 左栏行同一份菜单；
           archived：重开（恢复并打开）/恢复/彻底删除（归档记录）+ 相关文档。外部 agent 行不提供（它们有专属的 ⚡/⬇）。 */}
       {(() => {
-        const isPi = !sess.agent || sess.agent === "pi";
-        const running = s.running.has(sess.id);
-        const items: MenuItem[] = [];
-        if (!sess.archived && isPi) {
-          items.push(...buildLivePiRowMenuItems({
-            sess,
-            running,
-            startRename: () => startRename(sess),
-            onMove: () => showMoveDialog(sess),
-            // The panel keeps its own rowBusy bookkeeping (same source as the row ⚡ button); when omitted, falls back to module-level runAutoNameSession
-            autoNameBusy: isBusy("auto:" + sess.id),
-            runAutoName: () => void doAutoName(sess),
-          }));
-        } else if (!sess.archived && !isPi) {
-          // External source rows (zcode/cursor and other read-only mirrors): the archive pipeline does not take them → offer view-layer "remove from list" (source data untouched, restorable).
-          // With child sessions (external subagent chains via parentSessionId) flatten to two items: remove together with children vs remove only itself
-          // (otherwise only the parent is removed and children are left orphaned) — same semantics as the row 📦 (ArchiveMenu) flattening.
-          // Explicit "view" entry: same path as clicking the row / the inline ⬇ button (openExtViewer).
-          // External-source rows used to offer only the view-layer "remove from list" item, so users
-          // could not find the raw-session viewer from the menu at all.
-          items.push({
-            key: "ext-view", icon: <SIc name="eye" size={13} />, label: t("sm.extView"),
-            onClick: () => { collapsePanelIfCovering(); openExtViewer(String(sess.id)); },
-          });
-          items.push({
-            key: "ext-export", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
-            onClick: () => openExportDialog({ id: String(sess.id), agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
-          });
-          // Sources that persist a name in their own format (claude/qoder/qodercn custom-title)
-          // came from the server as canRename; the rest stay name-less instead of a 404 edit.
-          if (sess.canRename === true) {
-            items.push({
-              key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名",
-              onClick: () => startRename(sess),
-            });
-          }
-          const extChildIds = collectSubtreeIds(store.sessions, String(sess.id));
-          const extHideRun = async (ids: string[]) => {
-            if (isBusy(sess.id)) return;
-            markBusy(sess.id);
-            // Optimistic removal: involved rows vanish on click + the archive group appears instantly; restore + toast on failure
-            const rowOf = (id: string) => (store.sessions ?? []).find((r) => String(r.id) === String(id)) as Record<string, unknown> | undefined;
-            const rollbacks = new Map<string, () => void>();
-            for (const id of ids) {
-              const row = rowOf(id);
-              rollbacks.set(id, beginOptimisticRemoval(row ? [{ id, bucket: "live", row, to: "archived" }] : [{ id, bucket: "live" }]));
-            }
-            for (const id of ids) {
-              const r = await hideExtSession(id, true);
-              if (!r.ok) {
-                rollbacks.get(id)?.(); rollbacks.delete(id);
-                showToast(`${String(id).slice(0, 8)} 移除失败${r.error ? `：${r.error}` : ""}`);
-                break;
-              }
-            }
-            markDone(sess.id);
-          };
-          if (extChildIds.length) {
-            items.push({
-              key: "ext-hide-all", icon: <SIc name="ban" size={13} />, label: t("sm.extFlatTogether", { count: extChildIds.length }) ?? `从列表移除（连同 ${extChildIds.length} 个子会话）`,
-              disabled: isBusy(sess.id),
-              onClick: () => void extHideRun([String(sess.id), ...extChildIds]),
-            });
-            items.push({
-              key: "ext-hide-self", icon: <SIc name="lock" size={13} />, label: t("sm.extFlatKeep") ?? "从列表移除（仅自己）",
-              disabled: isBusy(sess.id),
-              onClick: () => void extHideRun([String(sess.id)]),
-            });
-          } else {
-            items.push({
-              key: "ext-hide", icon: <SIc name="ban" size={13} />, label: t("sm.extRemove") ?? "从列表移除",
-              disabled: isBusy(sess.id),
-              onClick: () => void extHideRun([String(sess.id)]),
-            });
-          }
-        } else if (sess.archived) {
-          const isExtArchived = (sess as { archiveRef?: string }).archiveRef === "__ext__";
-          items.push({
-            key: "reopen", icon: <SIc name="folder" size={13} />, label: t("sm.reopen") ?? "重开（恢复并打开）",
-            disabled: isBusy(sess.id),
-            onClick: () => {
-              if (isBusy(sess.id)) return;
-              markBusy(sess.id);
-              // Optimistic bucket move: archived row hides instantly + live list appears instantly; rollback + toast on failure
-              const rollback = beginOptimisticRemoval([{ id: sess.id, bucket: "archived", row: sess as unknown as Record<string, unknown>, to: "live" }]);
-              void restoreSession(sess.id).then((ok) => {
-                if (!ok) { rollback(); showToast(`${t("sm.reopenFailed") ?? "重开失败"}：${sess.id.slice(0, 8)}`); return; }
-                // Ext-viewer archived row: after restore, take it over through the backend extension (same path as ⚡)
-                if (isExtArchived) {
-                  return openLiveSession(sess.id, sess.cwd).then((r) => {
-                    if (r.ok) resolveSelectSession(props)?.({ ...sess, archived: false, id: r.sessionId, transient: true });
-                  });
-                }
-                resolveSelectSession(props)?.({ ...sess, archived: false });
-                collapsePanelIfCovering();
-              }).finally(() => markDone(sess.id));
-            },
-          });
-          items.push({
-            key: "restore", icon: "↩️", label: t("sm.restore") ?? "恢复为普通会话",
-            disabled: isBusy(sess.id),
-            onClick: () => {
-              if (isBusy(sess.id)) return;
-              markBusy(sess.id);
-              // Optimistic removal: archived row hides instantly, rollback + toast on failure (failures
-              // must be visible — a silent rollback once looked like "no success and no error")
-              const rollback = beginOptimisticRemoval([{ id: sess.id, bucket: "archived" }]);
-              void restoreSession(sess.id)
-                .then((ok) => {
-                  if (!ok) {
-                    // Failures must be visible (aligned with reopen/delete paths): a server read/write path split once caused
-                    // restore 404 while this silently rolled back the style, so users only saw "neither success nor error"
-                    rollback();
-                    showToast(`${t("sm.restoreFailed") ?? "恢复失败"}：${sess.id.slice(0, 8)}`);
-                  }
-                })
-                .finally(() => markDone(sess.id));
-            },
-          });
-          if (!isExtArchived) items.push({
-            key: "delete", icon: <SIc name="trash" size={13} />, danger: true, label: t("sm.deleteArchive") ?? "彻底删除",
-            disabled: isBusy(sess.id),
-            onClick: () => {
-              if (isBusy(sess.id)) return;
-              // Custom confirm dialog (replaces native confirm)
-              showConfirm({
-                title: t("sm.deleteArchive") ?? "彻底删除",
-                message: t("sm.confirmDeleteArchive") ?? "彻底删除该已归档会话？先归档才能删除，删后不可恢复。",
-                confirmLabel: t("sm.archiveDelete") ?? "彻底删除",
-                danger: true,
-                onConfirm: () => {
-                  markBusy(sess.id);
-                  // Optimistic removal: rows leave the archive view on confirm; rollback + toast on failure
-                  const rollback = beginOptimisticRemoval([{ id: sess.id, bucket: "archived" }]);
-                  return deleteArchivedSession(sess.id)
-                    .then((ok) => { if (!ok) { rollback(); showToast(`${t("sm.deleteFailed") ?? "删除失败"}：${sess.id.slice(0, 8)}`); } })
-                    .finally(() => markDone(sess.id));
-                },
-              });
-            },
-          });
-          items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
-          // Archived pi sessions keep their ledger (archiving does not touch the git-trace configDir) → timeline still available; external mirror rows are not tracked, no entry point
-          if (!isExtArchived) items.push({ key: "timeline", icon: "⎇", label: t("sm.timeline") ?? "时间线", onClick: () => openSessionTimeline(sess.id) });
-        }
+        const items = buildRowMenuItems();
         return items.length > 0 ? <RowMenu items={items} /> : null;
       })()}
     </div>
