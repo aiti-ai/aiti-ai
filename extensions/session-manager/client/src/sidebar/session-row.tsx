@@ -24,7 +24,7 @@ import { SIc } from "../helpers";
 // 均从已加载模块调用。
 const menuChunk = () => Promise.all([import("../row-menu"), import("../move-dialog")]);
 import { markPendingRemoval, clearPendingRemoval, isPendingRemoval, subscribePendingRemovals, applySessionNameLocal, deleteLiveSession, useSessionRunView } from "../store";
-import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, sessionOrigin, commandPreview } from "../running-activity.pure";
+import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, queuedCount, sessionOrigin, commandPreview } from "../running-activity.pure";
 import { showToast } from "../toast";
 
 export interface SessionTreeItemProps {
@@ -165,6 +165,7 @@ function SessionItem({
   const origin = isRunning ? sessionOrigin(session, run.sourceKind) : null;
   const pending = isRunning ? pendingHint(activity) : "";
   const extraPending = isRunning ? pendingExtra(activity) : 0;
+  const queued = isRunning ? queuedCount(activity) : 0;
   const runTip = [
     ...(activity?.toolCommand ? [`$ ${commandPreview(activity.toolCommand)}`] : []),
     ...(pending ? [`⏳ ${pending}${extraPending ? ` +${extraPending}` : ""}`] : []),
@@ -519,6 +520,15 @@ function SessionItem({
               {origin && <RunOriginBadge origin={origin} />}
               <span title={session.modified} style={{ flexShrink: 0 }}>{formatRelativeTime(session.modified, locale)}</span>
               <span style={{ flexShrink: 0 }}>{t("sidebar.messagesCount", { count: session.messageCount })}</span>
+              {/* Queued messages: same `+N` chip as the running-sessions dropdown. The third
+                  line carries the queue text; the chip carries how many are waiting. */}
+              {queued > 0 && (
+                <span
+                  data-sm-row-queued={queued}
+                  title={[t("sm.queued").replace("{n}", String(queued)), ...queueTexts(activity)].join("\n")}
+                  style={{ flexShrink: 0, fontSize: 9, fontWeight: 600, color: "var(--accent)", background: "rgba(37,99,235,0.08)", border: "1px solid rgba(37,99,235,0.17)", borderRadius: 4, padding: "0 5px", lineHeight: "14px" }}
+                >+{queued}</span>
+              )}
               {/* 行内 meta 扩展点（转圈/消息数所在第二行末尾）：如 aiti-plan-first 方案绑定标 + front-matter tags */}
               {renderSlot("sessionRowMeta", { currentSession: session as never })}
               {session.isWorktree && session.branch && (
