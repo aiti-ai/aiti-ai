@@ -612,7 +612,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
               a single wrap context, so lines fill greedily instead of jumping
               a whole sub-group to its own line. Narrow phones hide the labels
               via globals.css (icon-only), keeping the toolbar to one line. */}
-          <div style={{
+          <div data-message-actions="user" style={{
             display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6,
             opacity: (hovered || forking || canCancelEdit) ? 1 : 0,
             pointerEvents: (hovered || forking || canCancelEdit) ? "auto" : "none",
@@ -1089,6 +1089,7 @@ function AssistantMessageView({
             (meta.placement = "top"/"both"); hover-gated like the bottom row. */}
         {textContent && !isStreaming && (
           <div
+            data-message-actions="assistant-top"
             style={{
               display: "flex", alignItems: "center", flexWrap: "wrap",
               gap: 6, marginLeft: "auto",
@@ -1121,6 +1122,7 @@ function AssistantMessageView({
           gating as the top instance. */}
       {textContent && !isStreaming && (
         <div
+          data-message-actions="assistant"
           style={{
             display: "flex", alignItems: "center", flexWrap: "wrap",
             gap: 6, marginTop: 2,
