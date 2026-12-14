@@ -110,7 +110,7 @@ test("happy path：stdout 流式 → 事件序列 → settle；argv/env/cwd 按 
 	assert.equal(captured.opts.env.TOKEN, process.env.PARENT_TOKEN ?? "");
 	assert.equal("AITI_BRIDGE_URL" in captured.opts.env, false, "bridge=off 移除自动注入");
 	assert.equal(stdinText, "do the task", "任务文本写进 stdin");
-	assert.deepEqual(t.events, ["message_start", "message_update", "message_update", "message_end", "agent_settled"]);
+	assert.deepEqual(t.events, ["message_end", "message_start", "message_update", "message_update", "message_end", "agent_settled"]);
 	assert.equal(t.endText, "hello world");
 	assert.equal(handle.isRunning(), false);
 	assert.equal(handle.getLastActivity() > 0, true);
@@ -123,6 +123,25 @@ test("happy path：stdout 流式 → 事件序列 → settle；argv/env/cwd 按 
 	assert.equal(handle.capabilities.getMessages, true);
 	assert.equal(handle.capabilities.setModel, false);
 	assert.equal(handle.source, "aiti-custom-agent/job");
+});
+
+test("prompt 回声 user message_end（宿主 run-activity input 来源）", async () => {
+	const handle = new GenericAgentHandle({
+		member: makeMember(),
+		deps: {
+			spawn: () => new FakeChild((c) => {
+				c.stdout.write("done");
+				c.close(0);
+			}),
+			warn: WARN,
+		},
+	});
+	const got = [];
+	handle.subscribe((e) => got.push(e));
+	await handle.prompt("run it");
+	const echo = got.find((e) => e.type === "message_end" && e.message?.role === "user");
+	assert.equal(echo?.message?.content?.[0]?.text, "run it");
+	assert.equal(typeof echo?.message?.timestamp, "number");
 });
 
 test("spawn error（ENOENT 模拟）→ message_end 启动失败 + agent_settled（不悬挂）", async () => {
@@ -142,7 +161,7 @@ test("spawn error（ENOENT 模拟）→ message_end 启动失败 + agent_settled
 	await handle.prompt("x");
 	assert.ok(t.endText.startsWith("启动失败："));
 	assert.ok(t.endText.includes("ENOENT"));
-	assert.deepEqual(t.events, ["message_start", "message_end", "agent_settled"]);
+	assert.deepEqual(t.events, ["message_end", "message_start", "message_end", "agent_settled"]);
 });
 
 test("abort：kill(SIGTERM) → close 后收口（已中断）+ settled", async () => {
@@ -168,7 +187,7 @@ test("abort：kill(SIGTERM) → close 后收口（已中断）+ settled", async 
 	assert.ok(child.killSignals.includes("SIGTERM"));
 	assert.ok(t.endText.includes("已中断"));
 	assert.ok(t.endText.includes("partial"), "中断前已产出的输出保留");
-	assert.deepEqual(t.events, ["message_start", "message_update", "message_end", "agent_settled"]);
+	assert.deepEqual(t.events, ["message_end", "message_start", "message_update", "message_end", "agent_settled"]);
 });
 
 test("无 stdout 时 stderr 兜底为结果；有 stdout 时不混入", async () => {

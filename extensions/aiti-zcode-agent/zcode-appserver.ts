@@ -1538,14 +1538,15 @@ export class AppServerSession {
         if (!toolCallId || this.seenToolStarts.has(toolCallId)) break;
         this.seenToolStarts.add(toolCallId);
         if (toolName) this.toolNameByCallId.set(toolCallId, toolName);
+        const startName = toolName || this.toolNameByCallId.get(toolCallId) || "";
         // TodoWrite family: input already carries the full task list (the real-device wire often strips input — see the tool_call frame fallback)
-        this.maybeUpdateTaskList(toolName, p.input);
+        this.maybeUpdateTaskList(startName, p.input);
         // pi-native ordering: close the current streaming message segment before tool execution (the assistant message contains the toolCall block)
         this.closeStream();
         const args = p.input && typeof p.input === "object" && !Array.isArray(p.input)
           ? p.input as JsonRecord
           : this.toolInputByCallId.get(toolCallId);
-        this.emit({ type: "tool_execution_start", toolCallId, toolName, ...(args ? { args } : {}) });
+        this.emit({ type: "tool_execution_start", toolCallId, toolName: startName, ...(args ? { args } : {}) });
         break;
       }
       case "progress": {
@@ -1563,7 +1564,8 @@ export class AppServerSession {
         const result = (p.result ?? {}) as JsonRecord;
         // MCP todo_write/update_plan variants may carry the list in output (desktop CPt fallback path);
         // when the frame lacks toolName, reverse-lookup by callId (registered from streaming/tool frames)
-        this.maybeUpdateTaskList(toolName || this.toolNameByCallId.get(toolCallId) || "", result.output, result.content);
+        const resultName = toolName || this.toolNameByCallId.get(toolCallId) || "";
+        this.maybeUpdateTaskList(resultName, result.output, result.content);
         const output = typeof result.output === "string" && result.output
           ? result.output
           : typeof result.content === "string" ? result.content : "(工具执行完成，无文本输出)";
@@ -1573,7 +1575,7 @@ export class AppServerSession {
           message: {
             role: "toolResult",
             toolCallId,
-            ...(toolName ? { toolName } : {}),
+            ...(resultName ? { toolName: resultName } : {}),
             content: [{ type: "text", text: output }],
             isError: false,
             timestamp: Date.now(),
@@ -1583,13 +1585,14 @@ export class AppServerSession {
       }
       case "error": {
         const err = (p.error ?? {}) as JsonRecord;
+        const errorName = toolName || this.toolNameByCallId.get(toolCallId) || "";
         this.emit({ type: "tool_execution_end", toolCallId });
         this.emit({
           type: "message_end",
           message: {
             role: "toolResult",
             toolCallId,
-            ...(toolName ? { toolName } : {}),
+            ...(errorName ? { toolName: errorName } : {}),
             content: [{ type: "text", text: String(err.message ?? "工具执行失败") }],
             isError: true,
             timestamp: Date.now(),

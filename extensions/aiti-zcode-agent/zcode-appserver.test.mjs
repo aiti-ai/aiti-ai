@@ -554,8 +554,9 @@ test("app-server 通道：真机 wire 容错（无 partId / 无 *_start 帧 / �
       ev("model.streaming", { kind: "tool_input_delta", assistantMessageId: "msgA", toolCallId: "call_x", delta: '{"command":"uname -s"}' }),
       ev("model.streaming", { kind: "tool_input_end", assistantMessageId: "msgA", toolCallId: "call_x" }),
       ev("model.streaming", { kind: "tool_call", assistantMessageId: "msgA", toolCallId: "call_x", toolName: "Bash" }),
-      ev("tool.updated", { kind: "scheduled", toolCallId: "call_x", toolName: "Bash" }),
-      ev("tool.updated", { kind: "result", toolCallId: "call_x", toolName: "Bash", result: { output: "Linux" }, duration: 10 }),
+      // execution frames omit toolName (device packet capture shape): reverse map must resolve it
+      ev("tool.updated", { kind: "scheduled", toolCallId: "call_x" }),
+      ev("tool.updated", { kind: "result", toolCallId: "call_x", result: { output: "Linux" }, duration: 10 }),
       // trailing text: new assistantMessageId, no text_start, straight to text_delta
       ev("model.streaming", { kind: "text_delta", assistantMessageId: "msgB", delta: "结果是 Linux。" }),
       ev("turn.completed", { resultType: "success", tokenCount: 77, duration: 100 }),
@@ -572,12 +573,14 @@ test("app-server 通道：真机 wire 容错（无 partId / 无 *_start 帧 / �
   assert.deepEqual(firstAssistant.message.content[1].input, { command: "uname -s" });
   const toolResult = msgEnds.find((e) => e.message?.role === "toolResult");
   assert.equal(toolResult.message.content[0].text, "Linux");
+  assert.equal(toolResult.message.toolName, "Bash", "result 帧缺 toolName 时由反向映射回填");
   const lastAssistant = msgEnds.filter((e) => e.message?.role === "assistant").pop();
   assert.deepEqual(lastAssistant.message.content, [{ type: "text", text: "结果是 Linux。" }]);
   // message open count: one segment for msgA + one for msgB = 2 message_start (msgA includes the thinking segment before the tool)
   const starts = s.events.filter((e) => e.type === "message_start");
   assert.equal(starts.length, 2);
   assert.ok(types.includes("tool_execution_start"));
+  assert.equal(s.events.find((e) => e.type === "tool_execution_start")?.toolName, "Bash", "start 帧缺 toolName 时由反向映射回填");
   await s.session.dispose();
 });
 
