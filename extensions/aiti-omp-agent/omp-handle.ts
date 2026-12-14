@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
-import { createRemotePiQueueSupport } from "./fork-rpc/remote-queue.ts";
+import { createRemotePiQueueSupport, type RemoteQueueSeedEntry } from "./fork-rpc/remote-queue.ts";
 import { capabilitiesFor, type HostToolDefinition, type PiForkCommands, type PiForkSpec } from "./fork-rpc/spec.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -47,6 +47,10 @@ export interface AttachedChildOptions {
   child: ChildProcess;
   sessionId: string;
   agentKey?: string;
+  /** The live queue this process still holds, as the host's durable queue sidecar knows it
+   *  (text + images): warm-up's hydrate rebuilds the mirror through clear+re-inject and the
+   *  RPC clear reports text only, so without this seed the queued attachments are lost. */
+  queueSeed?: RemoteQueueSeedEntry[];
 }
 
 const READY_TIMEOUT_MS = 15_000;
@@ -253,9 +257,12 @@ export class OmpSpawnHandle extends RpcChildHost {
     recordId: string,
     child: ChildProcess,
     cwd: string,
-    options: { awaitWarmup?: boolean; warmupTimeoutMs?: number } = {},
+    options: { awaitWarmup?: boolean; warmupTimeoutMs?: number; queueSeed?: RemoteQueueSeedEntry[] } = {},
   ): Promise<OmpSpawnHandle> {
     const handle = new OmpSpawnHandle(spec, recordId, child, cwd);
+    // Seed before warm-up: hydrate rebuilds the child queue by clear+re-inject and clear_queue
+    // reports text only, so the mirror must already know the queued payloads to keep them.
+    if (options.queueSeed?.length) handle.rq.seedMirror(options.queueSeed);
     await handle.whenReady;
     if (!handle.alive()) {
       // fail-loud（加固 P1-5）：进程在 ready 前死亡时给清晰错误（替代静默死 handle）
@@ -279,6 +286,7 @@ export class OmpSpawnHandle extends RpcChildHost {
     return OmpSpawnHandle.adopt(spec, opts.sessionId, opts.child, process.cwd(), {
       awaitWarmup: true,
       warmupTimeoutMs: ATTACH_WARMUP_TIMEOUT_MS,
+      ...(opts.queueSeed?.length ? { queueSeed: opts.queueSeed } : {}),
     });
   }
 
@@ -636,6 +644,10 @@ export class OmpSpawnHandle extends RpcChildHost {
       } catch (e) {
         console.warn(`[aiti-omp-agent] remote queue hydrate failed: ${e instanceof Error ? e.message : String(e)}`);
       }
+    } else if (Number(state?.pendingMessageCount ?? 0) === 0 && this.rq.needsHydrate()) {
+      // The sidecar seed describes a queue the child no longer holds (drained while
+      // pi-web was down, or a stale write): drop it instead of showing phantom rows.
+      this.rq.resetMirror();
     }
     // The same snapshot feeds the contextUsage cache + native session id (no extra RPC).
     await this.refreshStateUsage(state).catch(() => {});

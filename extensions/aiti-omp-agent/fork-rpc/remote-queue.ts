@@ -19,16 +19,20 @@
  * list / every mutation result carry parallel steeringHasImages / followUpHasImages arrays (the
  * handle-adapter passes them through to the frontend, which feeds the queue-row attachment icons),
  * and exportEntries() returns the mirror entries with images so the panel's attachment viewer can
- * fetch them. Re-injection forwards the entry's images, so move/convert/requeue keep them; a
- * hydrate() round-trip still loses images (clear_queue returns text only — known limitation).
+ * fetch them. Re-injection forwards the entry's images, so move/convert/requeue keep them;
+ * hydrate() (after a reattach) re-injects the text the child reports and takes the images
+ * from the mirror, which the handle seeds from the host's durable queue sidecar before
+ * warm-up (seedMirror) — clear_queue itself reports text only, so entries the seed does
+ * not know still re-inject text-only (documented degradation).
  *
  * Mirror freshness: the mirror is fed only by queue_update frames (observeFrame). A
  * reattach starts empty, and the wrapper journal is a 4 MB ring — a long session's last
  * queue frame is already dropped on replay. adopt() therefore calls hydrate() once: when
  * the child still reports pending messages and no frame was observed yet, the mirror is
  * rebuilt through one clear_queue + re-inject round-trip (the protocol has no list-queue
- * command; get_state carries pendingMessageCount only). Text survives the round-trip,
- * queued images do not.
+ * command; get_state carries pendingMessageCount only). Text survives the round-trip; the
+ * images survive when the mirror was seeded from the durable sidecar (see above), and an
+ * entry the seed does not know degrades to text-only.
  *
  * Mutation-operation semantics (same as pi-web core rpc-manager move_queue): compute the new order
  * from the mirror -> clear_queue wipes everything -> re-inject in the new order. The race where a
@@ -81,6 +85,17 @@ export interface RemoteQueueExportEntry {
   images?: RemoteQueueImage[];
 }
 
+/**
+ * Durable-mirror seed entry (the host's queue sidecar, passed on a reattach): the payloads
+ * the rebuilt mirror must keep. clear_queue only reports text, so without this seed a
+ * hydrate() would destroy the queued attachments instead of restoring them.
+ */
+export interface RemoteQueueSeedEntry {
+  kind: "steer" | "followUp";
+  text: string;
+  images?: RemoteQueueImageLike[];
+}
+
 export interface RemotePiQueue {
   /** Feed child-process frames from handle.onFrame; only queue_update is consumed (mirror maintenance, no re-broadcast — the original frame is emitted by the handle as usual). */
   observeFrame(msg: Record<string, unknown>): void;
@@ -100,6 +115,10 @@ export interface RemotePiQueue {
   dropHint(kind: "steer" | "followUp", token: object): void;
   /** Full live queue with images (SessionHandle.queueExport; recovery has no remote representation). */
   exportEntries(): { live: RemoteQueueExportEntry[]; recovery: RemoteQueueExportEntry[] };
+  /** Seed the mirror with entries a durable sidecar knows (text + images), before warm-up's hydrate. */
+  seedMirror(entries: RemoteQueueSeedEntry[]): void;
+  /** Drop unconfirmed mirror entries (a seed the child's queue no longer matches). */
+  resetMirror(): void;
 }
 
 interface MirrorEntry {
@@ -245,29 +264,76 @@ export function createRemotePiQueueSupport(opts: {
    * (that frame then carries the full arrays). The RPC protocol has no "list queue"
    * command (get_state carries pendingMessageCount only), so the only way to recover
    * the remaining text is the same clear + re-inject round-trip the mutation actions
-   * use. Images do not survive this (clear_queue reports text only — known limitation);
-   * callers run it only when the child still reports pending messages AND the mirror
-   * was never synced.
+   * use.
+   *
+   * Attachments: clear_queue reports text only, so a cleared entry's images can only
+   * come from the mirror itself. The handle seeds the mirror from the host's durable
+   * queue sidecar before warm-up (seedMirror); every cleared entry is re-injected with
+   * the payload the seed knows for its text, and entries the seed does not know
+   * re-inject text-only (documented degradation).
    */
   const hydrate = (): Promise<void> => serialized(async () => {
     // A replayed or live frame already synced the mirror while this call was queued.
     if (frameSeq > 0 || hydrated) return;
-    const base = snapshot();
+    const known = { steering: [...mirror.steering], followUp: [...mirror.followUp] };
     const framesBefore = frameSeq;
     const cleared = await opts.clearRemote();
     const clearedSteering = (cleared.steering ?? []).map(String);
     const clearedFollowUp = (cleared.followUp ?? []).map(String);
-    const extras = {
-      steering: minus(clearedSteering, base.steering),
-      followUp: minus(clearedFollowUp, base.followUp),
+    /** Take the payload the pre-clear mirror holds for this text (FIFO in queue order). */
+    const takeImages = (kind: "steer" | "followUp", text: string): RemoteQueueImage[] | undefined => {
+      const group = kind === "steer" ? known.steering : known.followUp;
+      // Consume the first entry of this text, with or without images: skipping
+      // image-less duplicates would hand the payload of a later occurrence to an
+      // earlier one.
+      const i = group.findIndex((e) => e.text === text);
+      if (i < 0) return undefined;
+      const [hit] = group.splice(i, 1);
+      return hit.images;
     };
-    for (const text of extras.steering) await opts.reinject(text, "steer");
-    for (const text of extras.followUp) await opts.reinject(text, "followUp");
-    // Frames emitted by the clear/re-inject are authoritative; only fall back to the
-    // cleared snapshot when this backend emits no queue_update at all.
-    if (frameSeq === framesBefore) {
-      mirror = { steering: extras.steering.map((text) => ({ text })), followUp: extras.followUp.map((text) => ({ text })) };
+    const restored: { steering: MirrorEntry[]; followUp: MirrorEntry[] } = { steering: [], followUp: [] };
+    /** Frames are authoritative for the text but carry no payloads: put the surviving
+     *  images back onto their rows (positionally, per kind). */
+    const mergeBack = (): void => {
+      for (const group of ["steering", "followUp"] as const) {
+        const used = new Set<MirrorEntry>();
+        for (const entry of restored[group]) {
+          const row = mirror[group].find((e) => !used.has(e) && e.text === entry.text);
+          if (!row) continue;
+          used.add(row);
+          if (entry.images?.length && !row.images?.length) row.images = entry.images;
+        }
+      }
+    };
+    /** Settle the mirror against what this round-trip actually restored. */
+    const finish = (): void => {
+      if (frameSeq === framesBefore) mirror = restored;
+      else mergeBack();
+    };
+    // EVERY cleared entry goes back: clear_queue wiped the whole child queue, so dropping
+    // one here would lose the message (the old `cleared − mirror` plan assumed the mirror
+    // was empty and the two sets identical). An empty text without payloads is the one
+    // exception: re-injecting it would only queue an empty message.
+    try {
+      for (const text of clearedSteering) {
+        const images = takeImages("steer", text);
+        if (!text && !images?.length) continue;
+        await opts.reinject(text, "steer", images);
+        restored.steering.push({ text, ...(images?.length ? { images } : {}) });
+      }
+      for (const text of clearedFollowUp) {
+        const images = takeImages("followUp", text);
+        if (!text && !images?.length) continue;
+        await opts.reinject(text, "followUp", images);
+        restored.followUp.push({ text, ...(images?.length ? { images } : {}) });
+      }
+    } catch (e) {
+      // A failed re-inject leaves the rest of the cleared queue lost; keep the mirror
+      // truthful about what did go back so no later mutation plans from phantom entries.
+      finish();
+      throw e;
     }
+    finish();
     hydrated = true;
   });
 
@@ -415,5 +481,32 @@ export function createRemotePiQueueSupport(opts: {
     recovery: [],
   });
 
-  return { observeFrame, needsHydrate, hydrate, queueManage, snapshot, attachmentFlags, hintImages, dropHint, exportEntries };
+  /**
+   * Seed the mirror from the host's durable queue sidecar (a reattach). Only image-bearing
+   * entries are worth seeding: the child reports the text itself, the payloads are what
+   * the clear+re-inject round-trip cannot recover. hydrate() reconciles the seed against
+   * the child's own queue, so stale seed entries never resurrect a delivered message.
+   */
+  const seedMirror = (entries: RemoteQueueSeedEntry[]): void => {
+    // Frames are full snapshots and outrank any seed: once one was observed the
+    // mirror is already the child's truth (a seed now would only add phantoms).
+    if (frameSeq > 0) return;
+    for (const entry of entries ?? []) {
+      const kind = entry?.kind === "steer" ? "steer" : entry?.kind === "followUp" ? "followUp" : undefined;
+      if (!kind) continue;
+      const text = typeof entry.text === "string" ? entry.text : "";
+      const images = normalizeImages(entry.images);
+      // An empty text is a real entry when it carries payloads (an image-only
+      // queued message): clear_queue reports it as "" and hydrate matches it back.
+      if (!images) continue;
+      (kind === "steer" ? mirror.steering : mirror.followUp).push({ text, images });
+    }
+  };
+
+  /** Drop entries no frame has confirmed yet (warm-up found the child queue empty). */
+  const resetMirror = (): void => {
+    mirror = { steering: [], followUp: [] };
+  };
+
+  return { observeFrame, needsHydrate, hydrate, queueManage, snapshot, attachmentFlags, hintImages, dropHint, exportEntries, seedMirror, resetMirror };
 }

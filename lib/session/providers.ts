@@ -32,6 +32,18 @@ import type { ChildProcess } from "node:child_process";
 import type { AgentStarter } from "../agent-starter/types.ts";
 import type { SessionCapabilities, SessionHandle } from "./types.ts";
 
+/**
+ * Seed of a backend's queue mirror on reattach: the entries (text + payloads) the
+ * host's durable queue mirror already knows for the live queue of an adopted
+ * process. clear_queue reports text only, so a backend rebuilding its mirror by
+ * clear+re-inject must receive the images from here or they are destroyed.
+ */
+export interface QueueSeedEntry {
+  kind: "steer" | "followUp";
+  text: string;
+  images?: Array<{ type: "image"; data: string; mimeType: string }>;
+}
+
 /** Options accepted by every provider's createSession. */
 export interface CreateSessionOptions {
   /** Existing session file to open. Omit to start a fresh session. */
@@ -78,6 +90,13 @@ export interface CreateSessionOptions {
     agentKey?: string;
     /** True workspace of the adopted process (wrapper registry entry); providers project it onto the handle. */
     cwd?: string;
+    /**
+     * The live queue the adopted process still holds, as the durable queue sidecar
+     * knows it (text + images). A reattached backend rebuilds its queue mirror by
+     * clear+re-inject, and the RPC clear reports text only: without this seed the
+     * queued attachments are destroyed instead of restored.
+     */
+    queueSeed?: QueueSeedEntry[];
   };
 }
 
