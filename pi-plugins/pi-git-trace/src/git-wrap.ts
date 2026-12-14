@@ -28,6 +28,8 @@ export interface GitResult {
   stdout: string;
   stderr: string;
   status: number | null;
+  /** execFile timeout fired (worktree scan exceeded the configured budget) */
+  timedOut?: boolean;
 }
 
 function baseEnv(): NodeJS.ProcessEnv {
@@ -82,12 +84,15 @@ export function execFileAsync(
       },
       (err, stdout, stderr) => {
         if (err) {
-          const e = err as Error & { stdout?: string; stderr?: string; status?: number | null; killed?: boolean };
+          const e = err as Error & { stdout?: string; stderr?: string; status?: number | null; killed?: boolean; timedOut?: boolean };
           e.stdout = typeof stdout === "string" ? stdout : String(stdout ?? "");
           e.stderr = typeof stderr === "string" ? stderr.trim() : String(stderr ?? "");
           e.status = typeof (err as NodeJS.ErrnoException).code === "number"
             ? ((err as NodeJS.ErrnoException).code as unknown as number)
             : null;
+          // node kills the child on timeout (SIGTERM, killed=true); older/newer versions
+          // may also surface code=ETIMEDOUT. Either marks the worktree scan as over budget.
+          e.timedOut = e.killed === true || (err as NodeJS.ErrnoException).code === "ETIMEDOUT";
           reject(e);
           return;
         }
@@ -99,6 +104,11 @@ export function execFileAsync(
 
 export class HermeticGit {
   private readonly ctx: () => HermeticCtx;
+  /** Per-git-call timeout budget (injected by the engine from extman config; unset = 120s default).
+   *  A timeout means this work-tree is oversized: the engine blacklists the root via onTimeout and stops tracing. */
+  timeoutMs?: number;
+  /** Timeout callback (engine feeds the blacklist; a throw must never affect the caller) */
+  onTimeout?: (info: { ms: number; args: string[] }) => void;
   constructor(ctx: () => HermeticCtx) {
     this.ctx = ctx;
   }
@@ -106,22 +116,30 @@ export class HermeticGit {
   /** 追踪仓写/读操作（异步；全部带 hermetic 三件套 + 关 hooks/gpgsign） */
   async run(args: string[], opts: { timeoutMs?: number } = {}): Promise<string> {
     const ctx = this.ctx();
-    return execFileAsync(
-      "git",
-      [
-        "--git-dir", ctx.gitDir,
-        "--work-tree", ctx.workTree,
-        "-c", "core.hooksPath=/dev/null", // 用户全局 hooksPath 不得作用于追踪仓
-        "-c", "commit.gpgsign=false",
-        ...args,
-      ],
-      {
-        cwd: ctx.workTree,
-        maxBuffer: 64 * 1024 * 1024,
-        timeoutMs: opts.timeoutMs ?? 120_000,
-        env: { ...baseEnv(), GIT_INDEX_FILE: ctx.indexFile },
-      },
-    );
+    const t0 = Date.now();
+    try {
+      return await execFileAsync(
+        "git",
+        [
+          "--git-dir", ctx.gitDir,
+          "--work-tree", ctx.workTree,
+          "-c", "core.hooksPath=/dev/null", // the user's global hooksPath must not apply to the trace repo (cjk-ok)
+          "-c", "commit.gpgsign=false",
+          ...args,
+        ],
+        {
+          cwd: ctx.workTree,
+          maxBuffer: 64 * 1024 * 1024,
+          timeoutMs: opts.timeoutMs ?? this.timeoutMs ?? 120_000,
+          env: { ...baseEnv(), GIT_INDEX_FILE: ctx.indexFile },
+        },
+      );
+    } catch (e) {
+      if ((e as { timedOut?: boolean })?.timedOut) {
+        try { this.onTimeout?.({ ms: Date.now() - t0, args }); } catch { /* callback failure must not affect the caller */ }
+      }
+      throw e;
+    }
   }
 
   /** 不抛错版本（status/探测类常用） */
@@ -129,12 +147,13 @@ export class HermeticGit {
     try {
       return { ok: true, stdout: await this.run(args, opts), stderr: "", status: 0 };
     } catch (e: unknown) {
-      const err = e as { stdout?: string; stderr?: string; status?: number | null; message?: string };
+      const err = e as { stdout?: string; stderr?: string; status?: number | null; message?: string; timedOut?: boolean };
       return {
         ok: false,
         stdout: typeof err?.stdout === "string" ? err.stdout : "",
         stderr: typeof err?.stderr === "string" ? err.stderr : String(err?.message ?? err),
         status: typeof err?.status === "number" ? err.status : null,
+        timedOut: err?.timedOut === true,
       };
     }
   }

@@ -19,6 +19,7 @@ import { readRows, recoverLastOp } from "../src/ledger.ts";
 import { renderExcludesFile, BUILTIN_EXCLUDES } from "../src/excludes.ts";
 import { countFilesWithBudget, maintainLooseGitignore } from "../src/loose.ts";
 import { userRepoRefs, userRepoStatus } from "../src/git-wrap.ts";
+import { blacklistFileFor } from "../src/blacklist.ts";
 
 const GIT_ENV = { ...process.env };
 function git(args: string[], cwd: string): string {
@@ -864,4 +865,44 @@ test("P1-2 尾巴：getPlanRel 注入 → 台账行带 planRel", async (t) => {
   await runSimpleOp(e, "h1", "write", { path: "a.txt" }, () => fx.write("a.txt", "p\n"));
   const rows = readRows(ledgerFileFor(fx.dataDir, "s-planrel"));
   assert.equal(rows[0].planRel, "/proj/docs/plan.md");
+});
+
+test("git 超时 → 拉黑该根（含父目录），本会话停追踪；新会话直接拒绝", async (t) => {
+  const fx = mkFixture(t);
+  // 1ms budget: the first HermeticGit call must time out (simulates an oversized work-tree)
+  const e = newEngine(fx, "s-timeout", { gitTimeoutMs: 1 });
+  await e.init();
+  await runSimpleOp(e, "t1", "write", { path: "a.txt" }, () => fx.write("a.txt", "a\n"));
+  assert.equal(readRows(ledgerFileFor(fx.dataDir, "s-timeout")).length, 0, "超时仓不落台账");
+  const bl = JSON.parse(fs.readFileSync(blacklistFileFor(fx.dataDir), "utf8"));
+  assert.equal(bl.entries.length, 1);
+  assert.equal(bl.entries[0].path, fx.repo);
+  assert.equal(bl.entries[0].reason, "git-timeout");
+  // New session on the same dataDir: blacklist hit → no store, no git
+  const e2 = newEngine(fx, "s-timeout2", { gitTimeoutMs: 5000 });
+  await e2.init();
+  const st = JSON.parse(fs.readFileSync(path.join(fx.dataDir, "aiti-git-trace", "cache", "state", "s-timeout2.json"), "utf8"));
+  assert.equal(st.noStore, true);
+  assert.equal(st.noStoreReason, "git-blacklist");
+  assert.deepEqual(st.stores, []);
+});
+
+test("$HOME 即使有 .git 也不追踪（home guard）", async (t) => {
+  const fx = mkFixture(t);
+  const fakeHome = path.join(fx.root, "home");
+  fs.mkdirSync(fakeHome, { recursive: true });
+  git(["init", "-q", "-b", "main", fakeHome], fx.root);
+  const prevHome = process.env.HOME;
+  process.env.HOME = fakeHome; // os.homedir() on POSIX reads $HOME at call time
+  try {
+    const e = new TraceEngine({ cwd: fakeHome, sessionId: "s-home", dataDir: fx.dataDir });
+    await e.init();
+    const st = JSON.parse(fs.readFileSync(path.join(fx.dataDir, "aiti-git-trace", "cache", "state", "s-home.json"), "utf8"));
+    assert.equal(st.noStore, true);
+    assert.equal(st.noStoreReason, "no-git-denylist");
+    assert.deepEqual(st.stores, []);
+    assert.equal(fs.existsSync(path.join(fakeHome, ".aiti-trace")), false);
+  } finally {
+    process.env.HOME = prevHome;
+  }
 });

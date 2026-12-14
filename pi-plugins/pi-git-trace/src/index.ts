@@ -122,6 +122,8 @@ export default function piGitTrace(pi: MinimalPi): void {
       builtinExcludes: cfg.builtinExcludes,
       maxFileKB: cfg.maxFileKB,
       scope: cfg.scope,
+      // Git timeout budget (extman trace.gitTimeoutMs): timeout = oversized dir → blacklist and stop tracing
+      gitTimeoutMs: Number(cfg.gitTimeoutMs) > 0 ? Number(cfg.gitTimeoutMs) : 5000,
     });
     await e.init();
     // 事件出口（docs/aiti-plan-first-plan.md §3.2）：台账行落地后进程内广播，

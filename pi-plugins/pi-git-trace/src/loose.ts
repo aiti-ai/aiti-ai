@@ -6,8 +6,8 @@
  * 任何一步不满足/失败 → 放弃建仓并置 noStoreReason（绝不影响会话，引擎总红线）。
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { isHomeOrAncestor } from "../lib/resolve.ts";
 
 /** 系统目录：$HOME 与 "/" 精确匹配；其余前缀匹配（防误建在最惊扰的位置） */
 const DENY_EXACT = new Set(["/", "/tmp", "/proc", "/sys", "/dev", "/run", "/etc", "/var", "/boot", "/usr", "/lib", "/opt", "/snap"]);
@@ -16,7 +16,8 @@ const DENY_PREFIX = ["/tmp/", "/proc/", "/sys/", "/dev/", "/run/", "/etc/", "/va
 export function looseDenied(dir: string): boolean {
   try {
     const p = path.resolve(dir);
-    if (p === os.homedir()) return true;
+    // $HOME and root-level system dirs: never create a simple trace there (unbounded tree scan)
+    if (isHomeOrAncestor(p)) return true;
     if (DENY_EXACT.has(p)) return true;
     return DENY_PREFIX.some((pre) => p.startsWith(pre));
   } catch {

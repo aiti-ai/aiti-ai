@@ -248,6 +248,7 @@ export default {
     { id: "trace.includeExtra", label: "否定豁免", type: "string", default: "", placeholder: "!pattern", description: "用 ! 模式救回被内置排除误伤的路径（父目录整目录排除时受 gitignore 否定规则限制）" },
     { id: "trace.builtinExcludes", label: "内置排除清单", type: "boolean", default: true, description: "关掉后仅剩项目 gitignore + 用户追加排除" },
     { id: "trace.maxFileKB", label: "单文件上限 KB", type: "string", default: "2048", placeholder: "2048", description: "超过该大小的文件不入追踪仓，台账记 skipped" },
+    { id: "trace.gitTimeoutMs", label: "git 超时预算 ms", type: "string", default: "5000", placeholder: "5000", description: "单次 git 调用超过该时长即判目录过大：拉黑该目录及其父目录，本会话停止追踪" },
     { id: "trace.scope", label: "追踪范围", type: "string", default: "repo", placeholder: "repo / cwd", description: "repo=work-tree 为仓根（含同仓越界）；cwd=巨型仓下缩小到会话目录" },
     { id: "trace.autoInit", label: "无 git 自动建仓", type: "boolean", default: true, description: "无 git 目录在文件数预算内自动创建 .aiti-trace 简易追踪（§13.4；系统目录除外）" },
     { id: "trace.autoInitMaxFiles", label: "自动建仓文件数预算", type: "string", default: "2000", placeholder: "2000", description: "超过该文件数的不自动建仓（防生成物目录误建）" },
@@ -286,6 +287,7 @@ export default {
         "feat.trace.includeExtra.desc": "! patterns to rescue paths wrongly hit by built-in excludes (parent dirs need negating too)",
         "feat.trace.builtinExcludes.desc": "When off, only the project gitignore + user extra excludes remain",
         "feat.trace.maxFileKB.desc": "Files above this size don't enter the tracking repo; the ledger logs skipped",
+        "feat.trace.gitTimeoutMs.desc": "A single git call exceeding this is treated as an oversized directory: blacklist it and its parent dirs, stop tracing for the session",
         "feat.trace.scope.desc": "repo=work-tree as repo root (cross-boundary within the same repo allowed); cwd=huge repos are constrained to the current cwd subtree",
         "feat.trace.autoInit.desc": "Auto-creates the .aiti-trace repo within the file budget when no git directory exists",
         "feat.trace.autoInitMaxFiles.desc": "Skips auto-init above this file count (prevents build-artifact flooding)",
@@ -301,6 +303,7 @@ export default {
         "feat.trace.includeExtra": "Negated exemptions",
         "feat.trace.builtinExcludes": "Built-in exclusion list",
         "feat.trace.maxFileKB": "Per-file cap (KB)",
+        "feat.trace.gitTimeoutMs": "Git timeout budget (ms)",
         "feat.trace.scope": "Trace scope",
         "feat.trace.autoInit": "Auto-init repo when git is missing",
         "feat.trace.autoInitMaxFiles": "Auto-init file budget",
@@ -848,6 +851,8 @@ export default {
           includeExtra: parseLines(mine["trace.includeExtra"]),
           builtinExcludes: mine["trace.builtinExcludes"] !== false,
           maxFileKB: parseInt(String(mine["trace.maxFileKB"] || "2048"), 10) || 2048,
+          // Git timeout budget: a timeout means the directory is oversized → the engine blacklists this root (and its parents) and stops tracing
+          gitTimeoutMs: parseInt(String(mine["trace.gitTimeoutMs"] || "5000"), 10) || 5000,
           scope: mine["trace.scope"] === "cwd" ? "cwd" : "repo",
         };
         writeFileSync(join(configDir, "config.json"), JSON.stringify(cfg), "utf8");
