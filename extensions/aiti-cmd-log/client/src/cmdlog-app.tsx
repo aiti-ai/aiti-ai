@@ -803,12 +803,16 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     const st = ref.current;
     const seq = ++st.seq;
     st.busy = true;
-    // Archive first (finished commands of any age via the chat session id);
-    // live API when unrecorded / no session id (running + memory fallback).
-    const first = props.sessionId
-      ? getArchive(0, 2).then((d) => { st.mode = "archive"; return { ...d, mode: "archive" }; }).catch(() => getLive(0, 2).then((d) => { st.mode = "live"; return { ...d, mode: "live" }; }))
-      : getLive(0, 2).then((d) => { st.mode = "live"; return { ...d, mode: "live" }; });
-    first.then((d) => { if (seq === st.seq) tailOf(d); })
+    // A RUNNING command must follow its live source: archive-first would latch
+    // onto an EARLIER run of the same command text (id recovery in resolveEntry)
+    // and freeze the window on a finished log. Probe the live API first; a
+    // finished command keeps archive-first (any age, complete).
+    const live = (offset: number, maxChars: number) => getLive(offset, maxChars).then((d) => ({ ...d, mode: "live" as const }));
+    const archive = (offset: number, maxChars: number) => getArchive(offset, maxChars).then((d) => ({ ...d, mode: "archive" as const }));
+    const first = live(0, 2)
+      .then((d) => (d.status === "running" ? d : props.sessionId ? archive(0, 2).catch(() => d) : d))
+      .catch(() => (props.sessionId ? archive(0, 2) : Promise.reject(new Error("unknown pi-command"))));
+    first.then((d) => { if (seq !== st.seq) return; st.mode = d.mode; tailOf(d); })
       .catch((e) => {
         if (seq !== st.seq) return;
         setError(/unknown pi-command|not found|entry not found/i.test(String((e && e.message) || e))
@@ -880,7 +884,9 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
         {meta ? <span style={S.dim}>{fmtBytes(meta.total || 0)}</span> : null}
         {ended
           ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
-          : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
+          : meta?.source === "memory"
+            ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.noFollow", "no disk log to follow")}</span>
+            : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
         <div style={{ flex: 1 }} />
         {st.head > 0
           ? <button className="cmdlog-btn" style={S.btn} onClick={() => {
