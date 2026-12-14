@@ -145,14 +145,14 @@ function RefreshIcon() {
 // ---------- inline output (dock panel) ----------
 /** Fold window segments into one entry per file, keeping first-appearance order. */
 function groupSegments(segments: any[]) {
-  const out: { path: string; bytes: number; content: string; start: number }[] = [];
+  const out: { path: string; bytes: number; content: string; start: number; source?: string }[] = [];
   for (const s of segments) {
     const found = out.find((f) => f.path === s.path);
     if (found) {
       found.content += String(s.content ?? "");
       found.bytes = typeof s.bytes === "number" ? s.bytes : found.bytes;
     } else {
-      out.push({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), start: Number(s.start ?? 0) });
+      out.push({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), start: Number(s.start ?? 0), source: typeof s.source === "string" ? s.source : undefined });
     }
   }
   return out;
@@ -197,7 +197,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
                   {files.map((f, i) => (
                     <button key={`${f.path}-${i}`} className="cmdlog-btn" title={f.path}
                       style={{ ...S.tab, ...(i === Math.min(active, files.length - 1) ? S.tabActive : {}) }}
-                      onClick={() => setActive(i)}>{`#${i} ${f.path.split(/[\\/]/).pop()}`}</button>
+                      onClick={() => setActive(i)}>{`#${i} ${(f.source || f.path).split(/[\\/]/).pop()}`}</button>
                   ))}
                 </div>
               : null}
@@ -205,7 +205,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
               ? <div>
                   <div style={S.segHead}>
                     <span style={S.badge}>#{Math.min(active, files.length - 1)}</span>
-                    <span style={S.segPath} title={current.path}>{current.path}</span>
+                    <span style={S.segPath} title={current.path}>{current.source || current.path}</span>
                     <span>{fmtBytes(current.bytes)}{current.start ? ` · from ${current.start}` : ""}</span>
                   </div>
                   <pre key={Math.min(active, files.length - 1)} style={S.pre}>{current.content || ""}</pre>

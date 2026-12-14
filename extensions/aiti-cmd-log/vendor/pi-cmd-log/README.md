@@ -23,7 +23,10 @@ This extension preserves both:
   the live registry (followable while running) and a copy is persisted into the
   store at the end. fd duplications (`2>&1`), input redirects and device sinks
   (`/dev/null`) are ignored; a target with an unresolved expansion (`$OUT/x`)
-  is skipped.
+  is skipped. A literal `cd` in the same command moves relative targets
+  (`cd build && make > out.log` keeps `build/out.log`); subshells and
+  `$(...)` keep their `cd` to themselves, and after an unresolvable `cd`
+  (`cd $DIR`) relative targets are skipped rather than guessed.
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,
@@ -131,7 +134,9 @@ contain secrets; the store is readable by the local user only.
 ## Viewer
 
 - **aiti-cmd-log** (pi-web extension): sidebar panel for finished commands plus
-  a floating follow window opened from aiti-cmd's running list.
+  a floating follow window opened from aiti-cmd's running list (or the chat's
+  Log button). The window names the file the command wrote: a persisted
+  redirect copy is shown under its original path.
 - **aiti-cmd**: running rows carry an open button for the follow window (only
   when aiti-cmd-log is installed).
 
