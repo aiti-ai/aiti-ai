@@ -16,6 +16,12 @@ transcript, or pi's truncation temp file. This extension preserves it:
   The model still sees only the narrowed output (context-efficient); the full
   stream stays on disk, so every detail can be inspected later without
   re-running the command.
+- **redirect capture** — when the command writes its own output into a file
+  (`build > log 2>&1`, `2>> err.log`, `&> all.log`), the target is recorded in
+  the live registry (followable while running) and a copy is persisted into the
+  store at the end. fd duplications (`2>&1`), input redirects and device sinks
+  (`/dev/null`) are ignored; a target with an unresolved expansion (`$OUT/x`)
+  is skipped.
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,

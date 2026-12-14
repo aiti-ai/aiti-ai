@@ -31,6 +31,8 @@ export interface IndexEntry {
   durationMs?: number;
   truncated?: boolean;
   teeLogs?: { path: string; bytes: number }[];
+  /** Persisted copies of the command's own output-redirect files (`cmd > log`). */
+  redirectLogs?: { path: string; bytes: number; source?: string }[];
   piTempFile?: string;
   savedOutput?: string;
   outputPreview?: string;

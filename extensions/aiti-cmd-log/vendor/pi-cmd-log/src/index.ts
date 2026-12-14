@@ -12,6 +12,7 @@
  * Data: <pi agent dir>/cmd-logs (see paths.ts), 0700 dirs / 0600 files.
  */
 import { wrapCommand, type TeeCapture } from "./wrap.ts";
+import { redirectTargets } from "./redirect.ts";
 import {
   appendIndex,
   boundedTeeCommand,
@@ -19,6 +20,7 @@ import {
   copyPiTempFile,
   ensureDirs,
   newTeePath,
+  persistRedirectLogs,
   plannedPersistPath,
   readIndex,
   readLiveEntries,
@@ -31,6 +33,8 @@ interface PendingCall {
   command: string;
   wrapped: string;
   teePaths: string[];
+  /** Files the command redirects its own output into (`cmd > log`). */
+  redirectPaths: string[];
   ts: number;
 }
 
@@ -114,6 +118,14 @@ export default function piCmdLog(pi: any) {
     if (event.toolName !== "bash") return;
     const command = event.input?.command;
     if (typeof command !== "string" || !command) return;
+    // The command's own output redirects are logs too: keep them even when
+    // nothing reaches the tool's stdout (`build > log 2>&1`). Best effort.
+    let redirectPaths: string[] = [];
+    try {
+      redirectPaths = redirectTargets(command, String(ctx?.cwd ?? process.cwd()));
+    } catch {
+      redirectPaths = [];
+    }
     let result: ReturnType<typeof wrapCommand> = null;
     try {
       await ensureDirs();
@@ -132,19 +144,24 @@ export default function piCmdLog(pi: any) {
           await seedTeeLog(capture.logPath, teeHeaderText({ command, capture, index: i, sessionId, ts }));
         }
       } catch { /* annotation must never break the tool call */ }
-      pending.set(event.toolCallId, { command, wrapped: result.wrapped, teePaths: result.teeLogs, ts: Date.now() });
-      // Live registry: lets the pi-web viewer tail a running command's tee logs
-      // before the index line exists. Best effort, never blocks the call.
+      pending.set(event.toolCallId, { command, wrapped: result.wrapped, teePaths: result.teeLogs, redirectPaths, ts: Date.now() });
+    } else {
+      pending.set(event.toolCallId, { command, wrapped: command, teePaths: [], redirectPaths, ts: Date.now() });
+    }
+    // Live registry: lets the pi-web viewer tail a running command's tee logs
+    // and own redirect files before the index line exists. Best effort, never
+    // blocks the call.
+    const teePaths = result?.teeLogs ?? [];
+    if (teePaths.length || redirectPaths.length) {
       void writeLive({
         ts: new Date().toISOString(),
         sessionId: String(ctx?.sessionManager?.getSessionId?.() ?? "unknown"),
         toolCallId: String(event.toolCallId),
         command,
-        wrapped: result.wrapped,
-        teePaths: result.teeLogs,
+        wrapped: result?.wrapped ?? command,
+        teePaths,
+        redirectPaths,
       }).catch(() => {});
-    } else {
-      pending.set(event.toolCallId, { command, wrapped: command, teePaths: [], ts: Date.now() });
     }
   });
 
@@ -177,6 +194,9 @@ export default function piCmdLog(pi: any) {
       const sessionId = ctx?.sessionManager?.getSessionId?.() ?? "unknown";
       const savedOutput = truncated && piTempFile ? plannedPersistPath(event.toolCallId) : undefined;
       if (savedOutput && piTempFile) void copyPiTempFile(piTempFile, savedOutput);
+      // Output the command redirected into its own files: persist a copy so it
+      // survives the original's cleanup (a /tmp build log is not durable).
+      const redirectLogs = await persistRedirectLogs(event.toolCallId, rec.redirectPaths ?? []);
 
       const sessionName = sessionDisplayName(ctx, String(sessionId));
       await appendIndex({
@@ -192,11 +212,12 @@ export default function piCmdLog(pi: any) {
         durationMs: typeof event.durationMs === "number" ? event.durationMs : undefined,
         truncated,
         teeLogs: await statTeeLogs(rec.teePaths),
+        redirectLogs,
         piTempFile,
         savedOutput,
         outputPreview: textOfResult(result).slice(0, 2000),
       });
-      void cleanupIfDue();
+      void cleanupIfDue().catch(() => { /* retention is best effort */ });
     } catch {
       /* logging must never break the tool call */
     }
@@ -248,6 +269,8 @@ export default function piCmdLog(pi: any) {
           `#${row.index ?? "-"}  ${String(row.toolCallId ?? "").slice(0, 32)}  ${row.ts ?? ""}  ${row.running ? "running" : `exit ${row.exitCode ?? "?"}`}${bytes !== undefined ? `  ${bytes} B` : ""}  ${oneLine(row.command).slice(0, 200)}`,
         );
         for (const tee of teePaths) lines.push(`    tee: ${tee}`);
+        if (row.running) for (const r of row.redirectPaths ?? []) lines.push(`    redirect: ${r}`);
+        if (!row.running) for (const r of row.redirectLogs ?? []) lines.push(`    redirect: ${r.path} (${r.bytes ?? 0} B) from ${r.source}`);
         if (!row.running && row.savedOutput) lines.push(`    saved: ${row.savedOutput}`);
         else if (!row.running && row.piTempFile) lines.push(`    pi-temp: ${row.piTempFile}`);
         lines.push("");
