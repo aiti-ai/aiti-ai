@@ -896,8 +896,8 @@ export function ChangesList(p: {
           <span style={{ color: "var(--text-dim)" }}>{t("files.changedCount", { count: p.files.length })}</span>
           {stats ? (
             <>
-              <span style={{ color: "var(--ok, #4ade80)", fontFamily: "var(--font-mono)" }}>+{stats.additions}</span>
-              <span style={{ color: "var(--danger, #f87171)", fontFamily: "var(--font-mono)" }}>-{stats.deletions}</span>
+              <span style={{ color: "var(--git-added, #587c0c)", fontFamily: "var(--font-mono)" }}>+{stats.additions}</span>
+              <span style={{ color: "var(--git-deleted, #ad0707)", fontFamily: "var(--font-mono)" }}>-{stats.deletions}</span>
             </>
           ) : null}
         </div>
