@@ -78,12 +78,16 @@ const ONLY = (opt("--only") || "")
   .map((s) => s.trim())
   .filter(Boolean);
 const PORT = Number(opt("--port", String(DEFAULT_PORT))) || DEFAULT_PORT;
+// Bind 0.0.0.0 when running inside a container: the published port maps to the
+// container's eth0, and a loopback-only listener is unreachable from the host.
+const HOST = opt("--host", "127.0.0.1");
 
 if (has("-h") || has("--help")) {
   console.log(`Usage: npm run local [-- options]
 
   --prod              build (turbopack by default, --webpack for release parity) and start
   --port <n>          listen port (default ${DEFAULT_PORT})
+  --host <h>          bind address (default 127.0.0.1; use 0.0.0.0 in containers)
   --build-only        run init + client builds, do not start a server
   --only a,b          build only these extension ids
   --skip-build        do not build extension clients
@@ -912,7 +916,7 @@ async function start() {
   step(PROD ? 6 : 5, PROD ? "next start" : "next dev");
   const child = spawn(
     process.execPath,
-    [bin, PROD ? "start" : "dev", "-H", "127.0.0.1", "-p", String(PORT)],
+    [bin, PROD ? "start" : "dev", "-H", HOST, "-p", String(PORT)],
     { cwd: REPO, env, windowsHide: true, stdio: "inherit" },
   );
   child.on("error", (e) => fail(`failed to start next: ${e.message}`));
@@ -926,7 +930,7 @@ async function start() {
   };
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
-  log(`open http://127.0.0.1:${PORT} (${PROD ? "prod" : "dev"}, in-place extensions)`);
+  log(`open http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT} (${PROD ? "prod" : "dev"}, in-place extensions)`);
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
