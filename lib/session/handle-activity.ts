@@ -94,8 +94,8 @@ function cleanText(value: string, max: number): string {
   return shortenText(text, max);
 }
 
-/** Raw bash command, capped but whitespace-preserved (the client's parser needs it). */
-function bashCommand(command: unknown): string | undefined {
+/** Raw command text, capped but whitespace-preserved (the client's parser needs it). */
+function commandText(command: unknown): string | undefined {
   const raw = typeof command === "string" ? command : "";
   return raw ? shortenText(raw, COMMAND_MAX) : undefined;
 }
@@ -189,7 +189,7 @@ export function noteHandleActivityEvent(handle: SessionHandle, type: string, eve
       const name = typeof event.toolName === "string" ? event.toolName : "";
       if (id && name) {
         const args = event.args && typeof event.args === "object" ? event.args as Record<string, unknown> : undefined;
-        state.tools.set(id, { name, ...(name === "bash" ? { command: bashCommand(args?.command) } : {}) });
+        state.tools.set(id, { name, command: commandText(args?.command) });
       }
       break;
     }
@@ -200,7 +200,7 @@ export function noteHandleActivityEvent(handle: SessionHandle, type: string, eve
     }
     case "bash_execution_start": {
       const id = typeof event.id === "string" && event.id ? event.id : "bash";
-      state.tools.set(`bash:${id}`, { name: "bash", command: bashCommand(event.command) });
+      state.tools.set(`bash:${id}`, { name: "bash", command: commandText(event.command) });
       break;
     }
     case "bash_execution_end": {

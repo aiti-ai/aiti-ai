@@ -80,6 +80,15 @@ test("! 命令（bash_execution_start）同样带命令原文", () => {
   noteRunEvent("s1", { type: "bash_execution_end", id: "b1" });
 });
 
+test("工具名不绑死：Bash / shell 类工具也转发命令原文", () => {
+  setup();
+  noteRunEvent("s1", toolStart("t1", "Bash", { command: "cd /x && scp a b" }));
+  assert.equal(__peekRunActivity("s1").toolCommand, "cd /x && scp a b");
+  noteRunEvent("s1", toolEnd("t1", "Bash"));
+  noteRunEvent("s1", toolStart("t2", "run_shell_command", { command: "git status" }));
+  assert.equal(__peekRunActivity("s1").toolCommand, "git status");
+});
+
 test("非 bash 工具不产生命令原文", () => {
   setup();
   noteRunEvent("s1", toolStart("t1", "read", { path: "/x/y.ts" }));

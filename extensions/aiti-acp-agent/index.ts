@@ -1837,7 +1837,7 @@ export class AcpHandle {
     // whole turn. Only start/end, never update: ACP has no partial result to
     // stream, and an update carrying no partialResult/content can't create a
     // live-output card anyway — omitting it keeps the event volume at zero gain.
-    if (!this.loading) this.emit({ type: "tool_execution_start", toolCallId: id, toolName: name });
+    if (!this.loading) this.emit({ type: "tool_execution_start", toolCallId: id, toolName: name, args: toolCallArgs(meta.input) });
   }
 
   /** Emit calls still waiting for their arguments (replay window end / turn settle). */

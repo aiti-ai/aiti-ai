@@ -88,10 +88,26 @@ export function rowStage(activity: RunActivityLike | undefined, awaiting: boolea
   return running ? "running" : "starting";
 }
 
+/**
+ * Tool names whose input carries a shell command. Backends name the same tool
+ * differently (pi: bash, Claude/ACP: Bash, Gemini: run_shell_command, ...), so
+ * match case-insensitively after stripping a multi-tool " +N" suffix.
+ */
+const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "bash", "shell", "sh", "zsh", "fish", "powershell", "pwsh", "cmd",
+  "exec", "execute", "terminal", "run_command", "run_shell_command",
+  "execute_command", "shell_command", "bash_command",
+]);
+
+export function isShellToolName(tool?: string): boolean {
+  if (!tool) return false;
+  return SHELL_TOOL_NAMES.has(tool.replace(/ \+\d+$/, "").toLowerCase());
+}
+
 /** i18n key for a stage, or the command name for the tool stage. */
 export function stageLabel(stage: RunStage, tool?: string, command?: string): { key?: string; text?: string } {
   if (stage === "tool") {
-    const detail = command ? summarizeShellCommand(command).primary : undefined;
+    const detail = command && isShellToolName(tool) ? summarizeShellCommand(command).primary : undefined;
     return { text: detail || tool || "tool" };
   }
   return { key: `sm.stage.${stage}` };
