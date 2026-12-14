@@ -17,7 +17,9 @@ import { PiWebTitle } from "./PiWebTitle.tsx";
 import { ChatWindow, type CompactControls } from "./ChatWindow.tsx";
 import { contextUrgency, CTX_BREATHE_CSS } from "@/lib/context-urgency";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
+import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { TabBar, type Tab } from "./TabBar.tsx";
+import { useContextMenu } from "./ContextMenu.tsx";
 import { renderExtItemIcon as renderExtItemIconShared } from "./ExtItemIcon.tsx";
 import { TabBody, type TabBodyCtx } from "./TabBody.tsx";
 import { DetachedTabWindow } from "./DetachedTabWindow.tsx";
@@ -138,7 +140,7 @@ function replaceLocationIfChanged(
   router.replace(href, options);
 }
 import { registerHostApi } from "@/lib/ext/host-api";
-import { HOST_COMPOSER_SERVICE, HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
+import { HOST_COMPOSER_SERVICE, HOST_CONTEXT_MENU_SERVICE, HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
 import { setContextValue } from "@/lib/ext/contexts";
 import { openImageInEditorViewer } from "./editor-image-preview.ts";
 import type { ProjectTrustFailure } from "./ProjectTrustDialog.tsx";
@@ -473,6 +475,30 @@ function ColdPanelPlaceholder({ title, starting, onStart, onClose }: {
   );
 }
 
+/** An extension's menu entry (the pi-web.contextmenu service shape; no ReactNode icons). */
+type ExtMenuEntry =
+  | { type?: "item"; id: string; label: string; danger?: boolean; disabled?: boolean; disabledReason?: string; shortcut?: string; onSelect: () => void }
+  | { type: "separator"; id: string }
+  | { type: "header"; id: string; label: string };
+
+/** Extension entries as the host menu's items (components/SidebarMenu.tsx). */
+function extMenuEntriesToHost(entries: ExtMenuEntry[]): SidebarMenuItem[] {
+  return entries.map((entry): SidebarMenuItem => {
+    if (entry.type === "separator") return { type: "separator", id: entry.id };
+    if (entry.type === "header") return { type: "header", id: entry.id, label: entry.label };
+    return {
+      type: "item",
+      id: entry.id,
+      label: entry.label,
+      danger: entry.danger,
+      disabled: entry.disabled,
+      disabledReason: entry.disabledReason,
+      shortcut: entry.shortcut,
+      onSelect: () => entry.onSelect(),
+    };
+  });
+}
+
 export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record<string, string[]> | null } = {}) {
   // Hydration-complete signal: extensions (e.g. the draft-keeper extension) must
   // apply their startup restore only after hydration, otherwise a dev-mode
@@ -667,6 +693,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   }, []);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const fileExplorerRef = useRef<FileExplorerHandle>(null);
+  // The host's one context menu (components/ContextMenu.tsx) for surfaces inside
+  // AppShell and for extensions through the pi-web.contextmenu service below.
+  const appContextMenu = useContextMenu();
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   // The plain Settings button opens a phone's Settings on its list of sections; shortcuts open theirs.
   const [settingsOpenAtHome, setSettingsOpenAtHome] = useState(false);
@@ -1683,6 +1712,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     fileExplorerRef.current?.revealPath(absPath);
     setSidebarOpen(true);
   }, []);
+
+  // Reveal a file in the sidebar file tree (message / file-chip context menu).
+  const handleRevealFile = useCallback((absPath: string) => {
+    fileExplorerRef.current?.revealPath(absPath);
+    if (isMobile) setRightPanelOpen(false);
+    setSidebarOpen(true);
+  }, [isMobile]);
 
   const initialSessionId = initialNavigation.sessionId;
   const [activeCwd, setActiveCwd] = useState<string | null>(null);
@@ -3950,6 +3986,24 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     };
   }, []);
 
+  // Host context-menu service (pi-web.contextmenu): an extension opens the host's
+  // menu renderer instead of drawing its own. Only reference-stable members.
+  const { open: openHostMenu, openAt: openHostMenuAt, close: closeHostMenu } = appContextMenu;
+  useEffect(() => registerExtClientService(HOST_CONTEXT_MENU_SERVICE.provider, HOST_CONTEXT_MENU_SERVICE.name, {
+    open: (request: { x: number; y: number; items: ExtMenuEntry[]; ariaLabel: string }) => {
+      openHostMenu({ clientX: request.x, clientY: request.y }, extMenuEntriesToHost(request.items), { ariaLabel: request.ariaLabel, surface: "extension" });
+    },
+    openAtElement: (element: Element, request: { items: ExtMenuEntry[]; ariaLabel: string }) => {
+      const rect = element.getBoundingClientRect();
+      openHostMenuAt(
+        { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align: "start" },
+        extMenuEntriesToHost(request.items),
+        { ariaLabel: request.ariaLabel, surface: "extension", element, returnFocusTo: element instanceof HTMLElement ? element : null },
+      );
+    },
+    close: closeHostMenu,
+  }), [openHostMenu, openHostMenuAt, closeHostMenu]);
+
   // Extension slot items (flattened into the top-bar item list; ids reuse the
   // ext-ui-store extId:itemId convention)
   const toolbarExtItems = useExtSlotItems("toolbar");
@@ -4870,7 +4924,40 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   };
 
   const entryNode = (item: TopbarItemId): React.ReactNode => (
-    <div key={item} data-topbar-id={item} style={{ display: "flex", alignItems: "stretch", flexShrink: 0, height: "100%" }}>
+    <div
+      key={item}
+      data-topbar-id={item}
+      data-ctx-surface="topbar-item"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const pinned = pinnedBarIds.includes(item);
+        const cardId = pinnedIds?.find((card) => appCenterApi?.resolveBarItems([card])[0] === item) ?? null;
+        const request = (action: "pin" | "unpin" | "hide") => window.dispatchEvent(new CustomEvent("pi-web:app-center:request", { detail: { action, cardId, barId: item } }));
+        const needsCenter = translate("ctx.topbar.needsAppCenter");
+        const items: SidebarMenuItem[] = [
+          {
+            type: "item",
+            id: "pin",
+            label: pinned ? translate("ctx.topbar.unpin") : translate("ctx.topbar.pin"),
+            disabled: !appCenterApi,
+            disabledReason: appCenterApi ? undefined : needsCenter,
+            onSelect: () => request(pinned ? "unpin" : "pin"),
+          },
+          {
+            type: "item",
+            id: "hide",
+            label: translate("ctx.topbar.hide"),
+            disabled: !appCenterApi,
+            disabledReason: appCenterApi ? undefined : needsCenter,
+            onSelect: () => request("hide"),
+          },
+          { type: "item", id: "open-center", label: translate("ctx.topbar.openCenter"), onSelect: () => setMoreOpen(true) },
+        ];
+        appContextMenu.open({ clientX: event.clientX, clientY: event.clientY }, items, { ariaLabel: translate("ctx.aria.topbar"), surface: "topbar-item", element: event.currentTarget });
+      }}
+      style={{ display: "flex", alignItems: "stretch", flexShrink: 0, height: "100%" }}
+    >
       {renderTopbarItem(item, true)}
     </div>
   );
@@ -6571,6 +6658,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onDisplayModelChange={setCurrentModelInfo}
               onExportQueue={(resolver) => { exportQueueDataRef.current = resolver; }}
               onOpenFile={handleOpenLinkedFile}
+              onRevealFile={handleRevealFile}
               onFilesUploaded={handleExplorerRefresh}
               onOpenSubagent={handleOpenSubagentTab}
               quoteSelectionEnabled={quoteSelectionEnabled}
@@ -6971,6 +7059,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               modelsRefreshKey={modelsRefreshKey}
               quoteSelectionEnabled={quoteSelectionEnabled}
               onOpenFile={handleOpenLinkedFile}
+              onRevealFile={handleRevealFile}
               onOpenSubagent={handleOpenSubagentTab}
               onSessionForked={(newSessionId, session) => {
                 if (isMobile) setRightPanelOpen(false);
@@ -7075,6 +7164,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         onSaved={(name) => handleBridgedNameSaved(bridgedNameDialog.sessionId, name)}
       />
     )}
+    {/* The host context menu (surfaces inside AppShell and the pi-web.contextmenu service) */}
+    {appContextMenu.element}
     {/* Host-unified toast rendering (pi-web.toast service queue; top-right,
         auto-dismisses) */}
     <HostToastHost />

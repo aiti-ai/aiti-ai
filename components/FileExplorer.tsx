@@ -4,6 +4,7 @@ import { createContext, forwardRef, useContext, useState, useCallback, useEffect
 import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
 import { DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons.tsx";
 import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu.tsx";
+import { dispatchContextMenuEnrich } from "@/lib/context-menu";
 import { DismissButton } from "./DismissButton.tsx";
 import { apiUrl } from "@/lib/base-path";
 import { hostConfirm } from "@/lib/host-confirm";
@@ -126,8 +127,9 @@ export interface FileExplorerHandle {
 interface FileManageApi {
   /** The row whose menu is open. */
   menuPath: string | null;
-  /** A row's ⋯ (beside the button) or right-click (at the pointer); the shared sidebar menu. */
-  openMenu: (node: FileNode, anchor: SidebarMenuAnchor, opener: HTMLElement | null) => void;
+  /** A row's ⋯ (beside the button) or right-click (at the pointer); the shared sidebar menu.
+   *  `extraItems` are what extensions appended to the right-click enrichment event. */
+  openMenu: (node: FileNode, anchor: SidebarMenuAnchor, opener: HTMLElement | null, extraItems?: SidebarMenuItem[]) => void;
   /** Phone layout: ⋯ always shown and bigger, the menu a bottom sheet, no quick Mention. */
   mobile: boolean;
   renamingPath: string | null;
@@ -577,16 +579,28 @@ export function TreeNode({
       <div
         className={`file-tree-row${manage?.menuPath === node.fullPath ? " is-menu-open" : ""}`}
         data-file-node={node.fullPath}
+        data-ctx-surface="file-row"
         onClick={handleClick}
         onContextMenu={manage && !renaming ? (event) => {
+          const row = event.currentTarget;
+          // An earlier document-level listener (the editor extension's open-with
+          // menu, in the capture phase) may have claimed the event already.
+          if (event.defaultPrevented) return;
           event.preventDefault();
           event.stopPropagation();
-          const row = event.currentTarget;
           // The keyboard's context-menu key reports no pointer position.
           const anchor: SidebarMenuAnchor = event.clientX === 0 && event.clientY === 0
             ? elementAnchor(row)
             : { kind: "point", x: event.clientX, y: event.clientY };
-          manage.openMenu(node, anchor, null);
+          const extraItems: SidebarMenuItem[] = [];
+          const takenOver = dispatchContextMenuEnrich({
+            surface: "file-row",
+            items: extraItems,
+            subject: row,
+            add: (items) => extraItems.push(...items),
+          });
+          if (takenOver) return;
+          manage.openMenu(node, anchor, row, extraItems.length > 0 ? extraItems : undefined);
         } : undefined}
         draggable={Boolean(manage) && !renaming}
         onDragStart={manage ? (event) => {
@@ -1180,7 +1194,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const fileDragDepthRef = useRef(0);
   // The row whose menu is open; `askDelete` swaps its items for the question.
-  const [menu, setMenu] = useState<{ node: FileNode; anchor: SidebarMenuAnchor; opener: HTMLElement | null; askDelete?: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ node: FileNode; anchor: SidebarMenuAnchor; opener: HTMLElement | null; askDelete?: boolean; extraItems?: SidebarMenuItem[] } | null>(null);
   const menuPath = menu?.node.fullPath ?? null;
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
@@ -1532,7 +1546,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const manageApi = useMemo<FileManageApi>(() => ({
     menuPath,
-    openMenu: (node, anchor, opener) => setMenu({ node, anchor, opener }),
+    openMenu: (node, anchor, opener, extraItems) => setMenu({ node, anchor, opener, extraItems }),
     mobile,
     renamingPath,
     creatingIn,
@@ -1666,6 +1680,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         setMenu((current) => (current ? { ...current, askDelete: true } : current));
       },
     });
+    // What extensions appended through the right-click enrichment event.
+    if (menu.extraItems) items.push(...menu.extraItems);
     return items;
   }, [cwd, deleteNode, fileManager, handleToggleExpanded, menu, notify, onAtMention, t]);
 

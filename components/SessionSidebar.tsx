@@ -2122,11 +2122,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     selectedSessionId,
   }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId]);
 
-  const handleGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement) => {
+  const handleGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement, anchor?: SidebarMenuAnchor) => {
     const now = Date.now();
     const olderCount = familiesToArchive(treeSelectionInput, project.key, ARCHIVE_OLDER_THAN_MS, now).length;
     const allCount = familiesToArchive(treeSelectionInput, project.key, "all", now).length;
-    setMenu({ kind: "group", project, olderCount, allCount, anchor: buttonAnchor(opener, "end"), opener });
+    setMenu({ kind: "group", project, olderCount, allCount, anchor: anchor ?? buttonAnchor(opener, "end"), opener });
   }, [treeSelectionInput]);
 
   // A group menu's two archive items: the same families, by age or all of them.

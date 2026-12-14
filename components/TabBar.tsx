@@ -7,6 +7,8 @@ import { middleEllipsisName, TAIL_KEEP_INNER_STYLE, TAIL_KEEP_STYLE } from "@ait
 import { renderExtItemIcon } from "./ExtItemIcon.tsx";
 import type { ExtUiItemIcon } from "@/lib/ext/types";
 import { useI18n } from "@/hooks/useI18n";
+import { useContextMenu } from "./ContextMenu.tsx";
+import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import type { Translate } from "@/lib/i18n/types";
 import type { FileLineRange } from "@/lib/file-links";
 import type { FileViewerDisplayMode, FileViewerState } from "@/lib/file-viewer-state";
@@ -230,38 +232,18 @@ interface Props {
  *  dock tab → detach into a floating window (present float, plan §5.8). "Move back to the right
  *  panel" is not in this menu — after detaching, the tab is no longer in the TabBar, and moving
  *  back goes through the window title bar ⇲ (the single semantic entry point). */
-interface CtxMenu {
-  tab: Tab;
-  x: number;
-  y: number;
-}
 
 export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab, onOpenViewerWindow, onDockFileTab, revealToken, onReorderTab }: Props) {
   const { t } = useI18n();
+  const tabMenu = useContextMenu();
   const [hoveredClose, setHoveredClose] = useState<string | null>(null);
   const draggedId = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null);
   /** File tab ⇱ position menu (2026-09-16): a dock tab's ⇱ goes through the floating-dock
    *  extension; a file tab is not a dock face and has no swappable dock position — the menu
    *  only lists actually available forms: floating window (= the existing detach path)
    *  + new window (standalone /viewer). */
   const [posMenu, setPosMenu] = useState<{ tab: Tab; x: number; y: number } | null>(null);
-
-  // Context menu closing: outside click / Escape / scroll (fixed-position menus don't follow scrolling; closing on scroll is safest)
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setCtxMenu(null); };
-    window.addEventListener("click", close);
-    window.addEventListener("resize", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [ctxMenu]);
 
   // File tab ⇱ position menu closing: same as the context menu (outside click / Escape / resize)
   useEffect(() => {
@@ -541,7 +523,13 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
             onContextMenu={onDetachTab ? (e) => {
               e.preventDefault();
               e.stopPropagation();
-              setCtxMenu({ tab, x: Math.min(e.clientX, window.innerWidth - 170), y: Math.min(e.clientY, window.innerHeight - 70) });
+              const items: SidebarMenuItem[] = [{
+                type: "item",
+                id: "detach",
+                label: tab.kind === "dock" ? t("files.ctxFloat") : t("files.ctxDetach"),
+                onSelect: () => onDetachTab(tab),
+              }];
+              tabMenu.open({ clientX: e.clientX, clientY: e.clientY }, items, { ariaLabel: t("ctx.aria.tab"), surface: "tab", element: e.currentTarget });
             } : undefined}
             title={onDetachTab ? t("files.detachHint") : undefined}
             onMouseDown={(e) => {
@@ -776,45 +764,9 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
         </div>,
         document.body,
       )}
-      {/* Context menu (tab-detach v0.6.2): fixed positioning (portal mounts on body — the
-          right-panel overlay container has a transform, so an in-place fixed element would be
-          offset by its containing block); closes on outside click / Escape (effect attaches
-          window-level listeners) */}
-      {ctxMenu && onDetachTab && createPortal(
-        <div
-          role="menu"
-          style={{
-            position: "fixed",
-            left: ctxMenu.x,
-            top: ctxMenu.y,
-            zIndex: 3200,
-            minWidth: 150,
-            background: "var(--bg-panel)",
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            boxShadow: "0 8px 24px rgba(0,0,0,.28)",
-            padding: 4,
-            fontSize: 12,
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            style={{
-              display: "flex", alignItems: "center", gap: 8, width: "100%",
-              padding: "7px 10px", border: "none", borderRadius: 6, cursor: "pointer",
-              background: "transparent", color: "var(--text)", textAlign: "left",
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-            onClick={() => { const tab = ctxMenu.tab; setCtxMenu(null); onDetachTab(tab); }}
-          >
-            {ctxMenu.tab.kind === "dock" ? t("files.ctxFloat") : t("files.ctxDetach")}
-          </button>
-        </div>,
-        document.body,
-      )}
+      {/* Right-click menu for tabs: the same sidebar menu at a point anchor (keyboard,
+          focus return and outside-close come from it). */}
+      {tabMenu.element}
     </div>
   );
 }

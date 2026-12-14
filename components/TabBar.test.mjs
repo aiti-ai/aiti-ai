@@ -152,7 +152,10 @@ test("file tab ⇱ menu mirrors the dock position menu (docking-position icon ro
   // panel overlay mode the container has a transform, so an in-place render
   // would use the container as the containing block and offset the whole menu
   assert.match(source, /import \{ createPortal \} from "react-dom"/);
-  assert.equal((source.match(/createPortal\(/g) || []).length, 2);
+  // One portal left: the ⇱ position menu. The tab context menu now goes through
+  // the shared sidebar menu (useContextMenu), which portals itself.
+  assert.equal((source.match(/createPortal\(/g) || []).length, 1);
+  assert.match(source, /import \{ useContextMenu \} from "\.\/ContextMenu\.tsx"/);
   // tooltip identical to the dock menu (the dock menu's new-window label = the zh-CN i18n string asserted below)
   const zhCN = await readFile(new URL("../lib/i18n/messages/zh-CN.ts", import.meta.url), "utf8");
   assert.match(zhCN, /"files\.posNewWindow": "新窗口打开"/);
