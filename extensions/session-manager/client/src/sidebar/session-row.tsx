@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { apiUrl, t, getExtProvides, renderSlot } from "../host-shim";
-import { formatRelativeTime, skillExpansionToCommand, SESSION_LIST_ITEM_HEIGHT, type SessionInfo, type SessionTreeNode } from "./pure";
+import { formatRelativeTime, skillExpansionToCommand, sessionRowHeight, type SessionInfo, type SessionTreeNode } from "./pure";
 import { RunningSessionIndicator, UnreadSessionIndicator, RunOutcomeIndicator, RunStageChip, RunOriginBadge, dispatchSessionRowContextMenu } from "./parts";
 import { focusAdjacentSessionRow } from "./row-keyboard";
 import { cancelHoverPrefetch, prefetchSessionNow, prefetchSessionOnHover } from "./prefetch";
@@ -24,7 +24,7 @@ import { SIc } from "../helpers";
 // 均从已加载模块调用。
 const menuChunk = () => Promise.all([import("../row-menu"), import("../move-dialog")]);
 import { markPendingRemoval, clearPendingRemoval, isPendingRemoval, subscribePendingRemovals, applySessionNameLocal, deleteLiveSession, useSessionRunView } from "../store";
-import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, queuedCount, sessionOrigin } from "../running-activity.pure";
+import { rowStage, stageChipVisible, rowNeedsAttention, pendingHint, pendingExtra, queueTexts, sessionOrigin } from "../running-activity.pure";
 import { showToast } from "../toast";
 
 export interface SessionTreeItemProps {
@@ -43,6 +43,8 @@ export interface SessionTreeItemProps {
   /** 置顶（固定 tag「📌 置顶」承载，dock 传入；未传 = 不显示置顶入口） */
   isPinned?: boolean;
   onTogglePin?: () => void;
+  /** Third-line run detail (pending / queue / last input); also decides the row height. */
+  runLine?: string;
 }
 
 export function SessionTreeItem({
@@ -60,6 +62,7 @@ export function SessionTreeItem({
   locale,
   isPinned,
   onTogglePin,
+  runLine,
 }: SessionTreeItemProps) {
   const hasChildren = node.children.length > 0;
 
@@ -92,6 +95,7 @@ export function SessionTreeItem({
         locale={locale}
         isPinned={isPinned}
         onTogglePin={onTogglePin}
+        runLine={runLine}
       />
     </div>
   );
@@ -113,6 +117,7 @@ function SessionItem({
   locale,
   isPinned = false,
   onTogglePin,
+  runLine,
 }: {
   session: SessionInfo;
   isSelected: boolean;
@@ -129,6 +134,7 @@ function SessionItem({
   locale: string;
   isPinned?: boolean;
   onTogglePin?: () => void;
+  runLine?: string;
 }) {
   // 能力接管：有扩展声明 session-delete 时隐藏内置删除入口（与宿主同语义）。
   const extOwnsDelete = getExtProvides().has("session-delete");
@@ -159,7 +165,6 @@ function SessionItem({
   const origin = isRunning ? sessionOrigin(session, run.sourceKind) : null;
   const pending = isRunning ? pendingHint(activity) : "";
   const extraPending = isRunning ? pendingExtra(activity) : 0;
-  const queued = isRunning ? queuedCount(activity) : 0;
   const runTip = [
     ...(pending ? [`⏳ ${pending}${extraPending ? ` +${extraPending}` : ""}`] : []),
     ...(isRunning ? queueTexts(activity).map((q) => `↳ ${q}`) : []),
@@ -325,7 +330,7 @@ function SessionItem({
       onPointerDown={(e) => { if (e.button === 0 && !confirmDelete && !renaming && !removing) prefetchSessionNow(session.id); }}
       onKeyDown={handleRowKeyDown}
       style={{
-        height: SESSION_LIST_ITEM_HEIGHT,
+        height: sessionRowHeight(Boolean(runLine)),
         display: "flex",
         alignItems: "center",
         paddingLeft: depth > 0 ? depth * 12 + 14 : 14,
@@ -511,16 +516,6 @@ function SessionItem({
                 <RunOutcomeIndicator run={session.lastRun} />
               )}
               {origin && <RunOriginBadge origin={origin} />}
-              {pending && (
-                <span
-                  data-sm-row-pending
-                  title={`⏳ ${pending}${extraPending ? ` +${extraPending}` : ""}`}
-                  style={{ flex: "0 1 auto", minWidth: 0, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--warn, #b45309)" }}
-                >⏳ {pending}{extraPending > 0 ? ` +${extraPending}` : ""}</span>
-              )}
-              {queued > 0 && (
-                <span title={t("sm.queued").replace("{n}", String(queued))} style={{ flexShrink: 0, color: "var(--accent)" }}>+{queued}</span>
-              )}
               <span title={session.modified} style={{ flexShrink: 0 }}>{formatRelativeTime(session.modified, locale)}</span>
               <span style={{ flexShrink: 0 }}>{t("sidebar.messagesCount", { count: session.messageCount })}</span>
               {/* 行内 meta 扩展点（转圈/消息数所在第二行末尾）：如 aiti-plan-first 方案绑定标 + front-matter tags */}
@@ -540,6 +535,19 @@ function SessionItem({
                 </span>
               )}
             </div>
+            {runLine && (
+              <div
+                data-sm-row-line
+                title={runLine}
+                style={{
+                  marginTop: 2, display: "flex", alignItems: "center", gap: 4,
+                  fontSize: 10, lineHeight: "14px", minWidth: 0,
+                  color: runLine.startsWith("⏳") ? "var(--warn, #b45309)" : "var(--text-dim)",
+                }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{runLine}</span>
+              </div>
+            )}
           </div>
 
           {/* Collapse toggle — always visible when has children */}
