@@ -88,9 +88,14 @@ export function redirectTargets(command: string, cwd: string): string[] {
       case "AndOr":
         for (const cmd of node.commands ?? []) visit(cmd, st);
         return;
-      case "Pipeline":
-        for (const cmd of node.commands ?? []) visit(cmd, st);
+      case "Pipeline": {
+        const cmds = node.commands ?? [];
+        // Every stage of a multi-command pipeline runs in its own subshell:
+        // a cd there never moves the shell that runs the next statement.
+        if (cmds.length > 1) for (const cmd of cmds) visit(cmd, { cwd: st.cwd });
+        else for (const cmd of cmds) visit(cmd, st);
         return;
+      }
       case "Command": {
         for (const part of [...(node.prefix ?? []), ...(node.suffix ?? [])]) {
           if (part?.type === "Redirect") {
