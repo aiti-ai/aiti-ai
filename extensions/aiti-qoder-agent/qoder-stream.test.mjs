@@ -109,6 +109,16 @@ test("tool_call → assistant toolCall 卡（_meta.qoder.toolName 优先）；co
   await h.dispose();
 });
 
+test("prompt echoes the user message as a live message_end（run-activity input 来源）", async () => {
+  const { h, events } = await makeReadyHandle(QoderHandle);
+  await h.prompt("run sleep 60");
+  const user = events.filter((e) => e.type === "message_end").map((e) => e.message)
+    .find((m) => m?.role === "user");
+  assert.equal(user?.content, "run sleep 60");
+  assert.equal(typeof user?.timestamp, "number");
+  await h.dispose();
+});
+
 test("edit call keeps the ACP diff block and attaches a patch the host can draw", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
   stub.notify({
