@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { isValidGitDir, resolveRepoRoot, findNestedRepos, clearResolveCache } from "./resolve.ts";
+import { isValidGitDir, resolveRepoRoot, findNestedRepos, clearResolveCache, isHomeOrAncestor } from "./resolve.ts";
 
 function makeTree() {
   const root = mkdtempSync(path.join(tmpdir(), "aiti-wpa-"));
@@ -70,6 +70,24 @@ test("不存在的目录：findNestedRepos 空数组、resolveRepoRoot null（�
   clearResolveCache();
   assert.deepEqual(findNestedRepos(path.join(ROOT, "nope")), []);
   assert.equal(resolveRepoRoot(path.join(ROOT, "nope-deep", "x")), null);
+});
+
+test("$HOME 及其祖先永不作仓根：homelike 仓被跳过，其下子目录不再归属", () => {
+  clearResolveCache();
+  const fakeHome = path.join(ROOT, "fake-home");
+  const homelike = path.join(fakeHome, "proj");
+  mkdirSync(path.join(homelike, ".git"), { recursive: true });
+  writeFileSync(path.join(homelike, ".git", "HEAD"), "ref: refs/heads/main\n");
+  assert.equal(isHomeOrAncestor(fakeHome, fakeHome), true);
+  assert.equal(isHomeOrAncestor(path.dirname(fakeHome), fakeHome), true);
+  assert.equal(isHomeOrAncestor(path.parse(fakeHome).root, fakeHome), true);
+  assert.equal(isHomeOrAncestor(path.join(fakeHome, "proj"), fakeHome), false);
+  assert.equal(isHomeOrAncestor(path.join(fakeHome, "proj", "sub"), fakeHome), false);
+  // The repo root is exactly $HOME: skipped (walk continues, ends at null); subdirectories are no longer attributed to it
+  assert.equal(resolveRepoRoot(homelike, new Map(), homelike), null);
+  assert.equal(resolveRepoRoot(path.join(homelike, "sub"), new Map(), homelike), null);
+  // Repo below $HOME (normal project): resolved as usual
+  assert.equal(resolveRepoRoot(path.join(homelike, "sub"), new Map(), fakeHome), homelike);
 });
 
 test("清理临时目录", () => {

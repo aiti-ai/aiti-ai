@@ -133,12 +133,25 @@ export async function addAllSafe(store) {
 
 // ---------- store 定位与初始化（§3.1） ----------
 
-/** cwd 是否处于某个合法 git 仓内：向上走查含 HEAD 的 .git 目录 */
+/** $HOME itself or an ancestor of it: never a repo root / trace directory.
+ *  When the home directory (or above) is treated as a project repo, one ls-files call
+ *  enumerates the whole home tree (2026-12-15: a stray ~/.git → a single git scan of 941MB / minutes). */
+export function isHomeOrAncestor(p, home = osHomedir()) {
+  try {
+    const r = pathResolve(p);
+    const h = pathResolve(home);
+    return h === r || h.startsWith(r.endsWith(pathSep) ? r : r + pathSep);
+  } catch {
+    return true; // cannot decide = conservatively protected
+  }
+}
+
+/** Is cwd inside a valid git repo: walk up for a .git dir with HEAD ($HOME and its ancestors don't count) */
 export function repoRootOf(cwd) {
   let dir = pathResolve(cwd);
   for (; ; dir = pathDirname(dir)) {
     const g = pathJoin(dir, ".git");
-    if (existsSync(g) && existsSync(pathJoin(g, "HEAD"))) return dir;
+    if (existsSync(g) && existsSync(pathJoin(g, "HEAD")) && !isHomeOrAncestor(dir)) return dir;
     const parent = pathDirname(dir);
     if (parent === dir) return null; // 走到根仍无 → 无 git（不建仓不追踪，§3.1）
   }
@@ -641,7 +654,8 @@ const DENY_PREFIX = ["/tmp/", "/proc/", "/sys/", "/dev/", "/run/", "/etc/", "/va
 export function looseDenied(dir) {
   try {
     const p = pathResolve(dir);
-    if (p === osHomedir()) return true;
+    // $HOME and root-level system dirs: never create a simple trace there (unbounded tree scan)
+    if (isHomeOrAncestor(p)) return true;
     if (DENY_EXACT.has(p)) return true;
     return DENY_PREFIX.some((pre) => p.startsWith(pre));
   } catch { return true; }

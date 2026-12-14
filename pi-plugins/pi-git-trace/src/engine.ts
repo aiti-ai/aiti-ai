@@ -21,6 +21,8 @@ import { ensureWired, getRecognition, getResolver, isWithinPath, isValidGitDir, 
 import { appendRow, recoverLastOp } from "./ledger.ts";
 import { ledgerFileFor, workspaceConfigFile } from "./paths.ts";
 import { countFilesWithBudget, looseDenied, maintainLooseGitignore } from "./loose.ts";
+import { isHomeOrAncestor } from "../lib/resolve.ts";
+import { addBlacklistEntry, blacklistCovers, readBlacklist, type BlacklistEntry } from "./blacklist.ts";
 import type { CommitMeta, LedgerRow, Phase, StoreFileCounts, StoreHandle, StoreLedgerEntry, WorkspaceWatchConfig } from "./types.ts";
 
 /** 纯读工具白名单：之外的工具（含未识别的自定义工具）一律按会改处理（§3.5） */
@@ -89,6 +91,9 @@ export interface EngineOptions {
   seedCommonIgnores?: boolean;
   /** 是否应用内置系统目录 denylist（默认 true；测试 sandbox 在 /tmp 下时置 false） */
   looseDenylist?: boolean;
+  /** Per-git-call timeout budget in ms (extman trace.gitTimeoutMs; default 5000).
+   *  Timeout = this work-tree is oversized → blacklist the root (and its parents) and stop tracing this session. */
+  gitTimeoutMs?: number;
 }
 
 interface PendingOp {
@@ -185,6 +190,10 @@ export class TraceEngine {
   workspaceConfig: WorkspaceWatchConfig | null = null;
   /** 观测用：每个 op 的台账行（测试/调试） */
   onLedgerRow?: (row: LedgerRow) => void;
+  /** git-trace blacklist (persisted; timeouts / protected dirs; see blacklist.ts) */
+  private blacklist: BlacklistEntry[] = [];
+  /** Roots blacklisted in this session because of a git timeout (in-memory, immediate) */
+  private disabledRoots = new Set<string>();
   /** [P0-3d] 本 turn 参与过 op 的仓（turn_start 重置；flush 收敛用） */
   private turnActiveRoots = new Set<string>();
   /** [P1-1] gitlink 兜底扫描：每 turn 每仓至多一次（turn_start 重置） */
@@ -219,6 +228,7 @@ export class TraceEngine {
     this.initialized = true;
     await ensureWired(); // WP-A lib 就绪则接入正式识别/归属实现
     const resolver = (await import("./recognition.ts")).getResolver();
+    this.blacklist = readBlacklist(this.opts.dataDir);
     let repoRoot = resolver.resolveRepoRoot(this.cwd);
     // §7.2 workspace 配置提前消费（锚定 repoRoot，无 git 则 cwd）：enabled=false → 本工作区彻底不追踪
     // （特大项目性能保护；面板开关实时生效，见 checkWorkspaceSwitch）
@@ -226,6 +236,13 @@ export class TraceEngine {
     if (this.workspaceConfig?.enabled === false) {
       this.noStore = true;
       this.noStoreReason = "workspace-disabled";
+      this.writeSessionState();
+      return;
+    }
+    // Blacklist / protected roots ($HOME and its ancestors): never create a store, never run git (unbounded scan)
+    if (repoRoot && this.rootBlocked(repoRoot)) {
+      this.noStore = true;
+      this.noStoreReason = "git-blacklist";
       this.writeSessionState();
       return;
     }
@@ -293,14 +310,40 @@ export class TraceEngine {
         indexFile: path.join(handle.gitDir, `index-${this.sessionId.replace(/[^a-zA-Z0-9_-]/g, "-")}`),
       })),
     };
+    // Git timeout budget (extman-configurable) + blacklist on timeout: one timeout = oversized work-tree, skip it this session.
+    rt.git.timeoutMs = this.opts.gitTimeoutMs ?? 5000;
+    rt.git.onTimeout = ({ ms, args }) => this.onGitTimeout(rt.handle.root, ms, args);
     this.stores.set(handle.root, rt);
     this.writeSessionState(); // 关注路径面板展示会话识别仓（§7.2 session 级）
     return rt;
   }
 
+  /** Trace-repo git call timed out → blacklist this root (persisted) + disable the store this session. */
+  private onGitTimeout(root: string, ms: number, args: string[]): void {
+    if (this.disabledRoots.has(root)) return; // already handled: one write per root per session
+    this.disabledRoots.add(root);
+    try {
+      this.blacklist = addBlacklistEntry(this.opts.dataDir, root, {
+        reason: "git-timeout",
+        ms,
+        cmd: args.join(" ").slice(0, 200),
+        sessionId: this.sessionId,
+      });
+    } catch { /* persistence failure is non-blocking: the in-memory blacklist still applies */ }
+    this.writeSessionState();
+  }
+
+  /** Whether this root is excluded: $HOME and its ancestors / blacklisted dir and its ancestors / timed out this session. */
+  private rootBlocked(root: string): boolean {
+    if (this.disabledRoots.has(root)) return true;
+    if (isHomeOrAncestor(root)) return true;
+    return blacklistCovers(root, this.blacklist);
+  }
+
   private async ensureSecondary(nestedRoot: string, resident = false): Promise<StoreRuntime> {
     const existing = this.stores.get(nestedRoot);
     if (existing) return existing;
+    if (this.rootBlocked(nestedRoot)) throw new Error("trace: root excluded (blacklist/home)");
     const handle = await ensureStore({
       repoRoot: nestedRoot,
       sessionId: this.sessionId,
@@ -344,7 +387,9 @@ export class TraceEngine {
         noStore: this.noStore,
         noStoreReason: this.noStoreReason,
         tracked: this.tracked,
-        stores: Array.from(this.stores.values()).map((rt) => ({ root: rt.handle.root, role: rt.handle.role })),
+        stores: Array.from(this.stores.values())
+          .filter((rt) => !this.rootBlocked(rt.handle.root))
+          .map((rt) => ({ root: rt.handle.root, role: rt.handle.role })),
         ts: Date.now(),
       }));
     } catch { /* 不阻塞 */ }
@@ -516,6 +561,7 @@ export class TraceEngine {
     for (const rt of this.stores.values()) {
       if (!rt.resident && !hitRoots.has(rt.handle.root)) continue;
       const root = rt.handle.root;
+      if (this.rootBlocked(root)) continue;
       if (!isValidGitDir(rt.handle.gitDir)) {
         // §15 清理自愈：store 被删（面板深清理）→ 重建空仓（beforeBoundary 对缺失仓会静默 null，必须显式检）
         try { await this.rebuildStore(rt); } catch { this.errorCount += 1; continue; }
@@ -539,6 +585,7 @@ export class TraceEngine {
 
   /** 清理自愈：重建（被删/损坏的）追踪仓为全新空仓并替换运行时（ensureStore 幂等建仓） */
   private async rebuildStore(rt: StoreRuntime): Promise<void> {
+    if (this.rootBlocked(rt.handle.root)) return; // blacklisted/home: never recreate
     const h = await ensureStore({
       repoRoot: rt.handle.root,
       sessionId: this.sessionId,
@@ -561,11 +608,13 @@ export class TraceEngine {
    * 无变化 op 零 tag（refs 膨胀止血）。per-gitDir 串行队列保证同仓读改写序列原子化。
    */
 	private async afterBoundary(rt: StoreRuntime, pending: PendingOp, tagBase = String(pending.op)): Promise<StoreLedgerEntry | null> {
+		if (this.rootBlocked(rt.handle.root)) return null;
 		return queueRepo(rt.handle.gitDir, async () => {
 			// [P0-2] 探测门：diff-index --quiet 内容精确（纯 touch 被 refresh 消化，不受
 			// ls-files -m 的 stat 假阳性影响）+ ls-files --others 补 untracked；干净 → 零写。
 			// 疑似变化（1/128/探测失败）→ 枚举取 add 路径走全量（commitOn 的 tree 比较兜底假阳性）。
 			const probe = await rt.git.probeTrackedDirty(rt.handle.branch);
+			if (this.rootBlocked(rt.handle.root)) return null; // probe timed out and blacklisted: skip this store for this op
 			if (probe.status === 0) {
 				const un = await rt.git.tryRun(["ls-files", "--others", "--exclude-standard"]);
 				if (!un.ok || !un.stdout.trim()) return null; // 无变化：零写
@@ -614,8 +663,10 @@ export class TraceEngine {
    * before 引用不在此处读取：after 边界由 after 提交的 parent 推导（见 PendingOp.repos）。
    */
   private async beforeBoundary(rt: StoreRuntime, pending: PendingOp): Promise<void> {
+    if (this.rootBlocked(rt.handle.root)) return;
     return queueRepo(rt.handle.gitDir, async () => {
       const probe = await rt.git.probeTrackedDirty(rt.handle.branch);
+      if (this.rootBlocked(rt.handle.root)) return; // probe timed out and blacklisted: skip this store for this op
       if (probe.status === 0) return; // 无手改：零写（新会话空 index 对既有分支报 1 → 走下方全量=首 op 快照，与现状一致）
       const meta: CommitMeta = {
         op: pending.op,
@@ -863,6 +914,7 @@ export class TraceEngine {
    * 同仓多会话各走各分支、互不干扰（每会话独立 GIT_INDEX_FILE）。
    */
   private async commitOn(rt: StoreRuntime, meta: CommitMeta, summary: string, opts: { pre?: { paths: string[]; skipped: number } } = {}): Promise<string | null> {
+    if (this.rootBlocked(rt.handle.root)) return null;
     const branch = rt.handle.branch;
     // parent commit + parent tree 一次 rev-parse 拿全（两个 rev 一次调用，省一个 fork/边界）。
     // 分支不存在时 git 回显原参数且 exit≠0 → 只认 hex 行；tree 意外缺失时回退单查。
@@ -888,10 +940,17 @@ export class TraceEngine {
       const batch = addPaths.slice(i, i + 500);
       const r = await rt.git.tryRun(["add", "--", ...batch]);
       if (!r.ok) {
+        // Timeout = oversized work-tree: abort the whole op instead of degrading to
+        // per-file adds (each would pay the timeout again).
+        if (r.timedOut || this.rootBlocked(rt.handle.root)) return null;
         // 批次内有 git 无法索引的文件（Windows 保留设备名 nul 等）→ 整批 fatal。
         // 降级逐文件 add：坏文件跳过（计错误数），不拖垮整个追踪提交。
         for (const p of batch) {
-          if (!(await rt.git.tryRun(["add", "--", p])).ok) this.errorCount += 1;
+          const one = await rt.git.tryRun(["add", "--", p]);
+          if (!one.ok) {
+            this.errorCount += 1;
+            if (one.timedOut) return null;
+          }
         }
       }
     }
@@ -945,6 +1004,7 @@ export class TraceEngine {
    * [P0-2] 本函数同时是 after 边界的探测门：输出即 add 路径，空输出 = 无变化。
    */
   private async enumerateCandidates(rt: StoreRuntime): Promise<{ paths: string[]; skipped: number }> {
+    if (this.rootBlocked(rt.handle.root)) return { paths: [], skipped: 0 };
     const paths: string[] = [];
     let skipped = 0;
     const un = await rt.git.tryRun(["ls-files", "--others", "--exclude-standard"]);

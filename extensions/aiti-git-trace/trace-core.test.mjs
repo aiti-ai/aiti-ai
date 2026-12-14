@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, appendFileSync, readdirSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const extDir = dirname(fileURLToPath(import.meta.url)); // 扩展源码目录（fixture 所在）
@@ -24,6 +24,7 @@ import {
   cleanupSessionOps, cleanupWorkspace, lineage,
   forkPreviewOpsByUserEntries, rollbackOpsReversed,
   sessionFileSummary, fileDiffText,
+  isHomeOrAncestor,
 } from "./trace-core.ts";
 import { handleApi } from "./api.ts";
 import ext, { traceService, onTraceOp } from "./index.ts";
@@ -1153,4 +1154,13 @@ test("watch: list/add/remove idempotent dedupe, origin=session, worktree folds",
   watchAdd(configDir, repo, plain);
   const l2 = watchList(configDir, repo);
   assert.equal(l2[0].repoRoot, null);
+});
+
+test("isHomeOrAncestor: $HOME 本身与祖先受保护，子目录不受影响", () => {
+  const home = join(tmpdir(), "fake-home", "user");
+  assert.equal(isHomeOrAncestor(home, home), true);
+  assert.equal(isHomeOrAncestor(dirname(home), home), true);
+  assert.equal(isHomeOrAncestor(parse(home).root, home), true);
+  assert.equal(isHomeOrAncestor(join(home, "workspace"), home), false);
+  assert.equal(isHomeOrAncestor(join(home, "workspace", "repo"), home), false);
 });

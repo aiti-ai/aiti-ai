@@ -5,7 +5,22 @@
  * 合法 `.git` = 目录且含 HEAD（`.git` 是文件 = worktree 指针，按方案视为非仓、继续向上）。
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
+import os from "node:os";
 import * as path from "node:path";
+
+/** $HOME itself or an ancestor of it: never a repo root.
+ *  When the home directory (or above) is treated as a project repo, one ls-files call enumerates
+ *  the whole home tree (2026-12-15: a stray ~/.git → a single git scan of 941MB / minutes).
+ *  A dotfiles repo at ~ is not worth tracking the whole home either. */
+export function isHomeOrAncestor(p: string, home: string = os.homedir()): boolean {
+  try {
+    const r = path.resolve(p);
+    const h = path.resolve(home);
+    return h === r || h.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+  } catch {
+    return true; // cannot decide = conservatively protected
+  }
+}
 
 /** p/.git 是否为合法 git 目录（目录且含 HEAD）。 */
 export function isValidGitDir(p: string): boolean {
@@ -28,6 +43,7 @@ const defaultCache = new Map<string, string>();
 export function resolveRepoRoot(
   p: string,
   cache: Map<string, string> = defaultCache,
+  home: string = os.homedir(),
 ): string | null {
   let cur = path.resolve(p);
   const seen: string[] = [];
@@ -39,7 +55,7 @@ export function resolveRepoRoot(
         return hit;
       }
       seen.push(cur);
-      if (isValidGitDir(cur)) {
+      if (isValidGitDir(cur) && !isHomeOrAncestor(cur, home)) {
         for (const k of seen) cache.set(k, cur);
         return cur;
       }
@@ -57,7 +73,7 @@ export function resolveRepoRoot(
 export function findNestedRepos(dir: string): string[] {
   try {
     return readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name !== ".git" && isValidGitDir(path.join(dir, e.name)))
+      .filter((e) => e.isDirectory() && e.name !== ".git" && !isHomeOrAncestor(path.join(dir, e.name)) && isValidGitDir(path.join(dir, e.name)))
       .map((e) => path.join(dir, e.name))
       .sort();
   } catch {
