@@ -1268,9 +1268,17 @@ export default {
         const tailLabel = mode === "voice-fix" ? "【语音转写】" : "【当前正在输入】";
         const block = [proj ? `【项目现场】${proj}` : "", histStr ? `【历史上下文】\n${histStr}` : "", `${tailLabel}\n${inputText}`].filter(Boolean).join("\n\n");
         const invoke = (ctx as { invokeAI?: (p: any) => Promise<any> }).invokeAI;
-        const res = invoke
-          ? await invoke({ provider: model.provider, modelId: model.modelId, system: sys, messages: [{ role: "user", content: block || inputText }], maxTokens: b.maxTokens, temperature: 0.2, reasoning: mode === "voice-fix" ? "high" : "off", caller: mode === "voice-fix" ? "aiti-ai-input/voice-fix" : "aiti-ai-input/complete", sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined })
-          : await selfInvoke(sys, block || inputText, { ...model, maxTokens: b.maxTokens, reasoning: mode === "voice-fix" ? "high" : "off" }); // core 未升级时兜底直连（dev/prod 兼容）
+        let res: Awaited<ReturnType<typeof selfInvoke>>;
+        try {
+          res = invoke
+            ? await invoke({ provider: model.provider, modelId: model.modelId, system: sys, messages: [{ role: "user", content: block || inputText }], maxTokens: b.maxTokens, temperature: 0.2, reasoning: mode === "voice-fix" ? "high" : "off", caller: mode === "voice-fix" ? "aiti-ai-input/voice-fix" : "aiti-ai-input/complete", sessionId: typeof body.sessionId === "string" ? body.sessionId : undefined })
+            : await selfInvoke(sys, block || inputText, { ...model, maxTokens: b.maxTokens, reasoning: mode === "voice-fix" ? "high" : "off" }); // direct fallback when core has no invokeAI (dev/prod compatible)
+        } catch (e) {
+          // A missing model / provider error is a configuration state, not a server
+          // failure: a 500 here shows up as a network error in the console and the
+          // composer loses its suggestion for every keystroke. Degrade to "no text".
+          return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), text: "" });
+        }
         let text = "";
         let diff: DiffSeg[] = [];
         if (mode === "voice-fix") {

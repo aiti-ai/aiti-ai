@@ -1789,6 +1789,21 @@ function rollbackNpm({
   if (!record || record.channel !== "npm") {
     return { ok: false, phase: "rollback", channel: "npm", code: "record", message: "no npm update has been committed from here" };
   }
+  // The rollback record must describe THIS install: a stale record from an earlier
+  // update used to be executed blindly and swapped the current tree for an ancient
+  // backup (one failed upgrade silently downgraded a working install). The record
+  // is only valid while the tree it produced is still the installed one.
+  const recordedTarget = record.toDir ? realpathOrSelf(record.toDir, realpath) : null;
+  const installedVersion = readPackageVersion(installDir);
+  if (recordedTarget !== installDir || (record.toVersion && installedVersion !== record.toVersion)) {
+    return {
+      ok: false,
+      phase: "rollback",
+      channel: "npm",
+      code: "stale",
+      message: `the recorded rollback (${record.fromVersion} -> ${record.toVersion} at ${record.toDir}) does not match the current install (${installedVersion} at ${installDir}); refusing to touch it`,
+    };
+  }
   if (!exists(record.fromDir) || readPackageVersion(record.fromDir) !== record.fromVersion) {
     return {
       ok: false,
