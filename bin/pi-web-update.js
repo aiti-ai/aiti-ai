@@ -2104,10 +2104,17 @@ function extractGitArchive(repo, commit, destDir, {
 // `--build` / AITI_PIWEB_UPDATE_BUILD override; the repo script is
 // `next build --webpack`, which OOMs on memory-tight hosts (24 needs
 // `next build --turbopack`). The override is recorded in the state file.
-function buildCommand(buildCmd) {
+function buildCommand(buildCmd, { platform = process.platform, env = process.env } = {}) {
   const spec = typeof buildCmd === "string" && buildCmd.trim() ? buildCmd.trim() : "npm run build";
   const [command, ...args] = splitCommandLine(spec);
   if (!command) throw new Error("empty build command");
+  // npm is a .cmd shim on Windows: spawn("npm") without a shell dies with ENOENT
+  // (observed on a Windows task-started host). Resolve it to node + npm-cli.js there,
+  // the same way the install command is resolved.
+  if (command === "npm" && platform === "win32") {
+    const invocation = findNpmInvocation(args, { platform });
+    if (invocation) return { command: invocation.command, args: invocation.args, spec };
+  }
   return { command, args, spec };
 }
 
@@ -2742,27 +2749,49 @@ function recordReferencesInstall(record, installDir, {
   readFile = fs.readFileSync,
   readlink = fs.readlinkSync,
   realpath = fs.realpathSync,
+  spawnSync: spawn = spawnSync,
 } = {}) {
   const pid = Number(record?.pid);
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  if (platform !== "linux") return true;
-  const target = path.resolve(realpathOrSelf(installDir, realpath));
-  try {
-    // /proc/<pid>/cwd is a symlink; reading it as a file fails with EISDIR.
-    const cwd = path.resolve(realpathOrSelf(readlink(`/proc/${pid}/cwd`), realpath));
-    if (cwd === target) return true;
-  } catch {
-    // fall through to the command line
+  if (platform === "linux") {
+    const target = path.resolve(realpathOrSelf(installDir, realpath));
+    try {
+      // /proc/<pid>/cwd is a symlink; reading it as a file fails with EISDIR.
+      const cwd = path.resolve(realpathOrSelf(readlink(`/proc/${pid}/cwd`), realpath));
+      if (cwd === target) return true;
+    } catch {
+      // fall through to the command line
+    }
+    try {
+      const cmdline = readFile(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
+      if (cmdline.includes(target)) return true;
+      // The directory may be reported through a symlinked path; compare realpaths.
+      const resolved = path.resolve(realpathOrSelf(installDir, realpath));
+      return cmdline.includes(resolved);
+    } catch {
+      // The process vanished (stale record) or /proc is restricted: blocking is
+      // the safe side — the caller still gets a clear message.
+      return true;
+    }
   }
+  // win32 / darwin: a machine hosts several installs (npm global, release
+  // archive, checkouts) and an upgrade of one must not be blocked by another.
+  // Read the process command line when the platform offers it; when nothing
+  // comes back (process gone, restricted), blocking stays the safe side.
+  const target = path.resolve(realpathOrSelf(installDir, realpath));
+  const fold = (s) => (platform === "win32" ? s.toLowerCase() : s);
   try {
-    const cmdline = readFile(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
-    if (cmdline.includes(target)) return true;
-    // The directory may be reported through a symlinked path; compare realpaths.
-    const resolved = path.resolve(realpathOrSelf(installDir, realpath));
-    return cmdline.includes(resolved);
+    let cmdline = "";
+    if (platform === "win32") {
+      const r = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+      cmdline = String(r?.stdout || "");
+    } else {
+      const r = spawn("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 10000 });
+      cmdline = String(r?.stdout || "");
+    }
+    if (!cmdline.trim()) return true;
+    return fold(cmdline).includes(fold(target));
   } catch {
-    // The process vanished (stale record) or /proc is restricted: blocking is
-    // the safe side — the caller still gets a clear message.
     return true;
   }
 }
