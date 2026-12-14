@@ -262,6 +262,10 @@ export interface ExtCoreApi {
   getRunningSessionIds(): Promise<string[]>;
   /** Attached (alive, possibly idle) rpc session ids — disk-write guards must include these. */
   getAliveSessionIds(): Promise<string[]>;
+  /** Ids of live agent processes from the shared on-disk registry (agent-starter), across
+   *  pi-web instances. A detached agent can outlive its in-process handle, so disk-mutation
+   *  guards (archive/move) must include these too. Optional for older cores. */
+  getHostedAgentSessionIds?(): Promise<string[]>;
   /** Actively release an alive-but-idle rpc session (clear the handle before touching disk on
    *  explicit user archive/delete). Running sessions are untouched (returns "running"); externally
    *  held ones such as a TUI bridge return "missing".

@@ -828,6 +828,32 @@ test("move still rejects when stopAliveSession fails to release (still-alive)", 
   }
 });
 
+test("move rejects while a detached agent process still owns the session (hosted id)", async () => {
+  // The process is not an rpc wrapper of this instance (an idle handle was released),
+  // so only the shared on-disk registry knows it is still writing the file.
+  const dir = mkdtempSync(join(tmpdir(), "sm-mv-"));
+  const { writeFileSync } = await import("fs");
+  try {
+    const now = new Date().toISOString();
+    const sPath = join(dir, "sess.jsonl");
+    writeFileSync(sPath, JSON.stringify({ type: "session", version: 3, id: "mv3-id", timestamp: now, cwd: "/old" }) + "\n");
+    const core = {
+      async listSessions() { return [{ id: "mv3-id", path: sPath, cwd: "/old", modified: now }]; },
+      async getRunningSessionIds() { return []; },
+      async getAliveSessionIds() { return []; },
+      async getHostedAgentSessionIds() { return ["mv3-id"]; },
+      async stopAliveSession() { return "missing"; },
+      async getHomeDir() { return dir; },
+    };
+    const ctx = { configDir: cfgOf(dir), path: ["move"], searchParams: new URLSearchParams(), core };
+    const r = await api(req("http://x/", "POST", { sessionId: "mv3-id", cwd: dir }), ctx);
+    assert.equal(r.status, 409);
+    assert.ok(existsSync(sPath), "file untouched");
+  } finally {
+    await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
+  }
+});
+
 test("merged sessions: placeholder registry backfills extId/agent for orphan placeholder rows (zcode double-row fix)", async () => {
   // configDir nested one level deeper so dirname(configDir) is a writable scratch root
   // holding external-session-placeholders.json (mirrors ~/.pi/web/data layout).

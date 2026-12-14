@@ -43,6 +43,8 @@ export interface ExtCoreLike {
   getRunningSessionIds(): Promise<string[]>;
   /** Attached (alive, possibly idle) rpc sessions — optional for old cores; guards fall back to running-only. */
   getAliveSessionIds?(): Promise<string[]>;
+  /** Live agent processes from the shared on-disk registry (detached subprocesses outlive their handles). */
+  getHostedAgentSessionIds?(): Promise<string[]>;
   /** Actively release an alive-but-idle rpc session (optional — old cores keep the original guard).
    *  Running sessions are never touched (returns "running"); externally held ones return "missing".
    *  opts.force: bound the graceful shutdown, then destroy a wedged idle handle (an idle handle
@@ -56,6 +58,11 @@ export async function guardedSessionIds(core: ExtCoreLike): Promise<Set<string>>
   try {
     for (const id of (await core.getAliveSessionIds?.()) ?? []) guarded.add(id);
   } catch { /* old core without the API → running-only guard */ }
+  // Detached agent processes are not rpc wrappers of this instance: the shared
+  // on-disk registry is the only cross-instance proof they still own their file.
+  try {
+    for (const id of (await core.getHostedAgentSessionIds?.()) ?? []) guarded.add(id);
+  } catch { /* registry unreadable → keep the in-process guard */ }
   return guarded;
 }
 
@@ -220,10 +227,7 @@ export async function runArchive(
   }
   const asAsked = (bare: string): string => toAsked.get(bare) ?? bare;
   const running = new Set(await core.getRunningSessionIds());
-  let alive = new Set(running);
-  try {
-    for (const id of (await core.getAliveSessionIds?.()) ?? []) alive.add(id);
-  } catch { /* old core without the API → running-only guard */ }
+  let alive = await guardedSessionIds(core);
   // 用户显式归档（ids 分支）：对话已结束、仅 handle 挂载（alive 且非 running）的会话
   // 先释放 handle 再归档——不让用户先手动关页面。真运行中的不碰（留在守卫 → skipped）；
   // 自动归档（无 ids）保持原守卫不动。
@@ -236,10 +240,7 @@ export async function runArchive(
       }
     }
     // shutdown 异步完成后 wrapper 已退出 registry → 重取守卫集（释放成功的自然消失）
-    alive = new Set(await core.getRunningSessionIds());
-    try {
-      for (const id of (await core.getAliveSessionIds?.()) ?? []) alive.add(id);
-    } catch { /* old core */ }
+    alive = await guardedSessionIds(core);
   }
   let candidates: ArchiveCandidate[] = collectCandidates(
     sessions.map((s) => ({ id: s.id, cwd: s.cwd, modified: s.modified, path: s.path })),
