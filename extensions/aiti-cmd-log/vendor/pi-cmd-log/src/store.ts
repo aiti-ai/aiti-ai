@@ -20,6 +20,12 @@ export interface TeeLog {
   bytes: number;
 }
 
+/** A file the command redirected its own output into, persisted into outputs/. */
+export interface RedirectLog extends TeeLog {
+  /** Where the command wrote it (e.g. /tmp/build.log); the copy above outlives it. */
+  source: string;
+}
+
 export interface CmdLogEntry {
   ts: string;
   sessionId: string;
@@ -36,6 +42,8 @@ export interface CmdLogEntry {
   durationMs?: number;
   truncated: boolean;
   teeLogs: TeeLog[];
+  /** Copies of the command's own output-redirect files (`cmd > log`), in command order. */
+  redirectLogs?: RedirectLog[];
   /** pi's own temp file with the full output, when it truncated. */
   piTempFile?: string;
   /** Persistent copy of piTempFile made by this plugin. */
@@ -159,6 +167,8 @@ export interface LiveEntry {
   command: string;
   wrapped: string;
   teePaths: string[];
+  /** Output-redirect files of the command (`cmd > log`), read live while it runs. */
+  redirectPaths?: string[];
 }
 
 const LIVE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -214,6 +224,12 @@ export function plannedPersistPath(toolCallId: string): string {
   return join(outputsDir(), `pi-${Date.now().toString(36)}-${hash}.log`);
 }
 
+/** Persistent copy path for the seq-th output-redirect file of one command. */
+export function plannedRedirectPath(toolCallId: string, seq: number): string {
+  const hash = createHash("sha1").update(`${toolCallId}:${seq}`).digest("hex").slice(0, 12);
+  return join(outputsDir(), `redirect-${Date.now().toString(36)}-${hash}.log`);
+}
+
 /** Copy pi's temp file; failures are swallowed (the index still points at the source). */
 export async function copyPiTempFile(src: string, dest: string): Promise<void> {
   try {
@@ -222,6 +238,28 @@ export async function copyPiTempFile(src: string, dest: string): Promise<void> {
   } catch {
     /* best effort: /tmp may already be gone, disk may be full */
   }
+}
+
+/**
+ * Persist the command's own output-redirect files into outputs/ (the originals
+ * may live in /tmp and vanish). Missing or unreadable sources are skipped; a
+ * failed copy keeps the original path so the log is still readable now.
+ */
+export async function persistRedirectLogs(toolCallId: string, sources: string[]): Promise<RedirectLog[]> {
+  const out: RedirectLog[] = [];
+  for (const [i, source] of sources.entries()) {
+    const st = await fsp.stat(source).catch(() => null);
+    if (!st?.isFile()) continue;
+    const dest = plannedRedirectPath(toolCallId, i);
+    try {
+      await fsp.copyFile(source, dest);
+      await fsp.chmod(dest, FILE_MODE);
+      out.push({ path: dest, bytes: st.size, source });
+    } catch {
+      out.push({ path: source, bytes: st.size, source });
+    }
+  }
+  return out;
 }
 
 export async function statTeeLogs(paths: string[]): Promise<TeeLog[]> {

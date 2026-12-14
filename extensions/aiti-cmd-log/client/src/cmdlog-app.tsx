@@ -165,7 +165,7 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
 
   useEffect(() => { setActive(0); load(0); }, [props.session, props.toolCallId]);
 
-  const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
+  const sourceLabel = data ? (data.source === "tee" ? tr("cl.full.sourceLive") : data.source === "redirect" ? tr("cl.full.sourceRedirect") : data.source === "preview" ? tr("cl.full.sourceMemory") : tr("cl.full.sourceIndex")) : "";
   const files = groupSegments(Array.isArray(data?.segments) ? data.segments : []);
   const current = files.length ? files[Math.min(active, files.length - 1)] : null;
   return (
@@ -478,6 +478,7 @@ function Panel(props: { visible?: boolean }) {
           <span style={c.isError ? S.err : S.ok}>{`exit ${c.exitCode ?? "?"}`}</span>
           {c.durationMs != null ? <span>{`${c.durationMs}ms`}</span> : null}
           {c.hasTee ? <span style={S.badge as any}>{`${tr("cl.tee", "tee")} ${fmtBytes(c.teeBytes)}`}</span> : null}
+          {c.hasRedirect ? <span style={S.badge as any}>{`${tr("cl.redirect", "redirect")} ${fmtBytes(c.redirectBytes)}`}</span> : null}
           {c.truncated ? <span style={S.badge as any}>{tr("cl.truncated", "truncated")}</span> : null}
           <span>{fmtTime(c.ts)}</span>
         </div>
@@ -756,8 +757,9 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   const st = ref.current;
   const sourceLabel = meta
     ? meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
-      : meta.source === "pi-temp" || meta.source === "index" ? tr("cl.full.sourceIndex")
-        : tr("cl.full.sourceMemory")
+      : meta.source === "redirect" ? tr("cl.full.sourceRedirect")
+        : meta.source === "pi-temp" || meta.source === "index" ? tr("cl.full.sourceIndex")
+          : tr("cl.full.sourceMemory")
     : "";
   return (
     <>

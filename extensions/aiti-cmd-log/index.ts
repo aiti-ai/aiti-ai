@@ -155,6 +155,8 @@ async function listCommands(sessionId: string) {
     truncated: e.truncated,
     hasTee: Array.isArray(e.teeLogs) && e.teeLogs.length > 0,
     teeBytes: (e.teeLogs ?? []).reduce((sum, t) => sum + (t.bytes || 0), 0),
+    hasRedirect: Array.isArray(e.redirectLogs) && e.redirectLogs.length > 0,
+    redirectBytes: (e.redirectLogs ?? []).reduce((sum, r) => sum + (r.bytes || 0), 0),
     savedOutput: e.savedOutput,
     preview: String(e.outputPreview ?? "").slice(0, 400),
   }));
@@ -211,6 +213,7 @@ async function readOutput(sessionId: string, toolCallId: string, offset: number,
   const teePaths = (entry.teeLogs ?? []).map((t) => t.path);
   for (const [source, paths] of [
     ["tee", teePaths],
+    ["redirect", (entry.redirectLogs ?? []).map((r) => r.path)],
     ["pi-temp", [entry.savedOutput, entry.piTempFile].filter(Boolean) as string[]],
   ] as const) {
     if (!paths.length) continue;
@@ -300,6 +303,7 @@ export default {
         "cl.output": "Output",
         "cl.loadMore": "Load more",
         "cl.tee": "tee capture",
+        "cl.redirect": "redirect capture",
         "cl.preview": "preview",
         "cl.truncated": "truncated",
         "cl.refresh": "Refresh",
@@ -319,6 +323,7 @@ export default {
         "cl.full.moreEarlier": "Load earlier",
         "cl.full.download": "Download the full log",
         "cl.full.sourceLive": "live tee capture",
+        "cl.full.sourceRedirect": "redirected log (the command's own > file)",
         "cl.full.sourceIndex": "on-disk archive",
         "cl.full.sourceMemory": "memory rolling window (no disk copy)",
         "cl.full.apiMissing": "Full log not found — it may not have been captured (plugin absent, or the command was conservatively skipped), or it has been cleaned up",
@@ -337,6 +342,7 @@ export default {
         "cl.output": "输出",
         "cl.loadMore": "加载更多",
         "cl.tee": "tee 全量",
+        "cl.redirect": "重定向捕获",
         "cl.preview": "预览",
         "cl.truncated": "已截断",
         "cl.refresh": "刷新",
@@ -356,6 +362,7 @@ export default {
         "cl.full.moreEarlier": "加载较早内容",
         "cl.full.download": "下载完整日志",
         "cl.full.sourceLive": "tee 实时捕获",
+        "cl.full.sourceRedirect": "重定向日志（命令自写的 > 文件）",
         "cl.full.sourceIndex": "磁盘存档",
         "cl.full.sourceMemory": "内存滚动窗（无磁盘全量）",
         "cl.full.apiMissing": "未找到完整日志：可能当时未捕获（插件未装或命令被保守跳过），或已过保留期被清理",
@@ -386,6 +393,7 @@ export default {
         if (!entry) return json({ ok: false, error: "entry not found" }, 404);
         const paths: string[] = [];
         for (const t of entry.teeLogs ?? []) if (t.path && existsSync(t.path)) paths.push(t.path);
+        for (const r of entry.redirectLogs ?? []) if (r.path && existsSync(r.path)) paths.push(r.path);
         if (entry.savedOutput && existsSync(entry.savedOutput)) paths.push(entry.savedOutput);
         else if (entry.piTempFile && existsSync(entry.piTempFile)) paths.push(entry.piTempFile);
         const safeId = toolCallId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 60);
