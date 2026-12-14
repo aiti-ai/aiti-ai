@@ -22,6 +22,7 @@ import {
   type Platform,
   type UserBindingLike,
 } from "./bindings-diff";
+import { presetBindings, type KeymapStyle } from "./keymap-presets";
 
 export { diffBindings, isBrowserReserved, mergeBindings, specFromEvent };
 export type { BindingDiffRow, EffectiveBinding, UserBindingLike };
@@ -107,6 +108,9 @@ const WORDS: Record<string, [string, string]> = {
   shadowed: ["shadowed", "被覆盖"],
   noConflicts: ["No conflicting shortcuts", "没有冲突的快捷键"],
   preset: ["Preset", "预设"],
+  presetBoth: ["Both keymaps", "双套键位"],
+  presetVscode: ["VS Code keymap", "VS Code 键位"],
+  presetIdea: ["IDEA keymap", "IDEA 键位"],
   helpTitle: ["Shortcuts that work right now", "当前可用的快捷键"],
   helpHint: ["Search by action or key", "按动作或键位搜索"],
   helpEmpty: ["No shortcut is active here", "这里没有可用的快捷键"],
@@ -151,15 +155,10 @@ const CATEGORY_TITLES: Record<string, [string, string]> = {
 };
 
 /**
- * Shipped keymap packs. A preset is nothing but a user-layer document, so a new
- * pack is one entry here (or an import — that needs no release at all). Real
- * VS Code / Emacs packs only become meaningful once the action set grows; a
- * fabricated mapping would be worse than none.
+ * The shipped keymap packs live in `keymap-presets.ts`: a preset is a user-layer
+ * document, so a new pack is one entry there (or an import — that needs no
+ * release at all).
  */
-const PRESETS: Array<{ id: string; label: [string, string]; bindings: UserBindingLike[] }> = [
-  { id: "default", label: ["Shipped defaults", "内置默认"], bindings: [] },
-];
-
 function displayTitle(action: ActionLike): string {
   const known = CORE_ACTION_TITLES[action.id];
   if (known) return isZh() ? known[1] : known[0];
@@ -484,6 +483,25 @@ function PanelBody() {
     void save(candidate, enabled);
   };
 
+  // A keymap style is a whole-layer choice: it replaces the user layer with one
+  // style's chords (plus removals for the other style's shipped aliases). The
+  // preview shows exactly what would be lost before anything is written.
+  const applyPreset = (style: KeymapStyle) => {
+    const candidate: UserBindingLike[] = [];
+    for (const { command, key } of presetBindings(style)) {
+      const removal = kb?.removalFor?.(command, key);
+      if (removal) candidate.push({ command: `-${command}`, ...removal } as UserBindingLike);
+      candidate.push({ command, key });
+    }
+    openPreview({
+      title: style === "both" ? w("presetBoth") : style === "vscode" ? w("presetVscode") : w("presetIdea"),
+      candidate,
+      enabled: doc.enabled,
+      merge: false,
+      fromFile: false,
+    });
+  };
+
   const exportDoc = () => {
     const blob = new Blob([JSON.stringify({ version: 1, enabled: doc.enabled, bindings: doc.bindings }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -521,20 +539,25 @@ function PanelBody() {
           {w("enabled")}
         </label>
         <span style={{ flex: 1 }} />
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            style={ST.btn}
-            title={`${w("preset")}: ${preset.label[0]}`}
-            onClick={() => openPreview({
-              title: isZh() ? preset.label[1] : preset.label[0],
-              candidate: preset.bindings,
-              enabled: doc.enabled,
-              merge: false,
-              fromFile: false,
-            })}
-          >{w("resetAll")}</button>
-        ))}
+        <select
+          style={{ ...ST.input, flex: "0 0 auto", width: 148 }}
+          value=""
+          title={w("preset")}
+          onChange={(event) => {
+            const style = event.target.value as KeymapStyle;
+            if (style) applyPreset(style);
+          }}
+        >
+          <option value="">{w("preset")}…</option>
+          <option value="both">{w("presetBoth")}</option>
+          <option value="vscode">{w("presetVscode")}</option>
+          <option value="idea">{w("presetIdea")}</option>
+        </select>
+        <button
+          style={ST.btn}
+          title={w("resetAll")}
+          onClick={() => openPreview({ title: w("resetAll"), candidate: [], enabled: doc.enabled, merge: false, fromFile: false })}
+        >{w("resetAll")}</button>
         <button style={ST.btn} onClick={exportDoc}>{w("export")}</button>
         <button style={ST.btn} onClick={() => fileRef.current?.click()}>{w("import")}</button>
         <input
