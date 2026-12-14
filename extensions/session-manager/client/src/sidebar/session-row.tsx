@@ -266,7 +266,36 @@ function SessionItem({
     setConfirmDelete(false);
   }, []);
 
-  const handleContextMenu = useCallback((e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void }) => {
+  // Shared by the ⋮ button and right-click: one item list, one opener. The
+  // trigger element is captured synchronously (React nulls currentTarget after
+  // the handler; the lazy chunk resolves later). Right-click passes the pointer
+  // as the anchor; the ⋮ passes its click position (the button).
+  const openRowMenuAt = useCallback((clientX: number, clientY: number, trigger: HTMLElement | null) => {
+    if (!trigger) return;
+    const isPi = !session.agent || session.agent === "pi";
+    const pin = onTogglePin ? { pinned: !!isPinned, onToggle: onTogglePin } : undefined;
+    const canRename = !isPi && session.canRename === true;
+    const anchor = () => document.querySelector<HTMLElement>(`[data-sm-session-row="${CSS.escape(session.id)}"]`);
+    void menuChunk().then(([rm, md]) => {
+      rm.openRowMenu(isPi
+        ? rm.buildLivePiRowMenuItems({
+          sess: session,
+          running: !!isRunning,
+          startRename: () => startRename({ stopPropagation() {} }),
+          onMove: () => md.showMoveDialog(session),
+          pin,
+          extras: { anchor },
+        })
+        : rm.buildExtRowMenuItems({
+          sess: session,
+          pin,
+          ...(canRename ? { startRename: () => startRename({ stopPropagation() {} }) } : {}),
+          extras: { anchor },
+        }), trigger, { x: clientX, y: clientY });
+    });
+  }, [session, isPinned, isRunning, onTogglePin, startRename]);
+
+  const handleContextMenu = useCallback((e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void; currentTarget?: EventTarget | null }) => {
     const handled = dispatchSessionRowContextMenu({
       id: session.id,
       path: session.path,
@@ -276,10 +305,17 @@ function SessionItem({
       clientY: e.clientY,
       refresh: () => { onRenamed?.(); },
     });
-    if (!handled) return;
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    // Unclaimed: the row's own full menu at the pointer (same items as the ⋮).
     e.preventDefault();
     e.stopPropagation();
-  }, [onRenamed, session.cwd, session.id, session.name, session.path]);
+    const self = e.currentTarget;
+    openRowMenuAt(e.clientX, e.clientY, self instanceof HTMLElement ? self : null);
+  }, [onRenamed, openRowMenuAt, session.cwd, session.id, session.name, session.path]);
 
   // Keyboard: Enter/Space opens the session, ← folds a row with children and →
   // unfolds it, ↑/↓ walk the visible rows (↑ on the first goes to the search
@@ -597,31 +633,7 @@ function SessionItem({
                 title={t("sm.more") ?? "更多操作"}
                 onClick={(e) => {
                   e.stopPropagation();
-                  // 同步捕获触发元素：React 合成事件在 handler 返回后会把 currentTarget 置 null，
-                  // 动态 import 的异步回调里再访问 e.currentTarget 会拿到 null（getBoundingClientRect 崩溃）。
-                  const trigger = e.currentTarget;
-                  const isPi = !session.agent || session.agent === "pi";
-                  void menuChunk().then(([rm, md]) => {
-                    const pin = onTogglePin ? { pinned: !!isPinned, onToggle: onTogglePin } : undefined;
-                    // pi-only entries (auto-name/move/detach) address the host's pi
-                    // session file; a composite `<agent>:<sid>` row makes them 404 — ext rows
-                    // get the shared read-only/export actions instead. Rename is offered only
-                    // when the source persists names itself (row.canRename, custom-title).
-                    const canRename = !isPi && session.canRename === true;
-                    rm.openRowMenu(isPi
-                      ? rm.buildLivePiRowMenuItems({
-                        sess: session,
-                        running: !!isRunning,
-                        startRename: () => startRename({ stopPropagation() {} }),
-                        onMove: () => md.showMoveDialog(session),
-                        pin,
-                      })
-                      : rm.buildExtRowMenuItems({
-                        sess: session,
-                        pin,
-                        ...(canRename ? { startRename: () => startRename({ stopPropagation() {} }) } : {}),
-                      }), trigger);
-                  });
+                  openRowMenuAt(e.clientX, e.clientY, e.currentTarget);
                 }}
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
