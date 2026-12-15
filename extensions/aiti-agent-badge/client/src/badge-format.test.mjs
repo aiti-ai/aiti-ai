@@ -5,14 +5,15 @@
  * one-line chips. These are display rules with real edge cases: a Windows install path
  * arrives with backslashes, a directory may be reported with a trailing separator, an
  * untranslated kind must not leak its key name into the UI, and a start older than a day
- * has to say which day it was.
+ * has to say which day it was. The panel's height cap is pinned too: it must grow with the
+ * content and only clamp to the viewport when the content cannot fit.
  *
  * Run: node --experimental-strip-types --test extensions/aiti-agent-badge/client/src/badge-format.test.mjs
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { dirKindLabel, fmtBytes, fmtDuration, lastSegment, startClock } = await import("./badge-format.ts");
+const { dirKindLabel, fmtBytes, fmtDuration, lastSegment, panelMaxHeight, startClock } = await import("./badge-format.ts");
 
 test("fmtDuration picks one unit pair and never shows a trailing zero tail", () => {
   assert.equal(fmtDuration(0), "0s");
@@ -60,4 +61,17 @@ test("startClock shows the time of day today and the date for an older start", (
   const older = startClock(startedAt, startedAt + 3 * 86_400_000);
   assert.match(older, /\d{2}[\/-]\d{2}/, "a start days ago carries its date");
   assert.match(older, /\d{2}:\d{2}/);
+});
+
+test("panelMaxHeight grows with the content and only clamps to the viewport when needed", () => {
+  // Not measured yet: the panel keeps its static fallback cap.
+  assert.equal(panelMaxHeight(0, 900), null);
+  // Content fits: the cap is the content height itself, so no scrollbar appears.
+  assert.equal(panelMaxHeight(805, 900), 805);
+  // Content taller than the viewport: clamp to the viewport minus margins.
+  assert.equal(panelMaxHeight(1200, 900), 876);
+  // A tiny viewport never collapses the panel below its usable floor.
+  assert.equal(panelMaxHeight(1200, 200), 240);
+  // Custom margins are honored (mobile sheets use their own inset).
+  assert.equal(panelMaxHeight(1200, 900, 0), 900);
 });
