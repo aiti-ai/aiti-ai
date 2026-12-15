@@ -87,6 +87,14 @@ export function subscribeSession(cb: (snap: SessionSnapshot) => void): (() => vo
   try { return svc?.subscribe?.(cb) ?? null; } catch { return null; }
 }
 
+/** appendComposerText(text): append to the composer without sending (host ctx.appendText).
+ *  Returns false on old hosts without the capability, so callers can fall back. */
+export function appendComposerText(text: string): boolean {
+  const fn = _ctx?.appendText as ((t: string) => void) | undefined;
+  if (typeof fn !== "function") return false;
+  try { fn(text); return true; } catch { return false; }
+}
+
 /** getExtService(name): another extension's registered client service (undefined when absent). */
 export function getExtService<T = unknown>(name: string): T | undefined {
   const fn = _ctx?.getExtService as ((name: string) => T | undefined) | undefined;
