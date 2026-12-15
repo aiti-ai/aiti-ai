@@ -20,7 +20,8 @@ Category: Interface · Tags: `search` · `quick-open` · `command-palette` · `p
 ## What it does
 
 - **One entry**: `Ctrl+P` / `⌘P` (host registry, rebindable in Keyboard Shortcuts) or the
-  IDEA-style double `Shift` gesture.
+  IDEA-style double `Shift` gesture; on touch devices the App Center command
+  `Search Everywhere` opens it without a keyboard.
 - **Ranges and prefixes are one state**: `>` commands, `/` files, `s ` sessions, `d ` documents,
   `w ` work items (CodeHub), `?` help; the range chips and `Tab` write the same prefix.
 - **Providers are a public service**: `aiti-search-everywhere.providers` (`register / list /
