@@ -11,6 +11,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiUrl, extSvc, regSvc, getCtx, t as ti, srvFix } from "./host-shim";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { currentUiLocale } from "@aiti-ai/ext-shared/ext-display-names";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
@@ -4502,6 +4503,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       <div style={{ display: "grid", gap: 8, gridTemplateColumns: "minmax(0, 1fr)" }}>
         {freeItems.map((it: any) => {
           const busy = freeBusy === it.id + ":install" || freeBusy === it.id + ":update" || freeBusy === it.id + ":remove";
+          // Central catalog is authored in Chinese; English UI prefers the optional per-locale overrides.
+          const lo = currentUiLocale() === "en" ? (it.i18n && it.i18n.en) || null : null;
+          const fdesc = (lo && lo.desc) || it.desc;
+          const fnote = (lo && lo.note) || it.note;
+          const fmodels = Array.isArray(lo && lo.models) && lo.models.length ? lo.models : it.models;
           return (
             <div key={it.id} className="amw-card" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", flexWrap: "wrap" }}>
               <Ic size={18} paths={ICONS.gift} />
@@ -4512,11 +4518,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                     ? <span style={{ marginLeft: 8, fontSize: 11, color: "var(--ok, #16a34a)", border: "1px solid rgba(22,163,74,.35)", borderRadius: 999, padding: "1px 8px" }}>{ti("mw.tx.168")}</span>
                     : null}
                 </div>
-                {it.desc ? <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2, overflowWrap: "anywhere" }}>{it.desc}</div> : null}
-                {it.note ? <div style={{ fontSize: 11, opacity: 0.6, marginTop: 2, overflowWrap: "anywhere" }}>{it.note}</div> : null}
-                {Array.isArray(it.models) && it.models.length > 0 && (
+                {fdesc ? <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2, overflowWrap: "anywhere" }}>{fdesc}</div> : null}
+                {fnote ? <div style={{ fontSize: 11, opacity: 0.6, marginTop: 2, overflowWrap: "anywhere" }}>{fnote}</div> : null}
+                {Array.isArray(fmodels) && fmodels.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
-                    {it.models.map((m: string, i: number) => (
+                    {fmodels.map((m: string, i: number) => (
                       <span key={i} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "rgba(127,127,127,.09)", border: "1px solid rgba(127,127,127,.18)", opacity: m.startsWith("…") ? 0.55 : 0.85, maxWidth: "100%", flexShrink: 0, overflowWrap: "anywhere" }}>{m}</span>
                     ))}
                   </div>
