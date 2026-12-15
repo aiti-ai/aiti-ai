@@ -5,8 +5,8 @@ Full command output logging for pi bash tool calls.
 When a command pipes into a filtering command (`tail`, `head`, `grep`, …),
 the discarded part of the stream never reaches the terminal, the session
 transcript, or pi's truncation temp file; when it redirects its own output
-into a file (`build > log`), that output never reaches the tool at all.
-This extension preserves both:
+into a file (`build > log`) or into `/dev/null`, that output never reaches the
+tool at all. This extension preserves all of it:
 
 - **tee capture** — `cat x | tail -10` is rewritten to
   `cat x | tee <log> | tail -10` before execution, so the full stream lands on
@@ -22,11 +22,18 @@ This extension preserves both:
   (`build > log 2>&1`, `2>> err.log`, `&> all.log`), the target is recorded in
   the live registry (followable while running) and a copy is persisted into the
   store at the end. fd duplications (`2>&1`), input redirects and device sinks
-  (`/dev/null`) are ignored; a target with an unresolved expansion (`$OUT/x`)
-  is skipped. A literal `cd` in the same command moves relative targets
-  (`cd build && make > out.log` keeps `build/out.log`); subshells and
-  `$(...)` keep their `cd` to themselves, and after an unresolvable `cd`
-  (`cd $DIR`) relative targets are skipped rather than guessed.
+  other than `/dev/null` (`/dev/stdout`, …) are ignored; a target with an
+  unresolved expansion (`$OUT/x`) is skipped. A literal `cd` in the same
+  command moves relative targets (`cd build && make > out.log` keeps
+  `build/out.log`); subshells and `$(...)` keep their `cd` to themselves, and
+  after an unresolvable `cd` (`cd $DIR`) relative targets are skipped rather
+  than guessed.
+- **/dev/null capture** — output redirects to `/dev/null` (any fd: `> /dev/null`,
+  `2>/dev/null`, `&> /dev/null`) are rerouted through one shared fd drained by
+  the same bounded tee, so the discarded output stays on disk under the usual
+  per-file cap. The fd is opened once per bash call (a loop body only
+  duplicates it), the command's exit status is untouched, and input redirects
+  (`< /dev/null`) are left alone.
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,
@@ -130,6 +137,27 @@ untouched (they are still indexed; `wrapped === command` marks them). Command
 substitution and backticks are supported: unbash reports absolute positions,
 so the tee lands at the right offset inside `$(...)` / backticks. Output can
 contain secrets; the store is readable by the local user only.
+
+## Known capture gaps
+
+Only what reaches a capture point is kept: the stream upstream of a
+pipeline's first filter stage, a file the command redirects its own output
+into, or a managed log replacing an output redirect to `/dev/null`. What is
+still not captured:
+
+- **Input** redirects from `/dev/null` (`cmd < /dev/null`) — nothing is
+  written, so there is nothing to keep.
+- **Other device sinks** (`cmd > /dev/stdout`, `2> /dev/stderr`,
+  `> /dev/tty`, `> /dev/full`) are left alone: only `/dev/null` is rewritten.
+- **`/dev/null` behind a variable** (`$NULL`, `"$DEV_NULL"`) or produced by a
+  construct the parser cannot resolve is not recognized (no guessing).
+- **Commands that do not parse cleanly** are never rewritten (conservative
+  policy); their `/dev/null` output is lost as before.
+
+A managed `/dev/null` log is written by the same bounded tee as a pipe capture
+(`PI_CMD_LOG_MAX_TEE_BYTES`, default 100 MiB, header included), so a runaway
+loop cannot fill the disk: the tee stops writing at the cap but keeps
+draining, and the command never sees SIGPIPE.
 
 ## Viewer
 
