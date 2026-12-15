@@ -42,11 +42,11 @@ export function buildChangedDirs(files: any[], cwd?: string) {
 
 export interface FolderList { entries: any[]; parentPath: string | null; }
 export async function fetchListRaw(apiUrlFn: (p: string) => string, dirPath: string, showIgnored?: boolean): Promise<FolderList> {
-  const res = await fetch(apiUrlFn(showIgnored ? "/api/files/get?hidden=1" : "/api/files/get"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: dirPath, type: "list" }) });
+  const res = await fetch(apiUrlFn(showIgnored ? "/api/files/get?hidden=1&meta=1" : "/api/files/get?meta=1"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: dirPath, type: "list" }) });
   if (!res.ok) throw new Error("HTTP "+res.status);
   const d = await res.json();
   return {
-    entries: (d.entries||[]).map((e: any)=>({ name:e.name, fullPath:joinPath(dirPath, e.name), isDir:e.isDir, size:e.size, ignored:!!e.ignored || e.hidden==="ignored", children:e.isDir?[]:undefined, loaded:!e.isDir })),
+    entries: (d.entries||[]).map((e: any)=>({ name:e.name, fullPath:joinPath(dirPath, e.name), isDir:e.isDir, size: typeof e.size==="number" ? e.size : 0, modified: typeof e.modified==="string" ? e.modified : "", ignored:!!e.ignored || e.hidden==="ignored", children:e.isDir?[]:undefined, loaded:!e.isDir })),
     // 可上溯的父目录：后端返回 parentPath 时以其为边界（null = 已到可浏览边界）；
     // 旧后端未返回该字段则回退 dirOf（保持旧「尽量向上」行为）。「上一个目录」按钮据此显隐。
     parentPath: ("parentPath" in d) ? (d.parentPath == null ? null : d.parentPath) as string | null : dirOf(dirPath),

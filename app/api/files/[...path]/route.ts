@@ -21,6 +21,7 @@ import {
   getVideoMime,
 } from "@/lib/file-types";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
+import { attachEntryMeta } from "@/lib/file-entry-meta";
 import { getFileTreeHiddenReasons, isAlwaysHiddenEntry } from "@/lib/file-tree-visibility";
 import { isFilePathReferencedBySession } from "@/lib/session-file-references";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
@@ -1232,6 +1233,9 @@ async function handleFileRequest(
     // `hidden=1`（探索器“显示隐藏项”开关，上游引入；本地客户端同参数）：返回被忽略/排除项并带原因标记。
     // 本地策略：.git 不再无条件 always，改随 hidden 开关显隐（默认隐藏≠禁止查看）；.DS_Store 等仍始终隐藏。
     const showHidden = request.nextUrl.searchParams.get("hidden") === "1";
+    // Opt-in metadata (`meta=1`): the folder browser needs size/mtime for its rows.
+    // Other callers keep the stat-free listing (placeholders only).
+    const withMeta = request.nextUrl.searchParams.get("meta") === "1";
     // Avoid per-entry stat calls for normal files and directories. Symlinks and
     // filesystems without directory type information use the stat fallback.
     const dirents = fs.readdirSync(filePath, { withFileTypes: true });
@@ -1267,8 +1271,9 @@ async function handleFileRequest(
       return parent && isFilePathAllowed(parent, allowedRoots) ? parent : null;
     })();
 
+    const listed = withMeta ? await attachEntryMeta(filePath, entries) : entries;
     return NextResponse.json({
-      entries: withOutsideLinkTargets(filePath, entries, dirents, allowedRoots),
+      entries: withOutsideLinkTargets(filePath, listed, dirents, allowedRoots),
       path: filePath,
       parentPath,
     });
