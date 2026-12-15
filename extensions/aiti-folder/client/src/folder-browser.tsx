@@ -18,13 +18,13 @@ import { SearchHistoryClock, SearchHistoryList } from "@aiti-ai/ext-shared/searc
 /** Search history: one local list group per project root + a global list, mirrored to the host KV. */
 const SEARCH_HISTORY_KEY = "aiti-folder:search-history";
 const SEARCH_HISTORY_CATEGORY = "folder.search-history";
-import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon, SelIcon } from "./icons";
+import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEye, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon, SelIcon } from "./icons";
 import { middleEllipsisName, middleEllipsisNameToFit, middleEllipsisPathToFit } from "@aiti-ai/ext-shared/file-name";
 import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 // the installed ext-shared dist types the icon component's return as unknown; JSX is the real contract
 const FileTypeIconEl = FileTypeIcon as (p: { name: string; size?: number }) => any;
 import { FolderSwitcher } from "./folder-switcher";
-import { isFolderPinned, toggleFolderPin, folderItemKey, readItemRoot, recordDockRoot, removeFolderInstance } from "./folder-dock";
+import { isFolderPinned, toggleFolderPin, folderItemKey, readItemRoot, recordDockRoot, removeFolderInstance, isShowIgnored, useShowIgnored, toggleShowIgnored } from "./folder-dock";
 import { DirectoryPicker } from "./directory-picker";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
@@ -1513,8 +1513,10 @@ function ensureRefreshCss(): void {
 export function FolderBrowser(props: any) {
   const dense = props.dense === true; // sidebar 窄容器形态（FolderDockBlock）：工具栏横向可滚
   useEffect(()=>{ ensureRefreshCss(); }, []);
-  // 本 folder 的「显示忽略项」开关（单 folder 粒度；开启后请求带 showIgnored=1，忽略条目置灰显示）
-  const showIgnored = props.showIgnored === true;
+  // "Show ignored items" switch for this folder (per root; requests then carry hidden=1 and
+  // ignored entries render dimmed). Dock faces receive it as a controlled prop from
+  // folder-dock; a plain folder tab follows the same per-root stored switch itself.
+  const showIgnoredControlled = typeof props.showIgnored === "boolean";
   // v3 dock 头单行化（方案 pi-web-dock-header-toolbar-plan §2.8）：传 dockItemKey = 本实例
   // 嵌入 dock 区块——工具条整行移除（按钮上提头行），命令/状态/菜单经 store 与 face 互通。
   const dockItemKey: string | undefined = typeof props.dockItemKey === "string" && props.dockItemKey ? props.dockItemKey : undefined;
@@ -1530,9 +1532,13 @@ export function FolderBrowser(props: any) {
   const startRoot: string = recordedStart();
   // 初始化：存活期内有快照 → 直接恢复展开状态与目录列表（切回零请求秒开，不闪 loading）
   const restoredRef = loadExpandedSnapshot(startRoot);
-  const cachedRootsRef = peekEntries(startRoot, showIgnored);
-  const cachedListRef = peekList(startRoot, showIgnored);
+  const startShowIgnored = showIgnoredControlled ? props.showIgnored === true : isShowIgnored(startRoot);
+  const cachedRootsRef = peekEntries(startRoot, startShowIgnored);
+  const cachedListRef = peekList(startRoot, startShowIgnored);
   const [root, setRoot] = useState(startRoot);
+  // Controlled by the dock faces; a plain folder tab follows the same per-root stored switch.
+  const storedShowIgnored = useShowIgnored(root);
+  const showIgnored = showIgnoredControlled ? props.showIgnored === true : storedShowIgnored;
   const [roots, setRoots] = useState<any[]>(cachedRootsRef ?? []);
   const rootWindow = useTreeWindow(roots, root);
   // 可上溯的父目录（后端按允许 file roots 判定；null = 已在可浏览边界，隐藏「上一个目录」按钮）
@@ -2431,6 +2437,8 @@ export function FolderBrowser(props: any) {
                   // Toolbar quick-button mirror (⋯ menu = command center: search/multi-select reachable here too)
                   { key:"srch", title: t("sidebar.searchFiles"), icon:<MiSearch/>, onClick: ()=>{ setMoreOpen(false); toggleSearch(); } },
                   { key:"sel", title: t("sidebar.multiselectTitle"), icon:<SelIcon/>, onClick: ()=>{ setMoreOpen(false); if (selMode) exitSelMode(); else setSelMode(true); } },
+                  // Dock faces already carry the eye in their header menu; a plain tab gets it here.
+                  ...(showIgnoredControlled ? [] : [{ key:"si", title: showIgnored ? ct("files.hideIgnored") : ct("files.showIgnored"), icon:<MiEye/>, onClick: ()=>{ toggleShowIgnored(root); } }]),
                 ]),
                 menuActionRow("row-window", t("files.menuWindow"), [
                   { key:"pin", title: isTabPinned() ? t("files.unpin") : t("files.pin"), icon: isTabPinned() ? <MiPinOff/> : <MiPin/>, onClick: toggleTabPin },
