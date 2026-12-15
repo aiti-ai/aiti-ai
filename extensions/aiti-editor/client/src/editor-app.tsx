@@ -2394,14 +2394,19 @@ export function EditorApp(props: Record<string, any>) {
       (window as any).__piFolderRevealLast = { ...detail, ts: Date.now() };
     } catch { /* 忽略写入失败 */ }
   };
-  // 下载文件（同源 file 接口，a[download] 触发）
+  // Download: force a fresh ticket, then hit the same-origin file endpoint (download=1 →
+  // attachment). Tickets are dropped wholesale on extension reload, so a cached one makes the
+  // download 403; mobile browsers that ignore a[download] still save the file via the header.
   const doDownload = () => {
-    if (!pathTicket) return; // 票据未就绪（挂载瞬间）；下一帧即可用
-    const url = editorBase() + "/t/" + pathTicket + "/file";
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filePath.split(/[\\/]/).pop() || "download";
-    document.body.appendChild(a); a.click(); a.remove();
+    const name = filePath.split(/[\\/]/).pop() || "download";
+    ensureEditorTicket(filePath, namespaceRootOf(filePath, cwd || "") || undefined, true)
+      .then((tk) => {
+        const a = document.createElement("a");
+        a.href = editorBase() + "/t/" + tk + "/file?download=1";
+        a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+      })
+      .catch((e) => setNotice({ kind: "err", text: t("下载失败: {err}", { err: String((e && e.message) || e) }) }));
   };
   // @ 提及：构造 @ 引用串（选中区/预览选区/光标行定位）。
   // 返回 { ref, selOut, clip }：selOut=随引用带走的选中文本（预览态）；clip=需进剪贴板的选中文本（非预览态）
