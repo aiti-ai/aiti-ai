@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   baseName,
   createDoubleShiftDetector,
+  createDoubleTapDetector,
   groupLimit,
   joinPath,
   nextRange,
@@ -60,6 +61,36 @@ test("range chips and Tab agree on the same state", () => {
   assert.equal(nextRange("", 1), ">");
   assert.equal(nextRange("", -1), "w");
   assert.equal(nextRange("w", 1), "");
+});
+
+test("double tap needs two touch taps inside the window and distance", () => {
+  const feed = createDoubleTapDetector({ windowMs: 350, distancePx: 32 });
+  assert.equal(feed({ pointerType: "touch", clientX: 10, clientY: 10 }, 1000), false);
+  assert.equal(feed({ pointerType: "touch", clientX: 20, clientY: 20 }, 1300), true);
+  // The pair is consumed: a third tap starts over.
+  assert.equal(feed({ pointerType: "touch", clientX: 20, clientY: 20 }, 1400), false);
+});
+
+test("double tap rejects mouse, slow, far, non-primary and non-left taps", () => {
+  let feed = createDoubleTapDetector();
+  assert.equal(feed({ pointerType: "mouse", clientX: 1, clientY: 1 }, 1000), false);
+  assert.equal(feed({ pointerType: "mouse", clientX: 1, clientY: 1 }, 1100), false, "mouse never doubles");
+
+  feed = createDoubleTapDetector({ windowMs: 350 });
+  assert.equal(feed({ pointerType: "touch", clientX: 1, clientY: 1 }, 1000), false);
+  assert.equal(feed({ pointerType: "touch", clientX: 1, clientY: 1 }, 1500), false, "too slow");
+
+  feed = createDoubleTapDetector({ distancePx: 32 });
+  assert.equal(feed({ pointerType: "touch", clientX: 0, clientY: 0 }, 1000), false);
+  assert.equal(feed({ pointerType: "touch", clientX: 100, clientY: 0 }, 1100), false, "too far");
+
+  feed = createDoubleTapDetector();
+  assert.equal(feed({ pointerType: "touch", clientX: 0, clientY: 0, isPrimary: false }, 1000), false);
+  assert.equal(feed({ pointerType: "touch", clientX: 0, clientY: 0, isPrimary: false }, 1100), false);
+
+  feed = createDoubleTapDetector();
+  assert.equal(feed({ pointerType: "pen", clientX: 0, clientY: 0, button: 2 }, 1000), false);
+  assert.equal(feed({ pointerType: "pen", clientX: 0, clientY: 0, button: 2 }, 1100), false);
 });
 
 test("everything mode caps each group, a range goes deep", () => {

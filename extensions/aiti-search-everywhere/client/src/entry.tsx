@@ -5,12 +5,14 @@
  * The mod+p binding lives in the manifest and is dispatched by the host
  * registry (so aiti-hotkeys can rebind it); the double-Shift gesture is
  * detected here because the keybinding grammar has no modifier-only stroke.
+ * Touch screens get a double-tap on the empty composer or the blank message
+ * area instead (there is no keyboard for either gesture).
  */
 
 import { __setCtx, defineAction, regSvc, t } from "./host-shim";
 import { createProviderRegistry } from "./provider-api";
 import { commandsProvider, docsProvider, filesProvider, sessionsProvider } from "./providers";
-import { createDoubleShiftDetector } from "./search-logic";
+import { createDoubleShiftDetector, createDoubleTapDetector } from "./search-logic";
 import { Palette, createOpenState } from "./palette";
 
 export default function register(ctx: Record<string, any>) {
@@ -31,6 +33,26 @@ export default function register(ctx: Record<string, any>) {
     // Capture, read-only: the gesture never prevents the Shift press itself.
     window.addEventListener("keydown", onKeyDown, true);
   }
+
+  // Touch screens: double-tap the empty composer or the blank message area.
+  // Taps on messages, links, buttons and filled inputs are ignored; the
+  // listener is read-only (no preventDefault), so scrolling is unaffected.
+  const tapOpensSearch = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+    const input = target.closest("[data-chat-input]");
+    if (input) return input instanceof HTMLTextAreaElement && input.value.trim() === "";
+    if (target.closest("a,button,input,textarea,select,[role='button'],[contenteditable='true']")) return false;
+    return !!target.closest("[data-chat-scroll]") && !target.closest("[data-entry-id]");
+  };
+  const doubleTap = createDoubleTapDetector();
+  let lastTapAllowed = false;
+  const onPointerUp = (event: PointerEvent) => {
+    const allowed = tapOpensSearch(event.target);
+    const doubled = doubleTap(event);
+    if (doubled && allowed && lastTapAllowed && !state.isOpen()) state.set(true);
+    lastTapAllowed = allowed;
+  };
+  if (typeof window !== "undefined") window.addEventListener("pointerup", onPointerUp, true);
 
   const serviceDisposer = regSvc("aiti-search-everywhere.providers", registry);
 
@@ -69,6 +91,7 @@ export default function register(ctx: Record<string, any>) {
     if (doubleShiftEnabled && typeof window !== "undefined") {
       window.removeEventListener("keydown", onKeyDown, true);
     }
+    if (typeof window !== "undefined") window.removeEventListener("pointerup", onPointerUp, true);
     for (const dispose of providerDisposers) dispose();
     serviceDisposer?.();
   };
