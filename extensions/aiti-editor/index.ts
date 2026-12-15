@@ -790,6 +790,15 @@ async function docToPdf(target: string): Promise<{ ok: true; pdfPath: string } |
   }
 }
 
+/** RFC 6266/5987 attachment header: ASCII fallback name + UTF-8 filename*.
+ *  Mobile browsers that ignore <a download> still download because of this header. */
+function attachmentDisposition(name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(name)
+    .replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
 /** 默认文件服务：原始字节 + 正确 Content-Type。
  *  带 Range 分片流式（RFC 7233）：音视频拖动进度条必需（206 + Content-Range），
  *  大文件走 createReadStream 不再整读进内存。
@@ -799,7 +808,7 @@ function serveFileDefault(
   target: string,
   ext: string,
   req?: any,
-  opts?: { mime?: string; headers?: Record<string, string> },
+  opts?: { mime?: string; headers?: Record<string, string>; downloadName?: string },
 ): Response {
   const mime = opts?.mime || MIME_MAP[ext] || "application/octet-stream";
   const st = statSync(target);
@@ -807,7 +816,7 @@ function serveFileDefault(
   const baseHeaders: Record<string, string> = {
     "content-type": mime,
     "cache-control": "no-cache",
-    "content-disposition": "inline",
+    "content-disposition": opts?.downloadName ? attachmentDisposition(opts.downloadName) : "inline",
     "accept-ranges": "bytes",
     etag: `"${size}-${Math.floor(st.mtimeMs)}"`,
     ...(opts?.headers || {}),
@@ -956,6 +965,7 @@ export default {
         "下载原文件，在你本地用 Office/WPS 编辑": "下载原文件，在你本地用 Office/WPS 编辑",
         "下载文件": "下载文件",
         "下载文件 (SVG)": "下载文件 (SVG)",
+        "下载失败: {err}": "下载失败: {err}",
         "不保存关闭": "不保存关闭",
         "不想手动装？点按钮唤起 AI 助手自动完成检测、安装、验证；也可点弹窗右上角 🤖 手动选帮助点。": "不想手动装？点按钮唤起 AI 助手自动完成检测、安装、验证；也可点弹窗右上角 🤖 手动选帮助点。",
         "主窗口未响应（aiti-cmd 未启用？）": "主窗口未响应（aiti-cmd 未启用？）",
@@ -1537,6 +1547,7 @@ export default {
         "下载原文件，在你本地用 Office/WPS 编辑": "Download the original file and edit it locally with Office/WPS",
         "下载文件": "Download file",
         "下载文件 (SVG)": "Download file (SVG)",
+        "下载失败: {err}": "Download failed: {err}",
         "不保存关闭": "Close without saving",
         "不想手动装？点按钮唤起 AI 助手自动完成检测、安装、验证；也可点弹窗右上角 🤖 手动选帮助点。": "Rather not install manually? Click the button to have the AI assistant detect, install and verify automatically; or click the 🤖 at the top-right of the dialog to pick a helper point yourself.",
         "主窗口未响应（aiti-cmd 未启用？）": "Main window not responding (aiti-cmd disabled?)",
@@ -2629,6 +2640,12 @@ export default {
           const st = statSync(target);
           if (!st.isFile()) return json({ ok: false, error: "Target is not a file" }, 400);
           const ext = extname(fp).toLowerCase().replace(/^\./, "");
+          // ?download=1: hand back the ORIGINAL bytes as an attachment (skip providers,
+          // whose serveFile may render a view instead of the file) so browsers that
+          // ignore <a download> still save the file instead of opening it inline.
+          if (u.searchParams.get("download") === "1") {
+            return serveFileDefault(target, ext, req, { downloadName: basename(fp) });
+          }
           // 查注册 provider：有自定义 serveFile 则委派
           const provider = findProvider(ext, fp);
           if (provider && provider.serveFile) {
