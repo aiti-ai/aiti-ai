@@ -26,8 +26,10 @@ test("delayed send intercepts a new-session send and posts a one-shot schedule p
   assert.ok(build > -1 && post > build, "delayed send must build the plan payload and POST /plans");
   assert.match(useAgentSession, /import \{ buildDelayedSendPlanPayload, formatLocalDateTime \} from "@\/lib\/delayed-send"/);
   assert.match(useAgentSession, /onNewSessionDelayedConsumedRef\.current\?\.\(\)/);
-  assert.match(useAgentSession, /translate\("chat\.delayedSendTextOnly"\)/);
+  assert.match(useAgentSession, /images: images\?\.map\(\(\{ data, mimeType \}\) => \(\{ data, mimeType \}\)\)/);
+  assert.match(useAgentSession, /files: files\?\.map\(\(\{ data, mimeType, filename \}\) => \(\{ data, mimeType, filename \}\)\)/);
   assert.match(useAgentSession, /translate\("chat\.delayedSendExpired"\)/);
+  assert.match(useAgentSession, /translate\("chat\.delayedSendFilesUnsupported"\)/);
   assert.match(useAgentSession, /restoreSubmission\(message, images, composerDraftKey\)/);
 });
 
@@ -44,4 +46,9 @@ test("schedule extension accepts and runs non-local session backends", () => {
   assert.match(scheduleIndex, /backend: merged\.backend \? String\(merged\.backend\) : undefined/);
   assert.match(scheduleEngine, /type: "ensure_session", providerType: externalBackend/);
   assert.match(scheduleEngine, /apiBase \+ "\/api\/agent\/" \+ encodeURIComponent\(sessionId\)/);
+  assert.match(scheduleEngine, /type: "prompt", message: p\.prompt, \.\.\.\(images \? \{ images \} : \{\}\)/);
+  assert.match(scheduleEngine, /\.\.\.\(files \? \{ files \} : \{\}\)/);
+  assert.match(scheduleEngine, /p\.fireAndForget \|\| externalBackend/);
+  assert.match(scheduleIndex, /sanitizePlanImages\(b\.images\)/);
+  assert.match(scheduleIndex, /sanitizePlanFiles\(b\.files\)/);
 });

@@ -21,7 +21,7 @@ import { Engine } from "./sched/engine.ts";
 import { parseSchedules, nextRunAt } from "./sched/cron.ts";
 import { makeOutbound, resolveCcConfig, CC_TIMEOUT_MS, type CcConfig } from "./sched/outbound.ts";
 import { TriggerManager } from "./sched/trigger.ts";
-import type { Plan, PlanTrigger } from "./sched/store.ts";
+import type { Plan, PlanImageAttachment, PlanFileAttachment, PlanTrigger } from "./sched/store.ts";
 
 // ---- 进程内接线（startup 时由 ctx 填充）----
 
@@ -621,6 +621,8 @@ export default {
           if (err) return json({ ok: false, error: err }, 400);
           const delivery = sanitizeDelivery(b);
           const trigger = sanitizeTrigger(b);
+          const images = sanitizePlanImages(b.images);
+          const files = sanitizePlanFiles(b.files);
           const plan: Plan = {
             id: "p_" + randomUUID().slice(0, 8),
             name: String(b.name).slice(0, 100),
@@ -639,6 +641,8 @@ export default {
             timezone: (b.timezone || b.tz) ? String(b.timezone || b.tz).trim() : undefined,
             notify: b.notify === true,
             ...(trigger !== undefined ? { trigger } : {}),
+            ...(images ? { images } : {}),
+            ...(files ? { files } : {}),
             ...delivery,
             createdAt: new Date().toISOString(),
             createdBy: b.createdBy === "agent" ? "agent" : "user",
@@ -648,7 +652,7 @@ export default {
           engine.upsertPlanEntry(plan);
           triggers?.sync(engine.store.plans);
           emit("plans", {});
-          return json({ ok: true, plan });
+          return json({ ok: true, plan: publicPlan(plan) });
         }
         // POST /plans/validate —— 失焦即时校验（前端 blur 调用；与保存校验同一权威逻辑）
         if (req.method === "POST" && p[1] === "validate" && p.length === 2) {
@@ -689,13 +693,15 @@ export default {
             timezone: (merged.timezone || merged.tz) ? String(merged.timezone || merged.tz).trim() : undefined,
             notify: merged.notify === true,
             ...(putTrigger !== undefined ? { trigger: putTrigger } : {}),
+            images: b?.images !== undefined ? sanitizePlanImages(b.images) : plan.images,
+            files: b?.files !== undefined ? sanitizePlanFiles(b.files) : plan.files,
             ...sanitizeDelivery(b), // 白名单合并：缺省 undefined 即保持原值（旧计划兼容，方案 §4.2）
           });
           engine.store.savePlans();
           engine.upsertPlanEntry(plan);
           triggers?.sync(engine.store.plans);
           emit("plans", {});
-          return json({ ok: true, plan });
+          return json({ ok: true, plan: publicPlan(plan) });
         }
         // DELETE /plans/:id
         if (req.method === "DELETE" && plan && p.length === 2) {
@@ -838,6 +844,52 @@ export default {
 // ---- 送达字段白名单（集成方案 §4.2）----
 // 只认 cc / mailTo / sendOn 三个键；请求体缺省 → 返回空对象（PUT 合并语义=保持原值）。
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Strip attachment payloads from API responses (list/detail views stay small; PUT preserves stored copies). */
+function publicPlan(plan: Plan): Plan {
+  const copy = { ...plan };
+  delete copy.images;
+  delete copy.files;
+  return copy;
+}
+
+const MAX_PLAN_ATTACHMENTS = 10;
+const MAX_PLAN_ATTACHMENT_CHARS = Math.ceil((10 * 1024 * 1024 * 4) / 3) + 4;
+
+/** Whitelist image attachments (prompt wire shape; base64 payload shared with the host). */
+function sanitizePlanImages(raw: unknown): PlanImageAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: PlanImageAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.data !== "string" || !o.data || o.data.length > MAX_PLAN_ATTACHMENT_CHARS) continue;
+    if (typeof o.mimeType !== "string" || !o.mimeType.startsWith("image/")) continue;
+    out.push({ type: "image", data: o.data, mimeType: o.mimeType });
+    if (out.length >= MAX_PLAN_ATTACHMENTS) break;
+  }
+  return out.length ? out : undefined;
+}
+
+/** Whitelist non-image file attachments (data URI payload, mime type and optional name). */
+function sanitizePlanFiles(raw: unknown): PlanFileAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: PlanFileAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.data !== "string" || !o.data || o.data.length > MAX_PLAN_ATTACHMENT_CHARS) continue;
+    if (typeof o.mimeType !== "string" || !o.mimeType) continue;
+    if (o.filename !== undefined && typeof o.filename !== "string") continue;
+    out.push({
+      data: o.data,
+      mimeType: o.mimeType,
+      ...(typeof o.filename === "string" && o.filename ? { filename: o.filename.slice(0, 200) } : {}),
+    });
+    if (out.length >= MAX_PLAN_ATTACHMENTS) break;
+  }
+  return out.length ? out : undefined;
+}
 
 function sanitizeDelivery(b: any): Pick<Plan, "cc" | "mailTo" | "sendOn"> {
   const out: Pick<Plan, "cc" | "mailTo" | "sendOn"> = {};

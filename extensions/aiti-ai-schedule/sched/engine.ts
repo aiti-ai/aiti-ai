@@ -562,6 +562,11 @@ export class Engine {
       e.plan.runCount = e.runCount;
       e.plan.enabled = e.enabled; // 自停/暂停/启停同步持久化（once 耗尽、maxRuns、失败暂停等）
       e.plan.lastStatus = status; e.plan.lastError = error || null;
+      // Delayed-send plans drop their base64 attachments once delivered so plans.json stays small.
+      if (status === "ok" && !manual && e.plan.fireAndForget) {
+        delete e.plan.images;
+        delete e.plan.files;
+      }
       this.store.savePlans();
     }
     this.store.appendRun({ ...base, status, ms: Date.now() - started, text: text?.slice(0, 4000), error, sessionId, model });
@@ -611,6 +616,11 @@ export class Engine {
           });
           this.events.emit("run", { targetId: e.key, kind: e.kind, name: e.name, at: new Date().toISOString(), status: "ok", retry: true });
           this.notifyOutbound(e, { status: "ok", text: retryText, at: new Date().toISOString(), ms: Date.now() - retryStart, runId: retryId });
+          if (e.kind === "ai" && e.plan?.fireAndForget) {
+            delete e.plan.images;
+            delete e.plan.files;
+            this.store.savePlans();
+          }
         } catch (err: any) {
           const failId = "r_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
           const failErr = "重试仍失败：" + String(err?.message || err);
@@ -687,16 +697,25 @@ export class Engine {
       if (provider && modelId) { modelBody.provider = provider; modelBody.modelId = modelId; }
       else modelBody.modelId = p.model;
     }
+    const images = Array.isArray(p.images) && p.images.length
+      ? p.images.map((img) => ({ type: "image", data: img.data, mimeType: img.mimeType }))
+      : undefined;
+    const files = Array.isArray(p.files) && p.files.length
+      ? p.files.map((f) => ({ data: f.data, mimeType: f.mimeType, ...(f.filename ? { filename: f.filename } : {}) }))
+      : undefined;
     // Non-local backends provision via ensure_session on /api/agent/new; the prompt is sent
     // afterwards to /api/agent/<id> (matching the UI's create-then-prompt flow).
     const externalBackend = typeof p.backend === "string" && p.backend.trim() && p.backend !== "local" ? p.backend.trim() : null;
+    if (!externalBackend && files?.length) {
+      return { error: "Local pi sessions do not support file attachments (images only); upload the file to the session directory and mention it instead" };
+    }
     const body: Record<string, unknown> = externalBackend
       ? {
           cwd, type: "ensure_session", providerType: externalBackend,
           ...(typeof p.detach === "boolean" ? { detach: p.detach } : {}),
           ...modelBody,
         }
-      : { cwd, type: "prompt", message: p.prompt, ...modelBody };
+      : { cwd, type: "prompt", message: p.prompt, ...(images ? { images } : {}), ...modelBody };
     let resp: Response;
     try {
       resp = await fetch(apiBase + "/api/agent/new", {
@@ -715,7 +734,11 @@ export class Engine {
       try {
         const promptResp = await fetch(apiBase + "/api/agent/" + encodeURIComponent(sessionId), {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type: "prompt", message: p.prompt }),
+          body: JSON.stringify({
+            type: "prompt", message: p.prompt,
+            ...(images ? { images } : {}),
+            ...(files ? { files } : {}),
+          }),
         });
         const promptData: any = await promptResp.json().catch(() => null);
         if (!promptResp.ok) {

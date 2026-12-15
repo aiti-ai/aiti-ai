@@ -4415,13 +4415,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (delayedAt && newSessionCwd && !isSlashCommandPrompt) {
       // Yield once so ChatInput's post-submit clearInput runs before any draft restore.
       await Promise.resolve();
-      if (images?.length || files?.length) {
-        addNotice({ type: "error", message: translate("chat.delayedSendTextOnly") });
+      if (delayedAt <= Date.now()) {
+        addNotice({ type: "error", message: translate("chat.delayedSendExpired") });
         restoreSubmission(message, images, composerDraftKey);
         return;
       }
-      if (delayedAt <= Date.now()) {
-        addNotice({ type: "error", message: translate("chat.delayedSendExpired") });
+      const selectedBackend = newSessionBackendRef.current;
+      if (files?.length && (!selectedBackend || selectedBackend === "local")) {
+        addNotice({ type: "error", message: translate("chat.delayedSendFilesUnsupported") });
         restoreSubmission(message, images, composerDraftKey);
         return;
       }
@@ -4435,8 +4436,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           at: delayedAt,
           cwd: prepared.cwd,
           model: selectedModel ? `${selectedModel.provider}/${selectedModel.modelId}` : null,
-          backend: newSessionBackendRef.current ?? null,
+          backend: selectedBackend ?? null,
           detach: newSessionDetachRef.current,
+          images: images?.map(({ data, mimeType }) => ({ data, mimeType })),
+          files: files?.map(({ data, mimeType, filename }) => ({ data, mimeType, filename })),
         });
         const res = await fetch(apiUrl("/api/extensions/aiti-ai-schedule/plans"), {
           method: "POST",
