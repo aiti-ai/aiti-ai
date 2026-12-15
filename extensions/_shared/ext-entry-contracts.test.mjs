@@ -48,6 +48,9 @@ const VALID_SLOTS = new Set([
   // first user = aiti-provider-usage panel (+ its account-quota details)
   "sessionInfoPanel",
   "noWorkspaceGuide",  // v3 addition: whole-page fresh-first-screen guide replacement slot (consumed by AppShell; first user aiti-quickstart)
+  // composerPrimaryVariants (2026-12-12): registration-only slot for the primary send/continue button
+  // variant menu; recorded by the host (types.ts:646 + registry.ts UI_SLOT_KEYS); first user aiti-ai-input
+  "composerPrimaryVariants",
 ]);
 
 function listExts() {

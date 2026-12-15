@@ -90,7 +90,7 @@ const PI_ONLY = ["rename", "autoname", "move", "inprocess-start", "detach-start"
 test("外部行菜单没有 pi-only 入口，保留置顶与通用项", async (t) => {
   const mod = await loadRowMenu(t);
   const keys = mod.buildExtRowMenuItems({ sess: EXT_SESS, pin: { pinned: false, onToggle: () => {} } }).map((i) => i.key);
-  assert.deepEqual(keys, ["pin", "related-docs", "insert-into-chat", "export-json", "timeline"]);
+  assert.deepEqual(keys, ["pin", "sep", "insert-into-chat", "related-docs", "export-json", "sep", "timeline"]);
   for (const k of PI_ONLY) assert.equal(keys.includes(k), false, `${k} 不应出现在外部行菜单里`);
 });
 
@@ -101,7 +101,7 @@ test("源支持按自身格式改名时（startRename 传入），ext 菜单给�
     pin: { pinned: true, onToggle: () => {} },
     startRename: () => {},
   }).map((i) => i.key);
-  assert.deepEqual(keys, ["pin", "rename", "related-docs", "insert-into-chat", "export-json", "timeline"]);
+  assert.deepEqual(keys, ["pin", "rename", "sep", "insert-into-chat", "related-docs", "export-json", "sep", "timeline"]);
 });
 
 test("dock 行按 session.canRename 传入 startRename", () => {
