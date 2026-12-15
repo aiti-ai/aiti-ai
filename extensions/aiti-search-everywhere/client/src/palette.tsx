@@ -64,7 +64,9 @@ const OVERLAY = {
 } as const;
 
 const PANEL = {
-  width: "min(720px, 92vw)", maxHeight: "70vh",
+  // Fixed height: results arrive per provider and ranges have very different
+  // counts; auto-height made the whole dialog jump while typing or switching.
+  width: "min(720px, 92vw)", height: "min(62vh, 520px)",
   display: "flex", flexDirection: "column", overflow: "hidden",
   background: "var(--bg-panel,#fff)", color: "var(--text,#1a1a1a)",
   border: "1px solid var(--border,#ddd)", borderRadius: 12,
@@ -96,7 +98,7 @@ const CHIP_ON = {
   background: "color-mix(in srgb, var(--accent,#2563eb) 10%, transparent)",
 } as const;
 
-const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80 } as const;
+const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80, flex: 1 } as const;
 
 const GROUP = {
   fontSize: 10, textTransform: "uppercase", letterSpacing: ".08em",
