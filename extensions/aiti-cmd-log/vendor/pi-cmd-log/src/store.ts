@@ -209,6 +209,12 @@ export function newTeePath(seq: number): string {
   return join(outputsDir(), `${id}.log`);
 }
 
+/** New managed log path for one rewritten /dev/null output redirect. */
+export function newDevNullPath(seq: number): string {
+  const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}-${seq}`;
+  return join(outputsDir(), `devnull-${id}.log`);
+}
+
 /**
  * Seed a fresh tee log with its annotation header; the captured stream is
  * appended after it. Everything after the separator line stays byte-raw, so a

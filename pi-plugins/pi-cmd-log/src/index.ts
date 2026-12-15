@@ -3,7 +3,8 @@
  *
  * Two hooks, no changes to the model-visible output:
  *   tool_call (bash)          rewrite `... | tail/head ...` so a tee stage
- *                             captures the stream those stages consume
+ *                             captures the stream those stages consume, and
+ *                             output redirects to /dev/null into managed logs
  *   tool_execution_end       append an index line, persist pi's truncated-output
  *                             temp file, run lazy retention cleanup
  *
@@ -12,13 +13,14 @@
  * Data: <pi agent dir>/cmd-logs (see paths.ts), 0700 dirs / 0600 files.
  */
 import { wrapCommand, type TeeCapture } from "./wrap.ts";
-import { redirectTargets } from "./redirect.ts";
+import { redirectTargets, rewriteDevNullRedirects } from "./redirect.ts";
 import {
   appendIndex,
   boundedTeeCommand,
   cleanupIfDue,
   copyPiTempFile,
   ensureDirs,
+  newDevNullPath,
   newTeePath,
   persistRedirectLogs,
   plannedPersistPath,
@@ -35,6 +37,8 @@ interface PendingCall {
   teePaths: string[];
   /** Files the command redirects its own output into (`cmd > log`). */
   redirectPaths: string[];
+  /** Managed logs replacing the command's output redirects to /dev/null. */
+  devNullPaths: string[];
   ts: number;
 }
 
@@ -87,6 +91,12 @@ function sessionDisplayName(ctx: any, sessionId: string): string | undefined {
 
 const HEADER_COMMAND_MAX = 2000;
 
+/** Command text as header comment lines (the second and later lines aligned). */
+function commandCommentLines(command: string): string[] {
+  const raw = command.length > HEADER_COMMAND_MAX ? `${command.slice(0, HEADER_COMMAND_MAX)}…` : command;
+  return raw.split("\n").map((line, i) => (i === 0 ? `# command: ${line}` : `#          ${line}`));
+}
+
 /**
  * Annotation header for one tee capture, written before the stream:
  *   # pi-cmd-log · tee #0 · <ts> · session <id>
@@ -99,13 +109,26 @@ const HEADER_COMMAND_MAX = 2000;
  */
 export function teeHeaderText(opts: { command: string; capture: TeeCapture; index: number; sessionId: string; ts: string }): string {
   const { command, capture, index, sessionId, ts } = opts;
-  const raw = command.length > HEADER_COMMAND_MAX ? `${command.slice(0, HEADER_COMMAND_MAX)}…` : command;
-  const cmdLines = raw.split("\n").map((line, i) => (i === 0 ? `# command: ${line}` : `#          ${line}`));
   const upstream = (capture.before.replace(/\s+/g, " ").trim() || "(start of command)");
   return [
     `# pi-cmd-log · tee #${index} · ${ts} · session ${sessionId}`,
-    ...cmdLines,
+    ...commandCommentLines(command),
     `# content after --- is the raw output of: ${upstream}`,
+    "---",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Annotation header for a managed /dev/null log: the output was discarded by
+ * the command, so this file is the only copy. Same separator contract as a tee
+ * capture (everything after `---` is the raw stream).
+ */
+export function devNullHeaderText(opts: { command: string; index: number; sessionId: string; ts: string }): string {
+  return [
+    `# pi-cmd-log · /dev/null #${opts.index} · ${opts.ts} · session ${opts.sessionId}`,
+    ...commandCommentLines(opts.command),
+    "# the command redirected this output to /dev/null; everything after --- is the raw stream.",
     "---",
     "",
   ].join("\n");
@@ -133,10 +156,34 @@ export default function piCmdLog(pi: any) {
     } catch {
       result = null; // never break the call over logging
     }
+    let wrapped = result?.wrapped ?? command;
+    // Output redirected to /dev/null would otherwise be kept nowhere: point
+    // each such redirect at a managed append log. Independent of the tee
+    // rewrite (no filter stage needed). Best effort, never breaks the call.
+    let devNullPaths: string[] = [];
+    let devNullRewrite: ReturnType<typeof rewriteDevNullRedirects> = null;
+    try {
+      const devNullLog = newDevNullPath(0);
+      devNullRewrite = rewriteDevNullRedirects(wrapped, { logPath: devNullLog, teeCommand: boundedTeeCommand(devNullLog) });
+    } catch {
+      devNullRewrite = null;
+    }
+    if (devNullRewrite) {
+      wrapped = devNullRewrite.command;
+      devNullPaths = devNullRewrite.logPaths;
+      // Annotate each managed log before the command appends to it.
+      try {
+        const sessionId = String(ctx?.sessionManager?.getSessionId?.() ?? "unknown");
+        const ts = new Date().toISOString();
+        for (const [i, logPath] of devNullPaths.entries()) {
+          await seedTeeLog(logPath, devNullHeaderText({ command, index: i, sessionId, ts }));
+        }
+      } catch { /* annotation must never break the tool call */ }
+    }
+    if (wrapped !== command) event.input.command = wrapped;
+    // Annotate each tee capture: a comment header + separator, then the raw
+    // stream. Best effort, never breaks the call.
     if (result) {
-      event.input.command = result.wrapped;
-      // Annotate each capture: a comment header + separator, then the raw
-      // stream. Best effort, never breaks the call.
       try {
         const sessionId = String(ctx?.sessionManager?.getSessionId?.() ?? "unknown");
         const ts = new Date().toISOString();
@@ -144,23 +191,29 @@ export default function piCmdLog(pi: any) {
           await seedTeeLog(capture.logPath, teeHeaderText({ command, capture, index: i, sessionId, ts }));
         }
       } catch { /* annotation must never break the tool call */ }
-      pending.set(event.toolCallId, { command, wrapped: result.wrapped, teePaths: result.teeLogs, redirectPaths, ts: Date.now() });
-    } else {
-      pending.set(event.toolCallId, { command, wrapped: command, teePaths: [], redirectPaths, ts: Date.now() });
     }
+    pending.set(event.toolCallId, {
+      command,
+      wrapped,
+      teePaths: result?.teeLogs ?? [],
+      redirectPaths,
+      devNullPaths,
+      ts: Date.now(),
+    });
     // Live registry: lets the pi-web viewer tail a running command's tee logs
-    // and own redirect files before the index line exists. Best effort, never
-    // blocks the call.
+    // and redirect files (managed /dev/null logs included) before the index
+    // line exists. Best effort, never blocks the call.
     const teePaths = result?.teeLogs ?? [];
-    if (teePaths.length || redirectPaths.length) {
+    const liveRedirectPaths = [...redirectPaths, ...devNullPaths];
+    if (teePaths.length || liveRedirectPaths.length) {
       void writeLive({
         ts: new Date().toISOString(),
         sessionId: String(ctx?.sessionManager?.getSessionId?.() ?? "unknown"),
         toolCallId: String(event.toolCallId),
         command,
-        wrapped: result?.wrapped ?? command,
+        wrapped,
         teePaths,
-        redirectPaths,
+        redirectPaths: liveRedirectPaths,
       }).catch(() => {});
     }
   });
@@ -196,7 +249,15 @@ export default function piCmdLog(pi: any) {
       if (savedOutput && piTempFile) void copyPiTempFile(piTempFile, savedOutput);
       // Output the command redirected into its own files: persist a copy so it
       // survives the original's cleanup (a /tmp build log is not durable).
-      const redirectLogs = await persistRedirectLogs(event.toolCallId, rec.redirectPaths ?? []);
+      // Managed /dev/null logs already live in the store: index them in place
+      // (source /dev/null tells the viewer where they came from).
+      const redirectLogs = [
+        ...(await persistRedirectLogs(event.toolCallId, rec.redirectPaths ?? [])),
+        ...(await statTeeLogs(rec.devNullPaths ?? [])).map((log) => ({ ...log, source: "/dev/null" })),
+      ];
+      // A /dev/null log is opened by the shell itself, so the file may still
+      // grow after this line (a background child): stat is a snapshot, like
+      // every other redirect copy.
 
       const sessionName = sessionDisplayName(ctx, String(sessionId));
       await appendIndex({

@@ -435,3 +435,98 @@ test("redirect: a cd inside a pipeline stage does not leak", () => {
   assert.deepEqual(redirectTargets("cd /tmp | cat; make > out.log", "/work"), ["/work/out.log"]);
   assert.deepEqual(redirectTargets("cd /tmp | cat > piped.log", "/work"), ["/work/piped.log"]);
 });
+
+// ── /dev/null rewrite: output the command throws away is kept ───────────────
+const { rewriteDevNullRedirects } = await import("../src/redirect.ts");
+const devNullOpts = (seq = 0) => ({ logPath: `/logs/devnull-${seq}.log`, teeCommand: `btee /logs/devnull-${seq}.log` });
+const devNullPrologue = "{ exec 199> >(btee /logs/devnull-0.log > /dev/null); } 2>/dev/null || exec 199>/dev/null; ";
+
+test("devnull: output redirects are rewritten onto one drained fd", () => {
+  assert.deepEqual(rewriteDevNullRedirects("echo hi > /dev/null", devNullOpts()), {
+    command: devNullPrologue + "echo hi >&199",
+    logPaths: ["/logs/devnull-0.log"],
+  });
+  assert.equal(rewriteDevNullRedirects("echo hi >/dev/null", devNullOpts()).command, devNullPrologue + "echo hi >&199");
+  assert.equal(rewriteDevNullRedirects("exec > /dev/null", devNullOpts()).command, devNullPrologue + "exec >&199");
+  assert.equal(rewriteDevNullRedirects('make > "/dev/null"', devNullOpts()).command, devNullPrologue + "make >&199");
+});
+
+test("devnull: fd prefixes and operators keep their meaning", () => {
+  assert.equal(rewriteDevNullRedirects("make 2>/dev/null", devNullOpts()).command, devNullPrologue + "make 2>&199");
+  assert.equal(rewriteDevNullRedirects("make &> /dev/null", devNullOpts()).command, devNullPrologue + "make >&199 2>&1");
+  assert.equal(rewriteDevNullRedirects("make >| /dev/null", devNullOpts()).command, devNullPrologue + "make >&199");
+  assert.equal(rewriteDevNullRedirects("make >> /dev/null", devNullOpts()).command, devNullPrologue + "make >&199");
+});
+
+// One fd per bash call is the point: a loop body only duplicates the fd, so
+// even thousands of iterations spawn no helper process and keep every line.
+test("devnull: a loop body reuses the same fd", () => {
+  const r = rewriteDevNullRedirects("for i in 1 2 3; do echo $i >/dev/null; done", devNullOpts());
+  assert.equal(r.command, devNullPrologue + "for i in 1 2 3; do echo $i >&199; done");
+  assert.deepEqual(r.logPaths, ["/logs/devnull-0.log"]);
+});
+
+test("devnull: several occurrences share one log", () => {
+  const r = rewriteDevNullRedirects("cmd 2>/dev/null >/dev/null", devNullOpts());
+  assert.equal(r.command, devNullPrologue + "cmd 2>&199 >&199");
+  assert.deepEqual(r.logPaths, ["/logs/devnull-0.log"]);
+});
+
+test("devnull: fd dups, input redirects, other devices and plain files are untouched", () => {
+  assert.equal(rewriteDevNullRedirects("cmd 2>&1", devNullOpts()), null);
+  assert.equal(rewriteDevNullRedirects("cmd < /dev/null", devNullOpts()), null);
+  assert.equal(rewriteDevNullRedirects("cmd > /dev/stdout", devNullOpts()), null);
+  assert.equal(rewriteDevNullRedirects("cmd > out.log", devNullOpts()), null);
+  assert.equal(rewriteDevNullRedirects("echo hi", devNullOpts()), null);
+  // only the /dev/null part of an ordered redirect list is rewritten
+  assert.equal(rewriteDevNullRedirects("cmd 2>&1 > /dev/null", devNullOpts()).command, devNullPrologue + "cmd 2>&1 >&199");
+  assert.equal(rewriteDevNullRedirects("cmd > /dev/null < /dev/null", devNullOpts()).command, devNullPrologue + "cmd >&199 < /dev/null");
+  // inside a pipeline it still works (the tee rewrite is a separate pass)
+  assert.equal(rewriteDevNullRedirects("cmd > /dev/null | grep x", devNullOpts()).command, devNullPrologue + "cmd >&199 | grep x");
+});
+
+test("devnull: nested constructs use absolute positions", () => {
+  assert.equal(rewriteDevNullRedirects("echo $(cmd > /dev/null)", devNullOpts()).command, devNullPrologue + "echo $(cmd >&199)");
+  assert.equal(rewriteDevNullRedirects("if true; then cmd 2>/dev/null; fi", devNullOpts()).command, devNullPrologue + "if true; then cmd 2>&199; fi");
+});
+
+test("devnull: unparsable command is left alone", () => {
+  assert.equal(rewriteDevNullRedirects("cmd > /dev/null |", devNullOpts()), null);
+});
+
+test("tool hooks: /dev/null output is captured into a managed log and indexed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-cmd-log-dn-"));
+  process.env.PI_CMD_LOG_DIR = dir;
+  try {
+    const ext = (await import("../src/index.ts")).default;
+    const handlers = {};
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    const ctx = { sessionManager: { getSessionId: () => "sess-dn" }, cwd: dir };
+    const original = "for i in $(seq 1 20); do echo $i > /dev/null; done";
+    const ev = { toolName: "bash", toolCallId: "call_dn", input: { command: original } };
+    await handlers.tool_call[0](ev, ctx);
+    assert.notEqual(ev.input.command, original, "command is rewritten before execution");
+    assert.match(ev.input.command, /\{ exec 199> >\(/, "bounded tee is the fd target");
+    const run = spawnSync("bash", ["-c", ev.input.command], { encoding: "utf8" });
+    assert.equal(run.status, 0);
+    await handlers.tool_execution_end[0]({ toolName: "bash", toolCallId: "call_dn", isError: false, result: { content: [{ type: "text", text: "" }] }, durationMs: 3 }, ctx);
+    const entries = await (await import("../src/store.ts")).readIndex("sess-dn");
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].redirectLogs.length, 1);
+    assert.equal(entries[0].redirectLogs[0].source, "/dev/null");
+    const logPath = entries[0].redirectLogs[0].path;
+    assert.ok(logPath.startsWith(join(dir, "outputs")), logPath);
+    // the tee drains asynchronously after bash exits: wait for the tail to land
+    let text = "";
+    for (let i = 0; i < 100; i++) {
+      text = readFileSync(logPath, "utf8");
+      if (text.includes("20\n")) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.match(text, /^# pi-cmd-log · \/dev\/null #0/m);
+    assert.ok(text.includes("1\n") && text.includes("20\n"), `every loop iteration is kept: ${text}`);
+  } finally {
+    delete process.env.PI_CMD_LOG_DIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
