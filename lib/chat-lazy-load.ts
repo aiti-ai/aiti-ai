@@ -5,6 +5,15 @@ export const VISIBLE_PAGE_SIZE = 50;
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
 export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
 
+/**
+ * Step-follow's top breathing room: after a step the last message's bottom
+ * lands this far below the viewport top, and ChatWindow's bottom eye-room
+ * reserves the same amount so the target is reachable. Shared by
+ * smartFollowStep (useAgentSession) and bottomEyeRoom (ChatWindow) -- change
+ * it here, never as a literal on either side.
+ */
+export const STEP_FOLLOW_TOP_OFFSET = 200;
+
 export function getVisibleRenderWindow(totalCount: number, visibleCount: number): {
   startIndex: number;
   hasMore: boolean;

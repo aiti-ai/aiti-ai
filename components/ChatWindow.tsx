@@ -103,6 +103,7 @@ import {
   loadOlderHistoryPage,
   onHistorySentinel,
   restoreAnchorScrollTop,
+  STEP_FOLLOW_TOP_OFFSET,
   VISIBLE_PAGE_SIZE,
   type ScrollAnchor,
 } from "@/lib/chat-lazy-load";
@@ -1223,9 +1224,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     void handleSend(t("chat.continue"));
   }, [handleSend, handleContinueQueue, queuedMessages, t]);
 
-  // Bottom "step eye-room": while the agent runs, pad the height (ch-120-composerH) so
-  // smartFollowStep's "pin the last message bottom at 120px" never exceeds maxScrollTop
-  // (lost when 19031a2 removed the spacer → steps got clamped flush to the bottom).
+  // Bottom "step eye-room": while the agent runs, pad the height
+  // (ch-STEP_FOLLOW_TOP_OFFSET-composerH) so smartFollowStep's "pin the last message
+  // bottom at STEP_FOLLOW_TOP_OFFSET" never exceeds maxScrollTop (lost when 19031a2
+  // removed the spacer → steps got clamped flush to the bottom).
   // ch changes with the AI pane/window ⇒ tracked by ResizeObserver; the container may
   // mount late (empty session has no container on first paint) ⇒ the callback ref forwards
   // scrollContainerRef and bumps scReady so the RO re-attaches once the container appears.
@@ -1244,9 +1246,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     ro?.observe(sc);
     return () => ro?.disconnect();
   }, [scReady, scrollContainerRef]);
-  // Bottom "step eye-room": while the agent runs, pad the height (ch-120-composerH) so
-  // smartFollowStep's "pin the last message bottom at 120px" never exceeds maxScrollTop
-  // (lost when 19031a2 removed the spacer → steps got clamped flush to the bottom).
+  // Bottom "step eye-room": while the agent runs, pad the height
+  // (ch-STEP_FOLLOW_TOP_OFFSET-composerH) so smartFollowStep's "pin the last message
+  // bottom at STEP_FOLLOW_TOP_OFFSET" never exceeds maxScrollTop (lost when 19031a2
+  // removed the spacer → steps got clamped flush to the bottom).
   // Must be derived during render (effect+state will not do): handleSend optimistically
   // sets agentRunning + appends the user message in the same commit, and the send jump
   // (scrollUserMsgToTop) reads maxScrollTop in that commit's layout phase. If the padding
@@ -1259,7 +1262,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // Loop guard: the padding does not change the flex-fixed clientHeight (the RO reads
   // it; unchanged value → setState bails).
   const bottomEyeRoom = agentRunning
-    ? Math.max(0, scrollViewportH - 120 - bottomComposerHeight)
+    ? Math.max(0, scrollViewportH - STEP_FOLLOW_TOP_OFFSET - bottomComposerHeight)
     : 0;
 
   /** Draft storage key for the active session (matches ChatInput's draftKey).
@@ -2173,7 +2176,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [isEmptyNew]);
 
   // Step-follow is fully owned by useAgentSession's smartFollowStep (useEffect
-  // [streamState] → when content grows past the viewport, scrollTo back to 120px).
+  // [streamState] → when content grows past the viewport, scrollTo back to STEP_FOLLOW_TOP_OFFSET).
   // No promptAnchorSpacer here anymore: that spacer's math was independent of content
   // position (constant delta), constantly inflated the 3/4 blank space below the
   // viewport during streaming, and conflicted with smartFollowStep's target computation
