@@ -2907,6 +2907,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
                 setExtensionCustomUis((queue) => request.closed
           ? removeExtensionUiRequest(queue, request.id)
           : upsertExtensionUiRequest(queue, request));
+        if (request.closed) {
+          // A closed card is not running anymore: drop the phase entry a state snapshot may
+          // have added under this request id (get_state.runningTools counts pending cards).
+          setAgentPhase((prev) => {
+            if (prev?.kind !== "running_tools") return prev;
+            const tools = prev.tools.filter((tool) => tool.id !== request.id);
+            if (tools.length === prev.tools.length) return prev;
+            return tools.length > 0 ? { kind: "running_tools", tools } : { kind: "waiting_model" };
+          });
+        }
         break;
     }
   }, [addNotice, onAttentionNeeded, opts.chatInputRef]);

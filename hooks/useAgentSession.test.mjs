@@ -761,6 +761,12 @@ test("queues extension dialogs and custom panels by request id instead of sharin
     extensionRequestSource,
     /case "custom":\s+setExtensionCustomUis\(\(queue\) => request\.closed\s+\? removeExtensionUiRequest\(queue, request\.id\)\s+: upsertExtensionUiRequest\(queue, request\)\)/,
   );
+  // A closed card also leaves the running-tools phase: a state snapshot may have added it there
+  // (get_state.runningTools counts pending cards), and only the close event can take it back out.
+  assert.match(
+    extensionRequestSource,
+    /if \(request\.closed\) \{[\s\S]*?setAgentPhase\(\(prev\) => \{[\s\S]*?prev\.tools\.filter\(\(tool\) => tool\.id !== request\.id\)/,
+  );
   // 合并适配：respond 路径与 extension_ui_closed 都收敛到 removeExtensionDialog（队列 helper）。
   assert.match(respondSource, /removeExtensionDialog\(request\.id\)/);
   assert.match(uiQueueHelpersSource, /setExtensionDialogs\(\(queue\) => removeExtensionUiRequest\(queue, id\)\)/);

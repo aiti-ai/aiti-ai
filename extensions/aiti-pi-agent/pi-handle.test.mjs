@@ -1249,3 +1249,34 @@ test("ui relay：手说 uiRelay 的子进程才走 ch5（旧 wrapper 仍归 sock
   assert.equal(surface.ui, ui);
   assert.equal(typeof surface.writeUi, "function");
 });
+
+test("ui relay：工具结束后的 custom 卡不再计入待答，也不再被 UI journal 重放复活", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-stale-card", child);
+  const ui = new PassThrough();
+  const written = [];
+  h.attachUiBridgeRelay({ ui, writeUi: (b) => { written.push(String(b)); return true; } });
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  const openFrame = (id) => JSON.stringify({ type: "extension_ui_request", id, method: "custom", lines: ["q"], toolCallId: "call-1", toolName: "ask_user" }) + "\n";
+
+  feed(h, { type: "tool_execution_start", toolCallId: "call-1", toolName: "ask_user" });
+  ui.write(openFrame("ui-1"));
+  await later();
+  assert.deepEqual(h.pendingUiTools().map((t) => t.name), ["ask_user"], "a card parked on a running tool counts");
+
+  feed(h, { type: "tool_execution_end", toolCallId: "call-1", toolName: "ask_user", result: { content: [] } });
+  await later();
+  assert.deepEqual(h.pendingUiTools(), [], "the tool ended: its card is not pending anymore");
+  assert.ok(
+    events.some((e) => e.type === "extension_ui_request" && e.id === "ui-1" && e.closed === true),
+    "pages are told to close the card",
+  );
+
+  // A host restart replays the wrapper's UI journal: the old open frame arrives again.
+  ui.write(openFrame("ui-1"));
+  await later();
+  assert.deepEqual(h.pendingUiTools(), [], "a replayed card of an ended tool is refused");
+  assert.ok(written.join("").includes("\"kind\":\"result\""), "the child is told to settle the card");
+  await h.dispose();
+});

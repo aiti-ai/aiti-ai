@@ -520,6 +520,13 @@ export class PiSpawnHandle extends RpcChildHost {
   private pendingUI = new Map<string, ExtensionUIRequest>();
   /** rpc-ui-bridge frames (method "custom") from the dedicated UI socket: open ones, for answers + closeout. */
   private pendingCustomUI = new Map<string, Record<string, unknown>>();
+  /** Tool calls whose end frame was seen (live or journal replay). A custom card for one of
+   *  these can never be answered again: the tool already returned. The wrapper's UI journal
+   *  keeps frames the child never closed, so after a host restart it replays cards of long-
+   *  finished tools; without this set they count as running tools (get_state.runningTools →
+   *  the page's "Running bash, ask_user…" phase) for the rest of the session. Bounded: the
+   *  oldest ids fall off. */
+  private endedToolCalls = new Map<string, number>();
   /** Widgets by key, as `get_state` reports them: a page opened after the fact still draws
    *  them (frames alone are live only, unlike the local host which projects its own map). */
   private widgets = new Map<string, { key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }>();
@@ -854,7 +861,13 @@ export class PiSpawnHandle extends RpcChildHost {
       this.running = true;
       this.runSettledAt = undefined;
     }
+    // A card parked on a tool ends with the tool: keep it out of the pending map from here
+    // on (see endedToolCalls). Journal replay delivers the old end before the old card.
+    if (msg.type === "tool_execution_end" && typeof msg.toolCallId === "string") {
+      this.noteToolEnded(msg.toolCallId);
+    }
     if (msg.type === "agent_settled" || msg.type === "agent_end") {
+      this.closeToolBoundCustoms(() => true);
       this.running = false;
       // Recorded while replaying frames too: a terminal that predates the newest
       // transcript entry must not be overridden by the host's "tool in flight" read.
@@ -1730,6 +1743,15 @@ export class PiSpawnHandle extends RpcChildHost {
       this.emit(msg);
       return;
     }
+    const toolCallId = typeof msg.toolCallId === "string" ? msg.toolCallId : "";
+    if (toolCallId && this.endedToolCalls.has(toolCallId)) {
+      // A card replayed for a tool that already returned (the wrapper UI journal keeps
+      // frames the child never closed): no answer could reach the tool anymore. Close it
+      // on the pages and tell the child it has no taker instead of holding it open.
+      this.emit({ type: "extension_ui_request", id: msg.id, method: "custom", lines: [], closed: true });
+      this.uiWrite({ id: msg.id, kind: "result", value: undefined });
+      return;
+    }
     // Pending cap (same 64 as pendingUI's spirit): evict the oldest with a
     // close frame so its page card does not linger forever.
     if (this.pendingCustomUI.size >= 64 && !this.pendingCustomUI.has(msg.id)) {
@@ -1742,6 +1764,27 @@ export class PiSpawnHandle extends RpcChildHost {
     // the ack — without it the layer's one-shot guard declines to the terminal.
     this.emit(msg);
     this.uiWrite({ id: msg.id, kind: "accepted" });
+  }
+
+  /** Remember a tool call as ended and close the custom cards parked on it. */
+  private noteToolEnded(toolCallId: string): void {
+    this.endedToolCalls.set(toolCallId, Date.now());
+    if (this.endedToolCalls.size > 1024) {
+      const oldest = this.endedToolCalls.keys().next().value;
+      if (typeof oldest === "string") this.endedToolCalls.delete(oldest);
+    }
+    this.closeToolBoundCustoms((frame) => frame.toolCallId === toolCallId);
+  }
+
+  /** Drop the tool-bound custom cards matching `match`, telling the pages. Their tool call
+   *  ids stay remembered as ended, so a later UI-journal replay cannot resurrect them. */
+  private closeToolBoundCustoms(match: (frame: Record<string, unknown>) => boolean): void {
+    for (const [id, frame] of Array.from(this.pendingCustomUI)) {
+      if (typeof frame.toolCallId !== "string" || !match(frame)) continue;
+      this.pendingCustomUI.delete(id);
+      this.endedToolCalls.set(frame.toolCallId, Date.now());
+      this.emit({ type: "extension_ui_request", id, method: "custom", lines: [], closed: true });
+    }
   }
 
   private uiWrite(payload: Record<string, unknown>): void {
