@@ -48,11 +48,24 @@ test("assignments, wrappers and redirections are peeled", () => {
   assert.equal(primary("FOO=1 BAR=2 sudo -u root systemctl restart x"), "systemctl");
   assert.equal(primary("sudo --user root systemctl status"), "systemctl");
   assert.equal(primary("env -i FOO=1 python x"), "python");
+  assert.equal(primary("env -u FOO python x"), "python");
+  assert.equal(primary("env -u FOO -u BAR BAZ=1 npm run build"), "npm");
+  assert.equal(primary("env -uFOO python x"), "python");
+  assert.equal(primary("env --unset=FOO python x"), "python");
+  assert.equal(primary("env -C /tmp python x"), "python");
+  assert.equal(primary("sudo -uroot systemctl status"), "systemctl");
   assert.equal(primary("/usr/bin/env python x.py"), "python");
   assert.equal(primary("timeout 30 npm test"), "npm");
   assert.equal(primary("timeout -s KILL 30 npm test"), "npm");
   assert.equal(primary("2>/dev/null curl url"), "curl");
   assert.equal(primary("x=$(which node) && $x --version"), "which");
+});
+
+test("env value options never leak the variable name as the command", () => {
+  // The session build command whose chip read `PI_WEB_DEV_DIST`: -u takes the
+  // following NAME, so parsing must continue to the wrapped command.
+  const build = "cd ~/workspace/aiti-ai && env -u PI_WEB_DEV_DIST -u PI_WEB_BASE_PATH -u PI_WEB_BUILD_BASEPATH -u PI_WEB_DIST_DIR -u TURBOPACK NODE_ENV=production npm run build > /tmp/aiti-prod-build.log 2>&1; code=$?; tail -40 /tmp/aiti-prod-build.log; echo \"BUILD_EXIT=$code\"; exit $code";
+  assert.equal(primary(build), "npm");
 });
 
 test("quotes, comments and heredocs hide their contents", () => {

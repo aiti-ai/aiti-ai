@@ -289,6 +289,9 @@ const WRAPPERS = new Set([
 /** Options that consume the following word (short and long forms). */
 const WRAPPER_VALUE_OPTS: Record<string, ReadonlySet<string>> = {
   sudo: new Set(["-u", "-g", "-p", "-C", "-h", "-r", "-t", "-U", "-T", "-D", "-R", "--user", "--group", "--prompt", "--host", "--role", "--type", "--other-user", "--close-from", "--chdir"]),
+  // env -u NAME / -C DIR / -S STRING consume the next word; without this the
+  // unset variable's NAME was picked as the command (`env -u PI_WEB_DEV_DIST … npm run build` → PI_WEB_DEV_DIST).
+  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
   nice: new Set(["-n", "--adjustment"]),
   timeout: new Set(["-s", "-k", "--signal", "--kill-after"]),
   stdbuf: new Set(["-i", "-o", "-e", "--input", "--output", "--error"]),
@@ -592,7 +595,9 @@ function skipWrapper(words: string[], at: number): number {
   let i = at + 1;
   while (i < words.length && words[i].startsWith("-")) {
     const opt = words[i];
-    if (!opt.includes("=") && (valueOpts.has(opt) || valueOpts.has(opt.slice(0, 2)))) i += 2;
+    if (!opt.includes("=") && valueOpts.has(opt)) i += 2;
+    // Attached short-option value (`-uFOO`, `-uroot`): the value is in this word.
+    else if (!opt.includes("=") && opt.length > 2 && !opt.startsWith("--") && valueOpts.has(opt.slice(0, 2))) i += 1;
     else i += 1;
   }
   if (name === "env") {
