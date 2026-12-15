@@ -140,6 +140,31 @@ function isLocalPackageSource(source: string): boolean {
   return !/^(npm|git|github|http|https|ssh|builtin):/.test(source.trim());
 }
 
+type ConfiguredPackage = ReturnType<DefaultPackageManager["listConfiguredPackages"]>[number];
+
+/**
+ * Sources pi's update() left unresolved. It warns and returns for what it
+ * cannot reconcile (a pin to an unpublished version), so without this the
+ * request answers 200 and the panel claims the package was updated.
+ */
+function unresolvedAfterUpdate(
+  packageManager: DefaultPackageManager,
+  settingsManager: SettingsManager,
+  before: ConfiguredPackage[],
+  targetSource?: string,
+): string[] {
+  const disabled = getDisabledPackages(settingsManager);
+  const after = packageManager.listConfiguredPackages();
+  const missing = new Set<string>();
+  for (const pkg of before) {
+    if (targetSource && pkg.source !== targetSource) continue;
+    if (disabled.get(keyFor(pkg.source, toPluginScope(pkg.scope)))) continue;
+    const resolved = after.find((entry) => entry.source === pkg.source && entry.scope === pkg.scope);
+    if (!resolved?.installedPath) missing.add(pkg.source);
+  }
+  return [...missing];
+}
+
 /**
  * Removes the entry the listing showed, then uninstalls what pi installed for
  * it. The panel sends the source exactly as settings.json stores it, and a
@@ -537,7 +562,17 @@ export async function POST(req: Request) {
       // pi updates only npm and git sources. Its update() also reads a local
       // source as CLI input relative to the cwd (see removePackage), so a local
       // entry stored relative to its settings folder would not be found.
+      const before = packageManager.listConfiguredPackages();
       if (!source || !isLocalPackageSource(source)) await packageManager.update(source);
+      const unresolved = unresolvedAfterUpdate(packageManager, settingsManager, before, source);
+      if (unresolved.length > 0) {
+        return NextResponse.json(
+          {
+            error: `Update did not install: ${unresolved.join(", ")}. The configured version may not exist on the registry.`,
+          },
+          { status: 409 },
+        );
+      }
     } else if (body.action === "disable") {
       if (!source) return NextResponse.json({ error: "source required" }, { status: 400 });
       setPackagesDisabled(settingsManager, [source], scope, true);
