@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "no
 import { realpathSync, statSync } from "node:fs";
 import { buildPreviewShim, type PreviewShimOpts } from "./preview-shim.ts";
 import { stripUserScripts } from "./strip-scripts.ts";
+import { MEDIA_TAGS, isBlockableMediaUrl, mediaPlaceholder } from "../shared/preview-media.ts";
 
 /** 预览文档体积上限（超过不注入 shim，直接原样流式；整读进内存的代价上限）。 */
 export const PREVIEW_DOC_MAX_BYTES = 2 * 1024 * 1024;
@@ -175,8 +176,10 @@ export function resolvePreviewTarget(entryPath: string, rel: string, probe: Prev
  * 读不到 pi-web 的 DOM/localStorage/cookie，也发不出带凭据的同源请求。
  * scripts=false → 裸 `sandbox`（连脚本都不许执行）。
  */
-export function previewCsp(scripts: boolean): string {
-  return scripts ? "sandbox allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock" : "sandbox";
+export function previewCsp(scripts: boolean, opts: { trusted?: boolean; blockMedia?: boolean } = {}): string {
+  if (opts.trusted) return "";
+  const sandbox = scripts ? "sandbox allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock" : "sandbox";
+  return opts.blockMedia ? sandbox + "; img-src data: blob:; media-src data: blob:" : sandbox;
 }
 
 /** 把 shim 注入文档（优先 `</body>` 前，次选 `</html>` 前，都没有就追加）。 */
@@ -264,29 +267,12 @@ export function rewriteCssRootUrls(css: string, opts: { docDir: string }): strin
     });
 }
 
-// Tags whose local URLs are no-cors subresources from the opaque-origin preview.
-// CORS mode (`crossorigin="anonymous"`) bypasses ORB; the preview route allows `*`.
-const CORS_RESOURCE_TAGS = new Set(["img", "source", "video", "audio", "track", "input", "embed", "object", "iframe", "link", "script"]);
-
-function isLocalRef(value: string): boolean {
-  const s = String(value || "").trim();
-  if (!s || s.charAt(0) === "#") return false;
-  if (s.startsWith("//")) return false;
-  return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s);
-}
-
-function withCrossorigin(tag: string): string {
-  if (/\scrossorigin(?:\s*=|\s|>|\/)/i.test(tag)) return tag;
-  return tag.replace(/\s*\/?>$/, (m) => ' crossorigin="anonymous"' + m);
-}
-
-function rewriteTagAttrs(tag: string, docDir: string): string {
+function rewriteTagAttrs(tag: string, docDir: string, blockMedia: boolean): string {
   // Quote-aware attribute scanner: a naive regex would also match "src=" inside a
   // title="…" value. Only real attribute names reach the rewriter.
   const head = /^<\/?\s*[a-zA-Z][\w-]*/.exec(tag);
   if (!head) return tag;
   const tagName = head[0].replace(/^<\/?\s*/, "").toLowerCase();
-  let hasLocal = false;
   let out = head[0];
   let i = head[0].length;
   const isWs = (c: string) => c === " " || c === "\t" || c === "\r" || c === "\n";
@@ -309,10 +295,19 @@ function rewriteTagAttrs(tag: string, docDir: string): string {
     const value = tag.slice(valStart, i);
     if (quote) i++;
     const attr = name.toLowerCase();
-    if (CORS_RESOURCE_TAGS.has(tagName) && (attr === "src" || attr === "href" || attr === "poster" || attr === "data")) {
-      if (isLocalRef(value)) hasLocal = true;
-    } else if (CORS_RESOURCE_TAGS.has(tagName) && attr === "srcset") {
-      if (value.split(",").some((part) => isLocalRef(part.trim().split(/\s+/)[0]))) hasLocal = true;
+    const isMediaTag = MEDIA_TAGS.has(tagName.toUpperCase());
+    if (blockMedia && isMediaTag && (attr === "src" || attr === "poster") && isBlockableMediaUrl(value)) {
+      out += quote + mediaPlaceholder(value) + quote
+        + " data-aiti-blocked-" + attr + "=\"" + escapeAttr(value) + "\" data-aiti-blocked=\"1\"";
+      continue;
+    }
+    if (blockMedia && isMediaTag && attr === "srcset") {
+      const first = value.split(",")[0].trim().split(/\s+/)[0];
+      if (isBlockableMediaUrl(first)) {
+        out += quote + mediaPlaceholder(first) + quote
+          + " data-aiti-blocked-srcset=\"" + escapeAttr(value) + "\" data-aiti-blocked=\"1\"";
+        continue;
+      }
     }
     let next = value;
     if (attr === "src" || attr === "href" || attr === "poster" || attr === "data") {
@@ -327,7 +322,7 @@ function rewriteTagAttrs(tag: string, docDir: string): string {
     }
     out += quote + next + quote;
   }
-  return hasLocal ? withCrossorigin(out) : out;
+  return out;
 }
 
 /** Quote-aware tag end (attributes may contain `>` inside quotes). */
@@ -347,10 +342,11 @@ function tagEnd(src: string, start: number): number {
  * document served from the preview namespace. Relative references are left to the
  * browser's native resolution; comments and script bodies are copied verbatim.
  */
-export function rewriteRootAbsoluteHtml(html: string, opts: { docDir: string }): string {
+export function rewriteRootAbsoluteHtml(html: string, opts: { docDir: string; blockMedia?: boolean }): string {
   const src = String(html == null ? "" : html);
   if (!src) return src;
   const dir = String(opts.docDir || "");
+  const blockMedia = opts.blockMedia === true;
   let out = "";
   let i = 0;
   while (i < src.length) {
@@ -370,7 +366,7 @@ export function rewriteRootAbsoluteHtml(html: string, opts: { docDir: string }):
     const name = /^<\/?\s*([a-zA-Z][\w-]*)/.exec(tag);
     const tagName = name ? name[1].toLowerCase() : "";
     // Opening tag attributes are rewritten for every tag; only the body of script/style is copied verbatim below.
-    out += tagName ? rewriteTagAttrs(tag, dir) : tag;
+    out += tagName ? rewriteTagAttrs(tag, dir, blockMedia) : tag;
     i = gt + 1;
     if (tagName === "script" || tagName === "style") {
       const closeRe = new RegExp("</\\s*" + tagName + "\\s*>", "i");

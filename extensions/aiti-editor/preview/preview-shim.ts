@@ -25,6 +25,7 @@ export const PREVIEW_MSG = {
   select: "aiti-editor-html-select",
   dismiss: "aiti-editor-html-dismiss",
   scroll: "aiti-editor-html-scroll",
+  trust: "aiti-editor-html-trust-request",
 } as const;
 
 export interface PreviewShimOpts {
@@ -113,6 +114,9 @@ export function buildPreviewShim(opts: PreviewShimOpts): string {
     // same-gesture click right after opening is swallowed by the parent's time window (dismiss
     // within 250ms of open has no effect).
     "  try{parent.postMessage({type:'"+PREVIEW_MSG.dismiss+"',docRel:DOC_REL},'*');}catch(err){}",
+    // Blocked media: ask the parent to trust this document (the placeholder is an <img>).
+    "  var _blk=e.target&&e.target.closest?e.target.closest('[data-aiti-blocked]'):null;",
+    "  if(_blk){e.preventDefault();send('"+PREVIEW_MSG.trust+"',{src:_blk.getAttribute('data-aiti-blocked-src')||''});return;}",
     "  var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;",
     "  if(!a)return;",
     "  var raw=a.getAttribute('href')||'';",
@@ -184,7 +188,7 @@ export function buildPreviewShim(opts: PreviewShimOpts): string {
     "  },120);",
     "},{passive:true});})();",
     // 5) 装载完成上报（DOM 就绪即报，不等图片加载；带标题供父页面包屑）
-    "function ready(){send('"+PREVIEW_MSG.ready+"',{title:short(document&&document.title)});}",
+    "function ready(){var _b=0;try{_b=document.querySelectorAll('[data-aiti-blocked]').length;}catch(e){}send('"+PREVIEW_MSG.ready+"',{title:short(document&&document.title),blocked:_b});}",
     "if(document.readyState==='complete'||document.readyState==='interactive'){ready();}",
     "else{document.addEventListener('DOMContentLoaded',ready);}",
     "})();",

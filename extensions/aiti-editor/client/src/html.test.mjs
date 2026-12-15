@@ -248,3 +248,18 @@ test("previewUrl：入口 rel 保留子目录（真预览 iframe 的文档 URL �
   assert.equal(previewUrl("/p/tk/", "docs/a.html", { scripts: true }), "/p/tk/docs/a.html");
   assert.equal(previewUrl("/p/tk/", "docs/a b.html", { scripts: false, v: 2 }), "/p/tk/docs/a%20b.html?noscript=1&v=2");
 });
+
+test("previewUrl：trusted 参数只在信任时出现", () => {
+  assert.match(previewUrl("/p/tk/", "docs/a.html", { scripts: true, trusted: true }), /trusted=1/);
+  assert.doesNotMatch(previewUrl("/p/tk/", "docs/a.html", { scripts: true }), /trusted=1/);
+  assert.match(previewUrl("/p/tk/", "", { scripts: false, trusted: true, v: 1 }), /noscript=1&trusted=1&v=1/);
+});
+
+test("buildHtmlPreviewSrcdoc：不信任时注入 img/media CSP meta；信任时不注入", () => {
+  const base = { content: "<p>x</p>", base: "", scripts: true, dark: false, shim: "" };
+  const blocked = buildHtmlPreviewSrcdoc({ ...base, blockMedia: true }).doc;
+  assert.match(blocked, /http-equiv="Content-Security-Policy"/);
+  assert.match(blocked, /img-src data: blob:; media-src data: blob:/);
+  const trusted = buildHtmlPreviewSrcdoc({ ...base, blockMedia: false }).doc;
+  assert.doesNotMatch(trusted, /Content-Security-Policy/);
+});

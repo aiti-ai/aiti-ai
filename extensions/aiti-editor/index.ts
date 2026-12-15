@@ -2009,6 +2009,10 @@ export default {
         if (!pst.isFile()) return json({ ok: false, error: "Target is not a file" }, 404);
         if (pst.size > PREVIEW_MAX_BYTES) return json({ ok: false, error: "Preview asset exceeds 20MB" }, 413);
         const scripts = u.searchParams.get("noscript") !== "1";
+        // Trust is an explicit per-document user choice (not persisted): trusted documents
+        // run with pi-web's origin, so no sandbox CSP; untrusted ones keep the sandbox and
+        // may not fetch images/media.
+        const trusted = u.searchParams.get("trusted") === "1";
         const base = previewBaseFromSegments(p, extIdx + 2);
         // Document directory inside the namespace: `/x` in a served document means `<docDir>/x`.
         const docDir = relative(r.root, dirname(r.target)).split(sep).join("/");
@@ -2023,12 +2027,13 @@ export default {
           if (pst.size <= PREVIEW_DOC_MAX_BYTES) {
             const buf = readFileSync(r.target); // 限量守卫在上一行（红线：>8MB 禁同步读）
             const enc = detectEncoding(buf);
-            const doc = servePreviewDoc(rewriteRootAbsoluteHtml(decodeText(buf, enc.encoding, enc.hasBOM), { docDir }), {
+            const doc = servePreviewDoc(rewriteRootAbsoluteHtml(decodeText(buf, enc.encoding, enc.hasBOM), { docDir, blockMedia: !trusted }), {
               base,
               docRel: relative(r.root, r.target).split(sep).join("/"),
               scripts,
             });
-            safeHeaders["content-security-policy"] = previewCsp(true); // 注入即恒带 allow-scripts（shim 要跑；作者脚本已按开关剥离）
+            const csp = previewCsp(true, { trusted, blockMedia: !trusted });
+            if (csp) safeHeaders["content-security-policy"] = csp; // injected docs always keep allow-scripts (the shim must run; author scripts follow the toggle)
             return new Response(doc.body, {
               status: 200,
               headers: {
@@ -2039,7 +2044,8 @@ export default {
               },
             });
           }
-          safeHeaders["content-security-policy"] = previewCsp(false); // 超限不注入：无 shim 可留，整篇裸 sandbox
+          const csp = previewCsp(false, { trusted, blockMedia: !trusted });
+          if (csp) safeHeaders["content-security-policy"] = csp; // over the limit: no shim, the whole document stays sandboxed
         }
         // CSS sibling: rewrite root-absolute url(/…) relative to the CSS file's own directory.
         // Range requests keep the streaming path (rare for stylesheets).
