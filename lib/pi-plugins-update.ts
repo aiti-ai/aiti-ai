@@ -132,13 +132,26 @@ export async function updatePiPlugins(
       const after = packageManager.listConfiguredPackages()
         .find((entry) => entry.source === pkg.source && entry.scope === pkg.scope);
       const to = readInstalledVersion(after?.installedPath ?? pkg.installedPath);
-      updated.push({
-        source: pkg.source,
-        scope: toPluginScope(pkg.scope),
-        ok: true,
-        ...(from ? { from } : {}),
-        ...(to ? { to } : {}),
-      });
+      if (!to) {
+        // update() resolves for sources it cannot reconcile (pi skips a pin to an
+        // unpublished version with a warning), so a package that is still absent
+        // is a failure, not a success.
+        updated.push({
+          source: pkg.source,
+          scope: toPluginScope(pkg.scope),
+          ok: false,
+          ...(from ? { from } : {}),
+          error: "package is still not installed after the update (the configured version may not exist on the registry)",
+        });
+      } else {
+        updated.push({
+          source: pkg.source,
+          scope: toPluginScope(pkg.scope),
+          ok: true,
+          ...(from ? { from } : {}),
+          to,
+        });
+      }
     } catch (error) {
       updated.push({
         source: pkg.source,
