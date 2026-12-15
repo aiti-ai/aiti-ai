@@ -88,6 +88,7 @@ const UI_SLOT_KEYS = [
   "pages",
   "chatInputTop",
   "composerTools", // composer control row (static declarations = zero-bundle placeholders for lazy extensions)
+  "composerPrimaryVariants", // registration-only: primary send/continue button variant menu items
   "commands",          // command catalog — no render point (dialogs-type); consumed by aiti-app-center / input command hints
   "fileViewer",        // file view/edit takeover items (historical omission in this list — slots/status never listed them)
   "pathPicker",        // directory-picker capability items (same historical omission)

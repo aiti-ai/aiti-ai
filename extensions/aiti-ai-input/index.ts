@@ -944,6 +944,9 @@ export default {
       { id: "aiti-ai-input-autocomplete", label: "i18n:feat.aiti-ai-input-autocomplete" },
       { id: "aiti-ai-input-suggest", label: "i18n:feat.aiti-ai-input-suggest" },
     ],
+    // Registration-only slot for the primary send/continue button's long-press/hover menu
+    // (the host owns the gesture; entries come from the client at runtime).
+    composerPrimaryVariants: [],
     sessionStats: [
       { id: "aiti-ai-input-aux-usage", label: "i18n:feat.aiti-ai-input-aux-usage" },
     ],
@@ -991,6 +994,14 @@ export default {
         "asrUsage.mode.other": "其它/旧数据",
         "asr.holdToTalk": "按住说话",
         "asr.clickToTalk": "点击语音输入",
+        "variant.continue": "继续",
+        "variant.continue.hint": "让 agent 继续当前任务",
+        "variant.confirm": "确认",
+        "variant.confirm.hint": "确认 agent 的提问",
+        "variant.reject": "拒绝",
+        "variant.reject.hint": "拒绝 agent 的提问",
+        "feat.composer.primaryVariants": "主按钮变体（逗号分隔，长按/悬停弹出）",
+        "feat.composer.primaryVariants.desc": "控制发送/继续按钮长按或悬停弹出的变体列表：逗号分隔，默认 continue,confirm,reject。内置 token 多语，自定义 token 原样发送；最多 8 条，空值关闭。",
         "suggest.tagAi": "续写",
         "suggest.tagVoice": "语音",
         "suggest.tagPrompt": "收藏",
@@ -1107,6 +1118,14 @@ export default {
         "asr.open.label": "ASR engine manager",
         "asr.panel.label": "Speech recognition",
         "asr.usage.label": "ASR traffic stats",
+        "variant.continue": "Continue",
+        "variant.continue.hint": "Let the agent continue the current task",
+        "variant.confirm": "Confirm",
+        "variant.confirm.hint": "Approve the agent's question",
+        "variant.reject": "Reject",
+        "variant.reject.hint": "Reject the agent's question",
+        "feat.composer.primaryVariants": "Primary button variants (comma-separated; long-press/hover)",
+        "feat.composer.primaryVariants.desc": "Variants shown when the send/continue button is long-pressed or hovered: comma-separated, default continue,confirm,reject. Built-in tokens are localized; custom tokens are sent verbatim; max 8, empty disables the menu.",
         "suggest.tagAi": "Continue",
         "suggest.tagVoice": "Voice",
         "suggest.tagPrompt": "Saved",
@@ -1184,6 +1203,8 @@ export default {
     // （工具条 🎙️ 入口已提升为顶级开关 toolbar.enabled；旧 asr.hotwords.panel 退役 + startup 迁移）
     { id: "asr.hotwords.includeUser", label: "热词提取包含：用户输入", group: "voice/asr/hotwords", default: true },
     { id: "asr.hotwords.includeAi", label: "热词提取包含：AI 输入", group: "voice/asr/hotwords", default: true },
+    // Group: composer primary button (the host renders the long-press/hover menu; this extension only supplies entries)
+    { id: "composer.primaryVariants", type: "string", group: "composer", label: "主按钮变体（逗号分隔，长按/悬停弹出）", value: "continue,confirm,reject", placeholder: "continue,confirm,reject", description: "发送/继续按钮长按或悬停弹出的变体列表：逗号分隔（兼容全角逗号），默认 continue,confirm,reject。内置 token：continue/confirm/reject（多语标签，发送对应话术）；其它 token 原样显示并原样发送，不做多语翻译。最多 8 条，重复项忽略，空值关闭菜单。" },
   ],
 
   server: {
