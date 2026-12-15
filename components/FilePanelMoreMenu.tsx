@@ -21,6 +21,15 @@ import type { MessageKey } from "@/lib/i18n/types";
 export type Translate = ReturnType<typeof useI18n>["t"];
 export type CloseAction = "left" | "self" | "right" | "all";
 
+/** Dock-position entry for the menu's first row (label + icon + run, optional active mark). */
+export interface PanelDockPosition {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  active?: boolean;
+  run: () => void;
+}
+
 const MENU_SECTION_LIMIT = 5;
 const FULL_LIMIT = 30;
 
@@ -139,7 +148,9 @@ export function RecentList({ entries, kind, t, onOpen, onForget, limit, emptyTex
         const name = entry.path.split(/[\\/]/).filter(Boolean).at(-1) || entry.path;
         return (
           <div key={`${entry.kind}:${entry.path}`} style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0 }}>
-            <MenuButton title={entry.path} onClick={() => onOpen(entry.path)}>
+            {/* minWidth: 0 — without it the button's automatic minimum (min-width: auto)
+                grows with the nowrap text and pushes the ✕ out of the row on long names. */}
+            <MenuButton title={entry.path} onClick={() => onOpen(entry.path)} style={{ minWidth: 0 }}>
               {entry.kind === "file"
                 ? <FileTypeIconEl name={name} size={15} />
                 : <Icon name={entry.kind} size={15} />}
@@ -151,7 +162,7 @@ export function RecentList({ entries, kind, t, onOpen, onForget, limit, emptyTex
             {onForget ? (
               <MenuButton compact title={t("files.removeRecent")} aria-label={t("files.removeRecent")}
                 onClick={() => onForget(entry.path, entry.kind)}
-                style={{ width: 24, justifyContent: "center", color: "var(--text-muted, #888)" }}>
+                style={{ width: 24, flexShrink: 0, justifyContent: "center", color: "var(--text-muted, #888)" }}>
                 <Icon name="self" size={12} />
               </MenuButton>
             ) : null}
@@ -172,7 +183,9 @@ export interface FilePanelMoreMenuProps {
   onPickFolder?: () => void;
   onForget: (path: string, kind: RecentKind) => void;
   onClear: () => void;
-  close?: { onAction: (action: CloseAction) => void; support?: (action: CloseAction) => boolean };
+  close?: { onAction: (action: CloseAction) => void; support?: (action: CloseAction) => boolean; /** Label overrides (e.g. tab wording when the fallback closes tabs, not files). */ labels?: Partial<Record<CloseAction, string>> };
+  /** Menu row 1 (fusion contract): dock-position icon buttons for the active panel tab. */
+  dockPositions?: PanelDockPosition[];
 }
 
 const closeIconRow = (t: Translate, close: FilePanelMoreMenuProps["close"], onClose: () => void) => {
@@ -190,7 +203,7 @@ const closeIconRow = (t: Translate, close: FilePanelMoreMenuProps["close"], onCl
       <span style={{ fontSize: 12, color: "var(--text-dim, #888)", userSelect: "none" }}>{t("files.closeGroup")}</span>
       <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
         {items.map(([action, key, icon]) => (
-          <MenuButton key={action} compact title={t(key as MessageKey)} aria-label={t(key as MessageKey)}
+          <MenuButton key={action} compact title={close.labels?.[action] ?? t(key as MessageKey)} aria-label={close.labels?.[action] ?? t(key as MessageKey)}
             onClick={() => { close.onAction(action); onClose(); }}
             style={{ width: 26, height: 26, justifyContent: "center", color: "var(--text-muted, #888)" }}>
             <Icon name={icon} size={14} />
@@ -203,7 +216,7 @@ const closeIconRow = (t: Translate, close: FilePanelMoreMenuProps["close"], onCl
 
 /** The header vertical-dots menu. Rendered inside the panel header (no portal needed). */
 export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
-  const { entries, t, onClose, onOpenFile, onOpenFolder, onOpenCwd, onPickFolder, onForget, onClear, close } = props;
+  const { entries, t, onClose, onOpenFile, onOpenFolder, onOpenCwd, onPickFolder, onForget, onClear, close, dockPositions } = props;
   const ref = useRef<HTMLDivElement | null>(null);
   // Each section expands on its own; one button must not expand both lists.
   const [expanded, setExpanded] = useState<RecentKind | null>(null);
@@ -252,10 +265,31 @@ export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
     <div ref={ref} role="menu" aria-label={t("files.panelMore")} style={{
       position: "absolute", top: "100%", right: 0, zIndex: 420,
       display: "flex", flexDirection: "column", gap: 1, padding: 6,
-      minWidth: 280, maxWidth: "min(330px, 92vw)", maxHeight: "70vh", overflowY: "auto",
+      minWidth: 280, maxWidth: "min(330px, 92vw)", maxHeight: "70vh", overflowY: "auto", overflowX: "hidden",
       background: "var(--bg, #fff)", border: "1px solid var(--border, #ddd)", borderRadius: 10,
       boxShadow: "0 8px 24px rgba(0,0,0,0.18)", fontSize: 12,
     }}>
+      {/* Fusion contract (same as the dock header): dock position first, close family
+          second, content sections after. */}
+      {dockPositions?.length ? (
+        <>
+          <div data-ext-panel-dock-row="1" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "5px 10px" }}>
+            <span style={{ fontSize: 12, color: "var(--text-dim, #888)", userSelect: "none" }}>{t("files.dockZones")}</span>
+            <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
+              {dockPositions.map((p) => (
+                <MenuButton key={p.key} compact title={p.label} aria-label={p.label} aria-pressed={p.active ? "true" : undefined}
+                  onClick={() => { p.run(); onClose(); }}
+                  style={{ width: 26, height: 26, justifyContent: "center", color: p.active ? "var(--accent, #4f8ef7)" : "var(--text-muted, #888)" }}>
+                  {p.icon}
+                </MenuButton>
+              ))}
+            </div>
+          </div>
+          {divider}
+        </>
+      ) : null}
+      {close ? <>{closeIconRow(t, close, onClose)}</> : null}
+      {dockPositions?.length || close ? divider : null}
       {section("file", t("files.recentFiles"), onOpenFile)}
       {section("folder", t("files.recentFolders"), onOpenFolder)}
       {divider}
@@ -267,7 +301,6 @@ export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
           <Icon name="plus" /> <span style={{ flex: 1 }}>{t("files.selectFolder")}</span>
         </MenuButton>
       ) : null}
-      {close ? <>{divider}{closeIconRow(t, close, onClose)}</> : null}
       {divider}
       {confirmClear ? (
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 10px" }}>

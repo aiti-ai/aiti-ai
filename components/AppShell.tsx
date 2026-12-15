@@ -18,7 +18,7 @@ import { ChatWindow, type CompactControls } from "./ChatWindow.tsx";
 import { contextUrgency, CTX_BREATHE_CSS } from "@/lib/context-urgency";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import type { SidebarMenuItem } from "./SidebarMenu.tsx";
-import { TabBar, type Tab } from "./TabBar.tsx";
+import { TabBar, DockPosIcon, filePosMenuItems, type Tab } from "./TabBar.tsx";
 import { useContextMenu } from "./ContextMenu.tsx";
 import { renderExtItemIcon as renderExtItemIconShared } from "./ExtItemIcon.tsx";
 import { TabBody, type TabBodyCtx } from "./TabBody.tsx";
@@ -3568,6 +3568,32 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }
     performCloseFileTab(tabId);
   }, [fileTabs, terminalTabs, askEditorClose, performCloseFileTab, longLivedUiFeed]);
+  // Menu row 2: the close family always offers all four buttons. File mode delegates to
+  // the editor's panel-actions service when it supports the action; otherwise the family
+  // addresses the panel tabs themselves (left / right / others / all), and a panel
+  // without tabs just hides.
+  const handlePanelMoreClose = useCallback((action: CloseAction) => {
+    if (panelCloseAvailable && panelCloseSupports(action)) {
+      handlePanelCloseAction(action);
+      return;
+    }
+    const ids = panelTabs.filter((item) => !item.closing).map((item) => item.id);
+    const idx = ids.indexOf(activeFileTabId ?? "");
+    if (action === "self") {
+      if (activeFileTabId) handleCloseFileTab(activeFileTabId);
+      else setRightPanelOpen(false);
+      return;
+    }
+    if (action === "all") {
+      if (ids.length) handleCloseFileTabs(ids);
+      else setRightPanelOpen(false);
+      return;
+    }
+    // left / right: close the neighbouring tabs; with no neighbours this is a no-op
+    // (the panel itself must not hide as a side effect).
+    if (action === "left" && idx > 0) { handleCloseFileTabs(ids.slice(0, idx)); return; }
+    if (action === "right" && idx >= 0 && idx < ids.length - 1) { handleCloseFileTabs(ids.slice(idx + 1)); return; }
+  }, [panelCloseAvailable, panelCloseSupports, handlePanelCloseAction, panelTabs, activeFileTabId, handleCloseFileTab, handleCloseFileTabs]);
 
   // ═══ [floating-dialog extension tab-detach v0.6.0] detach / re-dock (plan §5.1) ═══
   const detachTab = useCallback((tabId: string) => {
@@ -3627,6 +3653,33 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (typeof dock !== "function" || !tab.filePath) return;
     dock(tab.filePath, zone);
   }, []);
+  // Panel menu row 1: dock-position buttons for the active panel tab. Dock tabs go
+  // through the floating-dock service (present / windowOpenerOf); file tabs reuse the
+  // host ⇱ model (TabBar.filePosMenuItems).
+  const panelDockPositions = useMemo(() => {
+    const tab = panelTabs.find((item) => item.id === activeFileTabId);
+    if (!tab) return [];
+    if (tab.kind === "dock") {
+      const key = tab.id.slice(5);
+      const g = (window as unknown as { __piweFloat?: { present?: (k: string, m: string) => void; presented?: (k: string) => string; windowOpenerOf?: (k: string) => (() => void) | null; zonesOf?: (k: string) => string[] } }).__piweFloat;
+      if (!g || typeof g.present !== "function") return [];
+      const cur = typeof g.presented === "function" ? String(g.presented(key) ?? "") : "";
+      const opener = typeof g.windowOpenerOf === "function" ? g.windowOpenerOf(key) : null;
+      const zones = typeof g.zonesOf === "function" ? (g.zonesOf(key) ?? []) : [];
+      const sidebarZone = zones.find((z) => z.startsWith("sidebar"));
+      const out: Array<{ key: string; label: string; icon: ReactNode; active?: boolean; run: () => void }> = [];
+      if (opener) out.push({ key: "new-window", label: translate("files.posNewWindow"), icon: <DockPosIcon name="new-window" />, run: () => opener() });
+      out.push({ key: "float", label: translate("files.posDetach"), icon: <DockPosIcon name="float" />, active: cur === "floating", run: () => g.present!(key, "float") });
+      if (sidebarZone) out.push({ key: "sidebar-explorer", label: translate("files.posSidebar"), icon: <DockPosIcon name="panel-left" />, active: cur === `docked:${sidebarZone}`, run: () => g.present!(key, `docked:${sidebarZone}`) });
+      out.push({ key: "right-panel", label: translate("files.posPanel"), icon: <DockPosIcon name="panel-right" />, active: cur === "docked:right-panel", run: () => g.present!(key, "docked:right-panel") });
+      return out;
+    }
+    if ((tab.kind ?? "file") === "file") {
+      return filePosMenuItems(tab, translate, { onDetachTab: handleTabDoubleClick, onOpenViewerWindow: (t2) => openViewerWindowHost(t2.filePath, activeCwd), onDockFileTab: handleDockFileTab })
+        .map((p2) => ({ key: p2.key, label: p2.label, icon: <DockPosIcon name={p2.icon} />, run: p2.run }));
+    }
+    return [];
+  }, [panelTabs, activeFileTabId, translate, handleTabDoubleClick, activeCwd, handleDockFileTab]);
   // ═══ [tab-detach handling end] ═══
 
   // TabBody host context (shared by the right panel and detached windows; handlers
@@ -6911,7 +6964,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 onPickFolder={hasPathPicker ? () => { panelHeaderRef.current?.querySelector<HTMLButtonElement>("[data-path-picker] button")?.click(); } : undefined}
                 onForget={(path, kind) => { void forgetRecent(path, kind).then((entries) => { if (entries) setFileRecents(entries); }); }}
                 onClear={() => { void clearRecents().then((entries) => { if (entries) setFileRecents(entries); }); }}
-                close={panelCloseAvailable ? { onAction: handlePanelCloseAction, support: panelCloseSupports } : undefined}
+                close={{ onAction: handlePanelMoreClose, support: () => true, labels: (panelCloseAvailable && ["left", "self", "right", "all"].some((a) => panelCloseSupports(a as CloseAction))) ? undefined : { left: translate("tabbar.closeLeft"), self: translate("tabbar.close"), right: translate("tabbar.closeRight"), all: translate("tabbar.closeAll") } }}
+                dockPositions={panelDockPositions}
               />
             ) : null}
           </div>

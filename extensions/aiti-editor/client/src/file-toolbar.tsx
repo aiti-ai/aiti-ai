@@ -68,6 +68,17 @@ function TerminalIcon(_props: { size?: number }) {
   return <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>;
 }
 
+/** Pointer-based variant of clampedMenuPos: clamp a fixed panel to the viewport at the
+ *  right-click coordinates (context-menu fusion — the ⋯ panel opens at the pointer). */
+function clampedMenuPosAt(x: number, y: number, estWidth: number): MenuXY | null {
+  const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+  if (!vw) return null;
+  const m = 8;
+  const w = Math.max(40, Math.min(estWidth, vw - m * 2));
+  const left = Math.max(m, Math.min(x, Math.max(m, vw - m - w)));
+  return { left, top: y + 4, maxWidth: Math.max(120, vw - m - left) };
+}
+
 // ── 菜单线稿图标（feather 风格 13px · stroke currentColor）——⋯ 菜单统一图标体系，与 aiti-folder 一致 ──
 function mkMenuIcon(render: () => any) {
   return function MenuIcon({ size = 13 }: { size?: number } = {}) {
@@ -419,7 +430,17 @@ export function FileToolbar(props: {
   );
 
   return (
-    <div ref={barRef} style={compact ? { ...S.bar, flexWrap: "wrap", rowGap: 4 } : S.bar}>
+    <div
+      ref={barRef}
+      onContextMenu={(e) => {
+        // Right-click anywhere on the toolbar: open the ⋯ menu at the pointer (fusion
+        // contract — every toolbar action reachable from the context menu).
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuXY(clampedMenuPosAt(e.clientX, e.clientY, 230));
+        setMenuOpen(true);
+      }}
+      style={compact ? { ...S.bar, flexWrap: "wrap", rowGap: 4 } : S.bar}>
       {/* 状态点 */}
       <span title={(dot && dot.title) || t("只读预览")}
         style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
