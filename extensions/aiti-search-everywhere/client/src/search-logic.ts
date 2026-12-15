@@ -22,21 +22,23 @@ export interface TapLike {
 }
 
 /**
- * The double-tap gesture for touch screens (no keyboard for Tab or Shift Shift):
- * two taps of the same pointer within `windowMs` and `distancePx`. Mouse clicks
- * are rejected so desktop text selection stays untouched. Returns a stateful
- * predicate; the returned true consumes the pair.
+ * The double-tap / double-click gesture (a touch screen has no keyboard for Tab
+ * or Shift Shift; a mouse double-click is the same gesture on a big screen):
+ * two taps of the same pointer within the window and `distancePx`. The mouse
+ * window follows the OS double-click default more loosely than touch. Returns
+ * a stateful predicate; the returned true consumes the pair.
  */
 export function createDoubleTapDetector(opts: { windowMs?: number; distancePx?: number } = {}): (tap: TapLike, now?: number) => boolean {
-  const windowMs = opts.windowMs ?? 350;
   const distancePx = opts.distancePx ?? 32;
   let last: { at: number; x: number; y: number } | null = null;
   return (tap, now = Date.now()) => {
-    if ((tap.pointerType !== "touch" && tap.pointerType !== "pen")
+    const kind = tap.pointerType;
+    if ((kind !== "touch" && kind !== "pen" && kind !== "mouse")
       || (tap.button !== undefined && tap.button !== 0) || tap.isPrimary === false) {
       last = null;
       return false;
     }
+    const windowMs = opts.windowMs ?? (kind === "mouse" ? 500 : 350);
     const x = Number(tap.clientX ?? 0);
     const y = Number(tap.clientY ?? 0);
     if (last && now - last.at <= windowMs && Math.hypot(x - last.x, y - last.y) <= distancePx) {

@@ -34,9 +34,10 @@ export default function register(ctx: Record<string, any>) {
     window.addEventListener("keydown", onKeyDown, true);
   }
 
-  // Touch screens: double-tap the empty composer or the blank message area.
-  // Taps on messages, links, buttons and filled inputs are ignored; the
-  // listener is read-only (no preventDefault), so scrolling is unaffected.
+  // Touch screens and mice: double-tap / double-click the empty composer or
+  // the blank message area. Taps on messages, links, buttons and filled inputs
+  // are ignored; the listener is read-only (no preventDefault), so scrolling
+  // and text selection are unaffected.
   const tapOpensSearch = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
     const input = target.closest("[data-chat-input]");
