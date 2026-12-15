@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-service-tunnels",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "type": "module",
   "aiti": {
     "kind": "ext",
