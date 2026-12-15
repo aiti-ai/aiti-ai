@@ -9,7 +9,7 @@
  *   - built-in tokens are localized (label = hint source = sent text);
  *   - unknown tokens stay verbatim: label = sent text = the raw token.
  *
- * Plan: aiti-dev docs/aiti-input-primary-variant-menu-plan.md
+ * Plan: the input primary-variant menu plan doc
  */
 
 export const MAX_PRIMARY_VARIANTS = 8;

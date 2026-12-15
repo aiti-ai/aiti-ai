@@ -76,7 +76,7 @@ const initRepo = (rel) => {
 };
 
 const targetRepo = initRepo("target");
-const metaRoot = initRepo("aiti-dev");
+const metaRoot = initRepo("proj");
 const upstream = initRepo("upstream");
 initCommitPolicyDirs(join(base, "config"), join(base, "state"));
 

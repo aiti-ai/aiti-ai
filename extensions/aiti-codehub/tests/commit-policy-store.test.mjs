@@ -77,13 +77,13 @@ test("rules: one file per scope, collision suffix, hash short-circuit, delete", 
 test("sessions: one file per session, empty binding deletes the file (C5)", () => {
   const t = setup();
   try {
-    const binding = writeSession({ sessionId: "4f1f5819-x", cwd: "/home/w/aiti-dev", items: [{ ref: "#1", key: "1" }] });
+    const binding = writeSession({ sessionId: "4f1f5819-x", cwd: "/home/w/proj", items: [{ ref: "#1", key: "1" }] });
     assert.ok(binding);
     const file = sessionFile("4f1f5819-x");
     assert.ok(existsSync(file));
-    assert.equal(readSession("4f1f5819-x")?.cwd, "/home/w/aiti-dev");
+    assert.equal(readSession("4f1f5819-x")?.cwd, "/home/w/proj");
     // unbind last item → file gone
-    writeSession({ sessionId: "4f1f5819-x", cwd: "/home/w/aiti-dev", items: [] });
+    writeSession({ sessionId: "4f1f5819-x", cwd: "/home/w/proj", items: [] });
     assert.ok(!existsSync(file));
     assert.equal(readSession("4f1f5819-x"), null);
     assert.equal(deleteSession("missing"), false);
@@ -110,12 +110,12 @@ test("session repos: touch appends and dedupes", () => {
 test("projects: mirror write/read with per-meta files", () => {
   const t = setup();
   try {
-    writeProject("/home/w/aiti-dev", ["/repos/a", "/repos/b", "/repos/a"]);
-    const p = readProject("/home/w/aiti-dev");
+    writeProject("/home/w/proj", ["/repos/a", "/repos/b", "/repos/a"]);
+    const p = readProject("/home/w/proj");
     assert.deepEqual(p?.repos, ["/repos/a", "/repos/b"]);
     assert.equal(readProject("/home/w/other"), null);
-    assert.equal(isManagedRepo("/repos/b", "/home/w/aiti-dev"), true);
-    assert.equal(isManagedRepo("/repos/zzz", "/home/w/aiti-dev"), false);
+    assert.equal(isManagedRepo("/repos/b", "/home/w/proj"), true);
+    assert.equal(isManagedRepo("/repos/zzz", "/home/w/proj"), false);
   } finally {
     t.cleanup();
   }
