@@ -63,6 +63,10 @@ export interface DelayedSendPlanOptions {
   backend?: string | null;
   /** Detach preference for a non-local backend. */
   detach?: boolean;
+  /** Base64 image attachments (preview URLs are stripped). */
+  images?: Array<{ data: string; mimeType: string }>;
+  /** Non-image file attachments for backends with fileAttachments capability. */
+  files?: Array<{ data: string; mimeType: string; filename: string }>;
 }
 
 /** Build the POST /plans body for a one-shot delayed-send schedule task. */
@@ -82,6 +86,12 @@ export function buildDelayedSendPlanPayload(opts: DelayedSendPlanOptions): Recor
   if (opts.backend && opts.backend !== "local") {
     payload.backend = opts.backend;
     if (typeof opts.detach === "boolean") payload.detach = opts.detach;
+  }
+  if (opts.images?.length) {
+    payload.images = opts.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
+  }
+  if (opts.files?.length) {
+    payload.files = opts.files.map(({ data, mimeType, filename }) => ({ data, mimeType, filename }));
   }
   return payload;
 }

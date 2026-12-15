@@ -25,6 +25,18 @@ export type PlanTrigger =
   | { type: "process-exit"; cmd?: string; cooldownSec?: number }
   | { type: "webhook"; token: string; cooldownSec?: number };
 
+export interface PlanImageAttachment {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+export interface PlanFileAttachment {
+  data: string;
+  mimeType: string;
+  filename?: string;
+}
+
 export interface Plan {
   id: string;
   name: string;
@@ -40,6 +52,9 @@ export interface Plan {
   detach?: boolean;
   /** Complete as soon as the prompt is accepted (no settle wait / timeout abort). */
   fireAndForget?: boolean;
+  /** Attachments delivered with the prompt in session mode (cleared after a fire-and-forget success). */
+  images?: PlanImageAttachment[];
+  files?: PlanFileAttachment[];
   mode: "session" | "invokeAI" | "auto";
   enabled: boolean;
   autoApprove: boolean;          // agent 创建默认 false → 待确认

@@ -147,7 +147,7 @@ export function DelayedSendControl({ at, onChange }: Props) {
           {ICON_ALARM.map((d) => <path key={d} d={d} />)}
         </svg>
         {at !== null && (
-          <span style={{ fontVariantNumeric: "tabular-nums" }}>{formatCompactTarget(at, nowMs)}</span>
+          <span style={{ fontVariantNumeric: "tabular-nums" }}>{formatCompactTarget(at)}</span>
         )}
       </button>
       {open && (
