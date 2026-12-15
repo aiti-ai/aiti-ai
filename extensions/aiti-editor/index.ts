@@ -374,7 +374,7 @@ function writePrefsAtomic(prefs: Record<string, string>): void {
 // 服务端兑换出真实路径。票据 TTL 1h + 滑动续期（活跃会话不过期），可重复兑换
 //（<video> 拖动进度条、EventSource 自动重连都会多次请求）。
 const EDITOR_TICKET_TTL_MS = 3_600_000;
-const editorTickets = new Map<string, { fp: string; root: string; exp: number }>();
+const editorTickets = new Map<string, { fp: string; root: string; exp: number; trusted: boolean; tight: boolean }>();
 /** Line-count cache for the large-file info card (path+mtime+size → count). */
 const lineCountCache = new Map<string, { lines: number; partial: boolean }>();
 // ---------- 文件 watch（pi-web 页面事件流承载，全页 0 条专用连接）----------
@@ -421,15 +421,23 @@ function issueEditorTicket(fp: string, root: string): string {
     for (const [k, v] of editorTickets) if (v.exp < now) editorTickets.delete(k); // 懒清理过期
   }
   const token = createHash("sha256").update(randomBytes(24)).update(String(now)).digest("hex").slice(0, 48);
-  editorTickets.set(token, { fp, root, exp: now + EDITOR_TICKET_TTL_MS });
+  editorTickets.set(token, { fp, root, exp: now + EDITOR_TICKET_TTL_MS, trusted: false, tight: false });
   return token;
 }
-function redeemEditorTicket(token: string): { fp: string; root: string } | null {
+function redeemEditorTicket(token: string): { fp: string; root: string; trusted: boolean; tight: boolean } | null {
   const rec = editorTickets.get(token);
   if (!rec) return null;
   if (rec.exp < Date.now()) { editorTickets.delete(token); return null; }
   rec.exp = Date.now() + EDITOR_TICKET_TTL_MS; // 滑动续期
-  return { fp: rec.fp, root: rec.root };
+  return { fp: rec.fp, root: rec.root, trusted: rec.trusted === true, tight: rec.tight === true };
+}
+/** Set the trust flags on one ticket (POST /t/<ticket>/preview-trust, same-origin only). */
+function setEditorTicketTrust(token: string, trusted: boolean, tight: boolean): boolean {
+  const rec = editorTickets.get(token);
+  if (!rec || rec.exp < Date.now()) return false;
+  rec.trusted = trusted;
+  rec.tight = trusted && tight;
+  return true;
 }
 
 /** session-files 条目归一化：旧格式（string）→ {path, kind:"file"}；已是对象则补全 kind。 */
@@ -2020,11 +2028,12 @@ export default {
         const scripts = u.searchParams.get("noscript") !== "1";
         // Trust is an explicit per-document user choice (not persisted): trusted documents
         // run with pi-web's origin, so no sandbox CSP; untrusted ones keep the sandbox and
-        // may not fetch images/media.
-        const trusted = u.searchParams.get("trusted") === "1";
+        // may not fetch images/media. The flags live on the ticket (POST preview-trust),
+        // never in the URL.
+        const trusted = rec.trusted === true;
         // Tight trust: the static audit proved the document script-free, so it is trusted
         // without a dialog but keeps a no-egress CSP (media allowlist) instead of full freedom.
-        const tight = trusted && u.searchParams.get("tight") === "1";
+        const tight = trusted && rec.tight === true;
         const base = previewBaseFromSegments(p, extIdx + 2);
         // Document directory inside the namespace: `/x` in a served document means `<docDir>/x`.
         const docDir = relative(r.root, dirname(r.target)).split(sep).join("/");
@@ -2073,12 +2082,28 @@ export default {
         return serveFileDefault(r.target, r.ext, req, { mime: previewMimeOf(r.ext), headers: safeHeaders });
       }
       // 路径票据兑换：/t/<ticket>/<endpoint> → 兑换出 filePath/root，路径不进 URL（安全基线）
-      let tFp = "", tRoot = "";
+      let tFp = "", tRoot = "", tToken = "";
       if (p.length >= 3 && p[p.length - 3] === "t") {
-        const rec = redeemEditorTicket(p[p.length - 2]);
+        tToken = p[p.length - 2];
+        const rec = redeemEditorTicket(tToken);
         if (!rec) return json({ ok: false, error: "ticket is invalid or expired" }, 403);
         tFp = rec.fp; tRoot = rec.root;
         p = [...p.slice(0, -3), p[p.length - 1]];
+      }
+      // POST /t/<ticket>/preview-trust {trusted, tight?} → mark this ticket trusted.
+      // Same-origin only: the sandboxed preview has Origin "null" and must not lift its own sandbox.
+      if (p[p.length - 1] === "preview-trust" && req.method === "POST") {
+        const origin = req.headers.get("origin") || "";
+        const host = req.headers.get("host") || "";
+        let sameOrigin = false;
+        try { sameOrigin = !!origin && new URL(origin).host === host; } catch { sameOrigin = false; }
+        if (!sameOrigin) return json({ ok: false, error: "same-origin only" }, 403);
+        const body = await req.json().catch(() => null) as { trusted?: unknown; tight?: unknown } | null;
+        const trusted = body?.trusted === true;
+        const tight = trusted && body?.tight === true;
+        if (!tToken) return json({ ok: false, error: "A path ticket is required" }, 400);
+        if (!setEditorTicketTrust(tToken, trusted, tight)) return json({ ok: false, error: "ticket is invalid or expired" }, 403);
+        return json({ ok: true, trusted, tight });
       }
       // POST /ticket {filePath, root?} → 签发路径票据（root 供 siblings/ts-siblings 等双路径端点）
       if (p[p.length - 1] === "ticket" && req.method === "POST") {
