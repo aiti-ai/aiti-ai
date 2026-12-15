@@ -179,7 +179,7 @@ function ManageModelsRow({ onClose }: { onClose?: () => void }) {
         <line x1="14" y1="2" x2="14" y2="6" /><line x1="8" y1="10" x2="8" y2="14" />
         <line x1="16" y1="18" x2="16" y2="22" />
       </svg>
-      管理模型
+      {t("it.manage.label")}
     </button>
   );
 }
@@ -200,8 +200,8 @@ function SettingsModelsFace(props: { currentSession?: unknown; cwd?: string | nu
       .catch(() => { if (!dead) setFailed(true); });
     return () => { dead = true; };
   }, []);
-  if (failed) return <div style={{ padding: 16, fontSize: 12, color: "var(--text-dim,#888)" }}>模型向导加载失败——刷新页面重试，或在扩展管理检查 aiti-model-wizard 状态。</div>;
-  if (!Heavy) return <div style={{ padding: 16, fontSize: 12, color: "var(--text-dim,#888)" }}>模型向导加载中…</div>;
+  if (failed) return <div style={{ padding: 16, fontSize: 12, color: "var(--text-dim,#888)" }}>{t("mw.shell.loadFailed")}</div>;
+  if (!Heavy) return <div style={{ padding: 16, fontSize: 12, color: "var(--text-dim,#888)" }}>{t("mw.shell.loading")}</div>;
   return <Heavy.App open={true} initialTab="status" initialProvider={null} embedded variant="settings" cwd={props.cwd ?? null} onClose={props.onClose} />;
 }
 

@@ -584,6 +584,11 @@ ok("⑪j OR 刚下过(<30min)→强刷降级为 TTL 不重复下载", dlCalls ==
 }
 
 fs.rmSync(dir2, { recursive: true, force: true });
+// ⑬ free-model i18n: en overrides from the central catalog are passed through (English UI shows English, the raw Chinese stays for zh locales)
+const freeDir = path.join(dir, "free-i18n");
+const freeOut = await wz.loadFreeModels(freeDir, { freeModels: { x: { npm: "npm:x", name: "X", desc: "中文说明", note: "中文备注", models: ["视觉"], i18n: { en: { desc: "English desc", models: ["vision"], junk: "drop" } } } } });
+ok("⑬ free i18n en 透传 + 未声明的 locale 字段丢弃", freeOut.x.i18n.en.desc === "English desc" && freeOut.x.i18n.en.note === undefined && freeOut.x.i18n.en.models[0] === "vision" && freeOut.x.i18n.en.junk === undefined);
+ok("⑬ 原始中文字段保留（非 en 环境回退）", freeOut.x.desc === "中文说明" && freeOut.x.models[0] === "视觉");
 fs.rmSync(dir, { recursive: true, force: true });
 finish("wizard core.test · 多 key 管理 + 新模型检测/提醒");
 

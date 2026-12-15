@@ -191,6 +191,21 @@ async function loadAffiliate(configDir, cfg) {
 
 // ── 免费模型列表（在线加载：中心 URL 的 freeModels 节，本地缓存+TTL；失败回退本地 config.freeModels）──
 let _freeCache = { ts: 0, items: null };
+/** Optional per-locale overrides ({ en: { desc, note, models } }) so the central catalog can be
+ *  bilingual without breaking older clients (they ignore the extra field). */
+function normalizeFreeI18n(raw) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out = {};
+  for (const [loc, v] of Object.entries(raw)) {
+    if (!v || typeof v !== "object") continue;
+    const o = {};
+    if (v.desc != null) o.desc = String(v.desc);
+    if (v.note != null) o.note = String(v.note);
+    if (Array.isArray(v.models)) o.models = v.models.map((m) => String(m)).slice(0, 12);
+    if (Object.keys(o).length) out[loc] = o;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 function normalizeFreeModels(raw) {
   const src = raw && typeof raw === "object" ? (raw.freeModels || {}) : {};
   const items = {};
@@ -203,6 +218,7 @@ function normalizeFreeModels(raw) {
       note: String(a.note || ""),
       url: a.url ? String(a.url) : "",
       models: Array.isArray(a.models) ? a.models.map((m) => String(m)).slice(0, 12) : [],
+      i18n: normalizeFreeI18n(a.i18n),
     };
   }
   return items;
@@ -268,7 +284,7 @@ async function loadFreeModels(configDir, cfg) {
   }
   if (disk && disk.items) { _freeCache = { ts: disk.ts, items: disk.items }; return disk.items; }
   if (_freeCache.items) return _freeCache.items;
-  return normalizeFreeModels(cfg && cfg.freeModels);
+  return normalizeFreeModels(cfg);
 }
 
 // ==================== 多 keys 管理（models.json 的 provider.apiKeys） ====================
