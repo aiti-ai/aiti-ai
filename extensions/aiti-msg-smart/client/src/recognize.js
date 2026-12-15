@@ -839,3 +839,67 @@ function extractLenient(text) {
   }
   return out;
 }
+
+// ── message-level directory context (dir hints) ──
+// A message often names a directory once (screenshot folder, code-block path) and then
+// refers to its files by bare name in a table or list. cwd-based resolution 404s for
+// those names; the directory mentioned in the same message is the strongest available
+// search base. Both helpers are pure: extraction reuses extractFilePaths, existence
+// probing stays in the client (only real directories become hints).
+
+/**
+ * Directory hints from extracted path candidates, in appearance order:
+ *  - trailing-separator dirs (isDir) count as themselves (highest confidence);
+ *  - file paths contribute their dirname (a sibling file may be named bare later);
+ *  - extensionless paths may be dirs and count as themselves (the probe decides).
+ * Bare file names (no separator) and root-ish paths are dropped; duplicates keep
+ * their first position. Backslashes are normalized to / (Windows messages).
+ */
+export function dirHintsFromPaths(cands) {
+  const out = [];
+  const seen = new Set();
+  const push = (p) => {
+    const q = String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!q || q === "." || q === "~" || /^[A-Za-z]:$/.test(q)) return;
+    if (seen.has(q)) return;
+    seen.add(q);
+    out.push(q);
+  };
+  for (const c of Array.isArray(cands) ? cands : []) {
+    if (!c || typeof c.path !== "string" || !c.path) continue;
+    const p = c.path.replace(/\\/g, "/"); // Windows messages: one separator form for dirname/dedup
+    if (c.isDir) { push(p); continue; }
+    const base = p.split("/").pop() || "";
+    if (/\.[A-Za-z0-9]+$/.test(base)) {
+      const cut = p.lastIndexOf("/");
+      if (cut > 0) push(p.slice(0, cut)); // "D:/a/b.md" -> "D:/a"; "/x.md" has no base
+    } else {
+      push(p); // extensionless: maybe a directory
+    }
+  }
+  return out;
+}
+
+/**
+ * Candidate paths for one relative file reference against probed directory hints
+ * (order preserved, deduped, trailing slashes stripped). Absolute, home-anchored,
+ * drive-letter and UNC references are already located on their own -> [].
+ */
+export function candidatesFromDirHints(relPath, dirs) {
+  if (!Array.isArray(dirs) || !dirs.length) return [];
+  let rel = String(relPath || "").replace(/\\/g, "/");
+  if (!rel || rel.startsWith("/") || rel.startsWith("~/") || /^[a-zA-Z]:[\\/]/.test(rel)) return [];
+  if (rel.startsWith("./")) rel = rel.slice(2);
+  if (!rel) return [];
+  const out = [];
+  const seen = new Set();
+  for (const d of dirs) {
+    const base = String(d || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!base) continue;
+    const cand = base + "/" + rel;
+    if (seen.has(cand)) continue;
+    seen.add(cand);
+    out.push(cand);
+  }
+  return out;
+}

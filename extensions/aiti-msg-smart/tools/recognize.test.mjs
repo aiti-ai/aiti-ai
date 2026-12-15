@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseParagraph, detectOptions, splitQuestions, formatQuote, extractFilePaths, summarizeSegment, encodeFilePathForApi, extractUrls, mergeExternalRoots, candidatesFromRoots, selfNameCandidates } from "../client/src/recognize.js";
+import { parseParagraph, detectOptions, splitQuestions, formatQuote, extractFilePaths, summarizeSegment, encodeFilePathForApi, extractUrls, mergeExternalRoots, candidatesFromRoots, selfNameCandidates, dirHintsFromPaths, candidatesFromDirHints } from "../client/src/recognize.js";
 
 test("question: closed yes/no with action → 好，X / 不用", () => {
   const segs = parseParagraph("要我帮你修改这个文件吗？");
@@ -753,6 +753,53 @@ test("selfNameCandidates: 首段 ≠ 基名 → 无候选；绝对/~ /盘符跳�
   assert.deepEqual(selfNameCandidates("", "/home/pi/workspace/demo-repo"), []);
   assert.deepEqual(selfNameCandidates("demo-repo/x.md", ""), []);
   assert.deepEqual(selfNameCandidates("demo-repo/x.md", "/home/pi/workspace/demo-repo/"), ["/home/pi/workspace/demo-repo/x.md"]);
+});
+
+test("dirHintsFromPaths: trailing-slash dirs, file dirnames, extensionless paths; roots/dedup", () => {
+  assert.deepEqual(
+    dirHintsFromPaths([
+      { path: "~/workspace/aiti-dev/docs/mockups/git-init-remote", isDir: true },
+      { path: "01-git-init-bar.png", isDir: false },
+      { path: "docs/plan.md", isDir: false },
+      { path: "src/components", isDir: false },
+      { path: "docs/plan.md", isDir: false },
+      { path: "~", isDir: true },
+      { path: "/", isDir: true },
+      { path: "C:/", isDir: true },
+    ]),
+    ["~/workspace/aiti-dev/docs/mockups/git-init-remote", "docs", "src/components"],
+  );
+  // Windows separators normalize; the dirname of a drive path keeps the drive.
+  assert.deepEqual(dirHintsFromPaths([{ path: "D:\\workspace\\x\\a.md", isDir: false }]), ["D:/workspace/x"]);
+  assert.deepEqual(dirHintsFromPaths(null), []);
+  assert.deepEqual(dirHintsFromPaths([{ path: "a.md" }, {}]), []);
+});
+
+test("candidatesFromDirHints: relative joined per hint, absolute/~ /drive/UNC skipped", () => {
+  const dirs = ["/repo/a", "D:/work/b", "/repo/a/"];
+  assert.deepEqual(candidatesFromDirHints("docs/x.md", dirs), ["/repo/a/docs/x.md", "D:/work/b/docs/x.md"]);
+  assert.deepEqual(candidatesFromDirHints("./shot.png", dirs), ["/repo/a/shot.png", "D:/work/b/shot.png"]);
+  for (const p of ["/abs/x.md", "~/x.md", "D:/x.md", "D:\\x.md", "\\\\nas\\share\\x.md"]) {
+    assert.deepEqual(candidatesFromDirHints(p, dirs), [], p);
+  }
+  assert.deepEqual(candidatesFromDirHints("x.md", []), []);
+  assert.deepEqual(candidatesFromDirHints("", dirs), []);
+});
+
+test("dirHints: screenshot-style message → bare table names resolve under the mentioned dir", () => {
+  const msg = [
+    "~/workspace/aiti-dev/docs/mockups/git-init-remote/",
+    "",
+    "| 文件 | 内容 |",
+    "| 01-git-init-bar.png | 非 git 目录 |",
+    "| 02-remote-dialog.png | Remote 管理弹窗 |",
+  ].join("\n");
+  const hints = dirHintsFromPaths(extractFilePaths(msg));
+  assert.deepEqual(hints, ["~/workspace/aiti-dev/docs/mockups/git-init-remote"]);
+  assert.deepEqual(
+    candidatesFromDirHints("01-git-init-bar.png", hints),
+    ["~/workspace/aiti-dev/docs/mockups/git-init-remote/01-git-init-bar.png"],
+  );
 });
 
 test("extractFiles: 自带名字路径（自引用）正常提取——首段是 cwd 名", () => {
