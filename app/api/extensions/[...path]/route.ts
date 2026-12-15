@@ -24,10 +24,26 @@ const CONTENT_TYPES: Record<string, string> = {
 
 // Generic CORS for extension APIs (devtools injection pages connect to the bridge cross-origin; local dev scenario)
 const EXT_CORS: Record<string, string> = {
-  "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET,POST,PUT,DELETE,PATCH,OPTIONS",
   "access-control-allow-headers": "Content-Type",
 };
+
+/**
+ * CORS for extension responses: echo the request Origin instead of `*`.
+ * No Access-Control-Allow-Credentials: cross-origin callers (injected pages,
+ * the devtools bridge) use non-credentialed requests, and the preview no longer
+ * depends on cookie-bearing subresources.
+ */
+function applyCors(response: Response, req: NextRequest): void {
+  const origin = req.headers.get("origin");
+  if (origin) {
+    response.headers.set("access-control-allow-origin", origin);
+    response.headers.append("vary", "Origin");
+  } else {
+    response.headers.delete("access-control-allow-origin");
+  }
+  for (const [k, v] of Object.entries(EXT_CORS)) response.headers.set(k, v);
+}
 
 /** Content-hashed filenames from vite/rollup builds (e.g. editor-KLE6jdfb.js / json.worker-BizpAl9O.js).
  *  Content changes → filename changes, so safe to cache immutable forever (Monaco chunked assets etc.).
@@ -132,12 +148,18 @@ async function handle(req: NextRequest, params: Params): Promise<Response> {
   const response = await registry.api(req, path);
   if (!response) return NextResponse.json({ error: "not found" }, { status: 404 });
   // Apply CORS uniformly (cross-origin injection scenario; harmless for same-origin requests)
-  for (const [k, v] of Object.entries(EXT_CORS)) response.headers.set(k, v);
+  applyCors(response, req);
   return response;
 }
 
-export async function OPTIONS(): Promise<Response> {
-  return new Response(null, { status: 204, headers: EXT_CORS });
+export async function OPTIONS(req: NextRequest): Promise<Response> {
+  const origin = req.headers.get("origin");
+  const headers: Record<string, string> = { ...EXT_CORS };
+  if (origin) {
+    headers["access-control-allow-origin"] = origin;
+    headers["vary"] = "Origin";
+  }
+  return new Response(null, { status: 204, headers });
 }
 
 export async function GET(req: NextRequest, ctx: Params): Promise<Response> {

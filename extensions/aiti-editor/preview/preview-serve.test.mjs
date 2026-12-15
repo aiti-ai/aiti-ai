@@ -383,6 +383,7 @@ function runShim(opts, env = {}) {
       baseURI: env.baseURI === undefined ? PREVIEW_BASE + "index.html" : env.baseURI,
       scrollingElement: { scrollHeight: env.scrollHeight === undefined ? 0 : env.scrollHeight },
       addEventListener: (t, fn) => { (listeners.document[t] = listeners.document[t] || []).push(fn); },
+      querySelectorAll: (sel) => (sel === "[data-aiti-blocked]" && env.blockedCount ? new Array(env.blockedCount).fill(null) : []),
     },
   };
   sandbox.window = sandbox;
@@ -630,12 +631,10 @@ test("rewriteRootAbsoluteHtml：/ 开头属性、srcset、style、style 标签�
     + '<script>var x = "<img src=\'/no.png\'>";</script>';
   const out = rewriteRootAbsoluteHtml(html, { base: "/preview/tk/", docDir: "docs/sub" });
   // /x means <docDir>/x → emitted relative to the document directory (basePath-agnostic)
-  assert.match(out, /<img src="img\/a.png" crossorigin="anonymous">/);
   assert.match(out, /src="rel\/b.png"/);
   assert.match(out, /href="docs\/x.md"/);
   assert.match(out, /title="src=\/fake.png"/, "attribute values are not re-scanned");
   assert.match(out, /href="https:\/\/cdn\/x.css"/);
-  assert.doesNotMatch(out, /href="https:\/\/cdn\/x.css" crossorigin/);
   assert.match(out, /url\(bg.png\)/);
   assert.match(out, /url\(s.png\)/);
   assert.match(out, /<script>var x = "<img src=\'\/no.png\'>";<\/script>/, "script body untouched");
@@ -662,15 +661,6 @@ test("rewriteCssRootUrls：只改 / 开头的 url() 与 @import，相对/外链/
 });
 
 
-test("rewriteRootAbsoluteHtml：已有 crossorigin 不重复；相对资源也补 CORS；a 不补", () => {
-  const html = '<img crossorigin="use-credentials" src="/a.png"><img src="rel.png"><a href="rel.md">x</a>';
-  const out = rewriteRootAbsoluteHtml(html, { base: "/p/tk/", docDir: "docs" });
-  assert.match(out, /crossorigin="use-credentials"/);
-  assert.equal((out.match(/crossorigin=/g) || []).length, 2);
-  assert.doesNotMatch(out, /<a[^>]*crossorigin/);
-});
-
-
 test("shim: served document derives BASE from location.pathname (basePath kept)", () => {
   // The server-side request path may lack the /dev prefix (Next strips basePath); the
   // document's own URL still has it, so the shim must trust location.pathname.
@@ -686,4 +676,52 @@ test("shim: served document derives BASE from location.pathname (basePath kept)"
   const open = h.of(PREVIEW_MSG.open).pop();
   assert.ok(open, "open message missing");
   assert.equal(open.rel, "b.md");
+});
+
+// ── trust model: CSP and media blocking ──
+
+test("previewCsp：信任时不发 CSP；不信任且阻止媒体时 img/media 受限", () => {
+  assert.equal(previewCsp(true, { trusted: true }), "");
+  assert.equal(previewCsp(false, { trusted: true, blockMedia: true }), "");
+  const csp = previewCsp(true, { blockMedia: true });
+  assert.match(csp, /^sandbox allow-scripts/);
+  assert.match(csp, /img-src data: blob:/);
+  assert.match(csp, /media-src data: blob:/);
+  // default behaviour unchanged
+  assert.doesNotMatch(previewCsp(true), /img-src/);
+});
+
+test("rewriteRootAbsoluteHtml：不信任时图片/媒体换占位，data URI 保留，原值入 data 属性", () => {
+  const html = '<img src="a.png"><img src="https://cdn/x.png"><img src="data:image/png;base64,AAA">'
+    + '<video poster="/p.png"></video><source srcset="a.png 1x, b.png 2x">';
+  const out = rewriteRootAbsoluteHtml(html, { docDir: "docs", blockMedia: true });
+  assert.match(out, /src="data:image\/svg\+xml[^"]*" data-aiti-blocked-src="a.png" data-aiti-blocked="1"/);
+  assert.match(out, /data-aiti-blocked-src="https:\/\/cdn\/x.png"/);
+  assert.match(out, /src="data:image\/png;base64,AAA"/);
+  assert.match(out, /data-aiti-blocked-poster="\/p.png"/);
+  assert.match(out, /data-aiti-blocked-srcset="a.png 1x, b.png 2x"/);
+});
+
+test("rewriteRootAbsoluteHtml：blockMedia=false 时图片原样（只做根路径改写）", () => {
+  const out = rewriteRootAbsoluteHtml('<img src="/a.png">', { docDir: "docs" });
+  assert.match(out, /<img src="a.png">/);
+  assert.doesNotMatch(out, /data-aiti-blocked/);
+});
+
+
+test("shim: ready 带 blocked 计数；点占位请求信任", () => {
+  const h = runShim({ base: PREVIEW_BASE, docRel: "" }, { blockedCount: 2 });
+  const ready = h.of(PREVIEW_MSG.ready).pop();
+  assert.ok(ready, "ready missing");
+  assert.equal(ready.blocked, 2);
+
+  let prevented = false;
+  h.fire("document", "click", {
+    target: { closest: (sel) => (sel === "[data-aiti-blocked]" ? { getAttribute: () => "a.png" } : null) },
+    preventDefault: () => { prevented = true; },
+  });
+  const trust = h.of(PREVIEW_MSG.trust).pop();
+  assert.ok(trust, "trust request missing");
+  assert.equal(trust.src, "a.png");
+  assert.equal(prevented, true);
 });

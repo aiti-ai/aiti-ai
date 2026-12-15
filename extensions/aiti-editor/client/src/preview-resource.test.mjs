@@ -10,7 +10,7 @@ import { runInNewContext } from "node:vm";
 const {
   slashes, samePath, relWithin, namespaceRootOf, docDirRel, entryRel, encodeRelPath,
   previewBasePath, previewDocBase, absPreviewBase, normalizeRel,
-  resolvePreviewRef, resolvePreviewPath, rewriteSrcset, rewriteCssUrls, rewriteElementUrls,
+  resolvePreviewRef, resolvePreviewPath, rewriteSrcset, rewriteCssUrls, rewriteElementUrls, blockMediaUrls,
 } = await import("./preview-resource.ts");
 const { markdownPreviewHtml } = await import("./markdown.ts");
 const { makeDoc } = await import("./mini-dom.mjs");
@@ -130,10 +130,8 @@ test("rewriteElementUrls：img/src/srcset、a/href、style 与 style 标签一�
   const img = p.children[0], a = p.children[1], div = p.children[2], style = p.children[3];
   assert.equal(img.getAttribute("src"), BASE + "docs/sub/a.png");
   assert.equal(img.getAttribute("srcset"), BASE + "docs/sub/a.png 1x, " + BASE + "docs/sub/b.png 2x");
-  assert.equal(img.getAttribute("crossorigin"), "anonymous", "sandboxed preview needs CORS to bypass ORB");
   assert.equal(a.getAttribute("href"), BASE + "docs/sub/x.md");
   assert.equal(a.getAttribute("data-aiti-ref"), "/x.md");
-  assert.equal(a.getAttribute("crossorigin"), null, "navigation is not a CORS subresource");
   assert.equal(div.getAttribute("style"), "background:url(" + BASE + "docs/sub/bg.png)");
   assert.equal(style.textContent, "i{background:url(" + BASE + "docs/i.png)}");
 });
@@ -230,4 +228,26 @@ test("markdown 预览：图片 403 过期票据 → 通知父页换票；其他�
   assert.equal(calls.length, 1);
   const expired = messages.filter((m) => m.type === "aiti-editor-preview-ticket-expired");
   assert.equal(expired.length, 1);
+});
+
+
+test("blockMediaUrls：图片/媒体换占位并存原值；data URI 与普通链接不动", () => {
+  const doc = makeDoc({});
+  const p = doc.createElement("p");
+  p.innerHTML = '<img src="a.png"><img src="data:image/png;base64,AAA">'
+    + '<video poster="/p.png"></video><source srcset="a.png 1x, b.png 2x"><a href="x.md">x</a>';
+  blockMediaUrls(p);
+  const [img, dataImg] = p.children;
+  const video = p.children[2], source = p.children[3], a = p.children[4];
+  assert.match(img.getAttribute("src"), /^data:image\/svg\+xml/);
+  assert.equal(img.getAttribute("data-aiti-blocked-src"), "a.png");
+  assert.equal(img.getAttribute("data-aiti-blocked"), "1");
+  assert.equal(dataImg.getAttribute("src"), "data:image/png;base64,AAA");
+  assert.equal(dataImg.getAttribute("data-aiti-blocked"), null);
+  assert.match(video.getAttribute("poster"), /^data:image\/svg\+xml/);
+  assert.equal(video.getAttribute("data-aiti-blocked-poster"), "/p.png");
+  assert.match(source.getAttribute("srcset"), /^data:image\/svg\+xml/);
+  assert.equal(source.getAttribute("data-aiti-blocked-srcset"), "a.png 1x, b.png 2x");
+  assert.equal(a.getAttribute("href"), "x.md");
+  assert.equal(a.getAttribute("data-aiti-blocked"), null);
 });

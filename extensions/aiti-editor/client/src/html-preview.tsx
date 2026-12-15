@@ -18,9 +18,10 @@ import {
   VIEWPORT_PRESETS, viewportWidthOf, viewportStyle,
 } from "./html";
 import {
-  absPreviewBase, docDirRel, entryRel, namespaceRootOf, previewBasePath, previewDocBase,
+  absPreviewBase, blockMediaUrls, docDirRel, entryRel, namespaceRootOf, previewBasePath, previewDocBase,
   rewriteElementUrls, type PreviewNamespace,
 } from "./preview-resource";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 
 export interface HtmlPreviewPaneProps {
   filePath: string;
@@ -54,11 +55,12 @@ const DEFAULT_PREFS: Prefs = { mode: "fast", scripts: false, viewport: "auto" };
  * catches raw HTML, inline styles and srcset in one pass. Falls back to the
  * original string when DOMParser is unavailable (non-browser tests).
  */
-function rewriteHtmlBuffer(html: string, ns: PreviewNamespace): string {
+function rewriteHtmlBuffer(html: string, ns: PreviewNamespace, blockMedia: boolean): string {
   if (!ns.base || typeof DOMParser === "undefined") return html;
   try {
     const doc = new DOMParser().parseFromString(html, "text/html");
     rewriteElementUrls(doc.documentElement as any, ns);
+    if (blockMedia) blockMediaUrls(doc.documentElement as any);
     const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] || "<!DOCTYPE html>";
     return doctype + doc.documentElement.outerHTML;
   } catch { return html; }
@@ -111,6 +113,10 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   const [showReports, setShowReports] = useState(false);
   const [docRel, setDocRel] = useState("");
   const [loaded, setLoaded] = useState(false);
+  // Trust is per document and never persisted: same-origin grants the page full
+  // access to the workbench, so it must be re-confirmed on every open.
+  const [trusted, setTrusted] = useState(false);
+  const [blocked, setBlocked] = useState(0);
   const [bust, setBust] = useState(0);
   // 票据本地覆盖：父页每文件只签发一次（TTL 1h 滑动），过期后真预览会静默 403——
   // 刷新动作顺手走一遍 ensureEditorTicket（客户端缓存命中即零请求，过期才真的换票）
@@ -150,24 +156,39 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
     // scroll out of the sandboxed document, so the shim restores it on load.
     const shim = buildPreviewShim({ base: abs, docRel: entry, restoreRatio: scrollRatioRef.current });
     return buildHtmlPreviewSrcdoc({
-      content: rewriteHtmlBuffer(props.getBufferText() || "", ns),
+      content: rewriteHtmlBuffer(props.getBufferText() || "", ns, !trusted),
       base: docBase,
       scripts,
       dark: props.dark,
       shim,
+      blockMedia: !trusted,
     }).doc;
     // deps 里是「内容变了」的信号本身，不是 getBufferText（每次渲染新函数，放进去等于每帧重渲染）
-  }, [mode, props.previewTick, abs, docBase, entry, ns, scripts, props.dark]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, props.previewTick, abs, docBase, entry, ns, scripts, props.dark, trusted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 入口恒为票据文件本身：站内链接由 shim 改道到 dock（不在此框架里导航），
   // 所以 shim 报回的 docRel 只作面包屑显示——回流进 src 会自己刷自己
-  const servedSrc = mode === "served" && abs ? previewUrl(abs, entry, { scripts, v: bust, restore: scrollRatioRef.current }) : "";
+  const servedSrc = mode === "served" && abs ? previewUrl(abs, entry, { scripts, trusted, v: bust, restore: scrollRatioRef.current }) : "";
   const src = mode === "fast" ? fastDoc : servedSrc;
 
   // 换文档 = 上一份的报错/装载状态作废
   useEffect(() => { setReports([]); setShowReports(false); setLoaded(false); }, [src]);
-  // 换文件（同 tab ‹ › 导航）：票据覆盖与「当前预览文档」面包屑都属于上一份
-  useEffect(() => { setTkOver(null); setDocRel(""); }, [props.filePath]);
+  // A trust switch rebuilds the document; the old blocked count belongs to the old one.
+  useEffect(() => { setBlocked(0); }, [trusted]);
+  // File switch (same-tab ‹ › navigation): ticket override, breadcrumb and trust belong to the previous document
+  useEffect(() => { setTkOver(null); setDocRel(""); setTrusted(false); setBlocked(0); }, [props.filePath]);
+
+  const requestTrust = useCallback(async () => {
+    if (trusted) return;
+    let ok = false;
+    try {
+      ok = await uiConfirm({
+        message: t("信任此 HTML？信任后它按同源页面运行：可读取工作台数据并调用 API。"),
+        danger: true,
+      });
+    } catch { ok = false; }
+    if (ok) { setTrusted(true); if (mode === "served") freshTicket(true); }
+  }, [trusted, mode, freshTicket]);
 
   // iframe → 父页（三型消息，见 preview/preview-shim.ts）。校验 e.source：预览文档虽无同源能力，
   // 消息面仍是全局的——别的 iframe/窗口也能 postMessage 到这儿
@@ -179,9 +200,11 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
       if (!fr || !fr.contentWindow || e.source !== fr.contentWindow) return;
       if (d.type === PREVIEW_MSG.ready) {
         setLoaded(true);
+        if (typeof d.blocked === "number") setBlocked(d.blocked);
         if (mode === "served" && typeof d.docRel === "string") setDocRel(d.docRel);
         return;
       }
+      if (d.type === PREVIEW_MSG.trust) { void requestTrust(); return; }
       if (d.type === PREVIEW_MSG.open) {
         const rel = typeof d.rel === "string" ? d.rel : "";
         const target = resolvePreviewRel(props.filePath, rel, nsRoot);
@@ -245,7 +268,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [mode, props.filePath, props.showToast, props.onOpenPath, nsRoot, freshTicket]);
+  }, [mode, props.filePath, props.showToast, props.onOpenPath, nsRoot, freshTicket, requestTrust]);
 
   const errs = reports.filter((r) => r.level === "error").length;
   const vpWidth = viewportWidthOf(viewport);
@@ -258,11 +281,23 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           <button type="button" style={segS(mode === "fast")} title={t("编辑器缓冲直接进 srcdoc：未保存即所见，相对资源走预览路由")}
             onClick={() => { setMode("fast"); persist({ mode: "fast" }); }}>{t("快速")}</button>
           <button type="button" style={segS(mode === "served")} title={t("iframe 指向服务端磁盘文档：原生相对解析与站内导航（未保存编辑不可见）")}
-            onClick={() => { if (!abs) { props.showToast("warn", t("票据未就绪，真预览暂不可用")); return; } setMode("served"); setDocRel(""); freshTicket(); persist({ mode: "served" }); }}>{t("真预览")}</button>
+            onClick={() => { if (!abs) { props.showToast("warn", t("票据未就绪，真预览暂不可用")); return; } setMode("served"); setDocRel(""); freshTicket(true); persist({ mode: "served" }); }}>{t("真预览")}</button>
         </span>
+        <button type="button" style={segS(trusted, "#dc2626")}
+          title={trusted
+            ? t("已信任：此页面与 pi-web 同源（可读工作台数据、调用 API）。点击收回信任。")
+            : t("不信任：保持沙箱，图片/媒体不加载。点击信任后按同源页面运行。")}
+          onClick={() => { if (trusted) { setTrusted(false); if (mode === "served") freshTicket(true); } else void requestTrust(); }}>
+          {t("信任 HTML") + " " + (trusted ? t("●开") : t("○关"))}
+        </button>
+        {!trusted && blocked > 0 && (
+          <span style={{ color: "#b45309", whiteSpace: "nowrap" }}>{t("已阻止 {n} 个资源", { n: blocked })}</span>
+        )}
         <button type="button" style={segS(scripts, "#0891b2")}
           title={scripts
-            ? t("作者脚本执行中（仍无同源能力：fetch/localStorage/读父页 DOM 不可用）")
+            ? (trusted
+              ? t("作者脚本执行中（已信任：与 pi-web 同源）")
+              : t("作者脚本执行中（仍无同源能力：fetch/localStorage/读父页 DOM 不可用）"))
             : t("作者脚本已剥离（快速态剥 srcdoc／真预览态服务端剥响应）；预览自身的报错回传与链接改道不受影响")}
           onClick={() => { const v = !scripts; setScripts(v); persist({ scripts: v }); }}>
           {t("脚本") + " " + (scripts ? t("●开") : t("○关"))}
@@ -273,11 +308,11 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           {VIEWPORT_PRESETS.map((v) => <option key={v.id} value={v.id} title={t(v.title)}>{t(v.label)}</option>)}
         </select>
         <button type="button" style={btnS} title={mode === "served" ? t("重新拉取磁盘文档（换破缓存参数）") : t("用当前缓冲重建预览")}
-          onClick={() => { freshTicket(reports.some((r) => r.kind === "error")); setBust((v) => v + 1); }}>↻ {t("刷新")}</button>
+          onClick={() => { freshTicket(true); setBust((v) => v + 1); }}>↻ {t("刷新")}</button>
         {props.dirty && mode === "served" && (
           <button type="button" style={{ ...btnS, borderColor: "color-mix(in srgb, var(--warn, #f59e0b) 60%, transparent)", color: "#b45309" }}
             title={t("真预览读的是磁盘文件，当前有未保存修改")}
-            onClick={() => { props.onSave(); freshTicket(); setBust((v) => v + 1); }}>{t("保存并刷新")}</button>
+            onClick={() => { props.onSave(); freshTicket(true); setBust((v) => v + 1); }}>{t("保存并刷新")}</button>
         )}
         {docRel ? (
           <span title={t("当前预览文档：{p}", { p: docRel })}
@@ -302,9 +337,10 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
             ref={iframeRef}
             key={mode + ":" + bust}
             title={t("HTML 预览")}
-            // 快速态：sandbox 且**不给 allow-same-origin** = opaque origin（唯一硬边界；剥脚本只是便利层）
-            // 真预览态：origin 隔离由响应头 CSP: sandbox 负责，这里不再叠属性
-            sandbox={mode === "fast" ? "allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock" : undefined}
+            // Untrusted fast mode: sandbox without allow-same-origin = opaque origin (the hard boundary).
+            // Trusted (either mode) or served mode: no sandbox attribute here; served untrusted mode
+            // gets its origin isolation from the response CSP: sandbox.
+            sandbox={mode === "fast" && !trusted ? "allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock" : undefined}
             // A previewed page may copy (buttons/scripts); without this the framed document cannot.
             allow="clipboard-write"
             src={mode === "served" ? src : undefined}

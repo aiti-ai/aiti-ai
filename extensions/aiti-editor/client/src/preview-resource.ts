@@ -16,6 +16,8 @@
  * and the parity table in `preview-resource.test.mjs` keeps the two in sync.
  */
 
+import { MEDIA_TAGS, isBlockableMediaUrl, mediaPlaceholder } from "../../shared/preview-media.ts";
+
 export interface PreviewNamespace {
   /** Namespace base URL (absolute or root-relative), ending with "/". */
   base: string;
@@ -196,14 +198,6 @@ const URL_ATTRS: Record<string, string[]> = {
 };
 
 /**
- * Tags whose local URLs are fetched as no-cors subresources from the sandboxed
- * (opaque-origin) HTML preview. Chrome's ORB blocks those unless the request is CORS:
- * `crossorigin="anonymous"` turns it into one, and the preview route answers
- * `Access-Control-Allow-Origin: *`. `<a>` is navigation, not a subresource.
- */
-const CORS_RESOURCE_TAGS = new Set(["IMG", "SOURCE", "VIDEO", "AUDIO", "TRACK", "INPUT", "EMBED", "OBJECT", "IFRAME", "LINK", "SCRIPT"]);
-
-/**
  * Rewrite URL-bearing attributes (and CSS url()/srcset) on an element subtree.
  * Used by the HTML fast preview in the parent page; markdown does the same
  * inside its generated iframe script.
@@ -220,7 +214,6 @@ export function rewriteElementUrls(el: UrlElementLike, ns: PreviewNamespace): vo
       if (!next) continue;
       if (tag === "A") el.setAttribute("data-aiti-ref", value);
       el.setAttribute(attr, next);
-      if (CORS_RESOURCE_TAGS.has(tag) && !el.getAttribute("crossorigin")) el.setAttribute("crossorigin", "anonymous");
     }
   }
   if (el.getAttribute && el.setAttribute) {
@@ -240,4 +233,36 @@ export function rewriteElementUrls(el: UrlElementLike, ns: PreviewNamespace): vo
   }
 }
 
-
+/**
+ * Replace media URLs in an element subtree with a "blocked" placeholder.
+ * Untrusted HTML previews call this after URL rewriting; the original value is
+ * kept in a data attribute so a trust action can rebuild the document.
+ */
+export function blockMediaUrls(el: UrlElementLike): void {
+  if (!el || typeof el !== "object") return;
+  const tag = String(el.tagName || "").toUpperCase();
+  if (MEDIA_TAGS.has(tag) && el.getAttribute && el.setAttribute) {
+    for (const attr of ["src", "poster"]) {
+      const value = el.getAttribute(attr);
+      if (!value || !isBlockableMediaUrl(value)) continue;
+      el.setAttribute("data-aiti-blocked-" + attr, value);
+      el.setAttribute("data-aiti-blocked", "1");
+      el.setAttribute(attr, mediaPlaceholder(value));
+    }
+    const srcset = el.getAttribute("srcset");
+    if (srcset) {
+      const first = String(srcset).split(",")[0].trim().split(/\s+/)[0];
+      if (isBlockableMediaUrl(first)) {
+        el.setAttribute("data-aiti-blocked-srcset", srcset);
+        el.setAttribute("data-aiti-blocked", "1");
+        el.setAttribute("srcset", mediaPlaceholder(first));
+      }
+    }
+  }
+  const kids = el.children;
+  if (kids && typeof (kids as ArrayLike<UrlElementLike>).length === "number") {
+    for (let i = 0; i < (kids as ArrayLike<UrlElementLike>).length; i++) {
+      blockMediaUrls((kids as ArrayLike<UrlElementLike>)[i]);
+    }
+  }
+}
