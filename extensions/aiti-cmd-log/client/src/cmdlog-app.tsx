@@ -11,11 +11,12 @@
  *     aiti-cmd's running rows carry the open button only when this service
  *     exists (no extension, no button). Never auto-opens.
  */
-import { useState, useEffect, useRef, apiUrl, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
+import { useState, useEffect, useRef, apiUrl, appendComposerText, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
 import {
   declareDockZones, isSidebarDockState, onPresentChange, present, presentState, readBlockDismissed,
   seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
 } from "@aiti-ai/ext-shared/ext-float-dock";
+import { buildLogAtText, fileLineOf, rowAtOffset, rowRange } from "./log-smart";
 
 export const CL_KEY = "aiti-cmd-log:panel";
 export const CL_ZONE = sidebarZoneOf(CL_KEY);
@@ -122,6 +123,96 @@ async function getJson(url: string): Promise<any> {
   const body = await res.json().catch(() => null);
   if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
   return body;
+}
+
+// ---------- aiti-msg-smart popover adapter (log lines / selections) ----------
+// The log pre is an extension surface, not a chat message, so msg-smart's own
+// delegation ignores it. We feed the same popover engine through its public
+// client service instead (the aiti-editor preview does the same). Absent or
+// disabled msg-smart → the service is undefined and the log stays plain text.
+const MSG_SMART_POPOVER = "aiti-msg-smart.popover";
+interface MsgSmartPopover { open(info: Record<string, unknown>): void; close(): void; toDom(node: unknown): Node | null }
+function msgSmartPopover(): MsgSmartPopover | undefined {
+  const svc = getExtService<MsgSmartPopover>(MSG_SMART_POPOVER);
+  return svc && typeof svc.open === "function" ? svc : undefined;
+}
+function nonCollapsedSelection(): boolean {
+  try {
+    const sel = window.getSelection();
+    return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.toString().trim());
+  } catch { return false; }
+}
+/** Caret range under a point (Chrome's caretRangeFromPoint, Firefox's caretPositionFromPoint). */
+function caretRangeAt(doc: Document, x: number, y: number): Range | null {
+  try {
+    const anyDoc = doc as any;
+    if (typeof anyDoc.caretRangeFromPoint === "function") return anyDoc.caretRangeFromPoint(x, y);
+    const pos = typeof anyDoc.caretPositionFromPoint === "function" ? anyDoc.caretPositionFromPoint(x, y) : null;
+    if (!pos) return null;
+    const r = doc.createRange();
+    r.setStart(pos.offsetNode, pos.offset);
+    r.collapse(true);
+    return r;
+  } catch { return null; }
+}
+function lineMetrics(el: HTMLElement): { lineH: number; padTop: number } {
+  const cs = getComputedStyle(el);
+  const fs = parseFloat(cs.fontSize) || 12;
+  return { lineH: Math.max(1, parseFloat(cs.lineHeight) || Math.round(fs * 1.5)), padTop: parseFloat(cs.paddingTop) || 0 };
+}
+/**
+ * Row and character offset under a point: caret-based, so wrapped lines keep
+ * logical rows right; pixel row as a fallback when the caret API fails.
+ */
+function clickedLineInfo(pre: HTMLElement, clientX: number, clientY: number): { row: number; offset: number } {
+  const range = caretRangeAt(document, clientX, clientY);
+  if (range && range.startContainer) {
+    const node = range.startContainer;
+    if (node === pre || pre.contains(node)) {
+      const offset = charOffsetWithin(pre, node, range.startOffset);
+      if (offset >= 0) return { row: rowAtOffset(pre.textContent || "", offset), offset };
+    }
+  }
+  const rect = pre.getBoundingClientRect();
+  const { lineH, padTop } = lineMetrics(pre);
+  return { row: Math.floor((clientY - rect.top - padTop) / lineH), offset: -1 };
+}
+/** Absolute character offset of (node, offset) inside root, across text nodes. */
+function charOffsetWithin(root: Node, node: Node, offset: number): number {
+  if (node === root) {
+    let total = 0;
+    const kids = root.childNodes;
+    for (let i = 0; i < offset && i < kids.length; i++) total += (kids[i].textContent || "").length;
+    return total;
+  }
+  if (node.nodeType !== 3) return -1;
+  let total = 0;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n === node) return total + offset;
+    total += (n.textContent || "").length;
+  }
+  return -1;
+}
+/** Absolute character offset of a range boundary inside an element. */
+function charOffsetInElement(el: HTMLElement, node: Node, offset: number): number {
+  try {
+    const r = document.createRange();
+    r.setStart(el, 0);
+    r.setEnd(node, offset);
+    return r.toString().length;
+  } catch { return -1; }
+}
+/** The selection's range when it lies inside the element (else null). */
+function selectionInside(el: HTMLElement): Range | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  const node = range.commonAncestorContainer;
+  const root = node.nodeType === 3 ? node.parentElement : (node as Element);
+  if (!root || !(root === el || el.contains(root))) return null;
+  if (root.closest && root.closest("[data-msg-smart-card]")) return null;
+  return range;
 }
 
 // ---------- scoped stylesheet (hover states inline styles can't express) ----------
@@ -676,7 +767,15 @@ const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
 const byteLenOf = (s: string) => new TextEncoder().encode(s).length;
 const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
 
-interface LogFile { path: string; bytes: number; content: string; /** Original redirect target, when path is our persisted copy. */ source?: string }
+interface LogFile {
+  path: string;
+  bytes: number;
+  content: string;
+  /** Original redirect target, when path is our persisted copy. */
+  source?: string;
+  /** Byte offset of content[0] in the file; line numbers are exact only at 0. */
+  start: number;
+}
 
 /**
  * Unified command-matching rule (keep in sync with lookup.ts and aiti-cmd's
@@ -700,6 +799,119 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   const filesRef = useRef<LogFile[]>([]);
   const offsetsRef = useRef(new Map<string, number>());
   const activeRef = useRef(0);
+  // msg-smart card layer + line cache (see the popover adapter above).
+  const smartLayerRef = useRef<HTMLDivElement | null>(null);
+  const lineCacheRef = useRef<{ text: string; lines: string[] }>({ text: "", lines: [] });
+  const trimmedRef = useRef(false); // DOM buffer dropped leading text → rows no longer map to file lines
+  const metaRef = useRef<any>(null);
+  metaRef.current = meta;
+
+  // ── msg-smart popover + @ mention (adapter helpers live above FollowView) ──
+  const currentLogFile = () => filesRef.current[activeRef.current] ?? null;
+  const currentLogPath = () => currentLogFile()?.path || "";
+  const logCwd = () => {
+    const c = metaRef.current?.entry?.cwd;
+    if (typeof c === "string" && c) return c;
+    return typeof window !== "undefined" ? (window as any).__piWebCwd || undefined : undefined;
+  };
+  const cachedLines = (pre: HTMLElement): string[] => {
+    const text = pre.textContent || "";
+    if (lineCacheRef.current.text === text) return lineCacheRef.current.lines;
+    const lines = text.split("\n");
+    lineCacheRef.current = { text, lines };
+    return lines;
+  };
+  /** 1-based file line of row 0, only when the shown content starts at byte 0. */
+  const shownLineBase = (): number | null => {
+    const f = currentLogFile();
+    return f && !trimmedRef.current ? fileLineOf(f.start, 0) : null;
+  };
+  const closeSmart = () => {
+    const layer = smartLayerRef.current;
+    if (layer) { layer.remove(); smartLayerRef.current = null; }
+  };
+  const smartSetInline = (node: unknown) => {
+    let layer = smartLayerRef.current;
+    if (!layer || !layer.isConnected) {
+      layer = document.createElement("div");
+      // Mount inside the follow window when it is one: aiti-float raises that panel
+      // far above any fixed z-index a body-level card could use, so only a card in
+      // its stacking context stays visible on top of it.
+      (preRef.current?.closest("[data-ext-float]") || document.body).appendChild(layer);
+      smartLayerRef.current = layer;
+    }
+    layer.innerHTML = "";
+    const api = msgSmartPopover();
+    const dom = api && typeof api.toDom === "function" ? api.toDom(node) : null;
+    if (dom) layer.appendChild(dom);
+  };
+  const onPreClick = (e: any) => {
+    const pre = preRef.current;
+    if (!pre || nonCollapsedSelection()) return;
+    const api = msgSmartPopover();
+    if (!api) return;
+    const { row, offset } = clickedLineInfo(pre, e.clientX, e.clientY);
+    if (row < 0) return;
+    const lineText = (cachedLines(pre)[row] || "").trim();
+    if (!lineText) return;
+    if (offset >= 0) (pre as any).__aitiClickedOffset = offset;
+    else delete (pre as any).__aitiClickedOffset;
+    api.open({
+      text: lineText,
+      cwd: logCwd(),
+      element: pre,
+      rowIndex: row,
+      paragraphId: `cmdlog:${props.cmdId}:${currentLogPath()}:${row}`,
+      float: true,
+      click: { x: e.clientX, y: e.clientY },
+      setInline: smartSetInline,
+      close: closeSmart,
+    });
+  };
+  const visibleRows = (): { start: number; end: number } | null => {
+    const pre = preRef.current;
+    if (!pre) return null;
+    const rect = pre.getBoundingClientRect();
+    if (!rect.height) return null;
+    const top = clickedLineInfo(pre, rect.left + 4, rect.top + 4);
+    const bottom = clickedLineInfo(pre, rect.left + 4, rect.bottom - 4);
+    if (top.row < 0 || bottom.row < 0) return null;
+    return rowRange(top.row, bottom.row);
+  };
+  /** Rows under the selection, else the visible window (for the @ mention's line range). */
+  const rowsForMention = (): { start: number; end: number } | null => {
+    const pre = preRef.current;
+    const range = pre ? selectionInside(pre) : null;
+    if (pre && range) {
+      const text = pre.textContent || "";
+      const a = charOffsetInElement(pre, range.startContainer, range.startOffset);
+      const b = charOffsetInElement(pre, range.endContainer, range.endOffset);
+      if (a >= 0 && b >= 0) return rowRange(rowAtOffset(text, a), rowAtOffset(text, b));
+    }
+    return visibleRows();
+  };
+  const mentionLog = () => {
+    const path = currentLogPath();
+    if (!path) return;
+    const base = shownLineBase();
+    const rows = base != null ? rowsForMention() : null;
+    const text = buildLogAtText(
+      path,
+      rows && base != null ? base + rows.start : null,
+      rows && base != null ? base + rows.end : null,
+    );
+    if (!text) return;
+    if (appendComposerText(text)) return;
+    // Old host without ctx.appendText: write through the composer service.
+    const svc = getExtService<{ get?: (n: string) => unknown }>("pi-web.composer");
+    const setInputValue = svc?.get?.("setInputValue") as ((value: string) => void) | undefined;
+    if (typeof setInputValue !== "function") return;
+    const ta = (svc?.get?.("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
+    const prev = ta ? ta.value : "";
+    setInputValue(prev.trim() ? `${prev.trimEnd()}\n${text}` : text);
+    const focus = svc?.get?.("focusComposer") as (() => void) | undefined;
+    if (focus) focus();
+  };
 
   function getJsonUrl(url: string): Promise<any> {
     return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
@@ -745,6 +957,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
     pre.appendChild(document.createTextNode(s));
     let overflow = pre.textContent.length - BUFFER_CAP_CHARS;
+    if (overflow > 0) trimmedRef.current = true; // rows no longer start at the file's first line
     while (overflow > 0 && pre.firstChild) {
       const node = pre.firstChild;
       const len = node.textContent?.length ?? 0;
@@ -764,14 +977,21 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   const renderActive = () => {
     const pre = preRef.current;
     if (pre) pre.textContent = filesRef.current[activeRef.current]?.content ?? "";
+    trimmedRef.current = false;
+    lineCacheRef.current = { text: "", lines: [] };
   };
-  const pickTab = (i: number) => { activeRef.current = i; setActive(i); renderActive(); };
+  const pickTab = (i: number) => {
+    activeRef.current = i;
+    setActive(i);
+    renderActive();
+    try { msgSmartPopover()?.close(); } catch { /* ignore */ }
+  };
   /** Replace the view with one window's per-file content (tail load / re-sync). */
   const initFrom = (d: any) => {
     const segs = Array.isArray(d.segments) && d.segments.length
       ? d.segments
       : [{ path: "", bytes: byteLenOf(d.content || ""), start: 0, content: d.content || "" }];
-    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), source: typeof s.source === "string" ? s.source : undefined }));
+    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), source: typeof s.source === "string" ? s.source : undefined, start: Number(s.start ?? 0) }));
     offsetsRef.current = new Map(segs.map((s: any) => [String(s.path ?? ""), Number(s.start ?? 0) + byteLenOf(String(s.content ?? ""))] as [string, number]));
     activeRef.current = 0;
     setActive(0);
@@ -857,7 +1077,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           if (!file) {
             // A file the initial window did not cover: start its cursor at the
             // frame's own offset so the first append is exact.
-            file = { path, bytes: 0, content: "" };
+            file = { path, bytes: 0, content: "", start: offset };
             filesRef.current.push(file);
             offsetsRef.current.set(path, offset);
           }
@@ -891,6 +1111,35 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.cmdId]);
+
+  // Selection inside the log → msg-smart's selection card (copy / quote / fill / new session).
+  useEffect(() => {
+    const onPointerUp = (e: PointerEvent) => {
+      const pre = preRef.current;
+      if (!pre) return;
+      const range = selectionInside(pre);
+      if (!range) return;
+      const api = msgSmartPopover();
+      if (!api) return;
+      const text = (window.getSelection()?.toString() || "").replace(/\u00a0/g, " ").trim();
+      if (!text) return;
+      api.open({
+        isSelection: true, text, range, element: pre, doc: document, win: window,
+        cwd: logCwd(), layerHost: pre.closest("[data-ext-float]") || undefined,
+        click: { x: e.clientX, y: e.clientY },
+      });
+    };
+    document.addEventListener("pointerup", onPointerUp, true);
+    return () => document.removeEventListener("pointerup", onPointerUp, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Unmount: drop the card layer with the window.
+  useEffect(() => () => {
+    if (!smartLayerRef.current) return;
+    try { msgSmartPopover()?.close(); } catch { /* ignore */ }
+    closeSmart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const st = ref.current;
   const activeTab = tabs[Math.min(active, Math.max(0, tabs.length - 1))];
@@ -931,8 +1180,8 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
                   const path = String(seg.path ?? "");
                   const content = String(seg.content ?? "");
                   const file = filesRef.current.find((f) => f.path === path);
-                  if (file) file.content = content + file.content;
-                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content, source: typeof seg.source === "string" ? seg.source : undefined });
+                  if (file) { file.content = content + file.content; file.start = Number(seg.start ?? file.start); }
+                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content, source: typeof seg.source === "string" ? seg.source : undefined, start: Number(seg.start ?? 0) });
                   if (path === activePath) activeAdded = content + activeAdded;
                 }
                 if (missing.length) {
@@ -947,6 +1196,14 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
                 .catch((e) => setError(String((e && e.message) || e)))
                 .finally(() => { s.busy = false; });
             }}>{tr("cl.full.moreEarlier")}</button>
+          : null}
+        {activeTab?.path
+          // Keep the log's text selection alive through the button press: the default
+          // mousedown would collapse it before onClick reads the selected rows.
+          ? <button className="cmdlog-btn" style={S.btn} onClick={mentionLog}
+              onMouseDown={(e: any) => e.preventDefault()}
+              title={tr("cl.full.atTip", "Mention the log file in the composer")}
+              aria-label={tr("cl.full.at", "@ to session")}>@</button>
           : null}
         <a className="cmdlog-btn" download=""
           href={apiUrl(downloadHref(st.mode === "archive"))}
@@ -968,7 +1225,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           <span style={S.dim}>{fmtBytes(activeTab.bytes)}</span>
         </div>
       ) : null}
-      <pre ref={preRef} style={S.winPre} />
+      <pre ref={preRef} style={S.winPre} onClick={onPreClick} />
     </>
   );
 }

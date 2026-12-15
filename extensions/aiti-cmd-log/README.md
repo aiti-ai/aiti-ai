@@ -17,7 +17,10 @@ Two surfaces:
   itself when the command ends; the window never auto-opens. The pump runs in
   this extension's server (fs.watch on the shared log files), so it follows
   detached agent sessions and works from any pi-web instance that can read the
-  same `cmd-logs` directory.
+  same `cmd-logs` directory. Lines and selections in the log open
+  `aiti-msg-smart`'s popover (copy / quote / fill / new session, link and
+  command recognition), and the `@` button mentions the active log file in the
+  session's composer.
 
 ## Install
 
@@ -45,6 +48,8 @@ plugin can also be installed standalone: `pi install npm:@aiti-ai/pi-cmd-log`.
 |---|---|
 | `pi-cmd-log` plugin | auto-provisioned by this extension (see above); the data source for everything |
 | `aiti-cmd` | its running rows grow the `日志/tail` button, opening the follow window via the `aiti-cmd-log.openFullLog` client service; its full-log API serves running-command data |
+| `aiti-msg-smart` | log lines / selections open its popover (copy / quote / fill / new session); without it the log stays plain text |
+| composer (`pi-web.composer`) | the follow window's `@` button mentions the active log file (with a line range when known) in the current session's input |
 | neither | this extension's sidebar panel still works standalone over any existing `cmd-logs` store |
 
 ## Data
