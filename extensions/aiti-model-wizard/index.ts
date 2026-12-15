@@ -127,6 +127,58 @@ async function applySaveInto(data: any, b: any, c: any, storeData?: any) {
   return { ok: true as const, undoPatch, r, models, keys, md };
 }
 
+/** Live-confirm freshly backfilled output caps and write the rejected value back down.
+ *  A cap invented by clampCap (aggregator context x 0.9, or a policy clamp) can sit above the provider's
+ *  real limit; pi then sends it as `max_completion_tokens` (pi-ai openai-completions) and every prompt of
+ *  that model 400s with "Range of max_completion_tokens should be [1, N]" — measured 2026-12 on the QwenAI
+ *  Token Plan endpoint. probeModelCap uses the same field pi uses, so the rejection names the true cap and
+ *  parseMaxTokensFromError recovers it. Corrections go through a fresh read-modify-write so unrelated
+ *  concurrent edits survive; the caller refreshes proxies after a correction. */
+async function verifySavedCaps(
+  io: { read: () => Promise<any> | any; write: (data: any) => Promise<any> | any },
+  provider: string,
+  ids: string[],
+  opts: { limit?: number } = {},
+): Promise<Array<{ model: string; from: number; to: number }>> {
+  const wanted = [...new Set((Array.isArray(ids) ? ids : []).map((id) => String(id || "")).filter(Boolean))];
+  if (!wanted.length || !provider) return [];
+  const data0: any = (await io.read()) || { providers: {} };
+  const prov0 = data0.providers && data0.providers[provider];
+  const baseUrl = String((prov0 && prov0.baseUrl) || "").replace(/\/+$/, "");
+  if (!prov0 || !baseUrl) return [];
+  const api = prov0.api || "openai-completions";
+  const apiKey = String(prov0.apiKey || (prov0.apiKeyEnv ? process.env[prov0.apiKeyEnv] : "") || "").trim();
+  const models0 = Array.isArray(prov0.models) ? prov0.models : [];
+  const limit = Math.max(1, Number(opts.limit) || 3);
+  const corrections: Array<{ model: string; from: number; to: number }> = [];
+  for (const id of wanted.slice(0, limit)) {
+    const entry = models0.find((m: any) => m && typeof m === "object" && (m.id || m.model) === id);
+    const maxTokens = entry && Number(entry.maxTokens);
+    if (!Number.isFinite(maxTokens) || maxTokens <= 16384) continue;
+    const pr = await core.probeModelCap(
+      { provider, baseUrl, api, apiKey, model: id, maxTokens, compat: entry.compat },
+      { timeoutMs: 12000 },
+    ).catch(() => null);
+    if (pr && pr.ok && pr.corrected && Number.isFinite(pr.confirmedMaxTokens) && pr.confirmedMaxTokens < maxTokens) {
+      corrections.push({ model: id, from: maxTokens, to: pr.confirmedMaxTokens });
+    }
+  }
+  if (!corrections.length) return [];
+  const fresh: any = (await io.read()) || { providers: {} };
+  const prov = fresh.providers && fresh.providers[provider];
+  let changed = 0;
+  if (prov && Array.isArray(prov.models)) {
+    for (const fix of corrections) {
+      const entry = prov.models.find((m: any) => m && typeof m === "object" && (m.id || m.model) === fix.model);
+      if (entry && Number(entry.maxTokens) === fix.from) { entry.maxTokens = fix.to; changed++; }
+    }
+    if (changed) await io.write(fresh);
+  }
+  if (!changed) return [];
+  console.log("[aiti-model-wizard] maxTokens 实测校正 · " + provider + " · " + corrections.map((f) => f.model + " " + f.from + "→" + f.to).join(", "));
+  return corrections;
+}
+
 /** Auto free combo reconcile trigger (event-driven + 60s throttle; calls our own HTTP endpoint so the api ctx provides the core write path). */
 let _fcReconcileAt = 0;
 function scheduleFreeComboReconcile(force = false): void {
@@ -154,6 +206,7 @@ async function saveBatchImpl(ctx: any, saves: any[]) {
   const undoPatch: any = {};
   const results: any[] = [];
   const changed: string[] = [];
+  const pendingCaps: Array<{ provider: string; ids: string[] }> = [];
   for (const sb of saves) {
     const one = await applySaveInto(data, sb, c, storeData);
     const name = String(sb?.provider || "");
@@ -161,12 +214,21 @@ async function saveBatchImpl(ctx: any, saves: any[]) {
     Object.assign(undoPatch, one.undoPatch);
     results.push({ provider: one.r.provider, ok: true, modelCount: one.r.modelCount, fills: one.r.fills || [], missingParams: one.r.missingParams || [] });
     changed.push(one.r.provider);
+    if (Array.isArray(one.r.verifyCaps) && one.r.verifyCaps.length) pendingCaps.push({ provider: one.r.provider, ids: one.r.verifyCaps });
     core.snapshotProvider(configDir, String(sb.provider), one.models, { merge: true });
   }
   if (!changed.length) return { ok: false as const, error: imsg("mw.s.noValidSave"), results };
   core.stashUndo(configDir, undoPatch);
   await ctx.core.writeModelsConfig(data);
   for (const pid of changed) refreshProxiesViaCombo(pid);
+  // Confirm estimated caps straight after the write: an imported model must not fail its first prompt.
+  for (const p of pendingCaps) {
+    const fixes = await verifySavedCaps({ read: () => ctx.core.readModelsConfig(), write: (d) => ctx.core.writeModelsConfig(d) }, p.provider, p.ids, { limit: (c.probe && c.probe.autoVerifyMax) || 3 }).catch(() => []);
+    if (!fixes.length) continue;
+    const row: any = results.find((x: any) => x.ok && x.provider === p.provider);
+    if (row) row.capCorrections = fixes;
+    refreshProxiesViaCombo(p.provider);
+  }
   return { ok: true as const, results, file: "(pi-web /api/models-config)", undoable: true };
 }
 
@@ -663,7 +725,13 @@ async function runTool(name: string, args: any): Promise<any> {
           ? "；⚠️ 以下模型在所有源都查不到参数（已落裸条目，pi 按 128k/16k 硬默认用）：" + r.missingParams.map((m) => m.id).join(", ")
           + "——建议引导用户用 ai-helper 的 model-params-fill skill（上网查权威数据 → 写入 ~/.pi/agent/models-store.json → 回填参数面板）补全"
           : "";
-        return toolResult("已保存 provider=" + r.provider + " · " + r.modelCount + " 个模型" + keyTxt + " → " + r.file + "（" + catTxt + auxTxt + missTxt + "；刷新页面模型即生效；多 key 已写入 models.json 供轮转/分 key 检查）");
+        const capFixes = Array.isArray(r.verifyCaps) && r.verifyCaps.length
+          ? await verifySavedCaps({ read: () => core.loadModelsJson(configDir, c).data, write: (d) => core.saveModelsJson(configDir, c, d) }, r.provider, r.verifyCaps, { limit: (c.probe && c.probe.autoVerifyMax) || 3 }).catch(() => [])
+          : [];
+        const capTxt = capFixes.length
+          ? "；已实测校正 maxTokens：" + capFixes.map((f) => f.model + " " + f.from + "→" + f.to).join(", ")
+          : "";
+        return toolResult("已保存 provider=" + r.provider + " · " + r.modelCount + " 个模型" + keyTxt + " → " + r.file + "（" + catTxt + auxTxt + missTxt + capTxt + "；刷新页面模型即生效；多 key 已写入 models.json 供轮转/分 key 检查）");
       }
       case "model_wizard_combo_save": {
         const a = args || {};
@@ -3551,6 +3619,11 @@ export default {
           // 新模型检测：配置即快照（与今日桶现有合并，不丢已发现未保存的可用模型）
           core.snapshotProvider(configDir, String(b.provider), one.models, { merge: true });
           if (one.md.refreshed) console.log("[aiti-model-wizard] save 触发 models.dev 强制刷新（未知模型：" + (one.md.slug || b.provider) + "）");
+          // Confirm estimated caps while the save is still in flight (bounded: cfg.probe.autoVerifyMax).
+          const capFixes = one.r.verifyCaps && one.r.verifyCaps.length
+            ? await verifySavedCaps({ read: () => ctx.core.readModelsConfig(), write: (d) => ctx.core.writeModelsConfig(d) }, one.r.provider, one.r.verifyCaps, { limit: (c.probe && c.probe.autoVerifyMax) || 3 }).catch(() => [])
+            : [];
+          if (capFixes.length) refreshProxiesViaCombo(one.r.provider);
           // 多 keys → 从 r.data 读回打码列表（已随 provider 写进 models.json）
           let keyInfo: any = null;
           if (one.keys !== undefined) {
@@ -3559,7 +3632,7 @@ export default {
               : [];
             keyInfo = { keys: klist.map(core.maskKeyEntry), keyCount: klist.length, error: "" };
           }
-          return json({ ok: true, provider: one.r.provider, modelCount: one.r.modelCount, file: "(pi-web /api/models-config)", keys: keyInfo, fills: one.r.fills || [], missingParams: one.r.missingParams || [], undoable: true });
+          return json({ ok: true, provider: one.r.provider, modelCount: one.r.modelCount, file: "(pi-web /api/models-config)", keys: keyInfo, fills: one.r.fills || [], missingParams: one.r.missingParams || [], ...(capFixes.length ? { capCorrections: capFixes } : {}), undoable: true });
         } catch (e: any) {
           return json({ ok: false, error: imsg("mw.s.writeFail", { err: (e && e.message) || e }) }, 500);
         }
@@ -3720,7 +3793,7 @@ export default {
           if (!baseUrl) return json({ ok: true, skipped: true, corrected: false, detail: imsgRaw("mw.s.skipNoBaseurl") });
           const apiKey = String(prov.apiKey || (prov.apiKeyEnv ? process.env[prov.apiKeyEnv] : "") || "").trim();
           const xh = effectiveHeaders(b, provider); // 生效请求头（审核修正：掩码行回存值）
-          const pr = await core.probeModelCap({ provider, baseUrl, api, apiKey, model: modelId, maxTokens }, { timeoutMs: 20000, extraHeaders: xh });
+          const pr = await core.probeModelCap({ provider, baseUrl, api, apiKey, model: modelId, maxTokens, compat: meta && meta.compat }, { timeoutMs: 20000, extraHeaders: xh });
           // 虚报确认且比现值小 → 直接回写 models.json（只改 maxTokens，保留并发编辑）
           if (pr.ok && pr.corrected && Number.isFinite(pr.confirmedMaxTokens) && pr.confirmedMaxTokens < maxTokens && meta) {
             meta.maxTokens = pr.confirmedMaxTokens;
