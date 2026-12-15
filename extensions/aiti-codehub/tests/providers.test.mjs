@@ -59,6 +59,25 @@ test("github keyword search uses /search/issues", async () => {
   assert.equal(http.calls[0].opts.query.q, "repo:o/r login");
 });
 
+test("github searchGlobal maps repository_url back to a repo scope", async () => {
+  const http = fakeHttp({
+    "/search/issues": {
+      total_count: 2,
+      items: [
+        { ...ghIssue, repository_url: "https://api.github.com/repos/o/r" },
+        { ...ghPr, repository_url: "https://ghe.example.com/api/v3/repos/x/y" },
+      ],
+    },
+  });
+  const hits = await gh.searchGlobal({ token: "t" }, { keyword: "login", limit: 10 }, http);
+  assert.equal(hits.length, 2);
+  assert.deepEqual(hits[0].scope, { kind: "repo", id: "o/r", label: "o/r" });
+  assert.deepEqual(hits[1].scope, { kind: "repo", id: "x/y", label: "x/y" });
+  assert.equal(hits[1].item.kind, "pr");
+  assert.equal(http.calls[0].opts.query.q, "login");
+  assert.equal(http.calls[0].opts.query.per_page, 10);
+});
+
 /* ───────── GitHub pull requests / discussions ───────── */
 
 const ghPrFull = {

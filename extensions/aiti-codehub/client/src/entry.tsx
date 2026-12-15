@@ -24,6 +24,7 @@ import { ComposerRuleButton } from "./composer-tool";
 import { SessionInfoBindingSection } from "./session-info-binding";
 import { currentSession, bindPicked, getBinding, unbindItems } from "./session-binding";
 import { CODE_KEY, EXT, HUB_SOURCE_ID, PICK_DIALOG_ID, REPO_KEY, SETTINGS_KEY, WORKITEMS_KEY, BINDING_KEY } from "./keys";
+import { registerSearchProvider } from "./search-provider";
 
 function SettingsFace() {
   const gate = useGate(SETTINGS_KEY, "float");
@@ -281,6 +282,8 @@ export default function register(ctx: Record<string, any>) {
   // Work-item picker (consumed by aiti-folder's commit / group-commit dialogs:
   // open() → Promise<PickResult | null>, text formatted with the paste template).
   regSvc("aiti-codehub.pickWorkItem", { open: () => pickWorkItem() });
+  // Search Everywhere source (no-op when that extension is absent; follows its service up/down).
+  registerSearchProvider(ctx);
   // Register the "Work item" button into aiti-folder's commit-dialog action row.
   registerCommitAction();
 

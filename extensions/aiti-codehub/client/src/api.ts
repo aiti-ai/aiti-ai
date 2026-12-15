@@ -26,11 +26,12 @@ function qs(params: Record<string, unknown> | undefined): string {
   return s ? `?${s}` : "";
 }
 
-async function request<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+async function request<T>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const res = await fetch(apiUrl(`/api/extensions/aiti-codehub${path}`), {
     method: opts.method || "GET",
     headers: opts.body !== undefined ? { "content-type": "application/json" } : undefined,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
     cache: "no-store",
   });
   let data: any = null;
@@ -297,6 +298,30 @@ export async function listWorkItems(query: WorkItemQuery): Promise<Page<WorkItem
     page: query.page,
     pageSize: query.pageSize,
   })}`);
+}
+
+export interface WorkItemSearchHit {
+  /** Instance id (github, github~work, ...). */
+  provider: string;
+  scope: Scope;
+  item: WorkItem;
+}
+
+export interface WorkItemSearchAllResult {
+  ok: true;
+  items: WorkItemSearchHit[];
+  partial: boolean;
+  stats: { ms: number; calls: number; scopes: number };
+  errors: Array<{ provider: string; error: string }>;
+  skipped: Array<{ provider: string; label: string }>;
+}
+
+/** Global work-item search across every configured account (Search Everywhere `w ` range). */
+export async function searchAllWorkItems(
+  q: string,
+  opts: { limit?: number; includePrs?: boolean; budgetMs?: number; signal?: AbortSignal } = {},
+): Promise<WorkItemSearchAllResult> {
+  return request(`/workitems/search-all${qs({ q, limit: opts.limit, includePrs: opts.includePrs, budgetMs: opts.budgetMs })}`, { signal: opts.signal });
 }
 
 export async function getWorkItem(provider: string, scope: Scope, id: string, kind?: "pr" | "discussion"): Promise<{ item: WorkItem; usage: any }> {
