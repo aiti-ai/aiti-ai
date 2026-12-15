@@ -218,7 +218,7 @@ export default function register(ctx) {
       const active = new Set();
       try { (hp.getPicked ? hp.getPicked() : []).forEach((el) => { if (el && el.tag) active.add(el.tag); }); } catch (e) {}
       const v = ta.value;
-      const cleaned = String(v).replace(/\[(?:元素|回答|错误|选择)\d+\]/g, (tag) => (active.has(tag) ? tag : ""));
+      const cleaned = String(v).replace(/\[(?:元素|Element|回答|Answer|错误|Error|选择)\s*\d+\]/g, (tag) => (active.has(tag) ? tag : ""));
       if (cleaned !== v) setTaValue(ta, cleaned);
     } catch (e) {}
   }
@@ -723,7 +723,7 @@ export default function register(ctx) {
       style: { ...topbarBtnStyle, background: active ? "#4f46e5" : "none", color: active ? "#fff" : "var(--text-muted)", borderRadius: active ? 6 : 0, borderRight: active ? "none" : "1px solid var(--border)" },
       onMouseEnter: (e) => { if (!active) e.currentTarget.style.color = "var(--text)"; },
       onMouseLeave: (e) => { if (!active) e.currentTarget.style.color = "var(--text-muted)"; },
-      title: (uiIsEn() ? "Pick a page element (notifies the host to inspect; picked elements enter candidates [元素N])" : "点选页面元素（通知宿主 inspect；选中元素进候选 [元素N]）"),
+      title: (uiIsEn() ? "Pick a page element (notifies the host to inspect; picked elements enter candidates [Element N])" : "点选页面元素（通知宿主 inspect；选中元素进候选 [元素N]）"),
     },
       // lucide：非 active crosshair（点选准星）· active square（停止）——与系统内建线条图标同风格
       active
@@ -842,7 +842,7 @@ export default function register(ctx) {
           }),
         ),
         el.kind === "error"
-          ? h("p", { style: { ...smallStyle, margin: "8px 0" } }, (uiIsEn() ? "On send, [错误N] is replaced with the full error details (type/message/stack/time)." : "发送时 [错误N] 替换为完整错误详情（类型/消息/堆栈/时间）。"))
+          ? h("p", { style: { ...smallStyle, margin: "8px 0" } }, (uiIsEn() ? "On send, [Error N] is replaced with the full error details (type/message/stack/time)." : "发送时 [错误N] 替换为完整错误详情（类型/消息/堆栈/时间）。"))
           : h("div", { style: { borderTop: "1px solid var(--border)", padding: "8px 0", marginBottom: 8 } },
               h("p", { style: { ...smallStyle, marginBottom: 6 } }, (uiIsEn() ? "Fields sent to the AI (checked):" : "发送给 AI 的字段（勾选）：")),
               h("div", { style: { display: "flex", flexWrap: "wrap", gap: "4px 12px" } },
@@ -943,7 +943,7 @@ export default function register(ctx) {
       // 无候选：纯文本消息（发送/steer/followup）同样带来源标注——之前仅候选引用时才加，同页消息有的带 pageId 有的不带
       // 孤儿占位符兑底：候选已被清除/失效或跨窗口编号过期时，文本里残留的 [元素N]/[回答N]/[错误N]/[选择N]
       // 匹配不到任何候选——裸发给 AI 无意义（实测 [错误1] 原样发出四连），替换为失效提示。
-      const stripOrphanTags = (t) => String(t || "").replace(/\[(?:元素|回答|错误|选择)\d+\]/g, (uiIsEn() ? "[⚠ candidate stale, placeholder removed (re-pick the element / re-open the page)]" : "[⚠ 候选已失效，占位符已移除（重新选元素/刷新页面重采）]"));
+      const stripOrphanTags = (t) => String(t || "").replace(/\[(?:元素|Element|回答|Answer|错误|Error|选择)\s*\d+\]/g, (uiIsEn() ? "[⚠ candidate stale, placeholder removed (re-pick the element / re-open the page)]" : "[⚠ 候选已失效，占位符已移除（重新选元素/刷新页面重采）]"));
       if (!pickedElements.length) {
         const t0 = stripOrphanTags(text);
         if (pid) { const t = withSource(t0); logSent(t); return { text: t }; }

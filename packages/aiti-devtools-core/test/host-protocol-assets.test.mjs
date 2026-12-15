@@ -20,6 +20,7 @@ const src = readFileSync(resolve(root, "assets/host-protocol.js"), "utf8");
 // 定时器，进程在断言跑完后因活动 interval 不退事件循环而挂死。
 function makeStore() {
   const m = new Map();
+  m.set("pi-locale", "zh-CN"); // placeholder labels follow the host UI language (tests below are zh unless overridden)
   return {
     getItem: (k) => (m.has(k) ? m.get(k) : null),
     setItem: (k, v) => m.set(k, String(v)),
@@ -87,6 +88,50 @@ const hpB = gB.AitiHostProtocol.create({ onPicked: () => {}, insertPlaceholder: 
   hpC2.setPicked([{ kind: "error", message: "boom", stack: "at f (x.js:1:1)" }]);
   const desc = hpC2.describe(hpC2.getPicked()[0], "px99/host");
   ok(desc.includes("boom"), "错误候选 describe 正常");
+}
+
+// ---- i18n: placeholder labels follow pi-locale; parsing accepts every language variant ----
+{
+  const lsE = makeStore();
+  lsE.setItem("pi-locale", "en-US");
+  const gE = bootGlobal(lsE, "sessE");
+  const hpE = gE.AitiHostProtocol.create({ onPicked: () => {}, insertPlaceholder: () => {} });
+  hpE.setPicked([
+    { kind: "element", tag: "div", xpath: "/x" },
+    { kind: "error", message: "boom" },
+    { answer: "done" },
+  ]);
+  ok(hpE.getPicked()[0].tag === "[Element 1]", "en: element tag is [Element 1]");
+  ok(hpE.getPicked()[1].tag === "[Error 1]", "en: error tag is [Error 1]");
+  ok(hpE.getPicked()[2].tag === "[Answer 1]", "en: answer tag is [Answer 1]");
+  ok(hpE.getPicked()[0].realTag === "div", "en: the DOM tag moves to realTag");
+  const vE = hpE.stripFromText("see [Element 1] and [元素2]", [{ tag: "[Element 1]" }]);
+  ok(vE === "see and [元素2]", `en: exact tag stripped, other-language token untouched (actual: ${JSON.stringify(vE)})`);
+  ok(hpE.isPlaceholderTag("[元素3]") && hpE.isPlaceholderTag("[Answer 2]") && !hpE.isPlaceholderTag("div"), "en: matcher accepts all language variants");
+}
+{
+  const lsZ = makeStore();
+  const gZ = bootGlobal(lsZ, "sessZ");
+  const hpZ = gZ.AitiHostProtocol.create({ onPicked: () => {}, insertPlaceholder: () => {} });
+  hpZ.setPicked([{ kind: "element", tag: "[Element 1]", xpath: "/y" }]); // stale en tag must not become realTag
+  ok(hpZ.getPicked()[0].tag === "[元素1]", "zh: re-tagged to [元素1]");
+  ok(hpZ.getPicked()[0].realTag === undefined, "zh: an old-language placeholder is not kept as realTag");
+}
+
+// ---- i18n: error detail-dialog rows follow the UI language ----
+{
+  const lsE = makeStore();
+  lsE.setItem("pi-locale", "en-US");
+  const gE = bootGlobal(lsE, "sessF");
+  const hpE = gE.AitiHostProtocol.create({});
+  hpE.setPicked([{ kind: "error", message: "boom", stack: "at f", at: "2026-01-01T00:00:00Z" }]);
+  const keys = hpE.detailRows(hpE.getPicked()[0]).map((r) => r[0]);
+  ok(keys.includes("Type") && keys.includes("Message") && keys.includes("Stack") && keys.includes("Time"), "en: error detail rows localized");
+  const gZ = bootGlobal(makeStore(), "sessG");
+  const hpZ = gZ.AitiHostProtocol.create({});
+  hpZ.setPicked([{ kind: "error", message: "boom" }]);
+  const keysZ = hpZ.detailRows(hpZ.getPicked()[0]).map((r) => r[0]);
+  ok(keysZ.includes("类型") && keysZ.includes("消息"), "zh: error detail rows stay Chinese");
 }
 
 // ---- B4: stripFromText 摘除后空白收敛 ----

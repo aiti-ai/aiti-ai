@@ -15,9 +15,13 @@
  *   5) 发自：[发自: pid · url（工具提示）]，先摘已有 [发自:] 再追加（幂等）
  */
 
-/** 占位符存在性（元素/回答/错误/选择——选择为旧版，仅摘除不替换）。 */
-export const PLACEHOLDER_RE = /\[(?:元素|回答|错误|选择)\d+\]/;
-const ORPHAN_RE = /\[(?:元素|回答|错误)\d+\]/g;
+/** Placeholder presence (element/answer/error, plus the legacy pick label - stripped only).
+ *  Labels follow the UI language ([Element N] / the zh variant), so matching accepts every
+ *  language variant. Keep in sync with PH_SRC in
+ *  packages/aiti-devtools-core/src/host-protocol.js and the same constant in
+ *  extensions/aiti-devtools/client/src/aiti-client.mjs. */
+export const PLACEHOLDER_RE = /\[(?:元素|Element|回答|Answer|错误|Error|选择)\s*\d+\]/;
+const ORPHAN_RE = /\[(?:元素|Element|回答|Answer|错误|Error)\s*\d+\]/g;
 const LEGACY_TAG_RE = /\[选择\d+\]/g;
 export const ORPHAN_NOTICE = '[⚠ 候选已失效，占位符已移除（重新选元素/刷新页面重采）]';
 

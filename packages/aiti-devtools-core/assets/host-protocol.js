@@ -191,6 +191,40 @@
     // 恢复：localStorage 持久化（key=同域同键），AI 窗刷新/重开后 create 即恢复候选（此前 load() 是
     // 死代码从未调用——刷新即丢全部候选，宿主重发仅覆盖错误/元素重发在途的）。恢复走 setPicked：
     // 触发 onPicked（适配端 syncPicked → 上报 host）+ 重新编号。已清除候选靠 dismissed 指纹（已持久化）拦截恢复。
+    // ---- Placeholder labels (i18n) ----
+    // Tags are data markers persisted in drafts and localStorage, so GENERATION follows the
+    // AI-window UI language while PARSING accepts every language variant (a draft written under
+    // another locale must keep resolving). Defined before the restore below (setPicked → deriveTags
+    // runs during create). Keep PH_SRC in sync with packages/aiti-devtools-core/src/send-rewrite.ts
+    // and extensions/aiti-devtools/client/src/aiti-client.mjs.
+    var PH_WORDS = { zh: { el: '元素', ans: '回答', err: '错误' }, en: { el: 'Element', ans: 'Answer', err: 'Error' } };
+    function phLang() {
+      try {
+        var host = global.localStorage && global.localStorage.getItem('pi-locale');
+        if (host) return /^zh/i.test(host) ? 'zh' : 'en'; // pi-web UI language is authoritative
+      } catch (e) {}
+      try {
+        var saved = global.localStorage && global.localStorage.getItem('__dbg_lang');
+        if (saved === 'zh' || saved === 'en') return saved; // launcher override (standalone windows)
+      } catch (e) {}
+      try {
+        var docLang = global.document && global.document.documentElement && global.document.documentElement.lang;
+        if (docLang) return /^zh/i.test(docLang) ? 'zh' : 'en';
+      } catch (e) {}
+      try {
+        var nav = String((global.navigator && (global.navigator.language || global.navigator.userLanguage)) || '');
+        if (nav) return /^zh/i.test(nav) ? 'zh' : 'en';
+      } catch (e) {}
+      return 'en';
+    }
+    function phTag(kind, n) {
+      var lang = phLang();
+      var w = (PH_WORDS[lang] || PH_WORDS.en)[kind] || kind;
+      return '[' + w + (lang === 'zh' ? '' : ' ') + n + ']'; // zh packs the number right after the word; en keeps one space ([Element 1])
+    }
+    var PH_SRC = '\\[(?:元素|Element|回答|Answer|错误|Error|选择)\\s*\\d+\\]'; // the legacy pick label stays parse-only
+    function isPlaceholderTag(tag) { return new RegExp('^' + PH_SRC + '$').test(String(tag || '')); }
+    function stripPlaceholderTag(tag) { return String(tag || '').replace(new RegExp('^' + PH_SRC + '$'), ''); }
     var picked = [];
     try {
       var __restored = load();
@@ -236,14 +270,14 @@
       (next || []).forEach(function (el) {
         if (isErrCandidate(el)) {
           if (el.kind !== 'error') { el.errKind = el.errKind || el.kind || null; el.kind = 'error'; } // 旧数据自愈：原错误类型挪到 errKind
-          errNo++; el.no = errNo; el.tag = '[错误' + errNo + ']';
+          errNo++; el.no = errNo; el.tag = phTag('err', errNo);
         }
-        else if (el && el.answer !== undefined) { ansNo++; el.no = ansNo; el.tag = '[回答' + ansNo + ']'; }
+        else if (el && el.answer !== undefined) { ansNo++; el.no = ansNo; el.tag = phTag('ans', ansNo); }
         else {
           // 真标签保留到 realTag：tag 字段被占位符 [元素N] 占用（输入框匹配/摘除/发送替换都按占位符），
           // 真标签（div/button…）供 describe/filterPayload/detailRows/brief 发送与展示——AI 不再收到 <[元素1]>
-          if (el && el.tag && !/^\[元素\d+\]$/.test(String(el.tag))) el.realTag = el.tag;
-          elNo++; el.no = elNo; el.tag = '[元素' + elNo + ']';
+          if (el && el.tag && !isPlaceholderTag(el.tag)) el.realTag = el.tag;
+          elNo++; el.no = elNo; el.tag = phTag('el', elNo);
         }
       });
       return next;
@@ -483,13 +517,15 @@
       } catch (e) {}
       return cand;
     }
+    /** Element display name: the real DOM tag; placeholder tags ([Element N]) never leak. */
+    function displayTag(el) { return String((el && (el.realTag || stripPlaceholderTag(el.tag))) || '?'); }
     /**
      * Head-line label: the raw tag, plus the attributes that change its meaning
      * (explicit `role` / `input[type]`). Raw tags beat an ARIA-role table: shorter,
      * zero-drift, and models read HTML natively.
      */
     function roleOfPayload(el) {
-      var tag = String(el.realTag || el.tag || '').toLowerCase().replace(/^\[元素\d+\]$/, '');
+      var tag = stripPlaceholderTag(String(el.realTag || el.tag || '')).toLowerCase();
       if (!tag) return '';
       var attrs = el.attributes || {};
       var explicit = attrs.role || (el.roleAttr || '');
@@ -569,7 +605,7 @@
           // Keep the label even when a body follows: a bare tag head reads as "content lost"
           head = _role + (_name ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
         } else {
-          head = '<' + (el.realTag || el.tag || '?') + '>';
+          head = '<' + displayTag(el) + '>';
           if (_txt && !_body) head += ' ' + _txt.slice(0, 80);
         }
       }
@@ -649,7 +685,7 @@
       if (isErrCandidate(el)) return ('⚠ ' + String(el.message || '')).slice(0, 30);
       if (el.answer !== undefined) return String(el.answer).slice(0, 30);
       var _bRole = roleOfPayload(el);
-      var d = _bRole ? _bRole : ('<' + (el.realTag || el.tag || '?') + '>');
+      var d = _bRole ? _bRole : ('<' + displayTag(el) + '>');
       if (el.text) d += ' ' + String(el.text).trim().slice(0, 20);
       var ua = (el.framework || {}).usedAt || el.usedAt;
       if (ua && (ua.file || ua.component)) d += ' · ' + (ua.file ? ua.file.split('/').pop() + (ua.line ? ':' + ua.line : '') : String(ua.component));
@@ -659,7 +695,7 @@
     function filterPayload(el) {
       if (el.answer !== undefined) { var o = { answer: el.answer }; if (el.kind) o.answerKind = el.kind; return o; }
       var out = {};
-      if (el.tag && inc(el, 'tag')) out.tag = el.realTag || el.tag;
+      if (el.tag && inc(el, 'tag')) { var _dt = el.realTag || stripPlaceholderTag(el.tag); if (_dt) out.tag = _dt; }
       if (el.text && inc(el, 'text')) out.text = el.text;
       if (el.xpath && inc(el, 'xpath')) out.xpath = el.xpath;
       if (el.selector && inc(el, 'selector')) out.selector = el.selector;
@@ -685,26 +721,28 @@
       if (el.frame && (el.frame.url || el.frame.title) && inc(el, 'frame')) out.frame = { url: el.frame.url, title: el.frame.title };
       return out;
     }
+    /** Detail-dialog label in the current UI language (zh/en, see phLang). */
+    function uiLabel(zh, en) { return phLang() === 'zh' ? zh : en; }
     /** 详情信息行（详情页显示）：[k, v] 行数组 */
     function detailRows(el, sourcePageId) {
       if (h.detailRows) return h.detailRows(el, sourcePageId);
       if (isErrCandidate(el)) {
         var erows = [];
-        erows.push(['类型', el.errKind ? String(el.errKind) : '页面错误']);
-        if (el.message) erows.push(['消息', String(el.message).slice(0, 500)]);
-        if (el.stack) erows.push(['堆栈', String(el.stack).slice(0, 600)]);
+        erows.push([uiLabel('类型', 'Type'), el.errKind ? String(el.errKind) : uiLabel('页面错误', 'Page error')]);
+        if (el.message) erows.push([uiLabel('消息', 'Message'), String(el.message).slice(0, 500)]);
+        if (el.stack) erows.push([uiLabel('堆栈', 'Stack'), String(el.stack).slice(0, 600)]);
         if (el.frameId) erows.push(['frameId', String(el.frameId)]);
         // frame 来源页：完整 pageId（host 由来源标注 [发自:] 覆盖，详情只展示 frame 的）
         if (el.frameId && el.frameId !== 'host' && sourcePageId) {
-          erows.push(['来源页', String(sourcePageId).split('/')[0] + '/' + el.frameId]);
+          erows.push([uiLabel('来源页', 'Source page'), String(sourcePageId).split('/')[0] + '/' + el.frameId]);
         }
-        if (el.at) erows.push(['时间', String(el.at)]);
+        if (el.at) erows.push([uiLabel('时间', 'Time'), String(el.at)]);
         return erows;
       }
-      if (el.answer !== undefined) return [['回答', String(el.answer).slice(0, 300)], ['类型', el.kind === 'pick_element' ? '点选元素' : (el.kind || '文本')]];
+      if (el.answer !== undefined) return [[uiLabel('回答', 'Answer'), String(el.answer).slice(0, 300)], [uiLabel('类型', 'Type'), el.kind === 'pick_element' ? uiLabel('点选元素', 'Picked element') : (el.kind || uiLabel('文本', 'Text'))]];
       var f = el.framework || {};
       var rows = [];
-      rows.push(['标签', '<' + (el.realTag || el.tag || '?') + '>']);
+      rows.push(['标签', '<' + displayTag(el) + '>']);
       if (el.text) rows.push(['文本', String(el.text).slice(0, 120)]);
       if (el.xpath) rows.push(['xpath', el.xpath]);
       if (el.selector) rows.push(['selector', el.selector]);
@@ -1087,6 +1125,8 @@
       describe: describe, describeAll: describeAll, brief: brief, detailRows: detailRows,
       readPickPrefs: readPickPrefs, writePickPref: writePickPref, applyPickPrefs: applyPickPrefs,
       filterPayload: filterPayload, clipUrl: clipUrl, stripFromText: stripFromText,
+      // Placeholder vocabulary (localized generation + all-language matching) for adapters
+      placeholderTag: phTag, isPlaceholderTag: isPlaceholderTag, placeholderSrc: PH_SRC, placeholderLang: phLang,
       copyText: copyText, isAbsPath: isAbsPath, checkFileStat: checkFileStat,
       rowFileInfo: rowFileInfo, isFileRow: isFileRow,
       getHostWin: aiHost,
