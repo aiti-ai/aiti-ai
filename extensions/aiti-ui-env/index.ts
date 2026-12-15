@@ -18,6 +18,7 @@
  * 只依赖 Node 内建模块；探测/裁决核心在 lib/env.ts（跨 reload 保活用 globalThis 单例）。
  */
 import * as env from "./lib/env.js";
+import * as winDisplay from "./lib/win-display.js";
 import { normalizeLocale, tr, uiI18n } from "./lib/i18n.js";
 import { promises as fsPromises } from "node:fs";
 import { join as pathJoin, dirname as pathDirname } from "node:path";
@@ -30,6 +31,9 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 function parseBody(req: Request): Promise<Record<string, any>> {
   return req.json().catch(() => ({}));
 }
+
+/** <extRoot>/cache: shared with lib/env.ts, where the Windows PowerShell helper lives. */
+const winDisplayCache = () => pathJoin(pathDirname(env.getDataDir()), "cache");
 
 /** 解析 "host[:port]" 目标地址；兼容 rdp:// 前缀、[IPv6]:port、纯域名/IP。无法解析时返回 null。 */
 function parseRdpTarget(input: string, defaultPort = 3389): { host: string; port: number } | null {
@@ -1103,9 +1107,14 @@ export default {
           displays: await m.listDisplays().catch(() => []),
           multiDisplay: {
             supported: m.multiDisplaySupported(),
+            capabilities: m.displayCapabilities(),
             pool: m.displayPool(),
             max: m.maxDisplays(),
           },
+          // Windows monitor inventory (empty elsewhere): the panel renders it
+          // as the virtual-display tree.
+          monitors: env.IS_WIN ? await winDisplay.winMonitors(winDisplayCache()).catch(() => []) : [],
+          vdd: env.IS_WIN ? await winDisplay.winVddInfo(winDisplayCache()).catch(() => null) : null,
         });
       }
 
@@ -1142,7 +1151,7 @@ export default {
             return json({ ok: false, error: "invalid display number" }, 400);
           }
           if (act === "list") {
-            return json({ ok: true, supported: m.multiDisplaySupported(), displays: await m.listDisplays() });
+            return json({ ok: true, supported: m.displayCapabilities().monitorBinding, capabilities: m.displayCapabilities(), displays: await m.listDisplays() });
           }
           if (act === "acquire") {
             return json(await m.acquireDisplay({
@@ -1183,6 +1192,55 @@ export default {
         }
         const p = await m.probeAll(false);
         return json({ ok: p.headless.available, available: p.headless.available, error: m.localizeProbe(locale, p.headless).error, displays: await m.listDisplays() });
+      }
+
+      // Windows monitor management (list / configure the managed VDD / place windows).
+      // Installing or reconfiguring the driver needs administrator rights: `elevate`
+      // asks for a UAC prompt from the user's desktop.
+      if (action === "monitors") {
+        const cache = winDisplayCache();
+        const body = req.method === "POST" ? await parseBody(req) : {};
+        const act = String(body.action || "list");
+        if (act === "list") {
+          return json({
+            ok: true,
+            platform: process.platform,
+            capabilities: m.displayCapabilities(),
+            monitors: await m.listDisplays().catch(() => []),
+            adapters: env.IS_WIN ? await winDisplay.winAdapters(cache, true).catch(() => []) : [],
+            vdd: env.IS_WIN ? await winDisplay.winVddInfo(cache).catch(() => null) : null,
+          });
+        }
+        if (!env.IS_WIN) return json({ ok: false, error: "Windows monitor management is only available on Windows" }, 400);
+        if (act === "config") {
+          const monitors = await winDisplay.winMonitors(cache, true);
+          const current = monitors.filter((x) => x.vendor === "vdd").length;
+          const count = Number(body.count) > 0 ? Math.floor(Number(body.count)) : Math.max(1, current);
+          const w = winDisplay.writeVddSettings({ count, resolution: body.resolution ? String(body.resolution) : undefined, refresh: Number(body.refresh) || undefined });
+          if (!w.ok) return json({ ok: false, error: w.error, path: w.path }, 400);
+          const r = await winDisplay.winRestartVdd(cache, body.elevate !== false);
+          return json({ ok: r.ok, settings: w.path, count, needsAdmin: !!r.needsAdmin, error: r.error, log: r.log }, r.ok ? 200 : 409);
+        }
+        if (act === "install") {
+          const r = await winDisplay.winInstallVdd({
+            cacheDir: cache,
+            elevate: body.elevate === true,
+            count: Number(body.count) > 0 ? Math.floor(Number(body.count)) : undefined,
+            resolution: body.resolution ? String(body.resolution) : undefined,
+          });
+          return json(r, r.ok ? 200 : 409);
+        }
+        if (act === "restart") return json(await winDisplay.winRestartVdd(cache, body.elevate !== false));
+        if (act === "uninstall") return json(await winDisplay.winUninstallVdd(cache, body.elevate !== false));
+        if (act === "place") {
+          const pid = Number(body.pid);
+          const num = Number(body.monitor ?? body.num);
+          const mon = await winDisplay.winMonitorByIndex(cache, num, true);
+          if (!mon) return json({ ok: false, error: `monitor ${num} not found` }, 404);
+          const r = await winDisplay.winPlaceWindow(cache, [pid], mon.rect, { maximize: body.maximize === true });
+          return json({ ...r, monitor: mon.id, rect: mon.rect }, r.ok ? 200 : 400);
+        }
+        return json({ ok: false, error: "unknown monitors action: " + act }, 400);
       }
 
       if (action === "resolve") {
@@ -1515,7 +1573,7 @@ export default {
                 mode, modeLabel: env.MODES.find((x) => x.id === mode)?.label,
                 desktop: r.desktop, headless: r.headless, vnc: { url: vnc.webUrl, tcp: vnc.tcpRunning, web: vnc.webRunning },
                 displays: await m.listDisplays().catch(() => []),
-                multiDisplay: { supported: m.multiDisplaySupported(), pool: m.displayPool(), max: m.maxDisplays() },
+                multiDisplay: { supported: m.multiDisplaySupported(), capabilities: m.displayCapabilities(), pool: m.displayPool(), max: m.maxDisplays() },
                 install: await m.installStatus().catch(() => null),
               }, null, 2) }] };
             },
@@ -1599,7 +1657,7 @@ export default {
               const p = params as any;
               const display = Number(p.display) || undefined;
               if (act === "list") {
-                return { content: [{ type: "text", text: JSON.stringify({ supported: m.multiDisplaySupported(), pool: m.displayPool(), max: m.maxDisplays(), displays: await m.listDisplays() }, null, 2) }] };
+                return { content: [{ type: "text", text: JSON.stringify({ supported: m.displayCapabilities().monitorBinding, capabilities: m.displayCapabilities(), pool: m.displayPool(), max: m.maxDisplays(), displays: await m.listDisplays() }, null, 2) }] };
               }
               if (act === "status") {
                 if (display !== undefined) {
@@ -1619,6 +1677,25 @@ export default {
               }
               const r = await m.startHeadless(undefined, { num: display, label: p.label ? String(p.label) : undefined, resolution: p.resolution ? String(p.resolution) : undefined });
               return { content: [{ type: "text", text: JSON.stringify({ ok: r.ok, available: r.available, num: r.num ?? display ?? null, error: r.error || null, needPassword: r.needPassword || false, hint: r.hint || null }, null, 2) }] };
+            },
+          },
+          {
+            name: "ui_env_place",
+            label: "ui_env_place",
+            description: "Move the windows of a process (and its children) onto one monitor (Windows only). This is the Windows form of binding: there is no per-process display isolation, so it places the windows that exist now; call it again after the app opens new windows. Monitor numbers come from ui_env_headless {action:list}.",
+            parameters: {
+              type: "object", properties: {
+                pid: { type: "number", description: "Process id that owns the windows (children are included)" },
+                monitor: { type: "number", description: "Monitor index, 1-based (see ui_env_headless list)" },
+                maximize: { type: "boolean", description: "Maximize the placed windows" },
+              }, required: ["pid", "monitor"],
+            },
+            async execute(_id, params) {
+              if (!env.IS_WIN) return { content: [{ type: "text", text: "ui_env_place is Windows-only: on Linux bind the session to a DISPLAY instead" }], isError: true };
+              const mon = await winDisplay.winMonitorByIndex(winDisplayCache(), Number((params as any).monitor), true);
+              if (!mon) return { content: [{ type: "text", text: `monitor ${(params as any).monitor} not found` }], isError: true };
+              const r = await winDisplay.winPlaceWindow(winDisplayCache(), [Number((params as any).pid)], mon.rect, { maximize: !!(params as any).maximize });
+              return { content: [{ type: "text", text: JSON.stringify({ ...r, monitor: mon.id, rect: mon.rect }, null, 2) }] };
             },
           },
           {

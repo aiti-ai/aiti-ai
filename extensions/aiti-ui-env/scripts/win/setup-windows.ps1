@@ -1,4 +1,4 @@
-# aiti-ui-env · Windows 等效方案（无头虚拟屏 + VNC-on-web + 服务化）
+﻿# aiti-ui-env · Windows 等效方案（无头虚拟屏 + VNC-on-web + 服务化）
 #
 # 用法（管理员 PowerShell）：
 #   .\setup-windows.ps1              # 全流程：装虚拟显示驱动 + 自动登录 + TightVNC + noVNC
@@ -7,7 +7,7 @@
 #   .\setup-windows.ps1 -AskAI       # 失败时输出可投喂 AI 的排查上下文
 #
 # 原理（对照 Linux）：
-#   Linux Xvfb :99        → Windows 虚拟显示驱动（IddSampleDriver / usbmmidd）产生的虚拟显示器
+#   Linux Xvfb :99        → Windows 虚拟显示驱动（IddCx Virtual Display Driver）产生的虚拟显示器
 #   openbox WM            → Windows 交互会话（自动登录进入，RDP 断开仍保留）
 #   AT-SPI                → UIA / WinAppDriver（语义树，无头读树+操作，与显示无关）
 #   x11vnc + noVNC        → TightVNC/UltraVNC server :5900 + noVNC 网页客户端 :6080
@@ -58,46 +58,51 @@ Log "OS: $([System.Environment]::OSVersion.VersionString) | 架构: $env:PROCESS
 # 0. winget（可选，装工具用）
 if (-not (HasCmd winget)) { Warn "未找到 winget（可装 App Installer）。工具安装将走手动/justget" }
 
-# 1. 虚拟显示驱动（无物理显示器时出画面；已有显示器/RDP 可跳过）
+# 1. 虚拟显示驱动（IddCx：官方签名 Virtual Display Driver；无物理显示器时出画面；已有显示器/RDP 可跳过）
 if (-not $NoDriver) {
-  $installed = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match "Idd|Virtual|间接|间接显示" }
-  if ($installed) {
-    Log "虚拟显示驱动已存在: $($installed.FriendlyName -join ', ')"
+  $vdd = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match "Virtual Display Driver" }
+  if ($vdd) {
+    Log "虚拟显示驱动已存在: $($vdd.FriendlyName -join ', ')"
   } else {
-    Log "安装虚拟显示驱动（IddSampleDriver 优先，usbmmidd 兜底）…"
-    $drvDir = "$env:TEMP\aiti-idd"
+    Log "安装 Virtual Display Driver（IddCx，官方签名）…"
+    $drvDir = "$env:TEMP\aiti-vdd"
     New-Item -ItemType Directory -Force -Path $drvDir | Out-Null
+    $ver = if ($env:UI_ENV_VDD_RELEASE) { $env:UI_ENV_VDD_RELEASE } else { "26.12.3" }
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -match "ARM64") { "ARM64" } else { "x64" }
+    $url = if ($env:UI_ENV_VDD_URL) { $env:UI_ENV_VDD_URL } else { "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/$ver/VirtualDisplayDriver-$arch.Driver.Only.zip" }
     $ok = $false
-    # 路线 A：IddSampleDriver（微软官方样例，zip release）
-    $IddUrl = "https://github.com/ge9/IddSampleDriver/releases/download/0.0.1.7/IddSampleDriver.zip"
-    if ((JGet $IddUrl "$drvDir\idd.zip") -and (Test-Path "$drvDir\idd.zip")) {
+    if ((JGet $url "$drvDir\vdd.zip") -and (Test-Path "$drvDir\vdd.zip")) {
       try {
-        Expand-Archive "$drvDir\idd.zip" -DestinationPath "$drvDir\idd" -Force
-        $inf = Get-ChildItem "$drvDir\idd" -Filter *.inf -Recurse | Select-Object -First 1
-        if ($inf) {
-          pnputil /add-driver $inf.FullName /install | Out-Null
-          $ok = $LASTEXITCODE -eq 0
-        }
-      } catch { Warn "IddSampleDriver 安装失败: $_" }
-    }
-    # 路线 B：usbmmidd（注册表方式，免签名）
-    if (-not $ok) {
-      $uUrl = "https://github.com/ge9/UsbMMDisplay/archive/refs/heads/main.zip"
-      if ((JGet $uUrl "$drvDir\usbmm.zip") -and (Test-Path "$drvDir\usbmm.zip")) {
-        try {
-          Expand-Archive "$drvDir\usbmm.zip" -DestinationPath "$drvDir\usbmm" -Force
-          $adb = Get-ChildItem "$drvDir\usbmm" -Recurse -Filter "deviceinstaller64.exe" | Select-Object -First 1
-          if (-not $adb) { $adb = Get-ChildItem "$drvDir\usbmm" -Recurse -Filter "deviceinstaller.exe" | Select-Object -First 1 }
-          if ($adb) { & $adb.FullName enable 2>>$Log }
-          $ok = $true
-        } catch { Warn "usbmmidd 安装失败: $_" }
-      }
-    }
+        Expand-Archive "$drvDir\vdd.zip" -DestinationPath "$drvDir\vdd" -Force
+        $inf = Get-ChildItem "$drvDir\vdd" -Filter *.inf -Recurse | Select-Object -First 1
+        if (-not $inf) { throw "压缩包内没有 INF" }
+        $sig = Get-AuthenticodeSignature $inf.FullName
+        if ($sig.Status -ne "Valid") { throw "INF 签名无效: $($sig.Status)" }
+        pnputil /add-driver $inf.FullName /install | Out-Null
+        $ok = $LASTEXITCODE -eq 0
+      } catch { Warn "VDD 安装失败: $_" }
+    } else { Warn "VDD 下载失败: $url" }
     if (-not $ok) {
       Warn "虚拟显示驱动安装失败"
-      if ($AskAI) { AskAI "虚拟显示驱动安装失败" "尝试过的源: IddSampleDriver + usbmmidd；日志: $(Get-Content $Log -Tail 20 -ErrorAction SilentlyContinue)" }
+      if ($AskAI) { AskAI "虚拟显示驱动安装失败" "源: $url；日志: $(Get-Content $Log -Tail 20 -ErrorAction SilentlyContinue)" }
     } else {
-      Log "OK 虚拟显示驱动已装（若屏幕未出现，重启后生效）"
+      $settings = if ($env:UI_ENV_VDD_SETTINGS) { $env:UI_ENV_VDD_SETTINGS } else { "C:\VirtualDisplayDriver\vdd_settings.xml" }
+      if (-not (Test-Path $settings)) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $settings) | Out-Null
+        @"
+<?xml version='1.0' encoding='utf-8'?>
+<vdd_settings>
+  <monitors><count>1</count></monitors>
+  <gpu><friendlyname>default</friendlyname></gpu>
+  <global><g_refresh_rate>60</g_refresh_rate></global>
+  <resolutions>
+    <resolution><width>1920</width><height>1080</height><refresh_rate>60</refresh_rate></resolution>
+  </resolutions>
+</vdd_settings>
+"@ | Set-Content -Path $settings -Encoding UTF8
+        Log "已写 $settings（1 块 1920x1080 虚拟显示器）"
+      }
+      Log "OK 虚拟显示驱动已装（显示器在设备重启/重新登录后出现）"
     }
   }
 }

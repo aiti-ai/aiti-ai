@@ -28,7 +28,7 @@ test("pool size and platform gate come from env", () => {
   assert.equal(env.multiDisplaySupported(), process.platform === "linux");
 });
 
-test("buildEnv uses the requested display paths and ignores the default VNC", () => {
+test("buildEnv uses the requested display paths and ignores the default VNC", { skip: process.platform !== "linux" }, () => {
   const probes = {
     desktop: { display: ":1", available: true, atspi: true },
     headless: { display: ":200", available: true, atspi: true },
@@ -51,4 +51,27 @@ test("a per-display resolve never mutates process.env", async () => {
   } finally {
     env.setFeatureSource(null);
   }
+});
+test("buildEnv on Windows exposes the monitor instead of DISPLAY", { skip: process.platform !== "win32" }, () => {
+  const probes = {
+    desktop: { display: "session:1", available: true, atspi: false, kind: "windows" },
+    headless: { display: "virtual", available: true, atspi: false, kind: "windows" },
+  };
+  const monitor = {
+    index: 2, id: "\\\\.\\DISPLAY2", name: "Virtual Display", instance: null, parent: null,
+    virtual: true, vendor: "vdd", primary: false, rect: { x: 1920, y: 0, w: 1920, h: 1080 },
+    resolution: "1920x1080", refresh: 60,
+  };
+  const { env: built } = env.buildEnv("headless", probes, null, { monitor });
+  assert.equal(built.UI_ENV_MONITOR, "2");
+  assert.equal(built.UI_ENV_MONITOR_RECT, "1920,0,1920,1080");
+  assert.equal(built.DISPLAY, undefined);
+});
+
+test("display capabilities describe each platform", () => {
+  const caps = env.displayCapabilities();
+  assert.equal(caps.x11, process.platform === "linux");
+  assert.equal(caps.monitors, process.platform === "win32");
+  assert.equal(caps.monitorBinding, process.platform !== "darwin");
+  assert.equal(env.multiDisplaySupported(), caps.x11);
 });

@@ -16,8 +16,9 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 export interface ArtifactSpec {
@@ -103,20 +104,42 @@ async function justgetToFile(urls: string[], target: string, timeoutMs: number):
   }
 }
 
+/** Open a URL with plain http/https (no keep-alive agent), following redirects.
+ *  Deliberately not fetch(): undici's global pool keeps sockets alive past the
+ *  response, and on Windows a force-exit (test runner) can then trip a libuv
+ *  assertion while the async close handle is still pending. A non-keep-alive
+ *  request closes its socket as soon as the body ends. */
+function openUrl(url: string, timeoutMs: number, redirects = 5): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const attempt = (u: string, left: number) => {
+      const request = u.startsWith("https:") ? httpsRequest : httpRequest;
+      const req = request(u, { agent: false, timeout: timeoutMs }, (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location && left > 0) {
+          res.resume(); // drain the redirect body
+          attempt(new URL(res.headers.location, u).toString(), left - 1);
+          return;
+        }
+        if (status < 200 || status >= 300) { res.resume(); reject(new Error(`HTTP ${status}`)); return; }
+        resolve(res);
+      });
+      req.on("timeout", () => req.destroy(new Error("timeout")));
+      req.on("error", reject);
+      req.end();
+    };
+    attempt(url, redirects);
+  });
+}
+
 async function fetchToFile(url: string, target: string, timeoutMs: number): Promise<boolean> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { redirect: "follow", signal: ctrl.signal });
-    if (!r.ok || !r.body) return false;
+    const res = await openUrl(url, timeoutMs);
     rmSync(target, { force: true });
-    await pipeline(Readable.fromWeb(r.body as any), createWriteStream(target));
+    await pipeline(res, createWriteStream(target));
     return fileSize(target) > 0;
   } catch {
     rmSync(target, { force: true });
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

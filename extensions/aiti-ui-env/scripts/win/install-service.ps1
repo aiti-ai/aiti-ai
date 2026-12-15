@@ -1,4 +1,4 @@
-# aiti-ui-env · Windows 服务化（两种模式：计划任务 / NSSM）
+﻿# aiti-ui-env · Windows 服务化（两种模式：计划任务 / NSSM）
 #
 # 用法（管理员 PowerShell）：
 #   .\install-service.ps1 -ScheduledTask     # 计划任务：开机触发 + 登录后运行 vnc-bridge/noVNC 守护（node，零依赖）

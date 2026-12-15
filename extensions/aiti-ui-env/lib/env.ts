@@ -23,6 +23,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { ensureRdpWasm, wasmCachePath } from "./rdp-wasm-assets.js";
 import * as win from "./win.js";
+import * as winDisplay from "./win-display.js";
 import * as mac from "./mac.js";
 import { probeErrorText, probeFail, tr, trOr } from "./i18n.js";
 
@@ -501,7 +502,11 @@ async function probeHeadless(refresh = false, num = envDisplayNum()): Promise<Pr
 
 /** Probe one display number (Linux). Windows/macOS ignore `num` and keep their single target. */
 export async function probeDisplay(num: number): Promise<ProbeInfo> {
-  if (IS_WIN) return verifyWindowsHeadless(await win.winProbeHeadless(configDir));
+  if (IS_WIN) {
+    const mon = await winDisplay.winMonitorByIndex(cachePath(), num, true);
+    if (!mon) return { display: "virtual", available: false, atspi: false, kind: "windows", error: `monitor ${num} not found` };
+    return { display: mon.id, available: true, atspi: false, kind: "windows", resolution: mon.resolution, wm: mon.virtual ? "vdd" : "explorer", driver: mon.name };
+  }
   if (IS_MAC) return mac.macProbeHeadless();
   return probeHeadlessRaw(num);
 }
@@ -771,6 +776,13 @@ function isOursDisplay(num: number): boolean {
  *  - 缺省 → 从 99 起找空闲（被别的程序占则递增）；本扩展正在跑的号（isOursDisplay）视为己有沿用 */
 function resolveDisplayNumSync(): number {
   if (resolvedDisplayNum !== null) return resolvedDisplayNum;
+  if (IS_WIN) {
+    // On Windows a "display" is a monitor index on the single interactive
+    // desktop; X11 screen numbers (90-189) do not exist there.
+    const n = Number(process.env.UI_ENV_DISPLAY_NUM);
+    resolvedDisplayNum = Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
+    return resolvedDisplayNum;
+  }
   const explicit = process.env.UI_ENV_DISPLAY_NUM;
   const randomOk = featureEnabled("behavior.random-display");
   const persistFile = configDir ? cachePath("display-num") : null;
@@ -862,6 +874,10 @@ export interface DisplayInfo extends DisplayEntry {
   isDefault: boolean;
   wm?: string;
   atspi?: boolean;
+  /** Windows: backed by an IddCx virtual monitor. */
+  virtual?: boolean;
+  /** Windows: adapter family (vdd/oray/other-idd/physical). */
+  vendor?: string;
   vnc?: { id: string; rfbPort: number; webPort: number; tcp: boolean; web: boolean };
 }
 
@@ -887,9 +903,29 @@ export function maxDisplays(): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(16, Math.floor(n)) : 4;
 }
 
-/** Multi-display is Linux/X11 only; Windows/macOS keep their single system desktop. */
+export interface DisplayCapabilities {
+  /** Per-process DISPLAY isolation (X11 virtual screens). */
+  x11: boolean;
+  /** Virtual monitor management (Windows IddCx). */
+  monitors: boolean;
+  /** Bind a session/process to one display or monitor. */
+  monitorBinding: boolean;
+  /** One VNC instance per display (Linux x11vnc); Windows has one console VNC. */
+  perDisplayVnc: boolean;
+}
+
+/** What the current platform can actually do with displays. Callers should
+ *  branch on this instead of on the OS name. */
+export function displayCapabilities(): DisplayCapabilities {
+  if (IS_WIN) return { x11: false, monitors: true, monitorBinding: true, perDisplayVnc: false };
+  if (IS_MAC) return { x11: false, monitors: false, monitorBinding: false, perDisplayVnc: false };
+  return { x11: true, monitors: false, monitorBinding: true, perDisplayVnc: true };
+}
+
+/** Multi-display here means X11 virtual screens (Linux). Windows has monitor
+ *  control instead; see displayCapabilities(). */
 export function multiDisplaySupported(): boolean {
-  return !IS_WIN && !IS_MAC;
+  return displayCapabilities().x11;
 }
 
 function displaysFile(): string { return cachePath("displays.json"); }
@@ -922,8 +958,26 @@ function saveDisplays(displays: Record<string, DisplayEntry>): void {
   } catch { /* best effort: registry is an optimization */ }
 }
 
-/** List every known or running virtual display (Linux). Sorted, default first. */
+/** Windows: every active monitor is a "display" (no registry needed). */
+async function winListDisplays(): Promise<DisplayInfo[]> {
+  const monitors = await winDisplay.winMonitors(cachePath());
+  return monitors.map((m) => ({
+    num: m.index,
+    display: m.id,
+    running: true,
+    isDefault: m.primary,
+    resolution: m.resolution,
+    wm: m.virtual ? "virtual" : "physical",
+    label: m.name,
+    createdAt: "",
+    virtual: m.virtual,
+    vendor: m.vendor,
+  }));
+}
+
+/** List every known or running virtual display. Sorted, default first. */
 export async function listDisplays(): Promise<DisplayInfo[]> {
+  if (IS_WIN) return winListDisplays();
   if (!multiDisplaySupported()) return [];
   const reg = loadDisplays();
   const nums = new Set<number>(Object.keys(reg).map(Number));
@@ -982,6 +1036,18 @@ let acquireLock: Promise<unknown> | null = null;
 export async function acquireDisplay(opts: { label?: string; resolution?: string; pid?: number; fresh?: boolean } = {}): Promise<{
   ok: boolean; num?: number; created?: boolean; error?: string; hint?: string;
 }> {
+  if (IS_WIN) {
+    // A monitor is always "running" once it is enumerated; prefer a virtual
+    // one that is not the primary (the user's own desktop stays untouched).
+    const monitors = await winDisplay.winMonitors(cachePath(), true);
+    const virtual = monitors.filter((m) => m.virtual);
+    const pick = virtual.find((m) => !m.primary) ?? virtual[0] ?? monitors.find((m) => m.primary) ?? monitors[0];
+    if (pick) return { ok: true, num: pick.index, created: false };
+    const r = await winDisplay.winEnsureVirtualMonitor(cachePath(), 1, { resolution: opts.resolution, elevate: false });
+    if (!r.ok) return { ok: false, error: r.error || "no monitors", hint: r.needsAdmin ? "creating a virtual monitor needs administrator rights" : undefined };
+    const after = await winDisplay.winMonitors(cachePath(), true);
+    return after[0] ? { ok: true, num: after[0].index, created: true } : { ok: false, error: "no monitors" };
+  }
   if (!multiDisplaySupported()) return { ok: false, error: "multi-display-unsupported" };
   // The short lock only serializes number selection/start; it is not a lease.
   while (acquireLock) { try { await acquireLock; } catch { /* ignore */ } }
@@ -1035,6 +1101,10 @@ export async function releaseDisplay(_num: number, _token?: string, _opts: { sto
 
 /** Stop one pool display. No lease check: sharing is allowed by design. */
 export async function stopDisplay(num: number, opts: { force?: boolean; locale?: string | null } = {}): Promise<{ ok: boolean; stopped: string[]; error?: string; note?: string }> {
+  if (IS_WIN) {
+    const r = await winDisplay.winDisableMonitor(cachePath(), num, { elevate: opts.force === true });
+    return { ok: r.ok, stopped: r.ok ? [`monitor ${num}`] : [], error: r.error, note: r.needsAdmin ? "needs administrator rights: retry with force (UAC)" : undefined };
+  }
   if (!multiDisplaySupported()) return { ok: false, stopped: [], error: "multi-display-unsupported" };
   const reg = loadDisplays();
   delete reg[String(num)];
@@ -1070,7 +1140,7 @@ function ensureDir(p: string, mode = 0o700): void {
   try { fs.mkdirSync(p, { recursive: true, mode }); } catch { /* ignore */ }
 }
 
-export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headless: ProbeInfo }, locale?: string | null, opts: { displayNum?: number } = {}): { env: Record<string, string>; warnings: string[] } {
+export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headless: ProbeInfo }, locale?: string | null, opts: { displayNum?: number; monitor?: winDisplay.WinMonitor } = {}): { env: Record<string, string>; warnings: string[] } {
   const warnings: string[] = [];
   if (IS_WIN) {
     // Windows：GUI 子进程继承 pi-web 交互会话即落桌面，无 DISPLAY/X11 键；
@@ -1084,6 +1154,8 @@ export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headles
     };
     if (target === "headless") {
       env.UI_ENV_VNC_PORT = "5900";
+      if (opts.monitor) Object.assign(env, winDisplay.winMonitorEnv(opts.monitor));
+      else if (opts.displayNum !== undefined) env.UI_ENV_MONITOR = String(opts.displayNum);
       if (!probes.headless.available) warnings.push(tr(locale, "srv.warn.win-headless-layer"));
     }
     return { env, warnings };
@@ -1265,6 +1337,23 @@ export async function resolve(prefer?: UeTarget, refresh = false, locale?: strin
   // process.env or the global session snapshot, otherwise one caller asking for :200
   // would silently move every other session.
   if (opts.displayNum !== undefined) {
+    if (IS_WIN) {
+      const mon = await winDisplay.winMonitorByIndex(cachePath(), opts.displayNum, true);
+      if (!mon) {
+        return {
+          ok: false, mode: loadMode(), target: null, env: {}, exportLines: [], rationale: "monitor unavailable", warnings: [],
+          error: `monitor ${opts.displayNum} not found`, hint: tr(locale, "srv.hint.headless-win"),
+          probes: { desktop: localizeProbe(locale, await probeDesktop()), headless: localizeProbe(locale, await probeDisplay(opts.displayNum)) },
+        };
+      }
+      const wenv = winDisplay.winMonitorEnv(mon);
+      return {
+        ok: true, mode: loadMode(), target: "headless", env: wenv,
+        exportLines: Object.entries(wenv).map(([k, v]) => `$env:${k}='${v}'`),
+        rationale: `monitor ${mon.id}`, warnings: mon.virtual ? [] : [tr(locale, "srv.warn.win-monitor-physical")],
+        probes: { desktop: localizeProbe(locale, await probeDesktop()), headless: localizeProbe(locale, await probeDisplay(opts.displayNum)) },
+      };
+    }
     if (!multiDisplaySupported()) {
       return {
         ok: false, mode: loadMode(), target: null, env: {}, exportLines: [],
@@ -1552,6 +1641,15 @@ export async function ensureHeadless(opts: { num?: number; resolution?: string }
 async function ensureHeadlessNum(num: number, resolution?: string): Promise<boolean> {
   try {
     if (IS_WIN) {
+      // Ensure the requested monitor exists first: on Windows a "display" is a
+      // monitor on the single interactive desktop, so there is nothing else to
+      // start when it is already enumerated.
+      const mon = await winDisplay.winMonitorByIndex(cachePath(), num, true);
+      if (!mon || !mon.virtual) {
+        const vr = await winDisplay.winEnsureVirtualMonitor(cachePath(), num, { resolution, elevate: false });
+        winHeadlessLastError = vr.ok ? null : { error: vr.error, needPassword: false };
+        if (!vr.ok) return false;
+      }
       // A TightVNC *service* is the recommended server on Windows: it follows the console
       // session, so it can show the logon screen and the desktop. A portable winvnc can only
       // capture the session it was started in (a service context has no desktop at all), so it
@@ -1702,8 +1800,13 @@ async function ensureHeadlessNum(num: number, resolution?: string): Promise<bool
 /** 手动拉起无头虚拟屏（与 resolve 自动拉起同一条 ensureHeadless 链路；幂等，已在跑则直接返回就绪）。
  *  界面「启动虚拟屏」按钮 / API / agent 工具共用此入口。 */
 export async function startHeadless(locale?: string | null, opts: { num?: number; label?: string; resolution?: string } = {}): Promise<{ ok: boolean; available: boolean; error?: string; hint?: string; needPassword?: boolean; num?: number }> {
-  if (opts.num !== undefined && !multiDisplaySupported()) {
+  if (opts.num !== undefined && !displayCapabilities().monitorBinding) {
     return { ok: false, available: false, error: "multi-display-unsupported", num: opts.num };
+  }
+  // An explicit user action may show a UAC prompt; automatic arbitration never does.
+  if (IS_WIN && opts.num !== undefined) {
+    const vr = await winDisplay.winEnsureVirtualMonitor(cachePath(), opts.num, { resolution: opts.resolution, elevate: true });
+    if (!vr.ok) return { ok: false, available: false, error: vr.error, num: opts.num, hint: vr.needsAdmin ? "needs administrator rights (UAC)" : undefined };
   }
   const ok = await ensureHeadless(opts.num !== undefined ? { num: opts.num, resolution: opts.resolution } : { resolution: opts.resolution });
   const p = opts.num !== undefined ? await probeDisplay(opts.num) : await probeHeadless();
@@ -2095,6 +2198,19 @@ export async function run(cmd: string, opts: { prefer?: UeTarget; env?: Record<s
       windowsHide: IS_WIN, // 隐藏 cmd 控制台窗；GUI 子进程窗口不受影响
     } as any);
     child.unref();
+    // Windows: there is no per-process display selection, so "run on monitor N"
+    // means placing the windows of the spawned process tree afterwards. The GUI
+    // may take a moment to create its window: a few bounded retries, no loop.
+    if (IS_WIN && opts.display !== undefined) {
+      const mon = await winDisplay.winMonitorByIndex(cachePath(), opts.display, true);
+      if (mon) {
+        for (let i = 0; i < 3; i++) {
+          await sleep(300);
+          const placed = await winDisplay.winPlaceWindow(cachePath(), [child.pid], mon.rect);
+          if (placed.moved > 0) break;
+        }
+      }
+    }
     const warnings = resolved.warnings.length ? resolved.warnings : undefined;
     return { ok: true, pid: child.pid, cmd, target: resolved.target, env, logFile, warnings };
   } finally {
