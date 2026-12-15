@@ -723,13 +723,30 @@ function importsExtShared(ext) {
   return false;
 }
 
+/** Post-build asset materialization: extensions shipping tools/materialize-monaco.mjs
+ *  (gitignored runtime assets — aiti-editor's Monaco min/vs; assets are deploy-only
+ *  otherwise) run it here, so in-place serving never 404s "Monaco loader.js fetch fail"
+ *  on a fresh clone or in a container. The script is fingerprint-idempotent and resolves
+ *  its own asset source (ext-local / hoisted node_modules / npm pack fallback). */
+async function materializeAssets(ext) {
+  const script = join(ext.dir, "tools", "materialize-monaco.mjs");
+  if (!existsSync(script)) return;
+  const res = await run(process.execPath, [script], { cwd: ext.dir });
+  if (res.code !== 0) {
+    console.error(`[local] ${ext.id}: asset materialization failed — the extension will 404 its runtime assets:\n${res.output.split("\n").slice(-10).join("\n")}`);
+  }
+}
+
 async function buildOne(ext) {
   const env = {
     ...process.env,
     PATH: `${join(REPO, "node_modules", ".bin")}${delimiter}${join(ext.dir, "node_modules", ".bin")}${delimiter}${process.env.PATH ?? ""}`,
   };
   const res = await run(NPM, ["run", ext.script], { cwd: ext.dir, env });
-  if (res.code === 0) return { id: ext.id, ok: true };
+  if (res.code === 0) {
+    await materializeAssets(ext);
+    return { id: ext.id, ok: true };
+  }
   return { id: ext.id, ok: false, output: res.output.split("\n").slice(-25).join("\n") };
 }
 
