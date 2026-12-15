@@ -929,6 +929,9 @@ export default {
         "⇋ {n} 处改动 · 定位": "⇋ {n} 处改动 · 定位",
         "○关": "○关",
         "●开": "●开",
+        "●自动": "●自动",
+        "静态审核通过（无脚本、无外部引用）：已自动放行媒体并信任。点击收回。": "静态审核通过（无脚本、无外部引用）：已自动放行媒体并信任。点击收回。",
+        "审核未通过：{why}": "审核未通过：{why}",
         "「虚拟环境打开」在服务器的虚拟桌面上运行 LibreOffice 并经浏览器 VNC 远程查看——适合不想在本地装 Office、且服务器已配置虚拟屏（aiti-ui-env）的场景。": "「虚拟环境打开」在服务器的虚拟桌面上运行 LibreOffice 并经浏览器 VNC 远程查看——适合不想在本地装 Office、且服务器已配置虚拟屏（aiti-ui-env）的场景。",
         "上一个图片": "上一个图片",
         "消息 #{n}": "消息 #{n}",
@@ -1436,6 +1439,9 @@ export default {
         "已复制上报内容": "已複製回報內容",
         "脚本": "腳本",
         "●开": "●開",
+        "●自动": "●自動",
+        "静态审核通过（无脚本、无外部引用）：已自动放行媒体并信任。点击收回。": "靜態審核通過（無腳本、無外部引用）：已自動放行媒體並信任。點擊收回。",
+        "审核未通过：{why}": "審核未通過：{why}",
         "○关": "○關",
         "缓冲 · 未保存可见": "緩衝 · 未儲存可見",
         "当前预览文档：{p}": "目前預覽文件：{p}",
@@ -1504,6 +1510,9 @@ export default {
         "⇋ {n} 处改动 · 定位": "⇋ {n} change hunks · jump",
         "○关": "○off",
         "●开": "●on",
+        "●自动": "●auto",
+        "静态审核通过（无脚本、无外部引用）：已自动放行媒体并信任。点击收回。": "Static audit passed (no script, no external references): media is shown and the document is trusted automatically. Click to revoke.",
+        "审核未通过：{why}": "Audit failed: {why}",
         "「虚拟环境打开」在服务器的虚拟桌面上运行 LibreOffice 并经浏览器 VNC 远程查看——适合不想在本地装 Office、且服务器已配置虚拟屏（aiti-ui-env）的场景。": "\"Open in virtual desktop\" runs LibreOffice on the server's virtual desktop and streams it via browser VNC — for when you'd rather not install Office locally and the server has a virtual display (aiti-ui-env) configured.",
         "上一个图片": "Previous image",
         "消息 #{n}": "Message #{n}",
@@ -2013,6 +2022,9 @@ export default {
         // run with pi-web's origin, so no sandbox CSP; untrusted ones keep the sandbox and
         // may not fetch images/media.
         const trusted = u.searchParams.get("trusted") === "1";
+        // Tight trust: the static audit proved the document script-free, so it is trusted
+        // without a dialog but keeps a no-egress CSP (media allowlist) instead of full freedom.
+        const tight = trusted && u.searchParams.get("tight") === "1";
         const base = previewBaseFromSegments(p, extIdx + 2);
         // Document directory inside the namespace: `/x` in a served document means `<docDir>/x`.
         const docDir = relative(r.root, dirname(r.target)).split(sep).join("/");
@@ -2032,7 +2044,7 @@ export default {
               docRel: relative(r.root, r.target).split(sep).join("/"),
               scripts,
             });
-            const csp = previewCsp(true, { trusted, blockMedia: !trusted });
+            const csp = previewCsp(true, { trusted, blockMedia: !trusted, tight });
             if (csp) safeHeaders["content-security-policy"] = csp; // injected docs always keep allow-scripts (the shim must run; author scripts follow the toggle)
             return new Response(doc.body, {
               status: 200,
@@ -2044,7 +2056,7 @@ export default {
               },
             });
           }
-          const csp = previewCsp(false, { trusted, blockMedia: !trusted });
+          const csp = previewCsp(false, { trusted, blockMedia: !trusted, tight });
           if (csp) safeHeaders["content-security-policy"] = csp; // over the limit: no shim, the whole document stays sandboxed
         }
         // CSS sibling: rewrite root-absolute url(/…) relative to the CSS file's own directory.

@@ -691,6 +691,18 @@ test("previewCsp：信任时不发 CSP；不信任且阻止媒体时 img/media �
   assert.doesNotMatch(previewCsp(true), /img-src/);
 });
 
+test("previewCsp：tight trust 不挂 sandbox，但保留禁外发的能力白名单", () => {
+  const csp = previewCsp(true, { trusted: true, tight: true });
+  assert.doesNotMatch(csp, /sandbox/);
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /connect-src 'none'/);
+  assert.match(csp, /form-action 'none'/);
+  assert.match(csp, /img-src data: blob: 'self'/);
+  assert.match(csp, /base-uri 'none'/);
+  // tight only applies to trusted documents
+  assert.match(previewCsp(true, { tight: true }), /^sandbox/);
+});
+
 test("rewriteRootAbsoluteHtml：不信任时图片/媒体换占位，data URI 保留，原值入 data 属性", () => {
   const html = '<img src="a.png"><img src="https://cdn/x.png"><img src="data:image/png;base64,AAA">'
     + '<video poster="/p.png"></video><source srcset="a.png 1x, b.png 2x">';

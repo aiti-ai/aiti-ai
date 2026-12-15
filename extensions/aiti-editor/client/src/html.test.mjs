@@ -255,6 +255,12 @@ test("previewUrl：trusted 参数只在信任时出现", () => {
   assert.match(previewUrl("/p/tk/", "", { scripts: false, trusted: true, v: 1 }), /noscript=1&trusted=1&v=1/);
 });
 
+test("previewUrl：tight 只在 trusted 时带上（自动信任的无脚本文档）", () => {
+  assert.match(previewUrl("/p/tk/", "a.html", { scripts: true, trusted: true, tight: true }), /trusted=1&tight=1/);
+  assert.doesNotMatch(previewUrl("/p/tk/", "a.html", { scripts: true, tight: true }), /tight=1/);
+  assert.doesNotMatch(previewUrl("/p/tk/", "a.html", { scripts: true, trusted: true }), /tight=1/);
+});
+
 test("buildHtmlPreviewSrcdoc：不信任时注入 img/media CSP meta；信任时不注入", () => {
   const base = { content: "<p>x</p>", base: "", scripts: true, dark: false, shim: "" };
   const blocked = buildHtmlPreviewSrcdoc({ ...base, blockMedia: true }).doc;
@@ -262,4 +268,19 @@ test("buildHtmlPreviewSrcdoc：不信任时注入 img/media CSP meta；信任时
   assert.match(blocked, /img-src data: blob:; media-src data: blob:/);
   const trusted = buildHtmlPreviewSrcdoc({ ...base, blockMedia: false }).doc;
   assert.doesNotMatch(trusted, /Content-Security-Policy/);
+});
+
+test("buildHtmlPreviewSrcdoc：tight 用命名空间 origin 的能力白名单替代全放开", () => {
+  const doc = buildHtmlPreviewSrcdoc({
+    content: "<p>x</p>", base: "http://h:3001/dev/api/extensions/aiti-editor/preview/tk/",
+    scripts: true, dark: false, shim: "", tight: true,
+  }).doc;
+  assert.match(doc, /Content-Security-Policy/);
+  assert.match(doc, /connect-src 'none'/);
+  assert.match(doc, /img-src data: blob: http:\/\/h:3001/);
+  assert.match(doc, /base-uri http:\/\/h:3001/);
+  // tight wins over blockMedia (both would be injected otherwise)
+  const both = buildHtmlPreviewSrcdoc({ content: "<p>x</p>", base: "", scripts: true, dark: false, shim: "", tight: true, blockMedia: true }).doc;
+  assert.equal((both.match(/Content-Security-Policy/g) || []).length, 1);
+  assert.match(both, /img-src data: blob:;/);
 });

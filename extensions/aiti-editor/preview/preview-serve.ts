@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "no
 import { realpathSync, statSync } from "node:fs";
 import { buildPreviewShim, type PreviewShimOpts } from "./preview-shim.ts";
 import { stripUserScripts } from "./strip-scripts.ts";
+import { tightPreviewCsp } from "../shared/preview-csp.ts";
 import { MEDIA_TAGS, isBlockableMediaUrl, mediaPlaceholder } from "../shared/preview-media.ts";
 
 /** 预览文档体积上限（超过不注入 shim，直接原样流式；整读进内存的代价上限）。 */
@@ -172,12 +173,14 @@ export function resolvePreviewTarget(entryPath: string, rel: string, probe: Prev
 }
 
 /**
- * 服务态文档的 CSP sandbox 值。不给 `allow-same-origin` = 文档落进 opaque origin：
- * 读不到 pi-web 的 DOM/localStorage/cookie，也发不出带凭据的同源请求。
- * scripts=false → 裸 `sandbox`（连脚本都不许执行）。
+ * CSP value for served preview documents. Without `allow-same-origin` the document
+ * lands in an opaque origin: it cannot read pi-web's DOM/localStorage/cookies and
+ * cannot issue credentialed same-origin requests. scripts=false → bare `sandbox`
+ * (no script at all). trusted → no CSP; trusted + tight (static-audit auto trust) →
+ * no sandbox, but a capability allowlist that still forbids network egress.
  */
-export function previewCsp(scripts: boolean, opts: { trusted?: boolean; blockMedia?: boolean } = {}): string {
-  if (opts.trusted) return "";
+export function previewCsp(scripts: boolean, opts: { trusted?: boolean; blockMedia?: boolean; tight?: boolean } = {}): string {
+  if (opts.trusted) return opts.tight ? tightPreviewCsp("'self'") : "";
   const sandbox = scripts ? "sandbox allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock" : "sandbox";
   return opts.blockMedia ? sandbox + "; img-src data: blob:; media-src data: blob:" : sandbox;
 }
