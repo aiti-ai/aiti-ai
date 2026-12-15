@@ -105,6 +105,7 @@ async function loadFolderDock(t, opts = {}) {
     "export const useRef = () => null;\n" +
     "export const useCallback = (f) => f;\n" +
     "export const useMemo = (f) => f();\n" +
+    "export const useSyncExternalStore = (_sub, get) => get();\n" +
     "export const memo = (f) => f;\n" +
     "export const createElement = () => null;\n" +
     "export const createPortal = (children) => children;\n" +

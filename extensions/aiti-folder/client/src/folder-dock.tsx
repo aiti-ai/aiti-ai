@@ -14,7 +14,7 @@
  * = localStorage（跨 bundle 收敛——本扩展与 session-manager 经构建期内联各持一份模块，
  * localStorage + 事件保证两份收敛）+ window 事件广播（事件驱动零轮询）。
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { openFile, openFolder, getFeatures, apiUrl, t } from "./host-shim";
 import { ct } from "./comp-i18n";
 import { lastSeg } from "./lib";
@@ -92,15 +92,15 @@ export function toggleShowIgnored(path: string): boolean {
   return on;
 }
 /** 显示忽略项状态 hook（⋮ 菜单 active 态；toggle 经事件回灌刷新，同钉住 INSTANCES_EVENT 机制） */
+function subscribeShowIgnored(onChange: () => void): () => void {
+  window.addEventListener(SHOW_IGNORED_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => { window.removeEventListener(SHOW_IGNORED_EVENT, onChange); window.removeEventListener("storage", onChange); };
+}
 export function useShowIgnored(path: string): boolean {
-  const [on, setOn] = useState<boolean>(() => isShowIgnored(path));
-  useEffect(() => {
-    const sync = () => setOn(isShowIgnored(path));
-    window.addEventListener(SHOW_IGNORED_EVENT, sync);
-    window.addEventListener("storage", sync);
-    return () => { window.removeEventListener(SHOW_IGNORED_EVENT, sync); window.removeEventListener("storage", sync); };
-  }, [path]);
-  return on;
+  // External-store snapshot keyed by path: a root switch answers for the new folder in the
+  // same render (state + effect would serve the previous folder's value once).
+  return useSyncExternalStore(subscribeShowIgnored, () => isShowIgnored(path), () => false);
 }
 
 function normalizeEntries(raw: unknown): FolderEntry[] {
