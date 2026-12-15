@@ -40,6 +40,32 @@ function readJsonSafe(file: string): { name?: string; version?: string; disabled
   }
 }
 
+/** Exact version at the end of an npm source ("npm:@scope/pkg@1.2.3" → "1.2.3"), else "". */
+function pinnedVersion(source: string): string {
+  const at = source.lastIndexOf("@");
+  const value = at > 0 ? source.slice(at + 1) : "";
+  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value) ? value : "";
+}
+
+/** Numeric dotted compare; a prerelease sorts below its release. Enough for our pins. */
+function versionLess(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const parse = (v: string) => {
+    const [core, pre = ""] = v.split("+")[0].split("-");
+    return { parts: core.split(".").map((n) => Number(n) || 0), pre };
+  };
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < Math.max(x.parts.length, y.parts.length); i += 1) {
+    const delta = (x.parts[i] ?? 0) - (y.parts[i] ?? 0);
+    if (delta !== 0) return delta < 0;
+  }
+  if (x.pre === y.pre) return false;
+  if (!x.pre) return false;
+  if (!y.pre) return true;
+  return x.pre < y.pre;
+}
+
 /**
  * Plugin auto-register: installing THIS extension declares the pi-cmd-log
  * plugin in <agentDir>/settings.json packages (the official pi package
@@ -78,6 +104,12 @@ function provisionPlugin(configDir: string, extDir: string): void {
     const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
     const existing = packages.find((p) => typeof p === "string" && p.includes(PLUGIN_PKG_NAME));
     if (existing === settingsSource) return; // already declared at this pin
+    if (typeof existing === "string" && versionLess(version, pinnedVersion(existing))) {
+      // Never downgrade: a stale deployed copy of this extension must not undo a
+      // newer pin written by an updated copy (or by the plugin manifest).
+      console.warn(`[aiti-cmd-log] settings pins ${existing} which is newer than the vendored ${version} — leaving it`);
+      return;
+    }
     const next = existing
       ? packages.map((p) => (p === existing ? settingsSource : p)) // follow our new pin
       : [...packages, settingsSource];
