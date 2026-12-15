@@ -71,10 +71,14 @@ test("double tap needs two touch taps inside the window and distance", () => {
   assert.equal(feed({ pointerType: "touch", clientX: 20, clientY: 20 }, 1400), false);
 });
 
-test("double tap rejects mouse, slow, far, non-primary and non-left taps", () => {
+test("double tap accepts touch, pen and mouse, and rejects slow, far, non-primary and non-left taps", () => {
   let feed = createDoubleTapDetector();
   assert.equal(feed({ pointerType: "mouse", clientX: 1, clientY: 1 }, 1000), false);
-  assert.equal(feed({ pointerType: "mouse", clientX: 1, clientY: 1 }, 1100), false, "mouse never doubles");
+  assert.equal(feed({ pointerType: "mouse", clientX: 1, clientY: 1 }, 1400), true, "the mouse window is looser");
+
+  feed = createDoubleTapDetector();
+  assert.equal(feed({ pointerType: "pen", clientX: 1, clientY: 1 }, 1000), false);
+  assert.equal(feed({ pointerType: "pen", clientX: 1, clientY: 1 }, 1200), true);
 
   feed = createDoubleTapDetector({ windowMs: 350 });
   assert.equal(feed({ pointerType: "touch", clientX: 1, clientY: 1 }, 1000), false);
