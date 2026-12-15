@@ -92,6 +92,7 @@ extensions/aiti-devtools/package-lock.json
 extensions/**/monaco/
 aiti-web-v*-*.*-universal.*
 cache/logs/*.log
+/cache/
 .tmp-qoder/
 extensions/*/package-lock.json
 *.log
