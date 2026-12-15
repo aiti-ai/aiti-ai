@@ -26,6 +26,7 @@ import {
   resetAppSvcAttempt, nlRefresh,
 } from "./logic";
 import { VoiceTagBar, MarksBar, AutocompleteHost, SuggestHost, AuxAiUsageRows, VoiceAffixButton } from "./components";
+import { buildPrimaryVariants } from "./variants";
 import { openFloat, closePanel, usePresent, declareDockZones } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
 import { lazyExtView, createLazyModule } from "@aiti-ai/ext-shared/ext-lazy";
@@ -241,6 +242,26 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
       return out !== String(raw || "") ? { text: out } : null;
     },
   });
+
+  // Primary send/continue button variants (composerPrimaryVariants slot): the host owns
+  // the long-press/hover menu and its chrome; this extension only maps the extman string
+  // setting to menu entries. Built-in tokens are localized, custom tokens stay verbatim.
+  let primaryVariantIds: string[] = [];
+  const syncPrimaryVariants = () => {
+    const settings = (ctx.getFeatures?.() ?? {}) as Record<string, unknown>;
+    const variants = buildPrimaryVariants(settings["composer.primaryVariants"], (key) => t(key));
+    ctx.registerItems?.("composerPrimaryVariants", variants.map((v) => ({
+      id: v.id,
+      meta: { label: v.label, hint: v.hint, text: v.text },
+    })));
+    const next = new Set(variants.map((v) => v.id));
+    const removed = primaryVariantIds.filter((id) => !next.has(id));
+    if (removed.length) ctx.disposeItems?.("composerPrimaryVariants", removed);
+    primaryVariantIds = [...next];
+  };
+  syncPrimaryVariants();
+  ctx.onFeatureChange?.(syncPrimaryVariants);
+  window.addEventListener("pi-web:locale-changed", syncPrimaryVariants);
 
   // P1 palette ownership: declare that this extension can own the composer candidate palette
   // (the host reads the service and keeps its own palette until it consumes the flag, P2).

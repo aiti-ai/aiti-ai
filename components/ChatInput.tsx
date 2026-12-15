@@ -36,6 +36,8 @@ import {
 import type { ExtensionStatusItem, ExtensionWidgetItem } from "@/lib/types";
 import { copyText } from "@/lib/clipboard";
 import { useContextMenu, useContextMenuTrigger } from "./ContextMenu.tsx";
+import { useComposerPrimaryVariantMenu, type ComposerPrimaryVariant, type PrimaryVariantTriggerProps } from "./ComposerPrimaryVariants";
+import type { ComposerPrimaryVariantMeta } from "@/lib/ext/types";
 import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { stripAnsi } from "@/lib/ansi";
 import { contextUrgency, CTX_BREATHE_CSS, type CtxUrgency } from "@/lib/context-urgency";
@@ -1279,7 +1281,7 @@ export function ModelScopeWarningBanner({ warnings }: { warnings?: string[] }) {
  *  the meaning lives in the popup (popup-only styling), the button itself stays a
  *  fixed square that never changes width. */
 function StreamingActionButton({
-  label, hint, disabled, onClick, bg, border, fg, lift, children,
+  label, hint, disabled, onClick, bg, border, fg, lift, children, triggerProps, suppressHint,
 }: {
   label: string;
   hint?: string;
@@ -1297,6 +1299,10 @@ function StreamingActionButton({
    * send and forced a second click once the wake finished).
    */
   lift?: boolean;
+  /** Primary-button variant menu gesture props (composerPrimaryVariants slot). */
+  triggerProps?: Partial<PrimaryVariantTriggerProps>;
+  /** The variant menu replaces the hover tooltip while it is available. */
+  suppressHint?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -1318,6 +1324,7 @@ function StreamingActionButton({
         aria-label={label}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
+        {...triggerProps}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
           width: size, height: size, padding: 0,
@@ -1327,11 +1334,12 @@ function StreamingActionButton({
           color: active ? fg : "var(--text-dim)",
           cursor: active ? "pointer" : "not-allowed",
           transition: "background 0.12s",
+          ...(triggerProps ? { WebkitTouchCallout: "none" as const, userSelect: "none" as const } : {}),
         }}
       >
         <span style={{ display: "inline-flex", transform: `scale(${iconScale})` }}>{children}</span>
       </button>
-      {open && (
+      {open && !suppressHint && (
         <span role="tooltip" style={{
           position: "absolute",
           bottom: "calc(100% + 6px)",
@@ -1499,7 +1507,7 @@ export function computeQueueOnlyBackend(caps: Record<string, boolean> | null | u
 /** Mobile matrix icon button: 32×32 hit area, no background, 120ms fade-in on
  *  entry (a lightweight take on the WeChat "＋↔send" transition). Pure display
  *  component; enable state and tint come from the caller. */
-function MobileIconButton({ label, title, onClick, disabled, color, onPointerDown, lift, children }: {
+function MobileIconButton({ label, title, onClick, disabled, color, onPointerDown, lift, children, triggerProps }: {
   label: string;
   title?: string;
   onClick: () => void;
@@ -1508,6 +1516,8 @@ function MobileIconButton({ label, title, onClick, disabled, color, onPointerDow
   onPointerDown?: React.PointerEventHandler<HTMLButtonElement>;
   /** Keep the button clickable above the dormant-session veil (see StreamingActionButton). */
   lift?: boolean;
+  /** Primary-button variant menu gesture props (composerPrimaryVariants slot). */
+  triggerProps?: Partial<PrimaryVariantTriggerProps>;
   children: React.ReactNode;
 }) {
   return (
@@ -1518,6 +1528,7 @@ function MobileIconButton({ label, title, onClick, disabled, color, onPointerDow
       disabled={disabled}
       onPointerDown={onPointerDown}
       onClick={onClick}
+      {...triggerProps}
       className="ci-mobile-icon"
       style={{
         flexShrink: 0,
@@ -1534,6 +1545,7 @@ function MobileIconButton({ label, title, onClick, disabled, color, onPointerDow
         opacity: disabled ? 0.4 : 1,
         cursor: disabled ? "not-allowed" : "pointer",
         transition: "opacity 0.12s, color 0.12s",
+        ...(triggerProps ? { WebkitTouchCallout: "none" as const, userSelect: "none" as const } : {}),
         ...(lift ? { position: "relative" as const, zIndex: 45 } : {}),
       }}
     >
@@ -3692,6 +3704,33 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, []);
 
+  // Primary send/continue button variant menu (composerPrimaryVariants slot): the
+  // host owns the long-press/hover gesture and menu chrome; items only describe
+  // a label plus preset text or a callback. See ComposerPrimaryVariants.tsx.
+  const primaryVariantItems = useExtSlotItems("composerPrimaryVariants");
+  const primaryVariants = useMemo<ComposerPrimaryVariant[]>(() => primaryVariantItems.flatMap((it) => {
+    const meta = it.meta as ComposerPrimaryVariantMeta | undefined;
+    if (!meta || typeof meta.label !== "string" || !meta.label) return [];
+    return [{
+      id: it.id,
+      label: meta.label,
+      hint: typeof meta.hint === "string" ? meta.hint : undefined,
+      text: typeof meta.text === "string" ? meta.text : undefined,
+      onSelect: typeof meta.onSelect === "function" ? meta.onSelect as () => void : undefined,
+    }];
+  }), [primaryVariantItems]);
+  const pickPrimaryVariant = useCallback((variant: ComposerPrimaryVariant) => {
+    try {
+      if (variant.onSelect) variant.onSelect();
+      else if (variant.text) handleExtensionSend(variant.text, "followUp");
+    } catch (error) {
+      console.warn("[ChatInput] primary variant failed:", error);
+    }
+    refocusInput();
+  }, [handleExtensionSend, refocusInput]);
+  const { triggerProps: primaryVariantTriggerProps, menu: primaryVariantMenu } =
+    useComposerPrimaryVariantMenu({ items: primaryVariants, onPick: pickPrimaryVariant });
+
   // ── Host capability service "pi-web.composer" (slot-extra callback decoupling,
   //    batch B, 2026-09-16):
   //    reference-stable callbacks/refs are registered as a read-only service open
@@ -5640,6 +5679,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               onClick={() => { onContinue(); refocusInput(); }}
               color="rgba(5,150,105,1)"
               lift
+              triggerProps={primaryVariantTriggerProps}
             >
               <svg width="15" height="15" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="1.5 2.5 5.5 6 1.5 9.5" />
@@ -5833,7 +5873,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 </MobileIconButton>
                 )}
                 {mobileMatrix.cont && onContinue && canContinue && (
-                  <MobileIconButton label={t("chat.continue")} onClick={() => { onContinue(); refocusInput(); }} color="rgba(5,150,105,1)" lift>
+                  <MobileIconButton label={t("chat.continue")} onClick={() => { onContinue(); refocusInput(); }} color="rgba(5,150,105,1)" lift triggerProps={primaryVariantTriggerProps}>
                     <svg width="15" height="15" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="1.5 2.5 5.5 6 1.5 9.5" />
                       <polyline points="6.5 2.5 10.5 6 6.5 9.5" />
@@ -5858,6 +5898,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <button
                     type="button"
                     onClick={() => { void handleSend(); refocusInput(); }}
+                    {...primaryVariantTriggerProps}
                     disabled={!mobileSendEnabled}
                     style={{
                       flexShrink: 0,
@@ -5874,6 +5915,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       boxShadow: mobileSendEnabled ? "0 1px 3px rgba(37,99,235,0.25)" : "none",
                       opacity: mobileSendEnabled ? 1 : 0.6,
                       transition: "background 0.15s, box-shadow 0.15s, opacity 0.12s",
+                      ...(primaryVariants.length ? { WebkitTouchCallout: "none" as const, userSelect: "none" as const } : {}),
                     }}
                   >
                     <svg width="17" height="17" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -6047,6 +6089,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.continue")}
                   hint={t(queueCount > 0 ? "chat.continueQueueHint" : "chat.continueHint")}
                   onClick={() => { onContinue(); refocusInput(); }}
+                  triggerProps={primaryVariantTriggerProps}
+                  suppressHint={primaryVariants.length > 0}
                   bg="rgba(16,185,129,0.14)"
                   border="rgba(16,185,129,0.4)"
                   fg="rgba(5,150,105,1)"
@@ -6080,6 +6124,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               )}
               <button
               onClick={() => { void handleSend(); refocusInput(); }}
+              {...primaryVariantTriggerProps}
               disabled={!value.trim() && !attachedImages.length}
               title={t("chat.send")}
               aria-label={t("chat.send")}
@@ -6099,6 +6144,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 letterSpacing: "-0.01em",
                 boxShadow: (value.trim() || attachedImages.length) ? "0 1px 3px color-mix(in srgb, var(--accent) 25%, transparent)" : "none",
                 transition: "background 0.15s, box-shadow 0.15s",
+                ...(primaryVariants.length ? { WebkitTouchCallout: "none" as const, userSelect: "none" as const } : {}),
               }}
             >
               <svg width={isMobile ? 17 : 14} height={isMobile ? 17 : 14} viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -6930,6 +6976,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
           </>
         )}
         </div>
+        {primaryVariantMenu}
     </fieldset>
   );
 });

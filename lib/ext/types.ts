@@ -643,6 +643,9 @@ export type ExtSlotName =
   | "composerAffix" // Affix position on the right edge inside the input box (mobile WeChat-style 🎤; rendered only on the mobile
                     //   input row. The core's own × clear and extension registrations are naturally mutually exclusive, derived
                     //   from "empty/non-empty" — see the mobile WeChat-style input plan §3.2)
+  | "composerPrimaryVariants" // Registration-only slot for the primary send/continue button's long-press/hover variant menu
+                    //   (no render point: the core owns the gesture and menu chrome, items provide meta label/text/onSelect).
+                    //   See aiti-dev docs/aiti-input-primary-variant-menu-plan.md
   | "modelInfoLead" // Mobile model-info leading position (the context-meter extension's context ratio bar): rendered in two
                     //   places — before the ModelSelector in the expanded input row and before the ModelSelector in the ⓘ
                     //   InfoSheet model row; not rendered in the desktop ModelSelector.
@@ -979,6 +982,20 @@ export interface NewSessionWidgetMeta {
  *  error channel; drafts are kept by the draft-keeper). */
 export type NewSessionPrepareResult = { cwd?: string; abort?: string } | void;
 
+/** composerPrimaryVariants item meta (registration-only slot; no render function).
+ *  The host attaches the long-press / hover gesture to the primary send/continue button and
+ *  renders the menu; the owning extension supplies already-localized labels. */
+export interface ComposerPrimaryVariantMeta {
+  /** Menu row label (already localized by the owning extension). */
+  label: string;
+  /** Optional second line under the label. */
+  hint?: string;
+  /** Preset text sent through the host's extension-send path when picked (does not clear the composer). */
+  text?: string;
+  /** Optional callback; wins over text. The host isolates throws. */
+  onSelect?: () => void;
+}
+
 /** assistantMessageFooter slot props (end of the assistant message content area, after the "changed files" chips).
  *  The turn's final-answer render point receives whole-turn aggregated data from ChatWindow; the other assistant
  *  message render points only get entryId/sessionId/cwd (assistantEntryIds/writtenFiles absent — per-message fallback).
@@ -1255,6 +1272,9 @@ export interface ExtUiDefinition {
    *  runs meta.onClick / the registered item's meta.onClick. The registered item must reuse
    *  the same id (two-stage entry contract, same as toolbar) or a second button appears. */
   composerTools?: ExtUiItem[];
+  /** Registration-only variants of the composer's primary send/continue button (long-press / hover menu).
+   *  Items carry ComposerPrimaryVariantMeta; the host renders the menu and owns the gesture. */
+  composerPrimaryVariants?: ExtUiItem[];
   /** Command catalog — catalog-type slot like "dialogs" (no render point anywhere): items live in the
    *  registry only, consumed by aiti-app-center (action cards) and the input command hints. Pure
    *  command declarations (label + meta.onClick) that occupy no UI slot. */
