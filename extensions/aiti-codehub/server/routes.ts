@@ -28,6 +28,7 @@ import { isAbsolute, join } from "node:path";
 import { configView, recentScore } from "./store.ts";
 import { DEFAULT_TEMPLATES } from "./contract.ts";
 import * as sessionWorkitemsSvc from "./session-workitems.ts";
+import { searchAllWorkItems } from "./search-all.ts";
 import * as commitRuleSvc from "./commit-rule.ts";
 import { createCommitPolicyApi, createProjectSettingsApi } from "./commit-policy-service.ts";
 
@@ -692,6 +693,17 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         const cfg = await cfgOf(inst, { refresh: true });
         const page = await provider.workItems.listScopes(cfg, provider.httpFor(cfg), paging(q));
         return json({ ok: true, ...page });
+      }
+      if (second === "search-all" && req.method === "GET") {
+        const payload = await searchAllWorkItems({
+          keyword: String(q.get("q") || ""),
+          limit: Math.min(50, Math.max(1, Number(q.get("limit") || 20) || 20)),
+          providers: splitList(q.get("providers")),
+          includePrs: q.get("includePrs") !== "0",
+          budgetMs: Math.min(10_000, Math.max(200, Number(q.get("budgetMs") || 2500) || 2500)),
+          cfgOf: (inst) => cfgOf(inst, { refresh: true }),
+        });
+        return json(payload);
       }
       if (second === "seen" && req.method === "POST") {
         const body = await bodyJson(req);

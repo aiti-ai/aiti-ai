@@ -52,6 +52,8 @@ const RANGES: Array<{ prefix: Exclude<SearchPrefix, "?">; labelKey: string }> = 
   { prefix: ">", labelKey: "se.range.commands" },
   { prefix: "s", labelKey: "se.range.sessions" },
   { prefix: "/", labelKey: "se.range.files" },
+  { prefix: "d", labelKey: "se.range.docs" },
+  { prefix: "w", labelKey: "se.range.workitems" },
 ];
 
 const OVERLAY = {
@@ -256,6 +258,8 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
         [">", t("se.help.commands")],
         ["/", t("se.help.files")],
         ["s ", t("se.help.sessions")],
+        ["d ", t("se.help.docs")],
+        ["w ", t("se.help.workitems")],
         ["?", t("se.help.help")],
         ["Tab", t("se.help.tab")],
         ["↑↓ / Enter / Esc", t("se.help.nav")],
