@@ -21,7 +21,7 @@ import {
   getVideoMime,
 } from "@/lib/file-types";
 import { resolveDirentIsDirectory } from "@/lib/file-dirent";
-import { getFileTreeHiddenReasons } from "@/lib/file-tree-visibility";
+import { getFileTreeHiddenReasons, isAlwaysHiddenEntry } from "@/lib/file-tree-visibility";
 import { isFilePathReferencedBySession } from "@/lib/session-file-references";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { getParentDirectory } from "@/lib/directory-browser";
@@ -1236,6 +1236,11 @@ async function handleFileRequest(
     // filesystems without directory type information use the stat fallback.
     const dirents = fs.readdirSync(filePath, { withFileTypes: true });
     const hiddenReason = await getFileTreeHiddenReasons(filePath, dirents.map((d) => d.name));
+    // The directory itself may sit inside an ignored tree (an artifacts/ folder opened
+    // directly): its entries then inherit that state instead of each being dropped, so a
+    // folder the user explicitly opened never looks empty. `.git`/`.DS_Store` stay out
+    // unless hidden=1, as everywhere.
+    const directoryHidden = isIgnored(path.dirname(filePath), path.basename(filePath), true);
     const entries = dirents
       .flatMap((d) => {
         const isDir = resolveDirentIsDirectory(d, path.join(filePath, d.name));
@@ -1243,7 +1248,8 @@ async function handleFileRequest(
         // 本地引擎（.git 特判 + .aitignore + 非 git 目录 .gitignore）优先，上游 git/name-list 判定兑底；
         // 本地引擎命中时统一归入 ignored 原因（.git 由此获得随开关显隐能力）
         const hidden = isIgnored(filePath, d.name, isDir) ? "ignored" : hiddenReason(d.name);
-        if (hidden === "always" || (hidden && !showHidden)) return [];
+        const inherited = directoryHidden && !isAlwaysHiddenEntry(d.name);
+        if (hidden === "always" || (hidden && !showHidden && !inherited)) return [];
         const entry = { name: d.name, isDir, size: 0, modified: "" };
         return [hidden ? { ...entry, hidden } : entry];
       })
