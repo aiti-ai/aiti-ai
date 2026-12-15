@@ -137,3 +137,21 @@ test("concurrent calls share one in-flight ticket request", async () => {
     globalThis.fetch = saved.fetch;
   }
 });
+test("ticket cache is scoped by root (same file, different preview namespace)", async () => {
+  const posted = [];
+  const saved = { fetch: globalThis.fetch };
+  globalThis.fetch = async (url, init) => {
+    posted.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ticket: "tk" + posted.length, expiresIn: 3600 }), { status: 200 });
+  };
+  try {
+    const a = await ensureEditorTicket("/p/root-scope.txt", "/proj");
+    const b = await ensureEditorTicket("/p/root-scope.txt", "/proj");
+    const c = await ensureEditorTicket("/p/root-scope.txt");
+    assert.equal(a, b, "same root → cached");
+    assert.notEqual(a, c, "different root → separate ticket");
+    assert.deepEqual(posted.map((x) => x.root), ["/proj", undefined]);
+  } finally {
+    globalThis.fetch = saved.fetch;
+  }
+});

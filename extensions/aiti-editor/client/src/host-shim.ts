@@ -126,17 +126,22 @@ type EditorTicketEntry = { ticket: string; exp: number };
 const EDITOR_TICKET_CLIENT_TTL_MARGIN_MS = 5 * 60 * 1000;
 const _editorTicketCache = new Map<string, EditorTicketEntry>();
 const _editorTicketInflight = new Map<string, Promise<string>>();
+/** Cache key includes the ticket root: the same file can be previewed under different namespaces. */
+function ticketKey(filePath: string, root?: string): string {
+  return String(filePath) + (root ? "\0" + String(root) : "");
+}
 /** aiti-editor 扩展 API 基地址（basePath 感知）。 */
 export function editorBase(): string {
   return apiUrl("/api/extensions/aiti-editor");
 }
-/** 为文件签发/复用路径票据（服务端滑动续期 TTL 1h；force=强制换新）。 */
+/** Issue/reuse a path ticket (server TTL 1h sliding; force=fresh; root=preview namespace root). */
 export async function ensureEditorTicket(filePath: string, root?: string, force = false): Promise<string> {
+  const key = ticketKey(filePath, root);
   if (!force) {
-    const hit = _editorTicketCache.get(filePath);
+    const hit = _editorTicketCache.get(key);
     if (hit && hit.exp > Date.now()) return hit.ticket;
-    if (hit) _editorTicketCache.delete(filePath);
-    const inflight = _editorTicketInflight.get(filePath);
+    if (hit) _editorTicketCache.delete(key);
+    const inflight = _editorTicketInflight.get(key);
     if (inflight) return inflight;
   }
   const pr = fetch(editorBase() + "/ticket", {
@@ -149,12 +154,12 @@ export async function ensureEditorTicket(filePath: string, root?: string, force 
       if (!d.ticket) throw new Error(d.error || t("ticket 签发失败"));
       const ttl = (typeof d.expiresIn === "number" && d.expiresIn > 0 ? d.expiresIn * 1000 : 3600_000)
         - EDITOR_TICKET_CLIENT_TTL_MARGIN_MS;
-      _editorTicketCache.set(filePath, { ticket: d.ticket, exp: Date.now() + Math.max(ttl, 60_000) });
-      _editorTicketInflight.delete(filePath);
+      _editorTicketCache.set(key, { ticket: d.ticket, exp: Date.now() + Math.max(ttl, 60_000) });
+      _editorTicketInflight.delete(key);
       return d.ticket as string;
     })
-    .catch((e) => { _editorTicketInflight.delete(filePath); throw e; });
-  if (!force) _editorTicketInflight.set(filePath, pr);
+    .catch((e) => { _editorTicketInflight.delete(key); throw e; });
+  if (!force) _editorTicketInflight.set(key, pr);
   return pr;
 }
 /**

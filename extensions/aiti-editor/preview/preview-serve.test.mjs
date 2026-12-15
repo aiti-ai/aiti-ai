@@ -24,6 +24,9 @@ const {
   injectPreviewShim,
   servePreviewDoc,
   previewBaseFromSegments,
+  previewNamespaceRoot,
+  rewriteRootAbsoluteHtml,
+  rewriteCssRootUrls,
   PREVIEW_DOC_MAX_BYTES,
 } = await import("./preview-serve.ts");
 
@@ -367,6 +370,7 @@ function runShim(opts, env = {}) {
     location: {
       href: env.locationHref || (ORIGIN + "/dev/app/page"),
       search: env.locationSearch || "",
+      pathname: env.locationPathname || (() => { try { return new URL(env.locationHref || (ORIGIN + "/dev/app/page")).pathname; } catch { return ""; } })(),
     },
     // Scroll plumbing (reading-position restore): the harness exposes what the shim reads/writes.
     innerHeight: env.innerHeight === undefined ? 800 : env.innerHeight,
@@ -577,4 +581,109 @@ test("shim: reports the current scroll ratio for the next rebuild", () => {
   const msg = h.of(PREVIEW_MSG.scroll).pop();
   assert.ok(msg, "scroll report missing");
   assert.equal(msg.ratio, 0.75);
+});
+
+
+// ── namespace root: ../ may walk up to the ticket root, never past it ──
+
+test("previewNamespaceRoot：root 真包含入口才用，否则退回入口目录", () => {
+  assert.equal(previewNamespaceRoot(ENTRY, WORK), WORK);
+  assert.equal(previewNamespaceRoot(ENTRY, SITE), SITE);
+  assert.equal(previewNamespaceRoot(ENTRY, tmpdir()), tmpdir());
+  assert.equal(previewNamespaceRoot(ENTRY, ""), SITE);
+  // a root that does not contain the entry (sibling dir / file) → entry directory
+  assert.equal(previewNamespaceRoot(ENTRY, join(tmpdir(), "other")), SITE);
+});
+
+test("resolvePreviewTarget：root 内可解析，越出 root 仍 403", () => {
+  const p = probe({ files: [ENTRY, SECRET, PASSWD], dirs: [WORK, SITE] });
+  // The URL path is already normalized by the browser: ../secret.css from site/ arrives as secret.css.
+  const inside = resolvePreviewTarget(ENTRY, "secret.css", p, WORK);
+  assert.ok(ok(inside), JSON.stringify(inside));
+  assert.equal(inside.target, SECRET);
+  assert.equal(inside.root, WORK);
+  // Raw .. (also %2e%2e, decoded once) must still be refused even when it would stay in root.
+  for (const rel of ["../secret.css", "%2e%2e/secret.css", "../../etc/passwd.css"]) {
+    const outside = resolvePreviewTarget(ENTRY, rel, p, WORK);
+    assert.equal(outside.ok, false, rel);
+    assert.equal(outside.status, 403, rel);
+  }
+});
+
+test("resolvePreviewTarget：子目录入口按命名空间路径解析（URL 镜像目录结构）", () => {
+  const entry = join(WORK, "docs", "a.html");
+  const png = join(WORK, "docs", "assets", "a.png");
+  const p = probe({ files: [entry, png], dirs: [WORK, join(WORK, "docs"), join(WORK, "docs", "assets")] });
+  const r = resolvePreviewTarget(entry, "docs/assets/a.png", p, WORK);
+  assert.ok(ok(r), JSON.stringify(r));
+  assert.equal(r.target, png);
+});
+
+// ── served-document root-absolute rewriting ──
+
+test("rewriteRootAbsoluteHtml：/ 开头属性、srcset、style、style 标签改写；相对/外链/script 正文不动", () => {
+  const html = '<img src="/img/a.png"><img src="rel/b.png">'
+    + '<a href="/docs/x.md" title="src=/fake.png">x</a>'
+    + '<link href="https://cdn/x.css">'
+    + '<div style="background:url(/bg.png)"></div>'
+    + '<style>i{background:url(/s.png)}</style>'
+    + '<script>var x = "<img src=\'/no.png\'>";</script>';
+  const out = rewriteRootAbsoluteHtml(html, { base: "/preview/tk/", docDir: "docs/sub" });
+  // /x means <docDir>/x → emitted relative to the document directory (basePath-agnostic)
+  assert.match(out, /<img src="img\/a.png" crossorigin="anonymous">/);
+  assert.match(out, /src="rel\/b.png"/);
+  assert.match(out, /href="docs\/x.md"/);
+  assert.match(out, /title="src=\/fake.png"/, "attribute values are not re-scanned");
+  assert.match(out, /href="https:\/\/cdn\/x.css"/);
+  assert.doesNotMatch(out, /href="https:\/\/cdn\/x.css" crossorigin/);
+  assert.match(out, /url\(bg.png\)/);
+  assert.match(out, /url\(s.png\)/);
+  assert.match(out, /<script>var x = "<img src=\'\/no.png\'>";<\/script>/, "script body untouched");
+});
+
+test("rewriteRootAbsoluteHtml：越界或 app 路径的 URL 保持原样；协议相对不补 CORS", () => {
+  const html = '<img src="/../../etc/x.png"><img src="/api/x.png"><img src="a.png"><img src="//cdn/x.png">';
+  const out = rewriteRootAbsoluteHtml(html, { base: "/preview/tk/", docDir: "docs" });
+  assert.match(out, /src="\/\.\.\/\.\.\/etc\/x\.png"/);
+  assert.match(out, /src="\/api\/x\.png"/);
+  assert.match(out, /src="a\.png"/);
+  assert.match(out, /src="\/\/cdn\/x\.png">/);
+});
+
+test("rewriteCssRootUrls：只改 / 开头的 url() 与 @import，相对/外链/越界不动", () => {
+  const css = 'a{background:url(/a.png)}b{background:url(rel.png)}c{background:url(https://x/y.png)}'
+    + '@import "/i.css";d{background:url(/../../x.png)}';
+  const out = rewriteCssRootUrls(css, { base: "/p/tk/", docDir: "docs" });
+  assert.match(out, /url\(a.png\)/);
+  assert.match(out, /url\(rel.png\)/);
+  assert.match(out, /url\(https:\/\/x\/y.png\)/);
+  assert.match(out, /@import "i.css"/);
+  assert.match(out, /url\(\/..\/..\/x.png\)/, "escaping the namespace is left untouched");
+});
+
+
+test("rewriteRootAbsoluteHtml：已有 crossorigin 不重复；相对资源也补 CORS；a 不补", () => {
+  const html = '<img crossorigin="use-credentials" src="/a.png"><img src="rel.png"><a href="rel.md">x</a>';
+  const out = rewriteRootAbsoluteHtml(html, { base: "/p/tk/", docDir: "docs" });
+  assert.match(out, /crossorigin="use-credentials"/);
+  assert.equal((out.match(/crossorigin=/g) || []).length, 2);
+  assert.doesNotMatch(out, /<a[^>]*crossorigin/);
+});
+
+
+test("shim: served document derives BASE from location.pathname (basePath kept)", () => {
+  // The server-side request path may lack the /dev prefix (Next strips basePath); the
+  // document's own URL still has it, so the shim must trust location.pathname.
+  const root = "/api/extensions/aiti-editor/preview/tk/";
+  const href = ORIGIN + "/dev" + root + "docs/a.html";
+  const h = runShim({ base: root, docRel: "docs/a.html" }, {
+    locationHref: href,
+    locationPathname: "/dev" + root + "docs/a.html",
+    baseURI: href,
+  });
+  const a = h.anchor("../b.md", ORIGIN + "/dev" + root + "b.md");
+  assert.equal(h.click(a), true, "link inside the namespace must be rerouted");
+  const open = h.of(PREVIEW_MSG.open).pop();
+  assert.ok(open, "open message missing");
+  assert.equal(open.rel, "b.md");
 });

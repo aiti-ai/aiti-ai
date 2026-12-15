@@ -235,3 +235,16 @@ test("viewportStyle：自适应铺满；固定宽度 → 定宽居中画布 + �
   assert.notEqual(fixed.wrap.background, undefined, "留白底色随主题");
   assert.equal(viewportStyle(390, true).wrap.background, "#0d1117");
 });
+
+test("resolvePreviewRel：给了命名空间根时从根解析（shim 上报的 rel 是根相对）", () => {
+  assert.equal(resolvePreviewRel("/proj/docs/a.html", "img/x.png", "/proj"), "/proj/img/x.png");
+  assert.equal(resolvePreviewRel("/proj/docs/a.html", "docs/img/x.png", "/proj"), "/proj/docs/img/x.png");
+  assert.equal(resolvePreviewRel("D:\\work\\docs\\a.html", "img/x.png", "D:\\work"), "D:\\work\\img\\x.png");
+  // escaping the root is still rejected
+  assert.equal(resolvePreviewRel("/proj/docs/a.html", "../../x.png", "/proj"), "");
+});
+
+test("previewUrl：入口 rel 保留子目录（真预览 iframe 的文档 URL 镜像目录结构）", () => {
+  assert.equal(previewUrl("/p/tk/", "docs/a.html", { scripts: true }), "/p/tk/docs/a.html");
+  assert.equal(previewUrl("/p/tk/", "docs/a b.html", { scripts: false, v: 2 }), "/p/tk/docs/a%20b.html?noscript=1&v=2");
+});

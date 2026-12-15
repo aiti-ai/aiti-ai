@@ -10,6 +10,7 @@
 import { getBase } from "./env.ts";
 import { t } from "./host-shim.ts";
 import { mdSlug } from "./lib.ts";
+import { previewDocBase } from "./preview-resource.ts";
 
 /**
  * 参与 srcdoc 构建的围栏渲染器描述（md-plugins M0 §3.1）。
@@ -241,16 +242,149 @@ export function fenceShellScript(dark: boolean, langs: string[]): string {
 }
 
 /**
- * 预览 iframe 的 srcdoc。
- * `smart=true`（feature editor.mdPreviewSmart，默认开）时预览内点击语义块/代码行会 postMessage
- * `aiti-editor-preview-click` 给父窗，由父窗转交 aiti-msg-smart 弹层引擎（弹层渲染在本文档内）。
+ * Preview resource namespace baked into the markdown srcdoc.
+ * `base` is the namespace root (…/preview/<ticket>/), `docDir` the document
+ * directory relative to it. Both are absolute in production.
  */
+export interface MdPreviewResource {
+  base: string;
+  docDir: string;
+}
+
+/**
+ * Resolver + DOM rewriter for the markdown preview iframe.
+ *
+ * The iframe cannot rely on `<base>` alone: `/x` ignores the base path, and a
+ * relative target above the namespace root must be rejected before a request
+ * leaks out. Same rules as client/src/preview-resource.ts; the parity table in
+ * preview-resource.test.mjs runs both implementations on one case list.
+ */
+function mdPreviewResourceScript(base: string, dir: string): string {
+  return `  // ── preview resource namespace (relative + leading /, capped at the ticket root) ──
+  var PV_BASE = ${JSON.stringify(base)};
+  var PV_DIR = ${JSON.stringify(dir)};
+  var PV_BS = String.fromCharCode(92);
+  function pvSlash(s){ s = String(s == null ? "" : s); return s.indexOf(PV_BS) >= 0 ? s.split(PV_BS).join("/") : s; }
+  function pvDecode(s){ try { return decodeURIComponent(s); } catch (e) { return s; } }
+  function pvNorm(rel){
+    var out = [], segs = pvSlash(rel).split("/");
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (!s || s === ".") continue;
+      if (s === "..") { if (!out.length) return null; out.pop(); continue; }
+      out.push(s);
+    }
+    return out.join("/");
+  }
+  function pvUrl(ref){
+    ref = String(ref == null ? "" : ref).trim();
+    if (!ref || ref.charAt(0) === "#") return "";
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ref) || ref.indexOf("//") === 0) return "";
+    if (/^\\/(?:api|_next)(?:\\/|$)/.test(ref)) return "";
+    var qi = ref.search(/[?#]/);
+    var path = qi < 0 ? ref : ref.slice(0, qi);
+    var suffix = qi < 0 ? "" : ref.slice(qi);
+    if (!path) return "";
+    var body = path.charAt(0) === "/" ? path.slice(1) : path;
+    var norm = pvNorm((PV_DIR ? PV_DIR + "/" : "") + body);
+    if (norm == null) return "";
+    var enc = norm.split("/").map(function(s){ return encodeURIComponent(pvDecode(s)); }).join("/");
+    return PV_BASE + enc + suffix;
+  }
+  function pvTrim(s){ return String(s == null ? "" : s).replace(/^[ \\t\\r\\n]+/, "").replace(/[ \\t\\r\\n]+$/, ""); }
+  function pvSrcset(v){
+    v = String(v == null ? "" : v);
+    if (!v || v.indexOf("data:") >= 0) return v;
+    return v.split(",").map(function(part){
+      var p = part, lead = "";
+      while (p && " \\t\\r\\n".indexOf(p.charAt(0)) >= 0) { lead += p.charAt(0); p = p.slice(1); }
+      var sp = -1;
+      for (var i = 0; i < p.length; i++) { if (" \\t\\r\\n".indexOf(p.charAt(i)) >= 0) { sp = i; break; } }
+      var u = sp < 0 ? p : p.slice(0, sp);
+      var rest = sp < 0 ? "" : p.slice(sp);
+      return lead + (pvUrl(u) || u) + rest;
+    }).join(",");
+  }
+  function pvCss(css){
+    return String(css == null ? "" : css).replace(/url\\(([^)]*)\\)/g, function(all, inner){
+      var s = pvTrim(inner);
+      var q = (s.charAt(0) === '"' || s.charAt(0) === "'") ? s.charAt(0) : "";
+      var u = q ? s.slice(1, -1) : s;
+      var x = pvUrl(u);
+      return x ? "url(" + q + x + q + ")" : all;
+    });
+  }
+  function pvEsc(s){ return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function pvPlaceholder(ref, alt){
+    var name = pvSlash(String(ref || "")).split("/").pop() || "image";
+    var label = String(alt || name).slice(0, 72);
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72">'
+      + '<rect x="0.5" y="0.5" width="359" height="71" rx="6" fill="none" stroke="#8b949e" stroke-dasharray="4 3"/>'
+      + '<text x="12" y="28" font-family="system-ui,sans-serif" font-size="12" fill="#8b949e">image not available</text>'
+      + '<text x="12" y="50" font-family="ui-monospace,monospace" font-size="11" fill="#8b949e">' + pvEsc(label) + '</text>'
+      + '</svg>';
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+  var PV_ATTRS = { IMG: ["src"], SOURCE: ["src"], VIDEO: ["src", "poster"], AUDIO: ["src"], TRACK: ["src"], INPUT: ["src"], EMBED: ["src"], OBJECT: ["data"], IFRAME: ["src"], LINK: ["href"], A: ["href"] };
+  function pvFixEl(el){
+    if (!el || el.nodeType === 3) return;
+    var tag = String(el.tagName || "").toUpperCase();
+    var attrs = PV_ATTRS[tag] || null;
+    if (attrs && el.getAttribute && el.setAttribute) {
+      for (var i = 0; i < attrs.length; i++) {
+        var a = attrs[i], v = el.getAttribute(a);
+        if (!v) continue;
+        var u = pvUrl(v);
+        if (!u) continue;
+        el.setAttribute("data-aiti-ref", v);
+        el.setAttribute(a, u);
+      }
+    }
+    if (el.getAttribute && el.setAttribute) {
+      var ss = el.getAttribute("srcset");
+      if (ss) el.setAttribute("srcset", pvSrcset(ss));
+      var st = el.getAttribute("style");
+      if (st) el.setAttribute("style", pvCss(st));
+    }
+    if (tag === "STYLE" && typeof el.textContent === "string") el.textContent = pvCss(el.textContent);
+    var kids = el.children || [];
+    for (var k = 0; k < kids.length; k++) pvFixEl(kids[k]);
+  }
+  document.addEventListener("error", function(e){
+    var el = e && e.target;
+    if (!el || String(el.tagName || "").toUpperCase() !== "IMG") return;
+    if (el.getAttribute("data-aiti-broken") === "1") return;
+    var failed = el.getAttribute("src") || "";
+    el.setAttribute("data-aiti-broken", "1");
+    el.setAttribute("src", pvPlaceholder(el.getAttribute("data-aiti-ref") || failed, el.getAttribute("alt") || ""));
+    if (failed && window.fetch) fetch(failed, { headers: { Range: "bytes=0-0" } }).then(function(r){
+      if (r.status !== 403) return null;
+      return r.clone().json().catch(function(){ return null; }).then(function(d){
+        if (d && d.error === "ticket is invalid or expired") {
+          try { window.parent.postMessage({ type: "aiti-editor-preview-ticket-expired" }, "*"); } catch (e2) {}
+        }
+      });
+    }).catch(function(){});
+  }, true);
+  document.__aitiPreview = { url: pvUrl, srcset: pvSrcset };
+  document.addEventListener("click", function(e){
+    var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a) return;
+    var href = a.getAttribute("data-aiti-ref") || a.getAttribute("href") || "";
+    if (!href || href.charAt(0) === "#") return;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href) || href.indexOf("//") === 0) return;
+    e.preventDefault();
+    try { window.parent.postMessage({ type: "aiti-editor-preview-open", href: href }, "*"); } catch (err) {}
+  }, true);
+`;
+}
 export function markdownPreviewHtml(
   content: string,
   dark: boolean,
   gitChanges?: Array<{ start: number; end: number }>,
   smart = true,
   renderers?: MdFenceDescriptor[],
+  preview?: MdPreviewResource,
 ): string {
   content = frontmatterToFence(content); // frontmatter → yaml fence（行数不变，行号映射不失准）
   const base = getBase();
@@ -267,6 +401,10 @@ export function markdownPreviewHtml(
     if (m) tocItems.push({ level: m[1].length, text: m[2].trim() });
   }
   const tocTitle = t("内容目录");
+  const pvBase = preview && preview.base ? String(preview.base) : "";
+  const pvDir = preview && preview.docDir ? String(preview.docDir) : "";
+  const pvDocBase = pvBase ? previewDocBase(pvBase, pvDir) : "";
+  const pvScript = pvBase ? mdPreviewResourceScript(pvBase, pvDir) : "";
   let tocHtml = "";
   if (tocItems.length > 0) {
     tocHtml = "<div class=\"toc\"><div class=\"toc-title\">" + tocTitle + "</div>";
@@ -289,6 +427,7 @@ export function markdownPreviewHtml(
   const fenceLangs = fenceRs.map((r) => r.lang);
   const fenceCss = fenceRs.map((r) => r.css || "").join("");
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
+${pvDocBase ? '<base href="' + pvDocBase.replace(/"/g, "%22") + '">' : ""}
 <link rel="stylesheet" href="${cssHref}">
 <style>
   /* 自适应全宽（不限 800px）：独立 viewer 大窗口铺满，窄窗/分栏自然收窄；边距随窗口适度放大 */
@@ -343,6 +482,7 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
   function __aitiParseBlocks(raw){
     var tmp = document.createElement("div");
     tmp.innerHTML = marked.parse(raw);
+    ${pvScript ? "for (var pv = 0; pv < tmp.children.length; pv++) pvFixEl(tmp.children[pv]);" : ""}
     var nodes = Array.prototype.slice.call(tmp.children);
     var sigs = [];
     for (var i = 0; i < nodes.length; i++) sigs.push(__aitiSig(nodes[i]));
@@ -506,6 +646,7 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
     }
     return { ok: true, changed: true, prefix: p, removed: oldEnd - p, added: newEnd - p, blocks: next.sigs.length, srcFrom: srcFrom, srcTo: srcTo };
   }
+${pvScript}
 ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
   // 智能点击上报（aiti-msg-smart 弹层）：点击语义块 / 代码行 → postMessage 给父窗。
   // 消息只带语义（文本 + 源码行区间 + 行号/字符偏移），DOM 元素由父窗按 data-aiti-blk 回查。

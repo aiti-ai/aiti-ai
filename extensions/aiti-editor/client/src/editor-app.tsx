@@ -12,6 +12,7 @@ import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTh
 import { detectLanguage, mdFenceDescriptors } from "./registry";
 import { markdownPreviewHtml, markdownRenderHtml, frontmatterToFence } from "./markdown";
 import { previewKindOf, defaultViewModeOf, previewModeItems } from "./preview";
+import { absPreviewBase, docDirRel, namespaceRootOf, previewBasePath, resolvePreviewPath } from "./preview-resource";
 import { sameDiskSig, shouldAutoReload, sigOfFrame, mediaUrlWithBust, previewBudget, diffRange, DISK_RELOAD_QUIET_MS, DISK_RELOAD_MAX_MS, type DiskSig } from "./disk-refresh";
 import { createCoalescer, type Coalescer } from "./coalesce";
 import { normalizeDiffEol, isEolOnlyChange, hunksFromDiffs, pickDiffCounts, detectEolKind, countLines } from "./diff-eol";
@@ -81,6 +82,16 @@ function ensureLineHitCss(): void {
   st.textContent = ".aiti-ed-line-hit{background:color-mix(in srgb, var(--accent,#3b82f6) 16%, transparent)!important;}"
     + ".aiti-ed-line-hit-bar{background:var(--accent,#3b82f6);width:3px!important;border-radius:2px;margin-left:3px;}";
   document.head.appendChild(st);
+}
+
+/** Directory of a path, both separators, drive root kept (C:/a → C:/, /a → /). */
+function dirOfPath(fp: string): string {
+  const s = fp.replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  if (i < 0) return s;
+  if (i === 0) return s.slice(0, 1);
+  if (i === 2 && /^[a-zA-Z]:[\\/]/.test(s)) return s.slice(0, 3);
+  return s.slice(0, i);
 }
 
 /** 媒体时长格式化：秒 → m:ss / h:mm:ss（非法/未知返回空串） */
@@ -382,13 +393,41 @@ export function EditorApp(props: Record<string, any>) {
   const fileType = (window as any).__aitiEditor._detectFileType(filePath);
   const isBinaryView = fileType !== "text";
 
-  // ── 媒体实时监听（视频/音频）：/watch SSE 事件驱动，文件变化 → 换缓存指纹重载 ──
+  // ── Preview resource namespace: project root, document dir, ticketed base ──
+  // `/x` means the document directory (user-picked semantics); `..` may walk up to the
+  // project root but never past it. The ticket carries the root so the server can enforce it.
+  const previewNsRoot = namespaceRootOf(filePath, cwd || "");
+  const previewDocDir = docDirRel(filePath, previewNsRoot);
+  // Filesystem root for dock rerouting: the namespace root, or the document directory when the
+  // ticket has no root (preview namespace then equals the entry file directory).
+  const previewFsRoot = previewNsRoot || (filePath.slice(0, Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"))) || "");
+
+  // Ticket renewal on return to the tab (event-driven, no polling): the client cache expires
+  // 5min before the server TTL, so a long-idle preview gets a fresh ticket on focus.
+  useEffect(() => {
+    const refresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      ensureEditorTicket(filePath, previewNsRoot || undefined)
+        .then((tk) => setPathTicket((old) => (old === tk ? old : tk)))
+        .catch(() => { /* offline: the next open/refresh path retries */ });
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [filePath, previewNsRoot]);
+
+  // ── Media real-time listening: /watch SSE events; a disk change swaps the cache-bust fingerprint ──
   //   场景：agent 流式写媒体文件时，预览自动跟随增长（对齐核心 VideoViewer 的 watch 能力）
   const [mediaBust, setMediaBust] = useState(0);
   const [mediaDuration, setMediaDuration] = useState<number | null>(null);
   const isMediaFile = fileType === "video" || fileType === "audio";
   // 路径票据：媒体/下载等同步拼 URL 的场景先换票（路径不进 URL，安全基线）
   const [pathTicket, setPathTicket] = useState<string | null>(null);
+  const previewNsBase = absPreviewBase(previewBasePath(editorBase(), pathTicket || ""),
+    typeof location !== "undefined" ? location.href : "");
   const [watchLive, setWatchLive] = useState(false); // ed-watch 帧订阅中（实时同步徽标）
   // Media load auto-recovery: pool starvation / empty transient response / expired ticket
   // (1h idle or extension reload) → re-issue the ticket and retry (cap 3). The counter is
@@ -400,15 +439,15 @@ export function EditorApp(props: Record<string, any>) {
     if (mediaErrRef.current >= 3) return false;
     mediaErrRef.current += 1;
     setPathTicket(null);
-    ensureEditorTicket(filePath, undefined, true).then((t) => { setPathTicket(t); }).catch(() => { /* noop */ });
+    ensureEditorTicket(filePath, namespaceRootOf(filePath, cwd || "") || undefined, true).then((t) => { setPathTicket(t); }).catch(() => { /* noop */ });
     return true; // 已接手自愈，调用方不进失败态
   };
   useEffect(() => {
     setPathTicket(null);
     let alive = true;
-    ensureEditorTicket(filePath).then((t) => { if (alive) setPathTicket(t); }).catch(() => { /* 签发失败：各端点自行报错 */ });
+    ensureEditorTicket(filePath, namespaceRootOf(filePath, cwd || "") || undefined).then((t) => { if (alive) setPathTicket(t); }).catch(() => { /* issuance failed: each endpoint reports its own error */ });
     return () => { alive = false; };
-  }, [filePath]);
+  }, [filePath, cwd]);
   // watch 走 pi-web 页面事件流（globalThis.__piPageEvents 广播的 ed-watch 帧，帧带
   // 随机 watchId，浏览器按 id 过滤；路径/句柄不进 URL）。全类型文件打开期间常开
   // （总线共享连接，零新增 socket；服务端 30min 无事件自动停兜底）。
@@ -654,20 +693,28 @@ export function EditorApp(props: Record<string, any>) {
   const [siblings, setSiblings] = useState<string[] | null>(null);
   const siblingsCacheRef = useRef<Map<string, string[]>>(new Map()); // 按遍历根缓存清单，切 tab 不重复拉
   useEffect(() => {
-    const root = siblingsRootOf(filePath);
-    const hit = siblingsCacheRef.current.get(root);
-    if (hit) setSiblings(hit);
+    // Images navigate within their own directory: the project-wide DFS truncates at
+    // MAX_SIBLINGS, so a deep file is missing from the list (arrows hidden / no-op).
+    // maxDepth=0 lists only this directory, which always contains the current file.
+    const flat = fileType === "image";
+    const root = flat ? dirOfPath(filePath) : siblingsRootOf(filePath);
+    const cacheKey = root + (flat ? "#flat" : "");
+    const hit = siblingsCacheRef.current.get(cacheKey);
+    setSiblings(hit ?? null);
     let cancelled = false;
-    api("/siblings?filePath=" + encodeURIComponent(filePath), { method: "POST", body: JSON.stringify({ root }) })
+    api("/siblings?filePath=" + encodeURIComponent(filePath), {
+      method: "POST",
+      body: JSON.stringify(flat ? { root, maxDepth: 0 } : { root }),
+    })
       .then((r) => r.json())
       .then((d) => {
         if (!cancelled && d && d.ok && Array.isArray(d.files)) {
-          siblingsCacheRef.current.set(d.dir || root, d.files);
+          siblingsCacheRef.current.set(cacheKey, d.files);
           setSiblings(d.files);
         }
       }).catch(() => {});
     return () => { cancelled = true; };
-  }, [filePath, siblingsRootOf]);
+  }, [filePath, fileType, siblingsRootOf]);
   const sibIndex = siblings ? siblings.indexOf(filePath) : -1;
   // 不在清单内 → 路径序插入点（next=插入位首个、prev=插入位前一个）
   let navIndex = sibIndex;
@@ -1811,8 +1858,10 @@ export function EditorApp(props: Record<string, any>) {
   const mdShellSignature = useCallback(() => {
     const dark = isDarkTheme();
     const fences = mdFenceDescriptors(dark).map((d: any) => d.lang + ":" + String((d && d.css) || "").length).join(",");
-    return (dark ? "dark" : "light") + "|" + (mdSmartEnabled() ? "smart" : "plain") + "|" + fences;
-  }, []);
+    // Ticket / document directory change the preview namespace baked into the srcdoc → rebuild.
+    return (dark ? "dark" : "light") + "|" + (mdSmartEnabled() ? "smart" : "plain") + "|" + fences
+      + "|" + (pathTicket || "") + "|" + previewDocDir;
+  }, [pathTicket, previewDocDir]);
 
   useEffect(() => {
     if (previewKind !== "markdown") return;
@@ -1873,7 +1922,8 @@ export function EditorApp(props: Record<string, any>) {
     mdShellRef.current = { sig, ready: false, token };
     mdBuildRef.current = { sig, text };
     ifr.style.background = dark ? "#0d1117" : "#fff";  // hide the blank frame during navigation
-    ifr.srcdoc = markdownPreviewHtml(text, dark, chg.length ? chg : undefined, mdSmartEnabled(), mdFenceDescriptors(dark));
+    ifr.srcdoc = markdownPreviewHtml(text, dark, chg.length ? chg : undefined, mdSmartEnabled(), mdFenceDescriptors(dark),
+      previewNsBase ? { base: previewNsBase, docDir: previewDocDir } : undefined);
     // New preview doc ready → register the selection container (msg-smart attaches pointerup
     // inside the iframe document directly: detect/read selection/render in one document — the
     // standard approach; the old five-step postMessage relay kept breaking, removed).
@@ -1890,7 +1940,7 @@ export function EditorApp(props: Record<string, any>) {
       }
       mdPendingRestoreRef.current = null;  // consumed (or superseded by a newer capture)
     }, { once: true });
-  }, [viewMode, meta, previewKind, previewTick, mdChgRanges, filePath, mdShellSignature]);
+  }, [viewMode, meta, previewKind, previewTick, mdChgRanges, filePath, mdShellSignature, previewNsBase, previewDocDir]);
 
   // 预览滚动消息 → 编辑器联动（分栏双向）
   useEffect(() => {
@@ -1924,6 +1974,27 @@ export function EditorApp(props: Record<string, any>) {
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
   }, [isMarkdown, viewMode]);
+
+  // Preview resource links: open local targets in the dock; an expired ticket asks for a fresh one.
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data;
+      const ifr = previewRef.current;
+      if (!d || !ifr || !ifr.contentWindow || e.source !== ifr.contentWindow) return;
+      if (d.type === "aiti-editor-preview-open") {
+        const href = typeof d.href === "string" ? d.href : "";
+        const target = resolvePreviewPath(href, { base: "", docDir: previewDocDir }, previewFsRoot);
+        if (!target) { showToast("warn", t("链接指向预览目录之外，未改道")); return; }
+        try { getCtx()?.openFile?.(target, undefined, { select: true }); } catch { /* host has no openFile */ }
+        return;
+      }
+      if (d.type === "aiti-editor-preview-ticket-expired") {
+        ensureEditorTicket(filePath, previewNsRoot || undefined, true).then(setPathTicket).catch(() => { /* retried on focus */ });
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [filePath, previewNsRoot, previewDocDir, previewFsRoot, showToast]);
 
   // 预览 iframe 内交互 → 标记 @ 选区来源为 preview，并缓存选区文本/来源行区间
   // （后续 buildMentionRef 用缓存值：点击 @ 时 iframe 已失焦，getSelection() 常为空）
@@ -3014,6 +3085,7 @@ export function EditorApp(props: Record<string, any>) {
               ) : (
                 <HtmlPreviewPane
                   filePath={filePath}
+                  root={previewNsRoot}
                   ticket={pathTicket}
                   previewTick={previewTick}
                   dirty={dirty}

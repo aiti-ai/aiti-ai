@@ -19,6 +19,7 @@ const imageViewerSrc = await readFile(new URL("./image-viewer.tsx", import.meta.
 const messageViewerSrc = await readFile(new URL("./image-float.tsx", import.meta.url), "utf8");
 const entrySrc = await readFile(new URL("./entry.tsx", import.meta.url), "utf8");
 const indexSrc = await readFile(new URL("../../index.ts", import.meta.url), "utf8");
+const editorAppSrc = await readFile(new URL("./editor-app.tsx", import.meta.url), "utf8");
 
 test("guessImageExt：data URL mime → 扩展名", () => {
   assert.equal(guessImageExt("data:image/png;base64,iVBORw0KGgo="), "png");
@@ -182,6 +183,16 @@ test("图片浮层：@ 提及把当前图片作为附件加入聊天输入框", 
   assert.match(messageViewerSrc, /onMention=\{mention\}/);
   assert.match(messageViewerSrc, /没有可用的聊天输入框/);
   assert.match(indexSrc, /"图片加入聊天输入框（不发送）"/);
+});
+
+test("图片 ‹ › 同目录导航：扁平目录清单（不受项目级遍历截断影响）", () => {
+  // Image stepping must list the containing directory only: the project-wide DFS caps at
+  // MAX_SIBLINGS, so a deep image never enters the list (no arrows, or arrows that no-op).
+  assert.match(editorAppSrc, /const flat = fileType === "image"/);
+  assert.match(editorAppSrc, /const root = flat \? dirOfPath\(filePath\) : siblingsRootOf\(filePath\)/);
+  assert.match(editorAppSrc, /maxDepth: 0/);
+  assert.match(indexSrc, /maxDepth = Math\.max\(0, Math\.min\(24, Math\.floor\(body\.maxDepth\)\)\)/);
+  assert.match(indexSrc, /depth > maxDepth/);
 });
 
 test("entry 挂 openImagePreview + dialogs 浮层注册 + index 静态声明（imageViewer 已退役）", () => {

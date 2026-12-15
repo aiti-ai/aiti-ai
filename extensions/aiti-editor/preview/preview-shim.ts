@@ -55,6 +55,9 @@ export function buildPreviewShim(opts: PreviewShimOpts): string {
     "(function(){",
     "var BASE=" + JSON.stringify(base) + ";",
     "var DOC_REL=" + JSON.stringify(docRel) + ";",
+    // Served documents know their real URL, including any basePath the server-side request
+    // path may not carry (/dev, /win, …): derive the namespace base from location.pathname.
+    "try{var _pn=String(location.pathname||'');var _pi=_pn.indexOf('/preview/');if(_pi>=0){var _rest=_pn.slice(_pi+9);var _sl=_rest.indexOf('/');if(_sl>=0)BASE=_pn.slice(0,_pi+9+_sl+1);}}catch(e){}",
     // BASE 归一：改道判定是绝对 href 前缀比较 → 根相对形态补成绝对；缺尾斜杠补上（否则 rel 多切一段）
     "if(BASE&&BASE.charAt(0)==='/'){try{BASE=new URL(BASE,document.baseURI||location.href).href;}catch(e){}}",
     "if(BASE&&BASE.charAt(BASE.length-1)!=='/')BASE+='/';",
