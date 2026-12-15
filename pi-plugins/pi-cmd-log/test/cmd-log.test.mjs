@@ -12,6 +12,10 @@ import { tmpdir } from "node:os";
 
 const { wrapCommand } = await import("../src/wrap.ts");
 
+// The load-time duplicate guard is covered by registration-guard.test.mjs; these tests
+// exercise the plugin logic itself, so let every copy register.
+process.env.AITI_PLUGIN_DUP_FORCE = "1";
+
 const factory = (seq) => `/logs/${seq}.log`;
 
 function wrapped(command) {
