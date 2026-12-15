@@ -1309,6 +1309,19 @@ function useFitLabel(text: string, kind: "name" | "path"): [string, any] {
 // freezes the tree: each row carries icons, hover menus and a width measurement. Show a window of
 // rows and append the next page when the sentinel near the bottom scrolls into view (or on click).
 const TREE_PAGE_ROWS = 200;
+const TOUCH_LONG_PRESS_MS = 500;
+const TOUCH_LONG_PRESS_TOLERANCE = 8;
+let touchOnlyPointerCache: boolean | null = null;
+/** Whether the primary pointer is touch-only (phones/tablets): native drag is unavailable there. */
+function isTouchOnlyPointer(): boolean {
+  if (touchOnlyPointerCache !== null) return touchOnlyPointerCache;
+  try {
+    touchOnlyPointerCache = typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(hover: none), (pointer: coarse)").matches;
+  } catch { touchOnlyPointerCache = false; }
+  return touchOnlyPointerCache;
+}
 function useTreeWindow<T>(items: T[], resetKey?: unknown) {
   const [limit, setLimit] = useState(TREE_PAGE_ROWS);
   useEffect(() => { setLimit(TREE_PAGE_ROWS); }, [resetKey]);
@@ -1362,6 +1375,49 @@ function TreeNode(o: any) {
   const [menuOpen, setMenuOpen] = useState(false);
   // Right-click point: the row's own ⋮ menu opens there (same items as the hover menu).
   const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
+  const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number; cleanup: () => void } | null>(null);
+  const touchPointerRef = useRef(false);
+  const suppressClickAtRef = useRef(0);
+  const cancelLongPress = useCallback(() => {
+    const p = longPressRef.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    p.cleanup();
+    longPressRef.current = null;
+  }, []);
+  const openRowMenuAt = useCallback((x: number, y: number, fromTouch: boolean) => {
+    if (fromTouch) suppressClickAtRef.current = Date.now();
+    setHovered(true);
+    setCtxAnchor({ x, y });
+  }, []);
+  // Touch long-press opens the row menu; a mouse pointerdown keeps native drag-and-drop.
+  const beginLongPress = useCallback((e: any) => {
+    if (e.pointerType === "mouse" || e.button !== 0) { touchPointerRef.current = false; return; }
+    touchPointerRef.current = true;
+    cancelLongPress();
+    const doc = e.currentTarget?.ownerDocument || document;
+    const onScroll = () => cancelLongPress();
+    doc.addEventListener("scroll", onScroll, true);
+    const x = e.clientX, y = e.clientY;
+    const timer = setTimeout(() => {
+      const p = longPressRef.current;
+      if (!p) return;
+      p.cleanup();
+      longPressRef.current = null;
+      openRowMenuAt(p.x, p.y, true);
+    }, TOUCH_LONG_PRESS_MS);
+    longPressRef.current = { timer, x, y, cleanup: () => doc.removeEventListener("scroll", onScroll, true) };
+  }, [cancelLongPress, openRowMenuAt]);
+  const moveLongPress = useCallback((e: any) => {
+    const p = longPressRef.current;
+    if (!p) return;
+    if (Math.abs(e.clientX - p.x) > TOUCH_LONG_PRESS_TOLERANCE || Math.abs(e.clientY - p.y) > TOUCH_LONG_PRESS_TOLERANCE) cancelLongPress();
+  }, [cancelLongPress]);
+  useEffect(() => cancelLongPress, [cancelLongPress]);
+  const consumeSuppressedClick = useCallback(() => {
+    if (Date.now() - suppressClickAtRef.current < 1000) { suppressClickAtRef.current = 0; return true; }
+    return false;
+  }, []);
   // Width-aware name label: full name while it fits the actual span width; the
   // head+…+tail fit search only kicks in when the text really overflows.
   const [nameLabel, nameLabelRef] = useFitLabel(node.name, "name");
@@ -1421,9 +1477,13 @@ function TreeNode(o: any) {
   }, [open, loaded, node.fullPath, node.ignored, reloadSubtree, o.onLiveChange]);
   // 点击处理：点前半段（文件名附近）开文件/展开；点后部触发操作区（小屏无悬停等效）。
   // 搜索结果里的命中目录同样展开（懒加载真实内容）；要新 tab 打开用 hover 的「打开」按钮。
-  const handleClick = useCallback(()=>{ if(node.isDir){ const n=!open; onToggle(node.fullPath, n); if(n&&!loaded) loadChildren(); } else { onOpenFile(node.fullPath); } }, [node, open, loaded, loadChildren, onOpenFile, onToggle]);
+  const handleClick = useCallback(()=>{
+    if (consumeSuppressedClick()) return;
+    if(node.isDir){ const n=!open; onToggle(node.fullPath, n); if(n&&!loaded) loadChildren(); } else { onOpenFile(node.fullPath); }
+  }, [consumeSuppressedClick, node, open, loaded, loadChildren, onOpenFile, onToggle]);
   const handleRowClick = useCallback((e: any)=>{
     if(node.isDir) return; // 目录行不用
+    if (consumeSuppressedClick()) return;
     if(e.target.closest("[data-fileops]")) return; // 点操作区不冒泡
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
@@ -1431,7 +1491,7 @@ function TreeNode(o: any) {
     if(relX>=0.6){ setHovered(true); return; }
     // 点行其余区域 → 开文件
     handleClick();
-  }, [node.isDir, handleClick]);
+  }, [node.isDir, handleClick, consumeSuppressedClick]);
   const norm = normSlash(node.fullPath)!;
   const git = gitByPath.get(norm);
   const containsGit = node.isDir && (git!==undefined || changedDirs.has(norm));
@@ -1441,12 +1501,24 @@ function TreeNode(o: any) {
   const rowMeta = buildRowMeta(node);
   const baseTitle = node.ignored ? (node.name === ".git" ? ct("files.ignoredGitInternalTip", { path: node.fullPath }) : ct("files.ignoredByRulesTip", { path: node.fullPath })) : node.fullPath;
   const nameTitle = rowMeta ? `${baseTitle}\n${rowMeta.tip}` : baseTitle;
+  const touchOnly = isTouchOnlyPointer();
   return (
     <div key="row">
       <div key="row-inner" className="aiti-folder-row" data-file-node={node.fullPath} onClick={node.isDir?handleClick:handleRowClick} onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
-        onContextMenu={(e:any)=>{ e.preventDefault(); e.stopPropagation(); setHovered(true); setCtxAnchor({ x: e.clientX, y: e.clientY }); }}
-        draggable={!node.isDir}
-        onDragStart={(e:any)=>{ try { e.dataTransfer.setData("text/plain", buildAtText(node.fullPath) + " "); e.dataTransfer.setData("application/x-aiti-file-path", node.fullPath); e.dataTransfer.effectAllowed = "copyLink"; } catch { /* noop */ } }}
+        onPointerDown={beginLongPress} onPointerMove={moveLongPress} onPointerUp={cancelLongPress} onPointerCancel={cancelLongPress}
+        onContextMenu={(e:any)=>{
+          e.preventDefault(); e.stopPropagation();
+          cancelLongPress();
+          if (touchPointerRef.current) {
+            // A browser contextmenu arriving after our long-press timer must not move the anchor.
+            if (Date.now() - suppressClickAtRef.current < 1000) return;
+            openRowMenuAt(e.clientX, e.clientY, true);
+          } else {
+            openRowMenuAt(e.clientX, e.clientY, false);
+          }
+        }}
+        draggable={!node.isDir && !touchOnly}
+        onDragStart={(e:any)=>{ if (touchPointerRef.current) { e.preventDefault(); return; } try { e.dataTransfer.setData("text/plain", buildAtText(node.fullPath) + " "); e.dataTransfer.setData("application/x-aiti-file-path", node.fullPath); e.dataTransfer.effectAllowed = "copyLink"; } catch { /* noop */ } }}
         style={{ position:"relative", display:"flex", alignItems:"center", gap:4, paddingLeft:8+depth*14, paddingRight:8, height:24, cursor:"pointer", background: node.fullPath===hlPath ? "rgba(79,142,247,0.18)" : (selSelected?"rgba(79,142,247,0.10)":(hovered?"var(--bg-hover)":"transparent")), borderRadius:4, userSelect:"none" }}>
         {selMode && !node.isDir ? (
           <input type="checkbox" checked={selSelected} aria-label={tt("sidebar.multiselect")}
@@ -1532,12 +1604,12 @@ function ensureRowMetaCss(): void {
     if (typeof document === "undefined" || document.getElementById(ROW_META_CSS_ID)) return;
     const el = document.createElement("style");
     el.id = ROW_META_CSS_ID;
-    el.textContent = ".aiti-folder-row{container-type:inline-size}"
-      + ".aiti-folder-meta{display:flex;align-items:center;gap:6px;flex:none;margin-left:6px;font-size:10px;line-height:1;color:var(--text-dim);font-variant-numeric:tabular-nums;white-space:nowrap}"
-      + ".aiti-folder-meta-size{min-width:52px;text-align:right}"
-      + ".aiti-folder-meta-date{min-width:58px;text-align:right}"
-      + "@container (max-width:380px){.aiti-folder-meta-size{display:none}}"
-      + "@container (max-width:300px){.aiti-folder-meta{display:none}}";
+    el.textContent = ".aiti-folder-row{container-type:inline-size;-webkit-touch-callout:none}"
+      + ".aiti-folder-meta{display:flex;align-items:center;gap:5px;flex:none;margin-left:5px;font-size:10px;line-height:1;color:var(--text-dim);font-variant-numeric:tabular-nums;white-space:nowrap}"
+      + ".aiti-folder-meta-size{min-width:44px;text-align:right}"
+      + ".aiti-folder-meta-date{min-width:54px;text-align:right}"
+      + "@container (max-width:300px){.aiti-folder-meta-size{display:none}}"
+      + "@container (max-width:240px){.aiti-folder-meta{display:none}}";
     document.head.appendChild(el);
   } catch { /* no DOM (test stub) */ }
 }
