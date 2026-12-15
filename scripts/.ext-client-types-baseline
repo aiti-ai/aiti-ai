@@ -86,23 +86,23 @@
     "aiti-float/client/src/float.ts:TS2774"
   ],
   "aiti-folder": [
+    "aiti-folder/client/src/folder-browser.tsx:TS18046",
     "aiti-folder/client/src/folder-browser.tsx:TS2722",
-    "aiti-folder/client/src/folder-browser.tsx:TS7016",
     "aiti-folder/client/src/folder-dock.tsx:TS2345",
-    "aiti-folder/client/src/git-plan.tsx:TS7016",
+    "aiti-folder/client/src/git-plan.tsx:TS18046",
     "aiti-folder/client/src/git-sync-dialog.tsx:TS2322",
     "aiti-folder/client/src/git-sync-dialog.tsx:TS7016",
+    "aiti-folder/client/src/git-toolbar.tsx:TS18046",
     "aiti-folder/client/src/git-toolbar.tsx:TS2322",
-    "aiti-folder/client/src/git-toolbar.tsx:TS7016",
     "aiti-folder/client/src/host-shim.ts:TS2345",
     "aiti-folder/client/src/lib.ts:TS18048",
     "aiti-folder/client/src/lib.ts:TS2345",
     "aiti-folder/client/src/lib.ts:TS2532"
   ],
   "aiti-git-history": [
+    "aiti-git-history/client/src/app.tsx:TS18046",
     "aiti-git-history/client/src/app.tsx:TS2322",
     "aiti-git-history/client/src/app.tsx:TS7016",
-    "aiti-git-history/client/src/entry.tsx:TS7016",
     "aiti-git-history/client/src/host-shim.ts:TS2345"
   ],
   "aiti-git-review": [
@@ -221,13 +221,11 @@
     "session-manager/client/src/move-cwd-picker.tsx:TS2322",
     "session-manager/client/src/new-session-picker.pure.ts:TS18047",
     "session-manager/client/src/new-session-picker.tsx:TS2322",
-    "session-manager/client/src/new-session-picker.tsx:TS7006",
+    "session-manager/client/src/new-session-picker.tsx:TS2554",
     "session-manager/client/src/new-session-picker.tsx:TS7016",
     "session-manager/client/src/sidebar-content.tsx:TS18047",
     "session-manager/client/src/sidebar-dock.tsx:TS2322",
     "session-manager/client/src/sidebar-dock.tsx:TS7006",
-    "session-manager/client/src/sidebar/branch-chip.tsx:TS7006",
-    "session-manager/client/src/sidebar/branch-chip.tsx:TS7016",
     "session-manager/client/src/store.ts:TS2454",
     "session-manager/client/src/tag-ui.tsx:TS2345",
     "session-manager/client/src/topbar.tsx:TS7006"

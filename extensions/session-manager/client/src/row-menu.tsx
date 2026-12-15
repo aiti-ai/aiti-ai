@@ -519,7 +519,7 @@ export function RowMenuHost() {
       }}
     >
       {open.items.map((it, itemIndex) => (
-        "sep" in it && it.sep ? (
+        "sep" in it ? (
           <div key={`sep-${itemIndex}`} role="separator" style={{ height: 1, background: "var(--border, #444)", margin: "3px 4px", opacity: 0.7, flexShrink: 0 }} />
         ) : (
         <button
