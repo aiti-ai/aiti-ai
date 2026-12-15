@@ -135,6 +135,16 @@ const KBD = {
   minWidth: 22, textAlign: "center", display: "inline-block",
 } as const;
 
+const CLOSE = {
+  border: "none", background: "transparent", color: "var(--text-dim,#999)",
+  fontSize: 14, lineHeight: 1, padding: "2px 4px", cursor: "pointer",
+} as const;
+
+const SHEET = {
+  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+  gap: "6px 14px", padding: "4px 8px 10px",
+} as const;
+
 export function Palette({ registry, state }: { registry: SearchProviderRegistry; state: OpenState }) {
   const [open, setOpen] = useState(state.isOpen());
   useEffect(() => state.subscribe(() => setOpen(state.isOpen())), [state]);
@@ -159,6 +169,17 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
   );
 
   useEffect(() => { inputRef.current?.focus(); }, []);
+  // Esc closes from anywhere in the dialog: on touch a chip can own focus, and
+  // with a hardware keyboard the key may land outside the input.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   useEffect(() => registry.subscribe(() => setProviderTick((n) => n + 1)), [registry]);
 
   useEffect(() => {
@@ -289,6 +310,9 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
             onKeyDown={onKeyDown}
           />
           {busy ? <span style={MUTED}>{t("se.searching")}</span> : null}
+          <button type="button" style={CLOSE} aria-label={t("se.close.label")} onClick={onClose}>
+            ✕
+          </button>
         </div>
         <div style={CHIPS}>
           {RANGES.map((range) => (
@@ -296,7 +320,8 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               key={range.prefix || "all"}
               type="button"
               style={{ ...CHIP, ...(prefix === range.prefix ? CHIP_ON : {}) }}
-              onClick={() => setInput(rangeInput(range.prefix))}
+              onMouseDown={(event: { preventDefault?: () => void }) => event.preventDefault?.()}
+              onClick={() => { setInput(rangeInput(range.prefix)); inputRef.current?.focus(); }}
             >{t(range.labelKey)}</button>
           ))}
         </div>
@@ -312,6 +337,26 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
                   {entry.subtitle ? <span style={SUB}>{entry.subtitle}</span> : null}
                 </div>
               ))}
+            </div>
+          ) : null}
+          {prefix !== "?" && input === "" ? (
+            <div>
+              <div style={GROUP}>{t("se.sheet.title")}</div>
+              <div style={SHEET}>
+                {([
+                  ["↑↓", t("se.sheet.select")],
+                  ["Enter", t("se.sheet.open")],
+                  ["Esc", t("se.sheet.close")],
+                  ["Tab", t("se.sheet.range")],
+                  ["> / s d w", t("se.sheet.prefixes")],
+                  ["?", t("se.sheet.help")],
+                ] as Array<[string, string]>).map(([key, label]) => (
+                  <div key={key} style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+                    <code style={KBD}>{key}</code>
+                    <span style={{ color: "var(--text-muted,#666)", fontSize: 11.5 }}>{label}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : null}
           {prefix !== "?" ? groups.map((group) => (
@@ -337,7 +382,7 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               })}
             </div>
           )) : null}
-          {prefix !== "?" && !busy && groups.length === 0 ? <div style={MUTED}>{t("se.empty")}</div> : null}
+          {prefix !== "?" && !busy && groups.length === 0 && input !== "" ? <div style={MUTED}>{t("se.empty")}</div> : null}
         </div>
         <div style={FOOT}>{t("se.hint")}</div>
       </div>
