@@ -1,6 +1,7 @@
 import { desktopHost } from "./desktop-session.ts";
 import {
   displayRunning,
+  isWinDisplay,
   multiDisplaySupported,
   systemDesktopEnvironment,
   validSessionDisplay,
@@ -79,6 +80,14 @@ export async function resolveSessionDisplaySelection(value: unknown): Promise<Se
       };
     }
     return { ok: true, selection: { display: "sys", env } };
+  }
+  if (isWinDisplay(value)) {
+    if (process.platform !== "win32") {
+      return { ok: false, status: 400, body: { ok: false, error: "monitor bindings are Windows-only", code: "monitor_binding_unsupported" } };
+    }
+    // The monitor is resolved when a process starts (window placement /
+    // capture); the binding itself only carries the monitor number.
+    return { ok: true, selection: { display: value, env: {} } };
   }
   if (!multiDisplaySupported()) {
     return {

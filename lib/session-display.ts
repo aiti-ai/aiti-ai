@@ -21,7 +21,9 @@ const MAX_BYTES = 1024 * 1024;
 const MAX_ENTRIES = 500;
 const QUEUE_KEY = Symbol.for("pi-web:session-display-write-queue");
 
-export type SessionDisplay = "default" | "sys" | number;
+/** `win:<n>` binds a session to a Windows monitor (n = 1-based monitor index);
+ *  plain numbers are X11 screen numbers (Linux only). */
+export type SessionDisplay = "default" | "sys" | number | `win:${number}`;
 
 interface SessionDisplayEntry {
   display: SessionDisplay;
@@ -34,6 +36,16 @@ const SYS_ENV_KEYS = [
   "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
   "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE",
 ] as const;
+
+/** Keys a Windows monitor binding may carry (no DISPLAY: Windows has no per-process display). */
+export const WIN_ENV_KEYS = [
+  "UI_ENV_MONITOR", "UI_ENV_MONITOR_ID", "UI_ENV_MONITOR_RECT",
+  "UI_ENV_MONITOR_RESOLUTION", "UI_ENV_DISPLAY_NUM", "UI_ENV_VIRTUAL_DISPLAY",
+] as const;
+
+export function isWinDisplay(value: unknown): value is `win:${number}` {
+  return typeof value === "string" && /^win:\d+$/.test(value);
+}
 
 interface SessionDisplayFile {
   version: number;
@@ -48,8 +60,17 @@ export function multiDisplaySupported(platform: NodeJS.Platform = process.platfo
   return platform === "linux";
 }
 
+/** Platforms where a session can be bound to a specific display/monitor. */
+export function monitorBindingSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "linux" || platform === "win32";
+}
+
 export function validSessionDisplay(value: unknown): value is SessionDisplay {
   if (value === "default" || value === "sys") return true;
+  if (isWinDisplay(value)) {
+    const n = Number(value.slice(4));
+    return Number.isInteger(n) && n >= 1 && n <= 64;
+  }
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 65535;
 }
 
@@ -74,15 +95,16 @@ function readFile(agentDir: string): SessionDisplayFile {
       const entry = raw as { display?: unknown; env?: unknown; updatedAt?: unknown };
       if (!validSessionDisplay(entry.display)) continue;
       const env: Record<string, string> = {};
-      if (entry.display === "sys" && entry.env && typeof entry.env === "object") {
-        for (const key of SYS_ENV_KEYS) {
+      const keepKeys = entry.display === "sys" ? SYS_ENV_KEYS : isWinDisplay(entry.display) ? WIN_ENV_KEYS : null;
+      if (keepKeys && entry.env && typeof entry.env === "object") {
+        for (const key of keepKeys) {
           const value = (entry.env as Record<string, unknown>)[key];
           if (typeof value === "string") env[key] = value;
         }
       }
       sessions[id] = {
         display: entry.display,
-        ...(entry.display === "sys" && Object.keys(env).length ? { env } : {}),
+        ...((entry.display === "sys" || isWinDisplay(entry.display)) && Object.keys(env).length ? { env } : {}),
         updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : new Date(0).toISOString(),
       };
     }
@@ -134,8 +156,9 @@ export function setSessionDisplay(
     if (display === "default") delete file.sessions[sessionId];
     else {
       const kept: Record<string, string> = {};
-      if (display === "sys") {
-        for (const key of SYS_ENV_KEYS) {
+      const keepKeys = display === "sys" ? SYS_ENV_KEYS : isWinDisplay(display) ? WIN_ENV_KEYS : null;
+      if (keepKeys) {
+        for (const key of keepKeys) {
           if (typeof env?.[key] === "string") kept[key] = env[key];
         }
       }
@@ -218,9 +241,21 @@ export function sessionDisplayEnvironment(
   sessionId: string,
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
-  if (!multiDisplaySupported(platform) || !sessionId) return {};
+  if (!monitorBindingSupported(platform) || !sessionId) return {};
   const display = sessionDisplay(agentDir, sessionId);
   if (display === "default") return {};
+  if (isWinDisplay(display)) {
+    if (platform !== "win32") return {};
+    const entry = readFile(agentDir).sessions[sessionId];
+    const env = entry?.env || {};
+    const out: Record<string, string> = {};
+    for (const key of WIN_ENV_KEYS) {
+      if (typeof env[key] === "string") out[key] = env[key];
+    }
+    if (!out.UI_ENV_MONITOR) out.UI_ENV_MONITOR = display.slice(4);
+    return out;
+  }
+  if (typeof display === "number" && platform !== "linux") return {};
   if (display === "sys") {
     const entry = readFile(agentDir).sessions[sessionId];
     return systemDesktopEnvironment(entry?.env || {});

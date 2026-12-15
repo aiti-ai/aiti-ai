@@ -570,6 +570,19 @@ function renderUiEnvDialog(face?: string) {
     });
   }
 
+  /** Windows monitor management (list/config/install/restart/place). */
+  async function monitorAction(body: Record<string, unknown>) {
+    await withBusy("display", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/monitors"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || d.hint || "HTTP " + r.status);
+      await refresh();
+    });
+  }
+
   async function createPoolDisplay() {
     await withBusy("display", async () => {
       const created = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
@@ -837,6 +850,42 @@ function renderUiEnvDialog(face?: string) {
               <div style={{ fontSize: 9.5, color: C.dim, marginTop: 6, lineHeight: 1.5 }}>{t("每块屏独立 Xvfb + WM + AT-SPI；「新建」按池号段取下一个空号。VNC 每屏一个实例。")}</div>
             </div>
           ) : null}
+
+          {/* ── Windows virtual monitors (IddCx): the equivalent of the Linux screen tree ── */}
+          {platform === "windows" && platformKnown ? (() => {
+            const vdd: any = (data as any)?.vdd || {};
+            const monitors = displayRows;
+            const virtualCount = monitors.filter((x: any) => x.virtual).length;
+            return (
+              <div style={card({})}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+                  <span style={accentBar(C.ok)} />
+                  <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.monitor} />{t("虚拟显示器")}</span>
+                  <span style={chip(C.muted)}>{monitors.length}</span>
+                  <span style={chip(vdd.installed ? C.ok : C.warn)}>{vdd.installed ? t("驱动已装") : t("驱动未装")}</span>
+                  <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                    {!vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "install", elevate: true })} disabled={busy}>{t("安装虚拟显示驱动")}</button> : null}
+                    {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "config", count: virtualCount + 1, elevate: true })} disabled={busy}>{t("+ 虚拟显示器")}</button> : null}
+                    {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "restart", elevate: true })} disabled={busy}>{t("重启驱动")}</button> : null}
+                  </span>
+                </div>
+                <div style={{ marginLeft: 4, paddingLeft: 12, borderLeft: "1px solid " + C.border }}>
+                  {monitors.map((item: any, idx: number) => (
+                    <div key={item.num} style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
+                      <span style={{ fontFamily: C.mono, fontSize: 11, color: C.dim }}>{idx === monitors.length - 1 ? "└" : "├"}</span>
+                      <span style={{ fontFamily: C.mono, fontSize: 11, fontWeight: 700, color: item.isDefault ? "#a5b4fc" : C.text }}>{"#" + item.num}</span>
+                      {item.isDefault ? <span style={chip("#a5b4fc")}>{t("主屏")}</span> : null}
+                      {item.virtual ? <span style={chip(C.ok)}>{t("虚拟")}</span> : <span style={chip(C.muted)}>{t("物理")}</span>}
+                      <span style={{ fontSize: 10.5, color: C.muted }}>{item.label || item.display}</span>
+                      {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
+                      {item.virtual ? <span style={{ marginLeft: "auto" }}><button style={{ ...btn(), color: C.bad }} disabled={busy} onClick={() => void stopPoolDisplay(Number(item.num), true)}>{t("停用")}</button></span> : null}
+                    </div>
+                  ))}
+                </div>
+                <div style={{ fontSize: 9.5, color: C.dim, marginTop: 6, lineHeight: 1.5 }}>{t("Windows 无 Xvfb：虚拟显示器是 IddCx 驱动。绑定是窗口放置+捕获区域，不是进程隔离；主屏/驱动改动会影响当前桌面。")}</div>
+              </div>
+            );
+          })() : null}
 
           {/* ── Windows VNC servers: service vs portable self-managed process ── */}
           {isWindowsEnv() && (data as any)?.winVnc ? (() => {
@@ -1208,7 +1257,9 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [supported, setSupported] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
   const [displays, setDisplays] = useState<any[]>([]);
-  const [current, setCurrent] = useState<"default" | "sys" | number>("default");
+  const [current, setCurrent] = useState<"default" | "sys" | number | string>("default");
+  // Windows: the binding is a monitor id (`win:<n>`) and the list is monitors, not X11 screens.
+  const [winMode, setWinMode] = useState(false);
   const [desktopDisplay, setDesktopDisplay] = useState("");
   const [desktopAvailable, setDesktopAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -1249,7 +1300,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       // offer a no-op. Pi subprocess/detached sessions are supported, but their env is
       // fixed at spawn time, so a change there applies after the session restarts.
       const injectable = !hosting || (hosting.agent === "pi" && !["external", "tui-bridge"].includes(String(hostingMode)));
-      const ok = injectable && status?.multiDisplay?.supported === true && host?.supported !== false;
+      const winMode = status?.multiDisplay?.capabilities?.monitors === true;
+      setWinMode(winMode);
+      const ok = injectable && host?.supported !== false
+        && (winMode ? status?.multiDisplay?.capabilities?.monitorBinding === true : status?.multiDisplay?.supported === true);
       setDelayed(["subprocess", "subprocess-detached"].includes(String(hostingMode)));
       setSupported(ok);
       if (!ok) return;
@@ -1257,7 +1311,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       setDesktopDisplay(String(status?.desktop?.display || ""));
       setDesktopAvailable(status?.desktop?.available !== false);
       const value = host?.display;
-      setCurrent(value === "default" || value === undefined ? "default" : value === "sys" ? "sys" : Number(value));
+      setCurrent(value === "default" || value === undefined ? "default" : value === "sys" ? "sys" : typeof value === "string" && value.startsWith("win:") ? value : Number(value));
     } catch {
       // A failed probe is "unsupported" for this button: stay invisible (and
       // drop the probing placeholder) instead of retrying forever.
@@ -1272,7 +1326,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     void load();
   }, [sessionId]);
 
-  async function choose(value: "default" | "sys" | number) {
+  async function choose(value: "default" | "sys" | number | string) {
     if (!sessionId) {
       // Staged for the session about to be created (see new-session-display.ts).
       setPendingDisplay(value);
@@ -1289,7 +1343,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
-      setCurrent(d.display === "default" ? "default" : d.display === "sys" ? "sys" : Number(d.display));
+      setCurrent(d.display === "default" ? "default" : d.display === "sys" ? "sys" : typeof d.display === "string" && d.display.startsWith("win:") ? d.display : Number(d.display));
       setOpen(false);
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
@@ -1303,7 +1357,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         body: JSON.stringify({ action: "acquire", fresh: true, label: "session" }),
       }).then((r) => r.json()).catch(() => null);
       if (!a?.ok || !a.num) throw new Error(a?.hint || a?.error || "no free display");
-      await choose(a.num);
+      await choose(winMode ? "win:" + a.num : a.num);
       await load();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
@@ -1339,7 +1393,8 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   }
   const mode: "auto" | "sys" | "virtual" = current === "default" ? "auto" : current === "sys" ? "sys" : "virtual";
   const color = mode === "auto" ? "#94a3b8" : mode === "sys" ? "#22c55e" : "#a5b4fc";
-  const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : ":" + current;
+  const winLabel = typeof current === "string" && current.startsWith("win:") ? "#" + current.slice(4) : null;
+  const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : (winLabel ?? ":" + current);
   // Before a session exists the choice is only staged for creation: say so in the title.
   const pendingHint = !sessionId && current !== "default" ? " · " + t("待应用") : "";
   return (
@@ -1375,12 +1430,13 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
                     {current === "sys" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                   </button>
                   {displays.map((d: any) => {
-                    const selected = current === Number(d.num);
+                    const value = winMode ? "win:" + d.num : Number(d.num);
+                    const selected = current === value;
                     return (
-                      <button key={d.num} onClick={() => void choose(Number(d.num))} disabled={busy || !d.running}
+                      <button key={d.num} onClick={() => void choose(value)} disabled={busy || !d.running}
                         title={d.running ? "" : t("未启动")}
                         style={{ ...row(selected), opacity: d.running ? 1 : 0.45 }}>
-                        <span>{":" + d.num + (d.isDefault ? " · " + t("默认") : d.label ? " · " + d.label : "")}</span>
+                        <span>{(winMode ? "#" + d.num : ":" + d.num) + (d.isDefault ? " · " + t("默认") : d.label ? " · " + d.label : "")}</span>
                         {selected ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                       </button>
                     );

@@ -7,12 +7,13 @@
  * spawns. Mirrored into sessionStorage so a reload of the new-session page does
  * not lose the pick; cleared once a session exists.
  */
-export type PendingDisplay = "default" | "sys" | number;
+export type PendingDisplay = "default" | "sys" | number | `win:${number}`;
 
 const KEY = "pi-web:ui-env:pending-session-display";
 
 function valid(value: unknown): value is PendingDisplay {
   if (value === "default" || value === "sys") return true;
+  if (typeof value === "string") return /^win:\d+$/.test(value) && Number(value.slice(4)) >= 1;
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 65535;
 }
 
