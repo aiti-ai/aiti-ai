@@ -380,6 +380,9 @@ export class Engine {
         prompt: e.kind === "ai" ? e.plan!.prompt : undefined,
         cwd: e.kind === "ai" ? e.plan!.cwd : undefined,
         model: e.kind === "ai" ? e.plan!.model : undefined,
+        backend: e.kind === "ai" ? e.plan!.backend : undefined,
+        detach: e.kind === "ai" ? e.plan!.detach : undefined,
+        fireAndForget: e.kind === "ai" ? e.plan!.fireAndForget : undefined,
         // 结果送达配置回显（集成方案 §4.2：列表行 💬/✉ 标记的数据源）
         cc: e.kind === "ai" ? e.plan!.cc ?? null : undefined,
         mailTo: e.kind === "ai" ? e.plan!.mailTo ?? null : undefined,
@@ -672,19 +675,31 @@ export class Engine {
     return { text: res?.text, model: res?.model || p.model || null };
   }
 
-  /** 一次性全功能会话（复用 aiti-helper 的 /api/agent/new + onAgentSettled 模式）。 */
+  /** One-shot full-feature session (reuses the /api/agent/new + onAgentSettled pattern). */
   private async execNewSession(p: Plan, timeoutMs: number): Promise<{ text?: string; error?: string; sessionId?: string | null; model?: string | null }> {
     const apiOrigin = process.env.AITI_AI_SCHEDULE_API_ORIGIN || "http://127.0.0.1:" + (process.env.PORT || "3000");
     const basePath = process.env.PI_WEB_BASE_PATH || "";
-    const body: Record<string, unknown> = { cwd: p.cwd || process.env.HOME || "/tmp", type: "prompt", message: p.prompt };
+    const apiBase = apiOrigin + basePath;
+    const cwd = p.cwd || process.env.HOME || "/tmp";
+    const modelBody: Record<string, unknown> = {};
     if (p.model) {
       const [provider, modelId] = splitModel(p.model);
-      if (provider && modelId) { body.provider = provider; body.modelId = modelId; }
-      else body.modelId = p.model;
+      if (provider && modelId) { modelBody.provider = provider; modelBody.modelId = modelId; }
+      else modelBody.modelId = p.model;
     }
+    // Non-local backends provision via ensure_session on /api/agent/new; the prompt is sent
+    // afterwards to /api/agent/<id> (matching the UI's create-then-prompt flow).
+    const externalBackend = typeof p.backend === "string" && p.backend.trim() && p.backend !== "local" ? p.backend.trim() : null;
+    const body: Record<string, unknown> = externalBackend
+      ? {
+          cwd, type: "ensure_session", providerType: externalBackend,
+          ...(typeof p.detach === "boolean" ? { detach: p.detach } : {}),
+          ...modelBody,
+        }
+      : { cwd, type: "prompt", message: p.prompt, ...modelBody };
     let resp: Response;
     try {
-      resp = await fetch(apiOrigin + basePath + "/api/agent/new", {
+      resp = await fetch(apiBase + "/api/agent/new", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
@@ -696,6 +711,25 @@ export class Engine {
       return { error: "agent/new 失败 HTTP " + resp.status + ": " + JSON.stringify(data)?.slice(0, 200) };
     }
     const sessionId: string = data.sessionId;
+    if (externalBackend) {
+      try {
+        const promptResp = await fetch(apiBase + "/api/agent/" + encodeURIComponent(sessionId), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: "prompt", message: p.prompt }),
+        });
+        const promptData: any = await promptResp.json().catch(() => null);
+        if (!promptResp.ok) {
+          return { error: "prompt 发送失败 HTTP " + promptResp.status + ": " + JSON.stringify(promptData)?.slice(0, 200), sessionId };
+        }
+      } catch (e: any) {
+        return { error: "prompt 发送失败：" + (e?.message || e), sessionId };
+      }
+    }
+    // Fire-and-forget plans (e.g. delayed send) finish as soon as the prompt was accepted;
+    // non-local backends have no onAgentSettled hook, so they never wait for a turn either.
+    if (p.fireAndForget || externalBackend) {
+      return { text: "(已发送到新会话)", sessionId, model: data?.model?.modelId || p.model || null };
+    }
     const result = await new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingInvokes.delete(sessionId);

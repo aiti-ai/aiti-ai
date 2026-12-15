@@ -47,6 +47,7 @@ import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import type { SessionRequestAnswer, SessionRequestPayload } from "@/lib/ext/types";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
+import { buildDelayedSendPlanPayload, formatLocalDateTime } from "@/lib/delayed-send";
 import { useI18n } from "@/hooks/useI18n";
 import { carryMessageKeys, messageRenderKeys, withLiveUserEntryId, type DeliveredUserMessage } from "@/lib/message-keys";
 import { createIdleMessageReads, entriesAfter } from "@/lib/idle-message-read";
@@ -424,6 +425,10 @@ export interface UseAgentSessionOptions {
    * sessions (they run in-process) and by backends that did not opt in.
    */
   newSessionDetach?: boolean;
+  /** Timestamp (epoch ms) selected by the new-session delayed-send control; null = send now. */
+  newSessionDelayedAt?: number | null;
+  /** Called once a delayed-send one-shot schedule task was created (clears the composer alarm). */
+  onNewSessionDelayedConsumed?: () => void;
   /** Preparer pipeline run before new-session creation (extensions register via the newSessionPreparers surface; ChatWindow collects and passes them through).
    *  ensureNewSession awaits them in order before the POST: {cwd} rewrites the target directory (that is how the branch/worktree picker
    *  reuses/creates a worktree), {abort} cancels creation (throw → the existing notice channel). */
@@ -827,6 +832,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Mirrored like the backend itself: ensureNewSession's identity must stay stable.
   const newSessionDetachRef = useRef<boolean | undefined>(opts.newSessionDetach);
   newSessionDetachRef.current = opts.newSessionDetach;
+  const newSessionDelayedAtRef = useRef<number | null | undefined>(opts.newSessionDelayedAt);
+  newSessionDelayedAtRef.current = opts.newSessionDelayedAt;
+  const onNewSessionDelayedConsumedRef = useRef(opts.onNewSessionDelayedConsumed);
+  onNewSessionDelayedConsumedRef.current = opts.onNewSessionDelayedConsumed;
 
   // New-session preparer pipeline (branch/worktree intents etc.), mirrored in a ref (slot item identities change on
   // every store bump; the ref is what keeps the callback stable); the resolved cwd records the pipeline-rewritten
@@ -4398,6 +4407,53 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return;
       }
       await executeBashRef.current?.(bashCmd, isExcluded);
+      return;
+    }
+
+    // New-session delayed send: replace the immediate send with a one-shot aiti-ai-schedule task.
+    const delayedAt = isNew ? newSessionDelayedAtRef.current ?? null : null;
+    if (delayedAt && newSessionCwd && !isSlashCommandPrompt) {
+      // Yield once so ChatInput's post-submit clearInput runs before any draft restore.
+      await Promise.resolve();
+      if (images?.length || files?.length) {
+        addNotice({ type: "error", message: translate("chat.delayedSendTextOnly") });
+        restoreSubmission(message, images, composerDraftKey);
+        return;
+      }
+      if (delayedAt <= Date.now()) {
+        addNotice({ type: "error", message: translate("chat.delayedSendExpired") });
+        restoreSubmission(message, images, composerDraftKey);
+        return;
+      }
+      try {
+        const prepared = await runNewSessionPreparers(newSessionPreparersRef.current, newSessionCwd);
+        const selectedModel = newSessionModel;
+        const snippet = trimmedMessage.replace(/\s+/g, " ").slice(0, 48);
+        const payload = buildDelayedSendPlanPayload({
+          name: translate("chat.delayedSendPlanName", { text: snippet }),
+          message,
+          at: delayedAt,
+          cwd: prepared.cwd,
+          model: selectedModel ? `${selectedModel.provider}/${selectedModel.modelId}` : null,
+          backend: newSessionBackendRef.current ?? null,
+          detach: newSessionDetachRef.current,
+        });
+        const res = await fetch(apiUrl("/api/extensions/aiti-ai-schedule/plans"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const result = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+        if (!res.ok || !result?.ok) throw new Error(result?.error || `HTTP ${res.status}`);
+        onNewSessionDelayedConsumedRef.current?.();
+        addNotice({ type: "success", message: translate("chat.delayedSendCreated", { time: formatLocalDateTime(delayedAt) }) });
+      } catch (e) {
+        addNotice({
+          type: "error",
+          message: translate("chat.delayedSendFailed", { error: e instanceof Error ? e.message : String(e) }),
+        });
+        restoreSubmission(message, images, composerDraftKey);
+      }
       return;
     }
 
