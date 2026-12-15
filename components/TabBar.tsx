@@ -45,7 +45,7 @@ export function computeTabRevealScrollLeft(metrics: {
 export type FilePosIconName = "new-window" | "float" | "panel-left" | "panel-right";
 
 /** Placement icon (viewBox 24 / stroke 2 / round caps; same data as the host's dock icons). */
-function DockPosIcon({ name }: { name: FilePosIconName }) {
+export function DockPosIcon({ name }: { name: FilePosIconName }) {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === "new-window" ? (
@@ -520,15 +520,44 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
             }}
             onClick={() => onSelectTab(tab.id)}
             onDoubleClick={onDetachTab ? () => onDetachTab(tab) : undefined}
-            onContextMenu={onDetachTab ? (e) => {
+            onContextMenu={onDetachTab || onCloseTab ? (e) => {
               e.preventDefault();
               e.stopPropagation();
-              const items: SidebarMenuItem[] = [{
-                type: "item",
-                id: "detach",
-                label: tab.kind === "dock" ? t("files.ctxFloat") : t("files.ctxDetach"),
-                onSelect: () => onDetachTab(tab),
-              }];
+              // Complete tab menu (fusion contract, same as the dock header): placement
+              // first, the close family second, detach last. Dock tabs re-position through
+              // the floating-dock extension's own position menu (dispatched at the
+              // pointer); file tabs reuse the host ⇱ model as plain items.
+              const items: SidebarMenuItem[] = [];
+              if (tab.kind === "dock") {
+                items.push({
+                  type: "item",
+                  id: "reposition",
+                  label: t("tabbar.reposition"),
+                  onSelect: () => {
+                    try {
+                      window.dispatchEvent(new CustomEvent("piwe-float-dock-menu", {
+                        detail: { key: tab.id.slice(5), rect: { left: e.clientX, bottom: e.clientY } },
+                      }));
+                    } catch { /* ignore */ }
+                  },
+                });
+              } else if ((tab.kind ?? "file") === "file" && (onDetachTab || onOpenViewerWindow || onDockFileTab)) {
+                for (const pos of filePosMenuItems(tab, t, { onDetachTab, onOpenViewerWindow, onDockFileTab })) {
+                  items.push({ type: "item", id: `pos-${pos.key}`, label: pos.label, onSelect: pos.run });
+                }
+              }
+              // Close family: the tabs array order is the visual order; skip closing tabs.
+              const closable = tabs.filter((item) => !item.closing);
+              const idx = closable.findIndex((item) => item.id === tab.id);
+              const leftIds = idx > 0 ? closable.slice(0, idx) : [];
+              const rightIds = idx >= 0 ? closable.slice(idx + 1) : [];
+              const others = closable.filter((item) => item.id !== tab.id);
+              items.push({ type: "item", id: "close", label: t("tabbar.close"), onSelect: () => onCloseTab(tab.id) });
+              if (leftIds.length) items.push({ type: "item", id: "close-left", label: t("tabbar.closeLeft"), onSelect: () => leftIds.forEach((item) => onCloseTab(item.id)) });
+              if (rightIds.length) items.push({ type: "item", id: "close-right", label: t("tabbar.closeRight"), onSelect: () => rightIds.forEach((item) => onCloseTab(item.id)) });
+              if (others.length) items.push({ type: "item", id: "close-others", label: t("tabbar.closeOthers"), onSelect: () => others.forEach((item) => onCloseTab(item.id)) });
+              if (closable.length > 1) items.push({ type: "item", id: "close-all", label: t("tabbar.closeAll"), onSelect: () => closable.forEach((item) => onCloseTab(item.id)) });
+              if (onDetachTab) items.push({ type: "item", id: "detach", label: tab.kind === "dock" ? t("files.ctxFloat") : t("files.ctxDetach"), onSelect: () => onDetachTab(tab) });
               tabMenu.open({ clientX: e.clientX, clientY: e.clientY }, items, { ariaLabel: t("ctx.aria.tab"), surface: "tab", element: e.currentTarget });
             } : undefined}
             title={onDetachTab ? t("files.detachHint") : undefined}
