@@ -76,7 +76,7 @@ const initRepo = (rel) => {
 };
 
 const targetRepo = initRepo("target");
-const metaRoot = initRepo("pi-work");
+const metaRoot = initRepo("proj");
 const upstream = initRepo("upstream");
 initCommitPolicyDirs(join(base, "config"), join(base, "state"));
 
