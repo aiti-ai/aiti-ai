@@ -23,9 +23,9 @@
  * This module is dependency-free (Node builtins only) and ships inside the published package.
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { piAgentDir } from "./paths.ts";
 
 /** Package names this plugin has been published/installed under. */
 export const PI_PLUGIN_NAMES = new Set(["@aiti-ai/pi-cmd-log", "pi-cmd-log"]);
@@ -57,13 +57,9 @@ export function defaultSettingsFiles({ agentDir, cwd = process.cwd() }: { agentD
   return [join(agentDir, "settings.json"), join(cwd, ".pi", "settings.json")];
 }
 
-/** Resolve the pi agent dir the same way pi does (PI_CODING_AGENT_DIR wins, `~` expanded). */
+/** Resolve the pi agent dir the same way pi does (delegates to the plugin's single resolver). */
 export function defaultAgentDir(env: Record<string, string | undefined> = process.env): string {
-  const configured = env.PI_CODING_AGENT_DIR;
-  if (!configured) return join(homedir(), ".pi", "agent");
-  if (configured === "~") return homedir();
-  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
-  return configured;
+  return piAgentDir(env);
 }
 
 /** Strip the version suffix of an npm spec, keeping the leading scope `@`. */
