@@ -47,6 +47,8 @@ interface Report { kind: string; level: string; text: string }
 type Prefs = { mode: "fast" | "served"; scripts: boolean; viewport: string };
 const PREF_KEY = "pi:editor:html-preview";
 const REPORTS_CAP = 50;
+// Initial/fallback bar height. The bar wraps (flexWrap) on narrow viewports, so the live
+// height is measured with a ResizeObserver and drives the content offset below.
 const BAR_H = 32;
 const DEFAULT_PREFS: Prefs = { mode: "fast", scripts: false, viewport: "auto" };
 
@@ -121,12 +123,30 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   const [trustChoice, setTrustChoice] = useState<"auto" | "on" | "off">("auto");
   const [blocked, setBlocked] = useState(0);
   const [bust, setBust] = useState(0);
+  // Measured toolbar height: on narrow screens the bar wraps to several rows and a fixed
+  // offset would let it overlap the top of the preview.
+  const [barH, setBarH] = useState(BAR_H);
+  const barRef = useRef<HTMLDivElement | null>(null);
   // Trust flags already written to the current ticket (POST preview-trust).
   const [trustSync, setTrustSync] = useState<{ ticket: string; trusted: boolean; tight: boolean } | null>(null);
   // 票据本地覆盖：父页每文件只签发一次（TTL 1h 滑动），过期后真预览会静默 403——
   // 刷新动作顺手走一遍 ensureEditorTicket（客户端缓存命中即零请求，过期才真的换票）
   const [tkOver, setTkOver] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const measure = () => setBarH(el.offsetHeight || BAR_H);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   /** Reading position reported by the shim (opaque origin → the parent cannot read scroll). */
   const scrollRatioRef = useRef(0);
   /** When the selection card opened (dismiss window: the same-gesture closing click is ignored) */
@@ -326,7 +346,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
 
   return (
     <div style={{ position: "absolute", inset: 0, overflow: "hidden", background: "var(--bg,#fff)" }}>
-      <div style={barS}>
+      <div ref={barRef} style={barS}>
         <span style={{ display: "inline-flex", gap: 4 }}>
           <button type="button" style={segS(mode === "fast")} title={t("编辑器缓冲直接进 srcdoc：未保存即所见，相对资源走预览路由")}
             onClick={() => { setMode("fast"); persist({ mode: "fast" }); }}>{t("快速")}</button>
@@ -380,7 +400,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           </button>
         )}
       </div>
-      <div style={{ ...st.wrap, top: BAR_H }}>
+      <div style={{ ...st.wrap, top: barH }}>
         {mode === "served" && !abs ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-dim,#888)", fontSize: 12 }}>
             {t("票据未就绪或已过期——重开文件或切回「快速」")}
