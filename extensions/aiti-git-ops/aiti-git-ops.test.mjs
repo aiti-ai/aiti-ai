@@ -1004,8 +1004,9 @@ test("pull 快照：dirty → 隐藏 ref 可恢复；成功后收敛为 1；失�
   assert.match(String(r3.body?.error || ""), /pull 失败/);
   const kept = refs();
   assert.ok(kept.length >= 1, "failed pull keeps its snapshot");
-  const newest = kept.sort().at(-1);
-  assert.ok(gitAt(w, ["show", newest + ":f.txt"]).includes("dirty-before-failure"));
+  // refs are stamped to the second: two snapshots inside one second sort alphabetically by the
+  // random suffix, so pick by content instead of assuming the last name is the newest one.
+  assert.ok(kept.some((r) => gitAt(w, ["show", r + ":f.txt"]).includes("dirty-before-failure")));
   try { gitAt(w, ["rebase", "--abort"]); } catch { /* no rebase in progress */ }
   rmSync(dir, { recursive: true, force: true });
 });
