@@ -273,7 +273,7 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
   );
 
   return (
-    <div style={OVERLAY} onMouseDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div style={OVERLAY} onPointerDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
       <div style={PANEL} role="dialog" aria-modal="true" aria-label={t("se.open.label")}>
         <div style={HEAD}>
           <span style={{ opacity: 0.55 }}>⌕</span>
