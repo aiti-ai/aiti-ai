@@ -13,6 +13,7 @@
 
 /** 剥脚本实现收在 `../../preview/strip-scripts.ts`：服务态（真预览）与快速态必须同一判据。 */
 import { stripUserScripts } from "../../preview/strip-scripts.ts";
+import { tightPreviewCsp } from "../../shared/preview-csp.ts";
 import { absPreviewBase, relWithin, samePath } from "./preview-resource.ts";
 export { stripUserScripts };
 
@@ -38,6 +39,11 @@ export interface HtmlSrcdocOpts {
   shim: string;
   /** Untrusted: block images/media via a meta CSP (the iframe sandbox already isolates the origin). */
   blockMedia?: boolean;
+  /**
+   * Auto-trusted document: keep the media allowlist as a meta CSP instead of
+   * lifting every limit. Wins over blockMedia.
+   */
+  tight?: boolean;
 }
 
 /** 快速态 srcdoc。返回 `stripped` = 剥掉的脚本/属性处数（供 UI 说明）。 */
@@ -53,7 +59,13 @@ export function buildHtmlPreviewSrcdoc(opts: HtmlSrcdocOpts): { doc: string; str
   // 只声明配色倾向：页面自带样式优先（不替作者重画背景，避免「预览一片黑」）
   body = injectIntoHead(body, "<style>:root{color-scheme:" + (opts.dark ? "dark" : "light") + "}</style>");
   // Last injection lands first in <head>, so the CSP precedes the content it governs.
-  if (opts.blockMedia) body = injectIntoHead(body, '<meta http-equiv="Content-Security-Policy" content="img-src data: blob:; media-src data: blob:">');
+  if (opts.tight) {
+    let origin = "";
+    try { origin = new URL(opts.base).origin; } catch { /* no base: data:/blob: only */ }
+    body = injectIntoHead(body, '<meta http-equiv="Content-Security-Policy" content="' + tightPreviewCsp(origin, { base: !!origin }) + '">');
+  } else if (opts.blockMedia) {
+    body = injectIntoHead(body, '<meta http-equiv="Content-Security-Policy" content="img-src data: blob:; media-src data: blob:">');
+  }
   if (opts.shim) body += "<script>" + opts.shim + "<\/script>";
   return { doc: body, stripped };
 }
@@ -69,13 +81,15 @@ export const absBase = absPreviewBase;
  * 真预览态 iframe src。`rel` = 票据目录内相对路径（"" = 入口文档）；
  * `scripts=false` → `?noscript=1`（服务端剥作者脚本，见 preview/preview-serve.ts 的 servePreviewDoc）；
  * `trusted` → `?trusted=1` (explicit user trust; the server drops the sandbox CSP); `v` = cache-bust counter.
+ * `tight` → `?tight=1` (trusted, but the server keeps a no-egress CSP around the document).
  */
-export function previewUrl(base: string, rel: string, opts: { scripts: boolean; trusted?: boolean; v?: number; restore?: number }): string {
+export function previewUrl(base: string, rel: string, opts: { scripts: boolean; trusted?: boolean; tight?: boolean; v?: number; restore?: number }): string {
   const root = String(base || "");
   const path = root + String(rel || "").split("/").filter(Boolean).map(encodeURIComponent).join("/");
   const qs: string[] = [];
   if (!opts.scripts) qs.push("noscript=1");
   if (opts.trusted) qs.push("trusted=1");
+  if (opts.trusted && opts.tight) qs.push("tight=1");
   if (typeof opts.v === "number" && opts.v >= 0) qs.push("v=" + opts.v);
   // Served documents are opaque-origin: the parent cannot read their scroll, so the reading
   // position travels as a query param and the injected shim restores it on load (plan §3.4).

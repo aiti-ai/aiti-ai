@@ -17,6 +17,7 @@ import {
   buildHtmlPreviewSrcdoc, previewUrl, resolvePreviewRel,
   VIEWPORT_PRESETS, viewportWidthOf, viewportStyle,
 } from "./html";
+import { auditHtml } from "./html-audit";
 import {
   absPreviewBase, blockMediaUrls, docDirRel, entryRel, namespaceRootOf, previewBasePath, previewDocBase,
   rewriteElementUrls, type PreviewNamespace,
@@ -114,8 +115,10 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   const [docRel, setDocRel] = useState("");
   const [loaded, setLoaded] = useState(false);
   // Trust is per document and never persisted: same-origin grants the page full
-  // access to the workbench, so it must be re-confirmed on every open.
-  const [trusted, setTrusted] = useState(false);
+  // access to the workbench, so it must be re-confirmed on every open. "auto" lets
+  // the static audit decide (script-free and risk-free documents are trusted
+  // without a dialog); "on"/"off" are explicit user overrides.
+  const [trustChoice, setTrustChoice] = useState<"auto" | "on" | "off">("auto");
   const [blocked, setBlocked] = useState(0);
   const [bust, setBust] = useState(0);
   // 票据本地覆盖：父页每文件只签发一次（TTL 1h 滑动），过期后真预览会静默 403——
@@ -150,6 +153,18 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   const docBase = abs ? previewDocBase(abs, docDir) : "";
   const ns = useMemo<PreviewNamespace>(() => ({ base: abs, docDir }), [abs, docDir]);
 
+  // Static audit of the buffered document: decides the automatic trust state.
+  // Content changes arrive as previewTick (same signal as the srcdoc rebuild).
+  const audit = useMemo(
+    () => auditHtml(props.getBufferText() || "", { base: abs }),
+    [props.filePath, props.previewTick, abs], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const autoTrusted = trustChoice === "auto" && audit.safe;
+  const trusted = trustChoice === "on" || autoTrusted;
+  // Auto-trusted documents keep the no-egress CSP: trust is about showing media,
+  // not about giving the document a network channel.
+  const tight = autoTrusted;
+
   const fastDoc = useMemo(() => {
     if (mode !== "fast") return "";
     // Rebuild carries the last reported reading position (plan §3.4): the parent cannot read
@@ -162,13 +177,14 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
       dark: props.dark,
       shim,
       blockMedia: !trusted,
+      tight,
     }).doc;
     // deps 里是「内容变了」的信号本身，不是 getBufferText（每次渲染新函数，放进去等于每帧重渲染）
-  }, [mode, props.previewTick, abs, docBase, entry, ns, scripts, props.dark, trusted]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, props.previewTick, abs, docBase, entry, ns, scripts, props.dark, trusted, tight]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 入口恒为票据文件本身：站内链接由 shim 改道到 dock（不在此框架里导航），
   // 所以 shim 报回的 docRel 只作面包屑显示——回流进 src 会自己刷自己
-  const servedSrc = mode === "served" && abs ? previewUrl(abs, entry, { scripts, trusted, v: bust, restore: scrollRatioRef.current }) : "";
+  const servedSrc = mode === "served" && abs ? previewUrl(abs, entry, { scripts, trusted, tight, v: bust, restore: scrollRatioRef.current }) : "";
   const src = mode === "fast" ? fastDoc : servedSrc;
 
   // 换文档 = 上一份的报错/装载状态作废
@@ -176,7 +192,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   // A trust switch rebuilds the document; the old blocked count belongs to the old one.
   useEffect(() => { setBlocked(0); }, [trusted]);
   // File switch (same-tab ‹ › navigation): ticket override, breadcrumb and trust belong to the previous document
-  useEffect(() => { setTkOver(null); setDocRel(""); setTrusted(false); setBlocked(0); }, [props.filePath]);
+  useEffect(() => { setTkOver(null); setDocRel(""); setTrustChoice("auto"); setBlocked(0); }, [props.filePath]);
 
   const requestTrust = useCallback(async () => {
     if (trusted) return;
@@ -187,7 +203,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
         danger: true,
       });
     } catch { ok = false; }
-    if (ok) { setTrusted(true); if (mode === "served") freshTicket(true); }
+    if (ok) { setTrustChoice("on"); if (mode === "served") freshTicket(true); }
   }, [trusted, mode, freshTicket]);
 
   // iframe → 父页（三型消息，见 preview/preview-shim.ts）。校验 e.source：预览文档虽无同源能力，
@@ -285,10 +301,13 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
         </span>
         <button type="button" style={segS(trusted, "#dc2626")}
           title={trusted
-            ? t("已信任：此页面与 pi-web 同源（可读工作台数据、调用 API）。点击收回信任。")
-            : t("不信任：保持沙箱，图片/媒体不加载。点击信任后按同源页面运行。")}
-          onClick={() => { if (trusted) { setTrusted(false); if (mode === "served") freshTicket(true); } else void requestTrust(); }}>
-          {t("信任 HTML") + " " + (trusted ? t("●开") : t("○关"))}
+            ? (tight
+              ? t("静态审核通过（无脚本、无外部引用）：已自动放行媒体并信任。点击收回。")
+              : t("已信任：此页面与 pi-web 同源（可读工作台数据、调用 API）。点击收回信任。"))
+            : t("不信任：保持沙箱，图片/媒体不加载。点击信任后按同源页面运行。")
+              + (audit.risks.length ? " " + t("审核未通过：{why}", { why: audit.risks.join(", ") }) : "")}
+          onClick={() => { if (trusted) { setTrustChoice("off"); if (mode === "served") freshTicket(true); } else void requestTrust(); }}>
+          {t("信任 HTML") + " " + (trusted ? (tight ? t("●自动") : t("●开")) : t("○关"))}
         </button>
         {!trusted && blocked > 0 && (
           <span style={{ color: "#b45309", whiteSpace: "nowrap" }}>{t("已阻止 {n} 个资源", { n: blocked })}</span>
