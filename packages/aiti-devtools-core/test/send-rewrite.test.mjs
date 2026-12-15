@@ -78,6 +78,20 @@ const CANDS = [
   ok(r.text.includes("（aiti-*: use as pageId）]"), "srcNote 可定制");
 }
 
+// ---- i18n: English placeholder variants (tags follow the UI language) ----
+{
+  const EN = [
+    { tag: "[Element 1]", describe: "<button> submit" },
+    { tag: "[Error 1]", describe: "⚠ page error" },
+  ];
+  const r = rewriteMessage("check [Element 1] and [Error 1]", EN, P);
+  ok(r.text.includes("<button> submit") && r.text.includes("⚠ page error"), "en placeholders replaced");
+  ok(r.usedTags.length === 2, "en usedTags records both");
+  const o = rewriteMessage("orphan [Element 9] and [Answer 2]", [], {});
+  ok(o.text.includes(ORPHAN_NOTICE), "en orphans fall back to the notice");
+  ok(!/\[(?:Element|Answer)\s*\d+\]/.test(o.text), "en orphan placeholders leave no residue");
+}
+
 // ---- clipUrl（与 host-protocol 同语义）----
 {
   ok(clipUrl("http://x.test/p?a=1&b=2&c=3#z") === "http://x.test/p?a=1&b=2", "去 hash + query 前 2");
