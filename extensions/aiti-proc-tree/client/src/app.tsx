@@ -451,17 +451,22 @@ function DetailDrawer(props: { pid: number; narrow: boolean; onClose: () => void
             {data.selfMemory ? (
               <>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
-                  <span style={{ color: "var(--text-dim,#888)" }}>{t("Node 内存")}</span>
-                  <span style={{ fontSize: 9, color: "var(--text-dim,#888)" }}>node {data.selfMemory.nodeVersion} · {t("已运行")} {fmtDuration((data.selfMemory.uptimeSec || 0) * 1000)}</span>
+                  <span style={{ color: "var(--text-dim,#888)" }}>{t("运行时内存")}</span>
+                  <span style={{ fontSize: 9, color: "var(--text-dim,#888)" }}>
+                    {data.selfMemory.runtime === "bun"
+                      ? "bun " + data.selfMemory.runtimeVersion + (data.selfMemory.nodeCompatVersion ? " · node-compat " + data.selfMemory.nodeCompatVersion : "")
+                      : "node " + data.selfMemory.nodeVersion}
+                    {" · "}{t("已运行")} {fmtDuration((data.selfMemory.uptimeSec || 0) * 1000)}
+                  </span>
                   <CleanMemoryChip onDone={props.onNotify} />
                 </div>
                 <MemBar self={data.selfMemory} />
                 <div style={{ margin: "4px 0 8px" }}>
                   <Field k="heap used" v={fmtBytes(data.selfMemory.heapUsed) + " / " + fmtBytes(data.selfMemory.heapTotal)} />
                   <Field k="external" v={fmtBytes(data.selfMemory.external)} />
-                  <Field k="arrayBuffers" v={fmtBytes(data.selfMemory.arrayBuffers)} />
+                  {data.selfMemory.arrayBuffers != null ? <Field k="arrayBuffers" v={fmtBytes(data.selfMemory.arrayBuffers)} /> : null}
                   <Field k="RSS" v={fmtBytes(data.selfMemory.rss)} />
-                  <Field k="heap limit" v={fmtBytes(data.selfMemory.heapSizeLimit)} />
+                  {data.selfMemory.heapSizeLimit != null ? <Field k="heap limit" v={fmtBytes(data.selfMemory.heapSizeLimit)} /> : null}
                 </div>
               </>
             ) : null}
@@ -589,11 +594,12 @@ function openAgentSession(node: ProcNode): void {
   try { console.warn("[aiti-proc-tree] pi-web.session.open unavailable; cannot open session " + node.sessionId); } catch { /* noop */ }
 }
 
-/** Heap usage bar for the self process: heapUsed against heapTotal with a
- *  limit marker context. Cyan to match the Clean memory chip. */
+/** Heap usage bar for the self process: heapUsed against the heap capacity.
+ *  Bun's raw heapTotal can lag behind heapUsed, so the denominator never goes
+ *  below the numerator (no bogus 100% red bar). Cyan to match the Clean chip. */
 function MemBar(props: { self: any }) {
   const used = Number(props.self.heapUsed) || 0;
-  const total = Number(props.self.heapTotal) || 1;
+  const total = Math.max(Number(props.self.heapTotal) || 0, used) || 1;
   const pct = Math.min(100, Math.round((used / total) * 100));
   const color = pct >= 85 ? "#d4574e" : pct >= 65 ? "#c9a227" : "#39c5cf";
   return (

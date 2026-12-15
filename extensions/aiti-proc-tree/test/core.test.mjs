@@ -241,3 +241,54 @@ test("formatters degrade safely", () => {
   assert.equal(core.fmtDuration(null), "—");
   assert.equal(core.fmtDuration(90000), "1m 30s");
 });
+
+test("normalizeRuntimeMemory keeps Node (V8) fields as reported", () => {
+  const m = core.normalizeRuntimeMemory({
+    memoryUsage: { rss: 900, heapTotal: 500, heapUsed: 400, external: 50, arrayBuffers: 10 },
+    nodeVersion: "v24.11.1",
+    v8HeapSizeLimit: 4_000,
+  });
+  assert.equal(m.runtime, "node");
+  assert.equal(m.runtimeVersion, "v24.11.1");
+  assert.equal(m.nodeCompatVersion, null);
+  assert.equal(m.heapUsed, 400);
+  assert.equal(m.heapTotal, 500);
+  assert.equal(m.external, 50);
+  assert.equal(m.arrayBuffers, 10);
+  assert.equal(m.heapSizeLimit, 4_000);
+  assert.equal(m.rss, 900);
+});
+
+test("normalizeRuntimeMemory prefers bun:jsc stats under Bun", () => {
+  const m = core.normalizeRuntimeMemory({
+    memoryUsage: { rss: 900, heapTotal: 178, heapUsed: 354, external: 0, arrayBuffers: 0 },
+    bunVersion: "1.4.4",
+    nodeVersion: "v26.3.0",
+    jscHeapStats: { heapSize: 354, heapCapacity: 400, extraMemorySize: 217 },
+    // v8 shim values must be ignored on Bun
+    v8HeapSizeLimit: 15_000_000_000,
+  });
+  assert.equal(m.runtime, "bun");
+  assert.equal(m.runtimeVersion, "1.4.4");
+  assert.equal(m.nodeCompatVersion, "v26.3.0");
+  assert.equal(m.heapUsed, 354);
+  assert.equal(m.heapTotal, 400);
+  assert.equal(m.external, 217);
+  assert.equal(m.arrayBuffers, null, "Bun does not track arrayBuffers");
+  assert.equal(m.heapSizeLimit, null, "the v8 limit is a shim on Bun");
+});
+
+test("normalizeRuntimeMemory never lets heapTotal trail heapUsed", () => {
+  const noJsc = core.normalizeRuntimeMemory({
+    memoryUsage: { heapTotal: 178, heapUsed: 354 },
+    bunVersion: "1.4.4",
+    nodeVersion: "v26.3.0",
+  });
+  assert.equal(noJsc.heapTotal, 354);
+  const smallCapacity = core.normalizeRuntimeMemory({
+    memoryUsage: { heapTotal: 1, heapUsed: 1 },
+    bunVersion: "1.4.4",
+    jscHeapStats: { heapSize: 500, heapCapacity: 100 },
+  });
+  assert.equal(smallCapacity.heapTotal, 500);
+});

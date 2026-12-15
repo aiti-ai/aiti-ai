@@ -41,6 +41,17 @@ function truncate(s: unknown, max: number): string {
   return v.length > max ? v.slice(0, max) + "…" : v;
 }
 
+/** bun:jsc heap stats when the host runs on Bun; null on Node (or a Bun without bun:jsc). */
+function jscHeapStats(): any {
+  try {
+    const getBuiltin = (process as any).getBuiltinModule;
+    const jsc = typeof getBuiltin === "function" ? getBuiltin("bun:jsc") : require("bun:jsc");
+    return jsc && typeof jsc.heapStats === "function" ? jsc.heapStats() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Service rows exposed by Phase 2 providers (all optional). */
 function serviceRows(ctx: any): any[] {
   const keys: Array<[string, string]> = [
@@ -155,8 +166,8 @@ export default {
         "清理内存": "清理内存",
         "清理中": "清理中…",
         "已清理": "已清理",
-        "清理内存提示": "对 pi-web 宿主进程执行一次 V8 垃圾回收（约 0.1~0.5s 暂停），回收缓存垃圾。宿主进程不可结束，但可以清理。",
-        "Node 内存": "Node 内存",
+        "清理内存提示": "对 pi-web 宿主进程执行一次垃圾回收（Node 用 V8，Bun 用 JavaScriptCore；约 0.1~0.5s 暂停），回收缓存垃圾。宿主进程不可结束，但可以清理。",
+        "运行时内存": "运行时内存",
         "已用": "已用",
         "已运行": "已运行",
         "打开服务面板": "打开服务面板",
@@ -224,8 +235,8 @@ export default {
         "清理内存": "Clean memory",
         "清理中": "Cleaning…",
         "已清理": "Freed",
-        "清理内存提示": "Runs one V8 garbage-collection pass on the hosting pi-web process (~0.1–0.5s pause) to reclaim cache garbage. The host process cannot be killed — but it can be tidied.",
-        "Node 内存": "Node memory",
+        "清理内存提示": "Runs one garbage-collection pass on the hosting pi-web process (V8 on Node, JavaScriptCore on Bun; ~0.1–0.5s pause) to reclaim cache garbage. The host process cannot be killed — but it can be tidied.",
+        "运行时内存": "Runtime memory",
         "已用": "used",
         "已运行": "up",
         "打开服务面板": "Open services panel",
@@ -566,15 +577,23 @@ export default {
           const selfMemory = pid === process.pid
             ? (() => {
                 const m = process.memoryUsage();
-                const h = require("node:v8").getHeapStatistics();
+                const bunVersion = (process.versions as any).bun || null;
+                // Bun only nominally reports V8-shaped numbers (heapTotal can be
+                // smaller than heapUsed, arrayBuffers is always 0, the v8 heap
+                // limit is a shim) — normalizeRuntimeMemory picks the right
+                // source per runtime.
+                let v8HeapSizeLimit: number | null = null;
+                if (!bunVersion) {
+                  try { v8HeapSizeLimit = require("node:v8").getHeapStatistics().heap_size_limit; } catch { /* v8 unavailable */ }
+                }
                 return {
-                  rss: m.rss,
-                  heapTotal: m.heapTotal,
-                  heapUsed: m.heapUsed,
-                  external: m.external,
-                  arrayBuffers: m.arrayBuffers,
-                  heapSizeLimit: h.heap_size_limit,
-                  usedHeapSize: h.used_heap_size,
+                  ...core.normalizeRuntimeMemory({
+                    memoryUsage: m,
+                    bunVersion,
+                    nodeVersion: process.version,
+                    jscHeapStats: bunVersion ? jscHeapStats() : null,
+                    v8HeapSizeLimit,
+                  }),
                   uptimeSec: Math.round(process.uptime()),
                   pid: process.pid,
                   nodeVersion: process.version,
