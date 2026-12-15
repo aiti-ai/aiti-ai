@@ -33,11 +33,11 @@ export function fail(status: number, message: string, extra: Partial<GitOpsFail>
   throw e;
 }
 
-const gitErr = (e: unknown, fallback: string): never => {
+const gitErr = (e: unknown, fallback: string, suffix = ""): never => {
   const err = e as { stderr?: string; message?: string };
-  const detail = err?.stderr ? "：" + String(err.stderr).split("\n").filter(Boolean).slice(0, 3).join("；")
-    : err?.message ? "：" + err.message : "";
-  fail(500, fallback + detail);
+  const detail = err?.stderr ? "：" + redactUrl(String(err.stderr)).split("\n").filter(Boolean).slice(0, 3).join("；")
+    : err?.message ? "：" + redactUrl(err.message) : "";
+  fail(500, fallback + detail + suffix);
 };
 
 /** git 旧版本不认识新子命令/开关时的错误特征（restore 2.23 / stash push 2.13 / --end-of-options 2.24） */
@@ -136,6 +136,41 @@ export function assertSafeRef(ref: string, what = "ref"): string {
     fail(400, `非法 ${what}: ${JSON.stringify(ref)}`);
   }
   return ref;
+}
+
+/** Remote URL guard: array-args + `--` already stop option injection; this additionally rejects
+ *  transport-helper syntax (`ext::`, `fd::`, …) which makes git execute an arbitrary command. */
+export function assertRemoteUrl(url: string): string {
+  if (typeof url !== "string" || !url.trim() || url.length > 2048 || url.startsWith("-") || CTL_RE.test(url)) {
+    fail(400, `非法 remote URL: ${JSON.stringify(redactUrl(url))}`);
+  }
+  if (/^[A-Za-z0-9.-]+::/.test(url)) fail(400, "不允许 transport helper URL（如 ext::）: " + redactUrl(url));
+  return url;
+}
+
+/** Mask the password/token part of a URL's userinfo before it reaches audit logs or the UI. */
+export function redactUrl(url: string): string {
+  return String(url || "").replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/@\s]+)@/g, (_m, scheme: string, userinfo: string) => {
+    const user = userinfo.includes(":") ? userinfo.slice(0, userinfo.indexOf(":")) : "";
+    return scheme + (user ? user + ":***" : "***") + "@";
+  });
+}
+
+/** Parse `git remote -v`. Exported for unit tests (CRLF output is normalized: Windows git may emit it). */
+export function parseRemoteV(out: string): { name: string; fetchUrls: string[]; pushUrls: string[] }[] {
+  const map = new Map<string, { name: string; fetchUrls: string[]; pushUrls: string[] }>();
+  for (const raw of String(out || "").split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (!line) continue;
+    const m = /^(\S+)\t(.+) \((fetch|push)\)$/.exec(line);
+    if (!m) continue;
+    const [, name, url, kind] = m;
+    const cur = map.get(name) ?? { name, fetchUrls: [], pushUrls: [] };
+    const list = kind === "fetch" ? cur.fetchUrls : cur.pushUrls;
+    if (!list.includes(url)) list.push(url);
+    map.set(name, cur);
+  }
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** 分支/tag 名校验：基础校验 + git 原生 check-ref-format（全量规则：..、.lock、@{ 等由 git 拒） */
@@ -1002,6 +1037,226 @@ export async function stashBranch(cwd: string, index: number, name: string): Pro
   });
 }
 
+// ── init / remotes / safety snapshots ───────────────────────────────────────
+
+export interface RemoteInfo { name: string; fetchUrl: string; pushUrl: string; fetchUrls: string[]; pushUrls: string[] }
+
+/** cwd must be an existing absolute directory (init has no repository yet). */
+async function dirOnly(cwd: string): Promise<string> {
+  if (!cwd || typeof cwd !== "string" || !isAbsolute(cwd)) fail(400, "cwd 必须是绝对路径");
+  try {
+    const s = await stat(cwd);
+    if (!s.isDirectory()) fail(400, "cwd 不是目录: " + cwd);
+  } catch (e) {
+    if ((e as GitOpsFail)?.status === 400) throw e;
+    fail(400, "目录不存在: " + cwd);
+  }
+  return cwd;
+}
+
+export async function gitInit(cwd: string, opts: { initialBranch?: string } = {}): Promise<{ ok: true; repo: string; branch: string | null }> {
+  const dir = await dirOnly(cwd);
+  // `--show-toplevel` fails inside a bare repo (no worktree) while we are still inside git;
+  // `--git-dir` is the reliable inside-a-repository probe.
+  let inside: string | null = null;
+  try { inside = (await run(dir, ["rev-parse", "--git-dir"], 15_000)).trim() || null; } catch { /* not a repo */ }
+  if (inside) {
+    const top = await run(dir, ["rev-parse", "--show-toplevel"], 15_000).then((s) => s.trim(), () => inside);
+    fail(409, "已在 git 仓库内: " + top);
+  }
+  const dotGit = join(dir, ".git");
+  let hasDotGit = false;
+  try { await stat(dotGit); hasDotGit = true; } catch { /* absent */ }
+  if (hasDotGit) fail(409, "目录已有 .git（不 re-init）: " + dotGit);
+
+  const branch = typeof opts.initialBranch === "string" ? opts.initialBranch.trim() : "";
+  if (branch) {
+    assertSafeRef(branch, "分支名");
+    try { await run(dir, ["check-ref-format", "--branch", branch], 15_000); }
+    catch { fail(400, `非法分支名: ${JSON.stringify(branch)}`); }
+  }
+  try {
+    if (branch) {
+      try {
+        await run(dir, ["init", "-b", branch], 60_000);
+      } catch (e) {
+        if (!looksLikeUnknownOption(e)) gitErr(e, "git init 失败");
+        // old git (<2.28) has no -b: init then point the unborn HEAD at the branch
+        await run(dir, ["init"], 60_000);
+        await run(dir, ["symbolic-ref", "HEAD", "refs/heads/" + branch], 15_000);
+      }
+    } else {
+      await run(dir, ["init"], 60_000);
+    }
+  } catch (e) {
+    if ((e as GitOpsFail)?.status) throw e;
+    gitErr(e, "git init 失败");
+  }
+  const repo = (await run(dir, ["rev-parse", "--show-toplevel"], 15_000)).trim() || dir;
+  let current: string | null = null;
+  try { current = (await run(repo, ["symbolic-ref", "--short", "HEAD"], 15_000)).trim() || null; } catch { /* detached (impossible here) */ }
+  await audit({ repo, cmd: "init", branch: current || branch || null });
+  changed(repo, "init", "init" + (current ? " " + current : ""));
+  return { ok: true as const, repo, branch: current || branch || null };
+}
+
+async function remoteListAt(repo: string): Promise<RemoteInfo[]> {
+  const out = await run(repo, ["remote", "-v"], 15_000);
+  return parseRemoteV(out).map((r) => ({
+    ...r,
+    fetchUrl: r.fetchUrls[0] ?? "",
+    pushUrl: r.pushUrls[0] ?? "",
+  }));
+}
+
+const redactRemotes = (remotes: RemoteInfo[]) => remotes.map((r) => ({
+  name: r.name,
+  fetchUrl: redactUrl(r.fetchUrl),
+  pushUrl: redactUrl(r.pushUrl),
+  fetchUrls: r.fetchUrls.map(redactUrl),
+  pushUrls: r.pushUrls.map(redactUrl),
+}));
+
+export async function gitRemoteList(cwd: string): Promise<{ remotes: RemoteInfo[] }> {
+  const repo = await repoRoot(cwd);
+  return { remotes: await remoteListAt(repo) };
+}
+
+async function listRemoteNames(repo: string): Promise<string[]> {
+  const out = await run(repo, ["remote"], 15_000);
+  return out.split("\n").map((s) => s.trim()).filter(Boolean);
+}
+
+async function assertExistingRemote(repo: string, name: string): Promise<string> {
+  assertSafeRef(name, "remote");
+  const names = await listRemoteNames(repo);
+  if (!names.includes(name)) fail(404, "remote 不存在: " + name);
+  return name;
+}
+
+export async function gitRemoteAdd(cwd: string, name: string, url: string): Promise<{ ok: true }> {
+  const repo = await repoRoot(cwd);
+  assertSafeRef(name, "remote");
+  assertRemoteUrl(url);
+  return queueRepo(repo, async () => {
+    if ((await listRemoteNames(repo)).includes(name)) fail(409, "remote 已存在: " + name);
+    try { await run(repo, ["remote", "add", "--", name, url], 60_000); } catch (e) { gitErr(e, "remote add 失败"); }
+    await audit({ repo, cmd: "remote-add", name, url: redactUrl(url) });
+    changed(repo, "remote", "remote add " + name);
+    return { ok: true as const };
+  });
+}
+
+export async function gitRemoteRename(cwd: string, name: string, newName: string): Promise<{ ok: true }> {
+  const repo = await repoRoot(cwd);
+  assertSafeRef(newName, "remote 名");
+  return queueRepo(repo, async () => {
+    const before = await remoteListAt(repo);
+    await assertExistingRemote(repo, name);
+    if (name === newName) return { ok: true as const };
+    if (before.some((r) => r.name === newName)) fail(409, "remote 已存在: " + newName);
+    try { await run(repo, ["remote", "rename", "--", name, newName], 60_000); } catch (e) { gitErr(e, "remote rename 失败"); }
+    await audit({ repo, cmd: "remote-rename", name, newName, before: redactRemotes(before) });
+    changed(repo, "remote", `remote rename ${name} -> ${newName}`);
+    return { ok: true as const };
+  });
+}
+
+export async function gitRemoteSetUrl(cwd: string, name: string, url: string, opts: { push?: boolean; clear?: boolean } = {}): Promise<{ ok: true }> {
+  const repo = await repoRoot(cwd);
+  return queueRepo(repo, async () => {
+    const before = await remoteListAt(repo);
+    await assertExistingRemote(repo, name);
+    if (opts.clear) {
+      if (!opts.push) fail(400, "clear 只支持 push URL");
+      const key = `remote.${name}.pushurl`;
+      const has = await run(repo, ["config", "--get-all", key], 15_000).then((s) => s.trim() !== "", () => false);
+      if (has) {
+        try { await run(repo, ["config", "--unset-all", key], 15_000); } catch (e) { gitErr(e, "清理 push URL 失败"); }
+      }
+    } else {
+      assertRemoteUrl(url);
+      const args = ["remote", "set-url"];
+      if (opts.push) args.push("--push");
+      args.push("--", name, url);
+      try { await run(repo, args, 60_000); } catch (e) { gitErr(e, "remote set-url 失败"); }
+    }
+    await audit({ repo, cmd: "remote-set-url", name, push: !!opts.push, clear: !!opts.clear, url: redactUrl(url), before: redactRemotes(before) });
+    changed(repo, "remote", "remote set-url " + name);
+    return { ok: true as const };
+  });
+}
+
+export async function gitRemoteRemove(cwd: string, name: string): Promise<{ ok: true }> {
+  const repo = await repoRoot(cwd);
+  return queueRepo(repo, async () => {
+    const before = await remoteListAt(repo);
+    await assertExistingRemote(repo, name);
+    try { await run(repo, ["remote", "remove", "--", name], 60_000); } catch (e) { gitErr(e, "remote remove 失败"); }
+    await audit({ repo, cmd: "remote-remove", name, before: redactRemotes(before) });
+    changed(repo, "remote", "remote remove " + name);
+    return { ok: true as const };
+  });
+}
+
+// ── lightweight safety snapshots (stash create + hidden ref, no second object store) ──
+
+const BACKUP_NS = "refs/aiti/git-ops/backup/";
+const BACKUP_KEEP = 10;
+const stampLocal = (): string => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+};
+const rand4 = (): string => Math.random().toString(36).slice(2, 6);
+
+export interface SafetySnapshot { ref: string | null; sha: string | null; detachedBranch?: string }
+
+async function listBackupRefs(repo: string): Promise<string[]> {
+  const out = await run(repo, ["for-each-ref", "--sort=-creatordate", "--format=%(refname)", BACKUP_NS], 15_000);
+  return out.split("\n").map((s) => s.trim()).filter(Boolean);
+}
+
+/** Keep `keepRef` (when given) plus the newest refs up to keepMax; delete the rest. */
+async function pruneBackups(repo: string, keepRef: string | null, keepMax: number): Promise<void> {
+  const refs = await listBackupRefs(repo);
+  const ordered = keepRef && refs.includes(keepRef) ? [keepRef, ...refs.filter((r) => r !== keepRef)] : refs;
+  for (const ref of ordered.slice(keepMax)) {
+    await run(repo, ["update-ref", "-d", ref], 15_000).catch(() => {});
+  }
+}
+
+/**
+ * Cheap snapshot of tracked worktree + index state: `git stash create` writes only changed
+ * blobs (unchanged files reuse the existing object DB), then a hidden ref keeps the commit.
+ * Does not touch HEAD/index/worktree, does not write refs/stash, and does not create a second
+ * object store. Detached HEAD additionally gets a visible backup branch before pull moves it.
+ */
+async function snapshotWorktree(repo: string, label: string): Promise<SafetySnapshot> {
+  let detached = false;
+  try { await run(repo, ["symbolic-ref", "--quiet", "HEAD"], 15_000); } catch { detached = true; }
+  const head = await run(repo, ["rev-parse", "--verify", "HEAD"], 15_000).then((s) => s.trim(), () => "");
+  let detachedBranch: string | undefined;
+  if (detached && head) {
+    const base = "backup/detached-" + stampLocal();
+    let name = base;
+    for (let n = 2; await run(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" + name], 15_000).then(() => true, () => false); n++) name = base + "-" + n;
+    try { await run(repo, ["branch", name, head], 15_000); } catch (e) { gitErr(e, "创建 detached 备份分支失败（pull 已中止）"); }
+    detachedBranch = name;
+  }
+  if (!head) return { ref: null, sha: null, detachedBranch }; // unborn HEAD: nothing tracked can be lost
+  let sha = "";
+  try {
+    sha = (await run(repo, ["-c", "user.name=aiti-git-ops", "-c", "user.email=aiti@local", "stash", "create"], 120_000)).trim();
+  } catch (e) {
+    gitErr(e, "创建安全快照失败（pull 已中止）");
+  }
+  if (!sha) return { ref: null, sha: head, detachedBranch }; // clean worktree: HEAD is the snapshot
+  const ref = BACKUP_NS + stampLocal() + "-" + rand4();
+  await run(repo, ["update-ref", ref, sha], 15_000);
+  return { ref, sha, detachedBranch };
+}
+
 // ── 远端同步 ────────────────────────────────────────────────────────────────
 
 async function currentBranch(repo: string): Promise<string> {
@@ -1012,35 +1267,63 @@ async function currentBranch(repo: string): Promise<string> {
   }
 }
 
-export async function gitPush(cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean; force?: boolean }): Promise<{ ok: true; output: string }> {
+export async function gitPush(cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean; force?: boolean; fromHead?: boolean }): Promise<{ ok: true; output: string }> {
   const repo = await repoRoot(cwd);
   return queueRepo(repo, async () => {
     const remote = assertSafeRef(opts.remote || "origin", "remote");
-    const branch = assertSafeRef(opts.branch || (await currentBranch(repo)), "branch");
-    const hasUpstream = await run(repo, ["rev-parse", "--abbrev-ref", "@{upstream}"], 15_000).then(() => true, () => false);
+    await assertExistingRemote(repo, remote);
+    const headBranch = await run(repo, ["symbolic-ref", "--short", "HEAD"], 15_000).then((s) => s.trim(), () => "");
+    const branch = opts.branch ? await assertBranchName(repo, opts.branch) : headBranch;
+    if (!branch) fail(400, "detached HEAD：请指定目标分支");
+    const fromHead = !!opts.fromHead;
+    if (!fromHead) {
+      await run(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], 15_000).catch(() => fail(404, `本地分支不存在: ${branch}`));
+    }
+    // fromHead (remote-scoped sync): always push HEAD to the named remote branch, so the graph
+    // (HEAD vs <remote>/<branch>) matches the action in detached HEAD too. No -u: a remote
+    // management action must not rewrite tracking config. Other callers keep branch semantics
+    // (a local branch is pushed even from a detached HEAD, e.g. the force-push backup branch).
+    const refspec = fromHead ? `HEAD:refs/heads/${branch}` : branch;
+    const hasUpstream = !fromHead
+      ? (await run(repo, ["for-each-ref", "--format=%(upstream:short)", `refs/heads/${branch}`], 15_000)).trim() !== ""
+      : false;
     const args = ["push", "--atomic"];
     // Force path (history rewrite): --force-with-lease instead of bare --force — if the upstream
     // moved after our last fetch the push is refused instead of silently clobbering it. The caller
     // fetches first, so the lease compares against the real remote tip.
     if (opts.force) args.push("--force-with-lease");
-    if (opts.setUpstream || !hasUpstream) args.push("-u", remote, branch);
-    else args.push(remote, branch);
+    if (!fromHead && (opts.setUpstream || !hasUpstream)) args.push("-u", remote, branch);
+    else args.push(remote, refspec);
     let out = "";
     try {
       out = await run(repo, args, 300_000);
     } catch (e) {
-      gitErr(e, "push 失败");
+      const text = String((e as { stderr?: string })?.stderr || "") + String((e as Error)?.message || "");
+      if (/atomic/i.test(text) && /(not support|does not support|unsupported|不支持)/i.test(text)) {
+        // Old servers reject --atomic; a single-ref push has no atomicity to lose.
+        try { out = await run(repo, args.filter((a) => a !== "--atomic"), 300_000); } catch (e2) { gitErr(e2, "push 失败"); }
+      } else {
+        gitErr(e, "push 失败");
+      }
     }
-    await audit({ repo, cmd: "push", remote, branch });
+    await audit({ repo, cmd: "push", remote, branch, refspec });
     changed(repo, "sync", `push ${remote}/${branch}`);
-    return { ok: true as const, output: out.trim().split("\n").slice(-5).join("\n") };
+    return { ok: true as const, output: redactUrl(out).trim().split("\n").slice(-5).join("\n") };
   });
 }
 
-export async function gitPull(cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean }): Promise<{ ok: true; output: string }> {
+export async function gitPull(cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean; remote?: string; branch?: string }): Promise<{ ok: true; output: string; backup: SafetySnapshot }> {
   const repo = await repoRoot(cwd);
   const mode = opts.mode || "ff-only";
   return queueRepo(repo, async () => {
+    const remoteName = opts.remote ? assertSafeRef(opts.remote, "remote") : (opts.branch ? "origin" : "");
+    let branchName = "";
+    if (remoteName) {
+      await assertExistingRemote(repo, remoteName);
+      branchName = await assertBranchName(repo, opts.branch || (await currentBranch(repo)));
+    }
+    // Fail closed: the snapshot must exist before a pull can rewrite the worktree.
+    const backup = await snapshotWorktree(repo, `pre-pull ${mode}${remoteName ? " " + remoteName + "/" + branchName : ""}`);
     const args = ["pull"];
     if (mode === "rebase") args.push("--rebase");
     else if (mode === "merge") args.push("--no-ff");
@@ -1048,15 +1331,18 @@ export async function gitPull(cwd: string, opts: { mode?: "ff-only" | "rebase" |
     // autoStash (caller-requested): survive a dirty worktree on rebase/merge pulls — the sync
     // dialog is typically used while edits are pending. ff-only never merges, so it is a no-op there.
     if (opts.autoStash && mode !== "ff-only") args.push("--autostash");
+    if (remoteName) args.push(remoteName, branchName);
     let out = "";
     try {
       out = await run(repo, args, 300_000);
     } catch (e) {
-      gitErr(e, `pull 失败（${mode}）`);
+      await pruneBackups(repo, backup.ref, BACKUP_KEEP).catch(() => {});
+      gitErr(e, `pull 失败（${mode}）`, backup.ref ? `（快照: ${backup.ref}${backup.detachedBranch ? " · 分支: " + backup.detachedBranch : ""}）` : "");
     }
-    await audit({ repo, cmd: "pull", mode });
-    changed(repo, "sync", "pull " + mode);
-    return { ok: true as const, output: out.trim().split("\n").slice(-5).join("\n") };
+    await pruneBackups(repo, backup.ref, 1).catch(() => {});
+    await audit({ repo, cmd: "pull", mode, ...(remoteName ? { remote: remoteName, branch: branchName } : {}), backup: backup.ref ?? backup.sha ?? null });
+    changed(repo, "sync", "pull " + mode + (remoteName ? ` ${remoteName}/${branchName}` : ""));
+    return { ok: true as const, output: redactUrl(out).trim().split("\n").slice(-5).join("\n"), backup };
   });
 }
 
@@ -1064,6 +1350,7 @@ export async function gitFetch(cwd: string, remote?: string): Promise<{ ok: true
   const repo = await repoRoot(cwd);
   const r = assertSafeRef(remote || "origin", "remote");
   return queueRepo(repo, async () => {
+    await assertExistingRemote(repo, r);
     try {
       await run(repo, ["fetch", "--end-of-options", r], 300_000);
     } catch (e) {
@@ -1076,8 +1363,32 @@ export async function gitFetch(cwd: string, remote?: string): Promise<{ ok: true
       }
     }
     await audit({ repo, cmd: "fetch", remote: r });
+    changed(repo, "sync", "fetch " + r);
     return { ok: true as const };
   });
+}
+
+/** Exact ahead/behind against an arbitrary ref (SyncDialog remote scope). Resolves the ref to a
+ *  sha first so no rev syntax from the input can reach the rev-list argument. */
+export async function gitAheadBehind(cwd: string, ref: string, opts: { missingOk?: boolean } = {}): Promise<{ ahead: number; behind: number; refSha: string | null; head: string | null; missing?: boolean }> {
+  const repo = await repoRoot(cwd);
+  const head = await run(repo, ["rev-parse", "--verify", "HEAD"], 15_000).then((s) => s.trim(), () => "");
+  let sha = "";
+  try {
+    sha = await resolveCommit(repo, ref);
+  } catch (e) {
+    if (!opts.missingOk) throw e;
+    // New remote branch (first push) or a typo; the caller opted into "count all local commits".
+    const ahead = head ? Number((await run(repo, ["rev-list", "--count", head], 30_000)).trim()) || 0 : 0;
+    return { ahead, behind: 0, refSha: null, head: head || null, missing: true };
+  }
+  if (!head) {
+    // Unborn HEAD: `HEAD...sha` is an unknown revision; everything on the ref is to be pulled.
+    const n = Number((await run(repo, ["rev-list", "--count", sha], 30_000)).trim()) || 0;
+    return { ahead: 0, behind: n, refSha: sha, head: null };
+  }
+  const parts = (await run(repo, ["rev-list", "--left-right", "--count", `HEAD...${sha}`], 30_000)).trim().split(/\s+/);
+  return { ahead: Number(parts[0]) || 0, behind: Number(parts[1]) || 0, refSha: sha, head };
 }
 
 // ── history surface (aiti-git-history plan §4): read-only browsing + two audited writes ──

@@ -34,7 +34,7 @@
  * @property {Array<GitMenuCoreItem | GitMenuExtraItem>} items
  */
 
-/** @param {{ engine?: boolean, changesOpen?: boolean, extraItems?: GitMenuExtraItem[] }} [o] */
+/** @param {{ engine?: boolean, changesOpen?: boolean, remotes?: boolean, extraItems?: GitMenuExtraItem[] }} [o] */
 export function buildGitMenuGroups(o = {}) {
   const engine = !!o.engine;
   const extraItems = Array.isArray(o.extraItems) ? o.extraItems : [];
@@ -56,6 +56,7 @@ export function buildGitMenuGroups(o = {}) {
         { key: "commit", action: "commit", labelKey: "menuCommit" },
       ],
     });
+    if (o.remotes) groups.push({ key: "remote", items: [{ key: "remotes", action: "remotes", labelKey: "menuRemotes" }] });
   }
   if (extraItems.length > 0) groups.push({ key: "extra", items: extraItems });
   if (engine) {

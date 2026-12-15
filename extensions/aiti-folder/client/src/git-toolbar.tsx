@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile, getLocale, createPortal } from "./host-shim";
 import { ct, currentLocale } from "./comp-i18n";
-import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // ⚠ Create the api instance inside the hook only (never at module level: under the
 // folder-browser → git-toolbar cycle a module-level const hits the TDZ "Cannot access before
@@ -22,10 +22,12 @@ import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { BranchPanel, BranchChipBadge } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
+import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
 import { CommitPlanDialog } from "./git-plan";
 import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./commit-actions";
 import { prependHeader } from "./wi-pick-core";
+import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
 export interface FolderGitRefs {
   current: string | null;
@@ -36,7 +38,9 @@ export interface FolderGitRefs {
 }
 
 export interface FolderGit {
-  /** null = probing; false = engine absent or not a git repo (the bar hides); true = available */
+  /** Engine presence: null = probing; true = aiti-git-ops answered; false = absent/disabled. */
+  engine: boolean | null;
+  /** Repo state: null = probing; false = not a git repo; true = available (the bar shows). */
   avail: boolean | null;
   refs: FolderGitRefs | null;
   /** Local refresh counter after an engine write / topic frame (appended to the /api/git/status
@@ -52,6 +56,7 @@ export interface FolderGit {
 }
 
 export function useFolderGit(root: string): FolderGit {
+  const [engine, setEngine] = useState<boolean | null>(null);
   const [avail, setAvail] = useState<boolean | null>(null);
   const [refs, setRefs] = useState<FolderGitRefs | null>(null);
   const [statusBump, setStatusBump] = useState(0);
@@ -62,6 +67,7 @@ export function useFolderGit(root: string): FolderGit {
   const probe = useCallback(async (cwd: string) => {
     const r = await api.refs(cwd);
     if (r.status === 200 && r.data?.ok !== false) {
+      setEngine(true);
       setAvail(true);
       setRefs({
         current: r.data.current ?? null,
@@ -70,19 +76,29 @@ export function useFolderGit(root: string): FolderGit {
         dirtyCount: r.data.dirtyCount ?? 0,
         dirtyFiles: r.data.dirtyFiles ?? [],
       });
+    } else if (r.status === 404) {
+      // Engine absent/disabled: hide the whole git surface.
+      setEngine(false);
+      setAvail(false);
+      setRefs(null);
+    } else if (r.status === 400) {
+      // Engine present, cwd is not a git repo → offer Init instead of hiding.
+      setEngine(true);
+      setAvail(false);
+      setRefs(null);
     } else {
-      // 404 = engine absent/disabled; 400 = not a git repo — both hide the whole bar
-      // (git-ops plan §4 ④)
+      setEngine(null);
       setAvail(false);
       setRefs(null);
     }
   }, [api]);
 
   useEffect(() => {
-    if (!root) { setAvail(null); setRefs(null); return; }
+    if (!root) { setEngine(null); setAvail(null); setRefs(null); return; }
     let cancelled = false;
+    setEngine(null);
     setAvail(null);
-    void probe(root).catch(() => { if (!cancelled) { setAvail(false); setRefs(null); } });
+    void probe(root).catch(() => { if (!cancelled) { setEngine(null); setAvail(false); setRefs(null); } });
     return () => { cancelled = true; };
   }, [root, probe]);
 
@@ -124,7 +140,7 @@ export function useFolderGit(root: string): FolderGit {
     setStatusBump((v) => v + 1);
     return r.status;
   }, [api, root, probe]);
-  return { avail, refs, statusBump, refresh, op, opPaths, ignoreAdd };
+  return { engine, avail, refs, statusBump, refresh, op, opPaths, ignoreAdd };
 }
 
 /* ── GitBar: the single-line toolbar above the changes section ── */
@@ -149,12 +165,57 @@ export function GitBar(p: {
   const [graphOpen, setGraphOpen] = useState(false);
   const [graphAnchor, setGraphAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
-  /** Sync confirm dialog: push / pull / diverged (pull-then-push) with the commit lists. */
-  const [syncOpen, setSyncOpen] = useState(false);
+  /** Sync confirm dialog: push / pull / diverged (pull-then-push) with the commit lists.
+   *  remote/branch set = opened from the remote dialog (scope = that remote/branch). */
+  const [syncTarget, setSyncTarget] = useState<{ remote?: string; branch?: string } | null>(null);
+  const [remoteOpen, setRemoteOpen] = useState(false);
+  const [initBusy, setInitBusy] = useState(false);
+  const [initErr, setInitErr] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const ab = git.refs?.aheadBehind ?? null;
+
+  /** Git Init: the only entry point for a non-repository root (user decision: root GitBar only). */
+  const doInit = useCallback(async () => {
+    if (initBusy) return;
+    const branch = await uiPrompt({
+      title: ct("git.initTitle"),
+      message: ct("git.initMessage", { path: root }),
+      placeholder: ct("git.initBranchPlaceholder"),
+      value: "",
+    });
+    if (branch === null) return;
+    setInitBusy(true);
+    setInitErr(null);
+    try {
+      const r = await api.init(root, branch.trim() ? { initialBranch: branch.trim() } : {});
+      if (r.status !== 200 || r.data?.ok === false) {
+        setInitErr(String(r.data?.error || "HTTP " + r.status));
+        return;
+      }
+      setToast(ct("git.initDone", { branch: String(r.data?.branch || "") }));
+      git.refresh();
+      p.onChanged?.();
+    } finally {
+      setInitBusy(false);
+    }
+  }, [initBusy, api, root, git, p]);
+
+  const askAiInit = useCallback(() => {
+    if (!initErr) return;
+    const text = buildGitOpsFailureText({ repo: root, action: "git init", error: initErr }, escalateLang(getLocale()));
+    if (!handoffToComposer(text, extSvc)) setToast(ct("git.aiHandoffFail"));
+  }, [initErr, root]);
+
+  const askAiRemote = useCallback((info: { error: string; action?: string; remote?: string; branch?: string }): boolean => {
+    const text = buildGitOpsFailureText({
+      repo: root, action: info.action || "git remote", remote: info.remote, branch: info.branch, error: info.error,
+    }, escalateLang(getLocale()));
+    const ok = handoffToComposer(text, extSvc);
+    if (!ok) setToast(ct("git.aiHandoffFail"));
+    return ok;
+  }, [root]);
 
   /** Sync from the confirm dialog: pull first (rebase + autostash when diverged — ff-only cannot
    *  merge), then push; a pull failure aborts before any push. Errors return to the dialog so
@@ -162,16 +223,21 @@ export function GitBar(p: {
   const runSyncPlan = useCallback(async (plan: SyncPlan): Promise<string | null> => {
     if (syncBusy) return null;
     setSyncBusy(true); setError(null);
+    const target = syncTarget;
+    const scope = target?.remote ? { remote: target.remote, branch: target.branch } : {};
     try {
       if (plan.pull) {
-        const r = await api.pull(root, plan.pull, { autoStash: true });
+        const r = await api.pull(root, plan.pull, { autoStash: true, ...scope });
         if (r.status !== 200) {
           const raw = r.data?.error ?? "HTTP " + r.status;
           return plan.pull === "rebase" ? raw + " " + ct("git.syncConflictHint") : raw;
         }
       }
       if (plan.push) {
-        const r = await api.push(root, {});
+        // Remote-scoped push always pushes HEAD to the named remote branch (works detached too).
+        const r = await api.push(root, target?.remote
+          ? { remote: target.remote, branch: target.branch, fromHead: true }
+          : {});
         if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
       }
       setToast(plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓");
@@ -181,7 +247,7 @@ export function GitBar(p: {
     } finally {
       setSyncBusy(false);
     }
-  }, [syncBusy, api, root, git, p.onChanged]);
+  }, [syncBusy, api, root, git, p.onChanged, syncTarget]);
 
   /** Force push (history rewrite): fetch first (the backup must capture the real upstream tip and
    *  --force-with-lease compares against it) → backup/<date> at the upstream tip → push the backup
@@ -189,17 +255,19 @@ export function GitBar(p: {
   const runForcePush = useCallback(async (backupName: string): Promise<string | null> => {
     if (syncBusy) return null;
     setSyncBusy(true); setError(null);
+    const remote = syncTarget?.remote || "origin";
+    const branch = syncTarget?.branch;
     try {
-      const f = await api.fetch(root, "origin");
+      const f = await api.fetch(root, remote);
       if (f.status !== 200) return f.data?.error ?? "HTTP " + f.status;
       const r0 = await api.refs(root);
-      const up = String(r0.data?.branchMeta?.[String(r0.data?.current || "")]?.up || "");
+      const up = branch ? `${remote}/${branch}` : String(r0.data?.branchMeta?.[String(r0.data?.current || "")]?.up || "");
       if (!up) return ct("git.forcePushNoUpstream");
       const mk = await api.branchCreate(root, backupName, up, false);
       if (mk.status !== 200) return mk.data?.error ?? "HTTP " + mk.status;
-      const bp = await api.push(root, { remote: "origin", branch: backupName });
+      const bp = await api.push(root, { remote, branch: backupName });
       if (bp.status !== 200) return bp.data?.error ?? "HTTP " + bp.status;
-      const fp = await api.push(root, { force: true });
+      const fp = await api.push(root, branch ? { remote, branch, force: true, fromHead: true } : { remote, force: true });
       if (fp.status !== 200) return fp.data?.error ?? "HTTP " + fp.status;
       setToast(ct("git.forcePushDone", { backup: backupName }));
       git.refresh();
@@ -208,9 +276,34 @@ export function GitBar(p: {
     } finally {
       setSyncBusy(false);
     }
-  }, [syncBusy, api, root, git, p.onChanged]);
+  }, [syncBusy, api, root, git, p.onChanged, syncTarget]);
 
-  if (git.avail !== true || !git.refs?.current) return null;
+  if (git.engine !== true) return null;
+  if (git.avail !== true) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "3px 10px", borderBottom: "1px solid var(--border)", fontSize: 11, minHeight: 28 }}>
+        <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: "var(--text-dim)" }}>Git</span>
+        <span style={{ color: "var(--text-dim)" }}>·</span>
+        <span style={{ color: "var(--text-muted)" }}>{ct("git.notRepo")}</span>
+        <span style={{ flex: 1 }} />
+        {initErr ? (
+          <span title={initErr} style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, color: "var(--text)", fontSize: 10, fontFamily: "var(--font-mono)" }}>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>⚠ {initErr}</span>
+            <button type="button" onClick={askAiInit} title={ct("git.aiHandoffTitle")}
+              style={{ flexShrink: 0, height: 20, padding: "0 7px", borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: "pointer",
+                background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)" }}>@ AI</button>
+          </span>
+        ) : null}
+        <button type="button" disabled={initBusy} onClick={() => void doInit()}
+          style={{ height: 22, padding: "0 9px", borderRadius: 5, fontSize: 11, fontWeight: 600, cursor: initBusy ? "not-allowed" : "pointer",
+            background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: initBusy ? 0.6 : 1 }}>
+          {initBusy ? ct("git.initRunning") : ct("git.initAction")}
+        </button>
+        {toast ? <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{toast}</span> : null}
+      </div>
+    );
+  }
+  if (!git.refs?.current) return null;
 
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 10px 3px", borderBottom: "1px solid var(--border)", fontSize: 11 }}>
@@ -236,11 +329,11 @@ export function GitBar(p: {
       </span>
       {/* SyncBar: ↑ahead ↓behind */}
       {ab && ab[0] > 0 ? (
-        <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => setSyncOpen(true)}
+        <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => setSyncTarget({})}
           style={syncBtnStyle()}>{ab[0]}<MiArrowUpSmall /></button>
       ) : null}
       {ab && ab[1] > 0 ? (
-        <button type="button" disabled={syncBusy} title={ct("git.pullTitle")} onClick={() => setSyncOpen(true)}
+        <button type="button" disabled={syncBusy} title={ct("git.pullTitle")} onClick={() => setSyncTarget({})}
           style={syncBtnStyle()}><MiArrowDownSmall />{ab[1]}</button>
       ) : null}
       {ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}>✓</span> : null}
@@ -289,6 +382,7 @@ export function GitBar(p: {
         onPlan={() => { git.refresh(); setPlanOpen(true); }}
         onChanges={() => p.onToggleChanges?.()}
         onCommit={() => { git.refresh(); setCommitOpen(true); }}
+        onRemotes={() => setRemoteOpen(true)}
         onRefresh={() => git.refresh()}
       />
       {/* Standalone graph view (menu-unify plan M2) — opened from the menu's Graph item */}
@@ -336,9 +430,16 @@ export function GitBar(p: {
       {planOpen ? (
         <CommitPlanDialog root={root} git={git} onClose={() => setPlanOpen(false)} />
       ) : null}
-      {syncOpen ? (
-        <SyncDialog root={root} onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncOpen(false)} />
+      {syncTarget ? (
+        <SyncDialog root={root} remote={syncTarget.remote} branch={syncTarget.branch}
+          onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncTarget(null)} />
       ) : null}
+      {/* Remote management: CRUD + fetch here; Pull/Push hand off to SyncDialog above. */}
+      <RemoteDialog apiUrl={apiUrl} cwd={root} open={remoteOpen} locale={getLocale()}
+        onClose={() => setRemoteOpen(false)}
+        onChanged={() => { git.refresh(); p.onChanged?.(); }}
+        onSync={(target) => { setRemoteOpen(false); setSyncTarget(target); }}
+        onAskAi={askAiRemote} />
     </div>
   );
 }

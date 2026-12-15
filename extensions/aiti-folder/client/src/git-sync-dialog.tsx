@@ -44,6 +44,10 @@ const EMPTY_SLICE: LogSlice = { lines: [], nextCursor: null };
 export function SyncDialog(p: {
   /** Repo cwd (root bar) or nested repo dir (nested bar). */
   root: string;
+  /** Remote scope (opened from the remote dialog): compare HEAD with <remote>/<branch>. */
+  remote?: string;
+  /** Remote branch name (defaults to the checked-out branch when attached). */
+  branch?: string;
   /** Runs the plan; resolves null on success or an error message (rendered inside the dialog). */
   onRun: (plan: SyncPlan) => Promise<string | null>;
   /** Force push (history rewrite): fetch → back up the upstream tip as `backupName` → force push.
@@ -67,23 +71,63 @@ export function SyncDialog(p: {
   const [error, setError] = useState<string | null>(null);
   const [handoffNote, setHandoffNote] = useState<string | null>(null);
   const [sha, setSha] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [fetching, setFetching] = useState(false);
+  /** Remote scope: <remote>/<branch> does not exist yet (first push). */
+  const [missingRef, setMissingRef] = useState(false);
 
   // Load refs (branch + upstream) then both slices — the exact sets the sync moves.
   useEffect(() => {
     let dead = false;
     void (async () => {
-      setLoading(true); setLoadErr(null); setAhead(EMPTY_SLICE); setBehind(EMPTY_SLICE);
+      setLoading(true); setLoadErr(null); setAhead(EMPTY_SLICE); setBehind(EMPTY_SLICE); setMissingRef(false);
+      // Remote scope: fetch first so the graph/confirm reflects the real remote tip (a pull would
+      // fetch anyway; confirming a stale graph would hide incoming commits).
+      if (p.remote) {
+        const f = await api.fetch(p.root, p.remote);
+        if (dead) return;
+        if (f.status !== 200) {
+          setLoadErr(String(f.data?.error ?? "HTTP " + f.status));
+          setLoading(false);
+          return;
+        }
+      }
       const r = await api.refs(p.root);
       if (dead) return;
       if (r.status !== 200) { setLoadErr(r.data?.error ?? "HTTP " + r.status); setLoading(false); return; }
       const d = r.data || {};
-      const branch = String(d.current || "");
-      const upstream = String(d.branchMeta?.[branch]?.up || "");
-      setMeta({ branch, upstream, repo: String(d.repo || p.root), ahead: d.aheadBehind?.[0] ?? 0, behind: d.aheadBehind?.[1] ?? 0 });
-      if (!branch || !upstream) { setLoading(false); return; }
+      const current = String(d.current || "");
+      const target = String(p.branch || (d.detached ? "" : current) || "");
+      const repo = String(d.repo || p.root);
+      if (p.remote && !target) {
+        setMeta({ branch: d.detached ? "HEAD" : current, upstream: "", repo, ahead: 0, behind: 0 });
+        setLoadErr(ct("git.remoteBranchRequired"));
+        setLoading(false);
+        return;
+      }
+      const upstream = p.remote ? `${p.remote}/${target}` : String(d.branchMeta?.[current]?.up || "");
+      let ahead = d.aheadBehind?.[0] ?? 0;
+      let behind = d.aheadBehind?.[1] ?? 0;
+      let missing = false;
+      if (p.remote) {
+        const ab = await api.aheadBehind(p.root, upstream, { missingOk: true });
+        if (dead) return;
+        if (ab.status !== 200) {
+          setMeta({ branch: d.detached ? "HEAD" : current, upstream, repo, ahead: 0, behind: 0 });
+          setLoadErr(ab.status === 404 ? ct("git.remoteRefMissing", { ref: upstream }) : String(ab.data?.error ?? "HTTP " + ab.status));
+          setLoading(false);
+          return;
+        }
+        ahead = ab.data?.ahead ?? 0;
+        behind = ab.data?.behind ?? 0;
+        missing = !!ab.data?.missing;
+        setMissingRef(missing);
+      }
+      setMeta({ branch: d.detached ? "HEAD" : current, upstream, repo, ahead, behind });
+      if (!upstream) { setLoading(false); return; }
       const [ga, gb] = await Promise.all([
-        api.log(p.root, 0, { ref: upstream + "..HEAD" }),
-        api.log(p.root, 0, { ref: "HEAD.." + upstream }),
+        api.log(p.root, 0, { ref: missing ? "HEAD" : upstream + "..HEAD" }),
+        missing ? Promise.resolve({ status: 200, data: { lines: [], nextCursor: null } }) : api.log(p.root, 0, { ref: "HEAD.." + upstream }),
       ]);
       if (dead) return;
       const err = ga.status !== 200 ? ga.data?.error : gb.status !== 200 ? gb.data?.error : null;
@@ -101,19 +145,30 @@ export function SyncDialog(p: {
       setLoading(false);
     });
     return () => { dead = true; };
-  }, [api, p.root]);
+  }, [api, p.root, p.remote, p.branch, reload]);
 
   const loadMore = useCallback(async (side: "ahead" | "behind") => {
     const up = meta?.upstream;
     const cur = side === "ahead" ? ahead : behind;
     if (!up || cur.nextCursor == null) return;
-    const ref = side === "ahead" ? up + "..HEAD" : "HEAD.." + up;
+    const ref = side === "ahead" ? (missingRef ? "HEAD" : up + "..HEAD") : "HEAD.." + up;
     const g = await api.log(p.root, cur.nextCursor, { ref });
     if (g.status !== 200) return;
     const add = { lines: g.data?.lines ?? [], nextCursor: g.data?.nextCursor ?? null };
     if (side === "ahead") setAhead((prev) => ({ lines: [...prev.lines, ...add.lines], nextCursor: add.nextCursor }));
     else setBehind((prev) => ({ lines: [...prev.lines, ...add.lines], nextCursor: add.nextCursor }));
-  }, [api, p.root, meta?.upstream, ahead, behind]);
+  }, [api, p.root, meta?.upstream, ahead, behind, missingRef]);
+
+  /** Remote scope only: fetch the selected remote after a missing/stale remote-tracking ref. */
+  const doFetch = useCallback(() => {
+    if (!p.remote || fetching) return;
+    setFetching(true);
+    void api.fetch(p.root, p.remote).then((r: { status: number; data: any }) => {
+      setFetching(false);
+      if (r.status !== 200) setLoadErr(r.data?.error ?? "HTTP " + r.status);
+      else { setLoadErr(null); setReload((v) => v + 1); }
+    }, (e: unknown) => { setFetching(false); setLoadErr(e instanceof Error ? e.message : String(e)); });
+  }, [api, p.remote, p.root, fetching]);
 
   const aheadRows = useMemo(() => assignLanes(parseGraphRows(ahead.lines)), [ahead.lines]);
   const behindRows = useMemo(() => assignLanes(parseGraphRows(behind.lines)), [behind.lines]);
@@ -177,7 +232,7 @@ export function SyncDialog(p: {
       danger: true,
     }).then((ok) => {
       if (!ok) return;
-      attemptedRef.current = `git fetch origin; git branch ${backup} <upstream>; git push origin ${backup}; git push --force-with-lease`;
+      attemptedRef.current = `git fetch ${p.remote || "origin"}; git branch ${backup} ${meta?.upstream || "<upstream>"}; git push ${p.remote || "origin"} ${backup}; git push --force-with-lease`;
       setRunning("force"); setError(null); setHandoffNote(null);
       void p.onForce(backup).then((err) => {
         if (err) { setError(err); setRunning(null); return; }
@@ -279,6 +334,9 @@ export function SyncDialog(p: {
         <div style={{ padding: "8px 12px 4px", fontSize: 11.5, color: "var(--text)", flexShrink: 0 }}>
           {subtitle}
         </div>
+        {missingRef ? (
+          <div style={{ padding: "0 12px 4px", fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{ct("git.newRemoteBranchHint", { ref: meta?.upstream || "" })}</div>
+        ) : null}
         {behindCount > 0 ? (
           <div style={{ padding: "0 12px 4px", fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{ct("git.forcePushHint")}</div>
         ) : null}
@@ -287,7 +345,16 @@ export function SyncDialog(p: {
           {loading ? (
             <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushListLoading")}</div>
           ) : loadErr ? (
-            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-muted)", overflowWrap: "anywhere" as const }}>⚠ {ct("git.pushListFail")}：{loadErr}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-muted)", overflowWrap: "anywhere" as const, display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <span style={{ flex: 1, minWidth: 0 }}>⚠ {ct("git.pushListFail")}：{loadErr}</span>
+              {p.remote ? (
+                <button type="button" disabled={fetching} onClick={doFetch}
+                  style={{ flexShrink: 0, height: 20, padding: "0 7px", borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: fetching ? "not-allowed" : "pointer",
+                    background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)", opacity: fetching ? 0.6 : 1 }}>
+                  {fetching ? ct("git.fetching") : ct("git.fetchFirst")}
+                </button>
+              ) : null}
+            </div>
           ) : !meta?.upstream ? (
             <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushNoUpstream")}</div>
           ) : behindCount === 0 && aheadCount === 0 ? (

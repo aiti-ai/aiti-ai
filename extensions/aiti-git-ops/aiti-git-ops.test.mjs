@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const { default: ext } = await import("./index.ts");
-const { parseStatusZ } = await import("./git-engine.ts");
+const { parseStatusZ, parseRemoteV, redactUrl } = await import("./git-engine.ts");
 
 const WIN = process.platform === "win32"; // Windows 文件名禁 \n 与 " 与 >——异常名套件降子集
 const tmp = mkdtempSync(join(tmpdir(), "git-ops-"));
@@ -838,5 +838,231 @@ test("push: 分叉被拒 → force-with-lease 覆盖（fetch 后），备份分�
   assert.equal(g(["rev-parse", "refs/remotes/origin/main"]).trim(), rewritten);
   // The dropped upstream commit is recoverable from the pushed backup branch.
   assert.equal(g(["rev-parse", "refs/remotes/origin/backup/2026-12-12-0751"]).trim(), upstreamTip);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ── init / remote / snapshot / ahead-behind ────────────────────────────────
+
+const gitAt = (dir, args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+function initRepo(dir, branch = "main") {
+  mkdirSync(dir, { recursive: true });
+  gitAt(dir, ["init", "-q"]);
+  gitAt(dir, ["symbolic-ref", "HEAD", "refs/heads/" + branch]);
+  gitAt(dir, ["config", "user.email", "t@t.local"]);
+  gitAt(dir, ["config", "user.name", "t"]);
+}
+function commitFile(dir, rel, content, msg) {
+  writeFileSync(join(dir, rel), content);
+  gitAt(dir, ["add", "-A"]);
+  gitAt(dir, ["commit", "-qm", msg]);
+}
+
+test("init：新目录可初始化 / 指定分支 / 仓库内或已有 .git 均 409", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-init-"));
+  const a = join(dir, "a");
+  mkdirSync(a, { recursive: true });
+  const r1 = await call(["git", "init"], { cwd: a });
+  assert.equal(r1.status, 200);
+  assert.ok(existsSync(join(a, ".git")));
+  assert.ok(r1.body.branch);
+  assert.equal((await call(["git", "init"], { cwd: a })).status, 409);
+
+  const b = join(dir, "b");
+  mkdirSync(b, { recursive: true });
+  const rb = await call(["git", "init"], { cwd: b, initialBranch: "trunk" });
+  assert.equal(rb.status, 200);
+  assert.equal(gitAt(b, ["symbolic-ref", "--short", "HEAD"]).trim(), "trunk");
+
+  const inside = join(dir, "inside");
+  initRepo(inside);
+  const sub = join(inside, "sub");
+  mkdirSync(sub);
+  assert.equal((await call(["git", "init"], { cwd: sub })).status, 409);
+
+  const broken = join(dir, "broken");
+  mkdirSync(join(broken, ".git"), { recursive: true });
+  assert.equal((await call(["git", "init"], { cwd: broken })).status, 409);
+
+  assert.equal((await call(["git", "init"], { cwd: "relative/dir" })).status, 400);
+
+  const bare = join(dir, "bare.git");
+  execFileSync("git", ["init", "--bare", "-q", bare]);
+  assert.equal((await call(["git", "init"], { cwd: bare })).status, 409);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("remote：add/list/set-url/rename/remove + URL 校验 + CRLF/多 URL + 凭据脱敏", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-remote-"));
+  initRepo(dir);
+  commitFile(dir, "a.txt", "a\n", "c1");
+  const tokenUrl = "https://user:sekret-token@example.com/repo.git";
+  assert.equal((await call(["git", "remote", "add"], { cwd: dir, name: "origin", url: tokenUrl })).status, 200);
+  const l1 = await call(["git", "remote", "list"], { cwd: dir });
+  assert.equal(l1.status, 200);
+  assert.equal(l1.body.remotes[0].name, "origin");
+  assert.equal(l1.body.remotes[0].fetchUrl, tokenUrl);
+
+  assert.equal((await call(["git", "remote", "add"], { cwd: dir, name: "origin", url: "https://x/y.git" })).status, 409);
+  assert.equal((await call(["git", "remote", "add"], { cwd: dir, name: "evil", url: 'ext::sh -c "echo pwned"' })).status, 400);
+  assert.equal((await call(["git", "remote", "add"], { cwd: dir, name: "dash", url: "-oops" })).status, 400);
+
+  assert.equal((await call(["git", "remote", "set-url"], { cwd: dir, name: "origin", url: "https://example.com/new.git" })).status, 200);
+  assert.equal((await call(["git", "remote", "set-url"], { cwd: dir, name: "origin", url: "git@example.com:push.git", push: true })).status, 200);
+  const l2 = await call(["git", "remote", "list"], { cwd: dir });
+  assert.equal(l2.body.remotes[0].fetchUrl, "https://example.com/new.git");
+  assert.equal(l2.body.remotes[0].pushUrl, "git@example.com:push.git");
+
+  assert.equal((await call(["git", "remote", "rename"], { cwd: dir, name: "origin", newName: "upstream" })).status, 200);
+  assert.equal((await call(["git", "remote", "list"], { cwd: dir })).body.remotes[0].name, "upstream");
+  assert.equal((await call(["git", "remote", "remove"], { cwd: dir, name: "upstream" })).status, 200);
+  assert.equal((await call(["git", "remote", "list"], { cwd: dir })).body.remotes.length, 0);
+  assert.equal((await call(["git", "remote", "remove"], { cwd: dir, name: "nope" })).status, 404);
+
+  const parsed = parseRemoteV("origin\thttps://a (fetch)\r\norigin\thttps://b (fetch)\r\norigin\thttps://p (push)\r\n");
+  assert.deepEqual(parsed, [{ name: "origin", fetchUrls: ["https://a", "https://b"], pushUrls: ["https://p"] }]);
+  assert.equal(redactUrl(tokenUrl), "https://user:***@example.com/repo.git");
+  assert.equal(redactUrl("https://token@example.com/repo.git"), "https://***@example.com/repo.git");
+
+  const audit = readFileSync(join(configDir, "state", "aiti-git-ops", "git-ops.jsonl"), "utf8");
+  assert.ok(!audit.includes("sekret-token"), "audit log redacts credentials");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("ahead-behind：正常计数 / unborn HEAD 退化 / 不存在 ref 404", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-ab-"));
+  initRepo(dir);
+  commitFile(dir, "a.txt", "1\n", "c1");
+  gitAt(dir, ["branch", "base", "HEAD"]);
+  commitFile(dir, "a.txt", "2\n", "c2");
+  const r1 = await call(["git", "ahead-behind"], { cwd: dir, ref: "base" });
+  assert.equal(r1.status, 200);
+  assert.deepEqual([r1.body.ahead, r1.body.behind], [1, 0]);
+  gitAt(dir, ["checkout", "-q", "base"]);
+  commitFile(dir, "b.txt", "b\n", "side");
+  const r2 = await call(["git", "ahead-behind"], { cwd: dir, ref: "main" });
+  assert.deepEqual([r2.body.ahead, r2.body.behind], [1, 1]);
+  assert.equal((await call(["git", "ahead-behind"], { cwd: dir, ref: "no-such-ref" })).status, 404);
+  const miss = await call(["git", "ahead-behind"], { cwd: dir, ref: "origin/no-such", missingOk: true });
+  assert.equal(miss.status, 200);
+  assert.equal(miss.body.missing, true);
+  assert.ok(miss.body.ahead >= 1);
+  assert.equal(miss.body.behind, 0);
+
+  const unborn = join(dir, "unborn");
+  initRepo(unborn);
+  gitAt(unborn, ["remote", "add", "origin", dir]);
+  gitAt(unborn, ["fetch", "-q", "origin"]);
+  const r3 = await call(["git", "ahead-behind"], { cwd: unborn, ref: "origin/base" });
+  assert.equal(r3.status, 200);
+  assert.equal(r3.body.ahead, 0);
+  assert.ok(r3.body.behind >= 1);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("pull 快照：dirty → 隐藏 ref 可恢复；成功后收敛为 1；失败保留现场", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-snap-"));
+  const up = join(dir, "up.git");
+  execFileSync("git", ["init", "--bare", "-q", up]);
+  execFileSync("git", ["--git-dir", up, "symbolic-ref", "HEAD", "refs/heads/main"]);
+  const seed = join(dir, "seed");
+  initRepo(seed);
+  commitFile(seed, "f.txt", "base\n", "c1");
+  gitAt(seed, ["remote", "add", "origin", up]);
+  gitAt(seed, ["push", "-q", "-u", "origin", "main"]);
+  const w = join(dir, "w");
+  execFileSync("git", ["clone", "-q", up, w]);
+  gitAt(w, ["config", "user.email", "t@t.local"]);
+  gitAt(w, ["config", "user.name", "t"]);
+  const refs = () => gitAt(w, ["for-each-ref", "--format=%(refname)", "refs/aiti/git-ops/backup/"]).trim().split("\n").filter(Boolean);
+
+  writeFileSync(join(w, "f.txt"), "dirty\n");
+  writeFileSync(join(w, "u.txt"), "untracked\n");
+  const r1 = await call(["git", "pull"], { cwd: w, remote: "origin", branch: "main", mode: "ff-only" });
+  assert.equal(r1.status, 200);
+  assert.ok(r1.body.backup?.ref, "dirty pull creates a snapshot ref");
+  assert.equal(gitAt(w, ["show", r1.body.backup.ref + ":f.txt"]), "dirty\n");
+  assert.equal(refs().length, 1);
+
+  gitAt(w, ["checkout", "--", "f.txt"]); // clean the tracked change; u.txt stays untracked
+  const r2 = await call(["git", "pull"], { cwd: w, remote: "origin", branch: "main", mode: "ff-only" });
+  assert.equal(r2.status, 200);
+  assert.equal(r2.body.backup?.ref, null, "clean worktree: HEAD is the snapshot");
+  assert.equal(refs().length, 1, "successful pull keeps one snapshot");
+
+  writeFileSync(join(w, "f.txt"), "local\n");
+  gitAt(w, ["commit", "-aqm", "local"]);
+  const other = join(dir, "o");
+  execFileSync("git", ["clone", "-q", up, other]);
+  gitAt(other, ["config", "user.email", "t@t.local"]);
+  gitAt(other, ["config", "user.name", "t"]);
+  writeFileSync(join(other, "f.txt"), "remote\n");
+  gitAt(other, ["commit", "-aqm", "remote"]);
+  gitAt(other, ["push", "-q", "origin", "main"]);
+  writeFileSync(join(w, "f.txt"), "dirty-before-failure\n");
+  const r3 = await call(["git", "pull"], { cwd: w, remote: "origin", branch: "main", mode: "rebase", autoStash: true });
+  assert.equal(r3.status, 500);
+  assert.match(String(r3.body?.error || ""), /pull 失败/);
+  const kept = refs();
+  assert.ok(kept.length >= 1, "failed pull keeps its snapshot");
+  const newest = kept.sort().at(-1);
+  assert.ok(gitAt(w, ["show", newest + ":f.txt"]).includes("dirty-before-failure"));
+  try { gitAt(w, ["rebase", "--abort"]); } catch { /* no rebase in progress */ }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("detached：pull 前建 backup/detached-*，push 用 HEAD:<branch>", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-det-"));
+  const bare = join(dir, "origin.git");
+  execFileSync("git", ["init", "--bare", "-q", bare]);
+  const w = join(dir, "w");
+  initRepo(w);
+  commitFile(w, "f.txt", "1\n", "c1");
+  gitAt(w, ["remote", "add", "origin", bare]);
+  gitAt(w, ["push", "-q", "-u", "origin", "main"]);
+  gitAt(w, ["checkout", "-q", "--detach", "HEAD"]);
+  const old = gitAt(w, ["rev-parse", "HEAD"]).trim();
+  const r = await call(["git", "pull"], { cwd: w, remote: "origin", branch: "main", mode: "ff-only" });
+  assert.equal(r.status, 200);
+  const b = r.body.backup?.detachedBranch;
+  assert.ok(b && b.startsWith("backup/detached-"));
+  assert.equal(gitAt(w, ["rev-parse", b]).trim(), old);
+
+  writeFileSync(join(w, "g.txt"), "2\n");
+  gitAt(w, ["add", "-A"]);
+  gitAt(w, ["commit", "-qm", "c2"]);
+  const newHead = gitAt(w, ["rev-parse", "HEAD"]).trim();
+  const pushed = await call(["git", "push"], { cwd: w, remote: "origin", branch: "pushed", fromHead: true });
+  assert.equal(pushed.status, 200);
+  assert.equal(gitAt(bare, ["rev-parse", "refs/heads/pushed"]).trim(), newHead);
+
+  // Without fromHead, an explicit branch keeps local-branch semantics even when detached
+  // (the force-push backup branch path relies on it).
+  gitAt(w, ["branch", "local-backup", old]);
+  const bpush = await call(["git", "push"], { cwd: w, remote: "origin", branch: "local-backup" });
+  assert.equal(bpush.status, 200);
+  assert.equal(gitAt(bare, ["rev-parse", "refs/heads/local-backup"]).trim(), old);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("push：按目标分支判断 upstream（当前分支有 upstream 时也正确 -u）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-push-"));
+  const bare = join(dir, "origin.git");
+  execFileSync("git", ["init", "--bare", "-q", bare]);
+  const w = join(dir, "w");
+  initRepo(w);
+  commitFile(w, "f.txt", "1\n", "c1");
+  gitAt(w, ["remote", "add", "origin", bare]);
+  gitAt(w, ["push", "-q", "-u", "origin", "main"]);
+  gitAt(w, ["branch", "other"]);
+  const r = await call(["git", "push"], { cwd: w, remote: "origin", branch: "other" });
+  assert.equal(r.status, 200);
+  assert.equal(gitAt(w, ["for-each-ref", "--format=%(upstream:short)", "refs/heads/other"]).trim(), "origin/other");
+  assert.equal(gitAt(bare, ["rev-parse", "refs/heads/other"]).trim(), gitAt(w, ["rev-parse", "other"]).trim());
+
+  // fromHead: push HEAD to a differently named remote branch without touching tracking config
+  const headTarget = await call(["git", "push"], { cwd: w, remote: "origin", branch: "head-target", fromHead: true });
+  assert.equal(headTarget.status, 200);
+  assert.equal(gitAt(bare, ["rev-parse", "refs/heads/head-target"]).trim(), gitAt(w, ["rev-parse", "HEAD"]).trim());
+  assert.equal(gitAt(w, ["for-each-ref", "--format=%(upstream:short)", "refs/heads/main"]).trim(), "origin/main");
   rmSync(dir, { recursive: true, force: true });
 });

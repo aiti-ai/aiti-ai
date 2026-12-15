@@ -81,6 +81,7 @@
     "./git-ops-client/graph-lanes": "./git-ops-client/graph-lanes.mjs",
     "./git-ops-client/graph-view": "./git-ops-client/graph-view.tsx",
     "./git-ops-client/i18n": "./git-ops-client/i18n.mjs",
+    "./git-ops-client/remote-dialog": "./git-ops-client/remote-dialog.tsx",
     "./pty-bun": "./pty-bun.ts"
   },
   "license": "MIT",
