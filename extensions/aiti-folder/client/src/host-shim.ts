@@ -96,6 +96,7 @@ export const useLayoutEffect = (fn: () => unknown, deps?: unknown[]) => c<(...a:
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
 export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useCallback")(fn, deps);
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);
+export const useSyncExternalStore = <T>(sub: () => () => void, get: () => T, getServer?: () => T) => c<(...a: unknown[]) => T>("useSyncExternalStore")(sub, get, getServer);
 
 // ---------- 宿主工具委托（按需增删） ----------
 /** apiUrl(p)：把相对路径拼成当前 basePath 下的完整 API URL（多实例 /dev 前缀安全）。 */
