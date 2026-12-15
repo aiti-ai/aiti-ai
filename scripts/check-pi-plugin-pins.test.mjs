@@ -1,10 +1,10 @@
 // Tests for scripts/check-pi-plugin-pins.mjs — pure decision table + pack closure.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findBrokenImports, parseArgs, planUpdates, resolveRegistry, semverCmp } from "./check-pi-plugin-pins.mjs";
+import { findBrokenImports, parseArgs, planUpdates, planVendorPins, resolveRegistry, semverCmp, vendorPins } from "./check-pi-plugin-pins.mjs";
 
 const reg = (versions, latest) => ({ versions: new Set(versions), latest, tarballs: new Map() });
 
@@ -150,4 +150,43 @@ test("findBrokenImports: bare package specifiers and binary files are ignored", 
     { path: "dist/bin.js", text: null },
   ];
   assert.deepEqual(findBrokenImports(files), []);
+});
+
+test("vendorPins scans extensions/*/vendor/*/package.json", () => {
+  const root = mkdtempSync(join(tmpdir(), "pins-vendor-"));
+  mkdirSync(join(root, "extensions", "ext-a", "vendor", "pkg-a"), { recursive: true });
+  writeFileSync(join(root, "extensions", "ext-a", "vendor", "pkg-a", "package.json"), JSON.stringify({ name: "@x/a", version: "1.2.3" }));
+  mkdirSync(join(root, "extensions", "ext-a", "vendor", "assets"), { recursive: true });
+  try {
+    const pins = vendorPins(root);
+    assert.equal(pins.length, 1);
+    assert.deepEqual([pins[0].owner, pins[0].pkg, pins[0].version], ["ext-a", "@x/a", "1.2.3"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("planVendorPins: unpublished pin and stale copy are errors, matching copy is ok", () => {
+  const registry = new Map([
+    ["@x/a", reg(["1.2.3", "1.2.4"], "1.2.4")],
+    ["@x/b", reg(["2.0.0"], "2.0.0")],
+    ["@x/c", reg(["3.0.0"], "3.0.0")],
+  ]);
+  const local = new Map([["@x/a", "1.2.4"], ["@x/b", "2.0.0"]]);
+  const rows = planVendorPins([
+    { owner: "e1", pkg: "@x/a", version: "1.2.3" }, // published but behind the source
+    { owner: "e2", pkg: "@x/b", version: "2.0.1" }, // never published
+    { owner: "e3", pkg: "@x/b", version: "2.0.0" }, // matches the source
+    { owner: "e4", pkg: "@x/c", version: "3.0.0" }, // no local source to compare
+  ], registry, local);
+  assert.deepEqual(rows.map((r) => r.status), ["stale", "unpublished", "ok", "ok"]);
+});
+
+test("planVendorPins: registry lookup failure is reported, not silently ok", () => {
+  const rows = planVendorPins(
+    [{ owner: "e", pkg: "@x/a", version: "1.0.0" }],
+    new Map([["@x/a", { error: "boom", versions: new Set(), latest: null, tarballs: new Map() }]]),
+    new Map(),
+  );
+  assert.equal(rows[0].status, "unknown");
 });
