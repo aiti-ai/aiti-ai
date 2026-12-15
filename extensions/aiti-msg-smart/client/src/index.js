@@ -1810,7 +1810,9 @@ export default function register(ctx) {
     // ── 跨扩展出口：本弹层引擎对外部容器开放（aiti-editor markdown 预览等）──
     // 调用方自带 info：{ text, element, doc, win, setInline, close, paragraphId, ... }；
     // doc/win 指向自己的文档时弹层渲染进该文档（坐标/滚动/层叠自洽），缺省顶层。
-    // 可选：float（非行级也浮层）/ decorateQuote（引用加前缀）/ caps（能力裁剪）。
+    // Optional: float (show as a floating layer even for non-line blocks) / decorateQuote
+    // (prefix quoted text) / caps (capability trimming) / layerHost (element the selection
+    // card mounts into; a container floating above an anchor window passes that window).
     try {
       ctx.registerExtService?.("aiti-msg-smart.popover", {
         version: 1,
@@ -1958,7 +1960,10 @@ export default function register(ctx) {
     layer.style.zIndex = "300";
     layer.style.maxWidth = "calc(100vw - 16px)";
     layer.style.pointerEvents = "none";
-    (rcx.doc || document).body.appendChild(layer);
+    // External containers that float above an anchor window pass their own layerHost:
+    // the card must live inside that window's stacking context (the host raises it far
+    // above any fixed z-index a body-level card could use).
+    ((ext && ext.layerHost) || (rcx.doc || document).body).appendChild(layer);
     selectionState.layer = layer;
     selectionState.range = range ? range.cloneRange() : null; // rect mode (cross-origin) has no Range
     selectionState.pid = "selection:" + (++lineClickSeq);
