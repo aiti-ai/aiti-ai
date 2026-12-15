@@ -84,6 +84,7 @@ import {
 } from "@/lib/extension-ui-queue";
 import {
   shouldShowScrollToLatest,
+  STEP_FOLLOW_TOP_OFFSET,
 } from "@/lib/chat-lazy-load";
 import {
   INITIAL_STREAMING_STATE,
@@ -1521,10 +1522,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (lastMsgBottom > container.clientHeight - 16) {
       const lastMsgAbs =
         end.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - spacerH;
-      // Land the last message 120px below the top of the viewport: a little
-      // history stays visible above, the lower area refills with output
-      // before the next step.
-      const target = Math.max(0, lastMsgAbs - 120);
+      // Land the last message STEP_FOLLOW_TOP_OFFSET below the top of the
+      // viewport: history stays visible above, the lower area refills with
+      // output before the next step.
+      const target = Math.max(0, lastMsgAbs - STEP_FOLLOW_TOP_OFFSET);
       ignoreProgrammaticScrollUntilRef.current = Date.now() + 1200;
       container.scrollTo({ top: target, behavior: "instant" });
     }
@@ -6738,7 +6739,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (pendingScrollToUserRef.current) return;
     // While the agent is idle, the settling scroll is owned by the messages/length useLayoutEffect → scrollToBottom
     // (smooth scroll to the bottom); do not step here, to avoid racing the scroll-to-bottom (and to avoid stepping
-    // a just-opened session's initial load to the 120px position).
+    // a just-opened session's initial load to the STEP_FOLLOW_TOP_OFFSET position).
     if (!agentRunningRef.current) return;
     scheduleFollowStep();
   }, [streamState, messages, scheduleFollowStep]);

@@ -988,7 +988,12 @@ test("applies the running eye-room padding in the same commit as the send jump",
     source.indexOf("const markUserScrollIntent"),
   );
   // (1) render-time derivation (do not regress to effect+state — that would reintroduce the race)
-  assert.match(chatWindowSource, /const bottomEyeRoom = agentRunning\s*\?\s*Math\.max\(0, scrollViewportH - 120 - bottomComposerHeight\)\s*:\s*0;/);
+  assert.match(chatWindowSource, /const bottomEyeRoom = agentRunning\s*\?\s*Math\.max\(0, scrollViewportH - STEP_FOLLOW_TOP_OFFSET - bottomComposerHeight\)\s*:\s*0;/);
+  // Both sides of the geometry read the one constant from lib/chat-lazy-load: a literal
+  // on either side drifts and silently makes the step target unreachable.
+  assert.match(source, /const target = Math\.max\(0, lastMsgAbs - STEP_FOLLOW_TOP_OFFSET\);/);
+  assert.match(source, /STEP_FOLLOW_TOP_OFFSET,\n\} from "@\/lib\/chat-lazy-load";/);
+  assert.match(chatWindowSource, /STEP_FOLLOW_TOP_OFFSET,\n  VISIBLE_PAGE_SIZE,/);
   assert.doesNotMatch(chatWindowSource, /setBottomEyeRoom/);
   assert.doesNotMatch(chatWindowSource, /\[agentRunning, scrollViewportH, scReady, bottomComposerHeight, loading, error\]/);
   // (2) the jump clears the press guard (before scrollTo), so the post-send compensating step is no longer silently skipped
