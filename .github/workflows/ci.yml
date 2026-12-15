@@ -29,6 +29,10 @@ jobs:
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test
+      # Pi plugin pins are written into every user's settings.json; a pin that is not
+      # on the registry can never install. Also checks the vendored copies extensions
+      # declare at startup (needs the network: public npmjs).
+      - run: node scripts/check-pi-plugin-pins.mjs
 
   # Bun is a supported runtime (docs/bun-runtime-support-plan.md): the terminal shim and the
   # runtime probe are the only Bun-only code paths; the shim re-exports the shared

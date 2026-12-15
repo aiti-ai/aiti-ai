@@ -233,19 +233,65 @@ export function localPackageDirs(root = PLUGIN_ROOT) {
   return out;
 }
 
+/**
+ * Pins declared by vendored plugin copies: extensions/<ext>/vendor/<pkg>/package.json.
+ * Extensions write these versions into the user's settings.json at startup, so a
+ * vendored pin has the same "must exist on the registry" contract as the manifest.
+ */
+export function vendorPins(root = REPO) {
+  const out = [];
+  let exts = [];
+  try { exts = readdirSync(join(root, "extensions"), { withFileTypes: true }); } catch { return out; }
+  for (const ext of exts) {
+    if (!ext.isDirectory()) continue;
+    const vendorRoot = join(root, "extensions", ext.name, "vendor");
+    let dirs = [];
+    try { dirs = readdirSync(vendorRoot, { withFileTypes: true }); } catch { continue; }
+    for (const dir of dirs) {
+      if (!dir.isDirectory()) continue;
+      const file = join(vendorRoot, dir.name, "package.json");
+      try {
+        const pkg = JSON.parse(readFileSync(file, "utf8"));
+        if (typeof pkg.name === "string" && typeof pkg.version === "string") {
+          out.push({ owner: ext.name, pkg: pkg.name, version: pkg.version, path: file });
+        }
+      } catch { /* not a package */ }
+    }
+  }
+  return out;
+}
+
+/**
+ * Decision table for vendored pins. status: ok | unpublished | stale | unknown.
+ * stale = the copy differs from the source package in pi-plugins (bump without sync).
+ */
+export function planVendorPins(pins, registryInfo, localVersions) {
+  return (pins || []).map((p) => {
+    const info = registryInfo.get(p.pkg);
+    const local = localVersions.get(p.pkg) || null;
+    const published = info ? info.versions.has(p.version) : null;
+    let status = "ok";
+    if (info?.error) status = "unknown";
+    else if (published === false) status = "unpublished";
+    else if (local && local !== p.version) status = "stale";
+    return { ...p, local, latest: info?.latest || null, status };
+  });
+}
+
 // ---------------------------------------------------------------- reporting
 
-const ICON = { ok: "=", drift: "~", unpublished: "!", "pending-release": "^", "local-stale": ">", unknown: "?" };
+const ICON = { ok: "=", drift: "~", unpublished: "!", "pending-release": "^", "local-stale": ">", stale: "~", unknown: "?" };
 const LABEL = {
   ok: "up to date",
   drift: "drift (pin != newest installable)",
   unpublished: "pin is NOT on the registry",
   "pending-release": "local version ahead of the registry — publish first",
   "local-stale": "repo version behind the registry (uncommitted publish bump)",
+  stale: "vendored copy differs from the source package",
   unknown: "registry lookup failed",
 };
 
-export function formatReport(rows, packProblems) {
+export function formatReport(rows, packProblems, vendorRows = []) {
   const lines = [];
   for (const r of rows) {
     const detail = [
@@ -255,6 +301,9 @@ export function formatReport(rows, packProblems) {
       r.auto ? "" : "manual",
     ].filter(Boolean).join(" · ");
     lines.push(`${ICON[r.status] || "?"} ${r.pkg.padEnd(30)} ${LABEL[r.status] || r.status} — ${detail}`);
+  }
+  for (const v of vendorRows) {
+    lines.push(`${ICON[v.status] || "?"} vendor ${v.pkg} ${LABEL[v.status] || v.status} (${v.owner}) — pin ${v.version} · latest ${v.latest ?? "-"} · source ${v.local ?? "-"}`);
   }
   for (const p of packProblems) {
     lines.push(`! ${p.pkg}: packed import escapes the tarball — ${p.file} → "${p.spec}" (missing ${p.resolved})`);
@@ -273,10 +322,13 @@ async function main() {
   const manifest = JSON.parse(readFileSync(MANIFEST, "utf8"));
   const plugins = Array.isArray(manifest.plugins) ? manifest.plugins : [];
   const registry = resolveRegistry(args.target);
-  const registryInfo = await loadRegistryInfo(registry, plugins.map((p) => p.pkg));
+  const vendored = vendorPins();
+  const names = [...new Set([...plugins.map((p) => p.pkg), ...vendored.map((v) => v.pkg)])];
+  const registryInfo = await loadRegistryInfo(registry, names);
   const local = localPackageDirs();
   const localVersions = new Map([...local].map(([name, info]) => [name, info.version]));
   const rows = planUpdates(plugins, registryInfo, localVersions);
+  const vendorRows = planVendorPins(vendored, registryInfo, localVersions);
 
   // Packed-import closure for every plugin that lives in this repo.
   const packProblems = [];
@@ -291,11 +343,12 @@ async function main() {
     for (const p of findBrokenImports(packed.files)) packProblems.push({ pkg: r.pkg, ...p });
   }
 
-  const hardErrors = rows.filter((r) => r.status === "unpublished")
-    .concat(rows.filter((r) => r.status === "unknown"));
+  const hardErrors = rows.filter((r) => r.status === "unpublished" || r.status === "unknown")
+    .concat(vendorRows.filter((v) => v.status === "unpublished" || v.status === "unknown"));
   // local-stale is an observation about the committed version, not a manifest defect:
   // it never blocks a release gate.
-  const warnings = rows.filter((r) => r.status === "drift" || r.status === "pending-release");
+  const warnings = rows.filter((r) => r.status === "drift" || r.status === "pending-release")
+    .concat(vendorRows.filter((v) => v.status === "stale"));
   const failed = hardErrors.length > 0 || packProblems.length > 0 || (args.strict && warnings.length > 0);
 
   if (args.write) {
@@ -314,13 +367,20 @@ async function main() {
   }
 
   if (args.json) {
-    console.log(JSON.stringify({ registry, target: args.target, rows, packProblems, failed }, null, 2));
+    console.log(JSON.stringify({ registry, target: args.target, rows, vendorRows, packProblems, failed }, null, 2));
   } else {
     console.log(`registry: ${registry}`);
-    console.log(formatReport(rows, packProblems));
+    console.log(formatReport(rows, packProblems, vendorRows));
     const pending = rows.filter((r) => r.status === "pending-release");
     const stale = rows.filter((r) => r.status === "local-stale");
     if (pending.length) console.log(`\nnote: ${pending.map((r) => r.pkg).join(", ")} — publish the local version first, then rerun with --write.`);
+    const staleVendor = vendorRows.filter((v) => v.status === "stale");
+    if (staleVendor.length) {
+      console.log(`\nnote: vendored copies out of sync: ${staleVendor.map((v) => `${v.pkg} in extensions/${v.owner}`).join(", ")}`);
+      for (const owner of new Set(staleVendor.map((v) => v.owner))) {
+        console.log(`      sync: node extensions/${owner}/tools/sync-plugin-vendor.mjs`);
+      }
+    }
     if (stale.length) {
       const behind = stale.filter((r) => r.nextPin !== r.pin);
       const aligned = stale.filter((r) => r.nextPin === r.pin);
