@@ -66,6 +66,13 @@ Three paths — pick one:
 New pi sessions pick the plugin up on their next start; already-running
 sessions keep their current set.
 
+If more than one copy is configured (an npm pin plus a local checkout, or the
+same package listed twice), only the copy named by the first matching
+`settings.json` `packages` entry registers; without such an entry the first
+loaded copy wins. The skipped copy logs one line and registers no hooks or
+tools, so `cmd_log_list` never collides. `AITI_PLUGIN_DUP_FORCE=1` loads every
+copy (debugging).
+
 ## Data
 
 Everything lives under `<pi agent dir>/cmd-logs` (override with

@@ -13,6 +13,7 @@
  * Data: <pi agent dir>/cmd-logs (see paths.ts), 0700 dirs / 0600 files.
  */
 import { wrapCommand, type TeeCapture } from "./wrap.ts";
+import { checkDuplicateRegistration } from "./registration-guard.ts";
 import { redirectTargets, rewriteDevNullRedirects } from "./redirect.ts";
 import {
   appendIndex,
@@ -135,6 +136,16 @@ export function devNullHeaderText(opts: { command: string; index: number; sessio
 }
 
 export default function piCmdLog(pi: any) {
+  // Duplicate-load guard (load-time safe, no pi API): when settings and an extra extension
+  // path both provide this plugin, only the authoritative copy registers hooks/tools.
+  // Otherwise the bash call is tee-wrapped twice, indexed twice, and `cmd_log_list`
+  // collides. See registration-guard.ts.
+  const duplicate = checkDuplicateRegistration({ selfUrl: import.meta.url });
+  if (duplicate.standDown) {
+    console.warn(`[pi-cmd-log] duplicate load skipped: ${duplicate.reason} (keeping ${duplicate.winner})`);
+    return;
+  }
+
   const pending = new Map<string, PendingCall>();
 
   pi.on("tool_call", async (event: any, ctx: any) => {
