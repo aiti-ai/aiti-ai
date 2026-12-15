@@ -66,6 +66,36 @@ test("lists a tracked build/ in a Git work tree and hides what it ignores", asyn
   assert.equal((await read.json()).content, "bundle");
 });
 
+test("a directory opened inside an ignored tree still lists its entries", async () => {
+  const repo = path.join(root, "repo-open-ignored");
+  write(path.join(repo, ".gitignore"), "artifacts/\n");
+  write(path.join(repo, "artifacts/videos/run.mp4"), "v");
+  write(path.join(repo, "artifacts/report.json"), "{}");
+  write(path.join(repo, "src/main.ts"));
+  execFileSync("git", ["-C", repo, "init", "-q"]);
+  execFileSync("git", ["-C", repo, "add", ".gitignore", "src"]);
+
+  // From the repository root the ignored folder itself stays hidden.
+  assert.deepEqual(await listNames(repo), ["src", ".gitignore"]);
+
+  // Opened directly it is not a dead end: entries inherit the reason (dimmed in the UI).
+  const response = await request(path.join(repo, "artifacts"), "list");
+  assert.equal(response.status, 200);
+  const { entries } = await response.json();
+  assert.deepEqual(
+    entries.map(({ name, hidden }) => ({ name, hidden })),
+    [
+      { name: "videos", hidden: "ignored" },
+      { name: "report.json", hidden: "ignored" },
+    ],
+  );
+
+  // And the nested folder opens in turn.
+  const nested = await request(path.join(repo, "artifacts/videos"), "list");
+  assert.equal(nested.status, 200);
+  assert.deepEqual((await nested.json()).entries.map((e) => e.name), ["run.mp4"]);
+});
+
 test("keeps the name list for a directory outside Git", async () => {
   const plain = path.join(root, "plain");
   write(path.join(plain, "build/index.js"));
