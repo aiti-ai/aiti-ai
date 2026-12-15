@@ -50,7 +50,8 @@ const DEFAULT_CONFIG = {
     justget: "auto",          // justget CLI 路径 或 "auto"（自动找）
     timeoutMs: 90000,
   },
-  probe: { timeoutMs: 12000, maxTokens: 8 },
+  // autoVerifyMax: how many freshly backfilled output caps a save may confirm against the live API
+  probe: { timeoutMs: 12000, maxTokens: 8, autoVerifyMax: 3 },
   test: { timeoutMs: 12000 },   // 连接测试/一键体检超时（可经设置面板调）
   // 厂商推广计划（运营配置，实际链接填在 configDir/config.json，不进公开仓库）
   // 格式：{ "<推荐卡片id>": { "link": "https://.../", "note": "注册送X，返佣Y" } }
@@ -1599,9 +1600,17 @@ function parseMaxTokensFromError(text, requested) {
   }
   return best;
 }
+/** The request field pi uses for the output cap (mirrors pi-ai openai-completions): `compat.maxTokensField`
+ *  wins, otherwise pi sends `max_completion_tokens`. A probe must send the same field, otherwise a vendor
+ *  that validates only one of them reports a false "accepted" — measured 2026-12 on the QwenAI Token Plan
+ *  endpoint: `max_completion_tokens` is capped at 393216 (400 above it) while `max_tokens` accepts 900000. */
+function openAiMaxTokensField(compat) {
+  return compat && compat.maxTokensField === "max_tokens" ? "max_tokens" : "max_completion_tokens";
+}
 /** 对单模型发一条最小探针请求验证 maxTokens 上限是否真被接受；被拒则从 API 报错解析真实上限。
+ *  compat picks max_tokens vs max_completion_tokens, the same field pi actually sends.
  *  返回 { ok, skipped?, confirmedMaxTokens?, corrected, status?, detail? }。不写文件——由调用方决定是否回写。 */
-async function probeModelCap({ provider, baseUrl, api = "openai-completions", apiKey, model, maxTokens }, opts = {}) {
+async function probeModelCap({ provider, baseUrl, api = "openai-completions", apiKey, model, maxTokens, compat }, opts = {}) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
   const cap = Number(maxTokens);
   if (!base || !model || !Number.isFinite(cap) || cap <= 0) return { ok: false, skipped: true, corrected: false, detail: "缺少 baseUrl/model/maxTokens" };
@@ -1618,7 +1627,7 @@ async function probeModelCap({ provider, baseUrl, api = "openai-completions", ap
   } else if (api === "google-generative-ai") {
     r = await httpPostJson(base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { contents: [{ role: "user", parts: [{ text: PROBE_USER }] }], generationConfig: { maxOutputTokens: cap } }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
   } else {
-    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], max_tokens: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], [openAiMaxTokensField(compat)]: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
   }
   if (r.status >= 200 && r.status < 300) return { ok: true, corrected: false, confirmedMaxTokens: cap, status: r.status, detail: "实测接受 maxTokens=" + cap };
   if (r.status === 429) return { ok: true, skipped: true, corrected: false, status: 429, detail: "限流（429），暂无法验证上限" };
@@ -2231,8 +2240,21 @@ function upsertProviderData(data, input) {
         .map((x) => { const o = {}; for (const f of LIST_EXTRA_FIELDS) if (x[f] !== undefined) o[f] = x[f]; return o; })
     : [];
   const extras = Array.isArray(input.extras) ? input.extras : [];
+  // Plausible output ceiling for this provider, taken from the models already configured on it.
+  // An invented cap (see clampCap) must not exceed what this very endpoint already serves, otherwise a
+  // 1M-window model gets context/2 = 524288, a number no catalog states and some vendors reject outright.
+  // Only long-context siblings count, so a small model cannot drag the ceiling down for a large one.
+  const providerCapCeiling = (Array.isArray(prov.models) ? prov.models : [])
+    .filter((m) => m && typeof m === "object")
+    .filter((m) => Number(m.contextWindow) >= 262144 && Number(m.maxTokens) >= 16384)
+    .reduce((mx, m) => Math.max(mx, Number(m.maxTokens)), 0);
+  // Ids whose cap is an estimate rather than a catalog/validated value; the caller confirms them against
+  // the live API (probeModelCap, pi's own request field) and writes the rejected value back down.
+  const verifyCaps = new Set();
+  // Sources that advertise a max_completion_tokens of roughly context x 0.9 (aggregator trap).
+  const GREEDY_CAP_SOURCES = new Set(["openrouter", "litellm"]);
   // 已知虚报上限修正（请求时校验会拒的，直接夹到真实值；如 ark-coding glm 报 131072 实收 128000）
-  const clampCap = (m) => {
+  const clampCap = (m, report) => {
     const known = knownMaxTokensCap(provider, m.id);
     if (known !== undefined && m.maxTokens !== undefined && m.maxTokens > known) m.maxTokens = known;
     // 通用输出上限钳制（上游 pi #4675 同型问题）：maxTokens 逼近/超过 contextWindow 时，
@@ -2240,9 +2262,14 @@ function upsertProviderData(data, input) {
     // OpenRouter 对 free 模型常回 max_completion_tokens = context×0.9 的陷阱值（如
     // nex-n2.5-pro:free 报 235929/262144），向导五源反填会忠实带进来。这里钳到窗口 50%，
     // 给输入留足预算（与 pi 上游 clamp 的 50% 输出硬上限语义一致）。
+    const greedy = !!(report && report.maxTokens && GREEDY_CAP_SOURCES.has(report.maxTokens));
     if (typeof m.contextWindow === "number" && m.contextWindow > 0 &&
         typeof m.maxTokens === "number" && m.maxTokens > m.contextWindow * 0.5) {
-      m.maxTokens = Math.floor(m.contextWindow * 0.5);
+      if (providerCapCeiling > 0 && m.maxTokens > providerCapCeiling) m.maxTokens = providerCapCeiling;
+      if (m.maxTokens > m.contextWindow * 0.5) m.maxTokens = Math.floor(m.contextWindow * 0.5);
+      verifyCaps.add(String(m.id));
+    } else if (greedy && typeof m.maxTokens === "number" && m.maxTokens > 16384) {
+      verifyCaps.add(String(m.id));
     }
     return m;
   };
@@ -2262,7 +2289,7 @@ function upsertProviderData(data, input) {
       // 模型级临时禁用（enabled:false）透传保留（反填链不覆盖用户显式值）
       if (m.enabled === false) out.enabled = false;
       if (Object.keys(rep).length) fills.push({ id: out.id, fills: rep });
-      return clampCap(out);
+      return clampCap(out, rep);
     });
   } else if (newModels.length) {
     const existing = new Map();
@@ -2275,7 +2302,7 @@ function upsertProviderData(data, input) {
       const merged = backfillModelMeta(m, existing.get(m.id) || null, siblings, storeModels, mdModels, extras, listExtras, report);
       // 模型级临时禁用（enabled:false）透传保留
       if (m.enabled === false) merged.enabled = false;
-      existing.set(m.id, clampCap(merged));
+      existing.set(m.id, clampCap(merged, report));
       if (Object.keys(report).length) fills.push({ id: m.id, fills: report });
     }
     prov.models = [...existing.values()];
@@ -2288,7 +2315,7 @@ function upsertProviderData(data, input) {
     .filter((m) => m && typeof m === "object" && touchedIds.has(String(m.id || m.model || "")))
     .filter((m) => m.contextWindow == null || m.maxTokens == null)
     .map((m) => ({ id: String(m.id || m.model || ""), name: m.name ? String(m.name) : "" }));
-  return { ok: true, data, provider, modelCount: Array.isArray(prov.models) ? prov.models.length : 0, fills, missingParams };
+  return { ok: true, data, provider, modelCount: Array.isArray(prov.models) ? prov.models.length : 0, fills, missingParams, verifyCaps: [...verifyCaps] };
 }
 /** 纯变换：写/删 modelOverrides.contextWindow（G2）——managed provider 无模型条目时的唯一写口。
  *  contextWindow 传 null/undefined 删除覆盖；覆盖集空则整键删除；provider 条目空则整条删除（pi 拒收空条目）。 */
@@ -2685,7 +2712,7 @@ async function upsertProvider(configDir, cfg, input) {
   const r = upsertProviderData(data, { ...input, store, mdModels: md.mdModels, extras: md.extras });
   if (!r.ok) return r;
   if (!saveModelsJson(configDir, cfg, r.data)) return { ok: false, error: "写 models.json 失败" };
-  return { ok: true, provider: r.provider, modelCount: r.modelCount, file, catalogRefreshed: md.refreshed, catalogSlug: md.slug, auxUsed: md.auxUsed, missingParams: r.missingParams || [] };
+  return { ok: true, provider: r.provider, modelCount: r.modelCount, file, catalogRefreshed: md.refreshed, catalogSlug: md.slug, auxUsed: md.auxUsed, missingParams: r.missingParams || [], verifyCaps: r.verifyCaps || [] };
 }
 function deleteProvider(configDir, cfg, provider) {
   const { file, data } = loadModelsJson(configDir, cfg);
@@ -3122,7 +3149,7 @@ module.exports = {
   loadChinaCatalog, buildIndex, searchProviders,
   normalizeBaseUrl, reverseMatch, reverseDetect, extractUrls, detectBrands, probeOpenApi, brandFromText, brandFromModels,
   detectApi, endpointApiHint, normalizeBaseForApi, testConnection, discoverModels, matchNoListEndpoint, NO_LIST_ENDPOINTS, probeModelCap, knownMaxTokensCap, MODEL_MAX_OUTPUT_TOKEN_CORRECTIONS, resolveSecretValue, parseMaxTokensFromError, stripEndpointPath,
-  loadModelsJson, saveModelsJson, loadModelsStore, modelsStorePath, providersStatus, modelParams, providerScanParams, upsertProvider, deleteProvider, upsertProviderData, deleteProviderData, setModelOverrideData, getModelOverrides, comboPageData, comboSaveProviderData, modelsJsonPath, initPiRuntime, piReady, piError, runtimeEntries,
+  loadModelsJson, saveModelsJson, loadModelsStore, modelsStorePath, providersStatus, modelParams, providerScanParams, upsertProvider, deleteProvider, upsertProviderData, deleteProviderData, setModelOverrideData, getModelOverrides, comboPageData, comboSaveProviderData, modelsJsonPath, initPiRuntime, piReady, piError, runtimeEntries, openAiMaxTokensField,
   detectFreeProviders, buildAutoFreeComboInput, autoFreeMarker, isAutoFreeCombo, syncAutoFreeComboData, autoFreeNote, autoFreeVmNote, AUTO_FREE_MAX_MEMBERS,
   extractDomain, buildDomainIndex, domainProviderGuess, resetDomainIndex, probeServerHeaders,
   stashUndo, loadUndo, restoreUndoData, undoPath,
