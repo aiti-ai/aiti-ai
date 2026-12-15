@@ -98,7 +98,7 @@ const CHIP_ON = {
   background: "color-mix(in srgb, var(--accent,#2563eb) 10%, transparent)",
 } as const;
 
-const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80, flex: 1 } as const;
+const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80, flex: 1, display: "flex", flexDirection: "column" } as const;
 
 const GROUP = {
   fontSize: 10, textTransform: "uppercase", letterSpacing: ".08em",
@@ -134,7 +134,7 @@ const FOOT = {
 const KBD = {
   fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 11,
   border: "1px solid var(--border,#ddd)", borderRadius: 4, padding: "0 5px",
-  minWidth: 22, textAlign: "center", display: "inline-block",
+  minWidth: 22, textAlign: "center", display: "inline-block", whiteSpace: "nowrap",
 } as const;
 
 const CLOSE = {
@@ -146,6 +146,10 @@ const SHEET = {
   display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
   gap: "6px 14px", padding: "4px 8px 10px",
 } as const;
+
+const SHEET_WRAP = { marginTop: "auto", borderTop: "1px solid var(--border,#eee)", paddingTop: 2 } as const;
+
+const SHEET_LABEL = { color: "var(--text-muted,#666)", fontSize: 11.5, minWidth: 0 } as const;
 
 export function Palette({ registry, state }: { registry: SearchProviderRegistry; state: OpenState }) {
   const [open, setOpen] = useState(state.isOpen());
@@ -311,7 +315,7 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
             onChange={(event: { target: { value: string } }) => setInput(event.target.value)}
             onKeyDown={onKeyDown}
           />
-          {busy ? <span style={MUTED}>{t("se.searching")}</span> : null}
+          {busy && input !== "" ? <span style={MUTED}>{t("se.searching")}</span> : null}
           <button type="button" style={CLOSE} aria-label={t("se.close.label")} onClick={onClose}>
             ✕
           </button>
@@ -341,26 +345,6 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               ))}
             </div>
           ) : null}
-          {prefix !== "?" && input === "" ? (
-            <div>
-              <div style={GROUP}>{t("se.sheet.title")}</div>
-              <div style={SHEET}>
-                {([
-                  ["↑↓", t("se.sheet.select")],
-                  ["Enter", t("se.sheet.open")],
-                  ["Esc", t("se.sheet.close")],
-                  ["Tab", t("se.sheet.range")],
-                  ["> / s d w", t("se.sheet.prefixes")],
-                  ["?", t("se.sheet.help")],
-                ] as Array<[string, string]>).map(([key, label]) => (
-                  <div key={key} style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-                    <code style={KBD}>{key}</code>
-                    <span style={{ color: "var(--text-muted,#666)", fontSize: 11.5 }}>{label}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
           {prefix !== "?" ? groups.map((group) => (
             <div key={group.provider.id}>
               <div style={GROUP}>{group.provider.label}</div>
@@ -384,6 +368,29 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               })}
             </div>
           )) : null}
+          {prefix !== "?" && input === "" ? (
+            <div style={SHEET_WRAP}>
+              <div style={GROUP}>{t("se.sheet.title")}</div>
+              <div style={SHEET}>
+                {([
+                  ["↑↓", t("se.sheet.select")],
+                  ["Enter", t("se.sheet.open")],
+                  ["Esc", t("se.sheet.close")],
+                  ["Tab", t("se.sheet.range")],
+                  ["?", t("se.sheet.help")],
+                ] as Array<[string, string]>).map(([key, label]) => (
+                  <div key={key} style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+                    <code style={KBD}>{key}</code>
+                    <span style={SHEET_LABEL}>{label}</span>
+                  </div>
+                ))}
+                <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 6, gridColumn: "1 / -1", minWidth: 0 }}>
+                  {[">", "/", "s", "d", "w"].map((key) => <code key={key} style={KBD}>{key}</code>)}
+                  <span style={SHEET_LABEL}>{t("se.sheet.prefixes")}</span>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {prefix !== "?" && !busy && groups.length === 0 && input !== "" ? <div style={MUTED}>{t("se.empty")}</div> : null}
         </div>
         <div style={FOOT}>{t("se.hint")}</div>
