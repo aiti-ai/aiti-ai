@@ -14,12 +14,18 @@ import { editorBase, ensureEditorTicket, t } from "./host-shim.ts";
 import { getPopover } from "./md-smart";
 import { buildPreviewShim, PREVIEW_MSG } from "../../preview/preview-shim";
 import {
-  buildHtmlPreviewSrcdoc, previewUrl, resolvePreviewRel, absBase,
+  buildHtmlPreviewSrcdoc, previewUrl, resolvePreviewRel,
   VIEWPORT_PRESETS, viewportWidthOf, viewportStyle,
 } from "./html";
+import {
+  absPreviewBase, docDirRel, entryRel, namespaceRootOf, previewBasePath, previewDocBase,
+  rewriteElementUrls, type PreviewNamespace,
+} from "./preview-resource";
 
 export interface HtmlPreviewPaneProps {
   filePath: string;
+  /** Project root for the preview namespace ("" = entry file directory only) */
+  root?: string;
   /** 编辑器当前缓冲（快速态「未保存即所见」；缺席则退回已加载文本） */
   getBufferText: () => string;
   /** 路径票据（"" / null = 未签发或已失效：真预览不可用，快速态也拿不到兄弟资源） */
@@ -41,6 +47,22 @@ const PREF_KEY = "pi:editor:html-preview";
 const REPORTS_CAP = 50;
 const BAR_H = 32;
 const DEFAULT_PREFS: Prefs = { mode: "fast", scripts: false, viewport: "auto" };
+
+/**
+ * Rewrite URL-bearing attributes of the buffered HTML before it becomes srcdoc.
+ * DOMParser builds an inert document (no subresource loads), so this is safe and
+ * catches raw HTML, inline styles and srcset in one pass. Falls back to the
+ * original string when DOMParser is unavailable (non-browser tests).
+ */
+function rewriteHtmlBuffer(html: string, ns: PreviewNamespace): string {
+  if (!ns.base || typeof DOMParser === "undefined") return html;
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    rewriteElementUrls(doc.documentElement as any, ns);
+    const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] || "<!DOCTYPE html>";
+    return doctype + doc.documentElement.outerHTML;
+  } catch { return html; }
+}
 
 /** 预览偏好（跨 tab 保持；读失败退默认——「脚本默认关」是用户拍板的，不能靠猜）。 */
 function readPrefs(): Prefs {
@@ -99,39 +121,47 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   /** When the selection card opened (dismiss window: the same-gesture closing click is ignored) */
   const selOpenAtRef = useRef(0);
 
-  const freshTicket = useCallback(() => {
-    // 不带 force：客户端缓存按 TTL-5min 过期，有效期内命中缓存 = 零请求，过期才真的换票
-    ensureEditorTicket(props.filePath).then(setTkOver).catch(() => { /* 签发失败：下面的未就绪提示兜底 */ });
-  }, [props.filePath]);
+  const freshTicket = useCallback((force = false) => {
+    // force: the server dropped the ticket (extension reload / dev HMR) while this page still caches it.
+    ensureEditorTicket(props.filePath, props.root || undefined, force).then(setTkOver).catch(() => { /* issuance failed: the not-ready hint below covers it */ });
+  }, [props.filePath, props.root]);
+  // One automatic ticket retry per opened file when a subresource fails (opaque origin cannot
+  // inspect the 403 itself, but a reload-dropped ticket is the common cause). Reset per file.
+  const autoRetriedRef = useRef(false);
+  useEffect(() => { autoRetriedRef.current = false; }, [props.filePath]);
 
   const persist = useCallback((patch: Partial<Prefs>) => {
     savePrefs({ mode, scripts, viewport, ...patch });
   }, [mode, scripts, viewport]);
 
-  // 预览路由基址：根相对（iframe 能用）+ 绝对（srcdoc 的 <base> 与 shim 的前缀判定都要 origin）
+  // Preview bases: namespace root (shim link prefix) + document dir (<base> and relative resolution)
   const ticket = tkOver || props.ticket || "";
-  const rootBase = ticket ? editorBase() + "/preview/" + encodeURIComponent(ticket) + "/" : "";
-  const abs = absBase(rootBase, typeof location !== "undefined" ? location.href : "");
-
+  const nsRoot = namespaceRootOf(props.filePath, props.root || "");
+  const rootBase = previewBasePath(editorBase(), ticket);
+  const abs = absPreviewBase(rootBase, typeof location !== "undefined" ? location.href : "");
+  const docDir = docDirRel(props.filePath, nsRoot);
+  const entry = entryRel(props.filePath, nsRoot);
+  const docBase = abs ? previewDocBase(abs, docDir) : "";
+  const ns = useMemo<PreviewNamespace>(() => ({ base: abs, docDir }), [abs, docDir]);
 
   const fastDoc = useMemo(() => {
     if (mode !== "fast") return "";
     // Rebuild carries the last reported reading position (plan §3.4): the parent cannot read
     // scroll out of the sandboxed document, so the shim restores it on load.
-    const shim = buildPreviewShim({ base: abs, docRel: "", restoreRatio: scrollRatioRef.current });
+    const shim = buildPreviewShim({ base: abs, docRel: entry, restoreRatio: scrollRatioRef.current });
     return buildHtmlPreviewSrcdoc({
-      content: props.getBufferText() || "",
-      base: abs,
+      content: rewriteHtmlBuffer(props.getBufferText() || "", ns),
+      base: docBase,
       scripts,
       dark: props.dark,
       shim,
     }).doc;
     // deps 里是「内容变了」的信号本身，不是 getBufferText（每次渲染新函数，放进去等于每帧重渲染）
-  }, [mode, props.previewTick, abs, scripts, props.dark]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, props.previewTick, abs, docBase, entry, ns, scripts, props.dark]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 入口恒为票据文件本身：站内链接由 shim 改道到 dock（不在此框架里导航），
   // 所以 shim 报回的 docRel 只作面包屑显示——回流进 src 会自己刷自己
-  const servedSrc = mode === "served" && abs ? previewUrl(abs, "", { scripts, v: bust, restore: scrollRatioRef.current }) : "";
+  const servedSrc = mode === "served" && abs ? previewUrl(abs, entry, { scripts, v: bust, restore: scrollRatioRef.current }) : "";
   const src = mode === "fast" ? fastDoc : servedSrc;
 
   // 换文档 = 上一份的报错/装载状态作废
@@ -154,7 +184,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
       }
       if (d.type === PREVIEW_MSG.open) {
         const rel = typeof d.rel === "string" ? d.rel : "";
-        const target = resolvePreviewRel(props.filePath, rel);
+        const target = resolvePreviewRel(props.filePath, rel, nsRoot);
         if (!target) { props.showToast("warn", t("链接指向预览目录之外，未改道")); return; }
         props.onOpenPath(target);
         return;
@@ -164,11 +194,19 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
         return;
       }
       if (d.type === PREVIEW_MSG.report) {
-        setReports((rs) => [{
+        const rep = {
           kind: typeof d.kind === "string" ? d.kind : "console",
           level: typeof d.level === "string" ? d.level : "error",
           text: typeof d.text === "string" ? d.text : "",
-        }, ...rs].slice(0, REPORTS_CAP));
+        };
+        setReports((rs) => [rep, ...rs].slice(0, REPORTS_CAP));
+        // Opaque origin: the iframe cannot read the 403, so retry once with a fresh ticket when a
+        // subresource fails. A genuinely missing file reports again but the flag stops the loop.
+        if (rep.kind === "error" && rep.text.indexOf("Resource failed to load") === 0 && !autoRetriedRef.current) {
+          autoRetriedRef.current = true;
+          freshTicket(true);
+          setBust((v) => v + 1);
+        }
       }
       if (d.type === PREVIEW_MSG.select) {
         // Cross-origin selection → msg-smart card (rect mode): container-viewport coords plus the
@@ -207,7 +245,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [mode, props.filePath, props.showToast, props.onOpenPath]);
+  }, [mode, props.filePath, props.showToast, props.onOpenPath, nsRoot, freshTicket]);
 
   const errs = reports.filter((r) => r.level === "error").length;
   const vpWidth = viewportWidthOf(viewport);
@@ -235,7 +273,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           {VIEWPORT_PRESETS.map((v) => <option key={v.id} value={v.id} title={t(v.title)}>{t(v.label)}</option>)}
         </select>
         <button type="button" style={btnS} title={mode === "served" ? t("重新拉取磁盘文档（换破缓存参数）") : t("用当前缓冲重建预览")}
-          onClick={() => { if (mode === "served") freshTicket(); setBust((v) => v + 1); }}>↻ {t("刷新")}</button>
+          onClick={() => { freshTicket(reports.some((r) => r.kind === "error")); setBust((v) => v + 1); }}>↻ {t("刷新")}</button>
         {props.dirty && mode === "served" && (
           <button type="button" style={{ ...btnS, borderColor: "color-mix(in srgb, var(--warn, #f59e0b) 60%, transparent)", color: "#b45309" }}
             title={t("真预览读的是磁盘文件，当前有未保存修改")}

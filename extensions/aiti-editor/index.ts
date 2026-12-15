@@ -21,7 +21,7 @@ import { createConvertSaveAsRoute } from "@aiti-ai/ext-shared/convert-saveas";
 import { locateSoffice, locateSofficeAsync, setSofficeDataDir, invalidateSofficeCache, SOFFICE_INSTALL_HINTS } from "@aiti-ai/ext-shared/soffice-locate";
 import {
   resolvePreviewTarget, previewRelOrEntry, previewCsp, previewMimeOf, isPreviewDoc, servePreviewDoc,
-  previewBaseFromSegments, PREVIEW_MAX_BYTES, PREVIEW_DOC_MAX_BYTES,
+  previewBaseFromSegments, rewriteRootAbsoluteHtml, rewriteCssRootUrls, PREVIEW_MAX_BYTES, PREVIEW_DOC_MAX_BYTES,
 } from "./preview/preview-serve.ts";
 import {
   CACHE_FILE_MAX_BYTES, TEXT_WINDOW_CHUNK_BYTES, WINDOW_PAGE_LINES,
@@ -2000,7 +2000,8 @@ export default {
         if (!rec) return json({ ok: false, error: "ticket is invalid or expired" }, 403);
         // rel 保持 URL 原样（不解码）：解码统一在 resolvePreviewTarget 内做一次；
         // 目录根（`…/preview/<ticket>/`）= 票据绑定的入口文档，见 previewRelOrEntry
-        const r = resolvePreviewTarget(rec.fp, previewRelOrEntry(rec.fp, p.slice(extIdx + 3).join("/")));
+        // namespaceRoot = ticket root (project cwd): `..` may walk up inside it, never past it.
+        const r = resolvePreviewTarget(rec.fp, previewRelOrEntry(rec.fp, p.slice(extIdx + 3).join("/")), undefined, rec.root);
         if (r.ok === false) return json({ ok: false, error: r.error }, r.status);
         if (!(await resolveAllowedWrite(r.target))) return json({ ok: false, error: "Path is not in the allowlist" }, 403);
         let pst: any;
@@ -2009,6 +2010,8 @@ export default {
         if (pst.size > PREVIEW_MAX_BYTES) return json({ ok: false, error: "Preview asset exceeds 20MB" }, 413);
         const scripts = u.searchParams.get("noscript") !== "1";
         const base = previewBaseFromSegments(p, extIdx + 2);
+        // Document directory inside the namespace: `/x` in a served document means `<docDir>/x`.
+        const docDir = relative(r.root, dirname(r.target)).split(sep).join("/");
         const safeHeaders: Record<string, string> = {
           "x-content-type-options": "nosniff",
           "x-robots-tag": "noindex",
@@ -2020,9 +2023,9 @@ export default {
           if (pst.size <= PREVIEW_DOC_MAX_BYTES) {
             const buf = readFileSync(r.target); // 限量守卫在上一行（红线：>8MB 禁同步读）
             const enc = detectEncoding(buf);
-            const doc = servePreviewDoc(decodeText(buf, enc.encoding, enc.hasBOM), {
+            const doc = servePreviewDoc(rewriteRootAbsoluteHtml(decodeText(buf, enc.encoding, enc.hasBOM), { docDir }), {
               base,
-              docRel: relative(dirname(rec.fp), r.target).split(sep).join("/"),
+              docRel: relative(r.root, r.target).split(sep).join("/"),
               scripts,
             });
             safeHeaders["content-security-policy"] = previewCsp(true); // 注入即恒带 allow-scripts（shim 要跑；作者脚本已按开关剥离）
@@ -2037,6 +2040,17 @@ export default {
             });
           }
           safeHeaders["content-security-policy"] = previewCsp(false); // 超限不注入：无 shim 可留，整篇裸 sandbox
+        }
+        // CSS sibling: rewrite root-absolute url(/…) relative to the CSS file's own directory.
+        // Range requests keep the streaming path (rare for stylesheets).
+        if (r.ext === "css" && !req.headers.get("range") && pst.size <= PREVIEW_DOC_MAX_BYTES) {
+          const buf = readFileSync(r.target);
+          const enc = detectEncoding(buf);
+          const css = rewriteCssRootUrls(decodeText(buf, enc.encoding, enc.hasBOM), { docDir });
+          return new Response(css, {
+            status: 200,
+            headers: { "content-type": previewMimeOf(r.ext), "cache-control": "no-store", ...safeHeaders },
+          });
         }
         return serveFileDefault(r.target, r.ext, req, { mime: previewMimeOf(r.ext), headers: safeHeaders });
       }
@@ -2123,15 +2137,20 @@ export default {
       // GET /siblings?filePath=…&root=… → 深度遍历文件清单（仅文件，不含目录；‹ › 上下篇切换用）
       //   深度优先 + 同层按名称排序；仅排除 .git/node_modules；上限 MAX_SIBLINGS 防失控。
       //   root 可把遍历根提升到祖先目录（如项目根）：必须是指定文件的祖先且在白名单内。
+      //   maxDepth can narrow the walk (0 = only root's own level; used by same-directory image nav).
       if (p[p.length - 1] === "siblings" && (req.method === "GET" || req.method === "POST")) {
         const fp = tFp; // 路径来自票据（不进 URL）
         const target = await resolveAllowedWrite(fp);
         if (!target) return json({ ok: false, error: "Path is not in the allowlist" }, 400);
         let rootParam = tRoot;
+        let maxDepth = 24;
         if (req.method === "POST") {
           // root 由 body 传入（同样是路径，不进 URL）；仍走白名单校验
-          const body = await req.json().catch(() => null) as { root?: unknown } | null;
+          const body = await req.json().catch(() => null) as { root?: unknown; maxDepth?: unknown } | null;
           if (typeof body?.root === "string") rootParam = body.root;
+          if (typeof body?.maxDepth === "number" && Number.isFinite(body.maxDepth)) {
+            maxDepth = Math.max(0, Math.min(24, Math.floor(body.maxDepth)));
+          }
         }
         try {
           if (!statSync(target).isFile()) return json({ ok: false, error: "Target is not a file" }, 400);
@@ -2144,7 +2163,7 @@ export default {
           const MAX_SIBLINGS = 5000;
           const out: string[] = [];
           const walk = (dir: string, depth: number): void => {
-            if (out.length >= MAX_SIBLINGS || depth > 24) return;
+            if (out.length >= MAX_SIBLINGS || depth > maxDepth) return;
             let ents: any[];
             try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
             ents.sort((a, b) => a.name.localeCompare(b.name));

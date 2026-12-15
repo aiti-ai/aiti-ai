@@ -13,6 +13,7 @@
 
 /** 剥脚本实现收在 `../../preview/strip-scripts.ts`：服务态（真预览）与快速态必须同一判据。 */
 import { stripUserScripts } from "../../preview/strip-scripts.ts";
+import { absPreviewBase, relWithin, samePath } from "./preview-resource.ts";
 export { stripUserScripts };
 
 /** 在 `<head>` 后插标记（没有 head 就补一个 head；连 html 都没有就前置——浏览器会自动补齐）。 */
@@ -58,12 +59,7 @@ export function buildHtmlPreviewSrcdoc(opts: HtmlSrcdocOpts): { doc: string; str
  * 根相对 `<base href="/dev/api/…">` 无处解析（相对资源全断）；服务态靠 shim 运行时归一。
  * @param from 解析基准（父页 location.href）
  */
-export function absBase(base: string, from: string): string {
-  const src = String(base || "");
-  if (!src) return "";
-  try { return new URL(src).href; } catch { /* 相对形态，需要基准 */ }
-  try { return new URL(src, from).href; } catch { return ""; }
-}
+export const absBase = absPreviewBase;
 
 /**
  * 真预览态 iframe src。`rel` = 票据目录内相对路径（"" = 入口文档）；
@@ -89,14 +85,16 @@ export function previewUrl(base: string, rel: string, opts: { scripts: boolean; 
  * 越出入口目录、带盘符/协议、绝对路径 → ""（调用方据此忽略；服务端路由本就会 403，这里不重复越权）。
  * 分隔符随 filePath（Windows 用 \），不做大小写/存在性判定（交给 openFile）。
  */
-export function resolvePreviewRel(filePath: string, rel: string): string {
+export function resolvePreviewRel(filePath: string, rel: string, root = ""): string {
   const fp = String(filePath || "");
+  const nsRoot = String(root || "").replace(/[\\/]+$/, "");
+  const insideRoot = nsRoot && (relWithin(fp, nsRoot) || samePath(fp, nsRoot));
   const i = fp.lastIndexOf("/");
   const j = fp.lastIndexOf("\\");
   const cut = Math.max(i, j);
-  if (cut <= 0) return "";
-  const dir = fp.slice(0, cut);
-  const sep = fp[cut] === "\\" ? "\\" : "/";
+  if (!insideRoot && cut <= 0) return "";
+  const dir = insideRoot ? nsRoot : fp.slice(0, cut);
+  const sep = dir.indexOf("\\") >= 0 && dir.indexOf("/") < 0 ? "\\" : "/";
   const raw = String(rel || "").replace(/[?#].*$/, "");
   if (!raw || raw.indexOf("\0") >= 0) return "";
   if (/^[a-zA-Z]:/.test(raw) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) || raw.charAt(0) === "/" || raw.charAt(0) === "\\") return "";
