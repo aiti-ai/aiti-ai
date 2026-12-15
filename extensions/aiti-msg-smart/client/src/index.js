@@ -29,6 +29,7 @@
 import {
   parseParagraph, formatQuote, summarizeSegment, extractFilePaths,
   extractUrls, mergeExternalRoots, candidatesFromRoots, selfNameCandidates,
+  dirHintsFromPaths, candidatesFromDirHints,
 } from "./recognize.js";
 import { FILE_ACTION_ORDER, sortFileActions } from "./file-actions.js";
 import { ACTION_ICON_NODES, resolveActionIcon, actionIconReactAttrs } from "./action-icons.js";
@@ -1046,7 +1047,7 @@ export default function register(ctx) {
             node: h("button", {
               key: "open", type: "button",
               onClick: (e) => { e.stopPropagation(); ctx.openFile(abs, name); view.close(); },
-              title: T.openFile, style: toneBtnStyle("navigate"),
+              title: `${T.openFile}: ${abs}`, style: toneBtnStyle("navigate"),
             }, iconEl("file"), `${T.openFile}: ${name}`),
           });
           entries.push({
@@ -1641,6 +1642,15 @@ export default function register(ctx) {
         // 路径也能给出该文件的打开/定位；行内已有路径时去重由下方的 uniq 处理。 // cjk-ok
         const card = toolCallOf(info.element);
         const fileText = card && card.preview ? `${text}\n${card.preview}` : text;
+        // Message-level directory context: the message element (not just the clicked
+        // paragraph) is where a screenshot folder or code-block path is named once and
+        // then reused as bare file names. Capped: long AI replies stay cheap to scan.
+        const msgEl = info.element && info.element.closest
+          ? info.element.closest("[data-chat-msg-role], .markdown-file-preview") : null;
+        const messageText = () => {
+          const full = msgEl && typeof msgEl.textContent === "string" ? msgEl.textContent : fileText;
+          return full.length > 200000 ? full.slice(0, 200000) : full;
+        };
         const all = extractFilePaths(fileText).slice(0, 6);
         if (all.length) {
           // cwd 兜底：段落广播可能不带 cwd（pre/diff 行点击）——落到全局 __piWebCwd
@@ -1656,17 +1666,45 @@ export default function register(ctx) {
             if (q.startsWith("~/")) return q; // ~ 由服务端展开（浏览器无 homedir）
             return resCwd ? resCwd.replace(/\/+$/, "") + "/" + q : q;
           };
-          const tryType = async (abs) => {
-            try {
-              // apiUrl 补 basePath——裸 /api/files 在 /dev 等非根 basePath 部署下 404（识别静默失效）
-              // 路径走 body，不进 URL；probe=true 未命中返回 200 {exists:false}（无 4xx console 噪音）
-              const url = (typeof ctx.apiUrl === "function" ? ctx.apiUrl("/api/files/get") : "/api/files/get");
-              const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: abs, type: "meta", probe: true }), cache: "no-store" });
-              if (!res.ok) return null;
-              const d = await res.json().catch(() => null);
-              if (!d || d.exists !== true) return null;
-              return { path: abs, isDir: d.isDir === true };
-            } catch { return null; }
+          // Probe memo per popover: several files (and hint/root spellings) resolve to
+          // the same absolute path; each one is requested once.
+          const probeCache = new Map();
+          const tryType = (abs) => {
+            let hit = probeCache.get(abs);
+            if (!hit) {
+              hit = (async () => {
+                try {
+                  // apiUrl adds the basePath: a bare /api/files 404s under /dev etc. (recognition silently dies).
+                  // The path travels in the body, not the URL; probe=true returns 200 {exists:false}
+                  // on a miss (no 4xx console noise).
+                  const url = (typeof ctx.apiUrl === "function" ? ctx.apiUrl("/api/files/get") : "/api/files/get");
+                  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: abs, type: "meta", probe: true }), cache: "no-store" });
+                  if (!res.ok) return null;
+                  const d = await res.json().catch(() => null);
+                  if (!d || d.exists !== true) return null;
+                  return { path: abs, isDir: d.isDir === true };
+                } catch { return null; }
+              })();
+              probeCache.set(abs, hit);
+            }
+            return hit;
+          };
+          // Message-level directory hints (lazy, once per popover): directories the
+          // message itself names, validated to exist and be directories. Only kept
+          // hints become search bases, so a stale mention costs one probe, not N.
+          let dirHintsPromise = null;
+          const dirHints = () => {
+            if (!dirHintsPromise) {
+              dirHintsPromise = (async () => {
+                const hints = dirHintsFromPaths(extractFilePaths(messageText()));
+                const hit = await Promise.all(hints.slice(0, 6).map(async (d) => {
+                  const found = await tryType(absOf(d));
+                  return found && found.isDir ? d : null;
+                }));
+                return hit.filter(Boolean);
+              })();
+            }
+            return dirHintsPromise;
           };
           let extRootsPromise = null;
           const extRoots = () => {
@@ -1692,8 +1730,12 @@ export default function register(ctx) {
           Promise.all(all.map(async (p) => {
             const direct = await tryType(absOf(p.path));
             if (direct) return direct;
+            const hints = await dirHints();
             const roots = await extRoots();
             const candidates = [
+              // 0) message-level directory context (dir hints probed above): the message
+              //    named this dir and references the file relatively -> <dir>/<rel>.
+              ...candidatesFromDirHints(p.path, hints),
               // 1) 外部根拼接（绝对/~ 路径 candidatesFromRoots 返回空，天然跳过）
               ...candidatesFromRoots(p.path, roots),
               // 2) 「自带名字」自引用消歧：路径首段 = 分辨基末段名（cwd 名/外部根名）→
