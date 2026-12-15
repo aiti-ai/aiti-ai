@@ -289,7 +289,7 @@ const GUARDS = [
     must: [
       /fg="rgba\(5,150,105,1\)"\n\s*lift/,                          // desktop Continue lifts above the veil
       /color="rgba\(5,150,105,1\)"\n\s*lift/,                      // mobile collapsed row Continue
-      /<MobileIconButton label=\{t\("chat\.continue"\)\} onClick=\{\(\) => \{ onContinue\(\); refocusInput\(\); \}\} color="rgba\(5,150,105,1\)" lift>/, // mobile expanded row Continue
+      /<MobileIconButton label=\{t\("chat\.continue"\)\} onClick=\{\(\) => \{ onContinue\(\); refocusInput\(\); \}\} color="rgba\(5,150,105,1\)" lift(?:\s[^>]*)?>/, // mobile expanded row Continue (extra props allowed; `lift` must stay)
     ],
   },
   {
