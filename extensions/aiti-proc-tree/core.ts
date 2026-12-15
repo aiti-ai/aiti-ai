@@ -762,6 +762,40 @@ export function killPlan(opts) {
   return { mode, allowed: list, denied };
 }
 
+// ---------------------------------------------------------------- runtime memory
+
+/**
+ * Normalize the hosting JS runtime's memory numbers for display.
+ *
+ * Node (V8) and Bun (JavaScriptCore) disagree on what process.memoryUsage()
+ * means: under Bun heapTotal is a stale capacity (it can be smaller than
+ * heapUsed), arrayBuffers is always 0, and node:v8.getHeapStatistics() is a
+ * compatibility shim whose heap_size_limit is not a real JSC limit. Bun's
+ * bun:jsc heapStats() is the consistent source there; callers pass it in when
+ * running on Bun, and fields with no meaningful equivalent become null so the
+ * UI can hide them.
+ */
+export function normalizeRuntimeMemory(opts) {
+  const m = opts.memoryUsage || {};
+  const num = (v) => (typeof v === "number" && isFinite(v) && v >= 0 ? v : null);
+  const bun = !!opts.bunVersion;
+  const jsc = bun ? opts.jscHeapStats || null : null;
+  const heapUsed = num(jsc && jsc.heapSize) ?? num(m.heapUsed) ?? 0;
+  // heapTotal is a bound: Bun's raw value lags behind and must never render below heapUsed.
+  const heapTotal = Math.max(heapUsed, num(jsc && jsc.heapCapacity) ?? num(m.heapTotal) ?? 0);
+  return {
+    runtime: bun ? "bun" : "node",
+    runtimeVersion: String((bun ? opts.bunVersion : opts.nodeVersion) || ""),
+    nodeCompatVersion: bun ? String(opts.nodeVersion || "") : null,
+    rss: num(m.rss) ?? 0,
+    heapUsed,
+    heapTotal,
+    external: num(jsc && jsc.extraMemorySize) ?? num(m.external) ?? 0,
+    arrayBuffers: bun ? null : num(m.arrayBuffers),
+    heapSizeLimit: bun ? null : num(opts.v8HeapSizeLimit),
+  };
+}
+
 // ---------------------------------------------------------------- formatters
 
 export function fmtBytes(n: unknown, digits?: number | null) {
