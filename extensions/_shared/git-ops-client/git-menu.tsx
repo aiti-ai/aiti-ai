@@ -41,6 +41,7 @@ export interface GitMenuProps {
   onPlan?: () => void;
   onChanges?: () => void;
   onCommit?: () => void;
+  onRemotes?: () => void;
   onRefresh?: () => void;
   extraItems?: GitMenuExtraItem[];
   locale?: string;
@@ -94,7 +95,7 @@ export function GitMenu(p: GitMenuProps) {
 
   if (!p.open) return null;
 
-  const groups = buildGitMenuGroups({ engine: p.engine, changesOpen: p.changesOpen, extraItems: p.extraItems ?? [] });
+  const groups = buildGitMenuGroups({ engine: p.engine, changesOpen: p.changesOpen, remotes: !!p.onRemotes, extraItems: p.extraItems ?? [] });
 
   const runAction = (action: string) => {
     p.onClose();
@@ -103,6 +104,7 @@ export function GitMenu(p: GitMenuProps) {
     else if (action === "plan") p.onPlan?.();
     else if (action === "changes") p.onChanges?.();
     else if (action === "commit") p.onCommit?.();
+    else if (action === "remotes") p.onRemotes?.();
     else if (action === "refresh") p.onRefresh?.();
   };
 

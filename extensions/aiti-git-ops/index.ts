@@ -67,6 +67,13 @@ export default {
           unstage: (cwd: string, paths: string[]) => engine.gitUnstage(cwd, paths),
           discard: (cwd: string, paths: string[]) => engine.gitDiscard(cwd, paths),
           ignoreAdd: (cwd: string, paths: string[]) => engine.gitIgnoreAdd(cwd, paths),
+          init: (cwd: string, opts?: { initialBranch?: string }) => engine.gitInit(cwd, opts || {}),
+          remoteList: (cwd: string) => engine.gitRemoteList(cwd),
+          remoteAdd: (cwd: string, name: string, url: string) => engine.gitRemoteAdd(cwd, name, url),
+          remoteRename: (cwd: string, name: string, newName: string) => engine.gitRemoteRename(cwd, name, newName),
+          remoteSetUrl: (cwd: string, name: string, url: string, opts?: { push?: boolean; clear?: boolean }) => engine.gitRemoteSetUrl(cwd, name, url, opts || {}),
+          remoteRemove: (cwd: string, name: string) => engine.gitRemoteRemove(cwd, name),
+          aheadBehind: (cwd: string, ref: string) => engine.gitAheadBehind(cwd, ref),
           commit: (cwd: string, message?: string, amend?: boolean) => engine.gitCommit(cwd, message, amend),
           planExecute: (cwd: string, groups: engine.PlanGroup[]) => engine.gitPlanExecute(cwd, groups),
           planRollback: (cwd: string, baseHEAD: string) => engine.gitPlanRollback(cwd, baseHEAD),
@@ -84,8 +91,8 @@ export default {
           hookUninstallMany: (paths: string[], opts?: { force?: boolean }) => hook.hookUninstallMany(paths, opts || {}),
           policyPreview: (input: { message: string; rule: CommitRule | null; items: PolicyItem[]; source?: string; hasSession?: boolean }) =>
             policyApply({ ...input, hasSession: input.hasSession !== false }),
-          push: (cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean; force?: boolean }) => engine.gitPush(cwd, opts),
-          pull: (cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean }) => engine.gitPull(cwd, opts),
+          push: (cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean; force?: boolean; fromHead?: boolean }) => engine.gitPush(cwd, opts),
+          pull: (cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean; remote?: string; branch?: string }) => engine.gitPull(cwd, opts),
           fetch: (cwd: string, remote?: string) => engine.gitFetch(cwd, remote),
           // history surface (aiti-git-history plan §4)
           history: (cwd: string, q?: engine.HistoryQuery) => engine.gitHistory(cwd, q ?? {}),
@@ -138,6 +145,15 @@ export default {
           case "unstage": return json(await engine.gitUnstage(cwd, body?.paths));
           case "discard": return json(await engine.gitDiscard(cwd, body?.paths));
           case "ignore-add": return json(await engine.gitIgnoreAdd(cwd, body?.paths));
+          case "init": return json(await engine.gitInit(cwd, body || {}));
+          case "remote":
+            if (p[2] === "list") return json({ ok: true, ...(await engine.gitRemoteList(cwd)) });
+            if (p[2] === "add") return json(await engine.gitRemoteAdd(cwd, body?.name, body?.url));
+            if (p[2] === "rename") return json(await engine.gitRemoteRename(cwd, body?.name, body?.newName));
+            if (p[2] === "set-url") return json(await engine.gitRemoteSetUrl(cwd, body?.name, body?.url, { push: !!body?.push, clear: !!body?.clear }));
+            if (p[2] === "remove") return json(await engine.gitRemoteRemove(cwd, body?.name));
+            break;
+          case "ahead-behind": return json({ ok: true, ...(await engine.gitAheadBehind(cwd, body?.ref, { missingOk: !!body?.missingOk })) });
           case "commit": return json(await engine.gitCommit(cwd, body?.message, !!body?.amend));
           case "plan":
             if (p[2] === "execute") return json(await engine.gitPlanExecute(cwd, body?.groups));

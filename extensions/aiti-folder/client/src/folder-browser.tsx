@@ -35,11 +35,13 @@ import { CommitPlanDialog } from "./git-plan";
 import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { BranchChipBadge, BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
+import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, nestedStatusRows, peekNestedRepos } from "./nested-git";
 import { ct } from "./comp-i18n";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
 // DI 方案 P2：git-review 打开/聚焦（services 通道优先，旧全局兜底）
 const grOpen = () => extSvc<(o?: any) => void>("aiti-git-review.open") || (window as any).__aitiGitReviewOpen;
@@ -1039,7 +1041,8 @@ function NestedGitBar(p: {
   const engine = git.avail === true && !!git.refs?.current;
   const [hovered, setHovered] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
-  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncTarget, setSyncTarget] = useState<{ remote?: string; branch?: string } | null>(null);
+  const [remoteOpen, setRemoteOpen] = useState(false);
   const [toast, setToast] = useState<{ err?: string; ok?: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
@@ -1063,16 +1066,17 @@ function NestedGitBar(p: {
   const runSyncPlan = useCallback(async (plan: SyncPlan): Promise<string | null> => {
     if (syncBusy) return null;
     setSyncBusy(true); setToast(null);
+    const scope = syncTarget?.remote ? { remote: syncTarget.remote, branch: syncTarget.branch } : {};
     try {
       if (plan.pull) {
-        const r = await api.pull(dir, plan.pull, { autoStash: true });
+        const r = await api.pull(dir, plan.pull, { autoStash: true, ...scope });
         if (r.status !== 200) {
           const raw = r.data?.error ?? "HTTP " + r.status;
           return plan.pull === "rebase" ? raw + " " + ct("git.syncConflictHint") : raw;
         }
       }
       if (plan.push) {
-        const r = await api.push(dir, {});
+        const r = await api.push(dir, syncTarget?.remote ? { remote: syncTarget.remote, branch: syncTarget.branch, fromHead: true } : {});
         if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
       }
       setToast({ ok: plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓" });
@@ -1080,30 +1084,41 @@ function NestedGitBar(p: {
       p.onChanged();
       return null;
     } finally { setSyncBusy(false); }
-  }, [syncBusy, api, dir, p.onChanged]);
+  }, [syncBusy, api, dir, p.onChanged, syncTarget]);
 
   /** Force push (history rewrite): fetch → backup/<date> at the upstream tip → push it → force. */
   const runForcePush = useCallback(async (backupName: string): Promise<string | null> => {
     if (syncBusy) return null;
     setSyncBusy(true); setToast(null);
+    const remote = syncTarget?.remote || "origin";
+    const branch = syncTarget?.branch;
     try {
-      const f = await api.fetch(dir, "origin");
+      const f = await api.fetch(dir, remote);
       if (f.status !== 200) return f.data?.error ?? "HTTP " + f.status;
       const r0 = await api.refs(dir);
-      const up = String(r0.data?.branchMeta?.[String(r0.data?.current || "")]?.up || "");
+      const up = branch ? `${remote}/${branch}` : String(r0.data?.branchMeta?.[String(r0.data?.current || "")]?.up || "");
       if (!up) return ct("git.forcePushNoUpstream");
       const mk = await api.branchCreate(dir, backupName, up, false);
       if (mk.status !== 200) return mk.data?.error ?? "HTTP " + mk.status;
-      const bp = await api.push(dir, { remote: "origin", branch: backupName });
+      const bp = await api.push(dir, { remote, branch: backupName });
       if (bp.status !== 200) return bp.data?.error ?? "HTTP " + bp.status;
-      const fp = await api.push(dir, { force: true });
+      const fp = await api.push(dir, branch ? { remote, branch, force: true, fromHead: true } : { remote, force: true });
       if (fp.status !== 200) return fp.data?.error ?? "HTTP " + fp.status;
       setToast({ ok: ct("git.forcePushDone", { backup: backupName }) });
       git.refresh();
       p.onChanged();
       return null;
     } finally { setSyncBusy(false); }
-  }, [syncBusy, api, dir, p.onChanged]);
+  }, [syncBusy, api, dir, p.onChanged, syncTarget]);
+
+  const askAiRemote = useCallback((info: { error: string; action?: string; remote?: string; branch?: string }): boolean => {
+    const text = buildGitOpsFailureText({
+      repo: dir, action: info.action || "git remote", remote: info.remote, branch: info.branch, error: info.error,
+    }, escalateLang(getLocale()));
+    const ok = handoffToComposer(text, extSvc);
+    if (!ok) setToast({ err: ct("git.aiHandoffFail") });
+    return ok;
+  }, [dir]);
 
   const toggleMenu = (e: any) => {
     e.stopPropagation();
@@ -1130,8 +1145,8 @@ function NestedGitBar(p: {
         <BranchChipBadge branch={branch} dirtyCount={count} open={open} title={chipTitle} />
       </span>
       {/* Sync counters: always visible when expanded (engine only) — same semantics as the root GitBar */}
-      {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => setSyncOpen(true), children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
-      {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => setSyncOpen(true), children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
+      {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => setSyncTarget({}), children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
+      {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => setSyncTarget({}), children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
       {open && engine && ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", flexShrink: 0 }}>✓</span> : null}
       <span style={{ flex: 1, minWidth: 0 }} />
       {/* ⋯ unified git menu (menu-unify plan M1): the hover strip (Group/☰/Commit) moved into the
@@ -1164,6 +1179,7 @@ function NestedGitBar(p: {
             onPlan={() => { git.refresh(); setPlanOpen(true); }}
             onChanges={() => p.onToggleOpen()}
             onCommit={() => { git.refresh(); setCommitOpen(true); }}
+            onRemotes={() => setRemoteOpen(true)}
             onRefresh={() => { git.refresh(); p.onChanged(); }}
             extraItems={[
               { key: "gr", label: "Git Review", accent: true, onSelect: () => { void openGitReview({ kind: "directory", path: dir }); } },
@@ -1195,9 +1211,15 @@ function NestedGitBar(p: {
       {planOpen ? (
         <CommitPlanDialog root={dir} git={git} onClose={() => setPlanOpen(false)} />
       ) : null}
-      {syncOpen ? (
-        <SyncDialog root={dir} onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncOpen(false)} />
+      {syncTarget ? (
+        <SyncDialog root={dir} remote={syncTarget.remote} branch={syncTarget.branch}
+          onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncTarget(null)} />
       ) : null}
+      <RemoteDialog apiUrl={apiUrl} cwd={dir} open={remoteOpen} locale={getLocale()}
+        onClose={() => setRemoteOpen(false)}
+        onChanged={() => { git.refresh(); p.onChanged(); }}
+        onSync={(target) => { setRemoteOpen(false); setSyncTarget(target); }}
+        onAskAi={askAiRemote} />
     </div>
   );
 }

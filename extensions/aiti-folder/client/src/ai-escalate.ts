@@ -78,6 +78,44 @@ export function buildSyncFailureText(r: SyncFailureReport, lang: EscalateLang): 
   ].join("\n");
 }
 
+/** Report for a failed remote-management action (add / edit / remove / fetch). */
+export interface GitOpsFailureReport {
+  repo: string;
+  action: string;
+  remote?: string;
+  branch?: string;
+  error: string;
+}
+
+export function buildGitOpsFailureText(r: GitOpsFailureReport, lang: EscalateLang): string {
+  if (lang === "zh") {
+    return [
+      "Git 操作失败，请帮我排查并修复。",
+      "",
+      `仓库：${r.repo}`,
+      `已执行：${r.action}`,
+      ...(r.remote ? [`Remote：${r.remote}${r.branch ? " · 分支：" + r.branch : ""}`] : []),
+      "",
+      "错误：",
+      r.error,
+      "",
+      "请说明失败原因并给出修复步骤；需要我执行的命令请直接列出。",
+    ].join("\n");
+  }
+  return [
+    "A git operation failed — please investigate and fix it.",
+    "",
+    `Repo: ${r.repo}`,
+    `Attempted: ${r.action}`,
+    ...(r.remote ? [`Remote: ${r.remote}${r.branch ? " · branch: " + r.branch : ""}`] : []),
+    "",
+    "Error:",
+    r.error,
+    "",
+    "Explain the cause, give the fix steps, and list any commands I should run.",
+  ].join("\n");
+}
+
 /** Report for the grouped-commit plan stopping mid-way. */
 export function buildPlanFailureText(r: PlanFailureReport, lang: EscalateLang): string {
   const failed = r.failedGroup == null ? "?" : String(r.failedGroup + 1);
