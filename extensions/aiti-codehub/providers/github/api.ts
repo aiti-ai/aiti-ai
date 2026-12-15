@@ -279,6 +279,31 @@ export async function listWorkItems(
   return pageOf(items, res.headers, pageNo, perPage);
 }
 
+/**
+ * Provider-level global search: /search/issues spans every repo the token can
+ * see, and each result's repository_url maps back to its repo scope.
+ */
+export async function searchGlobal(
+  cfg: ProviderConfig,
+  q: { keyword: string; limit: number },
+  http = httpFor(cfg),
+): Promise<Array<{ item: ForgeWorkItem; scope: ForgeWorkItemScope }>> {
+  const keyword = q.keyword.trim();
+  if (!keyword) return [];
+  const perPage = Math.min(100, Math.max(1, q.limit));
+  const res = await http.req<unknown>("/search/issues", { query: { q: keyword, per_page: perPage, sort: "updated" } });
+  const data = (res.data || {}) as Record<string, unknown>;
+  const out: Array<{ item: ForgeWorkItem; scope: ForgeWorkItemScope }> = [];
+  for (const raw of Array.isArray(data.items) ? data.items : []) {
+    const row = raw as Record<string, unknown>;
+    const repo = String(row.repository_url || "").replace(/^.*\/repos\//, "");
+    if (!repo) continue;
+    const scope: ForgeWorkItemScope = { kind: "repo", id: repo, label: repo };
+    out.push({ item: mapIssue(row, scope), scope });
+  }
+  return out;
+}
+
 export async function getWorkItem(cfg: ProviderConfig, scope: ForgeWorkItemScope, id: string, http = httpFor(cfg)): Promise<ForgeWorkItem> {
   const { owner, repo } = splitRepo(scope.id);
   const raw = await http.json<Record<string, unknown>>(`/repos/${owner}/${repo}/issues/${encodeURIComponent(id)}`);

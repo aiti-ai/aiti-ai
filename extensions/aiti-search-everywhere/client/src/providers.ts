@@ -150,3 +150,45 @@ export const filesProvider: SearchProvider = {
     else openFile(entry.path, name);
   },
 };
+
+interface DocHit {
+  root: string;
+  relpath: string;
+  title: string;
+  snippet?: string;
+}
+
+/** Workspace documents from the doc-center full-text index; absent extension → empty group. */
+export const docsProvider: SearchProvider = {
+  id: "docs",
+  label: "Documents",
+  prefix: "d",
+  priority: 70,
+  async search({ query, signal, limit }) {
+    if (!query.trim()) return [];
+    const cwd = currentCwd();
+    const params = new URLSearchParams({ q: query, limit: String(limit) });
+    if (cwd) params.set("under", cwd);
+    const response = await fetch(apiUrl(`/api/extensions/aiti-doc-center/search?${params}`), { signal });
+    if (!response.ok) return [];
+    const data = (await response.json()) as { items?: DocHit[] };
+    return (data.items ?? []).slice(0, limit).map((hit): SearchResult => {
+      const absolute = joinPath(hit.root, hit.relpath);
+      const name = hit.title || baseName(hit.relpath);
+      return {
+        id: `doc:${absolute}`,
+        title: name,
+        subtitle: hit.relpath,
+        badge: "doc",
+        recent: { path: absolute, name },
+        run: () => { openFile(absolute, name); },
+      };
+    });
+  },
+  openRecent(target) {
+    if (!target || typeof target !== "object") return;
+    const entry = target as { path?: unknown; name?: unknown };
+    if (typeof entry.path !== "string") return;
+    openFile(entry.path, typeof entry.name === "string" ? entry.name : baseName(entry.path));
+  },
+};

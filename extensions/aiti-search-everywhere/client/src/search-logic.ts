@@ -13,6 +13,43 @@ export type SearchPrefix = "" | ">" | "/" | "s" | "d" | "w" | "?";
 /** The ranges Tab cycles through (help is not a range: `?` opens the help). */
 export const RANGE_ORDER: Exclude<SearchPrefix, "?">[] = ["", ">", "s", "/", "d", "w"];
 
+export interface TapLike {
+  pointerType?: string;
+  clientX?: number;
+  clientY?: number;
+  button?: number;
+  isPrimary?: boolean;
+}
+
+/**
+ * The double-tap / double-click gesture (a touch screen has no keyboard for Tab
+ * or Shift Shift; a mouse double-click is the same gesture on a big screen):
+ * two taps of the same pointer within the window and `distancePx`. The mouse
+ * window follows the OS double-click default more loosely than touch. Returns
+ * a stateful predicate; the returned true consumes the pair.
+ */
+export function createDoubleTapDetector(opts: { windowMs?: number; distancePx?: number } = {}): (tap: TapLike, now?: number) => boolean {
+  const distancePx = opts.distancePx ?? 32;
+  let last: { at: number; x: number; y: number } | null = null;
+  return (tap, now = Date.now()) => {
+    const kind = tap.pointerType;
+    if ((kind !== "touch" && kind !== "pen" && kind !== "mouse")
+      || (tap.button !== undefined && tap.button !== 0) || tap.isPrimary === false) {
+      last = null;
+      return false;
+    }
+    const windowMs = opts.windowMs ?? (kind === "mouse" ? 500 : 350);
+    const x = Number(tap.clientX ?? 0);
+    const y = Number(tap.clientY ?? 0);
+    if (last && now - last.at <= windowMs && Math.hypot(x - last.x, y - last.y) <= distancePx) {
+      last = null;
+      return true;
+    }
+    last = { at: now, x, y };
+    return false;
+  };
+}
+
 export interface KeyLike {
   key: string;
   ctrlKey?: boolean;

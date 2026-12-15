@@ -52,6 +52,8 @@ const RANGES: Array<{ prefix: Exclude<SearchPrefix, "?">; labelKey: string }> = 
   { prefix: ">", labelKey: "se.range.commands" },
   { prefix: "s", labelKey: "se.range.sessions" },
   { prefix: "/", labelKey: "se.range.files" },
+  { prefix: "d", labelKey: "se.range.docs" },
+  { prefix: "w", labelKey: "se.range.workitems" },
 ];
 
 const OVERLAY = {
@@ -62,7 +64,9 @@ const OVERLAY = {
 } as const;
 
 const PANEL = {
-  width: "min(720px, 92vw)", maxHeight: "70vh",
+  // Fixed height: results arrive per provider and ranges have very different
+  // counts; auto-height made the whole dialog jump while typing or switching.
+  width: "min(720px, 92vw)", height: "min(62vh, 520px)",
   display: "flex", flexDirection: "column", overflow: "hidden",
   background: "var(--bg-panel,#fff)", color: "var(--text,#1a1a1a)",
   border: "1px solid var(--border,#ddd)", borderRadius: 12,
@@ -94,7 +98,7 @@ const CHIP_ON = {
   background: "color-mix(in srgb, var(--accent,#2563eb) 10%, transparent)",
 } as const;
 
-const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80 } as const;
+const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80, flex: 1, display: "flex", flexDirection: "column" } as const;
 
 const GROUP = {
   fontSize: 10, textTransform: "uppercase", letterSpacing: ".08em",
@@ -130,8 +134,22 @@ const FOOT = {
 const KBD = {
   fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 11,
   border: "1px solid var(--border,#ddd)", borderRadius: 4, padding: "0 5px",
-  minWidth: 22, textAlign: "center", display: "inline-block",
+  minWidth: 22, textAlign: "center", display: "inline-block", whiteSpace: "nowrap",
 } as const;
+
+const CLOSE = {
+  border: "none", background: "transparent", color: "var(--text-dim,#999)",
+  fontSize: 14, lineHeight: 1, padding: "2px 4px", cursor: "pointer",
+} as const;
+
+const SHEET = {
+  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+  gap: "6px 14px", padding: "4px 8px 10px",
+} as const;
+
+const SHEET_WRAP = { marginTop: "auto", borderTop: "1px solid var(--border,#eee)", paddingTop: 2 } as const;
+
+const SHEET_LABEL = { color: "var(--text-muted,#666)", fontSize: 11.5, minWidth: 0 } as const;
 
 export function Palette({ registry, state }: { registry: SearchProviderRegistry; state: OpenState }) {
   const [open, setOpen] = useState(state.isOpen());
@@ -157,6 +175,17 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
   );
 
   useEffect(() => { inputRef.current?.focus(); }, []);
+  // Esc closes from anywhere in the dialog: on touch a chip can own focus, and
+  // with a hardware keyboard the key may land outside the input.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   useEffect(() => registry.subscribe(() => setProviderTick((n) => n + 1)), [registry]);
 
   useEffect(() => {
@@ -256,6 +285,8 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
         [">", t("se.help.commands")],
         ["/", t("se.help.files")],
         ["s ", t("se.help.sessions")],
+        ["d ", t("se.help.docs")],
+        ["w ", t("se.help.workitems")],
         ["?", t("se.help.help")],
         ["Tab", t("se.help.tab")],
         ["↑↓ / Enter / Esc", t("se.help.nav")],
@@ -269,7 +300,7 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
   );
 
   return (
-    <div style={OVERLAY} onMouseDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div style={OVERLAY} onPointerDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
       <div style={PANEL} role="dialog" aria-modal="true" aria-label={t("se.open.label")}>
         <div style={HEAD}>
           <span style={{ opacity: 0.55 }}>⌕</span>
@@ -284,7 +315,10 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
             onChange={(event: { target: { value: string } }) => setInput(event.target.value)}
             onKeyDown={onKeyDown}
           />
-          {busy ? <span style={MUTED}>{t("se.searching")}</span> : null}
+          {busy && input !== "" ? <span style={MUTED}>{t("se.searching")}</span> : null}
+          <button type="button" style={CLOSE} aria-label={t("se.close.label")} onClick={onClose}>
+            ✕
+          </button>
         </div>
         <div style={CHIPS}>
           {RANGES.map((range) => (
@@ -292,7 +326,8 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               key={range.prefix || "all"}
               type="button"
               style={{ ...CHIP, ...(prefix === range.prefix ? CHIP_ON : {}) }}
-              onClick={() => setInput(rangeInput(range.prefix))}
+              onMouseDown={(event: { preventDefault?: () => void }) => event.preventDefault?.()}
+              onClick={() => { setInput(rangeInput(range.prefix)); inputRef.current?.focus(); }}
             >{t(range.labelKey)}</button>
           ))}
         </div>
@@ -333,7 +368,30 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               })}
             </div>
           )) : null}
-          {prefix !== "?" && !busy && groups.length === 0 ? <div style={MUTED}>{t("se.empty")}</div> : null}
+          {prefix !== "?" && input === "" ? (
+            <div style={SHEET_WRAP}>
+              <div style={GROUP}>{t("se.sheet.title")}</div>
+              <div style={SHEET}>
+                {([
+                  ["↑↓", t("se.sheet.select")],
+                  ["Enter", t("se.sheet.open")],
+                  ["Esc", t("se.sheet.close")],
+                  ["Tab", t("se.sheet.range")],
+                  ["?", t("se.sheet.help")],
+                ] as Array<[string, string]>).map(([key, label]) => (
+                  <div key={key} style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+                    <code style={KBD}>{key}</code>
+                    <span style={SHEET_LABEL}>{label}</span>
+                  </div>
+                ))}
+                <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 6, gridColumn: "1 / -1", minWidth: 0 }}>
+                  {[">", "/", "s", "d", "w"].map((key) => <code key={key} style={KBD}>{key}</code>)}
+                  <span style={SHEET_LABEL}>{t("se.sheet.prefixes")}</span>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {prefix !== "?" && !busy && groups.length === 0 && input !== "" ? <div style={MUTED}>{t("se.empty")}</div> : null}
         </div>
         <div style={FOOT}>{t("se.hint")}</div>
       </div>

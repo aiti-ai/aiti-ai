@@ -495,6 +495,11 @@ export interface ProviderWorkItems {
   timelineIncludesComments?: boolean;
   /** Open count + changes since the last seen mark (optional; tree badges fall back to hiding without it). */
   counts?(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, seenAt?: number): Promise<WICounts>;
+  /**
+   * Provider-level global search (one call across scopes); each hit carries the
+   * scope it belongs to. Platforms without it fall back to favorite / recent scopes.
+   */
+  searchGlobal?(cfg: ProviderConfig, http: Http, q: { keyword: string; limit: number }): Promise<Array<{ item: ForgeWorkItem; scope: ForgeWorkItemScope }>>;
 }
 
 export interface ProviderCode {

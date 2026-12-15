@@ -34,6 +34,7 @@ import {
   listWorkItems,
   mergePullRequest,
   pullRequestComments,
+  searchGlobal,
   searchRepos,
   setPullRequestState,
 } from "./api.ts";
@@ -115,6 +116,7 @@ export const githubProvider: ForgeProvider = {
     activities: (cfg, http, item) => listActivities(cfg, item, http),
     timelineIncludesComments: true,
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
+    searchGlobal: (cfg, http, q) => searchGlobal(cfg, q, http),
   },
 
   code: {
