@@ -51,3 +51,13 @@ export function dirKindLabel(kind: string, t: (key: string) => string): string {
   const value = t(key);
   return !value || value === key ? kind : value;
 }
+
+/**
+ * Height cap for the hosting panel: grow to the measured content height, but never
+ * past the viewport (minus margins), so a scrollbar only appears when the content
+ * genuinely cannot fit. Returns null until the content has been measured once.
+ */
+export function panelMaxHeight(contentHeight: number, viewportHeight: number, margin = 12): number | null {
+  if (!(contentHeight > 0)) return null;
+  return Math.min(contentHeight, Math.max(240, viewportHeight - margin * 2));
+}

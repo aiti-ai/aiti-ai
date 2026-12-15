@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
 import { fetchBackendUsage, localizeText, type AgentDirectoryInfo, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
 import { ensureMaterialized, getLocale, onExtSvcChange, openFolder, showToast, t, extSvc } from "./host-shim";
-import { dirKindLabel, fmtBytes, fmtDuration, lastSegment, startClock } from "./badge-format";
+import { dirKindLabel, fmtBytes, fmtDuration, lastSegment, panelMaxHeight, startClock } from "./badge-format";
 
 function tOr(key: string, fallback: string): string {
   const value = t(key);
@@ -479,11 +479,53 @@ export function HostingPanel(props: {
   const [notice, setNotice] = useState<string | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [contentHeight, setContentHeight] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(() => (typeof window === "undefined" ? 0 : window.innerHeight));
   const locale = getLocale();
 
   useEffect(() => {
     setNotice(null);
   }, [info?.sessionId]);
+
+  useEffect(() => {
+    const onResize = () => setViewportHeight(window.innerHeight);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Content-driven sizing: measure the natural content height and let the
+  // panel grow into free viewport space, so a scrollbar only appears when the
+  // content genuinely cannot fit (no fixed 620px/76vh cap). The inner wrapper
+  // is measured instead of the scroll body: body.scrollHeight equals
+  // clientHeight once the panel is taller than the content, which would feed
+  // back into the max-height and grow forever.
+  const measureContent = () => {
+    const panel = panelRef.current;
+    const content = contentRef.current;
+    if (!panel || !content) return;
+    const contentRect = content.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const needed = contentRect.top - panelRect.top + contentRect.height + 2; // bottom border + rounding slack
+    setContentHeight((prev) => (Math.abs(prev - needed) < 1 ? prev : needed));
+  };
+
+  useLayoutEffect(() => {
+    measureContent();
+  });
+
+  // Child-driven content changes (quota row arriving, notice lines…) re-render
+  // only the child, not this panel, so the per-render measure above would miss
+  // them: watch the wrapper itself and re-measure on any size change.
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => measureContent());
+    observer.observe(content);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onSelect = async (option: HostingModeOption) => {
     if (controller.switching) return;
@@ -567,7 +609,7 @@ export function HostingPanel(props: {
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [isMobile, anchor, info, controller.loading, controller.error, notice]);
+  }, [isMobile, anchor, info, controller.loading, controller.error, notice, contentHeight]);
 
   const agent = info?.agent ?? "pi";
   const meta = agentMeta(agent);
@@ -592,6 +634,8 @@ export function HostingPanel(props: {
     ? info.detached
     : info?.nextStartMode === "subprocess-detached";
 
+  const desktopMaxHeight = panelMaxHeight(contentHeight, viewportHeight) ?? "min(76vh, 620px)";
+
   const panelStyle: any = {
     position: "fixed",
     zIndex: 1300,
@@ -615,7 +659,7 @@ export function HostingPanel(props: {
         }
       : {
           width: "min(380px, calc(100vw - 24px))",
-          maxHeight: "min(76vh, 620px)",
+          maxHeight: desktopMaxHeight,
           borderRadius: 12,
           ...(pos ? { left: pos.left, top: pos.top } : { left: -99999, top: -99999, visibility: "hidden" }),
         }),
@@ -690,107 +734,109 @@ export function HostingPanel(props: {
           </button>
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "0 12px 12px" }}>
-          <p style={{ margin: "0 0 8px", fontSize: 11.5, lineHeight: 1.55, color: "var(--text-muted, #888)" }}>{description}</p>
-          {hint && hint !== description ? (
-            <p style={{ margin: "0 0 8px", fontSize: 10.5, lineHeight: 1.5, color: "var(--text-dim, #777)" }}>{hint}</p>
-          ) : null}
+        <div ref={bodyRef} style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+          <div ref={contentRef} style={{ padding: "0 12px 12px" }}>
+            <p style={{ margin: "0 0 8px", fontSize: 11.5, lineHeight: 1.55, color: "var(--text-muted, #888)" }}>{description}</p>
+            {hint && hint !== description ? (
+              <p style={{ margin: "0 0 8px", fontSize: 10.5, lineHeight: 1.5, color: "var(--text-dim, #777)" }}>{hint}</p>
+            ) : null}
 
-          {info ? (
-            <div style={{ ...rowsGridStyle, borderTop: "1px solid var(--border, #333)", paddingTop: 6 }}>
-              <Row label={t("badge.field.agent")} value={agent} mono />
-              <Row label={t("badge.field.backend")} value={backend} />
-              <Row label={t("badge.mode.title")} value={modeText} />
-              {info.pid ? (
-                <PidRow
-                  info={info}
-                  controller={controller}
-                  onResult={(ok, message) => { setNotice(ok ? null : message); showToast(message); }}
-                />
-              ) : null}
-              {info.runner ? <Row label={t("badge.field.detachRunner")} value={info.runner} /> : null}
-              {info.alive ? <Row label={t("badge.field.detached")} value={detached ? t("badge.yes") : t("badge.no")} /> : null}
-              {info.writers !== undefined ? <Row label={t("badge.field.writers")} value={tOr("badge.writers.count", "{count} connections").replace("{count}", String(info.writers))} /> : null}
-              <Row label={t("badge.field.session")} value={info.nativeSessionId} mono />
-              {info.cwd ? <Row label={t("badge.field.cwd")} value={info.cwd} mono /> : null}
-              {/* Quota row: rendered unconditionally — the fetch returns null for
-                  backends without a get_usage answer (unsupported provider /
-                  capability off) and the row hides itself (fail-honest).
-                  plan: pi-web-pi-session-provider-quota §4-A6. */}
-              <QuotaRow key={info.sessionId} sessionId={info.sessionId} />
-            </div>
-          ) : null}
-
-          {info?.directories?.length ? (
-            <div>
-              <div style={sectionLabelStyle}>{tOr("badge.dirs.title", "Important directories")}</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {info.directories.map((dir) => (
-                  <DirectoryChip key={`${dir.kind}:${dir.path}`} dir={dir} onOpened={onClose} />
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {controller.error ? (
-            <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--danger, #ef4444)18", color: "var(--danger, #ef4444)", fontSize: 11 }}>
-              {t("badge.loadFailed", { error: controller.error })}
-            </div>
-          ) : null}
-          {notice ? (
-            <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--bg-selected, #2a2a2a)", color: "var(--text, #ddd)", fontSize: 11 }}>
-              {notice}
-            </div>
-          ) : null}
-
-          {info?.switchSupported ? (
-            <div>
-              <div style={sectionLabelStyle}>{t("badge.switch.title")}</div>
-              {info.running ? (
-                <div style={{ marginBottom: 8, padding: "6px 8px", borderRadius: 6, background: "var(--warn, #f59e0b)16", color: "var(--text-muted, #888)", fontSize: 10.5, lineHeight: 1.5 }}>
-                  {t("badge.runningNotice")}
-                </div>
-              ) : null}
-              {info.modes
-                .filter((option) => option.mode !== "in-process" || info.agentKind === "pi")
-                .map((option) => (
-                  <OptionRow
-                    key={option.mode}
-                    option={option}
+            {info ? (
+              <div style={{ ...rowsGridStyle, borderTop: "1px solid var(--border, #333)", paddingTop: 6 }}>
+                <Row label={t("badge.field.agent")} value={agent} mono />
+                <Row label={t("badge.field.backend")} value={backend} />
+                <Row label={t("badge.mode.title")} value={modeText} />
+                {info.pid ? (
+                  <PidRow
+                    info={info}
                     controller={controller}
-                    busy={controller.switching !== null}
-                    onSelect={(next) => { void onSelect(next); }}
+                    onResult={(ok, message) => { setNotice(ok ? null : message); showToast(message); }}
                   />
-                ))}
-            </div>
-          ) : info ? (
-            <div style={{ marginTop: 10, padding: "7px 8px", borderRadius: 6, background: "var(--bg-selected, #2a2a2a)", color: "var(--text-muted, #888)", fontSize: 10.5, lineHeight: 1.5 }}>
-              {info.switchDisabledReason === "tui-bridge"
-                ? t("badge.bridgeNotice")
-                : t("badge.externalNotice", { backend })}
-            </div>
-          ) : null}
+                ) : null}
+                {info.runner ? <Row label={t("badge.field.detachRunner")} value={info.runner} /> : null}
+                {info.alive ? <Row label={t("badge.field.detached")} value={detached ? t("badge.yes") : t("badge.no")} /> : null}
+                {info.writers !== undefined ? <Row label={t("badge.field.writers")} value={tOr("badge.writers.count", "{count} connections").replace("{count}", String(info.writers))} /> : null}
+                <Row label={t("badge.field.session")} value={info.nativeSessionId} mono />
+                {info.cwd ? <Row label={t("badge.field.cwd")} value={info.cwd} mono /> : null}
+                {/* Quota row: rendered unconditionally — the fetch returns null for
+                    backends without a get_usage answer (unsupported provider /
+                    capability off) and the row hides itself (fail-honest).
+                    plan: pi-web-pi-session-provider-quota §4-A6. */}
+                <QuotaRow key={info.sessionId} sessionId={info.sessionId} />
+              </div>
+            ) : null}
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, borderTop: "1px solid var(--border, #333)", paddingTop: 8 }}>
-            <button
-              type="button"
-              onClick={() => { void controller.refresh(); }}
-              disabled={controller.loading}
-              style={{
-                background: "none",
-                border: "1px solid var(--border, #444)",
-                borderRadius: 6,
-                color: "var(--text-muted, #888)",
-                cursor: controller.loading ? "default" : "pointer",
-                fontSize: 10.5,
-                padding: "4px 8px",
-                fontFamily: "inherit",
-                flexShrink: 0,
-              }}
-            >
-              {controller.loading ? t("badge.refreshing") : t("badge.refresh")}
-            </button>
-            <span style={{ fontSize: 9.5, color: "var(--text-dim, #777)", lineHeight: 1.4 }}>{t("badge.instanceHint")}</span>
+            {info?.directories?.length ? (
+              <div>
+                <div style={sectionLabelStyle}>{tOr("badge.dirs.title", "Important directories")}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {info.directories.map((dir) => (
+                    <DirectoryChip key={`${dir.kind}:${dir.path}`} dir={dir} onOpened={onClose} />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {controller.error ? (
+              <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--danger, #ef4444)18", color: "var(--danger, #ef4444)", fontSize: 11 }}>
+                {t("badge.loadFailed", { error: controller.error })}
+              </div>
+            ) : null}
+            {notice ? (
+              <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--bg-selected, #2a2a2a)", color: "var(--text, #ddd)", fontSize: 11 }}>
+                {notice}
+              </div>
+            ) : null}
+
+            {info?.switchSupported ? (
+              <div>
+                <div style={sectionLabelStyle}>{t("badge.switch.title")}</div>
+                {info.running ? (
+                  <div style={{ marginBottom: 8, padding: "6px 8px", borderRadius: 6, background: "var(--warn, #f59e0b)16", color: "var(--text-muted, #888)", fontSize: 10.5, lineHeight: 1.5 }}>
+                    {t("badge.runningNotice")}
+                  </div>
+                ) : null}
+                {info.modes
+                  .filter((option) => option.mode !== "in-process" || info.agentKind === "pi")
+                  .map((option) => (
+                    <OptionRow
+                      key={option.mode}
+                      option={option}
+                      controller={controller}
+                      busy={controller.switching !== null}
+                      onSelect={(next) => { void onSelect(next); }}
+                    />
+                  ))}
+              </div>
+            ) : info ? (
+              <div style={{ marginTop: 10, padding: "7px 8px", borderRadius: 6, background: "var(--bg-selected, #2a2a2a)", color: "var(--text-muted, #888)", fontSize: 10.5, lineHeight: 1.5 }}>
+                {info.switchDisabledReason === "tui-bridge"
+                  ? t("badge.bridgeNotice")
+                  : t("badge.externalNotice", { backend })}
+              </div>
+            ) : null}
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, borderTop: "1px solid var(--border, #333)", paddingTop: 8 }}>
+              <button
+                type="button"
+                onClick={() => { void controller.refresh(); }}
+                disabled={controller.loading}
+                style={{
+                  background: "none",
+                  border: "1px solid var(--border, #444)",
+                  borderRadius: 6,
+                  color: "var(--text-muted, #888)",
+                  cursor: controller.loading ? "default" : "pointer",
+                  fontSize: 10.5,
+                  padding: "4px 8px",
+                  fontFamily: "inherit",
+                  flexShrink: 0,
+                }}
+              >
+                {controller.loading ? t("badge.refreshing") : t("badge.refresh")}
+              </button>
+              <span style={{ fontSize: 9.5, color: "var(--text-dim, #777)", lineHeight: 1.4 }}>{t("badge.instanceHint")}</span>
+            </div>
           </div>
         </div>
       </div>
