@@ -7,7 +7,7 @@
  * detected here because the keybinding grammar has no modifier-only stroke.
  */
 
-import { __setCtx, defineAction, regSvc } from "./host-shim";
+import { __setCtx, defineAction, regSvc, t } from "./host-shim";
 import { createProviderRegistry } from "./provider-api";
 import { commandsProvider, docsProvider, filesProvider, sessionsProvider } from "./providers";
 import { createDoubleShiftDetector } from "./search-logic";
@@ -48,6 +48,21 @@ export default function register(ctx: Record<string, any>) {
     id: "search-everywhere",
     render: () => <Palette registry={registry} state={state} />,
     meta: { open: () => state.set(true) },
+  }]);
+
+  // Command-catalog entry (no render point): the App Center card and the input
+  // suggestions consume it, which is the only way in on touch devices without
+  // a keyboard for mod+p or the double-Shift gesture.
+  ctx.registerItems?.("commands", [{
+    id: "open",
+    meta: {
+      label: t("se.open.label"),
+      title: t("se.open.title"),
+      icon: "icons/search.svg",
+      category: "ui",
+      keywords: ["search", "find", "palette", "quick open", "搜索", "全局搜索"],
+      onClick: () => state.set(true),
+    },
   }]);
 
   return () => {

@@ -20,11 +20,14 @@ export default {
     // at startup rather than on first use.
     clientImmediately: true,
     dialogs: [{ id: "search-everywhere", label: "i18n:se.open.label" }],
+    // Command-catalog entry (no render point): the App Center card and input
+    // suggestions consume it, which is the only way in on touch devices.
+    commands: [{ id: "open", label: "i18n:se.open.label", title: "i18n:se.open.title", icon: "icons/search.svg" }],
     i18n: {
       en: {
         "se.open.label": "Search Everywhere",
-        "se.open.title": "Search commands, sessions and files (Ctrl+P or double Shift)",
-        "se.placeholder": "Search commands, sessions, files…",
+        "se.open.title": "Search commands, sessions, files, documents and work items",
+        "se.placeholder": "Search commands, sessions, files, documents, work items…",
         "se.range.all": "All",
         "se.range.commands": "Commands",
         "se.range.sessions": "Sessions",
@@ -46,8 +49,8 @@ export default {
       },
       "zh-CN": {
         "se.open.label": "全局搜索",
-        "se.open.title": "搜索命令、会话和文件（Ctrl+P 或双击 Shift）",
-        "se.placeholder": "搜索命令、会话、文件…",
+        "se.open.title": "搜索命令、会话、文件、文档与工作项",
+        "se.placeholder": "搜索命令、会话、文件、文档、工作项…",
         "se.range.all": "全部",
         "se.range.commands": "命令",
         "se.range.sessions": "会话",
