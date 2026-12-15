@@ -28,6 +28,9 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.dlg.clone": "Clone repository",
     "ch.dlg.repo": "Repo workspace",
     "ch.dlg.pick": "Pick work item",
+    "ch.search.provider": "CodeHub",
+    "ch.search.openCodehub": "Open CodeHub",
+    "ch.search.noScopes": "No favorites or recent projects for {provider}",
 
     /* ── work-item pick overlay (cross-extension service) ── */
     "ch.pick.title": "Pick a work item",
@@ -663,6 +666,9 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.dlg.clone": "克隆仓库",
     "ch.dlg.repo": "仓库工作台",
     "ch.dlg.pick": "选择工作项",
+    "ch.search.provider": "CodeHub",
+    "ch.search.openCodehub": "打开 CodeHub",
+    "ch.search.noScopes": "{provider} 还没有收藏或最近项目",
 
     /* ── work-item pick overlay (cross-extension service) ── */
     "ch.pick.title": "选择工作项",
@@ -1297,6 +1303,9 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.dlg.clone": "克隆儲存庫",
     "ch.dlg.repo": "儲存庫工作台",
     "ch.dlg.pick": "選擇工作項",
+    "ch.search.provider": "CodeHub",
+    "ch.search.openCodehub": "開啟 CodeHub",
+    "ch.search.noScopes": "{provider} 尚無收藏或最近專案",
 
     /* ── work-item pick overlay (cross-extension service) ── */
     "ch.pick.title": "選擇工作項",

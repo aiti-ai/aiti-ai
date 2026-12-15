@@ -9,7 +9,7 @@
 
 import { __setCtx, defineAction, regSvc } from "./host-shim";
 import { createProviderRegistry } from "./provider-api";
-import { commandsProvider, filesProvider, sessionsProvider } from "./providers";
+import { commandsProvider, docsProvider, filesProvider, sessionsProvider } from "./providers";
 import { createDoubleShiftDetector } from "./search-logic";
 import { Palette, createOpenState } from "./palette";
 
@@ -18,7 +18,7 @@ export default function register(ctx: Record<string, any>) {
 
   const state = createOpenState();
   const registry = createProviderRegistry();
-  const providerDisposers = [commandsProvider, sessionsProvider, filesProvider]
+  const providerDisposers = [commandsProvider, sessionsProvider, filesProvider, docsProvider]
     .map((provider) => registry.register(provider));
 
   const features = ctx.features as { get?: (id: string) => unknown } | undefined;
