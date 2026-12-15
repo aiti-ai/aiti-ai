@@ -34,6 +34,12 @@ export interface Plan {
   trigger?: PlanTrigger | null;
   cwd?: string;
   model?: string;                // "provider/modelId" 或 modelId
+  /** Session backend providerType for session mode; absent/local = built-in pi. */
+  backend?: string;
+  /** Detach preference for non-local backends (agent outlives pi-web restarts). */
+  detach?: boolean;
+  /** Complete as soon as the prompt is accepted (no settle wait / timeout abort). */
+  fireAndForget?: boolean;
   mode: "session" | "invokeAI" | "auto";
   enabled: boolean;
   autoApprove: boolean;          // agent 创建默认 false → 待确认
