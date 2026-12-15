@@ -121,6 +121,8 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
   const [trustChoice, setTrustChoice] = useState<"auto" | "on" | "off">("auto");
   const [blocked, setBlocked] = useState(0);
   const [bust, setBust] = useState(0);
+  // Trust flags already written to the current ticket (POST preview-trust).
+  const [trustSync, setTrustSync] = useState<{ ticket: string; trusted: boolean; tight: boolean } | null>(null);
   // 票据本地覆盖：父页每文件只签发一次（TTL 1h 滑动），过期后真预览会静默 403——
   // 刷新动作顺手走一遍 ensureEditorTicket（客户端缓存命中即零请求，过期才真的换票）
   const [tkOver, setTkOver] = useState<string | null>(null);
@@ -182,17 +184,49 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
     // deps 里是「内容变了」的信号本身，不是 getBufferText（每次渲染新函数，放进去等于每帧重渲染）
   }, [mode, props.previewTick, abs, docBase, entry, ns, scripts, props.dark, trusted, tight]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Trust lives on the ticket (POST /t/<ticket>/preview-trust), never in the URL.
+  // Gate the served iframe until the current ticket carries the current decision.
+  const trustReady = mode !== "served" || (!!trustSync
+    && trustSync.ticket === ticket && trustSync.trusted === trusted && trustSync.tight === tight);
   // 入口恒为票据文件本身：站内链接由 shim 改道到 dock（不在此框架里导航），
   // 所以 shim 报回的 docRel 只作面包屑显示——回流进 src 会自己刷自己
-  const servedSrc = mode === "served" && abs ? previewUrl(abs, entry, { scripts, trusted, tight, v: bust, restore: scrollRatioRef.current }) : "";
+  const servedSrc = mode === "served" && abs && trustReady
+    ? previewUrl(abs, entry, { scripts, v: bust, restore: scrollRatioRef.current })
+    : "";
   const src = mode === "fast" ? fastDoc : servedSrc;
+
+  // Write the trust decision onto the ticket before the served document loads.
+  // A stale ticket (extension reload) answers 403 → force a fresh one once.
+  useEffect(() => {
+    if (mode !== "served" || !ticket) return;
+    if (trustSync && trustSync.ticket === ticket && trustSync.trusted === trusted && trustSync.tight === tight) return;
+    let cancelled = false;
+    (async () => {
+      const body = JSON.stringify({ trusted, tight });
+      const post = (tk: string) => fetch(editorBase() + "/t/" + tk + "/preview-trust", {
+        method: "POST", headers: { "content-type": "application/json" }, body,
+      });
+      let tk = ticket;
+      let r = await post(tk);
+      if (r.status === 403) {
+        tk = await ensureEditorTicket(props.filePath, props.root || undefined, true);
+        if (cancelled) return;
+        setTkOver(tk);
+        r = await post(tk);
+      }
+      if (cancelled || !r.ok) return;
+      setTrustSync({ ticket: tk, trusted, tight });
+      setBust((v) => v + 1);
+    })().catch(() => { /* the bar keeps the untrusted view */ });
+    return () => { cancelled = true; };
+  }, [mode, ticket, trusted, tight, trustSync, props.filePath, props.root]);
 
   // 换文档 = 上一份的报错/装载状态作废
   useEffect(() => { setReports([]); setShowReports(false); setLoaded(false); }, [src]);
   // A trust switch rebuilds the document; the old blocked count belongs to the old one.
   useEffect(() => { setBlocked(0); }, [trusted]);
   // File switch (same-tab ‹ › navigation): ticket override, breadcrumb and trust belong to the previous document
-  useEffect(() => { setTkOver(null); setDocRel(""); setTrustChoice("auto"); setBlocked(0); }, [props.filePath]);
+  useEffect(() => { setTkOver(null); setDocRel(""); setTrustChoice("auto"); setBlocked(0); setTrustSync(null); }, [props.filePath]);
 
   const requestTrust = useCallback(async () => {
     if (trusted) return;
@@ -203,8 +237,8 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
         danger: true,
       });
     } catch { ok = false; }
-    if (ok) { setTrustChoice("on"); if (mode === "served") freshTicket(true); }
-  }, [trusted, mode, freshTicket]);
+    if (ok) setTrustChoice("on");
+  }, [trusted]);
 
   // iframe → 父页（三型消息，见 preview/preview-shim.ts）。校验 e.source：预览文档虽无同源能力，
   // 消息面仍是全局的——别的 iframe/窗口也能 postMessage 到这儿
@@ -297,7 +331,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           <button type="button" style={segS(mode === "fast")} title={t("编辑器缓冲直接进 srcdoc：未保存即所见，相对资源走预览路由")}
             onClick={() => { setMode("fast"); persist({ mode: "fast" }); }}>{t("快速")}</button>
           <button type="button" style={segS(mode === "served")} title={t("iframe 指向服务端磁盘文档：原生相对解析与站内导航（未保存编辑不可见）")}
-            onClick={() => { if (!abs) { props.showToast("warn", t("票据未就绪，真预览暂不可用")); return; } setMode("served"); setDocRel(""); freshTicket(true); persist({ mode: "served" }); }}>{t("真预览")}</button>
+            onClick={() => { if (!abs) { props.showToast("warn", t("票据未就绪，真预览暂不可用")); return; } setMode("served"); setDocRel(""); freshTicket(); persist({ mode: "served" }); }}>{t("真预览")}</button>
         </span>
         <button type="button" style={segS(trusted, "#dc2626")}
           title={trusted
@@ -306,7 +340,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
               : t("已信任：此页面与 pi-web 同源（可读工作台数据、调用 API）。点击收回信任。"))
             : t("不信任：保持沙箱，图片/媒体不加载。点击信任后按同源页面运行。")
               + (audit.risks.length ? " " + t("审核未通过：{why}", { why: audit.risks.join(", ") }) : "")}
-          onClick={() => { if (trusted) { setTrustChoice("off"); if (mode === "served") freshTicket(true); } else void requestTrust(); }}>
+          onClick={() => { if (trusted) setTrustChoice("off"); else void requestTrust(); }}>
           {t("信任 HTML") + " " + (trusted ? (tight ? t("●自动") : t("●开")) : t("○关"))}
         </button>
         {!trusted && blocked > 0 && (
@@ -350,6 +384,10 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
         {mode === "served" && !abs ? (
           <div style={{ padding: 40, textAlign: "center", color: "var(--text-dim,#888)", fontSize: 12 }}>
             {t("票据未就绪或已过期——重开文件或切回「快速」")}
+          </div>
+        ) : mode === "served" && !trustReady ? (
+          <div style={{ padding: 40, textAlign: "center", color: "var(--text-dim,#888)", fontSize: 12 }}>
+            {t("正在同步信任状态…")}
           </div>
         ) : (
           <iframe

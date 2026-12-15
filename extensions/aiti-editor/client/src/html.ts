@@ -80,16 +80,13 @@ export const absBase = absPreviewBase;
 /**
  * 真预览态 iframe src。`rel` = 票据目录内相对路径（"" = 入口文档）；
  * `scripts=false` → `?noscript=1`（服务端剥作者脚本，见 preview/preview-serve.ts 的 servePreviewDoc）；
- * `trusted` → `?trusted=1` (explicit user trust; the server drops the sandbox CSP); `v` = cache-bust counter.
- * `tight` → `?tight=1` (trusted, but the server keeps a no-egress CSP around the document).
+ * `v` = cache-bust counter. Trust flags live on the ticket (POST preview-trust), never in the URL.
  */
-export function previewUrl(base: string, rel: string, opts: { scripts: boolean; trusted?: boolean; tight?: boolean; v?: number; restore?: number }): string {
+export function previewUrl(base: string, rel: string, opts: { scripts: boolean; v?: number; restore?: number }): string {
   const root = String(base || "");
   const path = root + String(rel || "").split("/").filter(Boolean).map(encodeURIComponent).join("/");
   const qs: string[] = [];
   if (!opts.scripts) qs.push("noscript=1");
-  if (opts.trusted) qs.push("trusted=1");
-  if (opts.trusted && opts.tight) qs.push("tight=1");
   if (typeof opts.v === "number" && opts.v >= 0) qs.push("v=" + opts.v);
   // Served documents are opaque-origin: the parent cannot read their scroll, so the reading
   // position travels as a query param and the injected shim restores it on load (plan §3.4).
