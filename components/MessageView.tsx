@@ -1400,6 +1400,8 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
         {/* Collapsed = first-line preview; when expanded the content area is below, so the header row shows the label instead to avoid repeating the first line */}
         <span
           ref={tailActive ? tailWrapRef : undefined}
+          // The tail line holds arbitrary text: let the browser resolve its direction (#2076).
+          dir="auto"
           style={{
             minWidth: 0,
             flex: 1,
