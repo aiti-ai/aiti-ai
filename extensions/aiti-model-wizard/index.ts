@@ -91,12 +91,17 @@ function effectiveHeaders(b: any, provider?: string): Record<string, string> {
  *  守卫（oauth/combo/必填）→ 元数据多源反填 → upsert（含 apiKeyEnv env 型 key）→ 改名迁移。
  *  不做 stash/写盘/缓存失效/代理刷新——批量场景由 saveBatchImpl 一次完成（undo 快照批前一次打）。
  *  返回 {ok:true, undoPatch, r, models, keys, md} | {ok:false, status, error}。 */
-async function applySaveInto(data: any, b: any, c: any, storeData?: any) {
+async function applySaveInto(data: any, b: any, c: any, storeData?: any, opts: { skipRefresh?: boolean } = {}) {
   const provider = String(b.provider || "");
   if (isOauthProvider(provider)) return { ok: false as const, status: 400, error: imsg("mw.s.oauthWriteDenied", { p: provider }) };
   if (!b.provider || !b.baseUrl || !b.api) return { ok: false as const, status: 400, error: imsg("mw.s.needPBA") };
   if (((data.providers || {})[provider] || {}).combo === true) return { ok: false as const, status: 400, error: imsg("mw.s.comboEditHint", { p: provider }) };
   const models = Array.isArray(b.models) ? b.models.map((m: any) => typeof m === "string" ? { id: m } : m) : [];
+  // Ollama: the OpenAI-compatible /models list carries ids only; pull context length + capability
+  // flags from the native /api/show before the metadata chain (no-op for every other endpoint).
+  if (!(c && c.ollama && c.ollama.details === false)) {
+    await core.enrichFromOllama(b.baseUrl, models, { timeoutMs: c && c.ollama && c.ollama.timeoutMs }).catch(() => {});
+  }
   const keys = Array.isArray(b.keys) ? b.keys.map((k: any) => typeof k === "string" ? { name: "key", key: k } : k) : undefined;
   // undo 快照取「pre-mutation 深拷贝」：upsert 对已存在 provider 是原地突变，
   // 批量场景 stash 在批末统一落盘——存引用会让快照跟着突变、undo 失效（原 /save 因先 stash 后 upsert 无此问题）
@@ -106,7 +111,7 @@ async function applySaveInto(data: any, b: any, c: any, storeData?: any) {
   // 注意 .data：loadModelsStore 返回 {file, data} 包装，store 消费端（storeModelsFor）要的是 provider 映射本身
   const store = storeData ?? core.loadModelsStore(configDir, c).data;
   const prov0 = data.providers && data.providers[provider];
-  const md = await core.resolveMdForUpsert(configDir, c, { provider, baseUrl: b.baseUrl, models, existingModels: prov0 && prov0.models, store });
+  const md = await core.resolveMdForUpsert(configDir, c, { provider, baseUrl: b.baseUrl, models, existingModels: prov0 && prov0.models, store, skipRefresh: !!opts.skipRefresh });
   // 改名场景：已存头来源=旧 provider（掩码回填/未动继承，审核修正——不得因改名丢头）
   const headersFrom = oldName0 && oldName0 !== provider && data.providers && data.providers[oldName0] ? data.providers[oldName0].headers : undefined;
   const r = core.upsertProviderData(data, { provider, baseUrl: b.baseUrl, api: b.api, apiKey: b.apiKey, apiKeyEnv: b.apiKeyEnv, keepKey: !!b.keepKey, models, removeModels: !!b.replaceModels, keys, headers: b.headers, maskedHeaders: b.maskedHeaders, ...(headersFrom ? { headersFrom } : {}), store, mdModels: md.mdModels, extras: md.extras, listExtras: Array.isArray(b.listExtras) ? b.listExtras : [] });
@@ -179,6 +184,149 @@ async function verifySavedCaps(
   return corrections;
 }
 
+/** Find a model entry by id (object entries or bare strings). */
+function findModelEntry(prov: any, id: string): any {
+  if (!prov || !Array.isArray(prov.models)) return null;
+  return prov.models.find((m: any) => m && (typeof m === "string" ? m : (m.id || m.model)) === id) || null;
+}
+
+/** Phase 2 of a fast save: resolve missing params, then probe every saved model's output cap.
+ *  Writes are compare-and-set (only empty fields / the verified cap value) and gated by the
+ *  provider epoch, so a newer save, an undo or a user edit always wins. Never throws. */
+async function runSaveTask(ctx: any, task: any, c: any): Promise<void> {
+  const provider = task.provider;
+  const t0 = Date.now();
+  const stat: any = { resolved: 0, probed: 0, corrected: 0, failedProbes: 0, skippedProbes: 0, missing: [] };
+  const ac = new AbortController();
+  task.abort = ac; // cancelSaveTask / a newer save aborts the in-flight probe
+  const emit = (ev: any) => core.appendSaveTaskEvent(task, ev);
+  const finish = (status: string) => core.finishSaveTask(task, status, { ...stat, models: task.models.length, elapsedMs: Date.now() - t0 });
+  try {
+    emit({ stage: "start", models: task.models, total: task.models.length });
+
+    // ── 1) resolve params for models that are still missing contextWindow/maxTokens (network only here)
+    let data: any = (await ctx.core.readModelsConfig()) || { providers: {} };
+    let prov: any = data.providers && data.providers[provider];
+    if (!prov) { stat.reason = "provider-gone"; finish("skipped"); return; }
+    const needIds = task.models.filter((id: string) => {
+      const e = findModelEntry(prov, id);
+      return !e || e.contextWindow == null || e.maxTokens == null;
+    });
+    if (needIds.length && core.isSaveTaskAlive(task)) {
+      // Ollama native metadata first (best effort, bounded): often the only source for local ids
+      // when the fast phase could not reach the endpoint. Explicit stored values always win.
+      if (typeof core.enrichFromOllama === "function" && !(c.ollama && c.ollama.details === false)) {
+        const probeList = needIds.map((id: string) => ({ id }));
+        await core.enrichFromOllama(prov.baseUrl, probeList, { timeoutMs: (c.ollama && c.ollama.timeoutMs) || 2500 }).catch(() => 0);
+        const freshO: any = (await ctx.core.readModelsConfig()) || { providers: {} };
+        const fprovO: any = freshO.providers && freshO.providers[provider];
+        let wroteO = false;
+        if (fprovO) {
+          for (const pm of probeList) {
+            const cur = findModelEntry(fprovO, pm.id);
+            if (!cur) continue;
+            const changed = core.applyEmptyFieldPatch(cur, pm);
+            if (!changed.length) continue;
+            stat.resolved++;
+            wroteO = true;
+            const values: any = {};
+            for (const k of changed) values[k] = cur[k];
+            emit({ stage: "model-resolved", model: pm.id, source: "ollama", fields: changed, values });
+          }
+          if (wroteO) await ctx.core.writeModelsConfig(freshO);
+          if (wroteO) { data = freshO; prov = fprovO; } // keep the later resolution snapshot in sync
+        }
+        if (!core.isSaveTaskAlive(task)) { finish("skipped"); return; }
+      }
+      emit({ stage: "catalog", models: needIds });
+      const store = core.loadModelsStore(configDir, c).data;
+      const md = await core.resolveMdForUpsert(configDir, c, {
+        provider, baseUrl: prov.baseUrl, models: needIds.map((id: string) => ({ id })),
+        existingModels: prov.models, store,
+      });
+      if (!core.isSaveTaskAlive(task)) { finish("skipped"); return; }
+      if (md.refreshed) emit({ stage: "catalog-refreshed", slug: md.slug || "" });
+      const scratch: any = JSON.parse(JSON.stringify(data));
+      const r = core.upsertProviderData(scratch, {
+        provider, baseUrl: prov.baseUrl, api: prov.api, keepKey: true,
+        models: needIds.map((id: string) => ({ id })), store,
+        mdModels: md.mdModels, extras: md.extras, listExtras: [],
+      });
+      const fresh: any = (await ctx.core.readModelsConfig()) || { providers: {} };
+      const fprov: any = fresh.providers && fresh.providers[provider];
+      let wrote = false;
+      if (r.ok && fprov) {
+        for (const id of needIds) {
+          const cand = findModelEntry(r.data.providers[provider], id);
+          const cur = findModelEntry(fprov, id);
+          if (!cand || !cur) continue;
+          const changed = core.applyEmptyFieldPatch(cur, cand);
+          if (!changed.length) continue;
+          stat.resolved++;
+          wrote = true;
+          const values: any = {};
+          for (const k of changed) values[k] = cur[k];
+          emit({ stage: "model-resolved", model: id, source: md.refreshed ? "models.dev" : "cache", fields: changed, values });
+        }
+        if (wrote) await ctx.core.writeModelsConfig(fresh);
+      }
+    }
+
+    // ── 2) probe maxTokens for every saved model (bounded, sequential, cancellable)
+    const limit = Math.max(1, Number(c.save && c.save.maxProbeModels) || 6);
+    const probeIds = task.models.slice(0, limit);
+    if (task.models.length > limit) stat.probeLimited = task.models.length - limit;
+    for (const id of probeIds) {
+      if (!core.isSaveTaskAlive(task)) break;
+      data = (await ctx.core.readModelsConfig()) || { providers: {} };
+      prov = data.providers && data.providers[provider];
+      const entry = findModelEntry(prov, id);
+      const maxTokens = entry && Number(entry.maxTokens);
+      if (!prov || !entry || !Number.isFinite(maxTokens) || maxTokens <= 16384) {
+        stat.skippedProbes++;
+        emit({ stage: "probe-skip", model: id, reason: !entry ? "no-entry" : "small-cap", maxTokens: Number.isFinite(maxTokens) ? maxTokens : null });
+        continue;
+      }
+      emit({ stage: "probe-start", model: id, maxTokens });
+      const apiKey = String(prov.apiKey || (prov.apiKeyEnv ? process.env[prov.apiKeyEnv] : "") || "").trim();
+      const pr = await core.probeModelCap(
+        { provider, baseUrl: String(prov.baseUrl || "").replace(/\/+$/, ""), api: prov.api || "openai-completions", apiKey, model: id, maxTokens, compat: entry.compat },
+        { timeoutMs: (c.probe && c.probe.timeoutMs) || 12000, signal: ac.signal },
+      ).catch(() => null);
+      if (!core.isSaveTaskAlive(task)) break;
+      stat.probed++;
+      if (pr && pr.ok && pr.corrected && Number.isFinite(pr.confirmedMaxTokens) && pr.confirmedMaxTokens < maxTokens) {
+        const fresh: any = (await ctx.core.readModelsConfig()) || { providers: {} };
+        const fe = findModelEntry(fresh.providers && fresh.providers[provider], id);
+        if (core.applyCapCorrection(fe, maxTokens, pr.confirmedMaxTokens)) {
+          await ctx.core.writeModelsConfig(fresh);
+          refreshProxiesViaCombo(provider);
+          stat.corrected++;
+          emit({ stage: "probe-corrected", model: id, from: maxTokens, to: pr.confirmedMaxTokens, detail: pr.detail });
+        }
+      } else if (pr && pr.ok) {
+        emit({ stage: "probe-ok", model: id, maxTokens, skipped: !!pr.skipped, detail: pr.detail });
+      } else {
+        stat.failedProbes++;
+        emit({ stage: "probe-failed", model: id, detail: (pr && pr.detail) || "probe error" });
+      }
+    }
+
+    // ── 3) final missing list (drives the ai-helper prompt on the client)
+    const end: any = (await ctx.core.readModelsConfig()) || {};
+    const eprov: any = end.providers && end.providers[provider];
+    stat.missing = task.models.filter((id: string) => {
+      const e = findModelEntry(eprov, id);
+      return !e || e.contextWindow == null || e.maxTokens == null;
+    });
+    finish(core.isSaveTaskAlive(task) ? "done" : "skipped");
+  } catch (e: any) {
+    stat.error = String((e && e.message) || e);
+    emit({ stage: "error", message: stat.error });
+    finish("error");
+  }
+}
+
 /** Auto free combo reconcile trigger (event-driven + 60s throttle; calls our own HTTP endpoint so the api ctx provides the core write path). */
 let _fcReconcileAt = 0;
 function scheduleFreeComboReconcile(force = false): void {
@@ -220,7 +368,7 @@ async function saveBatchImpl(ctx: any, saves: any[]) {
   if (!changed.length) return { ok: false as const, error: imsg("mw.s.noValidSave"), results };
   core.stashUndo(configDir, undoPatch);
   await ctx.core.writeModelsConfig(data);
-  for (const pid of changed) refreshProxiesViaCombo(pid);
+  for (const pid of changed) { core.bumpSaveTaskEpoch(pid); refreshProxiesViaCombo(pid); }
   // Confirm estimated caps straight after the write: an imported model must not fail its first prompt.
   for (const p of pendingCaps) {
     const fixes = await verifySavedCaps({ read: () => ctx.core.readModelsConfig(), write: (d) => ctx.core.writeModelsConfig(d) }, p.provider, p.ids, { limit: (c.probe && c.probe.autoVerifyMax) || 3 }).catch(() => []);
@@ -980,6 +1128,31 @@ export default {
       "mw.a.53": "探针 maxTokens",
       "mw.a.54": "测试连接的最小探针输出上限",
       "mw.a.55": "保存中…",
+      "mw.p.title": "后台解析",
+      "mw.p.meta": "{done}/{total} · {elapsed}",
+      "mw.p.skip": "跳过",
+      "mw.p.details": "详情",
+      "mw.p.collapse": "收起",
+      "mw.p.close": "关闭",
+      "mw.p.start": "开始解析 {n} 个模型",
+      "mw.p.catalog": "刷新模型目录（{n} 个模型缺参数）…",
+      "mw.p.catalogRefreshed": "模型目录已刷新（{slug}）",
+      "mw.p.resolved": "{model} · 已补全参数（来源 {source}）",
+      "mw.p.resolvedFields": "字段：{fields}",
+      "mw.p.probeStart": "{model} · 实测输出上限 {cap}…",
+      "mw.p.probeOk": "{model} · 输出上限 {cap} 实测通过",
+      "mw.p.probeSkip": "{model} · 跳过实测（{reason}）",
+      "mw.p.probeCorrected": "{model} · 输出上限 {from} 被拒 → 已修正 {to}",
+      "mw.p.probeFailed": "{model} · 实测失败：{detail}",
+      "mw.p.skipSmall": "≤ 16k 无需实测",
+      "mw.p.skipNoEntry": "条目不存在",
+      "mw.p.done": "后台解析完成 · {n} 个模型 · {elapsed}",
+      "mw.p.doneCorrected": " · 修正 {n} 个上限",
+      "mw.p.skipped": "已跳过详情（配置已保存）",
+      "mw.p.superseded": "已被新的保存取代",
+      "mw.p.error": "后台解析出错：{err}",
+      "mw.p.waiting": "等待事件…",
+      "mw.p.missing": "仍缺参数：{models}",
       "mw.a.56": "保存",
       "mw.a.57": "搜索成员（已配置 provider/模型）…",
       "mw.a.58": "无匹配成员",
@@ -1890,6 +2063,7 @@ export default {
       "mw.s.writeCfgFail": "写配置失败",
       "mw.s.writeFail": "写 models.json 失败: {err}",
       "mw.s.writeOverridesFail": "写 modelOverrides 失败: {err}",
+      "mw.s.taskMissing": "保存任务不存在或已过期",
       },
       en: {
         "it.manage.label": "Manage models",
@@ -2068,6 +2242,31 @@ export default {
       "mw.a.53": "Probe maxTokens",
       "mw.a.54": "Min probe output cap for connection tests",
       "mw.a.55": "Saving…",
+      "mw.p.title": "Background details",
+      "mw.p.meta": "{done}/{total} · {elapsed}",
+      "mw.p.skip": "Skip",
+      "mw.p.details": "Details",
+      "mw.p.collapse": "Collapse",
+      "mw.p.close": "Close",
+      "mw.p.start": "Resolving {n} models",
+      "mw.p.catalog": "Refreshing model catalog ({n} models missing params)…",
+      "mw.p.catalogRefreshed": "Model catalog refreshed ({slug})",
+      "mw.p.resolved": "{model} · params filled (source {source})",
+      "mw.p.resolvedFields": "Fields: {fields}",
+      "mw.p.probeStart": "{model} · probing output cap {cap}…",
+      "mw.p.probeOk": "{model} · output cap {cap} accepted",
+      "mw.p.probeSkip": "{model} · probe skipped ({reason})",
+      "mw.p.probeCorrected": "{model} · output cap {from} rejected → corrected to {to}",
+      "mw.p.probeFailed": "{model} · probe failed: {detail}",
+      "mw.p.skipSmall": "≤ 16k, no probe needed",
+      "mw.p.skipNoEntry": "entry not found",
+      "mw.p.done": "Background details done · {n} models · {elapsed}",
+      "mw.p.doneCorrected": " · {n} caps corrected",
+      "mw.p.skipped": "Details skipped (config saved)",
+      "mw.p.superseded": "Superseded by a newer save",
+      "mw.p.error": "Background details failed: {err}",
+      "mw.p.waiting": "Waiting for events…",
+      "mw.p.missing": "Still missing params: {models}",
       "mw.a.56": "Save",
       "mw.a.57": "Search members (configured providers/models)…",
       "mw.a.58": "No matching members",
@@ -2978,6 +3177,7 @@ export default {
       "mw.s.writeCfgFail": "Failed to write config",
       "mw.s.writeFail": "Failed to write models.json: {err}",
       "mw.s.writeOverridesFail": "Failed to write modelOverrides: {err}",
+      "mw.s.taskMissing": "Save task not found or expired",
       },
     },
 
@@ -3607,9 +3807,13 @@ export default {
       // 多 keys 由 upsertProviderData 完整写进 models.json 的 provider.apiKeys（pi 忽略、不上行）
       if (p[0] === "save" && req.method === "POST") {
         const b = body || {};
+        // Two-phase save (default): write with the params already known, return, then resolve
+        // missing params / probe caps in a background task. awaitDetails:true or
+        // cfg.save.mode="thorough" keeps the old blocking behavior.
+        const fastMode = b.awaitDetails !== true && !(c.save && c.save.mode === "thorough");
         try {
           const data: any = (await ctx.core.readModelsConfig()) || { providers: {} };
-          const one = await applySaveInto(data, b, c);
+          const one = await applySaveInto(data, b, c, undefined, { skipRefresh: fastMode });
           if (!one.ok) return json({ ok: false, error: one.error }, one.status);
           // 一级撤销快照：记录受影响 provider 的旧条目（含 renameFrom 旧名；#3 undo）
           core.stashUndo(configDir, one.undoPatch);
@@ -3619,8 +3823,16 @@ export default {
           // 新模型检测：配置即快照（与今日桶现有合并，不丢已发现未保存的可用模型）
           core.snapshotProvider(configDir, String(b.provider), one.models, { merge: true });
           if (one.md.refreshed) console.log("[aiti-model-wizard] save 触发 models.dev 强制刷新（未知模型：" + (one.md.slug || b.provider) + "）");
-          // Confirm estimated caps while the save is still in flight (bounded: cfg.probe.autoVerifyMax).
-          const capFixes = one.r.verifyCaps && one.r.verifyCaps.length
+          // A new write invalidates running background tasks for this provider (epoch).
+          const epoch = core.bumpSaveTaskEpoch(one.r.provider);
+          if (b.renameFrom && b.renameFrom !== one.r.provider) core.bumpSaveTaskEpoch(String(b.renameFrom));
+          let task: any = null;
+          if (fastMode && !(c.save && c.save.details === false) && one.models.length) {
+            task = core.createSaveTask({ provider: one.r.provider, models: one.models.map((m: any) => String(m.id || m.model)), epoch });
+            void runSaveTask(ctx, task, c);
+          }
+          // Confirm estimated caps while the save is still in flight (thorough mode only).
+          const capFixes = !fastMode && one.r.verifyCaps && one.r.verifyCaps.length
             ? await verifySavedCaps({ read: () => ctx.core.readModelsConfig(), write: (d) => ctx.core.writeModelsConfig(d) }, one.r.provider, one.r.verifyCaps, { limit: (c.probe && c.probe.autoVerifyMax) || 3 }).catch(() => [])
             : [];
           if (capFixes.length) refreshProxiesViaCombo(one.r.provider);
@@ -3632,10 +3844,30 @@ export default {
               : [];
             keyInfo = { keys: klist.map(core.maskKeyEntry), keyCount: klist.length, error: "" };
           }
-          return json({ ok: true, provider: one.r.provider, modelCount: one.r.modelCount, file: "(pi-web /api/models-config)", keys: keyInfo, fills: one.r.fills || [], missingParams: one.r.missingParams || [], ...(capFixes.length ? { capCorrections: capFixes } : {}), undoable: true });
+          return json({ ok: true, provider: one.r.provider, modelCount: one.r.modelCount, file: "(pi-web /api/models-config)", keys: keyInfo, fills: one.r.fills || [], missingParams: one.r.missingParams || [], fast: fastMode, ...(task ? { taskId: task.id } : {}), ...(capFixes.length ? { capCorrections: capFixes } : {}), undoable: true });
         } catch (e: any) {
           return json({ ok: false, error: imsg("mw.s.writeFail", { err: (e && e.message) || e }) }, 500);
         }
+      }
+      // GET /save-progress?taskId=…&lastSeq=… → SSE progress of a background save task
+      // (replays buffered events first, then streams new ones; ends after the done event).
+      if (p[0] === "save-progress" && req.method === "GET") {
+        const task = core.getSaveTask(String(ctx.searchParams.get("taskId") || ""));
+        if (!task) return json({ ok: false, error: imsg("mw.s.taskMissing") }, 404);
+        return core.saveTaskSseResponse(task, { lastSeq: Number(ctx.searchParams.get("lastSeq") || 0) || 0 });
+      }
+      // POST /save-skip {taskId} → stop the remaining details; the saved config is kept as-is.
+      if (p[0] === "save-skip" && req.method === "POST") {
+        const task = core.getSaveTask(String((body && body.taskId) || ""));
+        if (!task) return json({ ok: false, error: imsg("mw.s.taskMissing") }, 404);
+        const stopped = core.cancelSaveTask(task);
+        return json({ ok: true, stopped, status: task.status });
+      }
+      // GET /save-task?provider=… → latest task summary + buffered events (reopen panel → resume view).
+      if (p[0] === "save-task" && req.method === "GET") {
+        const task = core.latestSaveTask(String(ctx.searchParams.get("provider") || ""));
+        if (!task) return json({ ok: false }, 404);
+        return json({ ok: true, task: core.saveTaskSummary(task), events: core.saveTaskEvents(task, Number(ctx.searchParams.get("lastSeq") || 0) || 0) });
       }
       // GET /export —— 脱敏导出（P2-A / G6）：白名单字段拷贝（apiKey/apiKeys 整字段剔除——
       // 防彩虹表反推，绝不打码保留；headers 只留头名值置空）。换机/团队分发场景，
@@ -3757,6 +3989,7 @@ export default {
           if (!r.ok) return json({ ok: false, error: "快照无有效变更" }, 400);
           await ctx.core.writeModelsConfig(r.data);
           refreshProxiesViaCombo();
+          for (const pid of Object.keys(u.providers)) core.bumpSaveTaskEpoch(pid);
           try { require("fs").unlinkSync(core.undoPath(configDir)); } catch {} // 一级撤销：用后即焚
           return json({ ok: true, restored: Object.keys(u.providers) });
         } catch (e: any) {
@@ -3816,6 +4049,7 @@ export default {
           const r = core.deleteProviderData(data, provider);
           if (!r.ok) return json({ ok: false, error: r.error }, 500);
           await ctx.core.writeModelsConfig(r.data);
+          core.bumpSaveTaskEpoch(provider);
           refreshProxiesViaCombo(provider);
           core.removeReminderProvider(configDir, provider);
           return json({ ok: true, provider: r.provider, file: "(pi-web /api/models-config)" });
@@ -3901,6 +4135,7 @@ export default {
           core.stashUndo(configDir, { [provider]: prov ? JSON.parse(JSON.stringify(prov)) : null });
           const r = core.setModelOverrideData(data, provider, modelId, value);
           await ctx.core.writeModelsConfig(r.data);
+          core.bumpSaveTaskEpoch(provider);
           refreshProxiesViaCombo(provider);
           return json({ ok: true, provider, model: modelId, contextWindow: value ?? null, removed: value === undefined });
         } catch (e: any) {
