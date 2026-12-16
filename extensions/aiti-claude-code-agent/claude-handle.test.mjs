@@ -20,18 +20,31 @@ import { join } from "node:path";
 
 const { ClaudeCodeHandle } = await import("./index.ts");
 
+/** Real teardown semantics for a fake child: dispose() kills and waits for "exit"
+ *  (1s SIGKILL fallback), so without the event every test burns the full grace period. */
+function withExit(child) {
+  const exitListeners = [];
+  let killed = false;
+  return Object.assign(child, {
+    once(ev, cb) {
+      if (ev !== "exit") return;
+      if (killed) queueMicrotask(cb);
+      else exitListeners.push(cb);
+    },
+    kill() { killed = true; for (const cb of exitListeners.splice(0)) queueMicrotask(cb); },
+  });
+}
+
 /** 假 child + 订阅事件捕获。 */
 function makeHandle(id = "claude:new-test") {
   const stdout = new PassThrough();
   const stdinWrites = [];
-  const child = {
+  const child = withExit({
     stdout,
     stderr: { on() {} },
-    once() {},
     stdin: { write: (s) => { stdinWrites.push(s); return true; }, writable: true },
-    kill() {},
     exitCode: null,
-  };
+  });
   const h = new ClaudeCodeHandle(id, child, "/tmp", undefined, "claude");
   const events = [];
   h.subscribe((e) => events.push(e));
@@ -159,14 +172,12 @@ test("followUp 能力方法 + queueManage（D2/D3 契约）", async () => {
 
 test("加固 A4: stdin.write 返回 false（背压）≠ 失败——大帧 prompt 不再误报 stdin closed", async () => {
   const stdout = new PassThrough();
-  const child = {
+  const child = withExit({
     stdout,
     stderr: { on() {} },
-    once() {},
     stdin: { write: () => false, writable: true }, // 恒背压（>16KB 帧的常态）
-    kill() {},
     exitCode: null,
-  };
+  });
   const h = new ClaudeCodeHandle("claude:new-bp", child, "/tmp", undefined, "claude");
   await h.prompt("a".repeat(64 * 1024)); // 旧实现此处 throw "stdin closed" 且 running 卡死
   assert.equal(h.isRunning(), true, "写成功（入缓冲）后 running 应置位");
@@ -174,14 +185,12 @@ test("加固 A4: stdin.write 返回 false（背压）≠ 失败——大帧 prom
 });
 
 test("加固 A4: stdin 不可写 → prompt 抛错且 running 不置位（队列不被卡死）", async () => {
-  const child = {
+  const child = withExit({
     stdout: new PassThrough(),
     stderr: { on() {} },
-    once() {},
     stdin: { writable: false, write: () => { throw new Error("EPIPE"); } },
-    kill() {},
     exitCode: null,
-  };
+  });
   const h = new ClaudeCodeHandle("claude:new-closed", child, "/tmp", undefined, "claude");
   await assert.rejects(h.prompt("hi"), /stdin closed/);
   assert.equal(h.isRunning(), false, "写失败 running 必须保持 false");

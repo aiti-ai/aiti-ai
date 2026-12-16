@@ -127,15 +127,26 @@ export function createAcpChild(opts = {}) {
     sid,
     sent,
     get pendingPrompts() { return pendingPrompts; },
-    child: {
-      stdout,
-      stderr: { on() {} },
-      once() {},
-      stdin,
-      peerStdin,
-      kill() {},
-      exitCode: null,
-    },
+    child: (() => {
+      // Real ChildProcess teardown semantics: dispose() kills and waits for "exit"
+      // (1s SIGKILL fallback). A fake child that never emits it costs every test the
+      // full grace period.
+      const exitListeners = [];
+      let killed = false;
+      return {
+        stdout,
+        stderr: { on() {} },
+        once(ev, cb) {
+          if (ev !== "exit") return;
+          if (killed) queueMicrotask(cb);
+          else exitListeners.push(cb);
+        },
+        stdin,
+        peerStdin,
+        kill() { killed = true; for (const cb of exitListeners.splice(0)) queueMicrotask(cb); },
+        exitCode: null,
+      };
+    })(),
     /** Push any raw frame to the handle (notifications AND agent→client requests). */
     writeFrame(obj) {
       stdout.write(JSON.stringify(obj) + "\n");

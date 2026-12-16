@@ -28,12 +28,20 @@ const { QoderHandle } = await import("./index.ts");
 test.after(() => { rmSync(sandbox, { recursive: true, force: true }); });
 
 function makeHandle() {
+  // dispose() kills and waits for "exit" (1s SIGKILL fallback): the fake child must
+  // emit it, or every test burns the full grace period.
+  const exitListeners = [];
+  let killed = false;
   const child = {
     stdout: new PassThrough(),
     stderr: { on() {} },
-    once() {},
+    once(ev, cb) {
+      if (ev !== "exit") return;
+      if (killed) queueMicrotask(cb);
+      else exitListeners.push(cb);
+    },
     stdin: { write: () => true, writable: true, on() {} },
-    kill() {},
+    kill() { killed = true; for (const cb of exitListeners.splice(0)) queueMicrotask(cb); },
     exitCode: null,
   };
   return new QoderHandle("qodercn:new-history", child, null, "/tmp", "cn");
