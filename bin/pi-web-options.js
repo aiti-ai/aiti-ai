@@ -93,10 +93,10 @@ Commands:
   update [--check]           Self-update via the install channel (npm global / release archive / git)
   update --download          Prefetch an update while the server keeps serving
          [--to <version>]      Prefetch this exact release instead of the current channel
-         [--registry <url>]    npm installs: registry override (default: npm config get registry)
+         [--registry <url>]    npm/bun installs: registry override (default: npm config get registry)
          [--ref <git-ref>]     Git checkouts: target ref (default: origin/main)
-         [--build <command>]   Git checkouts: build command (default: npm run build)
-         [--install-cmd <cmd>] Git checkouts: dependency install (default: npm ci)
+         [--build <command>]   Git checkouts: build command (default: npm run build, bun run build without npm)
+         [--install-cmd <cmd>] Git checkouts: dependency install (default: npm ci, bun install without npm)
          [--dist-dir <name>]   Git checkouts: build output dir (default: .next)
          [--build-env <K=V,..>] Git checkouts: extra build env (PI_WEB_*/NEXT_*/TURBOPACK*/BUN_*)
          [--mode auto|ff|pin]  Git checkouts: how the commit moves HEAD

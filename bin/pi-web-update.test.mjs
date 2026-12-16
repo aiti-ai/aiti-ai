@@ -17,6 +17,16 @@ import {
   describeCommitBlocker,
   fetchLatestArchiveRelease,
   npmInstallArgs,
+  bunGlobalPaths,
+  bunInstallArgs,
+  defaultBuildCommand,
+  defaultInstallCommand,
+  getGlobalBunRoot,
+  getInstallKind,
+  manualCommand,
+  registryFromConfigFiles,
+  resolveNpmTarget,
+  resolvePackageManager,
   isParsableAppVersion,
   npmChildEnv,
   npmInstallRoot,
@@ -30,6 +40,8 @@ import {
   parseBuildEnv,
   distDirOf,
   DEFAULT_DIST_DIR,
+  DEFAULT_INSTALL_CMD,
+  runNpmInstall,
   createBackupBranch,
   normalizeUpdateMode,
   resolveCommandPath,
@@ -585,6 +597,205 @@ test("commitNpm refuses a prefetch staged from another version", async (t) => {
   assert.equal(committed.ok, false);
   assert.match(committed.message, /staged from 0\.1\.0/);
   assert.equal(readPackageVersion(pkgDir), "0.1.0");
+});
+
+// ---- bun as the owning package manager ------------------------------------
+
+const bunExe = process.platform === "win32" ? "bun.exe" : "bun";
+
+function makeBunHost(root) {
+  const bunRoot = path.join(root, ".bun");
+  const binDir = path.join(bunRoot, "bin");
+  const globalNodeModules = path.join(bunRoot, "install", "global", "node_modules");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(globalNodeModules, { recursive: true });
+  fs.writeFileSync(path.join(binDir, bunExe), "");
+  return { bunRoot, binDir, globalNodeModules, bun: path.join(binDir, bunExe), env: { PATH: "", HOME: root, BUN_INSTALL: bunRoot } };
+}
+
+test("bun globals: BUN_INSTALL relocates the global root and getInstallKind recognises it", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-bun-root-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = makeBunHost(root);
+  const paths = bunGlobalPaths(host.env, () => root);
+  assert.equal(paths.nodeModules, host.globalNodeModules);
+  assert.equal(paths.binDir, host.binDir);
+  assert.equal(getGlobalBunRoot({ env: host.env, homedirFn: () => root }), host.globalNodeModules);
+
+  const pkgDir = path.join(host.globalNodeModules, "@aiti-ai", "pi-web");
+  fs.mkdirSync(pkgDir, { recursive: true });
+  assert.equal(getInstallKind({ pkgDir, npmRoot: "/usr/lib/node_modules", bunRoot: host.globalNodeModules }), "bun-global");
+  assert.equal(getInstallKind({ pkgDir, npmRoot: host.globalNodeModules }), "global", "an npm root still wins for npm installs");
+  assert.equal(getInstallKind({ pkgDir, npmRoot: null, bunRoot: null }), "other");
+  assert.equal(getInstallKind({ pkgDir: path.join(root, "_npx", "abc", "node_modules", "@aiti-ai", "pi-web"), npmRoot: null, bunRoot: null }), "npx");
+  assert.equal(getInstallKind({ pkgDir: path.join(root, "bunx-pi-web", "node_modules", "@aiti-ai", "pi-web"), npmRoot: null, bunRoot: null }), "npx");
+});
+
+test("bun install args: --trust before the spec, registry only when given", () => {
+  assert.deepEqual(bunInstallArgs("@aiti-ai/pi-web@0.2.0"), ["install", "-g", "--trust", "@aiti-ai/pi-web@0.2.0"]);
+  assert.deepEqual(
+    bunInstallArgs("@aiti-ai/pi-web@0.2.0", { registry: "https://r/" }),
+    ["install", "-g", "--registry", "https://r/", "--trust", "@aiti-ai/pi-web@0.2.0"],
+  );
+  assert.match(manualCommand("bun"), /^bun install -g/);
+  assert.match(manualCommand("npm"), /^npm install -g/);
+});
+
+test("resolvePackageManager: a bun global install is owned by bun, a project install by npm", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-bun-manager-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = makeBunHost(root);
+  const bunPkg = path.join(host.globalNodeModules, "@aiti-ai", "pi-web");
+  fs.mkdirSync(bunPkg, { recursive: true });
+  assert.equal(resolvePackageManager({ pkgDir: bunPkg, env: host.env, platform: process.platform }), "bun");
+
+  const projectPkg = path.join(root, "project", "node_modules", "@aiti-ai", "pi-web");
+  fs.mkdirSync(projectPkg, { recursive: true });
+  assert.equal(resolvePackageManager({ pkgDir: projectPkg, env: host.env, platform: process.platform }), "npm");
+});
+
+test("git channel defaults fall back to bun when npm is unavailable", () => {
+  assert.equal(defaultInstallCommand({ hasNpm: true, hasBun: true }), DEFAULT_INSTALL_CMD);
+  assert.equal(defaultBuildCommand({ hasNpm: true, hasBun: true }), "npm run build");
+  assert.equal(defaultInstallCommand({ hasNpm: false, hasBun: true }), "bun install");
+  assert.equal(defaultBuildCommand({ hasNpm: false, hasBun: true }), "bun run build");
+  assert.equal(defaultInstallCommand({ hasNpm: false, hasBun: false }), DEFAULT_INSTALL_CMD, "no toolchain keeps the npm default and its error");
+});
+
+test("registryFromConfigFiles: .npmrc first (project, then home), then bunfig.toml", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-registry-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, "home");
+  const cwd = path.join(root, "proj");
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(cwd, { recursive: true });
+  const env = { HOME: home, USERPROFILE: home };
+  const read = () => registryFromConfigFiles({ env, cwd, homedirFn: () => home });
+  assert.equal(read(), null);
+  fs.writeFileSync(path.join(home, ".bunfig.toml"), "[install]\nregistry = \"https://bun.test/\"\n");
+  assert.equal(read(), "https://bun.test/");
+  fs.writeFileSync(path.join(home, ".npmrc"), "registry=https://npm.test/\n");
+  assert.equal(read(), "https://npm.test/", ".npmrc wins over bunfig");
+  fs.writeFileSync(path.join(cwd, ".npmrc"), "registry=https://project.test/\n");
+  assert.equal(read(), "https://project.test/", "the project .npmrc wins over the home one");
+});
+
+test("resolveNpmTarget falls back to the registry JSON when npm view fails (bun-only host)", async () => {
+  const seen = [];
+  const version = await resolveNpmTarget({
+    registry: "https://registry.test/",
+    spawnSync: () => ({ status: 1, stdout: "", stderr: "npm: command not found" }),
+    fetchImpl: async (url) => {
+      seen.push(url);
+      return { ok: true, json: async () => ({ version: "0.3.0-aiti.1" }) };
+    },
+  });
+  assert.equal(version, "0.3.0-aiti.1");
+  assert.deepEqual(seen, ["https://registry.test/@aiti-ai%2Fpi-web/latest"]);
+});
+
+test("prefetchNpm on a bun host stages through bun, then hoists at the package root", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-bun-prefetch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = makeBunHost(root);
+  const pkgDir = makeNpmInstall(root, "0.1.0");
+  const stagePrefix = path.join(root, ".pi-web-stage", "bun-0.2.0");
+  const stagedAppDir = path.join(stagePrefix, "node_modules", "@aiti-ai", "pi-web");
+  const calls = [];
+  const runStreaming = async (command, args, options = {}) => {
+    calls.push({ command, args, env: options.env });
+    if (args[0] === "install" && args.includes("--cwd")) {
+      const cwd = args[args.indexOf("--cwd") + 1];
+      if (path.resolve(cwd) === path.resolve(stagePrefix)) {
+        fs.mkdirSync(path.join(stagedAppDir, ".next"), { recursive: true });
+        fs.mkdirSync(path.join(stagedAppDir, "bin"), { recursive: true });
+        fs.writeFileSync(path.join(stagedAppDir, "package.json"), JSON.stringify({ version: "0.2.0" }));
+        fs.writeFileSync(path.join(stagedAppDir, ".next", "BUILD_ID"), "x");
+        fs.writeFileSync(path.join(stagedAppDir, "bin", "pi-web.js"), "console.log('0.2.0');\n");
+      } else {
+        fs.mkdirSync(path.join(cwd, "node_modules", "jiti"), { recursive: true });
+      }
+    }
+    return { code: 0, tail: "" };
+  };
+  const result = await prefetchNpm({
+    pkgDir,
+    currentVersion: "0.1.0",
+    to: "0.2.0",
+    registry: "https://registry.test/",
+    manager: "bun",
+    env: host.env,
+    runStreaming,
+    spawnSync: (command, args) => (args.some((arg) => String(arg).endsWith("pi-web.js"))
+      ? { status: 0, stdout: "0.2.0\n" }
+      : { status: 0, stdout: "" }),
+    out: quietOutput(),
+  });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.installManager, "bun");
+  assert.equal(result.installStrategy, "hoisted");
+  assert.equal(calls[0].command, host.bun);
+  assert.deepEqual(calls[0].args, ["install", "--cwd", stagePrefix, "--registry", "https://registry.test/"]);
+  assert.equal(calls[0].env.BUN_INSTALL_CACHE_DIR, path.join(root, ".pi-web-stage", "npm-cache"));
+  assert.deepEqual(calls[1].args, ["install", "--cwd", stagedAppDir, "--production", "--registry", "https://registry.test/"]);
+  assert.equal(fs.existsSync(path.join(stagedAppDir, "node_modules", "jiti")), true, "the hoist pass must run at the package root");
+  const state = JSON.parse(fs.readFileSync(path.join(root, ".pi-web-stage", "state.json"), "utf8"));
+  assert.equal(state.installManager, "bun");
+});
+
+test("runNpmInstall on a bun global install runs bun install -g --trust", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-bun-install-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = makeBunHost(root);
+  const calls = [];
+  const code = await runNpmInstall("0.2.0", {
+    manager: "bun",
+    env: host.env,
+    platform: process.platform,
+    spawnChild: (command, args) => {
+      calls.push([command, ...args]);
+      return {
+        stdout: null,
+        stderr: null,
+        on(event, handler) {
+          if (event === "close") setImmediate(() => handler(0));
+          return this;
+        },
+      };
+    },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(calls, [[host.bun, "install", "-g", "--trust", "@aiti-ai/pi-web@0.2.0"]]);
+});
+
+test("runUpdate updates a bun global install through bun", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-bun-update-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const host = makeBunHost(root);
+  const pkgDir = path.join(host.globalNodeModules, "@aiti-ai", "pi-web");
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ name: "@aiti-ai/pi-web", version: "0.1.0" }));
+  const seen = [];
+  const code = await runUpdate({
+    pkgDir,
+    currentVersion: "0.1.0",
+    fetchLatest: async () => "0.2.0",
+    runningForInstall: async () => [],
+    getNpmRoot: () => null,
+    getBunRoot: () => host.globalNodeModules,
+    install: async (version, options) => {
+      seen.push([version, options]);
+      fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ name: "@aiti-ai/pi-web", version }));
+      return 0;
+    },
+    findHolders: () => [],
+    platform: "linux",
+    cwd: root,
+    log: () => {},
+    error: () => {},
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(seen, [["0.2.0", { manager: "bun" }]]);
 });
 
 // ---- git checkout channel -----------------------------------------------

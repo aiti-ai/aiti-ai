@@ -65,7 +65,9 @@ const PKG_DIR = process.env.PI_WEB_PKG_DIR || process.cwd();
 // getRuntimeRequire so the Next bundler neither traces nor stubs it.
 interface BinUpdateModule {
   findNpmInvocation: (args: string[]) => { command: string; args: string[] } | null;
-  getInstallKind: (options: { pkgDir: string; npmRoot: string | null }) => "global" | "npx" | "other";
+  getInstallKind: (options: { pkgDir: string; npmRoot: string | null; bunRoot?: string | null }) => "global" | "bun-global" | "npx" | "other";
+  /** bun's global node_modules (BUN_INSTALL-aware); null when bun never installed globally. */
+  getGlobalBunRoot?: (options?: { env?: NodeJS.ProcessEnv }) => string | null;
   /** Baseline env for npm children (Windows: npm's stock `prefix=${APPDATA}\npm`
    *  needs APPDATA, which scrubbed/service envs lack — without it `npm root -g`
    *  resolves a bogus prefix and the install shape misclassifies as "other"). */
@@ -109,10 +111,11 @@ async function detectInstallInfo(): Promise<AppInstallInfo> {
   const hasReleaseTxt = existsSync(join(PKG_DIR, "RELEASE.txt"));
   const hasDockerEnv = existsSync("/.dockerenv");
   const hasGitDir = existsSync(join(PKG_DIR, ".git"));
-  let npmKind: "global" | "npx" | "other" = "other";
+  let npmKind: "global" | "bun-global" | "npx" | "other" = "other";
   if (!hasReleaseTxt && !hasDockerEnv && !hasGitDir) {
     const npmRoot = await getNpmRootAsync();
-    npmKind = loadBinUpdateModule()?.getInstallKind({ pkgDir: PKG_DIR, npmRoot }) ?? "other";
+    const binUpdate = loadBinUpdateModule();
+    npmKind = binUpdate?.getInstallKind({ pkgDir: PKG_DIR, npmRoot, bunRoot: binUpdate?.getGlobalBunRoot?.() ?? null }) ?? "other";
   }
   return buildInstallInfo({ hasReleaseTxt, hasDockerEnv, hasGitDir, npmKind });
 }

@@ -23,9 +23,24 @@ const ALLOW_SCRIPTS = "@aiti-ai/pi-web";
 // `spawn` parameters so the defaults stay unambiguous.
 const spawnProcess = spawn;
 const MANUAL_COMMAND = `npm install -g @aiti-ai/pi-web@latest --allow-scripts=${ALLOW_SCRIPTS}`;
+const MANUAL_BUN_COMMAND = "bun install -g --trust @aiti-ai/pi-web@latest";
+
+function manualCommand(manager = "npm") {
+  return manager === "bun" ? MANUAL_BUN_COMMAND : MANUAL_COMMAND;
+}
 
 function npmInstallArgs(spec) {
   return ["install", "-g", spec, `--allow-scripts=${ALLOW_SCRIPTS}`];
+}
+
+// `--trust` writes the package into trustedDependencies before installing, so
+// pi-web's own postinstall runs (bun blocks dependency lifecycle scripts).
+function bunInstallArgs(spec, { registry, trust = true } = {}) {
+  const args = ["install", "-g"];
+  if (registry) args.push("--registry", registry);
+  if (trust) args.push("--trust");
+  args.push(spec);
+  return args;
 }
 const DEFAULT_RELEASE_REPO = "aiti-ai/aiti-ai";
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000; // universal archives are ~106-124 MB
@@ -145,23 +160,55 @@ function realpathOrSelf(target, realpath = fs.realpathSync) {
   }
 }
 
-// "global": pkgDir is <npm root -g>/@aiti-ai/pi-web; "npx": an npx cache; else "other".
-function getInstallKind({ pkgDir, npmRoot, realpath = fs.realpathSync }) {
-  const realPkgDir = realpathOrSelf(pkgDir, realpath);
-  if (realPkgDir.split(/[\\/]/).includes("_npx")) return "npx";
-  if (!npmRoot) return "other";
-  const inGlobalRoot =
-    path.basename(realPkgDir) === "pi-web" &&
-    path.basename(path.dirname(realPkgDir)) === "@aiti-ai" &&
-    realpathOrSelf(path.dirname(path.dirname(realPkgDir)), realpath) === realpathOrSelf(npmRoot, realpath);
-  return inGlobalRoot ? "global" : "other";
+// bun's global prefix, where `bun install -g` writes: <BUN_INSTALL>/install/global
+// (default ~/.bun). BUN_INSTALL_GLOBAL_DIR / BUN_INSTALL_BIN are bun's own leaf
+// overrides. A bun install has to be updated by bun: npm would install into a
+// different global tree and the running copy would never change.
+function bunGlobalPaths(env = process.env, homedirFn = os.homedir) {
+  const installRoot = env.BUN_INSTALL || join(homedirFn(), ".bun");
+  const globalDir = env.BUN_INSTALL_GLOBAL_DIR || join(installRoot, "install", "global");
+  const binDir = env.BUN_INSTALL_BIN || join(installRoot, "bin");
+  return { installRoot, globalDir, nodeModules: join(globalDir, "node_modules"), binDir };
 }
 
-function getGlobalNpmRoot() {
+function getGlobalBunRoot({ env = process.env, exists = fs.existsSync, homedirFn = os.homedir } = {}) {
+  const { nodeModules } = bunGlobalPaths(env, homedirFn);
+  return exists(nodeModules) ? nodeModules : null;
+}
+
+/** Whether a real npm can be spawned. findNpmInvocation falls back to a bare
+ *  "npm" on POSIX even when nothing is installed, so ask PATH in that case. */
+function hasNpm({ platform = process.platform, exists = fs.existsSync } = {}) {
+  const invocation = findNpmInvocation(["--version"], { platform, exists });
+  if (!invocation) return false;
+  if (invocation.command === "npm") return resolveCommandPath("npm", { platform, exists }) !== null;
+  return true;
+}
+
+function hasBun({ env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  return resolveCommandPath("bun", { env, platform, exists }) !== null;
+}
+
+// "global" (npm) / "bun-global": pkgDir is <root>/@aiti-ai/pi-web under that
+// package manager's global root; "npx"/"bunx": a throwaway cache; else "other".
+function getInstallKind({ pkgDir, npmRoot, bunRoot, realpath = fs.realpathSync }) {
+  const realPkgDir = realpathOrSelf(pkgDir, realpath);
+  const parts = realPkgDir.split(/[\\/]/);
+  if (parts.includes("_npx") || parts.some((part) => part === "bunx" || part.startsWith("bunx-"))) return "npx";
+  const inRoot = (root) => Boolean(root)
+    && path.basename(realPkgDir) === "pi-web"
+    && path.basename(path.dirname(realPkgDir)) === "@aiti-ai"
+    && realpathOrSelf(path.dirname(path.dirname(realPkgDir)), realpath) === realpathOrSelf(root, realpath);
+  if (inRoot(npmRoot)) return "global";
+  if (inRoot(bunRoot)) return "bun-global";
+  return "other";
+}
+
+function getGlobalNpmRoot({ exec = execFileSync } = {}) {
   const invocation = findNpmInvocation(["root", "-g"]);
   if (!invocation) return null;
   try {
-    return execFileSync(invocation.command, invocation.args, { encoding: "utf8", timeout: 30_000, env: npmChildEnv() }).trim();
+    return exec(invocation.command, invocation.args, { encoding: "utf8", timeout: 30_000, env: npmChildEnv() }).trim();
   } catch {
     return null;
   }
@@ -208,6 +255,9 @@ function spawnNpmOnce(invocation, {
 }
 
 async function runNpmInstall(version, {
+  manager = "npm",
+  registry,
+  env = process.env,
   platform = process.platform,
   spawnChild = spawn,
   wait = sleep,
@@ -215,7 +265,13 @@ async function runNpmInstall(version, {
   log = console.log,
   ...io
 } = {}) {
-  const invocation = findNpmInvocation(npmInstallArgs(`@aiti-ai/pi-web@${version}`));
+  let invocation;
+  if (manager === "bun") {
+    const bun = resolveCommandPath("bun", { env, platform });
+    if (bun) invocation = { command: bun, args: bunInstallArgs(`@aiti-ai/pi-web@${version}`, { registry }) };
+  } else {
+    invocation = findNpmInvocation(npmInstallArgs(`@aiti-ai/pi-web@${version}`));
+  }
   if (!invocation) return null;
   // Windows only: a directory that a process just released can stay locked for
   // a moment (killed server, antivirus scan), so retry a few times before
@@ -226,7 +282,7 @@ async function runNpmInstall(version, {
     if (code === 0) return 0;
     if (attempt === attempts || !LOCK_ERROR_PATTERN.test(output)) return 1;
     const delay = retryDelaysMs[attempt - 1];
-    log(`npm could not replace the install (files still locked); retrying in ${Math.round(delay / 1_000)} s (${attempt}/${attempts - 1}) ...`);
+    log(`${manager} could not replace the install (files still locked); retrying in ${Math.round(delay / 1_000)} s (${attempt}/${attempts - 1}) ...`);
     await wait(delay);
   }
   return 1;
@@ -1359,21 +1415,126 @@ function resolveNpmRegistry({ env = process.env, spawnSync: spawn = spawnSync } 
     const value = (result.stdout || "").trim();
     if (result.status === 0 && /^https?:\/\//.test(value)) return value;
   }
-  return "https://registry.npmjs.org";
+  // No npm (a bun-only host): read the same config files both tools honor.
+  return registryFromConfigFiles({ env }) || "https://registry.npmjs.org";
 }
 
-async function resolveNpmTarget({ to, registry, spawnSync: spawn = spawnSync } = {}) {
+/** registry= from an .npmrc (the line npm and bun both read). */
+function registryFromNpmrc(text) {
+  for (const line of String(text).split(/\r?\n/)) {
+    const match = /^\s*registry\s*=\s*(\S+)\s*$/.exec(line);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+/** [install] registry = "..." from a bunfig.toml. */
+function registryFromBunfig(text) {
+  let inInstall = false;
+  for (const line of String(text).split(/\r?\n/)) {
+    const section = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(line);
+    if (section) {
+      inInstall = section[1].trim() === "install";
+      continue;
+    }
+    if (!inInstall) continue;
+    const match = /^\s*registry\s*=\s*"([^"]+)"/.exec(line);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+/** npm config's answer without npm: .npmrc first (npm's order), then bunfig.toml. */
+function registryFromConfigFiles({
+  env = process.env,
+  cwd = process.cwd(),
+  readFile = fs.readFileSync,
+  homedirFn = os.homedir,
+} = {}) {
+  const home = env.HOME || env.USERPROFILE || homedirFn();
+  for (const file of [join(cwd, ".npmrc"), join(home, ".npmrc")]) {
+    try {
+      const value = registryFromNpmrc(readFile(file, "utf8"));
+      if (value) return value;
+    } catch {
+      // missing or unreadable: try the next source
+    }
+  }
+  for (const file of [join(cwd, "bunfig.toml"), join(home, ".bunfig.toml")]) {
+    try {
+      const value = registryFromBunfig(readFile(file, "utf8"));
+      if (value) return value;
+    } catch {
+      // missing or unreadable: try the next source
+    }
+  }
+  return null;
+}
+
+/** Latest version straight from the registry's JSON metadata. */
+async function fetchLatestFromRegistry({ registry, fetchImpl = fetch, reason } = {}) {
+  const base = String(registry || "https://registry.npmjs.org").replace(/\/+$/, "");
+  const prefix = reason ? `${reason}; ` : "";
+  let response;
+  try {
+    response = await fetchImpl(`${base}/@aiti-ai%2Fpi-web/latest`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+  } catch (fetchError) {
+    throw new Error(`${prefix}could not reach ${base}: ${fetchError.message}`);
+  }
+  if (!response.ok) throw new Error(`${prefix}${base} returned HTTP ${response.status}`);
+  const { version } = await response.json();
+  if (typeof version !== "string" || !parseAppVersion(version)) throw new Error(`${prefix}${base} returned an invalid version`);
+  return version;
+}
+
+async function resolveNpmTarget({ to, registry, spawnSync: spawn = spawnSync, fetchImpl = fetch } = {}) {
   const requested = typeof to === "string" ? to.trim() : "";
   if (requested && !parseAppVersion(requested)) throw new Error(`invalid version: ${requested}`);
   if (requested) return requested;
   const invocation = findNpmInvocation(["view", "@aiti-ai/pi-web", "version", "--registry", registry]);
-  if (!invocation) throw new Error("could not find npm");
-  const result = spawn(invocation.command, invocation.args, { encoding: "utf8", timeout: 120_000, windowsHide: true, env: npmChildEnv() });
-  const latest = (result.stdout || "").trim().split("\n").pop()?.replace(/^v/, "") || "";
-  if (result.status !== 0 || !parseAppVersion(latest)) {
-    throw new Error((result.stderr || result.stdout || "npm view failed").trim().slice(0, 300));
+  if (invocation) {
+    const result = spawn(invocation.command, invocation.args, { encoding: "utf8", timeout: 120_000, windowsHide: true, env: npmChildEnv() });
+    const latest = (result.stdout || "").trim().split("\n").pop()?.replace(/^v/, "") || "";
+    if (result.status === 0 && parseAppVersion(latest)) return latest;
+    // A broken npm shim on a bun-only host: the registry has the same answer.
+    return fetchLatestFromRegistry({ registry, fetchImpl, reason: (result.stderr || result.stdout || "npm view failed").trim().slice(0, 300) });
   }
-  return latest;
+  return fetchLatestFromRegistry({ registry, fetchImpl });
+}
+
+/** Which package manager owns this install: bun for a bun global install,
+ *  otherwise npm when it exists, else bun (a bun-only host). */
+function resolvePackageManager({
+  pkgDir,
+  env = process.env,
+  platform = process.platform,
+  exists = fs.existsSync,
+  realpath = fs.realpathSync,
+  spawnSync: spawn = spawnSync,
+} = {}) {
+  const kind = getInstallKind({
+    pkgDir,
+    npmRoot: getGlobalNpmRoot({ exec: spawn }),
+    bunRoot: getGlobalBunRoot({ env, exists }),
+    realpath,
+  });
+  if (kind === "bun-global") return "bun";
+  if (hasNpm({ platform, exists })) return "npm";
+  return hasBun({ env, platform, exists }) ? "bun" : "npm";
+}
+
+// bun has no `--prefix` install; a stage directory with a package.json is the
+// portable equivalent (`bun install --cwd`). The package lands hoisted at
+// <stage>/node_modules/@aiti-ai/pi-web, the same path npm's stage uses.
+function writeBunStageManifest(stagePrefix, version, { mkdir = fs.mkdirSync, writeFile = fs.writeFileSync } = {}) {
+  mkdir(stagePrefix, { recursive: true });
+  writeFile(
+    join(stagePrefix, "package.json"),
+    `${JSON.stringify({ name: "pi-web-update-stage", private: true, dependencies: { "@aiti-ai/pi-web": version } }, null, 2)}\n`,
+  );
 }
 
 // Nested layout is the point: everything the package needs ends up under
@@ -1464,6 +1625,7 @@ async function prefetchNpm({
   to,
   env = process.env,
   registry,
+  manager,
   spawnSync: spawn = spawnSync,
   runStreaming: stream = runStreaming,
   exists = fs.existsSync,
@@ -1476,6 +1638,10 @@ async function prefetchNpm({
   const installRoot = npmInstallRoot(installDir);
   const paths = prefetchPaths(pkgDir, { realpath, installRoot });
   const registryValue = registry || resolveNpmRegistry({ env, spawnSync: spawn });
+  // A bun global install (or a bun-only host) stages through bun; npm is the default.
+  const managerValue = manager === "bun" || manager === "npm"
+    ? manager
+    : resolvePackageManager({ pkgDir, env, exists, realpath, spawnSync: spawn });
   let version;
   try {
     version = await resolveNpmTarget({ to, registry: registryValue, spawnSync: spawn });
@@ -1488,16 +1654,16 @@ async function prefetchNpm({
       phase: "download",
       channel: "npm",
       code: "version-unparsable",
-      message: `cannot compare local version "${currentVersion}" with ${version} (unrecognised version scheme — expected X.Y.Z or X.Y.Z-aiti.N); install explicitly with: npm install -g @aiti-ai/pi-web@${version}`,
+      message: `cannot compare local version "${currentVersion}" with ${version} (unrecognised version scheme — expected X.Y.Z or X.Y.Z-aiti.N); install explicitly with: ${managerValue === "bun" ? "bun install -g --trust" : "npm install -g"} @aiti-ai/pi-web@${version}`,
     };
   }
   if (!isNewerStableVersion(version, currentVersion)) {
-    out.log(`pi-web ${currentVersion} is up to date (npm latest: ${version}).`);
+    out.log(`pi-web ${currentVersion} is up to date (${managerValue} latest: ${version}).`);
     return { ok: true, phase: "download", channel: "npm", upToDate: true, version: currentVersion, latest: version };
   }
 
   const startedAt = now();
-  const stagePrefix = path.join(paths.stageRoot, `npm-${version}`);
+  const stagePrefix = path.join(paths.stageRoot, `${managerValue}-${version}`);
   const stagedAppDir = path.join(stagePrefix, "node_modules", "@aiti-ai", "pi-web");
   const cacheDir = path.join(paths.stageRoot, "npm-cache");
   const cliPath = stageUpdaterCli({ pkgDir, paths, out });
@@ -1508,6 +1674,7 @@ async function prefetchNpm({
     && previous.fromVersion === currentVersion
     && previous.stagedAppDir === stagedAppDir
     && previous.registry === registryValue
+    && (previous.installManager ?? "npm") === managerValue
     && readPackageVersion(stagedAppDir) === version
     && exists(path.join(stagedAppDir, ".next", "BUILD_ID"));
   if (reuse && reusable) {
@@ -1521,7 +1688,8 @@ async function prefetchNpm({
       stagedAppDir,
       cacheDir,
       registry: registryValue,
-      installStrategy: "nested",
+      installManager: managerValue,
+      installStrategy: managerValue === "bun" ? "hoisted" : "nested",
       sizeBytes: previous.stagedBytes ?? null,
       durationMs: 0,
       reused: true,
@@ -1544,26 +1712,38 @@ async function prefetchNpm({
     };
   }
 
-  const invocation = findNpmInvocation(npmPrefetchArgs({
+  const bunPath = managerValue === "bun" ? resolveCommandPath("bun", { env }) : null;
+  const invocation = managerValue === "bun" ? null : findNpmInvocation(npmPrefetchArgs({
     spec: `@aiti-ai/pi-web@${version}`,
     stagePrefix,
     cacheDir,
     registry: registryValue,
   }));
-  if (!invocation) {
-    return { ok: false, phase: "download", channel: "npm", code: "npm", message: "could not find npm" };
+  if (managerValue === "bun" ? !bunPath : !invocation) {
+    return { ok: false, phase: "download", channel: "npm", code: managerValue, message: `could not find ${managerValue}` };
   }
 
   try {
     fs.rmSync(stagePrefix, { recursive: true, force: true });
-    out.log(`Downloading @aiti-ai/pi-web@${version} into ${stagePrefix} (nested layout, registry ${registryValue}) ...`);
-    const result = await stream(invocation.command, invocation.args, {
-      env: npmChildEnv(env),
-      timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
-      onLine: (line) => out.log(`  ${line}`),
-    });
+    let result;
+    if (managerValue === "bun") {
+      writeBunStageManifest(stagePrefix, version);
+      out.log(`Downloading @aiti-ai/pi-web@${version} into ${stagePrefix} (bun, registry ${registryValue}) ...`);
+      result = await stream(bunPath, ["install", "--cwd", stagePrefix, ...(registryValue ? ["--registry", registryValue] : [])], {
+        env: { ...npmChildEnv(env), BUN_INSTALL_CACHE_DIR: cacheDir },
+        timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
+        onLine: (line) => out.log(`  ${line}`),
+      });
+    } else {
+      out.log(`Downloading @aiti-ai/pi-web@${version} into ${stagePrefix} (nested layout, registry ${registryValue}) ...`);
+      result = await stream(invocation.command, invocation.args, {
+        env: npmChildEnv(env),
+        timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
+        onLine: (line) => out.log(`  ${line}`),
+      });
+    }
     if (result.code !== 0) {
-      throw new Error(`npm install exited ${result.code}: ${result.tail.trim().split("\n").slice(-4).join(" | ").slice(-400)}`);
+      throw new Error(`${managerValue} install exited ${result.code}: ${result.tail.trim().split("\n").slice(-4).join(" | ").slice(-400)}`);
     }
     const stagedVersion = readPackageVersion(stagedAppDir);
     if (stagedVersion !== version) {
@@ -1586,21 +1766,30 @@ async function prefetchNpm({
     // materializes the default-hoisted resolution surface there — the same
     // layout the prebuilt .next was built against. Fatal on failure: committing
     // an unresolvable tree is what broke the served app.
-    const hoistInvocation = findNpmInvocation([
-      "install", "--prefix", stagedAppDir,
-      "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error",
-      ...(cacheDir ? ["--cache", cacheDir] : []),
-      ...(registryValue ? ["--registry", registryValue] : []),
-    ]);
-    if (!hoistInvocation) {
-      throw new Error("could not find npm for the dependency hoist pass");
-    }
+    let hoist;
     out.log("Materializing the runtime dependency surface at the package root (bare .next imports resolve there) ...");
-    const hoist = await stream(hoistInvocation.command, hoistInvocation.args, {
-      env: npmChildEnv(env),
-      timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
-      onLine: (line) => out.log(`  ${line}`),
-    });
+    if (managerValue === "bun") {
+      hoist = await stream(bunPath, ["install", "--cwd", stagedAppDir, "--production", ...(registryValue ? ["--registry", registryValue] : [])], {
+        env: { ...npmChildEnv(env), BUN_INSTALL_CACHE_DIR: cacheDir },
+        timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
+        onLine: (line) => out.log(`  ${line}`),
+      });
+    } else {
+      const hoistInvocation = findNpmInvocation([
+        "install", "--prefix", stagedAppDir,
+        "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error",
+        ...(cacheDir ? ["--cache", cacheDir] : []),
+        ...(registryValue ? ["--registry", registryValue] : []),
+      ]);
+      if (!hoistInvocation) {
+        throw new Error("could not find npm for the dependency hoist pass");
+      }
+      hoist = await stream(hoistInvocation.command, hoistInvocation.args, {
+        env: npmChildEnv(env),
+        timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
+        onLine: (line) => out.log(`  ${line}`),
+      });
+    }
     if (hoist.code !== 0) {
       throw new Error(`dependency hoist install exited ${hoist.code}: ${hoist.tail.trim().split("\n").slice(-4).join(" | ").slice(-400)}`);
     }
@@ -1619,7 +1808,8 @@ async function prefetchNpm({
       stagePrefix,
       cacheDir,
       registry: registryValue,
-      installStrategy: "nested",
+      installManager: managerValue,
+      installStrategy: managerValue === "bun" ? "hoisted" : "nested",
       stagedBytes,
       createdAt: new Date().toISOString(),
       durationMs: now() - startedAt,
@@ -1639,7 +1829,8 @@ async function prefetchNpm({
       stagedAppDir,
       cacheDir,
       registry: registryValue,
-      installStrategy: "nested",
+      installManager: managerValue,
+      installStrategy: managerValue === "bun" ? "hoisted" : "nested",
       sizeBytes: stagedBytes,
       durationMs: state.durationMs,
       reused: false,
@@ -1741,8 +1932,10 @@ async function commitNpm({
   }
 
   // Keep npm's global tree metadata roughly in sync; a failure here is cosmetic
-  // (the on-disk version is what counts) and must not fail the update.
-  if (installDir.split(path.sep).includes("node_modules")) {
+  // (the on-disk version is what counts) and must not fail the update. A bun
+  // install is skipped: bun rewrites its own lockfile on the next install.
+  const manager = state.installManager ?? "npm";
+  if (manager !== "bun" && installDir.split(path.sep).includes("node_modules")) {
     const invocation = findNpmInvocation(["install", "-g", "--package-lock-only", "--offline", "--no-audit", "--no-fund"]);
     if (invocation) {
       try {
@@ -2171,6 +2364,17 @@ function resolveCommandPath(command, { env = process.env, platform = process.pla
 
 /** Default dependency-install command for the git channel. */
 const DEFAULT_INSTALL_CMD = "npm ci --no-audit --no-fund --loglevel=error";
+
+/** The git channel's defaults when npm is the only toolchain, bun's
+ *  equivalents on a bun-only host (bun ships a package manager, npm does not
+ *  exist there). */
+function defaultInstallCommand({ hasNpm: npmAvailable = true, hasBun: bunAvailable = false } = {}) {
+  return !npmAvailable && bunAvailable ? "bun install" : DEFAULT_INSTALL_CMD;
+}
+
+function defaultBuildCommand({ hasNpm: npmAvailable = true, hasBun: bunAvailable = false } = {}) {
+  return !npmAvailable && bunAvailable ? "bun run build" : "npm run build";
+}
 /** Build output directory, relative to the staged tree (Next DIST_DIR layouts use .next-prod). */
 const DEFAULT_DIST_DIR = ".next";
 
@@ -2340,9 +2544,22 @@ async function prefetchGit({
     return { ok: true, phase: "download", channel: "git", upToDate: true, version: currentVersion, ref, fromCommit: plan.fromCommit };
   }
 
+  // On a bun-only host the npm defaults cannot run: fall back to bun's
+  // equivalents instead of failing on a missing binary.
+  const toolchain = {
+    hasNpm: hasNpm({ platform, exists }),
+    hasBun: hasBun({ env, platform, exists }),
+  };
   let build;
   try {
-    build = buildCommand(buildCmd);
+    build = buildCommand(typeof buildCmd === "string" && buildCmd.trim() ? buildCmd.trim() : defaultBuildCommand(toolchain));
+    if (build.command === "bun") {
+      const resolved = resolveCommandPath("bun", { env });
+      if (!resolved) {
+        return { ok: false, phase: "download", channel: "git", code: "config", message: "bun is not on PATH and not in the user toolchain dirs" };
+      }
+      build = { ...build, command: resolved };
+    }
   } catch (buildError) {
     return { ok: false, phase: "download", channel: "git", code: "build", message: buildError.message };
   }
@@ -2350,8 +2567,14 @@ async function prefetchGit({
   let extraBuildEnv;
   const outDistDir = distDirOf({ distDir });
   try {
-    install = buildCommand(typeof installCmd === "string" && installCmd.trim() ? installCmd.trim() : DEFAULT_INSTALL_CMD);
-    if (installCmd && install.command !== "npm") {
+    install = buildCommand(typeof installCmd === "string" && installCmd.trim() ? installCmd.trim() : defaultInstallCommand(toolchain));
+    if (install.command === "bun") {
+      const resolved = resolveCommandPath("bun", { env });
+      if (!resolved) {
+        return { ok: false, phase: "download", channel: "git", code: "config", message: "bun is not on PATH and not in the user toolchain dirs" };
+      }
+      install = { ...install, command: resolved };
+    } else if (installCmd && install.command !== "npm") {
       const resolved = resolveCommandPath(install.command, { env });
       if (!resolved) {
         return {
@@ -3221,6 +3444,7 @@ async function runNpmUpdate({
   runningForInstall: findRunning = runningForInstall,
   fetchLatest = fetchLatestVersion,
   getNpmRoot = getGlobalNpmRoot,
+  getBunRoot = getGlobalBunRoot,
   install = runNpmInstall,
   findHolders = findInstallHolders,
   platform = process.platform,
@@ -3250,22 +3474,23 @@ async function runNpmUpdate({
     return 1;
   }
 
-  const kind = getInstallKind({ pkgDir, npmRoot: getNpmRoot(), realpath });
+  const kind = getInstallKind({ pkgDir, npmRoot: getNpmRoot(), bunRoot: getBunRoot(), realpath });
   if (kind === "npx") {
-    error("This pi-web runs from the npx cache. Run `npx @aiti-ai/pi-web@latest` instead.");
+    error("This pi-web runs from the npx/bunx cache. Run `npx @aiti-ai/pi-web@latest` (or `bunx @aiti-ai/pi-web@latest`) instead.");
     return 1;
   }
-  if (kind !== "global") {
-    error(`This pi-web is not a global npm install. Update it yourself, for example: ${MANUAL_COMMAND}`);
+  if (kind !== "global" && kind !== "bun-global") {
+    error(`This pi-web is not a global npm/bun install. Update it yourself, for example: ${MANUAL_COMMAND} or ${MANUAL_BUN_COMMAND}`);
     return 1;
   }
+  const manager = kind === "bun-global" ? "bun" : "npm";
 
   if (refuseWhenShellInsideInstall(pkgDir, { platform, cwd, error })) return 1;
   if (refuseWhenInstallDirInUse(pkgDir, { error, findHolders })) return 1;
 
-  const code = await install(latest);
+  const code = await install(latest, { manager });
   if (code === null) {
-    error(`Could not find npm. Run: ${MANUAL_COMMAND}`);
+    error(`Could not find ${manager}. Run: ${manualCommand(manager)}`);
     return 1;
   }
   // Windows surfaces libuv errno values as negative exit codes (installing over
@@ -3277,8 +3502,8 @@ async function runNpmUpdate({
   const installed = readInstalledVersion(pkgDir);
   if (installed !== null && installed !== latest) {
     error(
-      `npm finished, but ${pkgDir} still contains ${installed} (expected ${latest}).\n`
-        + `Check the registry npm uses (npm config get registry), then retry or run: ${MANUAL_COMMAND}`,
+      `${manager} finished, but ${pkgDir} still contains ${installed} (expected ${latest}).\n`
+        + `Check the registry ${manager} uses, then retry or run: ${manualCommand(manager)}`,
     );
     return 1;
   }
@@ -3289,6 +3514,18 @@ async function runNpmUpdate({
 module.exports = {
   ALLOW_SCRIPTS,
   MANUAL_COMMAND,
+  MANUAL_BUN_COMMAND,
+  manualCommand,
+  bunInstallArgs,
+  bunGlobalPaths,
+  getGlobalBunRoot,
+  hasNpm,
+  hasBun,
+  resolvePackageManager,
+  writeBunStageManifest,
+  defaultInstallCommand,
+  defaultBuildCommand,
+  registryFromConfigFiles,
   PREFETCH_LOCK_FILE,
   STAGE_DIR_NAME,
   acquirePrefetchLock,
