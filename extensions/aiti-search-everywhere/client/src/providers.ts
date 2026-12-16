@@ -6,7 +6,7 @@
  * query's AbortSignal into fetch, so a new keystroke cancels the old request.
  */
 
-import { apiUrl, extSvc, openFile, openFolder } from "./host-shim";
+import { apiUrl, extSvc, openFile, openFolder, t } from "./host-shim";
 import { baseName, joinPath } from "./search-logic";
 import type { SearchProvider, SearchResult } from "./provider-api";
 
@@ -110,6 +110,12 @@ export const sessionsProvider: SearchProvider = {
 
 interface FileMatch { path: string; isDir?: boolean }
 
+/** The host @mention grammar: `@path ` and `@"path with space" `, a folder ending in `/`. */
+function atMention(path: string, isDir: boolean): string {
+  const p = isDir ? `${path.replace(/[\\/]+$/, "")}/` : path;
+  return p.includes(" ") ? `@"${p}" ` : `@${p} `;
+}
+
 /** Fuzzy file index of the active workspace. */
 export const filesProvider: SearchProvider = {
   id: "files",
@@ -136,6 +142,7 @@ export const filesProvider: SearchProvider = {
         title: match.path,
         subtitle: cwd,
         badge: match.isDir ? "dir" : "file",
+        insert: atMention(match.path, Boolean(match.isDir)),
         recent: target,
         run: () => { if (match.isDir) openFolder(absolute, name); else openFile(absolute, name); },
       };
@@ -190,5 +197,79 @@ export const docsProvider: SearchProvider = {
     const entry = target as { path?: unknown; name?: unknown };
     if (typeof entry.path !== "string") return;
     openFile(entry.path, typeof entry.name === "string" ? entry.name : baseName(entry.path));
+  },
+};
+
+interface PromptHit {
+  sessionId: string;
+  entryId: string;
+  text: string;
+  ts?: string | number | null;
+  sessionTitle?: string;
+  cwd?: string;
+  modified?: string;
+  archived?: boolean;
+}
+
+function shortTime(value?: string | number | null): string {
+  if (value === null || value === undefined || value === "") return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Prompt history: the user's own messages, from this session (live, full
+ * history) or from the session-manager index (all / archived). Server side
+ * lives in extensions/aiti-search-everywhere/server/prompt-history.ts.
+ */
+export const promptsProvider: SearchProvider = {
+  id: "prompts",
+  label: "Prompts",
+  prefix: "p",
+  priority: 95,
+  async search({ query, signal, limit, sessionId, scope = "current" }) {
+    if (scope === "current" && !sessionId) {
+      return [{ id: "prompt:no-session", title: t("se.noSession"), badge: "!", hint: true, run: () => {} }];
+    }
+    const params = new URLSearchParams({ scope, q: query, limit: String(limit) });
+    if (sessionId) params.set("session", sessionId);
+    const response = await fetch(apiUrl(`/api/extensions/aiti-search-everywhere/prompt-history?${params}`), { signal });
+    if (!response.ok) {
+      // A stale/unknown session id (the service can lag behind the welcome page) reads as no session.
+      return scope === "current"
+        ? [{ id: "prompt:no-session", title: t("se.noSession"), badge: "!", hint: true, run: () => {} }]
+        : [];
+    }
+    const data = (await response.json()) as { ok?: boolean; error?: string; items?: PromptHit[] };
+    if (data.ok === false) {
+      if (data.error === "index-unavailable") {
+        return [{ id: "prompt:index-unavailable", title: t("se.indexUnavailable"), badge: "!", hint: true, run: () => {} }];
+      }
+      return [];
+    }
+    return (data.items ?? []).map((item, index): SearchResult => {
+      const when = shortTime(item.modified || item.ts);
+      return {
+        id: `prompt:${item.sessionId}:${item.entryId || index}`,
+        title: item.text,
+        subtitle: [item.sessionTitle || item.sessionId, when].filter(Boolean).join(" · "),
+        badge: "prompt",
+        insert: item.text,
+        multiline: true,
+        recent: { sessionId: item.sessionId, ...(item.entryId ? { entryId: item.entryId } : {}) },
+        run: () => openSession({ id: item.sessionId, ...(item.entryId ? { entryId: item.entryId } : {}) }),
+      };
+    });
+  },
+  openRecent(target) {
+    if (!target || typeof target !== "object") return;
+    const entry = target as { sessionId?: unknown; entryId?: unknown };
+    if (typeof entry.sessionId !== "string") return;
+    openSession({
+      id: entry.sessionId,
+      ...(typeof entry.entryId === "string" && entry.entryId ? { entryId: entry.entryId } : {}),
+    });
   },
 };

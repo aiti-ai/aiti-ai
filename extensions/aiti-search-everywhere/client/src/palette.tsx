@@ -4,31 +4,53 @@
  * It owns only its own state (query, groups, selection). Providers are queried
  * through the public registry with a debounce and one AbortController per
  * query; a stale response is dropped by version, and one failing provider never
- * hides the others. Keyboard: ↑↓ select, Enter open, Tab/Shift+Tab range,
- * `?` help, Esc close.
+ * hides the others. Keyboard: ↑↓ select, Enter open, Ctrl+2/Ctrl+I insert,
+ * Tab/Shift+Tab range, `?` help, Esc close.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t } from "./host-shim";
+import { currentSessionId, insertIntoComposer, t, useKeybindingLabel } from "./host-shim";
 import { groupLimit, nextRange, parsePrefix, rangeInput, type SearchPrefix } from "./search-logic";
 import { loadRecents, pushRecent, saveRecents } from "./recents";
-import type { RecentEntry, SearchProvider, SearchProviderRegistry, SearchResult } from "./provider-api";
+import type { PromptScope, RecentEntry, SearchProvider, SearchProviderRegistry, SearchResult } from "./provider-api";
+
+export interface OpenSeed {
+  prefix?: SearchPrefix;
+  scope?: PromptScope;
+}
 
 export interface OpenState {
   isOpen(): boolean;
-  set(open: boolean): void;
+  seed(): OpenSeed;
+  /** Monotonic open counter: the dialog remounts on every open so a new seed wins. */
+  rev(): number;
+  open(seed?: OpenSeed): void;
+  close(): void;
   subscribe(cb: () => void): () => void;
 }
 
 export function createOpenState(): OpenState {
   let open = false;
+  let seed: OpenSeed = {};
+  let rev = 0;
   const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of [...listeners]) listener();
+  };
   return {
     isOpen: () => open,
-    set(value) {
-      if (open === value) return;
-      open = value;
-      for (const listener of [...listeners]) listener();
+    seed: () => seed,
+    rev: () => rev,
+    open(next) {
+      seed = next ?? {};
+      rev += 1;
+      open = true;
+      notify();
+    },
+    close() {
+      if (!open) return;
+      open = false;
+      notify();
     },
     subscribe(cb) {
       listeners.add(cb);
@@ -51,9 +73,16 @@ const RANGES: Array<{ prefix: Exclude<SearchPrefix, "?">; labelKey: string }> = 
   { prefix: "", labelKey: "se.range.all" },
   { prefix: ">", labelKey: "se.range.commands" },
   { prefix: "s", labelKey: "se.range.sessions" },
+  { prefix: "p", labelKey: "se.range.prompts" },
   { prefix: "/", labelKey: "se.range.files" },
   { prefix: "d", labelKey: "se.range.docs" },
   { prefix: "w", labelKey: "se.range.workitems" },
+];
+
+const SCOPES: Array<{ scope: PromptScope; labelKey: string }> = [
+  { scope: "current", labelKey: "se.scope.current" },
+  { scope: "all", labelKey: "se.scope.all" },
+  { scope: "archived", labelKey: "se.scope.archived" },
 ];
 
 const OVERLAY = {
@@ -119,8 +148,14 @@ const BADGE = {
 
 const TITLE = { flexShrink: 0, maxWidth: "55%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
+const TITLE_MULTI = {
+  flex: "1 1 auto", minWidth: 0, whiteSpace: "normal",
+  display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2,
+  overflow: "hidden", overflowWrap: "anywhere",
+} as const;
+
 const SUB = {
-  color: "var(--text-muted,#888)", fontSize: 11,
+  color: "var(--text-muted,#888)", fontSize: 11, flexShrink: 0, maxWidth: "45%",
   overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0,
 } as const;
 
@@ -151,14 +186,27 @@ const SHEET_WRAP = { marginTop: "auto", borderTop: "1px solid var(--border,#eee)
 
 const SHEET_LABEL = { color: "var(--text-muted,#666)", fontSize: 11.5, minWidth: 0 } as const;
 
+interface PaletteKeyEvent {
+  key: string;
+  code?: string;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
+  preventDefault?: () => void;
+}
+
 export function Palette({ registry, state }: { registry: SearchProviderRegistry; state: OpenState }) {
   const [open, setOpen] = useState(state.isOpen());
   useEffect(() => state.subscribe(() => setOpen(state.isOpen())), [state]);
-  return open ? <PaletteBody registry={registry} onClose={() => state.set(false)} /> : null;
+  return open
+    ? <PaletteBody key={state.rev()} registry={registry} seed={state.seed()} onClose={() => state.close()} />
+    : null;
 }
 
-function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; onClose: () => void }) {
-  const [input, setInput] = useState("");
+function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegistry; seed: OpenSeed; onClose: () => void }) {
+  const [input, setInput] = useState(() => rangeInput(seed.prefix ?? ""));
+  const [scope, setScope] = useState<PromptScope>(seed.scope ?? "current");
   const [groups, setGroups] = useState<Group[]>([]);
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -167,10 +215,17 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
   const versionRef = useRef(0);
   const storage = typeof window !== "undefined" ? window.localStorage : null;
   const [recents, setRecents] = useState<RecentEntry[]>(() => loadRecents(storage));
+  // Live chords from the host registry: a rebind shows up in the sheet immediately.
+  const openSearchKey = useKeybindingLabel("ext.aiti-search-everywhere.open") ?? "Ctrl+P";
+  const promptHistoryKey = useKeybindingLabel("ext.aiti-search-everywhere.openPromptHistory") ?? "Ctrl+Shift+H";
 
   const { prefix, query } = useMemo(() => parsePrefix(input), [input]);
+  // Hint rows render inside their group but are never selectable: the arrow
+  // keys walk real results only.
   const rows = useMemo<Row[]>(
-    () => groups.flatMap((group) => group.results.map((result) => ({ provider: group.provider, result }))),
+    () => groups.flatMap((group) => group.results
+      .filter((result) => !result.hint)
+      .map((result) => ({ provider: group.provider, result }))),
     [groups],
   );
 
@@ -199,9 +254,10 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
     const timer = setTimeout(() => {
       setBusy(true);
       const providers = registry.list().filter((provider) => prefix === "" || provider.prefix === prefix);
+      const sessionId = currentSessionId();
       void Promise.allSettled(providers.map(async (provider) => ({
         provider,
-        results: await provider.search({ query, signal: controller.signal, limit: groupLimit(prefix) }),
+        results: await provider.search({ query, signal: controller.signal, limit: groupLimit(prefix), sessionId, scope }),
       }))).then((settled) => {
         if (controller.signal.aborted || version !== versionRef.current) return;
         const next: Group[] = [];
@@ -217,7 +273,13 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
       clearTimeout(timer);
       controller.abort();
     };
-  }, [prefix, query, registry, providerTick]);
+  }, [prefix, query, scope, registry, providerTick]);
+
+  // Keep the keyboard selection visible while ↓/↑ walk a long prompt history.
+  useEffect(() => {
+    if (!rows.length) return;
+    document.getElementById(`se-row-${selected}`)?.scrollIntoView({ block: "nearest" });
+  }, [selected, rows.length]);
 
   const remember = (provider: SearchProvider, result: SearchResult) => {
     if (result.recent === undefined || !provider.openRecent) return;
@@ -260,10 +322,34 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
     }
   };
 
-  const onKeyDown = (event: { key: string; shiftKey?: boolean; preventDefault?: () => void }) => {
+  /** Ctrl+2 / Ctrl+@ / Alt+2 / Ctrl+I: append the selected result to the composer. */
+  const insertSelected = (): boolean => {
+    const row = rows[selected];
+    const text = row?.result.insert;
+    if (!text) return false;
+    const kind = row.result.badge === "file" || row.result.badge === "dir" ? "file" : "text";
+    if (!insertIntoComposer(text, kind)) return false;
+    onClose();
+    return true;
+  };
+
+  const onKeyDown = (event: PaletteKeyEvent) => {
+    if ((event.ctrlKey || event.altKey) && !event.metaKey) {
+      const key = (event.key || "").toLowerCase();
+      // Shift is allowed for @ (Shift+2 on a US layout) but not for I
+      // (Ctrl+Shift+I is the browser's devtools).
+      const wantsAt = key === "2" || key === "@" || event.code === "Digit2";
+      const wantsI = !event.shiftKey && (key === "i" || event.code === "KeyI");
+      if (wantsAt || wantsI) {
+        // Only consume the key when something was actually inserted; otherwise
+        // the browser keeps its own meaning (e.g. a tab switch on Ctrl+2).
+        if (insertSelected()) event.preventDefault?.();
+        return;
+      }
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault?.();
-      setSelected((index) => Math.min(index + 1, rows.length - 1));
+      setSelected((index) => (rows.length ? Math.min(index + 1, rows.length - 1) : 0));
     } else if (event.key === "ArrowUp") {
       event.preventDefault?.();
       setSelected((index) => Math.max(index - 1, 0));
@@ -282,9 +368,14 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
   const help = (
     <div style={{ padding: 8, fontSize: 12, lineHeight: 1.9 }}>
       {([
+        [openSearchKey, t("se.sheet.openSearch")],
+        [promptHistoryKey, t("se.sheet.promptHistory")],
+        ["Shift Shift", t("se.sheet.doubleShift")],
+        ["Ctrl+2 / Ctrl+I", t("se.sheet.insert")],
         [">", t("se.help.commands")],
         ["/", t("se.help.files")],
         ["s ", t("se.help.sessions")],
+        ["p ", t("se.help.prompts")],
         ["d ", t("se.help.docs")],
         ["w ", t("se.help.workitems")],
         ["?", t("se.help.help")],
@@ -331,9 +422,22 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
             >{t(range.labelKey)}</button>
           ))}
         </div>
+        {prefix === "p" ? (
+          <div style={CHIPS}>
+            {SCOPES.map((item) => (
+              <button
+                key={item.scope}
+                type="button"
+                style={{ ...CHIP, ...(scope === item.scope ? CHIP_ON : {}) }}
+                onMouseDown={(event: { preventDefault?: () => void }) => event.preventDefault?.()}
+                onClick={() => { setScope(item.scope); inputRef.current?.focus(); }}
+              >{t(item.labelKey)}</button>
+            ))}
+          </div>
+        ) : null}
         <div id="se-results" style={BODY} role="listbox">
           {prefix === "?" ? help : null}
-          {prefix !== "?" && input === "" && recents.length > 0 ? (
+          {prefix !== "?" && prefix !== "p" && input === "" && recents.length > 0 ? (
             <div>
               <div style={GROUP}>{t("se.recent")}</div>
               {recents.map((entry) => (
@@ -349,6 +453,14 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
             <div key={group.provider.id}>
               <div style={GROUP}>{group.provider.label}</div>
               {group.results.map((result) => {
+                if (result.hint) {
+                  return (
+                    <div key={result.id} style={{ ...ROW, cursor: "default", color: "var(--text-dim,#999)" }}>
+                      <span style={BADGE}>{result.badge ?? "!"}</span>
+                      <span style={{ ...TITLE, maxWidth: "100%" }}>{result.title}</span>
+                    </div>
+                  );
+                }
                 const index = rows.findIndex((row) => row.result === result);
                 return (
                   <div
@@ -361,7 +473,7 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
                     onClick={() => run({ provider: group.provider, result })}
                   >
                     {result.badge ? <span style={BADGE}>{result.badge}</span> : null}
-                    <span style={TITLE}>{result.title}</span>
+                    <span style={result.multiline ? TITLE_MULTI : TITLE} title={result.title}>{result.title}</span>
                     {result.subtitle ? <span style={SUB}>{result.subtitle}</span> : null}
                   </div>
                 );
@@ -373,6 +485,10 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
               <div style={GROUP}>{t("se.sheet.title")}</div>
               <div style={SHEET}>
                 {([
+                  [openSearchKey, t("se.sheet.openSearch")],
+                  [promptHistoryKey, t("se.sheet.promptHistory")],
+                  ["Shift Shift", t("se.sheet.doubleShift")],
+                  ["Ctrl+2 / Ctrl+I", t("se.sheet.insert")],
                   ["↑↓", t("se.sheet.select")],
                   ["Enter", t("se.sheet.open")],
                   ["Esc", t("se.sheet.close")],
@@ -385,7 +501,7 @@ function PaletteBody({ registry, onClose }: { registry: SearchProviderRegistry; 
                   </div>
                 ))}
                 <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 6, gridColumn: "1 / -1", minWidth: 0 }}>
-                  {[">", "/", "s", "d", "w"].map((key) => <code key={key} style={KBD}>{key}</code>)}
+                  {[">", "/", "s", "p", "d", "w"].map((key) => <code key={key} style={KBD}>{key}</code>)}
                   <span style={SHEET_LABEL}>{t("se.sheet.prefixes")}</span>
                 </div>
               </div>

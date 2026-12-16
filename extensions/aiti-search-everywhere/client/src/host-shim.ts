@@ -47,6 +47,18 @@ export const useEffect = (fn: () => unknown, deps?: unknown[]) => c<(fn: () => u
 export const useRef = <T>(v: T) => c<(...a: unknown[]) => { current: T }>("useRef")(v);
 export const useCallback = <T extends (...args: never[]) => unknown>(fn: T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useCallback")(fn, deps);
 export const useMemo = <T>(fn: () => T, deps?: unknown[]) => c<(...a: unknown[]) => T>("useMemo")(fn, deps);
+/** Live display label of a command's shortcut, kept current across rebinds (pi-web.keybindings). */
+export function useKeybindingLabel(command: string | undefined): string | undefined {
+  const kb = extSvc<{ label?: (command: string) => string; subscribe?: (cb: () => void) => () => void }>("pi-web.keybindings");
+  const [label, setLabel] = useState<string | undefined>(() => (command ? kb?.label?.(command) : undefined));
+  useEffect(() => {
+    if (!command || !kb?.label) return undefined;
+    const update = () => setLabel(kb.label?.(command));
+    update();
+    return kb.subscribe?.(update);
+  }, [command, kb]);
+  return label;
+}
 
 // ---------- host utilities ----------
 /** apiUrl(p): the path under this instance's basePath (/dev-safe). */
@@ -66,6 +78,31 @@ export function extSvc<T>(key: string): T | undefined {
   } catch {
     return undefined;
   }
+}
+/** The active session id (pi-web.session snapshot), when one is open. */
+export function currentSessionId(): string | undefined {
+  const svc = extSvc<{ get?: () => { sessionId?: string | null } }>("pi-web.session");
+  const id = svc?.get?.()?.sessionId;
+  return typeof id === "string" && id ? id : undefined;
+}
+/** Appends text to the composer (never sends); false when the host has no composer service. */
+export function insertIntoComposer(text: string, kind: "text" | "file" = "text"): boolean {
+  if (!text) return false;
+  // The composer service is a capability query (get(name)), not a plain object.
+  const svc = extSvc<{ get?: (name: string) => unknown }>("pi-web.composer");
+  const setInput = svc?.get?.("setInputValue") as ((value: string) => void) | undefined;
+  if (typeof setInput !== "function") return false;
+  const focus = svc?.get?.("focusComposer") as (() => void) | undefined;
+  const ref = svc?.get?.("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined;
+  const current = ref?.current?.value ?? "";
+  const separator = !current
+    ? ""
+    : kind === "file"
+      ? (/\s$/.test(current) ? "" : " ")
+      : (/\n$/.test(current) ? "" : "\n");
+  setInput(current + separator + text);
+  focus?.();
+  return true;
 }
 /** Publishes a cross-extension client service; returns its disposer (null on old hosts). */
 export function regSvc(key: string, impl: unknown): (() => void) | null {

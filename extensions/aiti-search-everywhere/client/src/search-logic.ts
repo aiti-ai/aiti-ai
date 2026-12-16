@@ -8,10 +8,10 @@
  */
 
 /** One range of the palette; `""` is "everything". */
-export type SearchPrefix = "" | ">" | "/" | "s" | "d" | "w" | "?";
+export type SearchPrefix = "" | ">" | "/" | "s" | "p" | "d" | "w" | "?";
 
 /** The ranges Tab cycles through (help is not a range: `?` opens the help). */
-export const RANGE_ORDER: Exclude<SearchPrefix, "?">[] = ["", ">", "s", "/", "d", "w"];
+export const RANGE_ORDER: Exclude<SearchPrefix, "?">[] = ["", ">", "s", "p", "/", "d", "w"];
 
 export interface TapLike {
   pointerType?: string;
@@ -92,7 +92,7 @@ export function parsePrefix(input: string): { prefix: SearchPrefix; query: strin
   if (text.startsWith(">")) return { prefix: ">", query: text.slice(1).trimStart() };
   if (text.startsWith("/")) return { prefix: "/", query: text.slice(1).trimStart() };
   if (text.startsWith("?")) return { prefix: "?", query: text.slice(1).trimStart() };
-  for (const prefix of ["s", "d", "w"] as const) {
+  for (const prefix of ["s", "p", "d", "w"] as const) {
     if (text.startsWith(`${prefix} `)) return { prefix, query: text.slice(2) };
   }
   return { prefix: "", query: text };
@@ -102,7 +102,7 @@ export function parsePrefix(input: string): { prefix: SearchPrefix; query: strin
 export function rangeInput(prefix: SearchPrefix): string {
   if (prefix === ">") return ">";
   if (prefix === "/") return "/";
-  if (prefix === "s" || prefix === "d" || prefix === "w") return `${prefix} `;
+  if (prefix === "s" || prefix === "p" || prefix === "d" || prefix === "w") return `${prefix} `;
   return "";
 }
 
@@ -113,8 +113,10 @@ export function nextRange(prefix: SearchPrefix, direction: 1 | -1): SearchPrefix
   return RANGE_ORDER[(index + direction + RANGE_ORDER.length) % RANGE_ORDER.length];
 }
 
-/** Per-provider cap: everything mode stays a summary, a chosen range goes deep. */
+/** Per-provider cap: everything mode stays a summary, a chosen range goes deep
+ *  (prompt history wants the whole session, so it gets a much larger cap). */
 export function groupLimit(prefix: SearchPrefix): number {
+  if (prefix === "p") return 500;
   return prefix === "" ? 5 : 20;
 }
 
