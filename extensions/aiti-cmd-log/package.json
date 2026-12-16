@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-cmd-log",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Browse the full output of past bash commands logged by pi-cmd-log: what `| tail` / `| head` discarded and pi's truncated long output, per session.",
   "displayNameI18n": {
     "en": "Command Log"
@@ -34,13 +34,13 @@
     "icons",
     "client",
     "dist",
-    "vendor",
     "tools",
     "README.md",
     "README.zh-CN.md"
   ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22",
+    "@aiti-ai/pi-cmd-log": "^0.1.16",
     "archiver": "^5.3.2"
   },
   "repository": {
@@ -65,5 +65,5 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "contentHash": "af727effc958a7d4"
+  "contentHash": "bd2ab0160cbea277"
 }

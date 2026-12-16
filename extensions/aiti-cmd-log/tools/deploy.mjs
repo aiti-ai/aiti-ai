@@ -6,8 +6,7 @@
  *   0) build the JSX client bundle (client/src/*.tsx → dist/aiti-cmd-log-client.mjs)
  *   1) copy server source (index.ts + package.json) + icon.svg + icons/ into both ext dirs
  *   2) copy the client bundle into dist/
- *   3) copy vendor/ (the vendored pi-cmd-log plugin — the settings-declaration pin source)
- *   4) commit deploy state in the extensions git repo (failure tolerated)
+ *   3) commit deploy state in the extensions git repo (failure tolerated)
  *
  * Usage: node tools/deploy.mjs
  * Activate: POST /api/extensions/reload (or restart pi-web); client refreshes on page reload.
@@ -51,13 +50,6 @@ for (const extDir of targets) {
   mkdirSync(clientDir, { recursive: true });
   copyFileSync(resolve(root, "dist/aiti-cmd-log-client.mjs"), resolve(clientDir, "aiti-cmd-log-client.mjs"));
   console.log("[deploy] client → " + resolve(clientDir, "aiti-cmd-log-client.mjs"));
-  // vendor/ = the pi-cmd-log pin source (package.json read for the settings declaration)
-  const vendorSrc = resolve(root, "vendor");
-  if (existsSync(vendorSrc)) {
-    const vendorDest = resolve(extDir, "vendor");
-    cpSync(vendorSrc, vendorDest, { recursive: true });
-    console.log("[deploy] vendor → " + vendorDest);
-  }
 }
 console.log("[deploy] done. Activate: POST /api/extensions/reload (or restart pi-web); client refreshes on page reload");
 
