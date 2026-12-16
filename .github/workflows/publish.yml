@@ -158,6 +158,10 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           cache: npm
+      # npm's OIDC trusted-publishing path regressed in a newer bundled npm (2026-12-16:
+      # the publish PUT went out unsigned/anonymous and npmjs answered 404, where the
+      # 2026-12-13 run signed the provenance statement). Pin the documented minimum.
+      - run: npm install -g npm@11.5.1
       - run: npm ci
       - run: npm run build
       - name: Build shared build root (outside extensions/ — must not enter the package)
