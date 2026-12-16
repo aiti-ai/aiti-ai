@@ -25,7 +25,7 @@
 
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { existsSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,12 +54,10 @@ import {
   rebindEntry,
   readEntry,
   readyPath,
-  registryDir,
   runDir,
   sessionKey,
   setDetachedPreference,
   socketPath,
-  starterRoot,
   writeEntry,
   type RunnerKind,
   type SessionEntry,

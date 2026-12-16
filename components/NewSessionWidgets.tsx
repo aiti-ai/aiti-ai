@@ -482,7 +482,6 @@ const ICON_SWAP = "M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4";
 const ICON_EDIT_PENCIL = "M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z";
 
 export function NewSessionWidgetsCustomize({ onClose }: { onClose: () => void }) {
-  const isMobile = useIsMobile();
   const { t } = useI18n();
   const metas = useExtMetas();
   const rawExtItems = useExtSlotItems("newSessionWidgets");

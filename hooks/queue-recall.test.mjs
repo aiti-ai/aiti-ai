@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deferred, refusal, renderSession } from "./__fixtures__/agent-session-harness.mjs";
+import { refusal, renderSession } from "./__fixtures__/agent-session-harness.mjs";
 
 // "Recall all" on a queue that held images must give them back: the words alone
 // would silently drop the attachments when the recalled draft is re-sent. The

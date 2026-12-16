@@ -18,7 +18,7 @@ test("first paint does not read tab sessionStorage", () => {
 test("applies tab session memory after mount instead of suppressing hydration", () => {
   assert.match(
     source,
-    /useLayoutEffect\(\(\) => \{\s+const next = withTabOpen\(initialNavigation, getTabOpen\(\)\);[\s\S]*?setInitialNavigation\(next\);[\s\S]*?if \(next\.sessionId\) setInitialSessionRestored\(false\);[\s\S]*?\}, \[initialNavigation\]\);/,
+    /useLayoutEffect\(\(\) => \{\s+const next = withTabOpen\(initialNavigation, getTabOpen\(\)\);[\s\S]*?setInitialNavigation\(next\);[\s\S]*?if \(next\.sessionId\) setInitialSessionRestored\(false\);[\s\S]*?\}, \[initialNavigation, setInitialSessionRestored\]\);/,
   );
   assert.doesNotMatch(source, /suppressHydrationWarning/);
 });

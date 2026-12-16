@@ -38,7 +38,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { snapshotOfSessionRead } from "@/lib/session-view-prefetch";
-import { clearDraft, getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
+import { getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
@@ -822,6 +822,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   } = opts;
 
   const { t } = useI18n();
+  const chatInputRef = opts.chatInputRef;
 
   const isNew = session === null && newSessionCwd !== null;
   const initialChoices = isNew ? opts.initialNewSessionChoices ?? null : null;
@@ -1623,19 +1624,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   // Upstream draft-key alias resolution (provisional → real sid). The local promote redirect is handled by the
   // draft-keeper extension's contract; this map is kept to align with the upstream code shape (fewer merge conflicts).
-  const resolveComposerDraftKey = useCallback((key: string | undefined) => {
-    if (!key) return undefined;
-    let resolved = key;
-    const visited = new Set<string>();
-    while (!visited.has(resolved)) {
-      visited.add(resolved);
-      const next = draftKeyAliasesRef.current.get(resolved);
-      if (!next) break;
-      resolved = next;
-    }
-    return resolved;
-  }, []);
-
   const restoreSubmission = useCallback((
     text: string,
     images: Array<{ data: string; mimeType: string }> | undefined,
@@ -1728,10 +1716,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [applyLiveUsage]);
 
-  const rereadAfterRunEnd = (sid: string, showLoading: boolean, includeState: boolean) => (
-    loadSession(sid, showLoading, includeState) as Promise<SessionLoad>
-  );
-
   // A run's end makes every read already out stale: the end's own read, and any
   // caller after it, must not share one started before (the reconnect's read,
   // #2070). Those still out read again when they return.
@@ -1742,6 +1726,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   };
 
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; fresh?: boolean }) => {
+    // A run's end makes every read already out stale; a read that started before it
+    // re-reads instead of returning the stale flight (see readsBeforeRunEndRef below).
+    const rereadAfterRunEnd = (rsid: string, rshowLoading: boolean, rincludeState: boolean) =>
+      loadSession(rsid, rshowLoading, rincludeState) as Promise<SessionLoad>;
     // Single-flight: concurrent reads for the same session (mount + SSE settle +
     // reconcile) share one request unless the caller forces a fresh read.
     // ?fresh=1 (wrapper reclaim + disk re-read) bypasses the join exactly like
@@ -2188,7 +2176,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       firstMessage,
       transient: true,
     }, provisionalDraftKey);
-  }, [isNew, newSessionCwd, newSessionDraftKey, onSessionCreated, opts.chatInputRef]);
+  }, [isNew, newSessionCwd, newSessionDraftKey, onSessionCreated]);
 
   // The model and reasoning level a fresh composer's session started with, unless the user
   // picked others since `selectedModel` / `selectedThinkingLevel` were read.
@@ -2279,7 +2267,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       ensuringNewSessionRef.current = null;
     }
-  }, [applyNewSessionStartState, isNew, newSessionCwd, toolPreset, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef]);
+  }, [applyNewSessionStartState, isNew, newSessionCwd, toolPreset, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef, t]);
 
   // Opening the System or Tools panel may initialize an otherwise dormant
   // session. This is deliberately a non-prompt command: it creates no message
@@ -2796,10 +2784,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // goes back to the composer all the same (restoreSubmission merges it in front
   // of anything typed since) and is never sent again on its own; this notice
   // says the send is unconfirmed rather than failed.
-  const addUnconfirmedSendNotice = useCallback(() => {
-    addNotice({ type: "warning", message: translate("chat.sendUnconfirmed") });
-  }, [addNotice, translate]);
-
   // A normal send keeps its bubble while unconfirmed (#1432). Once the server is
   // idle, a session read started after that settles it: the prompt arrived only
   // if the read shows it, one more user message with its text past the view's
@@ -3735,7 +3719,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Streamed output arrived (upstream onStreamOutput): the transcript follows it at
         // the tail when a consumer passes the callback; the fork's own step-follow below is
         // effect-driven and runs regardless.
-        opts.onStreamOutput?.();
+        onStreamOutput?.();
         // Step-follow triggering is handled uniformly by the useEffect [streamState] → scheduleFollowStep below
         // (passive effect, reads layout for free after paint; at most once per frame after delta-batch coalescing).
         // No rAF rect read here anymore: rAF runs before the render pipeline, and React's delta-batch commit may
@@ -4018,7 +4002,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "editor_paste":
-        if (typeof event.text === "string") opts.chatInputRef?.current?.pasteText(stripAnsi(event.text));
+        if (typeof event.text === "string") chatInputRef?.current?.pasteText(stripAnsi(event.text));
         break;
       case "extension_footer":
         applyExtensionDisplays({ extensionFooter: event.lines });
@@ -4111,7 +4095,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, adoptRunStartedAt, applyExtensionDisplays, applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, canonicalizeSessionId, cancelEventStreamGrace, dispatchStream, enqueueDelta, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, adoptRunStartedAt, applyExtensionDisplays, applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, canonicalizeSessionId, cancelEventStreamGrace, dispatchStream, enqueueDelta, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel, backendSource, closeEvents, sessionCapabilities?.getUsage, t]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const respondToInteraction = useCallback(async (requestId: string, answer: {
@@ -4138,7 +4122,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       interactionRespondingRef.current = false;
     }
-  }, [sessionIdRef, session?.id]);
+  }, [sessionIdRef, session?.id, addNotice]);
 
   /**
    * Answer the start-plan captcha request (respond_provider_headers command →
@@ -4215,7 +4199,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       permissionRespondingRef.current = false;
     }
-  }, [permissionRequest, session?.id]);
+  }, [permissionRequest, session?.id, addNotice]);
 
   /**
    * Unified view of session requests (routing data source for the
@@ -4645,7 +4629,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatchStream({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatchStream, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatchStream, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, t]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (bashRunningRef.current) return;
@@ -4783,7 +4767,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase({ kind: "waiting_model" });
     }
     return outcome;
-  }, [ensureEventsConnected, translate]);
+  }, [ensureEventsConnected, translate, dispatchStream]);
 
   /** `draft` is what the new session's composer starts with: the forked message, as pi's /fork leaves it in the editor. */
   const handleFork = useCallback(async (entryId: string, draft?: ChatDraft) => {
@@ -4970,7 +4954,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       await loadContext(sid, leafId);
     }
     await handleSend(message, images);
-  }, [handleSend, loadContext, addNotice, sessionCapabilities, onEditFromHereHandoff]);
+  }, [handleSend, loadContext, addNotice, sessionCapabilities, onEditFromHereHandoff, t]);
 
   const handleLeafChange = useCallback(async (leafId: string | null) => {
     // pi refuses navigate_tree mid-run: it moves the one leaf the running agent
@@ -5219,7 +5203,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         );
       }
     }
-  }, [isNew]);
+  }, [isNew, setDefaultThinkingLevel]);
 
   const loadModels = useCallback(async (signal?: AbortSignal) => {
     // ── New-session page + backend selected: the model catalog comes from the provider's static listModels
@@ -5378,7 +5362,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       setModelsRefreshing(false);
     }
-  }, [isNew, newSessionBackend, modelsRefreshing, addNotice]);
+  }, [isNew, newSessionBackend, modelsRefreshing, addNotice, t]);
 
   /**
    * Pull fresh session stats (incl. contextUsage) from the agent process.
@@ -5715,7 +5699,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         addNotice({ type: "warning", message: t("chat.sendUnconfirmed") });
       }
     }
-  }, [addNotice, composerDraftKey, editEntryId, ensureEventsConnected, restoreSubmission, sessionCapabilities]);
+  }, [addNotice, composerDraftKey, editEntryId, ensureEventsConnected, restoreSubmission, sessionCapabilities, t]);
   const handleSteer = useCallback(async (message: string, images?: AttachedImage[]) => {
     await sendStreamingPrompt(message, "steer", images);
   }, [sendStreamingPrompt]);
@@ -6400,7 +6384,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         liveFollowFrameRef.current = null;
       }
     }
-  }, []);
+  }, [setUserScrolledAway]);
 
   // What a session read with its state (`loadSession(…, includeState)`) says is
   // under way on the server: a run or command, a `!` command, a compaction. The

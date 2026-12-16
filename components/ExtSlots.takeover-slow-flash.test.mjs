@@ -11,8 +11,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { Script, createContext } from "node:vm";
-import ts from "typescript";
+
+
 
 const extSlotsSrc = await readFile(new URL("./ExtSlots.tsx", import.meta.url), "utf8");
 const appShellSrc = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");

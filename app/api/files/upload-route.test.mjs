@@ -71,7 +71,6 @@ test("url-path directory form restores the leading slash for unix absolute paths
 
 test("url-path directory form restores the leading slash for unix absolute paths (upload-check)", async () => {
   const { directory } = fixture();
-  const form = new FormData(); // upload-check 无文件也不需要 body 文件，但 POST 需要 multipart 或 JSON
   const encoded = encodeFilePathForApi(directory);
   const segments = encoded.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
   const response = await POST(new NextRequest(

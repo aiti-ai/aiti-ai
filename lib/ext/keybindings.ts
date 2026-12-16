@@ -376,7 +376,6 @@ export type WhenExpression =
 
 export type ContextValue = boolean | string | number;
 
-const OPERATORS = ["&&", "||", "==", "!=", "<=", ">=", "<", ">", "!", "(", ")"] as const;
 const TOKEN_RE = /\s*(\|\||&&|==|!=|<=|>=|[!()<>])|\s*(\d+(?:\.\d+)?)|\s*([A-Za-z_$][\w$.-]*)/y;
 
 function tokenizeWhen(source: string): Array<{ kind: "op" | "number" | "identifier"; text: string }> | { error: string } {

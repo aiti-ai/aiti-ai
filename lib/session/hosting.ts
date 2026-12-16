@@ -7,7 +7,7 @@
  */
 import { resolveSessionPath, readSessionHeader, findBridgeSessionFileById } from "../session-reader.ts";
 import { getRpcSession, startRpcSession, stopIdleRpcSession, destroyRunningRpcSession } from "../rpc-manager.ts";
-import { getHandle, listAllHandles, putHandleAt, removeHandle } from "./handle-store.ts";
+import { listAllHandles, putHandleAt, removeHandle } from "./handle-store.ts";
 import { createSessionHandle, detachSupport, findAliveHandleById, openExternalSession } from "./index.ts";
 import { getBridgeRunningIds, bridgePidForSession } from "./bridge-running.ts";
 import { findProvidersForAgent, getProvider, listProviders } from "./providers.ts";

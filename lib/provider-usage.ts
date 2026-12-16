@@ -60,7 +60,6 @@ export function isOfficialProviderUsageOrigin(providerId: string, baseUrl: strin
 export function normalizeProviderUsagePayload(
   providerId: string,
   payload: Record<string, unknown>,
-  _capturedAt = Date.now(),
 ): UsageReport {
   const adapter = getUsageAdapter(providerId);
   if (!adapter?.normalize) throw new Error(`No usage adapter for ${providerId}.`);

@@ -519,7 +519,7 @@ export function ModelSelector({
     const index = navRows.findIndex((row) => row.kind === "option"
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     setHighlightIndex(index >= 0 ? index : -1);
-  }, [open, recentList]);
+  }, [open, recentList]); // eslint-disable-line react-hooks/exhaustive-deps -- [open, recentList] only, on purpose: the recents reload above also fires on open, so the second pass sees the final rows; filtering/scope switches reset the highlight at their own call sites
 
   const currentName = selectedLabel ?? (value
     ? (isListed(options, value) ?? isListed(allOptions, value))?.name ?? value.modelId

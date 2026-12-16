@@ -41,7 +41,7 @@ import { buildBootGraph, type PiWebBootGraph } from "./client-modules.ts";
 import { buildClientBundle, emptyClientBundleCode, usesImportMeta, type ClientBundleEntry } from "./client-bundle.ts";
 import { ExtServicesRegistry } from "./services.ts";
 import { invokeAI as aiInvokeImpl } from "../ai-invoke.ts";
-import { registerExtensionProvider, removeProvider as removeProviderFromRegistry, cleanupAllExtensionProviders, findProvidersForAgent } from "../session/providers.ts";
+import { registerExtensionProvider, cleanupAllExtensionProviders, findProvidersForAgent } from "../session/providers.ts";
 import { openExternalSession } from "../session/index.ts";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 

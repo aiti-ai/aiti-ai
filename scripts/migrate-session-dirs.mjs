@@ -201,7 +201,7 @@ function main() {
   /** Planned operations: { kind: "move"|"quarantine", from, to, id, size } */
   const plan = [];
   const warnings = [];
-  for (const [key, list] of byId) {
+  for (const [, list] of byId) {
     const id = list[0].id;
     if (list.length === 1) {
       const only = list[0];

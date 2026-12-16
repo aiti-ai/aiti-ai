@@ -19,7 +19,6 @@ import type { AgentSessionWrapper } from "../agent-session-wrapper.ts";
 import { FULL_CAPABILITIES, guard } from "./types.ts";
 import type {
   HandleBashResult,
-  HandleCommandInfo,
   HandleEvent,
   HandleEventListener,
   HandleModel,

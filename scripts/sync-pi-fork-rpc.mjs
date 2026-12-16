@@ -10,7 +10,7 @@
  * 用法：node scripts/sync-pi-fork-rpc.mjs [--check]
  *   --check  只校验副本与权威源一致（diff 有差异则退出码 1，不写盘）
  */
-import { cpSync, existsSync, readdirSync, statSync } from "node:fs";
+import { cpSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,7 +48,6 @@ for (const dest of consumers) {
       }
       continue;
     }
-    const same = statSync(s).size === statSync(d).size && (readdirSync(src).length >= 0);
     // 内容级比较（size 不够严谨，但副本同步后由测试兜底；此处以文件 mtime/内容做廉价 diff）
     const { readFileSync } = await import("node:fs");
     if (readFileSync(s, "utf8") !== readFileSync(d, "utf8")) {

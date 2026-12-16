@@ -84,7 +84,7 @@ import { localizeOAuthText } from "@/lib/oauth-login-text.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 import { ProviderUsageSummary } from "./ProviderUsageSummary.tsx";
 import { ContextWindowError, normalizeContextWindowOverrides, withContextWindowOverride } from "@/lib/model-context.ts";
-import { ModelContextWindow, type ModelContextSettings } from "./ModelContextWindow.tsx";
+import { type ModelContextSettings } from "./ModelContextWindow.tsx";
 import { readJsonBody, readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 

@@ -95,8 +95,6 @@ interface ImageGenerationState {
   appliedOn?: ModelRuntime;
 }
 
-const STATE_KEY = "__piWebImageProviders";
-
 function state(): ImageGenerationState {
   const g = globalThis as { __piWebImageProviders?: ImageGenerationState };
   g.__piWebImageProviders ??= { ledger: new Map() };
@@ -148,18 +146,6 @@ function validateRegistration(config: unknown): string | null {
   const baseUrl = config.baseUrl;
   if (baseUrl !== undefined && typeof baseUrl !== "string") return "config.baseUrl must be a string";
   return null;
-}
-
-/** Apply the whole ledger to one runtime (idempotent: re-registering overwrites). */
-function replayOnto(runtime: ModelRuntime): void {
-  for (const { name, config } of ledgerEntries()) {
-    try {
-      runtime.registerProvider(name, config as never);
-    } catch (e) {
-      console.warn(`[pi-web] image provider replay failed for ${name}:`, e instanceof Error ? e.message : String(e));
-    }
-  }
-  state().appliedOn = runtime;
 }
 
 /**

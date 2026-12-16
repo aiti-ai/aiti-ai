@@ -86,7 +86,6 @@ export function readUiLocale(): string {
 }
 
 export async function proxy(request: NextRequest) {
-  const basePath = request.nextUrl.basePath || "";
   const pathname = request.nextUrl.pathname;
 
   const uiLocale = request.cookies.get(UI_LOCALE_COOKIE)?.value;

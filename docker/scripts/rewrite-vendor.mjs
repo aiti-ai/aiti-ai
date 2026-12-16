@@ -3,7 +3,7 @@
 // 2) NAMES → file: in the deps/devDeps of the staged {extensions,pi-plugins,packages}/*/package.json files
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 const STAGE = process.argv[2];
 const NAMES = [
@@ -40,7 +40,6 @@ for (const t of readdirSync(VENDOR_SRC).filter((f) => f.endsWith(".tgz"))) {
     for (const n of NAMES) if (sec && sec[n]) sec[n] = `file:/opt/vendor/placeholder-${n}`;
   }
   writeFileSync(pj, JSON.stringify(p, null, 2) + "\n");
-  const out = join(VENDOR_OUT, t);
   npmPack(work);
   // The npm pack output name is name+version — build the name mapping (deps reference a unified file:/opt/vendor/<actual filename>)
   const p2 = JSON.parse(readFileSync(pj, "utf8"));

@@ -262,7 +262,7 @@ function watchBackendRebind(handle: SessionHandle, spawnKey: string): void {
 // forensics). Share one in-flight attach per native session id. globalThis:
 // same dev/HMR rationale as __sessionProviders.
 declare global {
-  // eslint-disable-next-line no-var
+
   var __detachedAttachInFlight: Map<string, Promise<DetachedRecovery>> | undefined;
 }
 
@@ -615,11 +615,6 @@ export async function openDetachedPreferred(
 export function prefersDetached(sessionId: string): boolean {
   const pref = getDetachedPreference(sessionId);
   return !!pref && pref.mode !== "subprocess";
-}
-
-/** Registry key of the attach provider (registered by the attach extension at startup; undefined when the extension is not installed). */
-function findAttachProviderType(): string | undefined {
-  return listProviders().find((p) => p.type === "aiti-attach-agent/attach")?.type;
 }
 
 /**

@@ -12,7 +12,7 @@
  */
 "use client";
 
-import { Component, createElement, memo, forwardRef, createContext, useContext, useReducer, useImperativeHandle, useId, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { Component, createElement, memo, forwardRef, useContext, useReducer, useImperativeHandle, useId, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/lib/base-path";
 import { getSessionSnapshot } from "@/lib/pi-web-session-store";
@@ -673,7 +673,7 @@ function makeClientContext(ext: ManifestExt): ExtClientContext {
       : useContext(c))) as any,
     useSyncExternalStore: ((sub: any, get: any, getServer?: any) => useSyncExternalStore(sub as any, get, getServer)) as any,
     useReducer: ((fn: any, init: any, initArg?: any) => useReducer(fn, init, initArg as never)) as any,
-    useImperativeHandle: ((ref: any, fn: any, deps?: any) => useImperativeHandle(ref, fn, deps)) as any,
+    useImperativeHandle: ((ref: any, fn: any, deps?: any) => useImperativeHandle(ref, fn, deps)) as any, // eslint-disable-line react-hooks/exhaustive-deps -- shim mirrors React's own signature; deps are forwarded from the extension caller
     useId: (() => useId()) as any,
     createContext: ((d: any) => ({ __smI18nCtx: true, defaultValue: d })) as any,
     forwardRef: ((fn: any) => forwardRef(fn as any)) as any,

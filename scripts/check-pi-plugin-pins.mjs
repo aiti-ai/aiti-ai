@@ -174,7 +174,6 @@ const SOURCE_RE = /\.(?:[cm]?[jt]sx?)$/;
 const SPEC_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)["'](\.{1,2}\/[^"']+)["']/g;
 const RESOLVE_SUFFIXES = ["", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx", ".json", "/index.ts", "/index.js"];
 
-const stripQuery = (s) => s.split("?")[0].split("#")[0];
 
 /**
  * Find relative imports that leave the packed file set.

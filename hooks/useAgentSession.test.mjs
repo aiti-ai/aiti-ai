@@ -436,7 +436,7 @@ test("a steer/follow-up opens the event stream so its queue row is visible", () 
     source.indexOf("  const handleAbortCompaction"),
   );
   assert.match(queueSource, /void ensureEventsConnected\(sid\)\.catch\(/);
-  assert.match(queueSource, /\[addNotice, composerDraftKey, editEntryId, ensureEventsConnected, restoreSubmission, sessionCapabilities\]/);
+  assert.match(queueSource, /\[addNotice, composerDraftKey, editEntryId, ensureEventsConnected, restoreSubmission, sessionCapabilities, t\]/);
 });
 
 test("built-in clone switches to the independent child session", () => {

@@ -5,7 +5,7 @@ import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
 import { DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons.tsx";
 import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu.tsx";
 import { dispatchContextMenuEnrich } from "@/lib/context-menu";
-import { DismissButton } from "./DismissButton.tsx";
+
 import { apiUrl } from "@/lib/base-path";
 import { hostConfirm } from "@/lib/host-confirm";
 import {
@@ -28,7 +28,6 @@ import {
   type CollectedUpload,
   type DroppedItem,
   type UploadConflictStrategy,
-  type UploadError,
   type UploadItem,
   type UploadResponse,
 } from "@/lib/file-upload-client";

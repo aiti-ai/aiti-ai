@@ -703,7 +703,6 @@ export type ExtSlotName =
 // empty type. Slot contracts already declared by the host (e.g. queuePanel) merge in directly,
 // and extensions add more via augmentation; both sides consume by structural contract
 // (extensions live out of repo — see the queue extension's client types).
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 /** topbarMobileLeading slot props (small-screen leading top-bar actions; e.g. session-manager's new-session button).
  *  Data only (slot-extra red line): the extension acts through client services, not through extra callbacks. */
 export interface TopbarMobileLeadingProps {

@@ -4,7 +4,7 @@
 // thinking-level description map below is `MessageKey`, not bare strings.
 import type { MessageKey } from "@/lib/i18n/types";
 import type { Translate } from "@/lib/i18n/types";
-import React, { memo, useRef, useState, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useSyncExternalStore, useMemo, KeyboardEvent } from "react";import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useSyncExternalStore, useMemo, KeyboardEvent } from "react";import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { QueueTrashItem } from "@/lib/queue-store";
 import type { QueueEntry, QueueEntryInput } from "@/lib/composer/queue-api";
 import { downloadQueueExport, parseQueueImport } from "@/lib/queue-export";
@@ -63,14 +63,14 @@ import {
   type PathListingResponse,
 } from "@/lib/file-fuzzy";
 import { isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
-import { extractHashQuery, filterSessionEntries, HASH_RESULT_LIMIT, type HashQueryMatch } from "@/lib/session-fuzzy";
-import { canAddSessionReference, referenceTitle, withSessionReferences, type SessionReferenceTarget } from "@/lib/session-reference-target";
-import { formatShortRelativeTime } from "@/lib/i18n/format";
+
+
+
 import {
   emitComposerChange, emitComposerKeyChange, emitComposerClearToTrash, runComposerSubmit, runComposerGate,
   setComposerWriter, setComposerTrashWriter, subscribeComposerEnhancers, getComposerEnhancersVersion,
 } from "@/lib/composer/bus";
-import type { QueuePanelActions, QueuePanelProps } from "@/lib/composer/queue-api";
+import type { QueuePanelProps } from "@/lib/composer/queue-api";
 import { getQueuePanelController } from "@/lib/composer/queue-api";
 import { getMarkdownListContinuation } from "@/lib/markdown-list-continuation";
 import { quoteSeparator } from "@/lib/quoted-selection";
@@ -663,7 +663,6 @@ function getBuiltinSlashCommand(message: string): BuiltinSlashCommand | undefine
   return BUILTIN_SLASH_COMMANDS.find((command) => command.name === match[1]);
 }
 
-const MODEL_FILTER_THRESHOLD = 8;
 
 export function canRunBuiltinSlashCommandWhileStreaming(message: string): boolean {
   return getBuiltinSlashCommand(message)?.availableWhileStreaming === true;
@@ -1738,7 +1737,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   draftKey,
   cwd,
   suppressDraft,
-  followStreaming = true,
   extensionStatuses = [],
   extensionWidgets = [],
   extensionFooter = null,
@@ -1762,7 +1760,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   //    + session-panel entry forwarded to composerTools / modelInfoLead — the host
   //    holds zero display logic; presentation/interaction live entirely in the extension.
   const extSeamContext = buildExtContextSnapshot(contextUsage, ctxUrg);
-  const extSeamCompact = { onCompact, onAbortCompaction, onCancelCompactQueue, isCompacting, compactQueued };
+  const extSeamCompact = useMemo(() => ({ onCompact, onAbortCompaction, onCancelCompactQueue, isCompacting, compactQueued }), [onCompact, onAbortCompaction, onCancelCompactQueue, isCompacting, compactQueued]);
   const { fontSize } = useChatAppearance();
   const { ui: uiFontFamily, uiWeight } = useFontPreferences();
   const isMobile = useIsMobile();
@@ -1777,13 +1775,12 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const enterSendMode = useEnterSendMode();
   const [value, setValue] = useState("");
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const [modelDropdownRect, setModelDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
-  const [modelFilter, setModelFilter] = useState("");
+  const [modelFilter] = useState("");
   // Per-provider collapse state in the model dropdown. Providers are collapsed
   // by default when there are many (>2 providers & >6 models total); the
   // provider that holds the currently-selected model is always expanded so the
   // active selection stays visible. Users can toggle each group afterwards.
-  const [collapsedProviders, setCollapsedProviders] = useState<Record<string, boolean>>({});
+  const [, setCollapsedProviders] = useState<Record<string, boolean>>({});
   const collapsedProvidersInitializedRef = useRef(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
@@ -1846,8 +1843,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const chatHooksRef = useRef<ReturnType<typeof useChatHooks>>([]);
   chatHooksRef.current = useChatHooks();
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const modelDropdownPanelRef = useRef<HTMLDivElement>(null);
   const toolDropdownRef = useRef<HTMLDivElement>(null);
   const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
@@ -2511,7 +2506,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     } catch (e) {
       console.error("Failed to read file attachment:", e);
     }
-  }, [attachedFiles.length, t]);
+  }, [attachedFiles.length, t, MAX_ATTACHED_FILE_BYTES, showFileNotice]);
 
   const removeAttachedFile = useCallback((index: number) => {
     setAttachedFiles((prev) => prev.filter((_, i) => i !== index));
@@ -2873,7 +2868,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       setValue: (text) => setInputValue(text),
     });
     return () => setComposerWriter(null);
-  }, [setInputValue]);
+  }, [setInputValue, suppressDraft]);
 
   // Upstream extracted height measurement into resizeTextarea (useLayoutEffect
   // [value,fontSize] + a width ResizeObserver reusing it); our fork folds in the
@@ -2989,7 +2984,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => {
       pendingFocusHandoff = composerLiveFocused;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Collapse the Send button label when the input row gets crowded (narrow
@@ -4315,7 +4309,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, closeSlashMenu, closeAtMenu, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, applyHistoryNav, navigateRecalled, handleRecallOne, queuedMessages, value]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, closeSlashMenu, closeAtMenu, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, applyHistoryNav, navigateRecalled, handleRecallOne, queuedMessages, value, aiInputPalette, setAtActiveIndex, setSlashActiveIndex]
   );
 
   // onInput only measures height (upstream semantics) — never reuse resizeTextarea
@@ -4479,7 +4473,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }));
   })();
   const filteredModelOptions = filterModelOptions(modelOptions, modelFilter);
-  const showModelFilter = modelOptions.length > MODEL_FILTER_THRESHOLD;
 
   // Group options by provider, preserving insertion order
   const modelsByProvider: { provider: string; options: ModelOption[] }[] = [];
@@ -4496,19 +4489,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // provider. Append the provider in small text after such duplicate names.
   // Computed from the full list (not the filtered result) so the annotation does
   // not flicker while typing a filter.
-  const ambiguousModelNames = (() => {
-    const providersByName = new Map<string, Set<string>>();
-    for (const opt of modelOptions) {
-      let provs = providersByName.get(opt.name);
-      if (!provs) { provs = new Set(); providersByName.set(opt.name, provs); }
-      provs.add(opt.provider);
-    }
-    const names = new Set<string>();
-    for (const [name, provs] of providersByName) {
-      if (provs.size > 1) names.add(name);
-    }
-    return names;
-  })();
 
   // Decide whether providers should be auto-collapsed: when there are more
   // than 2 providers and the (unfiltered) model list has more than 6 entries.
@@ -4542,11 +4522,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     collapsedProvidersInitializedRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelDropdownOpen, autoCollapseProviders]);
-
-  const displayModelName = model
-    ? (modelOptions.find((o) => o.modelId === model.modelId && o.provider === model.provider)?.name ?? model.modelId)
-    : null;
-  const currentName = displayModelName;
 
   const compactSavedTokens = compactResult
     ? Math.max(0, compactResult.tokensBefore - compactResult.estimatedTokensAfter)
@@ -6734,7 +6709,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.sheetThinking")}
                   summary={thinkingDisplayLabel}
                   open={infoSheetSections.has("thinking")}
-                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("thinking") ? n.delete("thinking") : n.add("thinking"); return n; })}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("thinking")) n.delete("thinking"); else n.add("thinking"); return n; })}
                 >
                   {THINKING_LEVELS.filter((lvl) => {
                     if (!availableThinkingLevels) return true;
@@ -6764,7 +6739,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.sheetPermission")}
                   summary={permissionModeLabel(permissionMode, permissionModes, t)}
                   open={infoSheetSections.has("permission")}
-                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("permission") ? n.delete("permission") : n.add("permission"); return n; })}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("permission")) n.delete("permission"); else n.add("permission"); return n; })}
                 >
                   {permissionModeChoices(permissionModes, t).map((m) => (
                     <SheetOptionRow
@@ -6783,7 +6758,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.sheetTools")}
                   summary={toolPresetLabel}
                   open={infoSheetSections.has("tools")}
-                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("tools") ? n.delete("tools") : n.add("tools"); return n; })}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("tools")) n.delete("tools"); else n.add("tools"); return n; })}
                 >
                   {TOOL_PRESETS.map((lvl) => {
                     const preset = TOOL_PRESET_MAP[lvl];
@@ -6901,7 +6876,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.sheetExtStatus")}
                   summary={String(extensionStatuses.length)}
                   open={infoSheetSections.has("extStatus")}
-                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("extStatus") ? n.delete("extStatus") : n.add("extStatus"); return n; })}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("extStatus")) n.delete("extStatus"); else n.add("extStatus"); return n; })}
                 >
                   <div style={{ fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                     <AnsiText text={extStatusLine} />
@@ -6914,7 +6889,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.sheetExtWidgets")}
                   summary={String(extensionWidgets.length)}
                   open={infoSheetSections.has("extWidgets")}
-                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("extWidgets") ? n.delete("extWidgets") : n.add("extWidgets"); return n; })}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("extWidgets")) n.delete("extWidgets"); else n.add("extWidgets"); return n; })}
                 >
                   <ExtensionWidgets widgets={extensionWidgets} />
                 </SheetSection>
@@ -6926,7 +6901,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   label={t("chat.sheetExtFooter")}
                   summary=""
                   open={infoSheetSections.has("extFooter")}
-                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("extFooter") ? n.delete("extFooter") : n.add("extFooter"); return n; })}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("extFooter")) n.delete("extFooter"); else n.add("extFooter"); return n; })}
                 >
                   <pre className="extension-footer" style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                     <AnsiText text={extFooterText} />

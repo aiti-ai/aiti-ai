@@ -12,7 +12,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { adjacentQueueTarget, autoGrowTextarea, scrollTextareaCaretIntoView, buildExtContextSnapshot, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, ChatInput, cycleListIndex, filterModelOptions, getUpwardMenuMaxHeight, getUserMessageDraftImages, getUserMessageText, isExactSlashCommand, isRunEndStrayClick, mergeSubmission, mergeText, ModelErrorBanner, ModelScopeWarningBanner, modelSupportsImageInput, offersBuiltinSlashCommandWhileStreaming, queuedEntryImages, readImageFile, replaceLinksWithMarkdown, replaceTextareaRange, RUN_END_CLICK_GUARD_MS, stacksComposerLayout, submitsSlashCommandOnEnter } = await jiti.import("./ChatInput.tsx");
+const { adjacentQueueTarget, autoGrowTextarea, scrollTextareaCaretIntoView, buildExtContextSnapshot, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, ChatInput, cycleListIndex, filterModelOptions, getUpwardMenuMaxHeight, getUserMessageDraftImages, getUserMessageText, isExactSlashCommand, isRunEndStrayClick, mergeSubmission, mergeText, ModelErrorBanner, ModelScopeWarningBanner, modelSupportsImageInput, offersBuiltinSlashCommandWhileStreaming, queuedEntryImages, readImageFile, replaceLinksWithMarkdown, replaceTextareaRange, RUN_END_CLICK_GUARD_MS, submitsSlashCommandOnEnter } = await jiti.import("./ChatInput.tsx");
 const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 // Upstream #1921 moved file-pick plumbing into lib/composer-images.ts; the merged
 // ChatInput's handleFilePick delegates to it, so the pick test drives this module.
@@ -133,7 +133,7 @@ test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer 
       isMobile: false, isStreaming: true, enterSendMode: "enter",
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
       recalledRef: { current: false }, historyNavIndexRef: { current: 0 },
-      valueRef: { current: "" }, isExactSlashCommand: (v) => false,
+      valueRef: { current: "" }, isExactSlashCommand: () => false,
       historyNavTextRef: { current: null },
       extensionUiOpen: false,
       // The palette takeover gates the menus' Enter priority the same way the

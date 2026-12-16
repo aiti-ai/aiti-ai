@@ -13,7 +13,7 @@ import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, CustomMessage, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
+import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
 import type { AttachedFile } from "@/hooks/useAgentSession";
 import { normalizeCustomPanelLines, stripAnsi, TUI_CURSOR_MARKER_RE } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
@@ -48,14 +48,13 @@ import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-fi
 import { getFinalAnswerViews, keepWrittenFiles, type FinalAnswerViews } from "@/lib/turn-views";
 import { formatTurnDuration, getTurnDurationMs } from "@/lib/turn-duration";
 import { summarizeCacheMisses, type CacheMissSummary } from "@/lib/transcript-notices";
-import { cacheMissSummaryText } from "./TranscriptNotices.tsx";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { collectDroppedItems, dropMentionText, fileUploadItems, MAX_UPLOAD_TOTAL_BYTES, splitDroppedItems, summarizeNames, uploadFiles, uploadTotalBytes, type DroppedItem } from "@/lib/file-upload-client";
 import { formatImageBytes } from "@/lib/model-image-limits";
 import { buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import type { FileLinkTarget } from "@/lib/file-links";
-import type { SessionReferenceTarget } from "@/lib/session-reference-target";
-import { MessageView, estimateTokens } from "./MessageView.tsx";
+
+import { MessageView } from "./MessageView.tsx";
 import { SessionStallDialog, SessionStallHint } from "./SessionStallHint.tsx";
 import { runningToolCommand, STALL_SNOOZE_MS } from "@/lib/stall-detection";
 import { killRunningToolCommand } from "@/lib/tool-command-kill-client";
@@ -99,7 +98,6 @@ import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
 import {
   forgetRequestedCursor,
-  getPromptAnchorSpacerHeight,
   getVisibleRenderWindow,
   isScrollAtTail,
   loadOlderHistoryPage,
@@ -304,7 +302,7 @@ function getUserInputText(message: AgentMessage): string | null {
   return text.length > 0 ? text : null;
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, cacheMisses, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
+function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
@@ -315,7 +313,6 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
   // Folded, the cost of the steps inside is added up here (#1768); open, each shows under its step.
   if (cost !== undefined && !(expanded || reveal)) parts.push(`$${cost.toFixed(4)}`);
   // Folded, the cache misses inside are added up here (#1265); open, each shows under its step.
-  const cacheMissText = cacheMisses && !(expanded || reveal) ? cacheMissSummaryText(t, cacheMisses) : undefined;
 
   return (
     <div style={{ marginBottom: 14 }}>
@@ -366,7 +363,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -559,7 +556,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [toolbarFeed, onToolbarFeed]);
 
   const {
-    loading, error, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamState,
+    loading, error, messages, activeToolResults, toolClocks, entryIds, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamState,
     agentRunning, settling, bashRunning, pendingBash, aborting, modelNames, modelList, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     modelsRefreshing, modelsRefreshable, refreshModels,
     followPaused,
@@ -582,7 +579,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     lastAgentActivityRef,
     isNew,
     sessionIdRef, messagesEndRef, scrollContainerRef, userScrolledAwayRef,
-    lastUserMsgRef, promptAnchorActive,
+    lastUserMsgRef,
     editEntryId, cancelEdit,
     showScrollToBottom,
     handleSend, handleAbort, handleRestartStuckSession, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate: handleNavigateLive, handleEditFromStartSend, handleModelChange,
@@ -592,7 +589,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleSetDefaultModel, handleSetDefaultThinkingLevel,
     handleRecallQueue, handleContinueQueue,
     handleBuiltinSlashCommand,
-    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, requestArgumentCompletions, loadAllModels, scrollToBottom, scrollUserMsgToTop,
+    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, requestArgumentCompletions, loadAllModels, scrollToBottom,
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
@@ -1074,7 +1071,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       leafId: branchPointId,
     });
     handleEditContent(message);
-  }, [chatInputRef, handleEditContent, sessionIdRef, messages, entryIds]);
+  }, [chatInputRef, handleEditContent, sessionIdRef, messages, entryIds, runColdAction]);
 
   // Cancel: restore highlighting + clear the prefilled composer (clearInput also clears the draft)
   const handleCancelEditFromHere = useCallback(() => {
@@ -2126,7 +2123,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         bottomComposerScrollFrameRef.current = null;
       }
     };
-  }, [error, isEmptyNew, loading, scrollContainerRef, scrollToBottom]);
+  }, [error, isEmptyNew, loading, scrollContainerRef, scrollToBottom, userScrolledAwayRef]);
 
   // Welcome page with a soft keyboard: the brand and the workspace/backend
   // selectors are in the same column as the composer, so on a short visual
@@ -4730,121 +4727,8 @@ function ExtensionCustomPanel({
   );
 }
 
-/**
- * Throttled render container for the streaming message: while streaming,
- * streamState.streamingMessage is a fresh object every frame (rAF flush); rendering it
- * directly breaks MessageView's memo every frame → the whole message tree reconciles
- * every frame. This throttles: the new object is handed to MessageView at most every
- * 200ms; intermediate frames reuse the old reference (memo hit, zero reconciliation).
- * Aligned with MarkdownBody's throttled parsing (200ms) — the text tail lags at most
- * one throttle window, visually imperceptible. When streaming ends (isStreaming=false)
- * the component unmounts and the message moves into the history list for full rendering.
- */
-function StreamingMessageView({ message, modelNames }: {
-  message: AgentMessage;
-  modelNames?: Record<string, string>;
-}) {
-  const { t } = useI18n();
-  const [renderMsg, setRenderMsg] = useState<AgentMessage | null>(message);
-  const lastTs = useRef(0);
-  const streamStartRef = useRef<number | null>(null);
-  const prevTokensRef = useRef(0);
-  useEffect(() => {
-    const now = performance.now();
-    if (now - lastTs.current >= 200) {
-      lastTs.current = now;
-      setRenderMsg(message);
-    } else {
-      const t = setTimeout(() => {
-        lastTs.current = performance.now();
-        setRenderMsg(message);
-      }, 200 - (now - lastTs.current));
-      return () => clearTimeout(t);
-    }
-  }, [message]);
-  if (!renderMsg) return null;
-  const content = streamingTextOf(renderMsg);
-  // Lightweight speed indicator: estimated token count + t/s badge (mirrors the fully
-  // rendered AssistantMessageView's styling/thresholds). The full character scan happens
-  // once per throttled render (≥200ms apart), a negligible cost.
-  let tokens = 0;
-  if (renderMsg.role === "assistant") {
-    for (const b of ((renderMsg as AssistantMessage).content ?? []) as AssistantContentBlock[]) {
-      if (b.type === "text") tokens += estimateTokens(b.text);
-      else if (b.type === "thinking") tokens += estimateTokens(b.thinking);
-      else if (b.type === "toolCall") tokens += estimateTokens(b.rawInput ?? JSON.stringify(b.input ?? {}) ?? "");
-    }
-    tokens = Math.round(tokens);
-  }
-  // Timing baseline: on first tokens, or when the token count drops (within one agent
-  // run, message_start replaces streamingMessage wholesale and the component doesn't
-  // unmount) → reset the baseline so later messages don't dilute the t/s.
-  if (tokens > 0 && (streamStartRef.current === null || tokens < prevTokensRef.current)) {
-    // eslint-disable-next-line react-hooks/purity -- streaming timing baseline, not a pure render-derived value
-    streamStartRef.current = Date.now();
-  }
-  prevTokensRef.current = tokens;
-  let tps: number | null = null;
-  if (tokens > 0 && streamStartRef.current !== null) {
-    // eslint-disable-next-line react-hooks/purity -- same as above: reads the timing baseline during render
-    const elapsed = (Date.now() - streamStartRef.current) / 1000;
-    if (elapsed > 0.5) tps = tokens / elapsed;
-  }
-  // While streaming, render lightweight plain text (no markdown parsing): react-markdown
-  // costs 100ms+ per parse of a few thousand lines of incremental text, whereas a
-  // pre-wrap text node update is ~1ms. After streaming ends (streamingMessage cleared),
-  // the message renders as rich text through the full MessageView; streaming-phase cost
-  // stays negligible.
-  return (
-    <div>
-      {tokens > 0 && (
-        <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
-          {renderMsg.role === "assistant" && (renderMsg as AssistantMessage).provider ? (
-            <span>{modelNames?.[`${(renderMsg as AssistantMessage).provider}:${(renderMsg as AssistantMessage).model}`] ?? modelNames?.[(renderMsg as AssistantMessage).model] ?? (renderMsg as AssistantMessage).model}</span>
-          ) : null}
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--text)" }} title={t("i18n.estimatedTokens")}>
-            <span style={{ display: "flex", alignItems: "center", gap: 2, fontSize: 11, fontWeight: 400 }}>
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="5" y1="1.5" x2="5" y2="8.5" /><polyline points="2 6 5 8.5 8 6" />
-              </svg>
-              {tokens}
-            </span>
-            {tps !== null && (() => {
-              const bg = tps >= 50 ? "#53b3cb" : tps >= 30 ? "#9bc53d" : tps >= 15 ? "#f9c22e" : "#e01a4f";
-              return (
-                <span style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 4, background: bg, color: "#fff", fontSize: 11, fontWeight: 400 }}>
-                  {tps.toFixed(1)} t/s
-                </span>
-              );
-            })()}
-          </span>
-        </div>
-      )}
-      <StreamingText content={content} />
-    </div>
-  );
-}
-
 /** Lightweight streaming text extraction: AssistantMessage.content is a block array
  *  (text/thinking/toolCall); lightweight mode concatenates only text blocks — thinking/
  *  tool-call progress is not shown live (keeps zero parsing). Once complete, the message
  *  enters the history list and renders through the full MessageView with all blocks
  *  visible. */
-function streamingTextOf(msg: AgentMessage): string {
-  if (!("content" in msg)) return "";
-  if (typeof msg.content === "string") return msg.content;
-  let out = "";
-  for (const b of msg.content) {
-    if (b.type === "text") out += b.text;
-  }
-  return out;
-}
-
-/** Lightweight streaming text rendering: a single pre-wrap node, zero markdown parsing, diffing only the text as deltas arrive. */
-function StreamingText({ content }: { content: string }) {
-  return (
-    <div className="streaming-plain" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-      {content}
-    </div>
-  );
-}

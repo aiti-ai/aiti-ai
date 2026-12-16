@@ -25,11 +25,11 @@ import {
   isImagePath,
   isVideoPath,
 } from "@/lib/file-types";
-import { encodeFilePathForApi, getFileDirectory, getFileName, getRelativeFilePath } from "@/lib/file-paths";
+import { getFileDirectory, getFileName, getRelativeFilePath } from "@/lib/file-paths";
 import { FILE_WATCH_HEARTBEAT_MS, fileVersion, fileVersionChanged } from "@/lib/file-version";
 import { injectSandboxedHtmlPolyfill } from "@/lib/html-sandbox-polyfill";
 import { HIDDEN_PAGE_GRACE_MS, usePageHiddenFor } from "@/hooks/usePageHidden";
-import { trackEventSource } from "@/lib/page-debug";
+
 import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLineRange, type FileLinkTarget } from "@/lib/file-links";
 import { splitMarkdownMetadata } from "@/lib/frontmatter.ts";
 import { getExtUiItems, subscribeExtUi, hasExtRender, type ExtUiItemRegistered } from "@/lib/ext-ui-store";
@@ -404,7 +404,7 @@ function MarkdownImage({ filePath, alt, ...props }: { filePath: string; alt: str
   return <img src={src ?? undefined} alt={alt} loading="lazy" {...props} />;
 }
 
-function DownloadLink({ filePath, sourceSessionId, params }: { filePath: string; sourceSessionId?: string | null; params?: Record<string, string> }) {
+function DownloadLink({ filePath, params }: { filePath: string; sourceSessionId?: string | null; params?: Record<string, string> }) {
   const { t } = useI18n();
   return (
     <a
@@ -1007,7 +1007,7 @@ function ImageViewer({ filePath, cwd, sourceSessionId, watchEnabled = true, atRe
       if (es) es.close();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt]);
+  }, [filePath, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt, superviseWatch]);
 
   // Revision reads: the ticketed GET must carry ref/gitDir so the server serves the git blob.
   const revParams = useMemo((): Record<string, string> => {
@@ -1213,7 +1213,7 @@ function AudioViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
       if (es) es.close();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt]);
+  }, [filePath, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt, superviseWatch]);
 
   const src = useTicketUrl(filePath, "read", bust ? { v: bust } : {});
 
@@ -1393,7 +1393,7 @@ function VideoViewer({ filePath, cwd, sourceSessionId, watchEnabled = true }: Pr
       if (es) es.close();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt]);
+  }, [filePath, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt, superviseWatch]);
 
   const src = useTicketUrl(filePath, "read", bust ? { v: bust } : {});
 
@@ -1610,7 +1610,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
       if (es) es.close();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, isPdf, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt]);
+  }, [filePath, isPdf, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt, superviseWatch]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -2187,7 +2187,7 @@ function TextFileViewer({
       if (es) es.close();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, fetchContent, fetchGitDiff, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt]);
+  }, [filePath, fetchContent, fetchGitDiff, sourceSessionId, watchEnabled, connStarved, connEpoch, watchAttempt, superviseWatch]);
 
   // A hidden tab (or a closed panel) skips git refreshes: its watch's
   // `connected` reads the diff again when it is shown.
@@ -2488,7 +2488,7 @@ function TextFileViewer({
         return <MarkdownImage filePath={imagePath} alt={alt ?? ""} {...props} />;
       },
     };
-  }, [cwd, filePath, hasOpenFile, sourceSessionId]);
+  }, [cwd, filePath, hasOpenFile]);
 
   if (loading || (requestedInitialDisplayMode === "diff" && gitDiffLoading && !data)) {
     return (
