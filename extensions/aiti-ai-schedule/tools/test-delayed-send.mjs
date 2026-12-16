@@ -35,6 +35,8 @@ test("delayed-send plan: attachment sanitize, prompt delivery, fire-and-forget c
   process.env.AITI_AI_SCHEDULE_ENABLED = "1";
 
   const calls = [];
+  let resolveFirstPrompt;
+  const firstPromptSeen = new Promise((resolve) => { resolveFirstPrompt = resolve; });
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -44,6 +46,7 @@ test("delayed-send plan: attachment sanitize, prompt delivery, fire-and-forget c
         status: 200, headers: { "content-type": "application/json" },
       });
     }
+    resolveFirstPrompt?.();
     return new Response(JSON.stringify({ success: true }), {
       status: 200, headers: { "content-type": "application/json" },
     });
@@ -89,7 +92,11 @@ test("delayed-send plan: attachment sanitize, prompt delivery, fire-and-forget c
     assert.equal("files" in entry, false);
 
     // The engine tick (1s) fires the once schedule automatically.
-    await wait(1300);
+    await Promise.race([
+      firstPromptSeen,
+      wait(6000).then(() => { throw new Error("timeout waiting for the once schedule to fire"); }),
+    ]);
+    await wait(50);
     assert.equal(calls.length, 2, "ensure_session + prompt");
     assert.match(calls[0].url, /\/api\/agent\/new$/);
     assert.deepEqual({ type: calls[0].body.type, providerType: calls[0].body.providerType, detach: calls[0].body.detach }, {
@@ -126,6 +133,9 @@ test("recurring delayed-send plan keeps attachments and fires on subsequent occu
   process.env.AITI_AI_SCHEDULE_ENABLED = "1";
 
   const calls = [];
+  let promptCount = 0;
+  let resolveTwoPrompts;
+  const twoPromptsSeen = new Promise((resolve) => { resolveTwoPrompts = resolve; });
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
@@ -134,6 +144,8 @@ test("recurring delayed-send plan keeps attachments and fires on subsequent occu
         status: 200, headers: { "content-type": "application/json" },
       });
     }
+    promptCount += 1;
+    if (promptCount >= 2) resolveTwoPrompts?.();
     return new Response(JSON.stringify({ success: true }), {
       status: 200, headers: { "content-type": "application/json" },
     });
@@ -158,7 +170,11 @@ test("recurring delayed-send plan keeps attachments and fires on subsequent occu
     assert.equal(created.status, 200);
     const id = created.body.plan.id;
 
-    await wait(2400);
+    await Promise.race([
+      twoPromptsSeen,
+      wait(8000).then(() => { throw new Error(`timeout waiting for two recurring fires (prompts=${promptCount})`); }),
+    ]);
+    await wait(50);
     assert.ok(calls.length >= 4, `expected at least two fires (4 calls), got ${calls.length}`);
     const promptCalls = calls.filter((c) => /\/api\/agent\/s_rec$/.test(c.url));
     assert.ok(promptCalls.length >= 2, "recurring plan should fire more than once");
@@ -171,6 +187,21 @@ test("recurring delayed-send plan keeps attachments and fires on subsequent occu
     assert.equal(stored.enabled, true, "recurring plan stays enabled");
     assert.equal(stored.images.length, 1, "recurring plan keeps attachments for future fires");
     assert.equal(stored.files.length, 1);
+
+    // Editing other fields through the schedule UI sends the plain cron text back;
+    // the anchored startAt must survive that round-trip.
+    await apiCall("POST", `/plans/${id}/disable`);
+    const anchor = stored.schedule.startAt;
+    const edited = await apiCall("PUT", `/plans/${id}`, { name: "recurring renamed", schedule: "* * * * * *", prompt: "hello again" });
+    assert.equal(edited.status, 200);
+    const afterEdit = JSON.parse((await import("node:fs")).readFileSync(join(tmp, "ext", "state", "plans.json"), "utf8")).find((p) => p.id === id);
+    assert.equal(afterEdit.schedule.startAt, anchor, "unchanged schedule keeps its anchor");
+    assert.equal(afterEdit.images.length, 1, "edit preserves stored attachments");
+    // Changing the expression itself replaces the schedule (no stale anchor).
+    const changed = await apiCall("PUT", `/plans/${id}`, { schedule: "*/30 * * * * *" });
+    assert.equal(changed.status, 200);
+    const afterChange = JSON.parse((await import("node:fs")).readFileSync(join(tmp, "ext", "state", "plans.json"), "utf8")).find((p) => p.id === id);
+    assert.equal(afterChange.schedule, "*/30 * * * * *");
   } finally {
     ext.server.shutdown?.();
     globalThis.fetch = realFetch;

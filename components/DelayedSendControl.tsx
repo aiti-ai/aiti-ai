@@ -9,6 +9,7 @@ import {
   formatLocalClock,
   formatLocalDateTime,
   formatLocalInput,
+  nextWeekdayTime,
   parseLocalInput,
   type DelayedSendRepeat,
   type DelayedSendRepeatUnit,
@@ -107,6 +108,7 @@ export function DelayedSendControl({ value, onChange }: Props) {
   const [cronExpr, setCronExpr] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [panelLeft, setPanelLeft] = useState(0);
+  const [panelMaxHeight, setPanelMaxHeight] = useState(320);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   // Keep the popover inside the viewport on narrow screens: clamp the relative left offset
@@ -119,6 +121,8 @@ export function DelayedSendControl({ value, onChange }: Props) {
     const maxLeft = Math.max(VIEWPORT_MARGIN, window.innerWidth - VIEWPORT_MARGIN - width);
     const viewportLeft = Math.min(Math.max(rect.left, VIEWPORT_MARGIN), maxLeft);
     setPanelLeft(viewportLeft - rect.left);
+    const aboveRoom = rect.top - VIEWPORT_MARGIN - 8;
+    setPanelMaxHeight(Math.max(140, Math.min(window.innerHeight - VIEWPORT_MARGIN * 2, aboveRoom)));
   }, []);
 
   const openPanel = useCallback(() => {
@@ -220,7 +224,12 @@ export function DelayedSendControl({ value, onChange }: Props) {
     if (repeatMode === "once") previewText = t("chat.delayedSendWhen", { time });
     else if (repeatMode === "interval") previewText = t("chat.delayedSendPreviewInterval", { time, every: Math.max(1, intervalEveryValue), unit: unitLabel });
     else if (repeatMode === "daily") previewText = t("chat.delayedSendPreviewDaily", { time, clock: formatLocalClock(previewTarget as number) });
-    else if (repeatMode === "weekdays") previewText = t("chat.delayedSendPreviewWeekdays", { time, clock: formatLocalClock(previewTarget as number) });
+    else if (repeatMode === "weekdays") {
+      previewText = t("chat.delayedSendPreviewWeekdays", {
+        time: formatLocalDateTime(nextWeekdayTime(previewTarget as number)),
+        clock: formatLocalClock(previewTarget as number),
+      });
+    }
     else if (repeatMode === "weekly") previewText = t("chat.delayedSendPreviewWeekly", { time, clock: formatLocalClock(previewTarget as number) });
     else previewText = t("chat.delayedSendPreviewCron", { time, expr: cronNormalized });
   }
@@ -282,7 +291,7 @@ export function DelayedSendControl({ value, onChange }: Props) {
             bottom: "calc(100% + 8px)",
             left: panelLeft,
             width: `min(${PANEL_WIDTH}px, calc(100vw - ${VIEWPORT_MARGIN * 2}px))`,
-            maxHeight: "calc(100vh - 24px)",
+            maxHeight: panelMaxHeight,
             overflowY: "auto",
             boxSizing: "border-box",
             padding: "10px 12px",
