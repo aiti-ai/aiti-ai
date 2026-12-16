@@ -65,14 +65,16 @@ export interface AppInstallShape {
   hasReleaseTxt: boolean; // RELEASE.txt in pkgDir — written by release-archive installs only
   hasDockerEnv: boolean; // /.dockerenv present — running inside a container
   hasGitDir: boolean; // pkgDir/.git present — source checkout deployment
-  npmKind: "global" | "npx" | "other"; // bin/pi-web-update.js getInstallKind() result
+  npmKind: "global" | "bun-global" | "npx" | "other"; // bin/pi-web-update.js getInstallKind() result
 }
 
 export function resolveInstallMode(shape: AppInstallShape): AppInstallMode {
   if (shape.hasReleaseTxt) return "archive";
   if (shape.hasDockerEnv) return "docker";
   if (shape.hasGitDir) return "git";
-  if (shape.npmKind === "global") return "npm-global";
+  // A bun global install is the same self-updatable shape; the updater picks bun
+  // as the package manager from the install location itself.
+  if (shape.npmKind === "global" || shape.npmKind === "bun-global") return "npm-global";
   if (shape.npmKind === "npx") return "npx";
   return "other";
 }

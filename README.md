@@ -70,6 +70,9 @@ bun pm -g trust --all            # Bun blocks dependency lifecycle scripts by de
 bun --bun "$(command -v pi-web)" # same flags as `pi-web`
 ```
 
+`pi-web update` recognises a bun global install and updates it with bun, so it
+works on a host without npm.
+
 From a checkout the equivalent is `bun --bun node_modules/next/dist/bin/next build --webpack`
 followed by `bun --bun node_modules/next/dist/bin/next start`. Extension client bundles are
 build products and not in the source tree: after a fresh checkout (and after a git-channel
