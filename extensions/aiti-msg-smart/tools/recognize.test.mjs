@@ -758,7 +758,7 @@ test("selfNameCandidates: 首段 ≠ 基名 → 无候选；绝对/~ /盘符跳�
 test("dirHintsFromPaths: trailing-slash dirs, file dirnames, extensionless paths; roots/dedup", () => {
   assert.deepEqual(
     dirHintsFromPaths([
-      { path: "~/workspace/aiti-dev/docs/mockups/git-init-remote", isDir: true },
+      { path: "~/workspace/proj/docs/mockups/git-init-remote", isDir: true },
       { path: "01-git-init-bar.png", isDir: false },
       { path: "docs/plan.md", isDir: false },
       { path: "src/components", isDir: false },
@@ -767,7 +767,7 @@ test("dirHintsFromPaths: trailing-slash dirs, file dirnames, extensionless paths
       { path: "/", isDir: true },
       { path: "C:/", isDir: true },
     ]),
-    ["~/workspace/aiti-dev/docs/mockups/git-init-remote", "docs", "src/components"],
+    ["~/workspace/proj/docs/mockups/git-init-remote", "docs", "src/components"],
   );
   // Windows separators normalize; the dirname of a drive path keeps the drive.
   assert.deepEqual(dirHintsFromPaths([{ path: "D:\\workspace\\x\\a.md", isDir: false }]), ["D:/workspace/x"]);
@@ -788,17 +788,17 @@ test("candidatesFromDirHints: relative joined per hint, absolute/~ /drive/UNC sk
 
 test("dirHints: screenshot-style message → bare table names resolve under the mentioned dir", () => {
   const msg = [
-    "~/workspace/aiti-dev/docs/mockups/git-init-remote/",
+    "~/workspace/proj/docs/mockups/git-init-remote/",
     "",
     "| 文件 | 内容 |",
     "| 01-git-init-bar.png | 非 git 目录 |",
     "| 02-remote-dialog.png | Remote 管理弹窗 |",
   ].join("\n");
   const hints = dirHintsFromPaths(extractFilePaths(msg));
-  assert.deepEqual(hints, ["~/workspace/aiti-dev/docs/mockups/git-init-remote"]);
+  assert.deepEqual(hints, ["~/workspace/proj/docs/mockups/git-init-remote"]);
   assert.deepEqual(
     candidatesFromDirHints("01-git-init-bar.png", hints),
-    ["~/workspace/aiti-dev/docs/mockups/git-init-remote/01-git-init-bar.png"],
+    ["~/workspace/proj/docs/mockups/git-init-remote/01-git-init-bar.png"],
   );
 });
 

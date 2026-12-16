@@ -21,7 +21,7 @@ test("simple commands keep their executable", () => {
 });
 
 test("cd and other scaffolding resolve to the next real command", () => {
-  assert.equal(primary("cd /home/demo/workspace/aiti-ai && grep -n foo x"), "grep");
+  assert.equal(primary("cd /home/user/app && grep -n foo x"), "grep");
   assert.equal(primary("cd /x; scp a b"), "scp");
   assert.equal(primary("set -e; npm test"), "npm");
   assert.equal(primary("[ -f x ] && echo ok"), "echo");

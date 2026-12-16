@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-search-everywhere",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "One search box for Pi Web: commands, sessions and files from a centered palette (Ctrl+P or double Shift), with IDEA-style range tabs and VS Code-style prefixes.",
   "displayNameI18n": {
