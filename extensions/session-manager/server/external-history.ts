@@ -17,7 +17,8 @@ import { join, resolve } from "node:path";
 import { createSeedToolReplay } from "@aiti-ai/ext-shared/seed-tool";
 import type { IndexedMessage, SessionFileMeta } from "../lib/session-file.ts";
 import { ensureProviders, resolveExtId } from "./ext-sources.ts";
-import { loadSettings, handoffSettings, runtime, saveSettings, syncIndex, type ExtCoreLike } from "./runtime.ts";
+import { loadSettings, runtime, saveSettings, syncIndex, type ExtCoreLike } from "./runtime.ts";
+import { readHandoffSettings } from "../lib/handoff/handoff-config.ts";
 import { writePiSession } from "../lib/agents/to-pi.ts";
 
 export interface ExternalHistoryResult {
@@ -179,6 +180,8 @@ export interface ExternalHistoryDeps {
   configDir?: string;
   /** Persistent data area; falls back to `<configDir>/../state` for old hosts. */
   stateDir?: string;
+  /** Declared feature values (extman); absent keeps every handoff default. */
+  featureValue?: (id: string) => unknown;
   homeDir?: () => string | Promise<string>;
   core?: ExtCoreLike | null;
 }
@@ -304,7 +307,7 @@ export function createExternalHistoryService(
       if (prior?.sessionId && existsSync(prior.path)) return { ...prior, alreadyImported: true };
       const homeDir = String(await (deps.homeDir?.() ?? process.env.HOME ?? ""));
       if (!homeDir) return null;
-      const handoff = handoffSettings(rt.settings);
+      const handoff = readHandoffSettings(deps.featureValue);
       const result = writePiSession(parsed, {
         homeDir,
         agentId: resolved.adapter.id,

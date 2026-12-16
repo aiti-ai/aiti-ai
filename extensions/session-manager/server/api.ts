@@ -27,7 +27,7 @@ import {
 import {
   archiveStatus, cachedArchivedPath, clearArchiveCache, deleteArchived,
   extractArchivedAsync, restoreArchived,
-  guardedSessionIds, handoffSettings, hideExtSession, hideWrapperExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
+  guardedSessionIds, hideExtSession, hideWrapperExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
   unhideExtSession,
   type ExtCoreLike,
   type Settings,
@@ -36,6 +36,7 @@ import { computeStats } from "../lib/session-stats.ts";
 import { dropActivityRows } from "./activity-bus.ts";
 import { activateSource, activeAgents, autoSyncStaleSources, deactivateSource, discoverSources, enrichExtPlaceholders, ensureProviders, getAdapter, refreshLiveExtTimestamps, registerProvider, resolveExtId, syncAllSources, syncSource, unregisterProvider } from "./ext-sources.ts";
 import { writePiSession, encodeCwd } from "../lib/agents/to-pi.ts";
+import { readHandoffSettings } from "../lib/handoff/handoff-config.ts";
 import { splitExtId } from "../lib/agents/types.ts";
 import { archiveCapableAgents } from "../lib/agents/registry.ts";
 import { extractHotwordsFromDBAsync } from "../lib/hotwords.ts";
@@ -67,6 +68,10 @@ export interface ExtApiCtx {
   /** 跨扩展服务定位器（框架 ExtServerContext.services；宽松类型避免依赖框架包） */
   services?: {
     get?: <T = unknown>(key: string) => T | undefined;
+  };
+  /** Declared feature values (framework ExtServerContext.features; one argument = this extension's feature). */
+  features?: {
+    get?: (featureId: string) => unknown;
   };
   /** Cross-extension session backend registry (framework ctx.sessionProviders; used to open external agent sessions). */
   sessionProviders: {
@@ -1759,7 +1764,7 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       let homeDir = "";
       try { homeDir = await ctx.core.getHomeDir(); } catch { /* fallback below */ }
       homeDir ||= process.env.HOME ?? "";
-      const handoff = handoffSettings(rt.settings);
+      const handoff = readHandoffSettings((featureId) => ctx.features?.get?.(featureId));
       const stateDir = ctx.stateDir || join(dirname(ctx.configDir), "state");
       const result = writePiSession(parsed, {
         homeDir,
