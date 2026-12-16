@@ -614,8 +614,6 @@ function CaptureSettings(props: { onClose: () => void }) {
         setTimingCfg(d);
         setTimingSaved(true);
         setError(null);
-        // The estimate action caches the threshold for the page lifetime.
-        if (typeof d.longMs === "number") cachedThresholdMs = d.longMs;
       })
       .catch((e) => setError(String((e && e.message) || e)));
   };
@@ -899,20 +897,6 @@ export function FullLogDockFace() {
 }
 
 // ---------- duration estimate window (opened via the openTiming service) ----------
-/** Long-command threshold for the chat action: one read per page lifetime; a settings save refreshes it. */
-let cachedThresholdMs: number | null = null;
-function timingThresholdMs(): Promise<number> {
-  if (cachedThresholdMs != null) return Promise.resolve(cachedThresholdMs);
-  return fetch(apiUrl("/api/extensions/aiti-cmd-log/timing/config"), { cache: "no-store" })
-    .then((res) => (res.ok ? res.json() : null))
-    .then((body) => {
-      const value = typeof body?.longMs === "number" ? body.longMs : 20_000;
-      cachedThresholdMs = value;
-      return value;
-    })
-    .catch(() => 20_000);
-}
-
 /** 1s tick of a running duration (a local clock, not server polling). */
 function useElapsedMs(startedAt?: number): number {
   const [now, setNow] = useState(() => Date.now());
@@ -926,19 +910,13 @@ function useElapsedMs(startedAt?: number): number {
 
 /**
  * toolCallActions slot item for bash calls: Log (full-output follow window),
- * download, and the estimate action once the run passes the long threshold.
+ * download, and the estimate action once the run has lasted 5 seconds.
  * The host only supplies the facts; every action and its gate lives here.
  */
 export function BashLogActions(props: {
   toolCallId?: string; toolName?: string; input?: unknown; sessionId?: string; cwd?: string;
   running?: boolean; startedAt?: number; durationMs?: number; hasResult?: boolean; notRun?: boolean;
 }) {
-  const [thresholdMs, setThresholdMs] = useState(20_000);
-  useEffect(() => {
-    let alive = true;
-    timingThresholdMs().then((ms) => { if (alive) setThresholdMs(ms); });
-    return () => { alive = false; };
-  }, []);
   const command = props.toolName === "bash" && props.input && typeof (props.input as { command?: unknown }).command === "string"
     ? (props.input as { command: string }).command
     : "";
@@ -947,7 +925,7 @@ export function BashLogActions(props: {
   const startedAt = props.running ? props.startedAt : undefined;
   const elapsedMs = useElapsedMs(startedAt);
   if (!command || !props.toolCallId || props.notRun) return null;
-  const showEstimate = estimateActionVisible({ running: Boolean(props.running), startedAt, elapsedMs, thresholdMs });
+  const showEstimate = estimateActionVisible({ running: Boolean(props.running), startedAt, elapsedMs });
   // Running: aiti-cmd's live log (what has been written so far, incomplete by
   // nature). Settled: this extension's archive of the final output.
   const liveQs = new URLSearchParams();
