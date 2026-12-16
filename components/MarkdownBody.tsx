@@ -8,6 +8,7 @@ import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, t
 import { buildTicketUrl } from "@/lib/file-tickets";
 
 import { blockPlainText } from "@/lib/markdown-block-text";
+import { scanFences, type FenceScanEntry } from "@/lib/markdown-blocks.ts";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
 
 import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, jumpToMarkdownFragment, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
@@ -108,6 +109,17 @@ function isBareUrlLink({ tagName, children }: Element): boolean {
   return label.type === "text" && /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+$/i.test(label.value);
 }
 
+/** The last scanned fence that starts at or before `line`: the fence the code at that line belongs to. */
+function fenceAtLine(fences: readonly FenceScanEntry[], line: number | undefined): FenceScanEntry | undefined {
+  if (line === undefined) return undefined;
+  let found: FenceScanEntry | undefined;
+  for (const fence of fences) {
+    if (fence.startLine > line) break;
+    found = fence;
+  }
+  return found;
+}
+
 export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout, messageRole, sessionId, messageId }: MarkdownBodyProps) {
   const normalizedMarkdown = useMemo(() => {
     const normalized = normalizeDisplayMath(children);
@@ -144,6 +156,9 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
       return () => clearTimeout(t);
     }
   }, [normalizedMarkdown, isStreaming]);
+  // The text the components below render (the throttled one), scanned for fence
+  // state: a closed diagram fence previews while the reply streams (#2105).
+  const fences = useMemo(() => (isStreaming ? scanFences(renderText) : []), [isStreaming, renderText]);
   // Thin extension point for paragraph clicks: when handlers are registered (extensions loaded) semantic blocks become clickable; without extensions paragraphs render as plain elements.
   const handlers = useParagraphClickHandlers();
   // Local file links carry a right-click menu (open / copy path / copy relative). One
@@ -183,25 +198,29 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
   }, [handlers]);
   // Stable renderer identities keep stateful blocks mounted across message hover updates.
   const components = useMemo<Components>(() => ({
-    code({ className, children, ...props }) {
+    code({ className, children, node, ...props }) {
       const lang = className?.replace("language-", "").toLowerCase() ?? "";
       const raw = String(children);
       const isBlock = className?.includes("language-") || raw.includes("\n");
       if (isBlock) {
+        // A fence whose closing line has arrived is finished even while the rest
+        // of the reply streams: its diagram previews instead of waiting (#2105).
+        const fence = fenceAtLine(fences, node?.position?.start?.line);
+        const diagramStreaming = fence?.closed ? false : isStreaming;
         if (lang === "mermaid") {
           return (
             <MermaidBlock
               code={raw.replace(/\n$/, "")}
-              isStreaming={isStreaming}
+              isStreaming={diagramStreaming}
               defaultPreview
             />
           );
         }
         if (lang === "svg") {
-          return <SvgBlock code={raw.replace(/\n$/, "")} isStreaming={isStreaming} />;
+          return <SvgBlock code={raw.replace(/\n$/, "")} isStreaming={diagramStreaming} />;
         }
         if (isPlantUmlLang(lang)) {
-          return <PlantUmlBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={isStreaming} />;
+          return <PlantUmlBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={diagramStreaming} />;
         }
         return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={isStreaming} messageRole={messageRole} cwd={cwd} sessionId={sessionId} messageId={messageId} />;      }
       return (
@@ -382,7 +401,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
         </div>
       );
     },
-  }), [cwd, isStreaming, onOpenFile, onNavigateLink, messageRole, clickTags, messageId, sessionId, fileMenuTrigger, hasClickHandlers]);
+  }), [cwd, isStreaming, fences, onOpenFile, onNavigateLink, messageRole, clickTags, messageId, sessionId, fileMenuTrigger, hasClickHandlers]);
 
   return (
     <div className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
