@@ -48,8 +48,9 @@ test("renders extension confirmation and options as markdown", () => {
 
 test("preserves title newlines like pi's TUI and keeps long titles from hiding the body", () => {
   const header = dialogSource.slice(dialogSource.indexOf('role="dialog"'), dialogSource.indexOf("{request.method === \"confirm\""));
-  // 合并适配：stripAnsi 后渲染
-  assert.match(header, /whiteSpace: "pre-wrap", overflowWrap: "anywhere"[^>]*\}\}>\{stripAnsi\(request\.title\)\}/); // 合并适配：属性顺序随合并调整
+  // Merge adaptation: the title is MarkdownBody now (keepTextLayout keeps pi's line
+  // breaks and indents; .extension-dialog-title in globals.css restores pre-wrap).
+  assert.match(header, /<MarkdownBody className="extension-dialog-title" keepTextLayout>\{stripAnsi\(request\.title\)\}<\/MarkdownBody>/);
   // cap on the header never resolves and a non-shrinkable header grows to its full text
   // height, pushing the option list and the footer past the dialog's overflow edge (#890).
   // The cap has to be viewport-based and the header has to be allowed to shrink and scroll.

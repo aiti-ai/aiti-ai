@@ -22,6 +22,17 @@
 
 开发隔离：`PI_WEB_DEV_DIST=1` 把默认根切到 `~/.pi/web-dev/*`，dev 实例不会加载或改动生产扩展集。显式 `PI_WEB_EXTENSIONS_DIR` / `PI_WEB_DATA_DIR` 始终优先。
 
+## 带网页卡片的插件
+
+这些插件在 Pi Web 里画成[网页卡片](./integrations.md#web-cards-for-extension-tools-and-commands)，在命令行的 pi 里仍是原来的 TUI。
+
+| 插件 | 显示什么 |
+| --- | --- |
+| `npm:@agegr/pi-ask-user` | AI 用卡片问你选择题。可以先试 `/ask-user-demo` |
+| `npm:@agegr/pi-tic-tac-toe` | `/tic-tac-toe`：和 AI 下井字棋的棋盘 |
+| `npm:@agegr/pi-buddy` | `/buddy`：右侧标签页里的 3D 机器人，跟着 AI 的状态动 |
+| `npm:pi-context-view` | `/context`：上下文用量，以及平时看不到的系统提示词、工具定义和注入内容 |
+| `npm:@quintinshaw/pi-dynamic-workflows` | `/workflows`：在右侧标签页里查看运行中和已保存的 workflow，以及各阶段和 agent 的结果 |
 ## 2. 包结构
 
 一个扩展就是普通 npm 包，带 `piWeb` 块：

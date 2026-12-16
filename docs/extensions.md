@@ -32,6 +32,17 @@ Development isolation: `PI_WEB_DEV_DIST=1` switches the default roots to `~/.pi/
 dev server never loads or mutates the production extension set. Explicit
 `PI_WEB_EXTENSIONS_DIR` / `PI_WEB_DATA_DIR` always win.
 
+## Plugins with web cards
+
+These plugins draw [web cards](./integrations.md#web-cards-for-extension-tools-and-commands) in Pi Web and keep their TUI in the pi command line.
+
+| Plugin | What it draws |
+| --- | --- |
+| `npm:@agegr/pi-ask-user` | The agent asks you multiple-choice questions in a card. Try `/ask-user-demo` |
+| `npm:@agegr/pi-tic-tac-toe` | `/tic-tac-toe`: a board you play against the agent |
+| `npm:@agegr/pi-buddy` | `/buddy`: a 3D robot in a tab on the right that follows the agent's activity |
+| `npm:pi-context-view` | `/context`: context usage and the hidden system prompt, tools and injections |
+| `npm:@quintinshaw/pi-dynamic-workflows` | `/workflows`: running and saved workflows in a tab on the right, with their phases and agent results |
 ## 2. Package shape
 
 An extension is an ordinary npm package with a `piWeb` block:

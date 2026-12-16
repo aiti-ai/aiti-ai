@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath, readSessionHeader } from "@/lib/session-reader";
-import { getOfflineSessionStats, startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
+import { getOfflineSessionStats, startRpcSession, getRpcSession, evictStaleRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { applyQueuedFlag, cancelCompactQueue, parkCompactIfBusy, type CompactQueueWrapper } from "@/lib/compact-queue";
 import { resolveAnySession, resolveAttachBySessionId, resolveDetachedSession, attachIfBridged, resolvePlaceholderSession, resolveExternalCompositeSession, openDetachedPreferred, prefersDetached, resolveProviderOwnedSession } from "@/lib/session";
@@ -118,6 +118,11 @@ export async function POST(
         via: "start",
       });
     }
+
+    // A command that writes hangs its entry off the wrapper's leaf, so a wrapper the file has
+    // moved past (the pi CLI appended to this session and quit) must go first: it would orphan
+    // what the CLI wrote since, and the page would regress to the point it last wrote (#2075).
+    evictStaleRpcSession(id, body.type);
 
     const filePath = await resolveSessionPath(id);
 

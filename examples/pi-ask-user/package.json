@@ -1,7 +1,7 @@
 {
   "name": "@aiti-ai/pi-ask-user",
   "version": "0.1.3",
-  "description": "An ask_user tool for pi: up to four multiple-choice questions, drawn as a card in Pi Web, with an optional note below the choices",
+  "description": "An ask_user tool for pi: the model asks up to four multiple-choice questions, in the terminal, RPC hosts, and Pi Web, with an optional note below the choices",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -25,6 +25,8 @@
     "extension.ts",
     "questionnaire.ts",
     "answers.ts",
+    "dialogs.ts",
+    "render.ts",
     "first-run.ts",
     "web"
   ],

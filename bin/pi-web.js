@@ -244,6 +244,9 @@ async function startServer({ port, hostname, openBrowser }) {
   // Nothing is sent over the IPC channel: the OS closes it however this
   // launcher ends, SIGKILL included, and the server then shuts itself down
   // instead of running on with nobody to stop it (lib/server-process.ts).
+  // windowsHide: a launcher without a console (pm2, a Scheduled Task) would
+  // otherwise give the server a visible console window of its own, and closing
+  // it kills the server. Started from a terminal, the server still shares it.
   const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
     windowsHide: true,
     cwd: pkgDir,
@@ -253,6 +256,7 @@ async function startServer({ port, hostname, openBrowser }) {
     // other launch methods, so injecting it explicitly is safer than relying on
     // cwd semantics.
     env: { ...windowsUserEnvBaseline(), PI_WEB_HOSTNAME: hostname, PI_WEB_PKG_DIR: pkgDir, PI_WEB_LAUNCHER_IPC: "1" },
+    windowsHide: true,
   });
   wireChildProcessLifecycle(child);
 

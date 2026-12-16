@@ -7,13 +7,13 @@
 type QuestionOption = { label: string; description?: string; preview?: string };
 type Question = { question: string; header?: string; options: QuestionOption[]; multiSelect?: boolean };
 type Answer = { selected: string[]; other?: string };
-type Details = { questions?: Question[]; answers?: Answer[] | null; note?: string };
+type Details = { questions?: Question[]; answers?: Answer[] | null; notShown?: boolean; note?: string };
 
 type Card = {
   el: HTMLElement;
   tool: {
     toolCallId: string;
-    args: { questions?: Question[] } | undefined;
+    args: { questions?: Question[] | string } | undefined;
     status: "running" | "done" | "error";
     result?: { content?: unknown; details?: unknown };
   };
@@ -52,14 +52,14 @@ const CSS = `
 .mark::after { content: ""; position: absolute; transform: scale(0); transition: transform 140ms ease-out; }
 .radio .mark::after { inset: 3px; border-radius: 50%; background: var(--accent-contrast, #fff); }
 .check .mark::after { left: 4px; top: 1px; width: 4px; height: 8px; border: solid var(--accent-contrast, #fff); border-width: 0 2px 2px 0; transform: rotate(45deg) scale(0); }
-.option[aria-checked="true"] .mark { border-color: var(--accent); background: var(--accent); }
+[aria-checked="true"] > .mark { border-color: var(--accent); background: var(--accent); }
 .radio[aria-checked="true"] .mark::after { transform: scale(1); }
 .check[aria-checked="true"] .mark::after { transform: rotate(45deg) scale(1); }
 .text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
 .label { font-weight: 500; }
 .description { color: var(--text-muted); font-size: 12px; }
 .key { flex: none; min-width: 18px; text-align: center; font-family: var(--card-mono); font-size: 11px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 4px; margin-top: 1px; }
-.other-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; margin-top: 4px; width: 100%; box-sizing: border-box; }
+.other-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; margin-top: 4px; width: 100%; box-sizing: border-box; display: block; resize: none; overflow-y: hidden; line-height: 1.45; }
 .preview { margin: 0; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-family: var(--card-mono); font-size: 12px; line-height: 1.45; white-space: pre; overflow: auto; max-height: 320px; color: var(--text); }
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hint { color: var(--text-dim); font-size: 11px; margin-right: auto; }
@@ -70,17 +70,14 @@ const CSS = `
 .button.primary:hover:not(:disabled) { background: var(--accent-hover, var(--accent)); }
 .button:disabled { opacity: 0.45; cursor: default; }
 @media (hover: none) { .key, .hint { display: none; } .bar .button { flex: 1; padding: 8px 14px; } }
-.summary summary { cursor: pointer; color: var(--text-muted); list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; }
-.summary summary::-webkit-details-marker { display: none; }
-.summary summary .state { grid-column: 1; color: var(--success, var(--accent)); font-weight: 600; }
-.summary .answers { grid-column: 2; min-width: 0; }
-.summary .note-badge { grid-column: 2; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.summary summary b { color: var(--text); font-weight: 500; }
-.summary dl { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--border); animation: enter 160ms ease-out; }
-.summary dt { color: var(--text-muted); font-size: 12px; }
-.summary dd { margin: 0 0 6px; }
-.declined { display: flex; gap: 8px; color: var(--text-muted); }
+.declined { display: flex; gap: 8px; color: var(--text-muted); margin-bottom: 8px; }
 .declined .state { color: var(--text-dim); font-weight: 600; }
+.review { display: flex; flex-direction: column; gap: 12px; }
+.review-item { display: flex; flex-direction: column; gap: 4px; }
+.review-option { display: flex; gap: 10px; align-items: flex-start; padding: 0 10px; color: var(--text-muted); }
+.review-option[aria-checked="true"] { color: var(--text); }
+.review-option[aria-checked="true"] .label { font-weight: 600; }
+.review-own { white-space: pre-wrap; }
 .asked-wrap { display: flex; flex-direction: column; gap: 4px; }
 .asked { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border); }
 .asked dt { color: var(--text-muted); font-size: 12px; }
@@ -90,9 +87,12 @@ const CSS = `
 .note-label { color: var(--text-muted); font-size: 11px; }
 .note-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.5; resize: vertical; min-height: 46px; }
 .note-input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-@media (prefers-reduced-motion: reduce) { .ask *, .summary * { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .ask * { animation: none !important; transition: none !important; } }
 `;
 
+const OTHER_KEY_LABEL = "Other";
+/** The own-answer field's tallest, in pixels; longer text scrolls inside it. */
+const MAX_FIELD_HEIGHT = 200;
 const MAX_NOTE_CHARS = 2000;
 
 /** UI strings: zh* locales read the Chinese table, anything else the English one. */
@@ -106,10 +106,11 @@ const STRINGS = {
     notePlaceholder: "Add context, adjust what the options mean, or answer beyond them…",
     notesLabel: "Notes",
     declined: "Declined",
+    notShown: "Not shown: no interactive UI.",
     couldNotAsk: "The questions could not be asked.",
     noQuestions: "No questions.",
-    keysSingle: "1–9 pick · Esc cancel",
-    keysMulti: "1–9 pick · ←→ questions · Esc cancel",
+    keysSingle: "Press 1–{n} to choose · Esc to cancel",
+    keysMulti: "Press 1–{n} to choose · ← → between questions · Esc to cancel",
   },
   zh: {
     other: "其他",
@@ -120,10 +121,11 @@ const STRINGS = {
     notePlaceholder: "补充上下文、修正选项含义，或写出选项之外的回答…",
     notesLabel: "补充说明",
     declined: "已取消",
+    notShown: "未展示：没有交互界面。",
     couldNotAsk: "问题未能送达。",
     noQuestions: "没有问题。",
-    keysSingle: "1–9 选择 · Esc 取消",
-    keysMulti: "1–9 选择 · ←→ 切题 · Esc 取消",
+    keysSingle: "按 1–{n} 选择 · Esc 取消",
+    keysMulti: "按 1–{n} 选择 · ←→ 切题 · Esc 取消",
   },
 } as const;
 
@@ -142,15 +144,27 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 
 function questionsOf(card: Card): Question[] {
   const details = card.tool.result?.details as Details | undefined;
-  const questions = details?.questions ?? card.tool.args?.questions;
-  return Array.isArray(questions) ? questions : [];
+  let questions: unknown = details?.questions ?? card.tool.args?.questions;
+  // Some models send the list as a JSON string; the extension decodes it the same way.
+  if (typeof questions === "string") {
+    try {
+      questions = JSON.parse(questions);
+    } catch {
+      questions = [];
+    }
+  }
+  return Array.isArray(questions) ? (questions as Question[]).map((question) => ({ ...question, options: optionsOf(question.options) })) : [];
 }
 
-function answerText(answer: Answer | undefined): string {
-  if (!answer) return "—";
-  const parts = answer.selected.slice();
-  if (answer.other) parts.push(`“${answer.other}”`);
-  return parts.join(", ");
+function optionsOf(options: unknown): QuestionOption[] {
+  if (typeof options === "string") {
+    try {
+      options = JSON.parse(options);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(options) ? options : [];
 }
 
 export default function askUserCard(initial: Card) {
@@ -164,8 +178,6 @@ export default function askUserCard(initial: Card) {
   // The option whose preview shows: the focused or hovered one, else the picked one.
   let previewIndex: number | null = null;
   let focusAfterRender: number | null = null;
-  // Kept across updates, which redraw the card: an expanded summary stays expanded.
-  let summaryOpen = false;
   // The question last drawn, so a redraw of the same one does not ease in again.
   let shownTab = -1;
 
@@ -237,8 +249,15 @@ export default function askUserCard(initial: Card) {
       card.el.replaceChildren(wrap);
       return;
     }
+    if (!given && details?.notShown) {
+      card.el.replaceChildren(el("div", "muted", STR.notShown));
+      return;
+    }
     // No answers: the person declined, or the request never reached them. The questions stay on
     // the card — a bare "declined" line hides what was actually asked.
+    // Every question with all its options and the ones picked, so what was asked stays readable
+    // after the answer. Pi Web folds the card itself, so nothing here folds again.
+    const root = el("div");
     if (!given) {
       const wrap = el("div", "asked-wrap");
       const declined = el("div", "declined");
@@ -248,28 +267,37 @@ export default function askUserCard(initial: Card) {
       card.el.replaceChildren(wrap);
       return;
     }
-    const box = el("details", "summary");
-    box.open = summaryOpen;
-    box.ontoggle = () => { summaryOpen = box.open; };
-    const line = el("summary");
-    const answersLine = el("span", "answers");
+    // The rows of the question as it was asked, the same marks (round for one pick, square for
+    // several), filled where picked: the card's two states read as one card.
+    const list = el("div", "review");
     questions.forEach((question, i) => {
-      if (i > 0) answersLine.append(" · ");
-      answersLine.append(`${question.header ?? `Q${i + 1}`}: `, el("b", undefined, answerText(given[i])));
+      const answer = given?.[i];
+      const item = el("div", "review-item");
+      item.append(el("p", "question", question.question));
+      const row = (label: string, checked: boolean, own?: string) => {
+        const line = el("div", `review-option ${question.multiSelect ? "check" : "radio"}`);
+        line.setAttribute("role", question.multiSelect ? "checkbox" : "radio");
+        line.setAttribute("aria-checked", String(checked));
+        line.setAttribute("aria-disabled", "true");
+        const text = el("span", "text");
+        text.append(el("span", "label", label));
+        if (own) text.append(el("span", "review-own", own));
+        line.append(el("span", "mark"), text);
+        item.append(line);
+      };
+      for (const option of question.options) row(option.label, !!answer?.selected.includes(option.label));
+      // Own words sit under "Other", as they were written in the field there.
+      if (answer?.other) row(OTHER_KEY_LABEL, true, answer.other);
+      list.append(item);
     });
-    line.append(el("span", "state", "✓"), answersLine);
-    // The note rides the collapsed line too: a recap that hid it read as "my note was lost".
+    root.append(list);
+    // The note is part of the recap: a summary that hid it read as "my note was lost".
     if (details?.note) {
-      const preview = details.note.length > 60 ? `${details.note.slice(0, 60)}…` : details.note;
-      const badge = el("span", "note-badge", `📝 ${preview}`);
-      badge.title = details.note;
-      line.append(badge);
+      const noteList = el("dl", "asked");
+      noteList.append(el("dt", undefined, STR.notesLabel), el("dd", undefined, details.note));
+      root.append(noteList);
     }
-    const list = el("dl");
-    questions.forEach((question, i) => list.append(el("dt", undefined, question.question), el("dd", undefined, answerText(given[i]))));
-    if (details?.note) list.append(el("dt", undefined, STR.notesLabel), el("dd", undefined, details.note));
-    box.append(line, list);
-    card.el.replaceChildren(box);
+    card.el.replaceChildren(root);
   }
 
   /** The questions and their options, for a card that has no answers to show. */
@@ -350,13 +378,25 @@ export default function askUserCard(initial: Card) {
     otherRow.setAttribute("aria-checked", String(other[tab].trim() !== ""));
     const otherText = el("span", "text");
     otherText.append(el("span", "label", STR.other));
-    const input = el("input", "other-input");
-    input.type = "text";
+    // Several lines are allowed: Shift+Enter starts a new one, Enter moves on or submits.
+    const input = el("textarea", "other-input");
+    input.rows = 1;
     input.placeholder = STR.otherPlaceholder;
     input.maxLength = 2000;
     input.value = other[tab];
     input.dataset.index = String(question.options.length);
+    // Grows with its lines up to a limit, then scrolls. The border counts in its height
+    // (border-box), and scrollHeight leaves it out, so it is added back: without it one line
+    // overflows by the border's 2px and shows a scrollbar.
+    const fit = () => {
+      input.style.height = "auto";
+      const border = input.offsetHeight - input.clientHeight;
+      const height = input.scrollHeight + border;
+      input.style.height = `${Math.min(height, MAX_FIELD_HEIGHT)}px`;
+      input.style.overflowY = height > MAX_FIELD_HEIGHT ? "auto" : "hidden";
+    };
     input.oninput = () => {
+      fit();
       const before = answered(tab);
       setOther(input.value);
       otherRow.setAttribute("aria-checked", String(input.value.trim() !== ""));
@@ -366,6 +406,7 @@ export default function askUserCard(initial: Card) {
       if (before !== answered(tab)) updateBar();
     };
     otherText.append(input);
+    requestAnimationFrame(fit);
     otherRow.append(el("span", "mark"), otherText, el("span", "key", String(question.options.length + 1)));
     options.append(otherRow);
 
@@ -402,7 +443,8 @@ export default function askUserCard(initial: Card) {
     root.append(noteWrap);
 
     const bar = el("div", "bar");
-    const keys = questions.length > 1 ? STR.keysMulti : STR.keysSingle;
+    // The number keys are the ones on the rows above: the options, then Other.
+    const keys = (questions.length > 1 ? STR.keysMulti : STR.keysSingle).replace("{n}", String(question.options.length + 1));
     bar.append(el("span", "hint", keys));
     const cancel = el("button", "button", STR.cancel);
     cancel.type = "button";
@@ -440,9 +482,11 @@ export default function askUserCard(initial: Card) {
 
   function onKey(event: KeyboardEvent) {
     if (!card.waiting || card.tool.result || questions.length === 0) return;
-    const tag = (event.target as HTMLElement | null)?.tagName;
-    const inInput = tag === "INPUT";
-    const inNote = tag === "TEXTAREA";
+    // Enter that confirms an IME composition (Chinese, Japanese, …) is the input method's, not ours.
+    if (event.isComposing || event.keyCode === 229) return;
+    const target = event.target as HTMLElement | null;
+    const inInput = target?.tagName === "TEXTAREA" && !target.classList.contains("note-input");
+    const inNote = target?.classList.contains("note-input") ?? false;
     if (event.key === "Escape") {
       event.preventDefault();
       if (inInput || inNote) (event.target as HTMLElement).blur();
@@ -450,6 +494,7 @@ export default function askUserCard(initial: Card) {
       return;
     }
     // Plain Enter keeps its newline inside the note; Ctrl/Cmd+Enter submits from anywhere.
+    if (event.key === "Enter" && inInput && event.shiftKey) return;
     if (event.key === "Enter" && (inInput || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (complete()) submit();
@@ -476,7 +521,7 @@ export default function askUserCard(initial: Card) {
     if (Number.isInteger(digit) && digit >= 1 && digit <= question.options.length + 1) {
       event.preventDefault();
       if (digit <= question.options.length) pick(digit - 1);
-      else card.el.querySelector<HTMLInputElement>(".other-input")?.focus();
+      else card.el.querySelector<HTMLTextAreaElement>(".other-input")?.focus();
     }
   }
 

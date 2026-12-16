@@ -97,6 +97,7 @@ import type { ToolPreset } from "@/lib/tool-presets";
 // while a phone keyboard is open (hooks/useViewportHeight).
 import { COMPOSER_MAX_HEIGHT } from "@/lib/composer-textarea.ts";
 import { SelectorRow } from "./SelectorRow.tsx";
+import { showCompletionMenu } from "@/lib/composer-menus.ts";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector.tsx";
 
 import { filterModelOptions } from "./ModelSelector.tsx";
@@ -995,7 +996,7 @@ function FallbackQueueRow({ kind, text, hasImages }: { kind: "steer" | "follow-u
         {kind === "steer" ? t("chat.steer") : t("chat.followUp")}
       </span>
       <QueueAttachIcons hasImages={hasImages} imageTitle={t("chat.queueHasImages")} fileTitle={t("chat.queueHasFiles")} />
-      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text}</span>
+      <span dir="auto" style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{text}</span>
     </div>
   );
 }
@@ -3055,15 +3056,20 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!ta) return;
     // Shift+Enter on desktop, Enter on mobile keyboards: every newline the
     // textarea inserts arrives here, while IME confirmations and sends do not.
+    // The new item and the numbers it shifts further down are one undoable edit.
     const continueList = (event: InputEvent) => {
-      if (event.inputType !== "insertLineBreak" || event.isComposing) return;
-      const edit = getMarkdownListContinuation(ta.value, ta.selectionStart, ta.selectionEnd);
+      if (event.inputType !== "insertLineBreak" || !event.cancelable || event.defaultPrevented) return;
+      if (event.isComposing || isComposingRef.current) return;
+      const { selectionStart, selectionEnd } = ta;
+      const edit = getMarkdownListContinuation(ta.value, selectionStart, selectionEnd);
       if (!edit) return;
-      event.preventDefault();
       ta.setSelectionRange(edit.start, edit.end);
-      // insertText keeps the edit on the native undo stack and fires the input
-      // event that updates the controlled value.
-      document.execCommand(edit.text ? "insertText" : "delete", false, edit.text);
+      if (!document.execCommand(edit.text ? "insertText" : "delete", false, edit.text)) {
+        ta.setSelectionRange(selectionStart, selectionEnd);
+        return; // The browser can still perform the original edit.
+      }
+      event.preventDefault();
+      ta.setSelectionRange(edit.caret, edit.caret);
     };
     ta.addEventListener("beforeinput", continueList);
     return () => ta.removeEventListener("beforeinput", continueList);
@@ -3294,8 +3300,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     groups: groupedSlashCommands,
   } = buildSlashCommandLayout(filteredSlashCommands, skillDormancy, slashQuery ?? "");
   const {
-    open: slashMenuOpen, index: slashActiveIndex, select: setSlashActiveIndex, close: closeSlashMenu,
+    open: slashTokenOpen, index: slashActiveIndex, select: setSlashActiveIndex, close: closeSlashMenu,
   } = useTokenMenu(slashQuery, displayedSlashCommands.length);
+  const slashMenuOpen = slashTokenOpen && showCompletionMenu(slashQuery, displayedSlashCommands.length, slashCommandsLoading);
 
   const slashCommandCountLabel = filteredSlashCommands.length === 1
     ? t(slashQuery ? "chat.match" : "chat.command")
@@ -4400,7 +4407,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // palette opens, so toggles made in the skills panel are reflected on the
   // next open. Failures degrade silently to the unannotated palette.
   useEffect(() => {
-    if (!slashMenuOpen || !cwd) return;
+    if (!slashTokenOpen || !cwd) return;
     const requestCwd = cwd;
     let cancelled = false;
     setSkillDormancyState({ cwd: requestCwd, values: {} });
@@ -4425,7 +4432,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     return () => {
       cancelled = true;
     };
-  }, [slashMenuOpen, cwd]);
+  }, [slashTokenOpen, cwd]);
 
   useEffect(() => {
     slashItemRefs.current.length = displayedSlashCommands.length;
@@ -5076,7 +5083,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-dim)", paddingTop: 1 }}>
                         {index + 1}
                       </span>
-                      <span style={{ minWidth: 0, display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden", overflowWrap: "anywhere" }}>
+                      <span style={{ minWidth: 0, display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden", overflowWrap: "anywhere", unicodeBidi: "plaintext", textAlign: "start" }}>
                         {item}
                       </span>
                     </button>
@@ -5614,7 +5621,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               // 30px for the content-only × single button when not; none when
               // neither) — keeps text from flowing under the buttons
               paddingRight: isMobile ? 34 : composerAffixExtCount > 0 ? 62 : hasContent ? 30 : undefined,
-              overflow: "auto",
+              // A phone keeps scrolling past its cap; the desktop box grows to its cap
+              // and hides the overflow (Safari draws a horizontal bar otherwise).
+              ...(isMobile ? { overflow: "auto" } : { overflowX: "hidden", overflowY: "hidden" }),
             }}
           />
           {/* Collapsed-state composerAffix (🎤 voice, registered by an extension):

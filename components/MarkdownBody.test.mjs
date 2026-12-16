@@ -10,6 +10,8 @@ const jiti = createJiti(import.meta.url, {
   tsconfigPaths: true,
 });
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
+const { cacheMermaidSvg, clearMermaidSvgCache, mermaidSvgCacheKey } = await jiti.import("./MermaidBlock.tsx");
+const { loadPrismLanguage } = await jiti.import("@/lib/prism-languages");
 // Import through the same alias the component uses: jiti keeps relative and
 // alias specifiers in separate module instances, and loadMathPlugins() only
 // primes the instance MarkdownBody reads from.
@@ -287,13 +289,9 @@ test("previews completed Mermaid diagrams by default", () => {
   assert.doesNotMatch(html, /A --&gt; B/);
 });
 
-test("keeps Mermaid source visible while the response is streaming", () => {
-  const html = renderMarkdown("```mermaid\ngraph TD\n  A --> B\n```", { isStreaming: true });
-
-  assert.doesNotMatch(html, /mermaid-block-loading/);
-  assert.match(html, />Preview</);
-  assert.match(html, /A --&gt; B/);
-});
+// [fork] Upstream's per-block streaming fences (#2105) are not part of the fork's MarkdownBody:
+// it re-parses the whole reply on a 200ms throttle instead of splitting blocks, so its diagram
+// previews carry no closed/open fence distinction. The throttle is pinned elsewhere.
 
 test("renders data: image markdown with src intact (file-editor extension viewer entry)", () => {
   const gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -554,3 +552,5 @@ test("renders bracket display math inside a blockquote", () => {
   assert.match(html, /class="katex-display"/);
   assert.doesNotMatch(html, /katex-error/);
 });
+
+// [fork] See above: the closed-fence preview (#2105) belongs to upstream's block-splitting path.
