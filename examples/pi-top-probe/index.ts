@@ -13,14 +13,6 @@ import { readFileSync, readdirSync } from "node:fs";
 const BLOCKS = ["█", "▓", "▒", "░"];
 const SPARK = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
-function readCpu(): { total: number; idle: number } {
-  const line = readFileSync("/proc/stat", "utf8").split("\n")[0] ?? "";
-  const n = line.trim().split(/\s+/).slice(1).map(Number);
-  const total = n.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
-  const idle = (n[3] ?? 0) + (n[4] ?? 0);
-  return { total, idle };
-}
-
 function readPerCore(): string[] {
   const lines = readFileSync("/proc/stat", "utf8").split("\n").filter((l) => /^cpu\d+ /.test(l));
   return lines.map((l) => l.trim().split(/\s+/)[0].replace("cpu", ""));

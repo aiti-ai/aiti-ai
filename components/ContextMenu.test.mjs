@@ -9,7 +9,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { ContextMenu, useContextMenu, useContextMenuTrigger } = await jiti.import("./ContextMenu.tsx");
+const { ContextMenu } = await jiti.import("./ContextMenu.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const source = await readFile(new URL("./ContextMenu.tsx", import.meta.url), "utf8");
 const h = React.createElement;

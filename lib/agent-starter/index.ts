@@ -70,7 +70,7 @@ export type AgentStarters = {
 declare global {
   // globalThis: Next.js dev/HMR loads several module copies; the starters must
   // be one instance (same rationale as __sessionProviders).
-  // eslint-disable-next-line no-var
+
   var __agentStarters: Promise<AgentStarters> | undefined;
   var __agentStartersPruned: boolean | undefined;
 }

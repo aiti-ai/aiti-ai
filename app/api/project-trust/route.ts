@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type {
-  ProjectMcpListing,
   ProjectTrustResponse,
   ProjectTrustUnreadableResponse,
 } from "@/lib/api-types";

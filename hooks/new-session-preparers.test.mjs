@@ -6,7 +6,6 @@ import { runNewSessionPreparers } from "./new-session-preparers.ts";
 // the preparer pipeline is the extension execution seam before the ensureNewSession
 // POST — ordering, chained cwd rewriting, abort cancellation.
 
-const ctx = (cwd) => ({ cwd });
 
 test("returns the target cwd unchanged when there is no preparer", async () => {
   assert.deepEqual(await runNewSessionPreparers(undefined, "/repo"), { cwd: "/repo" });

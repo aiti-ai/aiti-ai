@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useCallback, useState, useRef, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useState, useRef, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody.tsx";
 import { SessionReferenceBlock } from "./SessionReferenceBlock.tsx";
@@ -15,11 +15,11 @@ import { fmtMoney, useMoneySynced } from "@/lib/money";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, getThinkingTailPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, splitThinkingPieces } from "@/lib/message-display";
+import { getAssistantErrorMessage, getThinkingPreview, getThinkingTailPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock } from "@/lib/message-display";
 import { imageSrc } from "@/lib/image-content";
 import { stripAnsi } from "@/lib/ansi";
 import { sliceText } from "@/lib/text-cut";
-import { formatTurnDuration, recordedMs } from "@/lib/turn-duration";
+import { recordedMs } from "@/lib/turn-duration";
 import { toolClockMs, type ToolClock, type ToolClocks } from "@/lib/tool-clock";
 import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffFile, type SplitDiffGap, type UnifiedDiffLine } from "@/lib/patch";
 import { editPreviewFile } from "@/lib/edit-preview";
@@ -42,8 +42,7 @@ import { toolFieldsOfInput, toolInputPreview, type ToolField } from "@/lib/tool-
 import { parseStreamingJson } from "@earendil-works/pi-ai/utils/json-parse";
 import { mcpToolLabel, prettyMcpResultText } from "@/lib/mcp-tool-display";
 import { streamRateKey, streamRateStart, streamTokensPerSecond, type StreamRateStart } from "@/lib/stream-token-rate";
-import { formatNoticeTokens, getTranscriptNotices } from "@/lib/transcript-notices";
-import { TRANSCRIPT_NOTICE_WARNING_COLOR, transcriptNoticeText } from "@/components/TranscriptNotices";
+import { TRANSCRIPT_NOTICE_WARNING_COLOR } from "@/components/TranscriptNotices";
 import type {
   AgentMessage,
   UserMessage,
@@ -60,7 +59,6 @@ import type {
 import { isRecord } from "@/lib/is-record";
 import { errorMessage } from "@/lib/errors";
 
-type Translate = ReturnType<typeof useI18n>["t"];
 
 // CJK chars ~1 token each (GLM/DeepSeek/GPT-o200k); other chars ~4 chars/token.
 const CJK_PATTERN = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{2fa1f}\uac00-\ud7af]/u;
@@ -2344,7 +2342,6 @@ function CompactionMessageView({ message }: { message: CustomMessage }) {
   const time = formatTime(message.timestamp);
   const tokensBefore = (message.details as { tokensBefore?: unknown } | undefined)?.tokensBefore;
   // pi's notices.compactionCosts (#1265): what the compaction billed, in its card.
-  const costNotice = getTranscriptNotices(message).find((notice) => notice.kind === "summary_cost" && notice.source === "compaction");
 
   return (
     <div style={{ marginBottom: 16 }}>

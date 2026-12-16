@@ -18,8 +18,7 @@ test.after(() => {
 });
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true });
-const { GET, POST } = await jiti.import("./[...path]/route.ts");
-const { encodeFilePathForApi } = await jiti.import("../../../lib/file-paths.ts");
+const { POST } = await jiti.import("./[...path]/route.ts");
 const { NextRequest } = await jiti.import("next/server");
 
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");

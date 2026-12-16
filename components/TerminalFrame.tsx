@@ -127,7 +127,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       const height = Math.ceil(Math.max(renderedHeight, 1)) + FRAME_PADDING_Y + 2;
       return previous.height === height ? previous : { ...previous, height };
     });
-  }, []);
+  }, [hostRef]);
 
   return { fontSize, box, report };
 }

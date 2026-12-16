@@ -210,22 +210,22 @@ function postProcessUniversal(appDir) {
   let pdbs = 0;
   let extLocks = 0;
   walk(nm, (p) => {
-    if (p.endsWith(".map")) (rmFile(p), maps++);
-    else if (p.endsWith(".pdb")) (rmFile(p), pdbs++);
-    else if (p.endsWith(".d.ts") || p.endsWith(".d.mts") || p.endsWith(".d.cts")) (rmFile(p), dtypes++);
-    else if (p.startsWith(join(nm, "next")) && p.endsWith(".dev.js")) (rmFile(p), devJs++);
+    if (p.endsWith(".map")) { rmFile(p); maps++; }
+    else if (p.endsWith(".pdb")) { rmFile(p); pdbs++; }
+    else if (p.endsWith(".d.ts") || p.endsWith(".d.mts") || p.endsWith(".d.cts")) { rmFile(p); dtypes++; }
+    else if (p.startsWith(join(nm, "next")) && p.endsWith(".dev.js")) { rmFile(p); devJs++; }
   });
   walk(join(appDir, ".next"), (p) => {
-    if (p.endsWith(".map")) (rmFile(p), maps++);
+    if (p.endsWith(".map")) { rmFile(p); maps++; }
   });
   // extensions subtree: same sourcemap/pdb pruning, plus the sprawling dev-time
   // lock files (nothing reads them at runtime — install reconcile parses
   // package.json declarations). The archive-root package-lock.json is the
   // reconcile input and must stay, so only prune inside the extensions subtree.
   walk(join(appDir, "extensions"), (p) => {
-    if (p.endsWith(".map")) (rmFile(p), maps++);
-    else if (p.endsWith(".pdb")) (rmFile(p), pdbs++);
-    else if (p.endsWith("package-lock.json")) (rmFile(p), extLocks++);
+    if (p.endsWith(".map")) { rmFile(p); maps++; }
+    else if (p.endsWith(".pdb")) { rmFile(p); pdbs++; }
+    else if (p.endsWith("package-lock.json")) { rmFile(p); extLocks++; }
   });
   rmTree("@types");
   rmTree("undici-types");

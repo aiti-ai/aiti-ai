@@ -6,11 +6,11 @@
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import path from "path";
-import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, type ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { bundledPiPluginPaths } from "./pi-plugins.ts";
+import { getAgentDir, SessionManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+
 import { randomUUID } from "crypto";
-import type { JournalEntry } from "./running-journal.ts";
-import { recordRunningEntries } from "./running-journal.ts";
+
+
 import { deriveRunOutcome, type SessionLastRun } from "./run-outcome.ts";
 import { noteProviderNetworkFailure } from "./server-internet.ts";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments.ts";
 import { EXTENSION_REPORTED_CODE } from "./agent-client.ts";
 import { cwdMissingError } from "./missing-cwd.ts";
-import { llamaCppExtension } from "./pi-sdk-internals.ts";
+
 import {
   createQueueEntry,
   loadQueueFile,
@@ -34,96 +34,60 @@ import {
 import { invalidateModelsCache } from "./models-cache.ts";
 import { invalidateModelRuntimeWithExtensions } from "./model-runtime.ts";
 import { hasLiveDetachedRuns } from "./subagent-detached.ts";
-import { resolveVisibleModels, selectInitialModelScope } from "./model-scope.ts";
-import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models.ts";
+
+import { findDeferredModel } from "./deferred-provider-models.ts";
 import { isBlockingExtensionUiRequest } from "./extension-ui-queue.ts";
-import {
-  createProjectCommandBashExtension,
-  createProjectCommandBashOperations,
-  createProjectCommandPowerShellExtension,
-  preferUserBashExtension,
-  preferUserPowerShellExtension,
-} from "./project-command-env.ts";
-import { disableConflictingExtensions } from "./ext-conflicts.ts";
+import { createProjectCommandBashOperations } from "./project-command-env.ts";
+
 import { queryProviderQuotaSnapshot } from "./session/provider-quota.ts";
-import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
+import { cacheSessionPath, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
-import { computeSessionStats } from "./session-stats.ts";
-import { computeSessionTotalActiveMs, computeLiveSessionTotalActiveMs } from "./session-timing.ts";
-import { realPathOrResolved } from "./paths.ts";
-import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust.ts";
-import { notifySessionComplete } from "./web-push.ts";
+
+import { computeLiveSessionTotalActiveMs } from "./session-timing.ts";
+
+import { getProjectTrustStatus } from "./project-trust.ts";
+
 import { notifySessionCreated } from "./session-created-notify.ts";
 import { hasActiveSessionLivenessProvider } from "./session-liveness.ts";
-import type { SlashCommandInfo, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionLike, ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
-import type {
-  ExtensionUiRequest,
-  ExtensionUiResponse,
-  ExtensionWidgetItem,
-  WebCardOnRequest,
-  SessionEntry,
-  SessionInfo,
-  SessionMessageEntry,
-  SubagentSessionStatus,
-} from "./types.ts";
+import type { ExtensionUiRequest, ExtensionUiResponse, SessionEntry, SessionMessageEntry } from "./types.ts";
 import { getRegistry as getExtRegistry } from "./ext/registry.ts";
 import type { AgentSessionInfo } from "./ext/types.ts";
-import { listProviders } from "./session/providers.ts";
-import { BridgeOccupiedError } from "./session/types.ts";
-import { getWrapperStarter } from "./agent-starter/index.ts";
+
+
+
 import { WebPluginHost } from "./web-plugins.ts";
+
 import {
-  createSubagentExtension,
-  preferPiWebSubagentExtension,
-} from "./subagent-extension.ts";
-import {
-  listSubagentProfiles,
-  hasSubagentResourceSnapshot,
-  readSubagentParentSessionId,
-  readSubagentRun,
   readSubagentSessionResources,
-  settleOrphanedSubagentStatus,
-  configuredPackageRoots,
-  subagentExtensionLoaderOptions,
-  subagentToolOptions,
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents.ts";
-import {
-  hasSideMetadata,
-  readSideRelation,
-  sideExecutableToolNames,
-  sideRequestToolNames,
-} from "./side-session.ts";
+import { hasSideMetadata } from "./side-session.ts";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family.ts";
-import { createSideChatToolPolicyExtension } from "./side-tool-policy.ts";
+
 import { refusal } from "./errors.ts";
-import { readSessionLifecycles, recordSessionClosed, recordSessionStart } from "./rpc-session-lifecycle.ts";
+import { recordSessionClosed, recordSessionStart } from "./rpc-session-lifecycle.ts";
 import type { AnyAgentEvent, ServerAgentEvent } from "./agent-event-wire.ts";
-import { subagentPromptLoaderOptions } from "./subagent-prompt.ts";
-import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime.ts";
-import { isBuiltInSubagentsEnabled } from "./subagent-settings.ts";
+
+import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime.ts";
+
 import { resolveShellTools } from "./powershell-settings.ts";
-import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only.ts";
-import { createExactSystemPromptExtension } from "./exact-system-prompt.ts";
-import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions.ts";
+
+
+
 import type { McpHost } from "./mcp-host.ts";
-import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types.ts";
+import type { DebugMcpHost, DebugWrapperSnapshot } from "./debug-types.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ExtensionUiHost } from "./extension-ui-host.ts";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts";
-import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy.ts";
-import { createSubagentSkillsBinding } from "./subagent-skills.ts";
+
+
 import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire.ts";
 import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues.ts";
 import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server.ts";
-import {
-  appendClearedSessionToolSelection,
-  appendSessionToolSelection,
-  readSessionToolSelection,
-  validateSessionToolSelection,
-} from "./session-tool-selection.ts";
-import { isThinkingLevel } from "./thinking-levels.ts";
+import { readSessionToolSelection } from "./session-tool-selection.ts";
+
 
 // ============================================================================
 // Types
@@ -162,28 +126,6 @@ type RecalledPrompts = {
 /** `sessionName`: the live session's own title (its newest `session_info`), read without a disk scan; `outcome`: the fork's run outcome for the completion push. */
 type AgentRunCompleteListener = (sessionId: string, sessionName: string | undefined, outcome?: SessionLastRun) => void;
 
-type CustomUiComponent = {
-  render: (width: number) => string[];
-  handleInput?: (data: string) => void;
-  dispose?: () => void;
-  invalidate?: () => void;
-};
-
-type ExtensionWidgetComponent = {
-  render: (width: number) => unknown;
-  dispose?: () => void;
-};
-
-type ActiveExtensionWidget = {
-  key: string;
-  component: ExtensionWidgetComponent;
-  placement: "aboveEditor" | "belowEditor";
-  generation: number;
-  clearEmitted: boolean;
-  rendered: boolean;
-};
-
-
 /**
  * The extension command whose handler is running, set around pi's `prompt()` for a command.
  * A card its `custom()` claims is read from that command's extension folder, and one placed
@@ -192,14 +134,6 @@ type ActiveExtensionWidget = {
  */
 type CommandPromptScope = { wrapper: AgentSessionWrapper; command: McpCommandCandidate; release: () => void };
 const commandPromptScope = new AsyncLocalStorage<CommandPromptScope>();
-
-const MAX_TIMER_MS = 2 ** 31 - 1;
-
-type ExtensionUiRequestBody = Record<string, unknown> & {
-  method: ExtensionUiRequest["method"];
-  timeout?: number;
-  expiresAt?: number;
-};
 
 type ExtensionCommandContextActionsLike = {
   waitForIdle: () => Promise<void>;
@@ -244,11 +178,6 @@ export type AgentSessionWrapperOptions = {
 };
 
 type StartupModelTarget = { provider: string; id: string; thinkingLevel?: string };
-
-/** An extension's dialog on a wrapper already disposed, which no page can answer. */
-function closedSessionUiError(): Error {
-  return new Error("The session has closed; no dialog can be shown");
-}
 
 /** Startup notices kept for later streams: the loader's (capped), the model, then session_start errors. */
 const STARTUP_NOTICE_LIMIT = 20;

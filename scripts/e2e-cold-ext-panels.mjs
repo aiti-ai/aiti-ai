@@ -209,7 +209,6 @@ try {
 let fail = 0;
 for (const r of results) {
   const renderCrash = r.r > 0 || r.p > 0;
-  const anyErr = renderCrash || r.o > 0;
   const bad = renderCrash || (!lenient && r.o > 0) || (strictAssets && r.b > 0);
   if (bad) fail++;
   const mark = !r.clicked ? "SKIP" : bad ? "FAIL" : "ok  ";

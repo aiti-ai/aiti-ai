@@ -342,6 +342,8 @@ export function ChatMinimap({
     syncActiveNode(scrollEl, currentNodes);
   }, [scrollContainer, syncActiveNode]);
 
+  const streamingMessageRef = useRef(streamingMessage);
+  streamingMessageRef.current = streamingMessage;
   const measureThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const measureNodes = useCallback(() => {
     if (measureThrottleRef.current) return;
@@ -357,8 +359,8 @@ export function ChatMinimap({
       let refIndex = 0;
       let currentTurn: TurnInfo | null = null;
 
-      const allMessages: (AgentMessage | Partial<AgentMessage>)[] = streamingMessage
-        ? [...messagesRef.current, streamingMessage]
+      const allMessages: (AgentMessage | Partial<AgentMessage>)[] = streamingMessageRef.current
+        ? [...messagesRef.current, streamingMessageRef.current]
         : messagesRef.current;
       for (const [messageIdx, message] of allMessages.entries()) {
         // The streaming reply, past `messages`, is never an anchor.

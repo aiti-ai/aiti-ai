@@ -122,8 +122,6 @@ test("closing Settings asks before discarding a model or sub-agent draft", async
 
 test("signing out removes the stored drafts once the server signed out", async () => {
   const panelSource = await readSource(new URL("./SettingsPanel.tsx", import.meta.url));
-// [first-load chunk governance] section glyphs live in their own module (shared with AppShell)
-const sectionIconSource = await readSource(new URL("./SettingsSectionIcon.tsx", import.meta.url));
   assert.match(
     panelSource,
     /if \(!response\.ok\) throw new Error\([^\n]*\);\n(?:\s*\/\/[^\n]*\n)*\s*clearStoredDrafts\(\);\n\s*window\.location\.replace\((?:withBasePath\()?"\/login"\)?\);/,

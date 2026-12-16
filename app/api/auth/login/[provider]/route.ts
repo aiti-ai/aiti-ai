@@ -2,7 +2,7 @@ import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { randomUUID } from "node:crypto";
 import { invalidateModelsCache } from "@/lib/models-cache";
-import { createLoginOptions, createModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { createLoginOptions } from "@/lib/model-runtime";
 import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";

@@ -232,6 +232,6 @@ export function installSubagentFactory(): void {
 
 // Declare globalThis types (for TS)
 declare global {
-  // eslint-disable-next-line no-var
+
   var __piSubagentFactory: { create: typeof createSubagentSession } | undefined;
 }

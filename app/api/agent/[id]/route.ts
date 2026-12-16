@@ -339,7 +339,6 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const light = new URL(req.url).searchParams.get("light") === "1";
 
   try {
     // Socket first: attach is decided via the registry (hits even for empty/unindexed sessions), with rpc/local handles as fallback.

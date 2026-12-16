@@ -151,7 +151,7 @@ import type { SelectSessionOptions, SessionSidebarControl } from "./SessionSideb
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator.tsx";
 import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel.tsx";
 import { DebugPanelBoundary } from "./DebugPanelBoundary.tsx";
-import { SubagentViewer } from "./SubagentViewer.tsx";
+
 import { SessionChatPanel } from "./SessionChatPanel.tsx";
 import { TerminalPanelBridge } from "./TerminalPanelBridge.tsx";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state.ts";
@@ -169,7 +169,7 @@ import { THEME_OPTIONS } from "@/lib/theme";
 import { ThemeIcon } from "./ThemeIcon.tsx";
 import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey } from "@/lib/i18n/types";
-import { isMobileViewport, useIsCompact, useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
+import { isMobileViewport, useIsCompact, useIsMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useOverlayBack } from "@/hooks/useOverlayBack";
 import { acquireOverlayBack } from "@/lib/overlay-back";
@@ -186,7 +186,7 @@ import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
-import { buildAtMentionsText, buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
+import { buildAtMentionsText, buildAtMentionText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import {
   claimExtensionAttentionNotification,
   shouldShowBrowserNotification,
@@ -255,19 +255,19 @@ import { getLastSettingsSection, settingsSectionRequiresProject, type SettingsSe
 import { parseSessionOpenDetail } from "@/lib/session-open-channel";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { claimDoneChime } from "@/lib/done-chime";
-import { readJsonOrThrow } from "@/lib/fetch-json";
+
 import { errorMessage } from "@/lib/errors";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 
 // Lazy-load default-closed heavy panels (xterm, FileViewer, Settings, Debug, etc.)
 // so the initial `/` route avoids parsing and shipping their bundles until opened.
-const FileViewer = dynamic(() => import("./FileViewer").then((mod) => mod.FileViewer), { ssr: false });
-const SettingsPanel = dynamic(() => import("./SettingsPanel").then((mod) => mod.SettingsPanel), { ssr: false });
+const FileViewer = dynamic(() => import("./FileViewer").then((mod) => mod.FileViewer), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const SettingsPanel = dynamic(() => import("./SettingsPanel").then((mod) => mod.SettingsPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
 const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog").then((mod) => mod.ProjectTrustDialog), { ssr: false });
 const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod) => mod.SystemPromptPanel), { ssr: false });
 const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
-const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false });
-const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
+const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -530,6 +530,7 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
       // placeholder/new-session page before jumping to the target conversation.
       setInitialSessionRestored(!nav.sessionId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setInitialSessionRestored is declared further down (TDZ) and is a stable useCallback; this effect is mount-only on purpose
   }, []);
   const { preference, setThemePreference } = useTheme();
   const themeLabelKey = `theme.${preference}` as MessageKey;
@@ -542,7 +543,6 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
   const isCompact = useIsCompact();
   // Icon buttons are uniformly 36px wide (matching extension buttons); icon size is
   // also fixed at 16px (iconDim inside renderTopbarItem)
-  const isNarrowMobile = useIsNarrowMobile();
   useViewportHeight();
 
   // Once the user has granted notification permission, register a Web Push
@@ -578,7 +578,7 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
   // Notification fires for the selected session, which the sidebar's unread
   // markers exclude ("already looking" — false while hidden). The favicon keeps
   // their badge until the tab is opened again; never persisted, never dotted.
-  const [hiddenFinishedSessionIds, setHiddenFinishedSessionIds] = useState<Set<string>>(new Set());
+  const [, setHiddenFinishedSessionIds] = useState<Set<string>>(new Set());
   // The page showing that session, or another page's sidebar, may have chimed
   // for the same completion already (#1688).
   const handleBackgroundTaskDone = useCallback((sessionIds: string[], since: number) => {
@@ -945,9 +945,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleBranchLeafChange = useCallback((leafId: string | null) => {
     toolbarFeedRef.current?.changeLeaf(leafId);
   }, []);
-
-  const systemBtnRef = useRef<HTMLButtonElement>(null);
-
   // The debug panel's reader of the chat's own state, read only by the open panel (DebugPanel),
   // never on AppShell's renders.
   const debugSnapshotReaderRef = useMemo<RefObject<(() => DebugClientSession) | null>>(() => ({
@@ -1795,7 +1792,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (next === initialNavigation) return;
     setInitialNavigation(next);
     if (next.sessionId) setInitialSessionRestored(false);
-  }, [initialNavigation]);
+  }, [initialNavigation, setInitialSessionRestored]);
   // Suppresses sessionKey bump in handleCwdChange during the initial URL restore
   const suppressCwdBumpRef = useRef(false);
   // The session restored from ?session= is the authoritative pick for this page
@@ -2115,7 +2112,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         replaceLocationIfChanged(router, inAppPathname("/"), { scroll: false });
       }
     }
-  }, [activeCwd, activeFileTabId, changeFileWorkspace, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
+  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
 
   // A genuine user session pick (handleSelectSession with isRestore=false) — once
   // set, the still-in-flight ?session= restore must yield: restoring afterwards
@@ -2227,7 +2224,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     } else if (new URLSearchParams(window.location.search).get("session") !== session.id) {
       replaceLocationIfChanged(router, `?session=${encodeURIComponent(session.id)}`, { scroll: false });
     }
-  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession, queueUrlWrite]);
+  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession, queueUrlWrite, setInitialSessionRestored]);
 
   // [extension] Extension-client open-session channel: pi-web:open-session { id } → resolve
   // by id and reuse handleSelectSession (in-SPA switch, no full page navigation).
@@ -2337,7 +2334,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         chatInputRef.current?.focus();
       });
     }
-  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, isMobile, newSessionCwd, router, selectedSession, queueUrlWrite]);
+  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, isMobile, newSessionCwd, selectedSession, queueUrlWrite]);
 
   // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N etc.)
   // Ctrl+Alt+N is the sidebar's "+": it starts where that button would, the
@@ -2831,7 +2828,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       setAutoNameStatus({ kind: "error", message });
       autoNameTimerRef.current = setTimeout(() => setAutoNameStatus({ kind: "idle" }), 5000);
     }
-  }, [autoNameStatus.kind, selectedSession]);
+  }, [autoNameStatus.kind, selectedSession, translate]);
 
   /** After a bridge-occupied session is named manually: refresh the list + sync the
    *  top-bar title/stats (same as the auto-name success path). */
@@ -2924,7 +2921,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // [上游 v0.21.0 融合] The sidebar adopts the URL session's project next; its
     // last-open memory must not yank the fresh composer it lands on.
     if (initialLinkedSessionId) skipWorkspaceRestoreRef.current = true;
-  }, [initialNavigation.sessionId, initialLinkedSessionId]);
+  }, [initialNavigation.sessionId, initialLinkedSessionId, setInitialSessionRestored]);
 
   const handleSessionDeleted = useCallback((sessionId: string) => {
     // Wipe any persisted drafts (all tabs' slots) for the deleted session.
@@ -3047,7 +3044,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       }
     }
     openHostFileTab(filePath, fileName, options);
-  }, [isMobile, revealFileTabOnOpen, openHostFileTab]);
+  }, [openHostFileTab]);
 
   // The explorer moved, renamed or deleted an entry: open tabs of it (or of
   // anything below a folder) follow it or close, parked workspaces included.
@@ -3796,6 +3793,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   //    without depending on sidebarControlRef (null while an extension takes over sidebarContent).
   //    Getter delegates to the latest closure (same ref pattern as hostUiRef); registers once on
   //    mount; absent on older hosts.
+  // no-op defaults document the service shape; the real implementations are assigned below
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const newSessionSvcRef = useRef({ setCwd: (_path: string) => {}, setTarget: (_path: string | null) => {}, getCwd: (): string | null => null });
   newSessionSvcRef.current.setCwd = (path: string) => {
     if (typeof path !== "string" || !path) return;
@@ -3911,7 +3910,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (cwd === projectTrustCwd) setProjectTrust(status);
   }, [projectTrustCwd]);
 
-  const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   // Subagent work tabs: like files, only the active one is mounted.
   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
@@ -4013,7 +4011,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const extRowSettled = extBootSettled && (extIdleSettled || (!extIdleStarted && extIdleGraceElapsed));
   const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
-  const [svcTick, setSvcTick] = useState(0);
+  const [, setSvcTick] = useState(0);
   useEffect(() => {
     const readStores = () => {
       const readList = (key: string): string[] => {
@@ -4158,14 +4156,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   );
 
   // ⋯ app-center service: the ⋯ panel content (renderAppCenter) + pinned-id resolution
-  // (resolveBarItems). Service up/down re-renders via svcTick (see the store effect).
-  const appCenterApi = useMemo(
-    () => getExtClientService<{
-      renderAppCenter: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void }) => React.ReactNode;
-      resolveBarItems: (pinnedIds: string[]) => Array<string | null>;
-    }>("aiti-app-center.api") ?? null,
-    [svcTick],
-  );
+  // (resolveBarItems). Service up/down re-renders via svcTick (see the store effect),
+  // and this resolves on every render so a re-registered service is picked up.
+  const appCenterApi = getExtClientService<{
+    renderAppCenter: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void }) => React.ReactNode;
+    resolveBarItems: (pinnedIds: string[]) => Array<string | null>;
+  }>("aiti-app-center.api") ?? null;
   // Pinned segment (pinned order; availability-gated + hidden-filtered). Dangling pins
   // (disabled extension / stale catalog) resolve to null → the item keeps its
   // default-order slot instead (no pin effect, no dead interaction).
@@ -5281,78 +5277,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     />
   );
 
-  const renderThemeButton = (mobile: boolean) => (
-    <button
-      ref={themeBtnRef}
-      type="button"
-      onClick={() => toggleTopPanel("theme")}
-      title={translate(themeLabelKey)}
-      aria-label={translate(themeLabelKey)}
-      aria-haspopup="menu"
-      aria-expanded={activeTopPanel === "theme"}
-      aria-pressed={activeTopPanel === "theme"}
-      style={{
-        display: "flex", alignItems: "center", justifyContent: "center",
-        width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-        background: activeTopPanel === "theme" ? "var(--bg-selected)" : "none",
-        border: "none", borderRight: "1px solid var(--border)",
-        color: activeTopPanel === "theme" ? "var(--text)" : "var(--text-muted)",
-        cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
-      }}
-      onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
-      onMouseLeave={(event) => { event.currentTarget.style.color = activeTopPanel === "theme" ? "var(--text)" : "var(--text-muted)"; }}
-      data-mobile-toolbar-action={mobile ? "theme" : undefined}
-    >
-      <ThemeIcon preference={preference} size={16} />
-    </button>
-  );
-
-
-
-  const renderLanguageButton = (mobile: boolean) => (
-    <button
-      ref={languageBtnRef}
-      type="button"
-      onClick={() => toggleTopPanel("language")}
-      title={translate("common.language")}
-      aria-label={translate("common.language")}
-      aria-haspopup="menu"
-      aria-expanded={activeTopPanel === "language"}
-      aria-pressed={activeTopPanel === "language"}
-      style={{
-        display: "flex", alignItems: "center", justifyContent: "center",
-        width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-        background: activeTopPanel === "language" ? "var(--bg-selected)" : "none",
-        border: "none", borderRight: "1px solid var(--border)",
-        color: activeTopPanel === "language" ? "var(--text)" : "var(--text-muted)",
-        cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
-      }}
-      onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
-      onMouseLeave={(event) => {
-        event.currentTarget.style.color = activeTopPanel === "language" ? "var(--text)" : "var(--text-muted)";
-      }}
-      data-mobile-toolbar-action={mobile ? "language" : undefined}
-    >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="m5 8 6 6" />
-        <path d="m4 14 6-6 2-3" />
-        <path d="M2 5h12" />
-        <path d="M7 2h1" />
-        <path d="m22 22-5-10-5 10" />
-        <path d="M14 18h6" />
-      </svg>
-    </button>
-  );
 
   // The Agents switcher's button. A narrow phone shows it left of the More button instead of
   // folding it into that menu: the bar has the room, and the badge stays in sight.

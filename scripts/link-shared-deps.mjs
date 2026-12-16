@@ -53,9 +53,6 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createRequire } from "node:module";
-
-const require = createRequire(import.meta.url);
 
 const repo = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const source = join(repo, "extensions", "_shared");

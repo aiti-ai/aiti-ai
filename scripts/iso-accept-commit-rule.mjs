@@ -16,7 +16,7 @@
  * Everything lives under mkdtemp roots; the real home is never touched.
  */
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -246,7 +246,6 @@ try {
 
   // 7) uninstall restores bytes / cleans .git/aiti
   const common = join(chainRepo, git(chainRepo, ["rev-parse", "--git-common-dir"]).trim());
-  const installedScript = readFileSync(foreignPath, "utf8");
   const un = await api("aiti-git-ops/git/hook-uninstall", { cwd: chainRepo });
   check("uninstall: ok", un?.ok === true);
   check("uninstall: foreign hook restored byte-exact", existsSync(foreignPath) && readFileSync(foreignPath, "utf8") === foreign);

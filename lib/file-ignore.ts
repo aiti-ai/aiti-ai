@@ -37,7 +37,7 @@ interface CacheEntry {
 const CACHE_TTL_MS = 3000;
 
 declare global {
-  // eslint-disable-next-line no-var
+
   var __piFileIgnoreCache: Map<string, CacheEntry> | undefined;
 }
 

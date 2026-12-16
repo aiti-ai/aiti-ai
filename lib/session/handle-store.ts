@@ -601,7 +601,7 @@ interface HandleIdleEntry {
 
 declare global {
   // globalThis: survives dev HMR module recreation, same as __sessionHandles.
-  // eslint-disable-next-line no-var
+
   var __handleIdleTimers: Map<string, HandleIdleEntry> | undefined;
 }
 

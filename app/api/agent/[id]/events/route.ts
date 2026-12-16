@@ -1,6 +1,6 @@
 import { createAgentEventStream, createPendingAgentSessionHandle, type AgentEventStreamSession } from "@/lib/agent-event-stream";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
+import { getRpcSession } from "@/lib/rpc-manager";
 import { waitForLiveSessionById } from "@/lib/session/live-wait";
 import { isValidLivenessHolder } from "@/lib/session-liveness";
 import { describeStreamClient } from "@/lib/stream-client";

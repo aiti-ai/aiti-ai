@@ -386,7 +386,7 @@ function StreamingCodeChunks({ code }: { code: string }) {
  * renders through the same highlighter as `text` (same lines, numbers and
  * box, no tokens) until an idle slice lets it take its language.
  */
-export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isStreaming, messageRole, cwd, sessionId, messageId }: CodeBlockProps) {
+export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isStreaming }: CodeBlockProps) {
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);

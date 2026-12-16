@@ -4,13 +4,13 @@ import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import type { Element, Root } from "hast";
-import { parsePdfPageFragment, resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
+import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
 import { buildTicketUrl } from "@/lib/file-tickets";
-import { encodeFilePathForApi } from "@/lib/file-paths";
+
 import { blockPlainText } from "@/lib/markdown-block-text";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
-import { parseFenceBlock, splitMarkdownBlocks } from "@/lib/markdown-blocks";
-import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
+
+import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, jumpToMarkdownFragment, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { useMathMarkdownPlugins } from "@/lib/use-math-plugins";
 import { isPlantUmlLang } from "@/lib/plantuml.ts";
 import { useI18n } from "@/hooks/useI18n";
@@ -355,7 +355,6 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
     // so hook order stays stable; rules-of-hooks false-positives purely on the lowercase function name.
     // Candidate tags uniformly get a render shell: whether to wrap in ClickableParagraph is decided by
     // the clickTags extensions declare (core holds no business judgment).
-    // eslint-disable-next-line react-hooks/rules-of-hooks
     ...CLICKABLE_TAGS.reduce((acc, tag) => {
       acc[tag] = ({ children, ...props }) => {
         delete props.node;
@@ -383,7 +382,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
         </div>
       );
     },
-  }), [cwd, isStreaming, onOpenFile, onNavigateLink, messageRole, handlers, clickTags, messageId, sessionId, fileMenuTrigger]);
+  }), [cwd, isStreaming, onOpenFile, onNavigateLink, messageRole, clickTags, messageId, sessionId, fileMenuTrigger, hasClickHandlers]);
 
   return (
     <div className={["markdown-body", "markdown-bidi", className].filter(Boolean).join(" ")}>
