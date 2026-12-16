@@ -52,7 +52,13 @@ const DEFAULT_CONFIG = {
   },
   // autoVerifyMax: how many freshly backfilled output caps a save may confirm against the live API
   probe: { timeoutMs: 12000, maxTokens: 8, autoVerifyMax: 3 },
+  // Two-phase save: write known params first, then resolve missing params and probe caps in
+  // the background (progress over SSE, skippable). mode "thorough" restores the old blocking save.
+  save: { mode: "fast", details: true, maxProbeModels: 6 },
   test: { timeoutMs: 12000 },   // 连接测试/一键体检超时（可经设置面板调）
+  // Ollama native metadata: the OpenAI-compatible /models list carries ids only, while /api/show
+  // exposes the GGUF context length and capability flags. details:false disables the extra probe.
+  ollama: { details: true, timeoutMs: 2500 },
   // 厂商推广计划（运营配置，实际链接填在 configDir/config.json，不进公开仓库）
   // 格式：{ "<推荐卡片id>": { "link": "https://.../", "note": "注册送X，返佣Y" } }
   affiliate: {},
@@ -1182,6 +1188,11 @@ async function httpPostRaw(url, bodyObj, opts = {}) {
   const apiKey = await resolveSecretValue(opts.apiKey); // 支持 "!cmd" / 环境变量名字面量
   const ctrl = new AbortController();
   const to = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Caller-provided signal (e.g. a save task the user skipped) aborts the request immediately
+  // instead of waiting for the timeout. Cleaned up with the timeout in finally.
+  const outer = opts.signal;
+  const onOuterAbort = () => ctrl.abort();
+  if (outer) { if (outer.aborted) ctrl.abort(); else outer.addEventListener("abort", onOuterAbort, { once: true }); }
   const headers = { ...extraHeaders };
   // 请求头合并（2026-09-17 审核修正）：大小写不敏感；内置头仅在用户未显式提供同名头时写入（用户值优先）
   const hasHdr = (n) => Object.keys(headers).some((k) => k.toLowerCase() === n);
@@ -1203,7 +1214,7 @@ async function httpPostRaw(url, bodyObj, opts = {}) {
       return { status: r.status, statusText: r.statusText, ok: r.ok, body: body_, text: text.slice(0, 800), headers: r.headers };
     })
     .catch((e) => ({ status: 0, error: String((e && e.message) || e).slice(0, 200), statusText: "net" }))
-    .finally(() => clearTimeout(to));
+    .finally(() => { clearTimeout(to); if (outer) outer.removeEventListener("abort", onOuterAbort); });
 }
 function recognizAble(st) { return st === 200 || st === 401 || st === 403 || st === 429; }
 function statusHint(st) {
@@ -1624,16 +1635,17 @@ async function probeModelCap({ provider, baseUrl, api = "openai-completions", ap
   if (cap <= 16384) return { ok: true, skipped: true, corrected: false, detail: "maxTokens ≤ 16k，无需实测" };
   const timeoutMs = opts.timeoutMs || 20000;
   const xh = opts.extraHeaders || {}; // 自定义请求头透传（2026-09-17）
+  const signal = opts.signal; // caller cancellation (save task skipped) → abort the in-flight probe
   let r;
   if (api === "anthropic-messages") {
     const b = /\/v1$/.test(base) ? base : base + "/v1";
-    r = await httpPostJson(b + "/messages", { model, max_tokens: cap, messages: [{ role: "user", content: PROBE_USER }] }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+    r = await httpPostJson(b + "/messages", { model, max_tokens: cap, messages: [{ role: "user", content: PROBE_USER }] }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
   } else if (api === "openai-responses") {
-    r = await httpPostJson(base + "/responses", { model, max_output_tokens: cap, input: PROBE_USER }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+    r = await httpPostJson(base + "/responses", { model, max_output_tokens: cap, input: PROBE_USER }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
   } else if (api === "google-generative-ai") {
-    r = await httpPostJson(base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { contents: [{ role: "user", parts: [{ text: PROBE_USER }] }], generationConfig: { maxOutputTokens: cap } }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+    r = await httpPostJson(base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { contents: [{ role: "user", parts: [{ text: PROBE_USER }] }], generationConfig: { maxOutputTokens: cap } }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
   } else {
-    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], [openAiMaxTokensField(compat)]: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], [openAiMaxTokensField(compat)]: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
   }
   if (r.status >= 200 && r.status < 300) return { ok: true, corrected: false, confirmedMaxTokens: cap, status: r.status, detail: "实测接受 maxTokens=" + cap };
   if (r.status === 429) return { ok: true, skipped: true, corrected: false, status: 429, detail: "限流（429），暂无法验证上限" };
@@ -1698,6 +1710,60 @@ function modelListExtra(m) {
   }
   return Object.keys(out).length ? out : null;
 }
+/** Ollama serves an OpenAI-compatible /v1 surface and the native /api surface on the same origin. */
+function ollamaApiRoot(baseUrl) {
+  return String(baseUrl || "").replace(/\/+$/, "").replace(/\/v1$/i, "");
+}
+function isLocalishHost(hostname) {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h) return false;
+  if (h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".local")) return true;
+  return /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+}
+/** Cheap pre-check before probing /api/version: loopback/LAN hosts or Ollama-style "name:tag" ids. */
+function shouldProbeOllama(baseUrl, ids) {
+  try {
+    const u = new URL(baseUrl);
+    if (String(u.port) === "11434" || isLocalishHost(u.hostname)) return true;
+  } catch (e) { return false; }
+  return (ids || []).some((id) => /:[a-z0-9._-]+$/i.test(String(id || "")));
+}
+/** Enrich discovered models from Ollama's native /api/show: the GGUF "<arch>.context_length" plus
+ *  capability flags (vision → image input, thinking → reasoning). It never overrides fields that
+ *  are already set (explicit user values or richer /models payloads) and leaves maxTokens alone
+ *  (Ollama has no separate output cap: num_predict=-1 is bounded by the context only).
+ *  Best effort: a non-Ollama endpoint simply 404s /api/version and nothing changes. */
+async function enrichFromOllama(baseUrl, models, opts = {}) {
+  const list = Array.isArray(models) ? models : [];
+  const ids = list.map((m) => m && m.id).filter(Boolean);
+  if (!ids.length || !shouldProbeOllama(baseUrl, ids)) return 0;
+  const root = ollamaApiRoot(baseUrl);
+  const timeoutMs = Math.max(500, Math.min(opts.timeoutMs || 12000, 2500));
+  const ver = await httpGet(root + "/api/version", { apiKey: opts.apiKey, apiType: "openai-completions", timeoutMs, extraHeaders: opts.extraHeaders });
+  if (!(ver.status >= 200 && ver.status < 300) || !ver.body || !ver.body.version) return 0;
+  const perTimeout = Math.max(1000, Math.min(opts.timeoutMs || 12000, 8000));
+  let filled = 0;
+  for (let i = 0; i < list.length; i += 4) { // small batches: many local models, one modest server
+    await Promise.all(list.slice(i, i + 4).map(async (m) => {
+      if (!m || !m.id) return;
+      const r = await httpPostJson(root + "/api/show", { model: m.id }, { apiKey: opts.apiKey, apiType: "openai-completions", timeoutMs: perTimeout, extraHeaders: opts.extraHeaders });
+      if (!(r.status >= 200 && r.status < 300) || !r.body) return;
+      const mi = r.body.model_info && typeof r.body.model_info === "object" ? r.body.model_info : {};
+      for (const [k, v] of Object.entries(mi)) {
+        if (!/\.context_length$/.test(k)) continue;
+        const n = Number(v);
+        if (n > 0 && m.contextWindow === undefined) { m.contextWindow = n; filled++; }
+        break;
+      }
+      const caps = Array.isArray(r.body.capabilities) ? r.body.capabilities : null;
+      if (caps) {
+        if (m.reasoning === undefined) m.reasoning = caps.includes("thinking");
+        if (m.input === undefined) m.input = caps.includes("vision") ? ["text", "image"] : ["text"];
+      }
+    }));
+  }
+  return filled;
+}
 async function discoverModels({ baseUrl, api = "openai-completions", apiKey }, opts = {}) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
   let listUrl, parser, rawList = null; // rawList：原始模型数组（OpenRouter 等官方源可回流 aux 缓存供参数反填）
@@ -1727,6 +1793,10 @@ async function discoverModels({ baseUrl, api = "openai-completions", apiKey }, o
       return out;
     });
     const seen = new Set(); models = models.filter((m) => !seen.has(m.id) && seen.add(m.id));
+    // Ollama serves ids-only on the OpenAI surface; pull the real metadata from the native API.
+    if (api === "openai-completions" && opts.ollama !== false) {
+      try { await enrichFromOllama(base, models, { apiKey, timeoutMs: opts.timeoutMs, extraHeaders: opts.extraHeaders }); } catch (e) { /* best effort */ }
+    }
     return { ok: true, from: "endpoint", models, count: models.length, listUrl, raw: rawList };
   }
   if (r.status === 401 || r.status === 403) return { ok: false, error: "API Key 无效或无权限（" + r.status + "）", listUrl };
@@ -2121,8 +2191,9 @@ function backfillModelMeta(model, existing, siblings, storeModels, mdModels, ext
  *  同时确保 OpenRouter/LiteLLM 兜底目录新鲜（各自 TTL/开关独立，失败静默）。
  *  返回 { mdModels(原始模型数组，可空), refreshed, slug,
  *          extras([{id, meta, source}] OpenRouter/LiteLLM 兜底命中，已映射为 pi 风格),
- *          auxUsed({openrouter, litellm}) }；opts._download/_dlOpenRouter/_dlLiteLlm 可注入下载器（测试用）。 */
-async function resolveMdForUpsert(configDir, cfg, { provider, baseUrl, models, existingModels, store, _download, _dlOpenRouter, _dlLiteLlm }) {
+ *          auxUsed({openrouter, litellm}) }; opts._download/_dlOpenRouter/_dlLiteLlm inject downloaders (tests).
+ *          opts.skipRefresh=true: use the existing cache/snapshot only, never refresh the catalog over the network (fast save phase). */
+async function resolveMdForUpsert(configDir, cfg, { provider, baseUrl, models, existingModels, store, skipRefresh, _download, _dlOpenRouter, _dlLiteLlm }) {
   const incoming = normModelIds(models);
   if (!incoming.length) return { mdModels: [], refreshed: false, slug: "", extras: [], auxUsed: { openrouter: false, litellm: false } };
   const hasMeta = (o) => o && typeof o === "object" && MODEL_META_FIELDS.some((f) => o[f] !== undefined);
@@ -2140,7 +2211,7 @@ async function resolveMdForUpsert(configDir, cfg, { provider, baseUrl, models, e
   let lookup = found.ok ? found.models : [];
   missing = missing.filter((id) => !lookup.some((x) => (x.id || x.model) === id));
   let refreshed = false;
-  if (missing.length && !(cfg && cfg.catalog && cfg.catalog.autoRefresh === false)) {
+  if (missing.length && !skipRefresh && !(cfg && cfg.catalog && cfg.catalog.autoRefresh === false)) {
     const force = Date.now() - _catalogForceAt > CATALOG_FORCE_MIN_GAP_MS;
     _catalogForceAt = Date.now(); // 无论是否真发请求都记账，连续保存只打一次网
     // 兑底目录跟随 md 强刷，但 <30min 刚下过则降级为按 TTL（避免每次未知模型保存都拉 ~2MB）
@@ -2708,6 +2779,12 @@ async function upsertProvider(configDir, cfg, input) {
   const { file, data } = loadModelsJson(configDir, cfg);
   const store = loadModelsStore(configDir, cfg).data;
   const prov0 = data.providers && data.providers[provider];
+  // Ollama: enrich bare ids from the native /api/show before the metadata chain runs (no-op for
+  // every other endpoint). Copies entries so the caller's array is never mutated.
+  if (!(cfg && cfg.ollama && cfg.ollama.details === false) && Array.isArray(input.models)) {
+    input = { ...input, models: input.models.map((m) => (m && typeof m === "object" ? { ...m } : m)) };
+    await enrichFromOllama(input.baseUrl, input.models, { timeoutMs: cfg && cfg.ollama && cfg.ollama.timeoutMs }).catch(() => {});
+  }
   const md = await resolveMdForUpsert(configDir, cfg, {
     provider,
     baseUrl: input.baseUrl,
@@ -3139,6 +3216,170 @@ function syncAutoFreeComboData(data, comboProvider, store, runtime) {
   return { ok: true, provider: comboProvider, model: vm.id, source, members: members.length };
 }
 
+// ---------------- save task (fast save + background details) ----------------
+// Phase 1 writes the provider with whatever params are already known and returns
+// immediately. Phase 2 runs as a task that resolves missing params and probes caps,
+// reporting progress over SSE. The registry lives on globalThis so a hot reload
+// does not lose the event log of a running task.
+const SAVE_TASK_GKEY = "aitiModelWizardSaveTasks";
+const SAVE_TASK_MAX_EVENTS = 400;
+const SAVE_TASK_MAX_KEPT = 20;
+
+function saveTaskStore() {
+  const g = globalThis;
+  if (!g[SAVE_TASK_GKEY]) g[SAVE_TASK_GKEY] = { tasks: new Map(), byProvider: new Map(), epochs: new Map(), order: [] };
+  return g[SAVE_TASK_GKEY];
+}
+
+/** Per-provider epoch: bumped by every write that touches a provider's models.
+ *  A background task captured an older epoch and stops before writing back. */
+function saveTaskEpoch(provider) {
+  return saveTaskStore().epochs.get(String(provider)) || 0;
+}
+function bumpSaveTaskEpoch(provider) {
+  const s = saveTaskStore();
+  const next = (s.epochs.get(String(provider)) || 0) + 1;
+  s.epochs.set(String(provider), next);
+  return next;
+}
+
+/** Create a task (supersedes a running task for the same provider) and return it. */
+function createSaveTask({ provider, models, epoch }) {
+  const s = saveTaskStore();
+  const prev = s.byProvider.get(String(provider));
+  if (prev && prev.status === "running") {
+    prev.status = "superseded";
+    try { prev.abort?.abort(); } catch { /* ignore */ }
+    appendSaveTaskEvent(prev, { stage: "done", status: "superseded" });
+  }
+  const task = {
+    id: String(provider) + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+    provider: String(provider),
+    models: [...new Set((Array.isArray(models) ? models : []).map((m) => String(m || "")).filter(Boolean))],
+    epoch: Number(epoch) || 0,
+    status: "running",
+    cancelled: false,
+    seq: 0,
+    events: [],
+    listeners: new Set(),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    summary: null,
+  };
+  s.tasks.set(task.id, task);
+  s.byProvider.set(task.provider, task);
+  s.order.push(task.id);
+  while (s.order.length > SAVE_TASK_MAX_KEPT) {
+    const idx = s.order.findIndex((id) => (s.tasks.get(id) || {}).status !== "running");
+    if (idx < 0) break;
+    const [drop] = s.order.splice(idx, 1);
+    s.tasks.delete(drop);
+  }
+  return task;
+}
+
+function getSaveTask(id) { return saveTaskStore().tasks.get(String(id)) || null; }
+function latestSaveTask(provider) { return saveTaskStore().byProvider.get(String(provider)) || null; }
+
+/** Append a progress event (seq/ts/taskId assigned here) and fan it out to SSE listeners. */
+function appendSaveTaskEvent(task, ev) {
+  if (!task) return null;
+  const full = { seq: ++task.seq, ts: Date.now(), taskId: task.id, ...(ev || {}) };
+  task.events.push(full);
+  if (task.events.length > SAVE_TASK_MAX_EVENTS) task.events.splice(0, task.events.length - SAVE_TASK_MAX_EVENTS);
+  task.updatedAt = full.ts;
+  for (const fn of [...task.listeners]) { try { fn(full); } catch { /* listener gone */ } }
+  return full;
+}
+
+function finishSaveTask(task, status, summary) {
+  if (!task || task.status !== "running") return false;
+  task.status = status || "done";
+  task.summary = summary || {};
+  task.finishedAt = Date.now();
+  appendSaveTaskEvent(task, { stage: "done", status: task.status, ...(summary || {}) });
+  task.listeners.clear();
+  return true;
+}
+
+/** Ask the runner to stop at its next checkpoint. The config is already saved. */
+function cancelSaveTask(task) {
+  if (!task || task.status !== "running") return false;
+  task.cancelled = true;
+  try { task.abort?.abort(); } catch { /* ignore */ } // stop an in-flight probe immediately
+  appendSaveTaskEvent(task, { stage: "skip-requested" });
+  return true;
+}
+
+function isSaveTaskAlive(task) {
+  return !!task && task.status === "running" && !task.cancelled && saveTaskEpoch(task.provider) === task.epoch;
+}
+
+function saveTaskSummary(task) {
+  if (!task) return null;
+  return {
+    id: task.id, provider: task.provider, models: task.models, epoch: task.epoch,
+    status: task.status, createdAt: task.createdAt, updatedAt: task.updatedAt,
+    finishedAt: task.finishedAt || null, seq: task.seq, summary: task.summary || null,
+  };
+}
+
+function saveTaskEvents(task, lastSeq = 0) {
+  if (!task) return [];
+  const from = Number(lastSeq) || 0;
+  return task.events.filter((ev) => ev.seq > from);
+}
+
+/** SSE Response replaying buffered events then streaming new ones until the task ends. */
+function saveTaskSseResponse(task, { lastSeq = 0 } = {}) {
+  const enc = new TextEncoder();
+  let listener = null;
+  const stream = new ReadableStream({
+    start(ctrl) {
+      let closed = false;
+      const close = () => { if (closed) return; closed = true; try { ctrl.close(); } catch { /* already closed */ } };
+      const send = (ev) => {
+        if (closed) return;
+        try { ctrl.enqueue(enc.encode("event: progress\ndata: " + JSON.stringify(ev) + "\n\n")); } catch { close(); }
+      };
+      try { ctrl.enqueue(enc.encode(": connected\n\n")); } catch { close(); }
+      for (const ev of saveTaskEvents(task, lastSeq)) send(ev);
+      if (task.status !== "running") { close(); return; }
+      listener = (ev) => { send(ev); if (ev.stage === "done") close(); };
+      task.listeners.add(listener);
+    },
+    cancel() { if (listener) task.listeners.delete(listener); },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" },
+  });
+}
+
+/** Fill only fields that are still empty on `entry` (compare-and-set in spirit: a
+ *  concurrent user edit wins). Returns the list of changed field names. */
+function applyEmptyFieldPatch(entry, candidate, opts = {}) {
+  if (!entry || !candidate) return [];
+  const skip = new Set(["id", "model", "enabled", ...(Array.isArray(opts.skip) ? opts.skip : [])]);
+  const changed = [];
+  for (const [k, v] of Object.entries(candidate)) {
+    if (skip.has(k) || v === undefined || v === null) continue;
+    const cur = entry[k];
+    const empty = cur === undefined || cur === null || cur === "" || (Array.isArray(cur) && cur.length === 0);
+    if (!empty) continue;
+    entry[k] = v;
+    changed.push(k);
+  }
+  return changed;
+}
+
+/** Lower maxTokens only when the value is still the one the probe verified. */
+function applyCapCorrection(entry, from, to) {
+  if (!entry || Number(entry.maxTokens) !== Number(from)) return false;
+  if (!Number.isFinite(Number(to)) || Number(to) >= Number(from)) return false;
+  entry.maxTokens = Number(to);
+  return true;
+}
+
 // ---------------- 其它 ----------------
 function fmtTime(ts) {
   if (!ts) return "-";
@@ -3154,11 +3395,12 @@ module.exports = {
   loadAux, ensureAuxAll, modelListExtra, findOpenRouterModel, mapOpenRouterModel, findLiteLlmEntry, mapLiteLlmModel, isOpenRouterBase, updateAuxFromScan, auxBackfillWithRetry,
   loadChinaCatalog, buildIndex, searchProviders,
   normalizeBaseUrl, reverseMatch, reverseDetect, extractUrls, detectBrands, probeOpenApi, brandFromText, brandFromModels,
-  detectApi, endpointApiHint, normalizeBaseForApi, testConnection, discoverModels, matchNoListEndpoint, NO_LIST_ENDPOINTS, probeModelCap, knownMaxTokensCap, MODEL_MAX_OUTPUT_TOKEN_CORRECTIONS, resolveSecretValue, parseMaxTokensFromError, stripEndpointPath,
+  detectApi, endpointApiHint, normalizeBaseForApi, testConnection, discoverModels, enrichFromOllama, ollamaApiRoot, matchNoListEndpoint, NO_LIST_ENDPOINTS, probeModelCap, knownMaxTokensCap, MODEL_MAX_OUTPUT_TOKEN_CORRECTIONS, resolveSecretValue, parseMaxTokensFromError, stripEndpointPath,
   loadModelsJson, saveModelsJson, loadModelsStore, modelsStorePath, providersStatus, modelParams, providerScanParams, upsertProvider, deleteProvider, upsertProviderData, deleteProviderData, setModelOverrideData, getModelOverrides, comboPageData, comboSaveProviderData, modelsJsonPath, initPiRuntime, piReady, piError, runtimeEntries, openAiMaxTokensField,
   detectFreeProviders, buildAutoFreeComboInput, autoFreeMarker, isAutoFreeCombo, syncAutoFreeComboData, autoFreeNote, autoFreeVmNote, AUTO_FREE_MAX_MEMBERS,
   extractDomain, buildDomainIndex, domainProviderGuess, resetDomainIndex, probeServerHeaders,
   stashUndo, loadUndo, restoreUndoData, undoPath,
+  saveTaskStore, saveTaskEpoch, bumpSaveTaskEpoch, createSaveTask, getSaveTask, latestSaveTask, appendSaveTaskEvent, finishSaveTask, cancelSaveTask, isSaveTaskAlive, saveTaskSummary, saveTaskEvents, saveTaskSseResponse, applyEmptyFieldPatch, applyCapCorrection,
   maskKey, maskHeaderValue, SENSITIVE_HEADER_RE, httpGet, httpPostJson, expandPath, fmtTime, fmtDur,
   loadReminder, saveReminder, rollReminder, snapshotProvider, removeReminderProvider, computeNewModels, newModelsForProvider, toastDecision, markToastShown, normModelIds, ackNewModels,
   lastTestPath, loadLastTest, recordLastTest, pickProviderCredential, runCheckup,

@@ -728,7 +728,11 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
       } else { setErrMsg(ti("mw.a.73")); setSaving(false); return; }
       if (draft.api) m.api = draft.api;
       const d = srvFix(await (await api("/save", { method: "POST", ...jsonBody({ provider: data.provider, baseUrl: data.baseUrl, api: data.api || "openai-completions", keepKey: true, models: [m] }) })).json());
-      if (d.ok) { onSaved && onSaved(d); onClose(); }
+      if (d.ok) {
+        // Tell the wizard shell to follow the background details task (this face may be a separate tree).
+        try { if (d.taskId) window.dispatchEvent(new CustomEvent("aiti-model-wizard:save-task", { detail: { taskId: d.taskId, provider: d.provider } })); } catch { /* ignore */ }
+        onSaved && onSaved(d); onClose();
+      }
       else setErrMsg(d.error || ti("mw.a.36"));
     } catch (e: any) { setErrMsg(String(e.message || e)); }
     setSaving(false);
@@ -968,6 +972,64 @@ function EditHeadersEditor({ initialHeaders, initialMasked, onChange }: {
   );
 }
 
+/** Fast-save background progress card: per-model detail lines + skip / collapse / close. */
+function SaveProgressCard({ task, collapsed, onToggle, onSkip, onClose }: {
+  task: any; collapsed: boolean; onToggle: () => void; onSkip: () => void; onClose: () => void;
+}) {
+  const evs: any[] = Array.isArray(task.events) ? task.events : [];
+  const startEv = evs.find((e) => e.stage === "start");
+  const doneEv = evs.find((e) => e.stage === "done");
+  const running = task.status === "running";
+  const terminal = new Set(["probe-ok", "probe-corrected", "probe-failed", "probe-skip"]);
+  const probed = new Set(evs.filter((e) => terminal.has(e.stage)).map((e) => e.model));
+  const total = (startEv && startEv.total) || 0;
+  const elapsedMs = (doneEv && doneEv.elapsedMs) || (evs.length ? evs[evs.length - 1].ts - task.startedAt : 0);
+  const elapsed = elapsedMs >= 1000 ? (elapsedMs / 1000).toFixed(1) + "s" : Math.max(0, elapsedMs) + "ms";
+  const fmtCap = (n: any) => { const v = Number(n); return !Number.isFinite(v) ? "?" : v >= 1048576 ? (v / 1048576).toFixed(1) + "M" : v >= 1000 ? Math.round(v / 1024) + "k" : String(v); };
+  const line = (ev: any): string | null => {
+    switch (ev.stage) {
+      case "start": return ti("mw.p.start", { n: ev.total });
+      case "catalog": return ti("mw.p.catalog", { n: (ev.models || []).length });
+      case "catalog-refreshed": return ti("mw.p.catalogRefreshed", { slug: ev.slug || "models.dev" });
+      case "model-resolved": return ti("mw.p.resolved", { model: ev.model, source: ev.source || "?" }) + (ev.fields && ev.fields.length ? " · " + ti("mw.p.resolvedFields", { fields: ev.fields.join(", ") }) : "");
+      case "probe-start": return ti("mw.p.probeStart", { model: ev.model, cap: fmtCap(ev.maxTokens) });
+      case "probe-ok": return ev.skipped ? ti("mw.p.probeSkip", { model: ev.model, reason: ti("mw.p.skipSmall") }) : ti("mw.p.probeOk", { model: ev.model, cap: fmtCap(ev.maxTokens) });
+      case "probe-skip": return ti("mw.p.probeSkip", { model: ev.model, reason: ev.reason === "small-cap" ? ti("mw.p.skipSmall") : ti("mw.p.skipNoEntry") });
+      case "probe-corrected": return ti("mw.p.probeCorrected", { model: ev.model, from: fmtCap(ev.from), to: fmtCap(ev.to) });
+      case "probe-failed": return ti("mw.p.probeFailed", { model: ev.model, detail: String(ev.detail || "").slice(0, 120) });
+      case "skip-requested": return "⏭ " + ti("mw.p.skip") + "…";
+      case "error": return ti("mw.p.error", { err: ev.message || "" });
+      case "done": {
+        if (ev.status === "skipped") return "⏭ " + ti("mw.p.skipped");
+        if (ev.status === "superseded") return "↻ " + ti("mw.p.superseded");
+        if (ev.status === "error") return ti("mw.p.error", { err: ev.error || "" });
+        return "✅ " + ti("mw.p.done", { n: ev.models || total, elapsed }) + (ev.corrected ? ti("mw.p.doneCorrected", { n: ev.corrected }) : "") + (Array.isArray(ev.missing) && ev.missing.length ? " · ⚠️ " + ti("mw.p.missing", { models: ev.missing.join(", ") }) : "");
+      }
+      default: return null;
+    }
+  };
+  const lines = evs.map(line).filter(Boolean) as string[];
+  if (running && !lines.length) lines.push(ti("mw.p.waiting"));
+  const badge = running ? "⏳" : task.status === "done" ? "✅" : task.status === "skipped" ? "⏭" : task.status === "error" ? "❌" : "•";
+  return (
+    <div style={{ border: "1px solid var(--border, #e0e0e0)", borderRadius: 8, padding: "8px 10px", marginBottom: 8, fontSize: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ fontWeight: 600 }}>{badge} {ti("mw.p.title")}</span>
+        {total ? <span style={{ fontSize: 11, color: "var(--text-dim,#666)" }}>{ti("mw.p.meta", { done: probed.size, total, elapsed })}</span> : null}
+        <span style={{ flex: 1 }} />
+        {running ? <button className="amw-btn" style={{ padding: "2px 8px", fontSize: 11 }} disabled={!!task.skipRequested} onClick={onSkip}>{task.skipRequested ? "…" : ti("mw.p.skip")}</button> : null}
+        <button className="amw-btn" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onToggle}>{collapsed ? ti("mw.p.details") : ti("mw.p.collapse")}</button>
+        {running ? null : <button className="amw-btn" style={{ padding: "2px 8px", fontSize: 11 }} onClick={onClose}>{ti("mw.p.close")}</button>}
+      </div>
+      {collapsed ? null : (
+        <div style={{ marginTop: 6, maxHeight: 180, overflow: "auto", fontSize: 11, lineHeight: 1.7, fontFamily: "ui-monospace, monospace" }}>
+          {lines.map((l, i) => <div key={i}>{l}</div>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function App({ open, onClose, initialTab, initialProvider, embedded, variant, cwd }: { open: boolean; onClose: () => void; initialTab?: string; initialProvider?: string | null; embedded?: boolean; variant?: "float" | "settings"; cwd?: string | null }) {
   const isSettings = variant === "settings"; // 设置页签接管态：剥头部关闭按钮（外层设置面板有自己的 ✕）；cwd 供启用作用域（项目 scope）
   // C 阶段：tab 语义 = 主视图 + 当前打开的浮层（status=无浮层；add/subs/combo/check=对应浮层）。
@@ -1030,6 +1092,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   const [modelFilter, setModelFilter] = useState(""); // 模型列表搜索过滤（只影响显示，勾选仍按全量）
   const [manual, setManual] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saveTask, setSaveTask] = useState<any>(null); // fast-save background task {id, provider, status, events, startedAt}
+  const [progressCollapsed, setProgressCollapsed] = useState(false);
+  const saveEsRef = useRef<EventSource | null>(null);
   const [savedMsg, setSavedMsg] = useState("");       // 行内反馈消息（持续显示，手动点下次操作才清）
   const [missingInfo, setMissingInfo] = useState<any>(null);  // 缺参数的模型 {provider, models:[{id,name}]}（保存后弹 AI 助手补全）
   const rootRef = useRef<HTMLDivElement | null>(null);       // 向导弹窗根节点（ai-helper fill 回填定位 dialogEl 用）
@@ -1337,6 +1402,53 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     }
     loadStatus(); // 校正已回写 models.json → 刷新卡片
   }, [loadStatus]);
+  // Missing-params follow-up is assigned later each render (openMissingFlow); the SSE closure reads the ref.
+  const missingFlowRef = useRef<(provider: string, miss: any[], auto: boolean) => void>(() => {});
+  // Follow a fast-save background task over SSE: buffered events replay first, then live ones until done.
+  const attachSaveTask = useCallback((taskId: string, provider: string) => {
+    try { saveEsRef.current?.close(); } catch { /* ignore */ }
+    setSaveTask({ id: taskId, provider, status: "running", events: [], startedAt: Date.now() });
+    const es = new EventSource(apiUrl("/save-progress?taskId=" + encodeURIComponent(taskId)));
+    saveEsRef.current = es;
+    es.addEventListener("progress", (e: any) => {
+      let ev: any = null;
+      try { ev = JSON.parse(e.data); } catch { return; }
+      if (!ev) return;
+      setSaveTask((prev: any) => {
+        if (!prev || prev.id !== taskId) return prev;
+        if ((prev.events || []).some((x: any) => x.seq === ev.seq)) return prev;
+        const events = [...(prev.events || []), ev];
+        return { ...prev, events, status: ev.stage === "done" ? (ev.status || "done") : prev.status };
+      });
+      if (ev.stage === "done") {
+        try { es.close(); } catch { /* ignore */ }
+        if (saveEsRef.current === es) saveEsRef.current = null;
+        loadStatus();
+        try { window.dispatchEvent(new CustomEvent("pi-web:models-changed")); } catch { /* ignore */ }
+        if (Array.isArray(ev.missing) && ev.missing.length) missingFlowRef.current(provider, ev.missing.map((id: string) => ({ id })), ev.status === "done");
+      }
+    });
+    es.onerror = () => {
+      try { es.close(); } catch { /* ignore */ }
+      if (saveEsRef.current === es) saveEsRef.current = null;
+      setSaveTask((prev: any) => (prev && prev.id === taskId && prev.status === "running" ? { ...prev, status: "interrupted" } : prev));
+    };
+  }, [loadStatus]);
+  // The param panel is another face of the same bundle: it announces its task through a DOM event.
+  useEffect(() => {
+    const onTask = (e: Event) => {
+      const d = (e as CustomEvent<any>).detail || {};
+      if (d.taskId) attachSaveTask(String(d.taskId), String(d.provider || ""));
+    };
+    window.addEventListener("aiti-model-wizard:save-task", onTask);
+    return () => window.removeEventListener("aiti-model-wizard:save-task", onTask);
+  }, [attachSaveTask]);
+  const skipSaveTask = useCallback(async () => {
+    const id = saveTask && saveTask.id;
+    if (!id) return;
+    setSaveTask((prev: any) => (prev && prev.id === id ? { ...prev, skipRequested: true } : prev));
+    try { await api("/save-skip", { method: "POST", ...jsonBody({ taskId: id }) }); } catch { /* task may already be done */ }
+  }, [saveTask]);
   // Params saved from ANY face (float / right dock / inline detail): refresh the missing-params banner
   // and re-probe the saved model's real caps (the panel itself closes on save, see notifyParamSaved).
   useEffect(() => {
@@ -1351,11 +1463,10 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         return models.length ? { ...prev, models } : null;
       });
       loadStatus();
-      if (d.provider && d.id) void runProbeCaps(d.provider, [d.id]);
     };
     window.addEventListener(PARAM_SAVED_EVENT, onSaved);
     return () => window.removeEventListener(PARAM_SAVED_EVENT, onSaved);
-  }, [loadStatus, runProbeCaps]);
+  }, [loadStatus]);
   // 一级撤销：上次保存可回滚（保存成功后置位，撤销/新保存覆盖后失效）。
   // 另在进入「已配置」页时查一次 /undo-status：页面刷新后 in-session 状态丢了但服务端快照还在
   const [undoInfo, setUndoInfo] = useState<string | null>(null); // 提示文案（受影响 provider）
@@ -1762,6 +1873,21 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     setChecked((prev) => [...new Set([...prev, ...ids])]);
     setManual("");
   };
+  // Missing-params follow-up: the banner always updates; auto=true also opens the param dialog + AI helper.
+  const openMissingFlow = (provider: string, miss: any[], auto: boolean) => {
+    const models = (Array.isArray(miss) ? miss : []).filter((m: any) => m && m.id);
+    if (!models.length) { setMissingInfo(null); return; }
+    setMissingInfo({ provider, models });
+    if (!auto) return;
+    const first = models[0];
+    setTimeout(() => {
+      // Auto param-fill flow: the edit dialog + AI helper both dock to the right panel so the
+      // wizard stays usable (auto dock does not memorize a dock preference).
+      if (first) void viewModelParams(provider, first.id, true, false, true);
+      invokeAiHelperForMissing(provider, models, rootRef.current);
+    }, 250);
+  };
+  missingFlowRef.current = openMissingFlow;
   const doSave = async (provider: string, baseUrl: string, apiType: string, key: string, keepKey: boolean, enabled?: boolean) => {
     setSaving(true); setSavedMsg(""); setToast(null);
     const models = checked.map((id) => ({ id }));
@@ -1792,22 +1918,15 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         setToast({ msg: okMsg + ti("mw.a.200"), ok: true });
         setTimeout(() => setToast(null), 4000);
         setUndoInfo(d.undoable ? (ti("mw.a.201") + d.provider + "」") : null);
-        // 缺参数的模型（所有源都查不到，被落裸条目）→ 自动弹 ai-helper（model-params-fill skill 预选 + 提示词预填），
-        // 让用户点击让 AI 上网查权威数据 → 写 models-store.json → 回填参数弹窗；同时打开第一个缺参模型参数弹窗（编辑态）供回填
-        if (miss.length) {
-          setMissingInfo({ provider: d.provider, models: miss });
-          const first = miss[0];
-          setTimeout(() => {
-            // Auto param-fill flow: the edit dialog + AI helper both dock to the right panel so the
-            // wizard stays usable (auto dock does not memorize a dock preference).
-            if (first) void viewModelParams(d.provider, first.id, true, false, true);
-            invokeAiHelperForMissing(d.provider, miss, rootRef.current);
-          }, 250);
-        } else setMissingInfo(null);
+        // Fast save: the background task resolves params / probes caps and streams progress;
+        // only the thorough path handles missing params inline.
+        if (d.taskId) attachSaveTask(d.taskId, d.provider);
+        if (miss.length && !d.taskId) openMissingFlow(d.provider, miss, true);
+        else if (!miss.length) setMissingInfo(null);
         loadStatus();
         loadNewInfo();
-        // maxTokens 实测校正（#4）：对刚保存的模型逐个发最小探针，虚报被拒时服务端自动回写真实上限
-        void runProbeCaps(d.provider, checked);
+        // maxTokens probe: the background task covers it; thorough mode keeps the inline probe
+        if (!d.taskId) void runProbeCaps(d.provider, checked);
         try { window.dispatchEvent(new CustomEvent("pi-web:models-changed")); } catch {}
         // 双栏收尾：关闭添加浮层回主视图，选中新建的 provider（st 刷新后详情自动就位）
         setTab("status");
@@ -1887,19 +2006,14 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       if (d.ok) {
         setUndoInfo(ti("mw.a.211") + newName + "」");
         const ids = models.map((m: any) => m.id);
-        if (replaced && ids.length) void runProbeCaps(newName, ids); // 新勾选的模型实测上限
+        if (d.taskId) attachSaveTask(d.taskId, newName);
+        if (replaced && ids.length && !d.taskId) void runProbeCaps(newName, ids); // probe newly checked models for their real cap
         // G6 改名跟随：enabledModels 模式同步重写（宿主 resync op；失败静默不阻塞改名主流程）
         if (newName !== provider) void resyncDisabledModels([{ from: provider, to: newName }]);
         // 缺参数模型 → 自动弹 ai-helper 补全（同 doSave）
         const miss = Array.isArray(d.missingParams) ? d.missingParams.filter((m: any) => m && m.id) : [];
-        if (miss.length) {
-          setMissingInfo({ provider: newName, models: miss });
-          const first = miss[0];
-          setTimeout(() => {
-            if (first) void viewModelParams(newName, first.id, true, false, true);
-            invokeAiHelperForMissing(newName, miss, rootRef.current);
-          }, 250);
-        } else setMissingInfo(null); // 无缺参 → 清残留 banner（与 doSave 对称）
+        if (miss.length && !d.taskId) openMissingFlow(newName, miss, true);
+        else if (!miss.length) setMissingInfo(null); // no missing params → clear the stale banner (mirrors doSave)
       }
       setEditTok((prev: any) => ({ ...prev, [provider]: "" }));
       if (replaced) setEditModels((prev: any) => ({ ...prev, [provider]: models.map((m: any) => m.id) }));
@@ -4722,6 +4836,15 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
               </div>
             </div>
           </div>
+        ) : null}
+        {saveTask ? (
+          <SaveProgressCard
+            task={saveTask}
+            collapsed={progressCollapsed}
+            onToggle={() => setProgressCollapsed((v) => !v)}
+            onSkip={() => { void skipSaveTask(); }}
+            onClose={() => setSaveTask(null)}
+          />
         ) : null}
         {tab === "add" ? renderAdd() : tab === "subs" ? renderSubscriptions() : tab === "free" ? renderFree() : tab === "check" ? renderCheck() : tab === "combo" ? renderCombos() : renderStatus()}
       </div>
