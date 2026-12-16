@@ -236,7 +236,7 @@ jobs:
         # link-shared-deps materializes extensions/node_modules as a real directory
         # (per-package symlinks into the shared build root) — rm -f alone can't take it down.
         run: rm -rf extensions/node_modules extensions/.build-root
-      - run: npm publish --tag next --access public
+      - run: npm publish --provenance --tag next --access public
 
   container:
     # Step ② of the release order publishes npm only: the thin image is built FROM
