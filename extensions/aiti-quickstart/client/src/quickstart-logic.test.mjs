@@ -128,6 +128,7 @@ test("splitKbdHint: first space splits kbd/description; single symbols and empty
   assert.deepEqual(logic.splitKbdHint("@ Reference files"), { kbd: "@", desc: "Reference files" });
   assert.deepEqual(logic.splitKbdHint("/ Command menu"), { kbd: "/", desc: "Command menu" });
   assert.deepEqual(logic.splitKbdHint("Enter Send message"), { kbd: "Enter", desc: "Send message" });
+  assert.deepEqual(logic.splitKbdHint("Shift Shift Open search"), { kbd: "Shift Shift", desc: "Open search" });
   assert.deepEqual(logic.splitKbdHint("@@."), { kbd: "@@.", desc: "" }); // no space
   assert.deepEqual(logic.splitKbdHint("  "), { kbd: "", desc: "" });
   assert.deepEqual(logic.splitKbdHint(undefined), { kbd: "", desc: "" });

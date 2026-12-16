@@ -378,11 +378,12 @@ function StepRow({ k, num }: { k: string; num: number }) {
     </div>
   );
 }
-/** 8 shortcut items (4 columns ×2 rows on desktop, 2 columns on mobile): base rows
- *  (session / send / newline / stop) + input rows (@, /, history recall). Semantics follow
- *  the host's ChatInput handleKeyDown. */
+/** 9 base shortcut items (4 columns ×3 rows on desktop, 2 columns on mobile): base rows
+ *  (session / double-Shift search / send / newline / stop) + input rows (@, /, history recall).
+ *  The card appends the live model row and the manager row when they can work.
+ *  Semantics follow the host's ChatInput handleKeyDown. */
 const SHORTCUT_KEYS = [
-  "qs.sc.newSession", "qs.sc.enter", "qs.sc.shiftEnter", "qs.sc.escStop",
+  "qs.sc.newSession", "qs.sc.shiftShift", "qs.sc.enter", "qs.sc.shiftEnter", "qs.sc.escStop",
   "qs.sc.at", "qs.sc.slash", "qs.sc.upRecall", "qs.sc.upHistory",
 ] as const;
 const EXAMPLE_KEYS = ["qs.ex.1", "qs.ex.2", "qs.ex.3", "qs.ex.4", "qs.ex.5", "qs.ex.6", "qs.ex.7", "qs.ex.8"] as const;

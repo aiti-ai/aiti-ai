@@ -49,7 +49,7 @@ export const WIDGET_METAS: QuickstartWidgetMeta[] = [
   // move a card across top/bottom; defaultArea keeps each card's semantic default (the pref
   // persists once a card is moved).
   { id: "guide", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: -1 },
-  // shortcuts w8 (user call, 2026-11-07: same full width as quickstart); 4 kbd columns ×2 rows (8 items).
+  // shortcuts w8 (user call, 2026-11-07: same full width as quickstart); 4 kbd columns (3 rows with the registry rows).
   { id: "shortcuts", areas: ["top", "bottom"], defaultArea: "top", w: 8, h: 1, priority: 10 },
   // streaming p15 (between shortcuts 10 and examples 20): the "while it runs" concept card —
   // icons/colors mirror the host ChatInput streaming button row (fork / side chat / steer /
@@ -232,6 +232,8 @@ export function mergeWorkspaceHistory(
  *  Used by the shortcuts card's row layout (kbd pill + description, matching the guide rows). */
 export function splitKbdHint(hint: string): { kbd: string; desc: string } {
   const str = (hint ?? "").trim();
+  // A gesture whose key name contains a space: keep the whole name in the pill.
+  if (str.startsWith("Shift Shift ")) return { kbd: "Shift Shift", desc: str.slice("Shift Shift ".length).trim() };
   const i = str.indexOf(" ");
   if (i <= 0) return { kbd: str, desc: "" };
   return { kbd: str.slice(0, i), desc: str.slice(i + 1).trim() };
