@@ -308,6 +308,9 @@ export function createExternalHistoryService(
       const homeDir = String(await (deps.homeDir?.() ?? process.env.HOME ?? ""));
       if (!homeDir) return null;
       const handoff = readHandoffSettings(deps.featureValue);
+      const protectDirs = Object.values(imports).flatMap((entry) =>
+        entry.handoff && existsSync(entry.path) ? [entry.handoff.dir] : []
+      );
       const result = writePiSession(parsed, {
         homeDir,
         agentId: resolved.adapter.id,
@@ -315,6 +318,7 @@ export function createExternalHistoryService(
         sourcePath: sourceRef.path,
         fallbackCwd: join(homeDir, `imported-${resolved.adapter.id}`),
         stateDir: deps.stateDir ?? join(deps.configDir, "..", "state"),
+        protectDirs,
         maxHandoffBytes: handoff.maxBytes,
         tailChars: handoff.tailChars,
       });

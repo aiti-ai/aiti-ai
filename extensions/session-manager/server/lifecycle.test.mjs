@@ -262,8 +262,10 @@ test("import is idempotent via extImports map", async () => {
     assert.ok(target, "expected a claude row");
     const first = await (await post(["import"], { id: target.id })).json();
     assert.ok(first.sessionId);
+    assert.ok(first.handoff?.transcriptPath?.endsWith("transcript.jsonl"));
     const second = await (await post(["import"], { id: target.id })).json();
     assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.handoff?.transcriptPath, first.handoff.transcriptPath);
     assert.equal(second.alreadyImported, true);
   } finally {
     try { runtime(cfgOf(dir)).index.close(); } catch {}

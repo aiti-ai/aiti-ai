@@ -26,6 +26,8 @@ export interface HandoffPackageOptions {
   agentId: string;
   sourceSid: string;
   sourcePath?: string;
+  /** Packages still referenced by a live import record; never swept. */
+  protectDirs?: readonly string[];
   maxBytes?: number;
   tailChars?: number;
   now?: Date;
@@ -88,8 +90,8 @@ export interface SweepHandoffInput {
   root: string;
   maxBytes: number;
   now?: number;
-  /** The package just written; never a sweep candidate. */
-  protectDir?: string;
+  /** Directories never swept (the package just written and packages still in use). */
+  protectDirs?: readonly string[];
 }
 
 /** Delete the oldest packages until the tree fits the cap. Returns how many were removed. */
@@ -101,6 +103,7 @@ export function sweepHandoffPackages(input: SweepHandoffInput): number {
     return 0;
   }
   const now = input.now ?? Date.now();
+  const protect = new Set(input.protectDirs ?? []);
   const entries = names.flatMap((name) => {
     const dir = join(input.root, name);
     try {
@@ -116,7 +119,7 @@ export function sweepHandoffPackages(input: SweepHandoffInput): number {
   let removed = 0;
   for (const entry of entries) {
     if (total <= input.maxBytes) break;
-    if (entry.dir === input.protectDir || now - entry.mtimeMs < SWEEP_PROTECT_MS) continue;
+    if (protect.has(entry.dir) || now - entry.mtimeMs < SWEEP_PROTECT_MS) continue;
     try {
       rmSync(entry.dir, { recursive: true, force: true });
       total -= entry.size;
@@ -132,6 +135,7 @@ export function writeHandoffPackage(options: HandoffPackageOptions): HandoffPack
   const now = options.now ?? new Date();
   const generatedAt = now.toISOString();
   const dir = join(handoffRoot(options.stateDir), options.sessionId);
+  mkdirSync(handoffRoot(options.stateDir), { recursive: true, mode: 0o700 });
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   const jsonl = buildHandoffJsonl(options.parsed, {
@@ -164,7 +168,7 @@ export function writeHandoffPackage(options: HandoffPackageOptions): HandoffPack
   const removedPackages = sweepHandoffPackages({
     root: handoffRoot(options.stateDir),
     maxBytes: options.maxBytes ?? HANDOFF_MAX_BYTES_DEFAULT,
-    protectDir: dir,
+    protectDirs: [dir, ...(options.protectDirs ?? [])],
     now: now.getTime(),
   });
 

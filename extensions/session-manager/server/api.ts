@@ -1766,6 +1766,10 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       homeDir ||= process.env.HOME ?? "";
       const handoff = readHandoffSettings((featureId) => ctx.features?.get?.(featureId));
       const stateDir = ctx.stateDir || join(dirname(ctx.configDir), "state");
+      // Packages still referenced by a live import are never swept for space.
+      const protectDirs = Object.values(imports).flatMap((entry) =>
+        entry.handoff && existsSync(entry.path) ? [entry.handoff.dir] : []
+      );
       const result = writePiSession(parsed, {
         homeDir,
         agentId: resolved.adapter.id,
@@ -1773,6 +1777,7 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
         sourcePath: ref.path,
         fallbackCwd: join(homeDir, "imported-" + resolved.adapter.id),
         stateDir,
+        protectDirs,
         maxHandoffBytes: handoff.maxBytes,
         tailChars: handoff.tailChars,
       });

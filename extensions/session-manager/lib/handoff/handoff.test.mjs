@@ -102,6 +102,7 @@ test("prompt: carries the summary and the path, never the full record", () => {
   });
   assert.ok(prompt.includes(summary.trim()));
   assert.ok(prompt.includes("/state/handoff/s1/transcript.jsonl"));
+  assert.ok(prompt.includes("/state/handoff/s1/summary.md"));
   assert.ok(prompt.includes("Bounded recent excerpt"));
   assert.ok(!prompt.includes('"type":"tool"'));
   // The tail's own backticks cannot close the fence.
@@ -155,9 +156,30 @@ test("sweep: a freshly written package is never removed", () => {
     const fresh = join(root, "fresh");
     mkdirSync(fresh, { recursive: true });
     writeFileSync(join(fresh, "transcript.jsonl"), "x".repeat(4096));
-    const removed = sweepHandoffPackages({ root, maxBytes: 10, protectDir: fresh });
+    const removed = sweepHandoffPackages({ root, maxBytes: 10, protectDirs: [fresh] });
     assert.equal(removed, 0);
     assert.ok(existsSync(fresh));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sweep: a package still referenced by a live import survives even when old", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-handoff-"));
+  try {
+    const root = join(dir, "handoff");
+    const inUse = join(root, "in-use");
+    const orphan = join(root, "orphan");
+    for (const packageDir of [inUse, orphan]) {
+      mkdirSync(packageDir, { recursive: true });
+      writeFileSync(join(packageDir, "transcript.jsonl"), "x".repeat(4096));
+      const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
+      utimesSync(packageDir, twoHoursAgo, twoHoursAgo);
+    }
+    const removed = sweepHandoffPackages({ root, maxBytes: 10, protectDirs: [inUse] });
+    assert.equal(removed, 1);
+    assert.ok(existsSync(inUse));
+    assert.ok(!existsSync(orphan));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

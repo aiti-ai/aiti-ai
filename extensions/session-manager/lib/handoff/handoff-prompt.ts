@@ -25,8 +25,9 @@ export function buildHandoffPrompt(input: HandoffPromptInput): string {
     "",
     input.summary.trim(),
     "",
-    "## Full record",
-    `\`${input.transcriptPath}\``,
+    "## Handoff files",
+    `- Summary: \`${input.summaryPath}\``,
+    `- Full record: \`${input.transcriptPath}\``,
     "JSONL, one JSON object per line; the schema is described in the summary above.",
   ];
   const tail = input.tail?.trim();
