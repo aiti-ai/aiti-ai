@@ -113,6 +113,14 @@ export function addImages(files: File[]): boolean {
   return typeof fn === "function" ? fn(files) : false;
 }
 
+/** appendText(text): append text to the chat composer (no send); false when no composer is mounted. */
+export function appendText(text: string): boolean {
+  const fn = _ctx?.appendText as ((text: string) => void | Promise<void>) | undefined;
+  if (typeof fn !== "function") return false;
+  void fn(text);
+  return true;
+}
+
 /** t(key, params?)：扩展 i18n 翻译（index.ts ui.i18n 里的词条）。 */
 export function t(key: string, params?: Record<string, unknown>): string {
   const fn = _ctx?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined;

@@ -27,6 +27,7 @@ import { FileTypeIcon as FileTypeIconBase } from "@aiti-ai/ext-shared/file-type-
 // FileTypeIconBase is typed `unknown`-returning (host h() flavor); retype so TSX accepts it.
 const FileTypeIcon = FileTypeIconBase as (props: { name: string; size?: number; dir?: boolean; tint?: boolean }) => any;
 import { ImageViewer } from "./image-viewer";
+import { NotesDock } from "./notes/NotesDock";
 import { HtmlPreviewPane } from "./html-preview";
 import { LargeFileInfo as LargeFileInfoBase, LargeFileViewer as LargeFileViewerBase } from "./large-file";
 // Both are typed `unknown`-returning (host h() flavor); retype so TSX accepts them.
@@ -435,6 +436,7 @@ export function EditorApp(props: Record<string, any>) {
   // would otherwise retry forever (error → new ticket → new URL → error → the preview
   // reloads in a tight loop and hammers the ticket endpoint).
   const mediaErrRef = useRef(0);
+  const mediaElRef = useRef<any>(null);
   const recoverMedia = () => {
     if (mediaErrRef.current >= 3) return false;
     mediaErrRef.current += 1;
@@ -2850,6 +2852,12 @@ export function EditorApp(props: Record<string, any>) {
         <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "var(--bg,#fff)", position: "relative" }}>
           {renderBinaryBar(typeLabel)}
           <div style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: "auto" }}>{body}</div>
+          <NotesDock identity={filePath} kind={fileType === "video" ? "video" : fileType === "audio" ? "audio" : fileType === "pdf" ? "pdf" : fileType === "archive" ? "archive" : "other"}
+            title={filePath.split(/[\\/]/).pop() || filePath}
+            anchor={() => fileType === "video" || fileType === "audio"
+              ? { kind: "media-time", seconds: mediaElRef.current?.currentTime ?? 0 }
+              : { kind: "plain" }}
+            hint={fileType === "video" || fileType === "audio" ? t("按当前播放时间添加") : t("添加一条文件批注")} />
           {batchAskModal}
           {fileInfoModal}
         </div>
@@ -2884,8 +2892,8 @@ export function EditorApp(props: Record<string, any>) {
       !fileUrl ? <div style={{ color: "var(--text-dim,#888)", fontSize: 13, textAlign: "center", padding: 40 }}>{t("正在加载…")}</div>
       // 注意：不要调 setMediaActive —— 该状态从未声明也无人消费（纯写不读），
       // 调用会抛 ReferenceError 使整个视频/音频预览崩溃（2026-09-06 实测）。
-      : fileType === "video" ? <video key={mediaSrc} src={mediaSrc} controls playsInline preload="metadata" onPlay={() => { mediaErrRef.current = 0; }} onLoadedMetadata={(e: any) => { mediaErrRef.current = 0; setMediaDuration(e.currentTarget.duration); }} onError={recoverMedia} style={{ maxWidth: "100%", maxHeight: "100%" }} />
-      : fileType === "audio" ? <audio key={mediaSrc} src={mediaSrc} controls preload="metadata" onPlay={() => { mediaErrRef.current = 0; }} onLoadedMetadata={(e: any) => { mediaErrRef.current = 0; setMediaDuration(e.currentTarget.duration); }} onError={recoverMedia} style={{ width: "90%", maxWidth: 480 }} />
+      : fileType === "video" ? <video ref={mediaElRef} key={mediaSrc} src={mediaSrc} controls playsInline preload="metadata" onPlay={() => { mediaErrRef.current = 0; }} onLoadedMetadata={(e: any) => { mediaErrRef.current = 0; setMediaDuration(e.currentTarget.duration); }} onError={recoverMedia} style={{ maxWidth: "100%", maxHeight: "100%" }} />
+      : fileType === "audio" ? <audio ref={mediaElRef} key={mediaSrc} src={mediaSrc} controls preload="metadata" onPlay={() => { mediaErrRef.current = 0; }} onLoadedMetadata={(e: any) => { mediaErrRef.current = 0; setMediaDuration(e.currentTarget.duration); }} onError={recoverMedia} style={{ width: "90%", maxWidth: 480 }} />
       : fileType === "pdf" ? <iframe key={mediaSrc} src={mediaSrc} style={{ width: "100%", height: "100%", border: "none" }} />
       : <div style={{ color: "var(--text-dim,#888)", fontSize: 14, textAlign: "center", padding: 40 }}>{t("暂不支持预览此类型文件")}</div>;
     return (
@@ -3374,6 +3382,16 @@ export function EditorApp(props: Record<string, any>) {
       )}
       {/* 批量关闭未保存确认浮层（任意 phase 可见） */}
       {batchAskModal}
+      <NotesDock identity={filePath} kind="text" title={filePath.split(/[\\/]/).pop() || filePath}
+        anchor={() => {
+          const ed = editorRef.current;
+          const sel = ed?.getSelection ? ed.getSelection() : null;
+          const pos = ed?.getPosition ? ed.getPosition() : null;
+          const start = sel?.startLineNumber ?? pos?.lineNumber ?? 1;
+          const end = sel?.endLineNumber ?? start;
+          return { kind: "text-range", startLine: Math.min(start, end), endLine: Math.max(start, end) };
+        }}
+        hint={t("按当前选区或光标行添加")} />
       {/* 文件信息弹窗（⋯ 菜单） */}
       {fileInfoModal}
       {/* 移动到弹窗（⋯ 菜单「移动到...」） */}

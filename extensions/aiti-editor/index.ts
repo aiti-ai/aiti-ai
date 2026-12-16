@@ -29,6 +29,7 @@ import {
 } from "./shared/limits";
 import { readTextWindow, countFileLines } from "./server/text-window";
 import { ocrImageBuffer, ocrImageFile, ocrStatus, OCR_MAX_BYTES } from "./server/ocr.ts";
+import { saveNotesImage } from "./server/notes-save.ts";
 
 // ── 7-Zip 解析链：系统已装 → 直接用；未装 → justget 多源下载 portable 7za（~1-2MB，缓存本地） ──
 //   主源 GitHub develar/7zip-bin；镜像多源（justget 竞速）：
@@ -900,6 +901,27 @@ export default {
       // first-table from wrongly hitting en on zh devices), en table carries hand translations.
       // Static slot entries keep their it.*/ed.*/ext.*/feat.* id keys, one copy per table.
       "zh-CN": {
+        "批注": "批注",
+        "批注（Notes）": "批注（Notes）",
+        "添加": "添加",
+        "删除": "删除",
+        "交付": "交付",
+        "图片附件": "图片附件",
+        "@ 文件": "@ 文件",
+        "正在发送…": "正在发送…",
+        "发送到聊天": "发送到聊天",
+        "图片批注": "图片批注",
+        "发送失败": "发送失败",
+        "已加入输入框，未发送": "已加入输入框，未发送",
+        "已插入文本，未发送": "已插入文本，未发送",
+        "已保存标记图并插入 @ 引用，未发送": "已保存标记图并插入 @ 引用，未发送",
+        "描述这里的问题…": "描述这里的问题…",
+        "在图片上点击或拖框，添加第一条批注": "在图片上点击或拖框，添加第一条批注",
+        "在查看器里点击或拖框，添加第一条批注": "在查看器里点击或拖框，添加第一条批注",
+        "批注区域：点击添加图钉，拖拽添加区域框": "批注区域：点击添加图钉，拖拽添加区域框",
+        "按当前选区或光标行添加": "按当前选区或光标行添加",
+        "按当前播放时间添加": "按当前播放时间添加",
+        "添加一条文件批注": "添加一条文件批注",
         "目标文件已存在：\n{p}\n覆盖？": "目标文件已存在：\n{p}\n覆盖？",
         "解释这段代码：\n": "解释这段代码：\n",
         "重构这段代码：\n": "重构这段代码：\n",
@@ -1479,6 +1501,27 @@ export default {
         "视口宽度预设（只改宽度，不伪造 UA／像素比——设备模拟是 devtools 的活）": "視窗寬度預設（只改寬度，不偽造 UA／像素比——裝置模擬是 devtools 的活）",
       },
       en: {
+        "批注": "Notes",
+        "批注（Notes）": "Notes",
+        "添加": "Add",
+        "删除": "Delete",
+        "交付": "Deliver as",
+        "图片附件": "Image attachment",
+        "@ 文件": "@ file",
+        "正在发送…": "Sending…",
+        "发送到聊天": "Send to chat",
+        "图片批注": "Image notes",
+        "发送失败": "Send failed",
+        "已加入输入框，未发送": "Added to the input box, not sent",
+        "已插入文本，未发送": "Inserted the text, not sent",
+        "已保存标记图并插入 @ 引用，未发送": "Saved the marked copy and inserted an @ reference, not sent",
+        "描述这里的问题…": "Describe the issue here…",
+        "在图片上点击或拖框，添加第一条批注": "Click or drag on the image to add the first note",
+        "在查看器里点击或拖框，添加第一条批注": "Click or drag in the viewer to add the first note",
+        "批注区域：点击添加图钉，拖拽添加区域框": "Annotation area: click to pin, drag to box",
+        "按当前选区或光标行添加": "Adds at the current selection or cursor line",
+        "按当前播放时间添加": "Adds at the current playback time",
+        "添加一条文件批注": "Add a note on this file",
         "目标文件已存在：\n{p}\n覆盖？": "Target file already exists:\n{p}\nOverwrite?",
         "解释这段代码：\n": "Explain this code:\n",
         "重构这段代码：\n": "Refactor this code:\n",
@@ -2014,6 +2057,19 @@ export default {
         if (approx > OCR_MAX_BYTES) return json({ ok: false, error: "image is too large (" + Math.round(approx / 1048576) + "MB)" }, 413);
         const buf = Buffer.from(m[2], "base64");
         return json(await ocrImageBuffer(ensureCacheDir(), configDir, buf, { langs, refresh }));
+      }
+      // -- POST /notes/save: keeps the marked copy in cache and returns its absolute path
+      //    (@ file delivery fallback; never writes the workspace) --
+      if (p[p.length - 1] === "save" && p[p.length - 2] === "notes" && req.method === "POST") {
+        const declared = Number(req.headers.get("content-length") || 0);
+        if (declared > 12 * 1024 * 1024) {
+          return json({ ok: false, error: "image is too large" }, 413);
+        }
+        const body = await req.json().catch(() => null) as Record<string, unknown> | null;
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return json({ ok: false, error: "body must be an object" }, 400);
+        }
+        return json(await saveNotesImage(ensureCacheDir(), body));
       }
       // ── GET /preview/<ticket>/<rel…> → HTML 预览服务态（方案 docs/aiti-editor-html-preview-plan.md §3.2）
       //   票据入口文件所在目录 = 预览命名空间根（相对资源/多页导航靠它天然解析）；
