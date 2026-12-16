@@ -122,6 +122,9 @@ function createHub(): Hub {
       const timer = setInterval(() => {
         try { sub.write(": hb\n\n"); } catch { cleanup(); }
       }, HEARTBEAT_MS);
+      // A consumer that just cancels the stream never reaches cleanup(): don't let the
+      // heartbeat alone keep the process alive until its next tick throws.
+      timer.unref?.();
       const cleanup = () => {
         clearInterval(timer);
         subs.delete(sub2);

@@ -35,11 +35,14 @@ export async function handleExtrasApi(req: Request, ctx: ExtApiContextLike): Pro
   if (p[0] === "ipv6-addresses" && req.method === "GET") {
     try {
       const addresses = listIpv6Addresses();
-      // 外呼探测 4s 兜底（受限网络不拖死表单）
+      // 4s cap on the external probe (a restricted network must not stall the form);
+      // clear the cap timer once the race settles so it cannot keep the process alive.
+      let probeTimer: ReturnType<typeof setTimeout> | undefined;
       const pub = await Promise.race([
         detectPublicIpv6().catch(() => [] as string[]),
-        new Promise<string[]>((r) => setTimeout(() => r([]), 4_000)),
+        new Promise<string[]>((r) => { probeTimer = setTimeout(() => r([]), 4_000); }),
       ]);
+      clearTimeout(probeTimer);
       return json({ addresses, public: pub });
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : String(err) }, 500);

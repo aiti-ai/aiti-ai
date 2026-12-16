@@ -43,12 +43,20 @@ function fakeClient() {
 
 function makeHandle() {
   const stdout = new PassThrough();
+  // dispose() kills and waits for "exit" (1s SIGKILL fallback): the fake child must
+  // emit it, or every test burns the full grace period.
+  const exitListeners = [];
+  let killed = false;
   const child = {
     stdout,
     stderr: { on() {} },
     stdin: { write: () => true, writable: true, on() {} },
-    once() {},
-    kill() {},
+    once(ev, cb) {
+      if (ev !== "exit") return;
+      if (killed) queueMicrotask(cb);
+      else exitListeners.push(cb);
+    },
+    kill() { killed = true; for (const cb of exitListeners.splice(0)) queueMicrotask(cb); },
     exitCode: null,
   };
   return new QoderHandle(`qodercn:sess-${Math.random().toString(36).slice(2)}`, child, fakeClient(), "/tmp", "cn");

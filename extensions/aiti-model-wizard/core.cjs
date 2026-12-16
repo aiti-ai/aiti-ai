@@ -1301,10 +1301,14 @@ async function detectApi(baseUrl, apiKey, opts = {}) {
     tasks.push(run(b, "google-generative-ai"));
   }
   const totalMs = (opts.timeoutMs || 10000) + 500;
+  // The race timer must be cleared: a pending 2.5s+ timer keeps the process alive
+  // after the probes have already settled (visible in tests as a full-timeout exit).
+  let totalTimer;
   const settled = await Promise.race([
     Promise.all(tasks),
-    new Promise((res) => setTimeout(() => res("__timeout"), totalMs)),
+    new Promise((res) => { totalTimer = setTimeout(() => res("__timeout"), totalMs); }),
   ]);
+  clearTimeout(totalTimer);
   if (settled === "__timeout") {
     return { ok: false, api: null, baseUrl: baseVariants(baseUrl)[0], verified: false, confidence: 0, probes, hint: "探测超时（网络不可达或地址不对）" };
   }
@@ -1364,7 +1368,9 @@ async function probeOpenApi(base, api, apiKey, timeoutMs = 5000, extraHeaders) {
       return { ok: true, url: u, title: String(info.title).slice(0, 80), description: String(info.description || "").slice(0, 120) };
     } catch (e) { return null; }
   });
-  const race = await Promise.race([Promise.all(tasks), new Promise((res) => setTimeout(() => res(null), timeoutMs + 1000))]);
+  let raceTimer;
+  const race = await Promise.race([Promise.all(tasks), new Promise((res) => { raceTimer = setTimeout(() => res(null), timeoutMs + 1000); })]);
+  clearTimeout(raceTimer);
   const hits = (Array.isArray(race) ? race : []).filter(Boolean);
   return hits[0] || { ok: false };
 }

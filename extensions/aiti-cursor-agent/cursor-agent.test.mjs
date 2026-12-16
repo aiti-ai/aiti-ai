@@ -253,12 +253,19 @@ function captureStarter(calls) {
     async spawn(command, args) {
       calls.push({ command, args });
       const { PassThrough } = await import("node:stream");
+      // Real teardown semantics: a fake child should emit "exit" when killed.
+      const exitListeners = [];
+      let killed = false;
       return {
         stdout: new PassThrough(),
         stderr: new PassThrough(),
         stdin: { write: () => true, writable: true, on() {} },
-        once() {},
-        kill() {},
+        once(ev, cb) {
+          if (ev !== "exit") return;
+          if (killed) queueMicrotask(cb);
+          else exitListeners.push(cb);
+        },
+        kill() { killed = true; for (const cb of exitListeners.splice(0)) queueMicrotask(cb); },
         exitCode: null,
       };
     },

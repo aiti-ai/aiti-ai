@@ -148,13 +148,17 @@ test("doctor：mock 关 → 404；ST_UI_DOCTOR_MOCK=1 → start 200/重复 409/S
   const dec = new TextDecoder();
   let buf = "";
   const ids = [];
-  // 单次串行读（并发 read() 会排队，队列深于产出速率时永远等不到）
-  const readUntil = async (deadline) => {
-    while (Date.now() < deadline) {
+  // Serial single read (concurrent read() calls queue up, so a queue deeper than the
+  // production rate never resolves); stop once the wanted frames arrive instead of
+  // burning the whole deadline.
+  const readUntil = async (deadline, want = 3) => {
+    while (Date.now() < deadline && ids.length < want) {
+      let timer;
       const chunk = await Promise.race([
         reader.read(),
-        new Promise((res) => setTimeout(() => res("TIMEOUT"), deadline - Date.now())),
+        new Promise((res) => { timer = setTimeout(() => res("TIMEOUT"), Math.max(1, deadline - Date.now())); }),
       ]);
+      clearTimeout(timer);
       if (chunk === "TIMEOUT" || chunk.done) break;
       buf += dec.decode(chunk.value, { stream: true });
       for (const m of buf.matchAll(/^id: (\d+)$/gm)) {
