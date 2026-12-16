@@ -2123,10 +2123,10 @@ function collectSiblingModels(data, excludeProvider, baseUrl) {
  *  listExtras→vendor-models / md→models.dev / extras→openrouter|litellm。 */
 function backfillModelMeta(model, existing, siblings, storeModels, mdModels, extras, listExtras, report) {
   const out = { ...model };
-  const sources = [existing ? [existing, "已配置", MODEL_META_FIELDS] : null,
-    ...(siblings && Array.isArray(siblings.sameBase) ? siblings.sameBase.map((s) => [s, "兄弟provider", MODEL_META_FIELDS]) : []),
-    ...(siblings && Array.isArray(siblings.others) ? siblings.others.map((s) => [s, "跨provider", SIBLING_INTRINSIC_FIELDS]) : []),
-    ...(Array.isArray(storeModels) ? storeModels.map((s) => [s, "内置目录", MODEL_META_FIELDS]) : [])].filter(Boolean);
+  const sources = [existing ? [existing, "configured", MODEL_META_FIELDS] : null,
+    ...(siblings && Array.isArray(siblings.sameBase) ? siblings.sameBase.map((s) => [s, "sibling", MODEL_META_FIELDS]) : []),
+    ...(siblings && Array.isArray(siblings.others) ? siblings.others.map((s) => [s, "cross-provider", SIBLING_INTRINSIC_FIELDS]) : []),
+    ...(Array.isArray(storeModels) ? storeModels.map((s) => [s, "builtin", MODEL_META_FIELDS]) : [])].filter(Boolean);
   for (const [src, label, fields] of sources) {
     if ((src.id || src.model) !== out.id) continue;
     if (out.name === undefined && src.name !== undefined) { out.name = src.name; if (report) report.name = label; }
@@ -2148,9 +2148,9 @@ function backfillModelMeta(model, existing, siblings, storeModels, mdModels, ext
     const le = listExtras.find((x) => x && (x.id || x.model) === out.id);
     if (le) {
       for (const f of MODEL_META_FIELDS) {
-        if (out[f] === undefined && le[f] !== undefined) { out[f] = le[f]; if (report) report[f] = "厂商/models"; }
+        if (out[f] === undefined && le[f] !== undefined) { out[f] = le[f]; if (report) report[f] = "vendor-models"; }
       }
-      if (out.name === undefined && le.name !== undefined) { out.name = le.name; if (report) report.name = "厂商/models"; }
+      if (out.name === undefined && le.name !== undefined) { out.name = le.name; if (report) report.name = "vendor-models"; }
     }
   }
   if (Array.isArray(mdModels) && mdModels.length) {

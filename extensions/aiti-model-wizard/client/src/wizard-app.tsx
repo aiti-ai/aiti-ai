@@ -173,13 +173,34 @@ const modelVersion = (id: string) => {
 };
 const cmpModel = (x: string, y: string) => { const va = modelVersion(x), vb = modelVersion(y); if (va !== vb) return vb - va; return x < y ? -1 : x > y ? 1 : 0; };
 
-/** 反填来源摘要（#3）：[{id, fills:{field:源}}] → "glm-5(cost←models.dev·ctx←厂商models)、k3(推理←内置目录)"（截断） */
-const FIELD_ABBR = { contextWindow: "ctx", maxTokens: "out", reasoning: ti("mw.a.1"), input: ti("mw.a.2"), cost: "cost", compat: ti("mw.a.3"), thinkingLevelMap: ti("mw.a.4"), samplingParams: ti("mw.a.5"), name: ti("mw.a.6"), api: "api", baseUrl: ti("mw.a.7") } as const;
+/** Backfill-source summary (#3): [{id, fills:{field:source}}] → "glm-5(cost←models.dev·ctx←vendor models), k3(reasoning←builtin catalog)" (truncated).
+ *  core emits stable source tokens; they are localized here so an English UI never shows Chinese labels. */
+/** Field abbreviation for the backfill summary; localized at call time (module load has no i18n ctx yet). */
+const fieldAbbr = (k: string): string => {
+  const m: Record<string, string> = {
+    contextWindow: "ctx", maxTokens: "out", reasoning: ti("mw.a.1"), input: ti("mw.a.2"), cost: "cost",
+    compat: ti("mw.a.3"), thinkingLevelMap: ti("mw.a.4"), samplingParams: ti("mw.a.5"), name: ti("mw.a.6"),
+    api: "api", baseUrl: ti("mw.a.7"),
+  };
+  return m[k] || k;
+};
+const FILL_SRC_KEY: Record<string, string> = {
+  configured: "mw.src.configured",
+  sibling: "mw.src.sibling",
+  "cross-provider": "mw.src.crossProvider",
+  builtin: "mw.src.builtin",
+  "china-catalog": "mw.src.chinaCatalog",
+  "vendor-models": "mw.src.vendorModels",
+  "models.dev": "mw.src.modelsDev",
+  openrouter: "mw.src.openrouter",
+  litellm: "mw.src.litellm",
+};
+const fillSrcLabel = (v: any): string => { const k = FILL_SRC_KEY[String(v)]; return k ? ti(k) : String(v); };
 const summarizeFills = (fills: any): string => {
   if (!Array.isArray(fills) || !fills.length) return "";
   const parts = fills.slice(0, 4).map((f: any) => {
-    const srcs = Object.entries(f.fills || {}).map(([k, v]) => ((FIELD_ABBR as any)[k] || k) + "←" + v).join("·");
-    return f.id + "（" + srcs + "）";
+    const srcs = Object.entries(f.fills || {}).map(([k, v]) => fieldAbbr(k) + "←" + fillSrcLabel(v)).join("·");
+    return f.id + " (" + srcs + ")";
   });
   const more = fills.length > 4 ? ti("mw.a.8") + fills.length + ti("mw.a.9") : "";
  return (ti("mw.a.10") + parts.join(", ") + more).slice(0, 220);
@@ -2002,7 +2023,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const apiType = f.api !== undefined ? f.api : (p.api || "openai-completions");
     try {
       const d = srvFix(await (await api("/save", { method: "POST", ...jsonBody({ provider: newName, renameFrom: provider, baseUrl, api: apiType, keepKey: !newTok, models, replaceModels: replaced, ...(hdrDraft ? { headers: hdrDraft, ...(Array.isArray(hdrMasked) ? { maskedHeaders: hdrMasked } : {}) } : {}), ...(listExtras.length ? { listExtras } : {}), ...(newTok ? { apiKey: newTok } : {}) }) })).json());
-      setMsg(d.ok ? ti("mw.a.197") + newName + "（" + models.length + ti("mw.a.207") + (newTok ? ti("mw.a.208") : "") + (newName !== provider ? ti("mw.a.209") + provider + ti("mw.a.210") : "") + (summarizeFills(d.fills) ? " · " + summarizeFills(d.fills) : "") + (droppedStale ? " · " + ti("mw.a.640") + droppedStale + ti("mw.a.641") : "") + "）" : ti("mw.a.205") + (d.error || ""));
+      setMsg(d.ok ? ti("mw.a.197") + newName + " (" + models.length + ti("mw.a.207") + (newTok ? ti("mw.a.208") : "") + (newName !== provider ? ti("mw.a.209") + provider + ti("mw.a.210") : "") + (summarizeFills(d.fills) ? " · " + summarizeFills(d.fills) : "") + (droppedStale ? " · " + ti("mw.a.640") + droppedStale + ti("mw.a.641") : "") + ")" : ti("mw.a.205") + (d.error || ""));
       if (d.ok) {
         setUndoInfo(ti("mw.a.211") + newName + "」");
         const ids = models.map((m: any) => m.id);
