@@ -58,6 +58,9 @@ const FOOT_BTN = (primary = false): React.CSSProperties => ({
   color: primary ? "var(--bg)" : "var(--text-muted)",
 });
 
+const PANEL_WIDTH = 320;
+const VIEWPORT_MARGIN = 8;
+
 export function DelayedSendControl({ at, onChange }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -67,7 +70,20 @@ export function DelayedSendControl({ at, onChange }: Props) {
   const [seconds, setSeconds] = useState("0");
   const [atInput, setAtInput] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [panelLeft, setPanelLeft] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep the popover inside the viewport on narrow screens: clamp the relative left offset
+  // against the root button's rect so the panel never extends past the right/left edge.
+  const updatePanelLeft = useCallback(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(PANEL_WIDTH, window.innerWidth - VIEWPORT_MARGIN * 2);
+    const maxLeft = Math.max(VIEWPORT_MARGIN, window.innerWidth - VIEWPORT_MARGIN - width);
+    const viewportLeft = Math.min(Math.max(rect.left, VIEWPORT_MARGIN), maxLeft);
+    setPanelLeft(viewportLeft - rect.left);
+  }, []);
 
   const openPanel = useCallback(() => {
     const current = Date.now();
@@ -78,8 +94,9 @@ export function DelayedSendControl({ at, onChange }: Props) {
     setMinutes(String(Math.floor((remainingSec % 3600) / 60)));
     setSeconds(String(remainingSec % 60));
     setAtInput(formatLocalInput(target));
+    updatePanelLeft();
     setOpen(true);
-  }, [at]);
+  }, [at, updatePanelLeft]);
 
   // Live preview while the panel is open: the countdown-derived exact time stays accurate.
   useEffect(() => {
@@ -87,6 +104,13 @@ export function DelayedSendControl({ at, onChange }: Props) {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    updatePanelLeft();
+    window.addEventListener("resize", updatePanelLeft);
+    return () => window.removeEventListener("resize", updatePanelLeft);
+  }, [open, updatePanelLeft]);
 
   useEffect(() => {
     if (!open) return;
@@ -157,8 +181,11 @@ export function DelayedSendControl({ at, onChange }: Props) {
           style={{
             position: "absolute",
             bottom: "calc(100% + 8px)",
-            left: 0,
-            width: "min(320px, calc(100vw - 32px))",
+            left: panelLeft,
+            width: `min(${PANEL_WIDTH}px, calc(100vw - ${VIEWPORT_MARGIN * 2}px))`,
+            maxHeight: "calc(100vh - 24px)",
+            overflowY: "auto",
+            boxSizing: "border-box",
             padding: "10px 12px",
             borderRadius: 10,
             border: "1px solid var(--border)",
