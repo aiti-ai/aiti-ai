@@ -23,12 +23,13 @@ Two surfaces:
   session's composer.
 - **Chat bash-card actions**: `Log`, download and `Est` all render from this
   extension through the host's generic `toolCallActions` slot. `Log` opens the
-  follow window; `Est` appears once a running command passes the long-command
-  threshold and lists the run history for that command in its cwd — run count,
+  follow window; `Est` appears once a running command has lasted 5 seconds (a
+  fixed gate, independent of the statistics threshold below) and lists the run
+  history for that command in its cwd — run count,
   shortest / longest / average / total for successful runs, failures aggregated
   separately (never in the average) — plus the expected finish time with a live
   remaining count. The estimate is `min(success average × 1.2, longest
-  success)`. Only runs at or above the threshold are counted (20s by default;
+  success)`. Statistics only count runs at or above the threshold (20s by default;
   change it in the dock's settings card, `timing.json`, or
   `AITI_CMD_LOG_LONG_MS`), and the recent list keeps 10 runs by default
   (`recentLimit` / `AITI_CMD_LOG_RECENT_LIMIT`, oldest dropped first).
