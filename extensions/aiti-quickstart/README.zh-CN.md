@@ -2,6 +2,8 @@
 
 > 空白态引导扩展——新建会话欢迎页 widget（上手步骤 / 快捷操作 / 任务运行时 / 示例提示词，走宿主 newSessionWidgets 插槽可 ⚙ 自定义）+ 左栏 DockStack v2 工作区获取 Hub（Git 克隆 / 上传压缩包 / 本地目录 / 新建）+ 内置 demo 项目（第 6 项 / 无工作区首屏：查找或释放五子棋与扩展样板间到 ~/Documents/aiti-projects）
 
+欢迎页的 **快捷操作 / Shortcuts** 卡会列出输入框快捷键及其实时键位，含 `Shift Shift` 打开全局搜索。
+
 [English](./README.md) · 简体中文
 
 ## 关于 aiti
