@@ -21,7 +21,7 @@ import archiver from "archiver";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
-import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "@aiti-ai/pi-cmd-log/config";
+import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "@aiti-ai/pi-cmd-log/src/config.ts";
 import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
 import { createFollowManager, type FollowManager } from "./follow.ts";
 import { DEFAULT_LONG_MS, DEFAULT_RECENT_LIMIT, LONG_MS_ENV, RECENT_LIMIT_ENV, lookupTiming, resolveLongMs, resolveRecentLimit, saveLongMs, saveRecentLimit } from "./timing.ts";
