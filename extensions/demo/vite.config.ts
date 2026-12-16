@@ -50,7 +50,7 @@ export default defineConfig({
     outDir: "dist", // 产物直接进 client/（index.ts 的 client 字段指向它）
     emptyOutDir: true, // 别清掉同目录的手写 demo-client.mjs / src/
     target: "es2020",
-    minify: false, // 便于阅读/调试
+    minify: true,
     sourcemap: false,
     rollupOptions: {
       // 关键：不外部化任何依赖（qrcode 等全部内联进单个 .mjs）

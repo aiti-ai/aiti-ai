@@ -59,7 +59,7 @@ export default defineConfig({
     outDir: "dist", // 产物直接进 client/（deploy 递归拷贝；worker 由 index.ts 经 Worker 线程加载）
     emptyOutDir: true, // 别清掉同目录的手写/其他文件
     target: "es2020",
-    minify: false, // 便于阅读/调试
+    minify: true,
     sourcemap: false,
     rollupOptions: {
       // npm 依赖全部内联；node: 内建保持导入（Worker 在 Node 里跑）

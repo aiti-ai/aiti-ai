@@ -62,7 +62,7 @@ export default defineConfig({
     // 薄壳拆分（2026-09-14）：chunk 由浏览器按需直接拉取（不再经宿主批量包二次
     // minify），必须自身压缩；entry 共享 chunk 同理。
     minify: true,
-    sourcemap: true,
+    sourcemap: false,
     rollupOptions: {
       // node: 内建必须 external（index-worker 用 node:sqlite/fs/worker_threads——浏览器
       // 代码无 node: import，对 client bundle 无影响）；其余 npm 包仍全部内联。

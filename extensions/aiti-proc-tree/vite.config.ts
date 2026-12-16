@@ -32,7 +32,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     target: "es2020",
-    minify: false,
+    minify: true,
     sourcemap: false,
     rollupOptions: {
       external: [], // npm packages (incl. core.ts helpers) inline into the single .mjs

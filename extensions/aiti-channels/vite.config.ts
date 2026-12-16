@@ -35,7 +35,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     target: "es2020",
-    minify: false,
+    minify: true,
     sourcemap: false,
     rollupOptions: {
       external: [], // npm 包全部内联进单个 .mjs

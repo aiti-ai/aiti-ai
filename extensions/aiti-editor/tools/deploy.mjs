@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+import { pruneMonacoAssets } from "./monaco-prune.mjs";
 
 import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
@@ -84,6 +85,7 @@ function syncMonaco(extDir) {
   }
   syncMonacoLicense(extDir);
   if (existsSync(stamp) && readFileSync(stamp, "utf8") === fp) {
+    pruneMonacoAssets(resolve(extDir, "monaco", "vs"));
     console.log("[deploy] monaco assets 已是最新（" + fp + "）→ 跳过");
     return;
   }
@@ -100,12 +102,14 @@ function syncMonaco(extDir) {
   rmSync(tmp, { recursive: true, force: true });
   rmSync(old, { recursive: true, force: true });
   cpSync(SRC_VS, tmp, { recursive: true, force: true });
+  pruneMonacoAssets(tmp);
   try {
     try { renameSync(out, old); } catch { /* out 不存在（首次）→ 跳过 */ }
     renameSync(tmp, out);
   } catch {
     rmSync(out, { recursive: true, force: true });
     cpSync(SRC_VS, out, { recursive: true, force: true });
+    pruneMonacoAssets(out);
   }
   try { rmSync(old, { recursive: true, force: true }); } catch { /* 删除失败不影响结果 */ }
   const fd = openSync(stamp, "w");

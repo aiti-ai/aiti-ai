@@ -43,7 +43,7 @@ await build({
   target: "es2020",
   outfile,
   sourcemap: false,
-  minify: false,
+  minify: true,
   logLevel: "info",
   legalComments: "none",
 });

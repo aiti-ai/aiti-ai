@@ -39,7 +39,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true, // 别清掉 client/src（源码）
     target: "es2020",
-    minify: false,
+    minify: true,
     sourcemap: false,
     rollupOptions: {
       // 本扩展无外部 npm 依赖；全部内联进单个 .mjs
