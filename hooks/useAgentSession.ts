@@ -47,7 +47,7 @@ import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import type { SessionRequestAnswer, SessionRequestPayload } from "@/lib/ext/types";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
-import { buildDelayedSendPlanPayload, formatLocalDateTime } from "@/lib/delayed-send";
+import { buildDelayedSendPlanPayload, formatLocalDateTime, type DelayedSendValue } from "@/lib/delayed-send";
 import { useI18n } from "@/hooks/useI18n";
 import { carryMessageKeys, messageRenderKeys, withLiveUserEntryId, type DeliveredUserMessage } from "@/lib/message-keys";
 import { createIdleMessageReads, entriesAfter } from "@/lib/idle-message-read";
@@ -425,8 +425,8 @@ export interface UseAgentSessionOptions {
    * sessions (they run in-process) and by backends that did not opt in.
    */
   newSessionDetach?: boolean;
-  /** Timestamp (epoch ms) selected by the new-session delayed-send control; null = send now. */
-  newSessionDelayedAt?: number | null;
+  /** First send time + repeat rule selected by the delayed-send control; null = send now. */
+  newSessionDelayedSend?: DelayedSendValue | null;
   /** Called once a delayed-send one-shot schedule task was created (clears the composer alarm). */
   onNewSessionDelayedConsumed?: () => void;
   /** Preparer pipeline run before new-session creation (extensions register via the newSessionPreparers surface; ChatWindow collects and passes them through).
@@ -832,8 +832,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Mirrored like the backend itself: ensureNewSession's identity must stay stable.
   const newSessionDetachRef = useRef<boolean | undefined>(opts.newSessionDetach);
   newSessionDetachRef.current = opts.newSessionDetach;
-  const newSessionDelayedAtRef = useRef<number | null | undefined>(opts.newSessionDelayedAt);
-  newSessionDelayedAtRef.current = opts.newSessionDelayedAt;
+  const newSessionDelayedSendRef = useRef<DelayedSendValue | null | undefined>(opts.newSessionDelayedSend);
+  newSessionDelayedSendRef.current = opts.newSessionDelayedSend;
   const onNewSessionDelayedConsumedRef = useRef(opts.onNewSessionDelayedConsumed);
   onNewSessionDelayedConsumedRef.current = opts.onNewSessionDelayedConsumed;
 
@@ -4410,9 +4410,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
 
-    // New-session delayed send: replace the immediate send with a one-shot aiti-ai-schedule task.
-    const delayedAt = isNew ? newSessionDelayedAtRef.current ?? null : null;
-    if (delayedAt && newSessionCwd && !isSlashCommandPrompt) {
+    // New-session delayed send: replace the immediate send with an aiti-ai-schedule task (single or recurring).
+    const delayed = isNew ? newSessionDelayedSendRef.current ?? null : null;
+    if (delayed && newSessionCwd && !isSlashCommandPrompt) {
+      const delayedAt = delayed.at;
       // Yield once so ChatInput's post-submit clearInput runs before any draft restore.
       await Promise.resolve();
       if (delayedAt <= Date.now()) {
@@ -4434,6 +4435,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           name: translate("chat.delayedSendPlanName", { text: snippet }),
           message,
           at: delayedAt,
+          repeat: delayed.repeat,
           cwd: prepared.cwd,
           model: selectedModel ? `${selectedModel.provider}/${selectedModel.modelId}` : null,
           backend: selectedBackend ?? null,
@@ -4449,7 +4451,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const result = await res.json().catch(() => null) as { ok?: boolean; error?: string } | null;
         if (!res.ok || !result?.ok) throw new Error(result?.error || `HTTP ${res.status}`);
         onNewSessionDelayedConsumedRef.current?.();
-        addNotice({ type: "success", message: translate("chat.delayedSendCreated", { time: formatLocalDateTime(delayedAt) }) });
+        const recurring = delayed.repeat.type !== "once";
+        addNotice({
+          type: "success",
+          message: translate(recurring ? "chat.delayedSendCreatedRepeat" : "chat.delayedSendCreated", {
+            time: formatLocalDateTime(delayedAt),
+          }),
+        });
       } catch (e) {
         addNotice({
           type: "error",

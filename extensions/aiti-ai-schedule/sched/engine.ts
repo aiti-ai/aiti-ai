@@ -562,8 +562,9 @@ export class Engine {
       e.plan.runCount = e.runCount;
       e.plan.enabled = e.enabled; // 自停/暂停/启停同步持久化（once 耗尽、maxRuns、失败暂停等）
       e.plan.lastStatus = status; e.plan.lastError = error || null;
-      // Delayed-send plans drop their base64 attachments once delivered so plans.json stays small.
-      if (status === "ok" && !manual && e.plan.fireAndForget) {
+      // One-shot delayed-send plans drop their base64 attachments once delivered so plans.json stays small;
+      // recurring plans keep them for every future firing.
+      if (status === "ok" && !manual && e.plan.fireAndForget && e.nextRunAt === Number.MAX_SAFE_INTEGER) {
         delete e.plan.images;
         delete e.plan.files;
       }
@@ -616,7 +617,7 @@ export class Engine {
           });
           this.events.emit("run", { targetId: e.key, kind: e.kind, name: e.name, at: new Date().toISOString(), status: "ok", retry: true });
           this.notifyOutbound(e, { status: "ok", text: retryText, at: new Date().toISOString(), ms: Date.now() - retryStart, runId: retryId });
-          if (e.kind === "ai" && e.plan?.fireAndForget) {
+          if (e.kind === "ai" && e.plan?.fireAndForget && e.nextRunAt === Number.MAX_SAFE_INTEGER) {
             delete e.plan.images;
             delete e.plan.files;
             this.store.savePlans();

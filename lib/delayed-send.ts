@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the new-session delayed-send control: local time formatting,
- * countdown math, and the one-shot aiti-ai-schedule plan payload.
+ * countdown math, repeat schedules, and the aiti-ai-schedule plan payload.
  */
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
@@ -10,6 +10,12 @@ export function formatLocalDateTime(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
     + `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+/** Format an epoch timestamp as local `HH:mm:ss`. */
+export function formatLocalClock(ms: number): string {
+  const d = new Date(ms);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
 /** Format an epoch timestamp for a datetime-local input (seconds precision). */
@@ -52,10 +58,54 @@ export function countdownToMs(hours: string | number, minutes: string | number, 
   return (h * 3600 + m * 60 + s) * 1000;
 }
 
+export type DelayedSendRepeatUnit = "minute" | "hour" | "day" | "week";
+
+export type DelayedSendRepeat =
+  | { type: "once" }
+  | { type: "interval"; every: number; unit: DelayedSendRepeatUnit }
+  | { type: "daily" }
+  | { type: "weekdays" }
+  | { type: "weekly" }
+  | { type: "cron"; expr: string };
+
+/** Value staged by the alarm control: first send time (epoch ms) + repeat rule. */
+export interface DelayedSendValue {
+  at: number;
+  repeat: DelayedSendRepeat;
+}
+
+export const DELAYED_SEND_REPEAT_ONCE: DelayedSendRepeat = { type: "once" };
+
+function repeatCronExpr(at: number, repeat: Exclude<DelayedSendRepeat, { type: "once" | "interval" | "cron" }>): string {
+  const d = new Date(at);
+  const sec = d.getSeconds();
+  const min = d.getMinutes();
+  const hour = d.getHours();
+  if (repeat.type === "daily") return `${sec} ${min} ${hour} * * *`;
+  if (repeat.type === "weekdays") return `${sec} ${min} ${hour} * * 1-5`;
+  return `${sec} ${min} ${hour} * * ${d.getDay()}`;
+}
+
+/** Build the aiti-ai-schedule schedule value for the selected first send time + repeat rule. */
+export function buildDelayedSendSchedule(at: number, repeat?: DelayedSendRepeat | null): unknown {
+  const r = repeat ?? DELAYED_SEND_REPEAT_ONCE;
+  if (r.type === "once") return { type: "once", at: new Date(at).toISOString() };
+  if (r.type === "interval") {
+    const mult: Record<DelayedSendRepeatUnit, number> = { minute: 60, hour: 3600, day: 86400, week: 604800 };
+    const every = Math.max(1, clampCountdownPart(r.every, 9999));
+    return { type: "interval", everySec: every * mult[r.unit], startAt: at };
+  }
+  if (r.type === "cron") {
+    return { type: "cron", expr: r.expr.trim().replace(/\s+/g, " "), startAt: at };
+  }
+  return { type: "cron", expr: repeatCronExpr(at, r), startAt: at };
+}
+
 export interface DelayedSendPlanOptions {
   name: string;
   message: string;
   at: number;
+  repeat?: DelayedSendRepeat | null;
   cwd: string | null;
   /** "provider/modelId" (optional). */
   model?: string | null;
@@ -69,11 +119,11 @@ export interface DelayedSendPlanOptions {
   files?: Array<{ data: string; mimeType: string; filename: string }>;
 }
 
-/** Build the POST /plans body for a one-shot delayed-send schedule task. */
+/** Build the POST /plans body for a delayed-send schedule task (single or recurring). */
 export function buildDelayedSendPlanPayload(opts: DelayedSendPlanOptions): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     name: opts.name,
-    schedule: { type: "once", at: new Date(opts.at).toISOString() },
+    schedule: buildDelayedSendSchedule(opts.at, opts.repeat),
     prompt: opts.message,
     mode: "session",
     enabled: true,

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * test-delayed-send.mjs — delayed-send one-shot plan surface:
+ * test-delayed-send.mjs — delayed-send schedule plan surface:
  *   - POST /plans keeps backend/detach/fireAndForget/images/files (sanitized)
  *   - GET /plans list entries do not echo raw attachment base64
- *   - an automatic fire-and-forget run sends images/files with the prompt,
+ *   - an automatic one-shot fire-and-forget run sends images/files with the prompt,
  *     completes without waiting for a settle, and drops the stored attachments
+ *   - a recurring plan keeps attachments and fires again on the next cron tick
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -108,6 +109,68 @@ test("delayed-send plan: attachment sanitize, prompt delivery, fire-and-forget c
     const saved = raw.find((p) => p.id === id);
     assert.equal(saved.images, undefined);
     assert.equal(saved.files, undefined);
+  } finally {
+    ext.server.shutdown?.();
+    globalThis.fetch = realFetch;
+    if (oldEnabled === undefined) delete process.env.AITI_AI_SCHEDULE_ENABLED;
+    else process.env.AITI_AI_SCHEDULE_ENABLED = oldEnabled;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("recurring delayed-send plan keeps attachments and fires on subsequent occurrences", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "sched-recurring-"));
+  const configDir = join(tmp, "ext", "config");
+  mkdirSync(configDir, { recursive: true });
+  const oldEnabled = process.env.AITI_AI_SCHEDULE_ENABLED;
+  process.env.AITI_AI_SCHEDULE_ENABLED = "1";
+
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (String(url).endsWith("/api/agent/new")) {
+      return new Response(JSON.stringify({ success: true, sessionId: "s_rec", model: { modelId: "m1" } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ success: true }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+
+  await ext.server.startup({ id: "aiti-ai-schedule", configDir, invokeAI: async () => ({ text: "ok" }) });
+  try {
+    const created = await apiCall("POST", "/plans", {
+      name: "recurring",
+      schedule: { type: "cron", expr: "* * * * * *", startAt: Date.now() + 80 },
+      prompt: "hello again",
+      mode: "session",
+      cwd: "/repo",
+      backend: "fake-backend",
+      fireAndForget: true,
+      enabled: true,
+      autoApprove: true,
+      createdBy: "user",
+      images: [{ type: "image", data: "aW1n", mimeType: "image/png" }],
+      files: [{ data: "ZmlsZQ==", mimeType: "application/pdf", filename: "a.pdf" }],
+    });
+    assert.equal(created.status, 200);
+    const id = created.body.plan.id;
+
+    await wait(2400);
+    assert.ok(calls.length >= 4, `expected at least two fires (4 calls), got ${calls.length}`);
+    const promptCalls = calls.filter((c) => /\/api\/agent\/s_rec$/.test(c.url));
+    assert.ok(promptCalls.length >= 2, "recurring plan should fire more than once");
+    for (const call of promptCalls) {
+      assert.deepEqual(call.body.images, [{ type: "image", data: "aW1n", mimeType: "image/png" }]);
+      assert.deepEqual(call.body.files, [{ data: "ZmlsZQ==", mimeType: "application/pdf", filename: "a.pdf" }]);
+    }
+    const raw = JSON.parse((await import("node:fs")).readFileSync(join(tmp, "ext", "state", "plans.json"), "utf8"));
+    const stored = raw.find((p) => p.id === id);
+    assert.equal(stored.enabled, true, "recurring plan stays enabled");
+    assert.equal(stored.images.length, 1, "recurring plan keeps attachments for future fires");
+    assert.equal(stored.files.length, 1);
   } finally {
     ext.server.shutdown?.();
     globalThis.fetch = realFetch;
