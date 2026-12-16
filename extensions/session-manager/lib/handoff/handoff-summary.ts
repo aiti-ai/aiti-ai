@@ -69,7 +69,12 @@ export function collectKeyFiles(
     byPath.set(path, entry);
   }
   return [...byPath.values()]
-    .sort((a, b) => b.edits - a.edits || b.reads - a.reads || a.path.localeCompare(b.path))
+    .sort(
+      (a, b) =>
+        b.edits - a.edits ||
+        b.reads - a.reads ||
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+    )
     .slice(0, MAX_KEY_FILES);
 }
 

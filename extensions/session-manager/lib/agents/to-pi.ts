@@ -40,6 +40,8 @@ export interface WritePiSessionOptions {
   fallbackCwd?: string;
   /** Handoff packages live under `<stateDir>/handoff` (state tier, not cache). */
   stateDir: string;
+  /** Handoff packages of imports whose pi session still exists; never swept. */
+  protectDirs?: readonly string[];
   maxHandoffBytes?: number;
   tailChars?: number;
   now?: Date;
@@ -88,6 +90,7 @@ export function writePiSession(parsed: ParsedExtSession, opts: WritePiSessionOpt
     agentId: opts.agentId,
     sourceSid: opts.sourceSid,
     sourcePath: opts.sourcePath ?? parsed.meta.path,
+    ...(opts.protectDirs ? { protectDirs: opts.protectDirs } : {}),
     ...(opts.maxHandoffBytes !== undefined ? { maxBytes: opts.maxHandoffBytes } : {}),
     ...(opts.tailChars !== undefined ? { tailChars: opts.tailChars } : {}),
     ...(opts.now ? { now: opts.now } : {}),
