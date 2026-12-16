@@ -17,7 +17,7 @@ import { join, resolve } from "node:path";
 import { createSeedToolReplay } from "@aiti-ai/ext-shared/seed-tool";
 import type { IndexedMessage, SessionFileMeta } from "../lib/session-file.ts";
 import { ensureProviders, resolveExtId } from "./ext-sources.ts";
-import { loadSettings, runtime, saveSettings, syncIndex, type ExtCoreLike } from "./runtime.ts";
+import { loadSettings, handoffSettings, runtime, saveSettings, syncIndex, type ExtCoreLike } from "./runtime.ts";
 import { writePiSession } from "../lib/agents/to-pi.ts";
 
 export interface ExternalHistoryResult {
@@ -177,6 +177,8 @@ export function clearExternalHistoryCacheForTest(): void {
 
 export interface ExternalHistoryDeps {
   configDir?: string;
+  /** Persistent data area; falls back to `<configDir>/../state` for old hosts. */
+  stateDir?: string;
   homeDir?: () => string | Promise<string>;
   core?: ExtCoreLike | null;
 }
@@ -302,15 +304,19 @@ export function createExternalHistoryService(
       if (prior?.sessionId && existsSync(prior.path)) return { ...prior, alreadyImported: true };
       const homeDir = String(await (deps.homeDir?.() ?? process.env.HOME ?? ""));
       if (!homeDir) return null;
+      const handoff = handoffSettings(rt.settings);
       const result = writePiSession(parsed, {
         homeDir,
         agentId: resolved.adapter.id,
         sourceSid: resolved.sid,
         sourcePath: sourceRef.path,
         fallbackCwd: join(homeDir, `imported-${resolved.adapter.id}`),
+        stateDir: deps.stateDir ?? join(deps.configDir, "..", "state"),
+        maxHandoffBytes: handoff.maxBytes,
+        tailChars: handoff.tailChars,
       });
       if (!result) return null;
-      imports[ref] = { sessionId: result.sessionId, path: result.path };
+      imports[ref] = { sessionId: result.sessionId, path: result.path, handoff: result.handoff };
       // Keep extSources / registered-provider watermarks from the disk snapshot
       // (same rule as the existing session-manager import route).
       const disk = loadSettings(deps.configDir);

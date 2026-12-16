@@ -25,6 +25,7 @@ import { createExternalHistoryService } from "./server/external-history.ts";
 
 let archiveTimer: ReturnType<typeof setInterval> | null = null;
 let smConfigDir = ""; // services.tags 出口用（startup 时填充）
+let smStateDir = ""; // handoff packages / external-history imports (filled at startup)
 let smCoreRef: ExtCoreLike | null = null; // agentTools 懒同步用（startup 存 / shutdown 清）
 let lastToolSyncAt = 0; // agentTools 懒同步节流（5s 内不重复 sync）
 let smServicesGet: ((key: string) => unknown) | null = null; // enrich consumes aiti-plan-first.plans (the execute closure has no ctx; startup pins the lookup fn)
@@ -315,6 +316,7 @@ const ext = {
     get externalHistory() {
       return createExternalHistoryService((id) => ext.services.sessions.parseSession(id), {
         configDir: smConfigDir,
+        stateDir: smStateDir,
         homeDir: () => (smCoreRef as unknown as { getHomeDir?: () => string | Promise<string> } | null)?.getHomeDir?.() ?? process.env.HOME ?? "",
         core: smCoreRef,
       });
@@ -374,6 +376,7 @@ const ext = {
     /** startup: open the index, kick the first sync off in the background, start the auto-archive timer. */
     async startup(ctx) {
       smConfigDir = ctx.configDir || "";
+      smStateDir = ctx.stateDir || join(dirname(ctx.configDir || ""), "state");
       smCoreRef = ctx.core as ExtCoreLike | null;
       lastToolSyncAt = 0;
       smServicesGet = typeof ctx.services?.get === "function" ? (key: string) => ctx.services.get(key) : null;

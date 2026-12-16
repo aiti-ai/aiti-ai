@@ -27,7 +27,7 @@ import {
 import {
   archiveStatus, cachedArchivedPath, clearArchiveCache, deleteArchived,
   extractArchivedAsync, restoreArchived,
-  guardedSessionIds, hideExtSession, hideWrapperExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
+  guardedSessionIds, handoffSettings, hideExtSession, hideWrapperExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
   unhideExtSession,
   type ExtCoreLike,
   type Settings,
@@ -57,6 +57,8 @@ function logServerError(where: string, e: unknown): void {
 
 export interface ExtApiCtx {
   configDir: string;
+  /** Persistent data area (host ExtServerContext); older hosts fall back beside configDir. */
+  stateDir?: string;
   /** 缓存区（三目录对称：<extRoot>/cache）；旧宿主/测试缺省时由 dirname(configDir) 推导 */
   cacheDir?: string;
   path: string[];
@@ -1757,15 +1759,20 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       let homeDir = "";
       try { homeDir = await ctx.core.getHomeDir(); } catch { /* fallback below */ }
       homeDir ||= process.env.HOME ?? "";
+      const handoff = handoffSettings(rt.settings);
+      const stateDir = ctx.stateDir || join(dirname(ctx.configDir), "state");
       const result = writePiSession(parsed, {
         homeDir,
         agentId: resolved.adapter.id,
         sourceSid: resolved.sid,
         sourcePath: ref.path,
         fallbackCwd: join(homeDir, "imported-" + resolved.adapter.id),
+        stateDir,
+        maxHandoffBytes: handoff.maxBytes,
+        tailChars: handoff.tailChars,
       });
       if (!result) return json({ error: "import failed (missing cwd or unwritable sessions dir)" }, 500);
-      imports[id] = { sessionId: result.sessionId, path: result.path };
+      imports[id] = { sessionId: result.sessionId, path: result.path, handoff: result.handoff };
       // rt.settings 是进程级缓存快照：extSources 水位/extRegisteredProviders 由
       // ext-sources 直接写盘，若整体回写会把同步后推进的水位冲回旧值（表现为
       // 源区"有更新"复活）。写回前以磁盘现状覆盖这两个外部所有字段。
