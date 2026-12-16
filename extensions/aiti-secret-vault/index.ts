@@ -150,8 +150,13 @@ function errorResponse(e: unknown): Response {
   // VaultError messages are repo-constructed domain text; the code alone is the
   // safe response form, full text stays in the server log.
   if (e instanceof VaultError) {
-    console.error("[aiti-secret-vault] vault error:", e.message);
-    return json({ ok: false, code: e.code, error: `vault error (${e.code})` }, 400);
+    // The installed core is a JS bundle: instanceof narrows the value, but its
+    // instance type may not exist in the consumed typings, so read the fields
+    // through a local shape.
+    const err = e as { message?: unknown; code?: unknown };
+    const code = typeof err.code === "string" ? err.code : "unknown";
+    console.error("[aiti-secret-vault] vault error:", err.message);
+    return json({ ok: false, code, error: `vault error (${code})` }, 400);
   }
   console.error("[aiti-secret-vault] internal error:", e);
   return json({ ok: false, error: "internal error (see server log)" }, 500);
