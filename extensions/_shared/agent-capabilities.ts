@@ -46,6 +46,7 @@ export const AGENT_CAPABILITY_KEYS = [
   // ---- extension-declared (host type not yet updated) ----
   "subagents",
   "taskList",
+  "argumentCompletions",
 ] as const;
 
 export type AgentCapabilityKey = (typeof AGENT_CAPABILITY_KEYS)[number];
@@ -103,6 +104,7 @@ export const CAPABILITY_TO_HANDLE_METHOD: Record<AgentCapabilityKey, readonly st
   queueManage: ["queueManage"],
   subagents: [], // observes/forwards child agents, no standalone method
   taskList: ["taskList"],
+  argumentCompletions: [], // protocol surface (CLI argument completion); host UI reads it as data
 };
 
 /**

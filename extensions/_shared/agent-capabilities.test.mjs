@@ -31,7 +31,7 @@ test("legacy keys are part of the vocabulary", () => {
 
 test("non-capability keys stay out of the vocabulary", () => {
 	// prompt/abort are mandatory handle methods; windowsHide is a spawn option.
-	for (const key of ["prompt", "abort", "windowsHide", "argumentCompletions"]) {
+	for (const key of ["prompt", "abort", "windowsHide"]) {
 		assert.equal(AGENT_CAPABILITY_KEYS.includes(key), false, key);
 	}
 });
