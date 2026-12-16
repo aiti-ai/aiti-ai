@@ -51,6 +51,8 @@ const VALID_SLOTS = new Set([
   // composerPrimaryVariants (2026-12-12): registration-only slot for the primary send/continue button
   // variant menu; recorded by the host (types.ts:646 + registry.ts UI_SLOT_KEYS); first user aiti-ai-input
   "composerPrimaryVariants",
+  // toolCallActions (2026-12-16): per-tool-call row actions on chat message blocks; first user aiti-cmd-log
+  "toolCallActions",
 ]);
 
 function listExts() {
