@@ -16,15 +16,34 @@ import {
 import { createHash } from "node:crypto";
 import { extId, type AgentAdapter } from "../lib/agents/types.ts";
 
+export interface HandoffSettings {
+  /** Byte cap for <stateDir>/handoff; the oldest packages are removed first. */
+  maxBytes: number;
+  /** Inline tail excerpt of the conversation in the handoff prompt. */
+  tailChars: number;
+}
+
+export const HANDOFF_DEFAULTS: HandoffSettings = {
+  maxBytes: 100 * 1024 * 1024,
+  tailChars: 36_000,
+};
+
 export interface Settings {
   archiveAgeDays: number;
   maxLiveSizeMb: number;
   autoArchive: boolean;
   autoArchiveIntervalH: number;
+  /** Handoff package retention; omitted fields take HANDOFF_DEFAULTS. */
+  handoff?: Partial<HandoffSettings>;
   /** M1: external source lifecycle state (agent → active/watermark/lastSyncAt). */
   extSources?: Record<string, { active: boolean; watermarkMs?: number; lastSyncAt?: string }>;
   /** M2 audit: completed imports (composite ext id → pi session) for idempotency. */
-  extImports?: Record<string, { sessionId: string; path: string }>;
+  extImports?: Record<string, {
+    sessionId: string;
+    path: string;
+    /** The summary + JSONL package written beside the imported pi session. */
+    handoff?: { v: number; dir: string; summaryPath: string; transcriptPath: string };
+  }>;
   /** §4.8 explicitly registered provider extensions (persisted in the same settings file). */
   extRegisteredProviders?: string[];
 }
@@ -34,7 +53,13 @@ const DEFAULTS: Settings = {
   maxLiveSizeMb: 20,
   autoArchive: true,
   autoArchiveIntervalH: 6,
+  handoff: HANDOFF_DEFAULTS,
 };
+
+/** Effective handoff retention: a partial settings object never drops the other default. */
+export function handoffSettings(settings: Settings): HandoffSettings {
+  return { ...HANDOFF_DEFAULTS, ...(settings.handoff ?? {}) };
+}
 
 export interface ExtCoreLike {
   /** OS home dir for path resolution (pi-agent dir anchors); failures fall back at call sites. */

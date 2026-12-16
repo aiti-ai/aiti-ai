@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, statSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -224,16 +224,23 @@ test("to-pi writes pi v3 file with provenance and never overwrites", async () =>
       messages: [{ entryId: "1", role: "user", ts: null, text: "q" }],
     };
     const home = join(dir, "home");
-    const opts = { homeDir: home, agentId: "kimi", sourceSid: "abc", sourcePath: "/x/y.jsonl" };
+    const opts = { homeDir: home, agentId: "kimi", sourceSid: "abc", sourcePath: "/x/y.jsonl", stateDir: join(dir, "state") };
     const r1 = writePiSession(parsed, opts);
     assert.ok(r1?.path.includes(encodeCwd("/tmp/proj-x")));
+    assert.ok(r1.handoff.transcriptPath.endsWith("transcript.jsonl"));
     const r2 = writePiSession(parsed, opts);
     // fresh uuid per call — dedup happens at API layer via extImports map
     assert.ok(r2 && r2.sessionId !== r1.sessionId);
-    const line1 = JSON.parse(readFileSync(r1.path, "utf8").split("\n")[0]);
-    assert.equal(line1.type, "session");
-    assert.equal(line1.version, 3);
-    assert.equal(line1.cwd, "/tmp/proj-x");
+    const lines = readFileSync(r1.path, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines[0].type, "session");
+    assert.equal(lines[0].version, 3);
+    assert.equal(lines[0].cwd, "/tmp/proj-x");
+    assert.equal(lines[1].handoff.transcriptPath, r1.handoff.transcriptPath);
+    // One handoff message, never a replay of every source message.
+    assert.equal(lines.length, 3);
+    assert.equal(lines[2].message.role, "user");
+    assert.ok(lines[2].message.content[0].text.includes(r1.handoff.transcriptPath));
+    assert.ok(existsSync(r1.handoff.summaryPath));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
