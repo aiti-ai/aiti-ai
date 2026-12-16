@@ -12,19 +12,21 @@ test("new-session intent bar renders the alarm control right after survive resta
   const controlImport = /import \{ DelayedSendControl \} from "\.\/DelayedSendControl\.tsx";/.test(chatWindow);
   assert.ok(controlImport, "DelayedSendControl import missing");
   const restore = chatWindow.indexOf('{t("chat.surviveRestarts")}');
-  const control = chatWindow.indexOf("<DelayedSendControl at={delayedSendAt} onChange={setDelayedSendAt} />");
+  const control = chatWindow.indexOf("<DelayedSendControl value={delayedSend} onChange={setDelayedSend} />");
   assert.ok(restore > -1 && control > restore, "alarm control must come after the survive restarts toggle");
-  assert.match(chatWindow, /newSessionDelayedAt: delayedSendAt/);
-  assert.match(chatWindow, /onNewSessionDelayedConsumed: \(\) => setDelayedSendAt\(null\)/);
+  assert.match(chatWindow, /newSessionDelayedSend: delayedSend/);
+  assert.match(chatWindow, /onNewSessionDelayedConsumed: \(\) => setDelayedSend\(null\)/);
 });
 
-test("delayed send intercepts a new-session send and posts a one-shot schedule plan", () => {
-  const delayedAt = useAgentSession.indexOf("newSessionDelayedAtRef");
+test("delayed send intercepts a new-session send and posts a schedule plan", () => {
+  const delayedAt = useAgentSession.indexOf("newSessionDelayedSendRef");
   assert.ok(delayedAt > -1, "delayed-send option is not mirrored into a ref");
   const post = useAgentSession.indexOf('apiUrl("/api/extensions/aiti-ai-schedule/plans")');
   const build = useAgentSession.indexOf("buildDelayedSendPlanPayload({");
   assert.ok(build > -1 && post > build, "delayed send must build the plan payload and POST /plans");
-  assert.match(useAgentSession, /import \{ buildDelayedSendPlanPayload, formatLocalDateTime \} from "@\/lib\/delayed-send"/);
+  assert.match(useAgentSession, /repeat: delayed\.repeat/);
+  assert.match(useAgentSession, /chat\.delayedSendCreatedRepeat/);
+  assert.match(useAgentSession, /import \{ buildDelayedSendPlanPayload, formatLocalDateTime, type DelayedSendValue \} from "@\/lib\/delayed-send"/);
   assert.match(useAgentSession, /onNewSessionDelayedConsumedRef\.current\?\.\(\)/);
   assert.match(useAgentSession, /images: images\?\.map\(\(\{ data, mimeType \}\) => \(\{ data, mimeType \}\)\)/);
   assert.match(useAgentSession, /files: files\?\.map\(\(\{ data, mimeType, filename \}\) => \(\{ data, mimeType, filename \}\)\)/);
@@ -34,8 +36,8 @@ test("delayed send intercepts a new-session send and posts a one-shot schedule p
 });
 
 test("shell commands and slash commands are not delayed", () => {
-  assert.match(useAgentSession, /if \(delayedAt && newSessionCwd && !isSlashCommandPrompt\)/);
-  const delayedBlock = useAgentSession.indexOf("if (delayedAt && newSessionCwd && !isSlashCommandPrompt)");
+  assert.match(useAgentSession, /if \(delayed && newSessionCwd && !isSlashCommandPrompt\)/);
+  const delayedBlock = useAgentSession.indexOf("if (delayed && newSessionCwd && !isSlashCommandPrompt)");
   const bashBlock = useAgentSession.indexOf("if (isBashCommand) {");
   assert.ok(bashBlock > -1 && delayedBlock > bashBlock, "delayed block must come after the bash-command early return");
 });

@@ -72,6 +72,7 @@ import { ChatMinimap, useMessageRefs } from "./ChatMinimap.tsx";
 import { ExtSlot, useExtSlotItems } from "./ExtSlots.tsx";
 import { NewSessionWidgetZone, NewSessionWidgetsCustomize } from "./NewSessionWidgets.tsx";
 import { DelayedSendControl } from "./DelayedSendControl.tsx";
+import type { DelayedSendValue } from "@/lib/delayed-send";
 import { hasExtRender } from "@/lib/ext-ui-store";
 import type { NewSessionPreparer } from "@/hooks/new-session-preparers";
 import type { PendingRecoveryItem, QueueEntry } from "@/lib/queue-store";
@@ -387,9 +388,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       return true;
     }
   });
-  // New-session delayed send: when set, submitting the first message creates a one-shot
-  // aiti-ai-schedule task instead of sending right away.
-  const [delayedSendAt, setDelayedSendAt] = useState<number | null>(null);
+  // New-session delayed send: when set, submitting the first message creates an
+  // aiti-ai-schedule task (single or recurring) instead of sending right away.
+  const [delayedSend, setDelayedSend] = useState<DelayedSendValue | null>(null);
   // Whether any extension declares a backend rescan hook (GET response field).
   // When true the dropdown renders even with zero extension backends ("Pi (built-in)"
   // + the rescan entry) so newly installed CLIs can be picked up without a restart.
@@ -595,7 +596,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
-    newSessionDetach: detachNewSession, newSessionDelayedAt: delayedSendAt, onNewSessionDelayedConsumed: () => setDelayedSendAt(null), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
+    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen,
     onOpenSettings, t,
     // The five granular reports ride through toolbarReports: each shim fills the
@@ -3551,7 +3552,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   </label>
                 );
               })()}
-              <DelayedSendControl at={delayedSendAt} onChange={setDelayedSendAt} />
+              <DelayedSendControl value={delayedSend} onChange={setDelayedSend} />
               {backendRescanNote && (
                 <span style={{ color: "var(--text-dim)", fontSize: 11 }}>{backendRescanNote}</span>
               )}

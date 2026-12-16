@@ -9,9 +9,19 @@
  * 时区：默认本机（方案允许）。
  */
 
+/** Parse optional anchor time (epoch ms or ISO string); invalid/missing = undefined. */
+function parseStartAt(raw: unknown): number | undefined {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw === "string" && raw.trim()) {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : undefined;
+  }
+  return undefined;
+}
+
 export type ScheduleSpec =
-  | { type: "cron"; expr: string; tz?: string }
-  | { type: "interval"; everySec: number; tz?: string }
+  | { type: "cron"; expr: string; tz?: string; startAt?: number }
+  | { type: "interval"; everySec: number; tz?: string; startAt?: number }
   | { type: "once"; at: number; tz?: string }; // epoch ms
 
 /** 校验 IANA 时区名（如 Asia/Shanghai）；空值返回 undefined。非法抛错由调用方转 400。 */
@@ -66,14 +76,26 @@ export function parseSchedule(s: any): ScheduleSpec | null {
   }
   if (typeof s === "object") {
     const tz = validateTz(s.tz || s.timezone);
-    if (s.type === "cron" && typeof s.expr === "string") return { type: "cron", expr: s.expr, tz };
-    if (s.type === "interval") return { type: "interval", everySec: Math.max(10, Number(s.everySec || s.intervalSec) || 3600), tz };
+    const startAt = parseStartAt(s.startAt);
+    if (s.type === "cron" && typeof s.expr === "string") {
+      return { type: "cron", expr: s.expr, tz, ...(startAt !== undefined ? { startAt } : {}) };
+    }
+    if (s.type === "interval") {
+      return {
+        type: "interval",
+        everySec: Math.max(10, Number(s.everySec || s.intervalSec) || 3600),
+        tz,
+        ...(startAt !== undefined ? { startAt } : {}),
+      };
+    }
     if (s.type === "once") {
       const at = typeof s.at === "number" ? s.at : Date.parse(String(s.at));
       if (Number.isFinite(at)) return { type: "once", at, tz };
     }
     // 兜底：{expr:"0 9 * * *"} / {everySec:60}
-    if (typeof s.expr === "string") return { type: "cron", expr: s.expr, tz };
+    if (typeof s.expr === "string") {
+      return { type: "cron", expr: s.expr, tz, ...(startAt !== undefined ? { startAt } : {}) };
+    }
     if (s.everySec || s.intervalSec) return parseSchedule(String(s.everySec || s.intervalSec) + "s");
   }
   return null;
@@ -206,15 +228,26 @@ function tzOffsetMs(tz: string | undefined, at: number): number {
 
 /** 统一入口：给定 spec 与上次水位，算下次执行时间。cron 可带 tz（按该时区墙钟计算）。 */
 export function nextRunAt(spec: ScheduleSpec, after: number): number | null {
-  if (spec.type === "interval") return after + spec.everySec * 1000;
+  if (spec.type === "interval") {
+    const step = spec.everySec * 1000;
+    if (typeof spec.startAt === "number" && Number.isFinite(spec.startAt)) {
+      // Anchored interval: first fire exactly at startAt, then keep a fixed cadence from it.
+      if (after < spec.startAt) return spec.startAt;
+      return spec.startAt + (Math.floor((after - spec.startAt) / step) + 1) * step;
+    }
+    return after + step;
+  }
   if (spec.type === "once") return spec.at > after ? spec.at : null;
   const parts = parseCron(spec.expr);
   if (!parts) return null;
-  if (!spec.tz) return nextCronAfter(parts, after);
+  const anchoredAfter = typeof spec.startAt === "number" && Number.isFinite(spec.startAt) && after < spec.startAt - 1000
+    ? spec.startAt - 1000
+    : after;
+  if (!spec.tz) return nextCronAfter(parts, anchoredAfter);
   // 时区模式：在「墙钟时间轴」上找下一个匹配点，再换算回 epoch；偏移随 DST 变化则迭代收敛
-  let off = tzOffsetMs(spec.tz, after);
+  let off = tzOffsetMs(spec.tz, anchoredAfter);
   for (let i = 0; i < 3; i++) {
-    const wall = nextCronAfter(parts, after + off, true); // 偏移轴上按 UTC 分量匹配
+    const wall = nextCronAfter(parts, anchoredAfter + off, true); // match UTC components on the offset timeline
     if (wall === null) return null;
     const utc = wall - off;
     const off2 = tzOffsetMs(spec.tz, utc);

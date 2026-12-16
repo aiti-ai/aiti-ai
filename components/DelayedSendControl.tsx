@@ -4,17 +4,24 @@ import { useI18n } from "@/hooks/useI18n";
 import {
   clampCountdownPart,
   countdownToMs,
+  DELAYED_SEND_REPEAT_ONCE,
   formatCompactTarget,
+  formatLocalClock,
   formatLocalDateTime,
   formatLocalInput,
   parseLocalInput,
+  type DelayedSendRepeat,
+  type DelayedSendRepeatUnit,
+  type DelayedSendValue,
 } from "@/lib/delayed-send";
 
 interface Props {
-  /** Selected send time (epoch ms), or null for normal immediate sending. */
-  at: number | null;
-  onChange: (at: number | null) => void;
+  /** Selected first send time + repeat rule, or null for normal immediate sending. */
+  value: DelayedSendValue | null;
+  onChange: (value: DelayedSendValue | null) => void;
 }
+
+type RepeatMode = "once" | "interval" | "daily" | "weekdays" | "weekly" | "cron";
 
 const ICON_ALARM: string[] = [
   "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16z",
@@ -23,6 +30,13 @@ const ICON_ALARM: string[] = [
   "m22 6-3-3",
   "M6.38 18.7 4 21",
   "M17.64 18.67 20 21",
+];
+
+const ICON_REPEAT: string[] = [
+  "m17 2 4 4-4 4",
+  "M3 11v-1a4 4 0 0 1 4-4h14",
+  "m7 22-4-4 4-4",
+  "M21 13v1a4 4 0 0 1-4 4H3",
 ];
 
 const FIELD_STYLE: React.CSSProperties = {
@@ -35,6 +49,17 @@ const FIELD_STYLE: React.CSSProperties = {
   fontSize: 12.5,
   textAlign: "center",
   fontVariantNumeric: "tabular-nums",
+};
+
+const SELECT_STYLE: React.CSSProperties = {
+  padding: "3px 6px",
+  borderRadius: 6,
+  border: "1px solid var(--border)",
+  background: "var(--bg)",
+  color: "var(--text)",
+  fontSize: 12,
+  fontFamily: "inherit",
+  minWidth: 0,
 };
 
 const MODE_BTN = (active: boolean): React.CSSProperties => ({
@@ -61,7 +86,14 @@ const FOOT_BTN = (primary = false): React.CSSProperties => ({
 const PANEL_WIDTH = 320;
 const VIEWPORT_MARGIN = 8;
 
-export function DelayedSendControl({ at, onChange }: Props) {
+const UNIT_KEYS: Record<DelayedSendRepeatUnit, string> = {
+  minute: "chat.delayedSendUnitMinute",
+  hour: "chat.delayedSendUnitHour",
+  day: "chat.delayedSendUnitDay",
+  week: "chat.delayedSendUnitWeek",
+};
+
+export function DelayedSendControl({ value, onChange }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<"countdown" | "at">("countdown");
@@ -69,6 +101,10 @@ export function DelayedSendControl({ at, onChange }: Props) {
   const [minutes, setMinutes] = useState("5");
   const [seconds, setSeconds] = useState("0");
   const [atInput, setAtInput] = useState("");
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>("once");
+  const [intervalEvery, setIntervalEvery] = useState("1");
+  const [intervalUnit, setIntervalUnit] = useState<DelayedSendRepeatUnit>("hour");
+  const [cronExpr, setCronExpr] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [panelLeft, setPanelLeft] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -88,15 +124,28 @@ export function DelayedSendControl({ at, onChange }: Props) {
   const openPanel = useCallback(() => {
     const current = Date.now();
     setNowMs(current);
-    const target = at !== null && at > current ? at : current + 5 * 60_000;
+    const target = value !== null && value.at > current ? value.at : current + 5 * 60_000;
     const remainingSec = Math.max(0, Math.round((target - current) / 1000));
     setHours(String(Math.floor(remainingSec / 3600)));
     setMinutes(String(Math.floor((remainingSec % 3600) / 60)));
     setSeconds(String(remainingSec % 60));
     setAtInput(formatLocalInput(target));
+    const repeat = value?.repeat;
+    if (repeat?.type === "interval") {
+      setRepeatMode("interval");
+      setIntervalEvery(String(repeat.every));
+      setIntervalUnit(repeat.unit);
+    } else if (repeat?.type === "daily" || repeat?.type === "weekdays" || repeat?.type === "weekly") {
+      setRepeatMode(repeat.type);
+    } else if (repeat?.type === "cron") {
+      setRepeatMode("cron");
+      setCronExpr(repeat.expr);
+    } else {
+      setRepeatMode("once");
+    }
     updatePanelLeft();
     setOpen(true);
-  }, [at, updatePanelLeft]);
+  }, [value, updatePanelLeft]);
 
   // Live preview while the panel is open: the countdown-derived exact time stays accurate.
   useEffect(() => {
@@ -132,11 +181,53 @@ export function DelayedSendControl({ at, onChange }: Props) {
   const countdownTarget = nowMs + countdownMs;
   const exactTarget = parseLocalInput(atInput);
   const previewTarget = mode === "countdown" ? countdownTarget : exactTarget;
-  const valid = mode === "countdown"
+  const targetValid = mode === "countdown"
     ? countdownMs >= 1000
     : exactTarget !== null && exactTarget > nowMs;
 
+  const intervalEveryValue = clampCountdownPart(intervalEvery, 9999);
+  const cronNormalized = cronExpr.trim().replace(/\s+/g, " ");
+  const cronFields = cronNormalized ? cronNormalized.split(" ") : [];
+  const cronValid = cronFields.length === 5 || cronFields.length === 6;
+  const repeatValid = repeatMode === "interval"
+    ? intervalEveryValue >= 1
+    : repeatMode === "cron"
+      ? cronValid
+      : true;
+  const valid = targetValid && repeatValid;
+
+  const repeat = useMemo<DelayedSendRepeat>(() => {
+    if (repeatMode === "interval") {
+      return { type: "interval", every: Math.max(1, intervalEveryValue), unit: intervalUnit };
+    }
+    if (repeatMode === "daily" || repeatMode === "weekdays" || repeatMode === "weekly") {
+      return { type: repeatMode };
+    }
+    if (repeatMode === "cron") return { type: "cron", expr: cronNormalized };
+    return DELAYED_SEND_REPEAT_ONCE;
+  }, [repeatMode, intervalEveryValue, intervalUnit, cronNormalized]);
+
+  const unitLabel = t(UNIT_KEYS[intervalUnit] as Parameters<typeof t>[0]);
+  let previewText: string;
+  if (!targetValid) {
+    previewText = t("chat.delayedSendInvalid");
+  } else if (!repeatValid) {
+    previewText = repeatMode === "interval"
+      ? t("chat.delayedSendInvalidInterval")
+      : t("chat.delayedSendInvalidCron");
+  } else {
+    const time = formatLocalDateTime(previewTarget as number);
+    if (repeatMode === "once") previewText = t("chat.delayedSendWhen", { time });
+    else if (repeatMode === "interval") previewText = t("chat.delayedSendPreviewInterval", { time, every: Math.max(1, intervalEveryValue), unit: unitLabel });
+    else if (repeatMode === "daily") previewText = t("chat.delayedSendPreviewDaily", { time, clock: formatLocalClock(previewTarget as number) });
+    else if (repeatMode === "weekdays") previewText = t("chat.delayedSendPreviewWeekdays", { time, clock: formatLocalClock(previewTarget as number) });
+    else if (repeatMode === "weekly") previewText = t("chat.delayedSendPreviewWeekly", { time, clock: formatLocalClock(previewTarget as number) });
+    else previewText = t("chat.delayedSendPreviewCron", { time, expr: cronNormalized });
+  }
+
   const normalizeField = (raw: string, max: number): string => String(clampCountdownPart(raw, max));
+  const active = value !== null;
+  const recurring = active && value.repeat.type !== "once";
 
   return (
     <div ref={rootRef} style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
@@ -146,8 +237,10 @@ export function DelayedSendControl({ at, onChange }: Props) {
           if (open) setOpen(false);
           else openPanel();
         }}
-        title={at !== null
-          ? t("chat.delayedSendActiveTitle", { time: formatLocalDateTime(at) })
+        title={active
+          ? t(recurring ? "chat.delayedSendActiveTitleRepeat" : "chat.delayedSendActiveTitle", {
+            time: formatLocalDateTime(value.at),
+          })
           : t("chat.delayedSendHint")}
         aria-label={t("chat.delayedSend")}
         aria-expanded={open}
@@ -159,7 +252,7 @@ export function DelayedSendControl({ at, onChange }: Props) {
           borderRadius: 6,
           border: "1px solid transparent",
           background: "transparent",
-          color: at !== null ? "var(--accent)" : "var(--text-muted)",
+          color: active ? "var(--accent)" : "var(--text-muted)",
           cursor: "pointer",
           fontFamily: "var(--font-mono)",
           fontSize: 11.5,
@@ -170,8 +263,14 @@ export function DelayedSendControl({ at, onChange }: Props) {
           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           {ICON_ALARM.map((d) => <path key={d} d={d} />)}
         </svg>
-        {at !== null && (
-          <span style={{ fontVariantNumeric: "tabular-nums" }}>{formatCompactTarget(at)}</span>
+        {active && (
+          <span style={{ fontVariantNumeric: "tabular-nums" }}>{formatCompactTarget(value.at)}</span>
+        )}
+        {recurring && (
+          <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {ICON_REPEAT.map((d) => <path key={d} d={d} />)}
+          </svg>
         )}
       </button>
       {open && (
@@ -257,13 +356,73 @@ export function DelayedSendControl({ at, onChange }: Props) {
               />
             </div>
           )}
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+            <span style={{ color: "var(--text-muted)", fontSize: 11.5, whiteSpace: "nowrap" }}>
+              {t("chat.delayedSendRepeat")}
+            </span>
+            <select
+              value={repeatMode}
+              aria-label={t("chat.delayedSendRepeat")}
+              onChange={(e) => setRepeatMode(e.target.value as RepeatMode)}
+              style={{ ...SELECT_STYLE, flex: 1 }}
+            >
+              <option value="once">{t("chat.delayedSendRepeatOnce")}</option>
+              <option value="interval">{t("chat.delayedSendRepeatInterval")}</option>
+              <option value="daily">{t("chat.delayedSendRepeatDaily")}</option>
+              <option value="weekdays">{t("chat.delayedSendRepeatWeekdays")}</option>
+              <option value="weekly">{t("chat.delayedSendRepeatWeekly")}</option>
+              <option value="cron">{t("chat.delayedSendRepeatCron")}</option>
+            </select>
+          </div>
+          {repeatMode === "interval" && (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+              <span style={{ color: "var(--text-muted)", fontSize: 11.5, whiteSpace: "nowrap" }}>
+                {t("chat.delayedSendEvery")}
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={intervalEvery}
+                aria-label={t("chat.delayedSendEvery")}
+                onChange={(e) => setIntervalEvery(e.target.value)}
+                style={{ ...FIELD_STYLE, width: 64 }}
+              />
+              <select
+                value={intervalUnit}
+                aria-label={t("chat.delayedSendRepeat")}
+                onChange={(e) => setIntervalUnit(e.target.value as DelayedSendRepeatUnit)}
+                style={{ ...SELECT_STYLE, flex: 1 }}
+              >
+                <option value="minute">{t("chat.delayedSendUnitMinute")}</option>
+                <option value="hour">{t("chat.delayedSendUnitHour")}</option>
+                <option value="day">{t("chat.delayedSendUnitDay")}</option>
+                <option value="week">{t("chat.delayedSendUnitWeek")}</option>
+              </select>
+            </div>
+          )}
+          {repeatMode === "cron" && (
+            <div style={{ marginBottom: 8 }}>
+              <input
+                type="text"
+                value={cronExpr}
+                placeholder={t("chat.delayedSendCronPlaceholder")}
+                aria-label={t("chat.delayedSendRepeatCron")}
+                onChange={(e) => setCronExpr(e.target.value)}
+                style={{
+                  ...FIELD_STYLE,
+                  width: "100%",
+                  textAlign: "left",
+                  boxSizing: "border-box",
+                  fontFamily: "var(--font-mono)",
+                }}
+              />
+            </div>
+          )}
           <div style={{ minHeight: 18, marginBottom: 8, fontSize: 11.5, color: valid ? "var(--text-muted)" : "var(--danger)" }}>
-            {valid && previewTarget !== null
-              ? t("chat.delayedSendWhen", { time: formatLocalDateTime(previewTarget) })
-              : t("chat.delayedSendInvalid")}
+            {previewText}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            {at !== null && (
+            {active && (
               <button
                 type="button"
                 style={FOOT_BTN()}
@@ -286,7 +445,7 @@ export function DelayedSendControl({ at, onChange }: Props) {
               onClick={() => {
                 const target = mode === "countdown" ? Date.now() + countdownMs : exactTarget;
                 if (target === null || target <= Date.now()) return;
-                onChange(target);
+                onChange({ at: target, repeat });
                 setOpen(false);
               }}
             >

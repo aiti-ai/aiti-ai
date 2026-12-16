@@ -93,5 +93,33 @@ if (nextRunAt(once, BASE) !== BASE + 5000 || nextRunAt(once, BASE + 6000) !== nu
   else { console.log("✗ cron 被 ISO 误判"); fail++; }
 }
 
+// startAt anchoring: first fire at/after the anchor, then fixed cadence / cron grid
+{
+  const start = new Date(2026, 7, 25, 10, 48, 30).getTime();
+  const iv = parseSchedule({ type: "interval", everySec: 3600, startAt: start });
+  const checks = [
+    [nextRunAt(iv, BASE), start, "interval startAt first fire"],
+    [nextRunAt(iv, start - 1), start, "interval startAt just before anchor"],
+    [nextRunAt(iv, start), start + 3600_000, "interval startAt next slot"],
+    [nextRunAt(iv, start + 1800_000), start + 3600_000, "interval startAt keeps phase"],
+    [nextRunAt(iv, start + 3600_000), start + 2 * 3600_000, "interval startAt second slot"],
+  ];
+  for (const [got, exp, label] of checks) {
+    if (got === exp) console.log("✓ " + label);
+    else { console.log("✗ " + label + " → " + got + " （期望 " + exp + "）"); fail++; }
+  }
+
+  const anchor = new Date(2026, 7, 27, 9, 0, 0).getTime(); // 3 days after BASE
+  const daily = parseSchedule({ type: "cron", expr: "0 0 9 * * *", startAt: anchor });
+  if (nextRunAt(daily, BASE) === anchor) console.log("✓ cron startAt 不容许早于锚点");
+  else { console.log("✗ cron startAt 锚点"); fail++; }
+  const nextDay = new Date(2026, 7, 28, 9, 0, 0).getTime();
+  if (nextRunAt(daily, anchor) === nextDay) console.log("✓ cron startAt 之后按 cron 网格");
+  else { console.log("✗ cron startAt 后续"); fail++; }
+  const tzGuard = parseSchedule({ type: "cron", expr: "0 0 9 * * *", tz: "UTC", startAt: new Date("2026-08-27T09:00:00Z").getTime() });
+  if (nextRunAt(tzGuard, BASE) === new Date("2026-08-27T09:00:00Z").getTime()) console.log("✓ cron startAt 兼容 tz");
+  else { console.log("✗ cron startAt tz"); fail++; }
+}
+
 console.log(fail === 0 ? "\n全部通过" : `\n${fail} 项失败`);
 process.exit(fail === 0 ? 0 : 1);
