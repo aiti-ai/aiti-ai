@@ -7,12 +7,21 @@ import test from "node:test";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import net from "node:net";
 import { handleApi } from "./api.ts";
 import { getInjectRegistry } from "./inject-registry.ts";
 
 // 自检端口钉死 3000：产品 getPiWebPort() 读 process.env.PORT（宿主实例的 shell 常导出
 // PORT=3001），不剥离则「self-expose/self-stop 回滚哪条 binding」的断言随环境漂移。
 delete process.env.PORT;
+
+// Identity/detect probes must never touch real ports (2026-12-16 incident: the fixture port
+// 5173 happened to sit behind a black-hole proxy and the probe occasionally wedged the suite).
+// Self-allocate a just-closed port (listen(0)→close): the probe gets an instant ECONNREFUSED.
+const closedPort = await new Promise((resolve) => {
+  const srv = net.createServer();
+  srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); });
+});
 
 // ---- mock 库实例 ----
 function mockSt(overrides = {}) {
@@ -21,7 +30,7 @@ function mockSt(overrides = {}) {
   ];
   const st = {
     internal: { list: () => [{ name: "nginx", port: 80 }] },
-    discovery: { getPorts: ({ force }) => [{ port: 5173, pid: 1, process: "node", cmdline: "node server.js", addresses: ["127.0.0.1"] }] },
+    discovery: { getPorts: ({ force }) => [{ port: closedPort, pid: 1, process: "node", cmdline: "node server.js", addresses: ["127.0.0.1"] }] },
     tunnels: {
       list: () => [{ name: "t1", type: "command", running: true, pid: 1, url: "https://t.trycloudflare.com", lastOutput: "ok" }],
       configs: () => [{ name: "expose-5173-basic", domain: "x.trycloudflare.com", token: "secret-token" }],
@@ -78,7 +87,7 @@ test("GET /services — 发现列表 + 后缀 + 隧道 + 平台", async () => {
   assert.equal(res.status, 200);
   const d = await json(res);
   assert.equal(d.services.length, 1);
-  assert.equal(d.services[0].port, 5173);
+  assert.equal(d.services[0].port, closedPort);
   assert.ok(d.serviceHostSuffixes.includes(".pi.localhost"));
   assert.equal(d.tunnels[0].name, "t1");
   assert.equal(d.platform, process.platform);
@@ -149,9 +158,9 @@ test("GET /status?logs=missing — 404", async () => {
 
 test("GET /status?detect=<port> — 协议探测", async () => {
   setSt(mockSt());
-  const res = await handleApi(new Request("http://x/api/extensions/service-tunnels/status?detect=5173"), { ...ctx, path: ["status"], searchParams: new URLSearchParams("detect=5173") });
+  const res = await handleApi(new Request(`http://x/api/extensions/service-tunnels/status?detect=${closedPort}`), { ...ctx, path: ["status"], searchParams: new URLSearchParams(`detect=${closedPort}`) });
   const d = await json(res);
-  assert.equal(d.port, 5173);
+  assert.equal(d.port, closedPort);
   assert.ok(["http", "https", "tcp"].includes(d.protocol));
 });
 
