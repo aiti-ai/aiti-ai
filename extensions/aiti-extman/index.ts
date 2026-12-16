@@ -960,7 +960,7 @@ function settingsSet(obj: any, path: string, value: unknown): boolean {
   return true;
 }
 function readSettingsSpec(id: string):
-  | { ok: true; data: { id: string; file: string; target: string; spec: any; values: Record<string, unknown> } }
+  | { ok: true; data: { id: string; file: string; target: string; spec: any; values: Record<string, unknown> } | null }
   | { ok: false; status: number; error: string } {
   const payload = statusPayload();
   const entry = payload?.extensions?.[id];
@@ -973,7 +973,8 @@ function readSettingsSpec(id: string):
   const spec = pkg?.aitiConfigs?.settings;
   const files: string[] = Array.isArray(pkg?.aitiConfigs?.configFiles) ? pkg.aitiConfigs.configFiles : [];
   const file = typeof spec?.file === "string" ? spec.file : "";
-  if (!spec || !Array.isArray(spec.fields) || !file) return { ok: false, status: 404, error: "no settings" };
+  // data:null = the extension exists but declares no settings (a normal state, not an error).
+  if (!spec || !Array.isArray(spec.fields) || !file) return { ok: true, data: null };
   if (!files.includes(file) || /[\\/]/.test(file) || file === "." || file === "..") {
     return { ok: false, status: 400, error: "settings file is not declared in aitiConfigs.configFiles" };
   }
@@ -1515,7 +1516,10 @@ export default {
         const id = ctx.searchParams?.get("id") || "";
         const r = readSettingsSpec(id);
         if (r.ok === false) return json({ error: r.error }, r.status);
-        return json({ ok: true, id, file: r.data.file, spec: r.data.spec, values: r.data.values });
+        // No declared settings is a normal answer, not a missing resource: 200 with spec:null
+        // (the client then renders no settings section). 404 stays reserved for an unknown extension.
+        if (!r.data) return json({ ok: true, id, hasSettings: false, spec: null, values: {} });
+        return json({ ok: true, id, hasSettings: true, file: r.data.file, spec: r.data.spec, values: r.data.values });
       }
 
       // POST settings { id, values } → validate against the schema, merge, atomic write
@@ -1525,6 +1529,7 @@ export default {
         const provided = (body?.values && typeof body.values === "object") ? body.values as Record<string, unknown> : {};
         const r = readSettingsSpec(id);
         if (r.ok === false) return json({ error: r.error }, r.status);
+        if (!r.data) return json({ error: "no settings" }, 400);
         const fields = (r.data.spec.fields || []) as SettingsField[];
         let data: any = {};
         try { data = JSON.parse(readFileSync(r.data.target, "utf8")); } catch { data = {}; }
@@ -1559,7 +1564,7 @@ export default {
           return json({ error: "settings file write failed" }, 500);
         }
         const after = readSettingsSpec(id);
-        return json({ ok: true, values: after.ok ? after.data.values : {} });
+        return json({ ok: true, values: after.ok && after.data ? after.data.values : {} });
       }
 
       // GET status — full state (disabled/failed entries, slot/hook/dependency details + publisher info).
