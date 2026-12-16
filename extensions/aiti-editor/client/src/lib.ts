@@ -262,6 +262,22 @@ export function estimateDataUrlBytes(src: string): number | undefined {
   return Math.max(0, Math.floor((b64.length * 3) / 4) - pad);
 }
 
+/**
+ * Neighbour index for ‹ › stepping over a sibling list (files, or images within them).
+ *
+ * `found` = index of the current entry in the list (-1 when it is not listed: the walk was
+ * truncated at MAX_SIBLINGS, or the tab's path form drifted from the server's path.join form).
+ * `insert` = path-order insertion point for that case. Found → wrap around the real position;
+ * not found → next is the entry at the insertion point and prev the one before it (the plain
+ * `insert + delta` would skip an entry). Returns -1 when there is nowhere to go.
+ */
+export function stepIndex(n: number, found: number, insert: number, delta: number): number {
+  if (!Number.isFinite(n) || n <= 0) return -1;
+  if (found >= 0 && found < n) return ((found + delta) % n + n) % n;
+  if (insert < 0) return -1;
+  return delta > 0 ? insert % n : ((insert - 1) % n + n) % n;
+}
+
 // ── Vendor library loader (fetch + controlled execution) ──
 // Cannot inject via <script>: when a Monaco AMD loader (window.define.amd) exists on the page,
 // UMD libraries register as anonymous AMD modules instead of mounting globals → window.jsyaml etc. never appear.

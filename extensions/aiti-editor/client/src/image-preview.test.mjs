@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const { guessImageExt, estimateDataUrlBytes } = await import("./lib.ts");
+const { guessImageExt, estimateDataUrlBytes, stepIndex } = await import("./lib.ts");
 
 const imageViewerSrc = await readFile(new URL("./image-viewer.tsx", import.meta.url), "utf8");
 const messageViewerSrc = await readFile(new URL("./image-float.tsx", import.meta.url), "utf8");
@@ -193,6 +193,39 @@ test("图片 ‹ › 同目录导航：扁平目录清单（不受项目级遍�
   assert.match(editorAppSrc, /maxDepth: 0/);
   assert.match(indexSrc, /maxDepth = Math\.max\(0, Math\.min\(24, Math\.floor\(body\.maxDepth\)\)\)/);
   assert.match(indexSrc, /depth > maxDepth/);
+});
+
+test("图片 ‹ › 导航：路径归一化匹配 + 清单缺失时从插入点步进（不死箭头）", () => {
+  // The arrow buttons render whenever the list holds >1 image, so a step must never be a
+  // silent no-op: the current file is matched by normalized path identity (separator form
+  // drift: the host normalizes Windows paths to `/`, path.join on the server keeps `\`),
+  // and a file missing from a truncated list steps from its path-order insertion point.
+  assert.match(editorAppSrc, /function pathKey\(p: string\): string/);
+  assert.match(editorAppSrc, /const pathKeyOf = pathKey\(filePath\)/);
+  assert.match(editorAppSrc, /imgSiblings\.findIndex\(\(p\) => pathKey\(p\) === pathKeyOf\)/);
+  assert.match(editorAppSrc, /if \(imgIndex < 0 && imgSiblings && imgSiblings\.length > 0\)/);
+  // Insertion-point steps use the point itself: next = entry at it, prev = entry before it.
+  assert.match(editorAppSrc, /const pos = stepIndex\(n, imgFound, imgIndex, delta\)/);
+  // The position chip only claims a real position, never an insertion point.
+  assert.match(editorAppSrc, /const navLabel = \(hasNav && imgFound >= 0\)/);
+});
+
+test("stepIndex：真实位置环绕 / 插入点步进不跳项 / 空清单", () => {
+  // Found: plain wrap-around over the real position.
+  assert.equal(stepIndex(4, 0, 0, 1), 1);
+  assert.equal(stepIndex(4, 3, 3, 1), 0); // last → first
+  assert.equal(stepIndex(4, 0, 0, -1), 3); // first → last
+  assert.equal(stepIndex(2, 1, 1, -1), 0);
+  // Not listed: next = the entry at the insertion point, prev = the one before it.
+  assert.equal(stepIndex(4, -1, 0, 1), 0);
+  assert.equal(stepIndex(4, -1, 0, -1), 3); // wrap for prev at the head
+  assert.equal(stepIndex(4, -1, 2, 1), 2);
+  assert.equal(stepIndex(4, -1, 2, -1), 1);
+  assert.equal(stepIndex(4, -1, 4, 1), 0); // insertion past the tail wraps to first
+  assert.equal(stepIndex(4, -1, 4, -1), 3);
+  // Degenerate lists: nothing to step to.
+  assert.equal(stepIndex(0, -1, 0, 1), -1);
+  assert.equal(stepIndex(1, 0, 0, 1), 0); // single entry wraps onto itself
 });
 
 test("entry 挂 openImagePreview + dialogs 浮层注册 + index 静态声明（imageViewer 已退役）", () => {
