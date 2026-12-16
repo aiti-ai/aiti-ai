@@ -269,7 +269,9 @@ export function createFollowManager(publish: FramePublisher): FollowManager {
     if (existing) { existing.subs += 1; return { following: true, paths: existing.offsets.size }; }
     const { paths, finished } = await resolveSource(req);
     if (finished) return { following: false, finished: true };
-    if (!paths.length) return { following: false, reason: "no-disk-log" };
+    // No disk log (nothing tee'd, no redirect) is not a reason to give up: the
+    // index line written at command end is still worth watching, so the window
+    // gets its fulllog-end and stops. The follow simply has no file offsets.
     if (follows.size >= MAX_FOLLOWS) return { following: false, reason: "too-many-follows" };
     const offsets = new Map<string, number>();
     for (const path of paths) {

@@ -4,7 +4,7 @@
  * The index already records one line per finished bash call (cwd, full command,
  * durationMs, exitCode, isError). This module aggregates only runs at or above
  * a threshold (default 20s, configurable) and derives an estimate for the next
- * run: success average + 20%.
+ * run: min(success average + 20%, longest successful run).
  *
  * Failures are counted and aggregated separately: the average used for the
  * estimate never includes a failed run's duration.
@@ -18,9 +18,11 @@ import { indexDir, readSessionIndex, type IndexEntry } from "./lookup.ts";
 
 export const DEFAULT_LONG_MS = 20_000;
 export const LONG_MS_ENV = "AITI_CMD_LOG_LONG_MS";
+export const DEFAULT_RECENT_LIMIT = 10;
+export const RECENT_LIMIT_ENV = "AITI_CMD_LOG_RECENT_LIMIT";
 export const TIMING_CONFIG_NAME = "timing.json";
-/** Recent runs kept per command in the response. */
-export const RECENT_LIMIT = 8;
+/** Upper bound for the per-command recent list (FIFO: the newest are kept). */
+export const MAX_RECENT_LIMIT = 100;
 const MAX_LONG_MS = 24 * 60 * 60 * 1000;
 const ESTIMATE_FACTOR = 1.2;
 
@@ -46,6 +48,33 @@ function coerceLongMs(value: unknown): number | null {
   return Math.min(MAX_LONG_MS, Math.floor(n));
 }
 
+function coerceRecentLimit(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.min(MAX_RECENT_LIMIT, Math.floor(n));
+}
+
+/** The timing config file as an open bag (missing/torn = empty). */
+function readTimingFile(configDir?: string): Record<string, unknown> {
+  if (!configDir) return {};
+  try {
+    const cfg = JSON.parse(readFileSync(join(configDir, TIMING_CONFIG_NAME), "utf8"));
+    return cfg && typeof cfg === "object" && !Array.isArray(cfg) ? cfg as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Merge a patch into the timing config file (atomic tmp+rename). */
+function writeTimingFile(configDir: string, patch: Record<string, unknown>): void {
+  mkdirSync(configDir, { recursive: true });
+  const file = join(configDir, TIMING_CONFIG_NAME);
+  const next = { ...readTimingFile(configDir), ...patch };
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+  renameSync(tmp, file);
+}
+
 /**
  * Effective threshold: AITI_CMD_LOG_LONG_MS > <configDir>/timing.json longMs >
  * 20000. The env source is reported so the settings card can show that a saved
@@ -54,15 +83,8 @@ function coerceLongMs(value: unknown): number | null {
 export function resolveLongMs(configDir?: string, env: Record<string, string | undefined> = process.env): TimingSource {
   const fromEnv = coerceLongMs(env[LONG_MS_ENV]);
   if (fromEnv !== null) return { longMs: fromEnv, source: "env" };
-  if (configDir) {
-    try {
-      const cfg = JSON.parse(readFileSync(join(configDir, TIMING_CONFIG_NAME), "utf8")) as { longMs?: unknown };
-      const fromFile = coerceLongMs(cfg?.longMs);
-      if (fromFile !== null) return { longMs: fromFile, source: "config" };
-    } catch {
-      /* missing or torn config: default */
-    }
-  }
+  const fromFile = coerceLongMs(readTimingFile(configDir).longMs);
+  if (fromFile !== null) return { longMs: fromFile, source: "config" };
   return { longMs: DEFAULT_LONG_MS, source: "default" };
 }
 
@@ -70,19 +92,30 @@ export function resolveLongMs(configDir?: string, env: Record<string, string | u
 export function saveLongMs(configDir: string, value: unknown, env: Record<string, string | undefined> = process.env): TimingSource {
   const longMs = coerceLongMs(value);
   if (longMs === null) throw new Error("longMs must be a non-negative number");
-  mkdirSync(configDir, { recursive: true });
-  const file = join(configDir, TIMING_CONFIG_NAME);
-  let existing: Record<string, unknown> = {};
-  try {
-    const current = JSON.parse(readFileSync(file, "utf8"));
-    if (current && typeof current === "object" && !Array.isArray(current)) existing = current as Record<string, unknown>;
-  } catch {
-    /* first write */
-  }
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ ...existing, longMs }, null, 2)}\n`);
-  renameSync(tmp, file);
+  writeTimingFile(configDir, { longMs });
   return resolveLongMs(configDir, env);
+}
+
+export interface RecentLimitSource {
+  recentLimit: number;
+  recentLimitSource: "env" | "config" | "default";
+}
+
+/** How many recent runs are kept per command: env > timing.json recentLimit > 10. */
+export function resolveRecentLimit(configDir?: string, env: Record<string, string | undefined> = process.env): RecentLimitSource {
+  const fromEnv = coerceRecentLimit(env[RECENT_LIMIT_ENV]);
+  if (fromEnv !== null) return { recentLimit: fromEnv, recentLimitSource: "env" };
+  const fromFile = coerceRecentLimit(readTimingFile(configDir).recentLimit);
+  if (fromFile !== null) return { recentLimit: fromFile, recentLimitSource: "config" };
+  return { recentLimit: DEFAULT_RECENT_LIMIT, recentLimitSource: "default" };
+}
+
+/** Persist the recent-list cap (keeps unrelated keys of the config file). */
+export function saveRecentLimit(configDir: string, value: unknown, env: Record<string, string | undefined> = process.env): RecentLimitSource {
+  const recentLimit = coerceRecentLimit(value);
+  if (recentLimit === null) throw new Error("recentLimit must be a non-negative integer");
+  writeTimingFile(configDir, { recentLimit });
+  return resolveRecentLimit(configDir, env);
 }
 
 /** A run of one bash command, already filtered to the long ones. */
@@ -155,7 +188,7 @@ export interface CommandTiming {
   count: number;
   success: DurationBucket;
   failure: DurationBucket;
-  /** Success average + 20%; null when no successful run was recorded. */
+  /** Success average + 20%, capped at the longest successful run; null when no success was recorded. */
   estimateMs: number | null;
   lastMs?: number;
   lastTs?: string;
@@ -194,7 +227,7 @@ function finishBucket(bucket: MutableBucket): DurationBucket {
  * Group long runs by cwd+command (the estimate's normal scope) or by command
  * alone (fallback when the command never ran in this cwd).
  */
-export function summarizeRuns(runs: readonly TimingRun[], scope: "cwd+command" | "command"): Map<string, CommandTiming> {
+export function summarizeRuns(runs: readonly TimingRun[], scope: "cwd+command" | "command", recentLimit = DEFAULT_RECENT_LIMIT): Map<string, CommandTiming> {
   const groups = new Map<string, {
     cwd: string;
     command: string;
@@ -229,10 +262,11 @@ export function summarizeRuns(runs: readonly TimingRun[], scope: "cwd+command" |
   for (const [key, group] of groups) {
     const success = finishBucket(group.success);
     const failure = finishBucket(group.failure);
-    // Newest first; entries without a timestamp keep their file order at the end.
+    // Newest first, capped FIFO (oldest dropped); entries without a timestamp
+    // keep their file order at the end.
     const recent = [...group.recent]
       .sort((a, b) => String(b.ts ?? "").localeCompare(String(a.ts ?? "")))
-      .slice(0, RECENT_LIMIT);
+      .slice(0, recentLimit);
     out.set(key, {
       scope,
       cwd: group.cwd || undefined,
@@ -240,7 +274,7 @@ export function summarizeRuns(runs: readonly TimingRun[], scope: "cwd+command" |
       count: success.count + failure.count,
       success,
       failure,
-      estimateMs: success.count ? Math.round(success.avgMs * ESTIMATE_FACTOR) : null,
+      estimateMs: success.count ? Math.min(Math.round(success.avgMs * ESTIMATE_FACTOR), success.maxMs) : null,
       lastMs: group.lastMs,
       lastTs: group.lastTs || undefined,
       recent,
@@ -252,8 +286,12 @@ export function summarizeRuns(runs: readonly TimingRun[], scope: "cwd+command" |
 export interface TimingLookup {
   longMs: number;
   source: "env" | "config" | "default";
+  recentLimit: number;
+  recentLimitSource: "env" | "config" | "default";
   exact: CommandTiming | null;
   global: CommandTiming | null;
+  /** The run matching the queried toolCallId (exact final duration once indexed). */
+  current: { ts?: string; durationMs: number; failed: boolean; exitCode?: number | null; cwd?: string } | null;
   scanned: { files: number; entries: number; longRuns: number };
 }
 
@@ -303,15 +341,22 @@ export async function lookupTiming(opts: {
   configDir?: string;
   cwd?: string;
   command: string;
+  toolCallId?: string;
   env?: Record<string, string | undefined>;
 }): Promise<TimingLookup> {
   const { longMs, source } = resolveLongMs(opts.configDir, opts.env);
+  const { recentLimit, recentLimitSource } = resolveRecentLimit(opts.configDir, opts.env);
   const command = normalizeCommand(opts.command);
   const cwd = normalizeCwd(opts.cwd);
   const { runs, files, entries } = await loadLongRuns(longMs);
-  const exact = summarizeRuns(runs, "cwd+command").get(`${cwd}\u0000${command}`) ?? null;
-  const global = summarizeRuns(runs, "command").get(command) ?? null;
-  return { longMs, source, exact, global, scanned: { files, entries, longRuns: runs.length } };
+  const exact = summarizeRuns(runs, "cwd+command", recentLimit).get(`${cwd}\u0000${command}`) ?? null;
+  const global = summarizeRuns(runs, "command", recentLimit).get(command) ?? null;
+  const wantedId = typeof opts.toolCallId === "string" ? opts.toolCallId : "";
+  const hit = wantedId ? runs.find((r) => r.toolCallId === wantedId) : undefined;
+  const current = hit
+    ? { ts: hit.ts, durationMs: hit.durationMs, failed: hit.failed, exitCode: hit.exitCode, cwd: hit.cwd || undefined }
+    : null;
+  return { longMs, source, recentLimit, recentLimitSource, exact, global, current, scanned: { files, entries, longRuns: runs.length } };
 }
 
 /** Tests only: drop the memoized aggregate. */

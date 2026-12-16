@@ -105,14 +105,18 @@ test("follow: a finished command is not followed (archive view has it)", async (
   }
 });
 
-test("follow: no disk source reports why, and stopAll closes", async () => {
+test("follow: no disk source still watches the index for the end, and stopAll closes", async () => {
   const dir = setup();
   const id = "call_mem";
-  const mgr = createFollowManager(() => {});
+  const frames = [];
+  const mgr = createFollowManager((topic, data) => frames.push({ topic, ...data }));
   try {
     const r = await mgr.start({ session: "s1", toolCallId: id });
-    assert.equal(r.following, false);
-    assert.equal(r.reason, "no-disk-log");
+    // No file to stream, but the end is still worth learning: the index line
+    // written at command end publishes fulllog-end for the windows.
+    assert.equal(r.following, true);
+    writeFileSync(join(dir, "index", "s1.jsonl"), `${JSON.stringify({ toolCallId: id, teeLogs: [] })}\n`);
+    assert.ok(await waitFor(() => frames.find((f) => f.evt === "fulllog-end")), "end frame arrives");
     mgr.stopAll();
   } finally {
     teardown(dir);

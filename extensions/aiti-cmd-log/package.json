@@ -29,6 +29,7 @@
     "index.ts",
     "lookup.ts",
     "follow.ts",
+    "timing.ts",
     "icon.svg",
     "icons",
     "client",

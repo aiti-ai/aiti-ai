@@ -28,7 +28,7 @@ import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/too
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { TurnWrittenFiles } from "./TurnWrittenFiles.tsx";
-import { ExtSlot, getExtClientService, ensureExtMaterialized } from "./ExtSlots.tsx";
+import { ExtSlot, useExtSlotSettled } from "./ExtSlots.tsx";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { parseSkillExpansion, skillExpansionToCommand } from "@/lib/slash-display";
@@ -1239,17 +1239,8 @@ function BlockView({ block, searchTarget, toolResults, toolsNotRun, isStreaming,
     const tc = block as ToolCallContent;
     const result = toolResults?.get(tc.toolCallId);
     const duration = toolCallDurations?.get(tc.toolCallId);
-    // Bash commands get the Log actions in the card header (never gated on a
-    // result): a long-running command with no output yet is exactly when the
-    // full log matters. The window's own not-found state covers the no-capture /
-    // cleaned cases; a call that never ran has nothing to show.
-    const cmdText = tc.toolName === "bash" && tc.input && typeof (tc.input as { command?: unknown }).command === "string"
-      ? (tc.input as { command: string }).command
-      : null;
-    const logActions = cmdText && !toolsNotRun
-      ? <BashFullLogActions toolCallId={tc.toolCallId} command={cmdText} sessionId={sessionId} settled={result !== undefined} />
-      : null;
-    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={toolClocks?.get(tc.toolCallId)} onOpenSubagent={onOpenSubagent} inputActions={logActions} />;
+    const clock = toolClocks?.get(tc.toolCallId);
+    return <ToolCallBlock block={tc} result={result} notRun={toolsNotRun} duration={duration} clock={clock} onOpenSubagent={onOpenSubagent} sessionId={sessionId} cwd={cwd} />;
   }
   return null;
 }
@@ -1505,72 +1496,8 @@ function ToolClockTime({ clock }: { clock: ToolClock }) {
 // what it offers acts on the result the reader is looking at.
 // `notRun`: the message ended aborted or in an error, so pi ran none of its
 // calls and no result will come (pi-agent-core's agent loop).
-/**
- * Unified command-matching rule (keep in sync with aiti-cmd-log's lookup.ts and
- * aiti-cmd's full-log.ts): logs resolve on the first CMD_MATCH_CHARS characters
- * of the command, so a multi-KB command stays under proxy URL limits.
- */
-const CMD_MATCH_CHARS = 500;
 
-/**
- * Log actions for bash tool calls, rendered at the bottom-right of the expanded
- * command-info block: they exist from the moment the command starts, so a
- * long-running command with no output yet can still be read.
- * Opens the aiti-cmd-log follow window (full output + download). The command-text
- * gate upstream is dumb; not-found / cleaned-up cases surface inside the follow
- * window itself, a missing extension surfaces as this hint.
- */
-function BashFullLogActions({ toolCallId, command, sessionId, settled }: { toolCallId: string; command: string; sessionId?: string; settled: boolean }) {
-  const { t } = useI18n();
-  const [hint, setHint] = useState<string | null>(null);
-  const open = async () => {
-    setHint(null);
-    try {
-      await ensureExtMaterialized("aiti-cmd-log").catch(() => {});
-      const svc = getExtClientService<{ open?: (p: { cmdId: string; title: string; sessionId?: string }) => void }>("aiti-cmd-log.openFullLog");
-      if (svc?.open) { svc.open({ cmdId: toolCallId, title: command, sessionId }); return; }
-      setHint(t("chat.cmdLogNoExt"));
-    } catch {
-      setHint(t("chat.cmdLogOpenFailed"));
-    }
-  };
-  // Running: aiti-cmd's live log (what has been written so far, incomplete by
-  // nature). Settled: aiti-cmd-log's archive of the final output.
-  const liveQs = new URLSearchParams();
-  if (sessionId) liveQs.set("session", sessionId);
-  if (command) liveQs.set("cmd", command.slice(0, CMD_MATCH_CHARS));
-  const liveSuffix = liveQs.toString();
-  const downloadHref = !settled
-    ? apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(toolCallId)}/full-log/download${liveSuffix ? `?${liveSuffix}` : ""}`)
-    : sessionId
-      ? apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(sessionId)}&toolCallId=${encodeURIComponent(toolCallId)}${command ? `&cmd=${encodeURIComponent(command.slice(0, CMD_MATCH_CHARS))}` : ""}`)
-      : null;
-  const btnStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, background: "none", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 7px", fontSize: 11, lineHeight: 1.5, color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" };
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, alignSelf: "flex-end", minWidth: 0 }}>
-      <button
-        type="button"
-        onClick={open}
-        title={t("chat.cmdLogButton")}
-        style={btnStyle}
-      >
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></svg>
-        {t("chat.cmdLogButton")}
-      </button>
-      {downloadHref ? (
-        <a
-          href={downloadHref}
-          download=""
-          title={t("chat.cmdLogDownload")}
-          style={{ ...btnStyle, textDecoration: "none" }}
-        >⤓</a>
-      ) : null}
-      {hint ? <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>{hint}</span> : null}
-    </span>
-  );
-}
-
-function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter, inputActions }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode; inputActions?: ReactNode }) {
+function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent, resultFooter, sessionId, cwd }: { block: ToolCallContent; result?: ToolResultMessage; notRun?: boolean; duration?: number; clock?: ToolClock; onOpenSubagent?: (sessionId: string, label: string) => void; resultFooter?: ReactNode; sessionId?: string; cwd?: string }) {
   const { t } = useI18n();
   // A web plugin's card (ADR 0008) takes the body's place; the header stays this card's.
   const webCard = useWebCardForCall(block.toolName, block.toolCallId);
@@ -1590,6 +1517,29 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
     setToolCallExpanded(block.toolCallId, next);
     setExpanded(next);
   };
+  // Slot data for extension actions in this card's action row (the command-log
+  // Log / download / estimate actions): the host only ships the facts, every
+  // action stays in the extension's own client.
+  const runningStartedAt = clock !== undefined && "startedAt" in clock ? clock.startedAt : undefined;
+  const toolCallActionsSettled = useExtSlotSettled("toolCallActions");
+  const toolCallActions = (
+    <ExtSlot
+      name="toolCallActions"
+      currentSession={null}
+      extra={{
+        toolCallId: block.toolCallId,
+        toolName: block.toolName,
+        input: block.input,
+        sessionId,
+        cwd,
+        running: runningStartedAt !== undefined,
+        startedAt: runningStartedAt !== undefined ? Date.now() - (performance.now() - runningStartedAt) : undefined,
+        durationMs: duration ?? (clock !== undefined && "durationMs" in clock ? clock.durationMs : undefined),
+        hasResult: result !== undefined,
+        notRun: Boolean(notRun),
+      }}
+    />
+  );
   const writtenFileText = getWrittenFileText(block);
   const inputStr = writtenFileText ?? getToolCallInputText(block);
   const isStreamingInput = block.rawInput !== undefined;
@@ -1757,7 +1707,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
             }}
           >
             <ToolFieldRows fields={toolFields} />
-            {inputActions ? <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>{inputActions}</div> : null}
+            {!toolCallActionsSettled ? <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 4, marginTop: 2 }}>{toolCallActions}</div> : null}
           </div>
         ) : (
           <>
@@ -1777,7 +1727,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
           >
             {codemode ? codemode.code.replace(/\r/g, "").trimEnd() : inputStr}
           </pre>
-          {inputActions ? <div style={{ display: "flex", justifyContent: "flex-end", padding: "0 10px 6px", background: "var(--bg-subtle)" }}>{inputActions}</div> : null}
+          {!toolCallActionsSettled ? <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 4, padding: "0 10px 6px", background: "var(--bg-subtle)" }}>{toolCallActions}</div> : null}
           </>
         )
       )}

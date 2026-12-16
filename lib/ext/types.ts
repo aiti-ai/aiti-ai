@@ -597,6 +597,9 @@ export type ExtSlotName =
                     //   lines for changed files captured by trace outside the write/edit accounting. The turn's final-answer
                     //   render point receives the whole turn's assistantEntryIds + writtenFiles from ChatWindow;
                     //   contract = AssistantMessageFooterSlotProps)
+  | "toolCallActions" // Action row of an expanded tool call card: per-call extension actions
+                    //   (the command-log extension renders Log / download / estimate here).
+                    //   extra is data-only (ToolCallActionsSlotProps).
   | "fileViewer"     // File view/edit takeover (the file-editor extension: text file editing; the folder-browser extension: folder browsing; without takeover the core's original viewer is the fallback)
   | "pathPicker"    // Directory-picker capability (the folder-browser extension, same as its FolderSwitcher; consumed by the top bar's "open folder" etc.)
   | "newSessionBackendOptions" // Extension entries inside the new-session welcome page's Backend dropdown (one <option> per item;
@@ -1016,6 +1019,29 @@ export interface AssistantMessageFooterSlotProps {
   writtenFiles?: string[];
 }
 
+/** toolCallActions slot props (action row of an expanded tool call card).
+ *  Data only; every action (open a window, run a command) goes through a client service. */
+export interface ToolCallActionsSlotProps {
+  toolCallId: string;
+  toolName: string;
+  /** Raw call arguments the model sent. */
+  input?: unknown;
+  /** Session owning the call (absent in session-less contexts). */
+  sessionId?: string;
+  /** Session cwd. */
+  cwd?: string;
+  /** True while the call is executing (a start is known and no end arrived). */
+  running: boolean;
+  /** Wall-clock start (epoch ms) of the running call, when known. */
+  startedAt?: number;
+  /** Final duration for a settled call, when recorded. */
+  durationMs?: number;
+  /** A result (possibly partial, while running) is already available. */
+  hasResult: boolean;
+  /** The message aborted/failed before pi ran this call: no log exists. */
+  notRun: boolean;
+}
+
 /**
  * Latest-run usage of an external backend session (core get_usage protocol; e.g. qoder credits).
  * Pure data: the slot owner decides how to display it. Absent/null = no backend usage (native
@@ -1101,6 +1127,8 @@ export interface ExtSlotContractMap {
   /** End of the assistant message content area (the git-trace extension: change-file lines captured by trace;
    *  git-trace message-files extension plan §3.2). */
   assistantMessageFooter: { props: AssistantMessageFooterSlotProps };
+  /** Action row of an expanded tool call card (the command-log extension: Log / download / estimate actions). */
+  toolCallActions: { props: ToolCallActionsSlotProps };
   // sidebarProjects: full-column SessionSidebar takeover (session-manager SidebarClone, props passed through in full) —
   // the contract is SessionSidebarProps itself (not in this map; loose object pass-through).
 }
@@ -1274,6 +1302,10 @@ export interface ExtUiDefinition {
   /** Registration-only variants of the composer's primary send/continue button (long-press / hover menu).
    *  Items carry ComposerPrimaryVariantMeta; the host renders the menu and owns the gesture. */
   composerPrimaryVariants?: ExtUiItem[];
+  /** Action row of an expanded tool-call card (render-type; extra = ToolCallActionsSlotProps,
+   *  data only). The row mounts on first expansion, so lazy declarers materialize then
+   *  (INTERACTIVE_SLOTS in ext-client-loader). */
+  toolCallActions?: ExtUiItem[];
   /** Command catalog — catalog-type slot like "dialogs" (no render point anywhere): items live in the
    *  registry only, consumed by aiti-app-center (action cards) and the input command hints. Pure
    *  command declarations (label + meta.onClick) that occupy no UI slot. */

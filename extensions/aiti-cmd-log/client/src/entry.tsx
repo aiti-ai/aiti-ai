@@ -17,9 +17,10 @@
  */
 import { __setCtx } from "./host-shim";
 import { declareDockZones, seedDockDefault, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
-import { CmdLogDockFace, ComposerEntry, FullLogDockFace, FullLogWindowSlot, winOpen, toggleDock, CL_KEY, CL_ZONE, FL_KEY, FL_ZONE, tr } from "./cmdlog-app";
+import { CmdLogDockFace, ComposerEntry, FullLogDockFace, FullLogWindowSlot, BashLogActions, TimingWindowSlot, timingOpen, winOpen, toggleDock, CL_KEY, CL_ZONE, FL_KEY, FL_ZONE, tr } from "./cmdlog-app";
 
 const FULLLOG_SERVICE = "aiti-cmd-log.openFullLog";
+const TIMING_SERVICE = "aiti-cmd-log.openTiming";
 
 export default function register(ctx: Record<string, any>) {
   // Must run before any JSX component renders (host-shim holds ctx module-level).
@@ -59,12 +60,22 @@ export default function register(ctx: Record<string, any>) {
   // Follow window lives here; aiti-cmd's running rows open it through this
   // service (their button does not exist without it). Two faces: the floating
   // window (dialogs) and, once docked with its ⇱ button, a right-panel tab.
-  ctx.registerItems?.("dialogs", [{ id: "aiti-cmd-log-fulllog", render: FullLogWindowSlot }]);
+  ctx.registerItems?.("dialogs", [
+    { id: "aiti-cmd-log-fulllog", render: FullLogWindowSlot },
+    { id: "aiti-cmd-log-timing", render: TimingWindowSlot },
+  ]);
   declareDockZones(FL_KEY, [FL_ZONE], FL_ZONE);
   seedDockDefault(FL_KEY, FL_ZONE);
   ctx.registerItems?.("rightFileDock", [{ id: "fulllog", render: FullLogDockFace, meta: { title: tr("cl.win.title", "Full log") } }]);
   ctx.registerItems?.("composerTools", [{ id: "aiti-cmd-log-entry", render: ComposerEntry, meta: { label: tr("cl.toolbar.label", "Command log"), title: tr("cl.toolbar.title", "Command log") } }]);
+  // Chat tool-call action row: Log / download / estimate (this extension's own
+  // client renders them; the host only opens the generic slot).
+  ctx.registerItems?.("toolCallActions", [{ id: "bash-log-actions", render: BashLogActions }]);
   const unregisterSvc = ctx.registerExtService?.(FULLLOG_SERVICE, { open: winOpen });
+  const unregisterTiming = ctx.registerExtService?.(TIMING_SERVICE, { open: timingOpen });
 
-  return () => { try { unregisterSvc?.(); } catch { /* ignore */ } };
+  return () => {
+    try { unregisterSvc?.(); } catch { /* ignore */ }
+    try { unregisterTiming?.(); } catch { /* ignore */ }
+  };
 }
