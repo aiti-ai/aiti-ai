@@ -11,6 +11,7 @@ import { t } from "../host-shim";
 import { NotesPanel } from "./NotesPanel";
 import { useMediaNotes } from "./notes-model";
 import { deliverNotes } from "./notes-delivery";
+import { useNotesEnabled } from "./notes-feature";
 
 export function NotesDock(props: {
   identity: string;
@@ -19,6 +20,7 @@ export function NotesDock(props: {
   anchor: () => NotesAnchor;
   hint?: string;
 }) {
+  const notesEnabled = useNotesEnabled();
   const media = useMediaNotes(props.identity);
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -60,19 +62,22 @@ export function NotesDock(props: {
     }
   };
 
+  if (!notesEnabled) return null;
+
   return (
     <>
-      <button type="button" title={t("批注（Notes）")} onClick={() => setOpen((value) => !value)}
-        style={{ position: "absolute", right: 16, bottom: 16, zIndex: 6, width: 34, height: 34,
+      <button type="button" title={t("批注（Notes）")} onClick={() => setOpen(true)}
+        style={{ position: "absolute", right: 16, bottom: 16, zIndex: 6,
+          display: open ? "none" : "inline-flex", width: 34, height: 34,
           borderRadius: 17, border: `1px solid ${uiBorder}`, background: uiBg, color: uiFg,
-          cursor: "pointer", fontSize: 16, lineHeight: 1, display: "inline-flex",
+          cursor: "pointer", fontSize: 16, lineHeight: 1,
           alignItems: "center", justifyContent: "center", boxShadow: "0 2px 10px rgba(0,0,0,0.22)" }}>
         ✎
       </button>
       {open ? (
         <NotesPanel notes={media.notes} activeId={null} onActivate={() => {}}
           onEdit={media.edit} onRemove={media.remove} onClear={media.clear}
-          onSend={() => void send()} onAdd={add} delivery={media.delivery}
+          onSend={() => void send()} onAdd={add} onClose={() => setOpen(false)} delivery={media.delivery}
           onDelivery={media.setDelivery} showDelivery={false}
           canSend={media.notes.some((note) => note.text.trim().length > 0)} sending={sending}
           uiFg={uiFg} uiBg={uiBg} uiBorder={uiBorder} isDark={isDark}

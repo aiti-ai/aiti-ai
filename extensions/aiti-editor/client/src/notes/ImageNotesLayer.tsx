@@ -32,16 +32,21 @@ export function ImageNotesLayer(props: {
     return normalizePoint(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
   };
 
-  const badge = (n: number, x: number, y: number, active: boolean) => (
-    <span key={`badge-${n}`}
+  const badge = (note: MediaNote, x: number, y: number, active: boolean) => (
+    <span key={`badge-${note.id}`}
+      onPointerEnter={() => onActivate(note.id)}
+      onPointerLeave={() => onActivate(null)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => { e.stopPropagation(); onActivate(note.id); }}
       style={{ position: "absolute", left: `${x * 100}%`, top: `${y * 100}%`,
         transform: `translate(-50%, -50%) scale(${1 / Math.max(scale, 0.001)})`,
         transformOrigin: "center center", minWidth: 20, height: 20, padding: "0 4px",
         borderRadius: 10, background: "#e5484d", color: "#fff", fontSize: 11,
         fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center",
         border: `2px solid ${active ? "#fff" : "rgba(255,255,255,0.85)"}`,
-        boxShadow: "0 1px 4px rgba(0,0,0,0.35)", pointerEvents: "none", userSelect: "none" }}>
-      {n}
+        boxShadow: "0 1px 4px rgba(0,0,0,0.35)", pointerEvents: "auto", cursor: "pointer",
+        userSelect: "none" }}>
+      {note.n}
     </span>
   );
 
@@ -85,16 +90,17 @@ export function ImageNotesLayer(props: {
             <div key={note.id}
               onPointerEnter={() => onActivate(note.id)}
               onPointerLeave={() => onActivate(null)}
+              onPointerDown={(e) => e.stopPropagation()}
               style={{ position: "absolute", left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%`,
                 width: `${anchor.w * 100}%`, height: `${anchor.h * 100}%`,
                 border: `${Math.max(1, 2 / Math.max(scale, 0.001))}px solid #e5484d`,
-                background: "rgba(229,72,77,0.14)", pointerEvents: "none" }}>
-              {badge(note.n, 0, 0, active)}
+                background: "rgba(229,72,77,0.14)", pointerEvents: "auto", cursor: "pointer" }}>
+              {badge(note, 0, 0, active)}
             </div>
           );
         }
         if (anchor.kind === "image-point") {
-          return badge(note.n, anchor.x, anchor.y, active);
+          return badge(note, anchor.x, anchor.y, active);
         }
         return null;
       })}

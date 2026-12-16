@@ -15,6 +15,7 @@ import { NotesPanel } from "./notes/NotesPanel";
 import { useMediaNotes } from "./notes/notes-model";
 import { deliverNotes } from "./notes/notes-delivery";
 import { renderMarkedImage } from "./notes/notes-canvas";
+import { useNotesEnabled } from "./notes/notes-feature";
 
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
@@ -443,6 +444,20 @@ export function ImageViewer(props: {
     toggleFitOneToOne();
   };
 
+  // Notes: anchors stay in the viewer; only a send hands the numbered text + marked copy to the composer.
+  const notesEnabled = useNotesEnabled();
+  const mediaNotes = useMediaNotes(filePath || src);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [notesSending, setNotesSending] = useState(false);
+  const [notesFb, setNotesFb] = useState<string | null>(null);
+  const notesFbTimer = useRef<any>(null);
+  useEffect(() => () => { if (notesFbTimer.current) clearTimeout(notesFbTimer.current); }, []);
+  const flashNotes = (text: string) => {
+    setNotesFb(text);
+    if (notesFbTimer.current) clearTimeout(notesFbTimer.current);
+    notesFbTimer.current = setTimeout(() => { notesFbTimer.current = null; setNotesFb(null); }, 2400);
+  };
   // Keyboard shortcuts: +/-/0/1/r; in text-selection mode Ctrl+C copies the selected word
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -457,11 +472,12 @@ export function ImageViewer(props: {
       else if (e.key === "-" || e.key === "_") zoomStep(1 / 1.25);
       else if (e.key === "0") { setMode("fit"); setPos({ x: 0, y: 0 }); }
       else if (e.key === "1") zoomAt(1);
-      else if (e.key.toLowerCase() === "r") setRot((r) => (r + 90) % 360);
+      else if (e.key === "Escape" && notesOpen) setNotesOpen(false);
+      else if (e.key.toLowerCase() === "r" && !notesOpen) setRot((r) => (r + 90) % 360);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [zoomAt, zoomStep, textMode, selText]);
+  }, [zoomAt, zoomStep, textMode, selText, notesOpen]);
 
   const name = (displayName || "").trim() || (filePath ? filePath.split(/[\\/]/).pop() || filePath : "") || "image";
   const ext = (name.includes(".") ? (name.split(".").pop() || "") : guessImageExt(src)).toUpperCase() || "—";
@@ -472,19 +488,6 @@ export function ImageViewer(props: {
   const uiFg = isDark ? "#ddd" : "#333";
   const uiBorder = isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
 
-  // Notes: anchors stay in the viewer; only a send hands the numbered text + marked copy to the composer.
-  const mediaNotes = useMediaNotes(filePath || src);
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
-  const [notesSending, setNotesSending] = useState(false);
-  const [notesFb, setNotesFb] = useState<string | null>(null);
-  const notesFbTimer = useRef<any>(null);
-  useEffect(() => () => { if (notesFbTimer.current) clearTimeout(notesFbTimer.current); }, []);
-  const flashNotes = (text: string) => {
-    setNotesFb(text);
-    if (notesFbTimer.current) clearTimeout(notesFbTimer.current);
-    notesFbTimer.current = setTimeout(() => { notesFbTimer.current = null; setNotesFb(null); }, 2400);
-  };
   const sendNotes = async () => {
     const kept = mediaNotes.notes.filter((note) => note.text.trim());
     const text = formatNotesBlock(kept, { kind: "image", title: name, label: t("图片批注") });
@@ -645,7 +648,8 @@ export function ImageViewer(props: {
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn("⛶", t("适应窗口（0）"), () => { setMode("fit"); setPos({ x: 0, y: 0 }); })}
         {tbtn("1:1", t("实际大小（1）"), () => zoomAt(1))}
-        {tbtn("⟳", t("旋转 90°（R）"), () => setRot((r) => (r + 90) % 360))}
+        {tbtn("⟳", notesOpen ? t("批注时不可旋转") : t("旋转 90°（R）"), () => { if (!notesOpen) setRot((r) => (r + 90) % 360); },
+          notesOpen ? { opacity: 0.4, cursor: "default" } : undefined)}
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn(copyFb || "⧉", copyFb ? copyFb : t("复制图片到剪贴板（PNG）"), copyImage,
           copyFb ? { color: "var(--ok, #4ade80)", minWidth: 28, justifyContent: "center" } : undefined)}
@@ -681,18 +685,18 @@ export function ImageViewer(props: {
         {tbtn("ⓘ", t("图片信息"), () => setShowInfo((v) => !v), showInfo ? { background: isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.09)" } : undefined)}
         {!isDataUrl ? tbtn("↗", t("新窗口打开原图"), () => window.open(src, "_blank")) : null}
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
-        {tbtn("✎", t("批注（Notes）"), () => {
+        {notesEnabled ? tbtn("✎", t("批注（Notes）"), () => {
           setNotesOpen((open) => {
             const next = !open;
             if (next) { setRot(0); setTextMode(false); }
             return next;
           });
-        }, notesOpen ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined)}
+        }, notesOpen ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined) : null}
       </div>
       </div>
 
       {/* Annotation overlay sharing the image transform (annotation mode never rotates). */}
-      {notesOpen && loaded && dims ? (
+      {notesEnabled && notesOpen && loaded && dims ? (
         <ImageNotesLayer width={dims.w} height={dims.h} scale={scale} pos={pos}
           notes={mediaNotes.notes} activeId={activeNoteId} onActivate={setActiveNoteId}
           onAdd={(anchor) => { const id = mediaNotes.add(anchor); if (id) setActiveNoteId(id); }} />
@@ -753,12 +757,12 @@ export function ImageViewer(props: {
       )}
 
       {/* Notes panel + delivery feedback */}
-      {notesOpen ? (
+      {notesEnabled && notesOpen ? (
         <NotesPanel notes={mediaNotes.notes} activeId={activeNoteId} onActivate={setActiveNoteId}
           onEdit={mediaNotes.edit} onRemove={mediaNotes.remove} onClear={mediaNotes.clear}
           onSend={() => void sendNotes()} delivery={mediaNotes.delivery} onDelivery={mediaNotes.setDelivery}
           canSend={mediaNotes.notes.some((note) => note.text.trim().length > 0)}
-          sending={notesSending} uiFg={uiFg} uiBg={uiBg} uiBorder={uiBorder} isDark={isDark}
+          sending={notesSending} onClose={() => setNotesOpen(false)} uiFg={uiFg} uiBg={uiBg} uiBorder={uiBorder} isDark={isDark}
           hint={t("在图片上点击或拖框，添加第一条批注")} />
       ) : null}
       {notesFb ? (

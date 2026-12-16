@@ -73,14 +73,14 @@ export function renumber(notes: readonly MediaNote[]): MediaNote[] {
   return notes.map((note, index) => (note.n === index + 1 ? note : { ...note, n: index + 1 }));
 }
 
-/** Append one numbered note; returns the array unchanged at the cap or for blank text. */
+/** Append one numbered note; returns the array unchanged at the cap. */
 export function appendNote(
   notes: readonly MediaNote[],
   anchor: NotesAnchor,
   text: string,
   id: string
 ): MediaNote[] {
-  if (notes.length >= NOTES_TOTAL_MAX || !text.trim()) return [...notes];
+  if (notes.length >= NOTES_TOTAL_MAX) return [...notes];
   return renumber([...notes, { id, n: notes.length + 1, anchor, text: text.slice(0, NOTE_TEXT_MAX) }]);
 }
 
@@ -161,7 +161,7 @@ export function formatNotesBlock(
   notes: readonly MediaNote[],
   { kind, title, label }: FormatNotesOptions
 ): string {
-  const rows = notes.filter((note) => note.text.trim() || note.anchor.kind !== "plain");
+  const rows = notes.filter((note) => note.text.trim());
   if (!rows.length) return "";
   const name = title?.trim();
   const header = [
@@ -179,7 +179,10 @@ export function formatNotesBlock(
 
 /** Pixel position of a numbered badge on a canvas (natural-size coordinates). */
 export function markerPixel(anchor: NotesAnchor, width: number, height: number): Point | null {
-  if (anchor.kind === "image-point" || (anchor.kind === "media-time" && anchor.x !== undefined && anchor.y !== undefined)) {
+  if (anchor.kind === "image-point") {
+    return { x: clamp01(anchor.x) * width, y: clamp01(anchor.y) * height };
+  }
+  if (anchor.kind === "media-time" && anchor.x !== undefined && anchor.y !== undefined) {
     return { x: clamp01(anchor.x) * width, y: clamp01(anchor.y) * height };
   }
   if (anchor.kind === "image-box") {
