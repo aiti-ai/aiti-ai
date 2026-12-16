@@ -6,8 +6,11 @@ import { recordedMs } from "./turn-duration.ts";
  * Client-safe.
  */
 
-/** A running call's start on the page's clock, or the time pi measured once it ended. */
-export type ToolClock = { startedAt: number } | { durationMs: number };
+/** A running call's start on the page's clock, or the time pi measured once it ended.
+ *  `startedWall` mirrors the start on the wall clock (set by the event handler that
+ *  owns both readings) so render-time code can show an absolute start without
+ *  reading any clock itself (react-hooks/purity). */
+export type ToolClock = { startedAt: number; startedWall?: number } | { durationMs: number };
 
 export type ToolClocks = ReadonlyMap<string, ToolClock>;
 
@@ -28,13 +31,16 @@ interface ToolExecutionEventLike {
  * before it ran). Calls a tool made itself (a codemode script's) have none. Returns `clocks` itself
  * when nothing changes.
  */
-export function applyToolClockEvent(clocks: ToolClocks, event: ToolExecutionEventLike, now: number): ToolClocks {
+export function applyToolClockEvent(clocks: ToolClocks, event: ToolExecutionEventLike, now: number, wallNow?: number): ToolClocks {
   const id = event.toolCallId;
   if (typeof id !== "string" || (typeof event.parentToolCallId === "string" && event.parentToolCallId !== "")) return clocks;
   if (event.type === "tool_execution_start") {
     if (clocks.has(id)) return clocks;
     const next = new Map(clocks);
-    next.set(id, { startedAt: now - (recordedMs(event.elapsedMs) ?? 0) });
+    const elapsed = recordedMs(event.elapsedMs) ?? 0;
+    next.set(id, wallNow === undefined
+      ? { startedAt: now - elapsed }
+      : { startedAt: now - elapsed, startedWall: wallNow - elapsed });
     return next;
   }
   if (event.type === "tool_execution_end") {

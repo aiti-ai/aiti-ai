@@ -3830,7 +3830,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const id = event.toolCallId;
         const name = event.toolName;
         const startedAt = performance.now();
-        setToolClocks((prev) => applyToolClockEvent(prev, event, startedAt));
+        setToolClocks((prev) => applyToolClockEvent(prev, event, startedAt, Date.now()));
         setAgentPhase((prev) => {
           const tools = prev?.kind === "running_tools" ? [...prev.tools] : [];
           if (!tools.some((t) => t.id === id)) tools.push({ id, name });
