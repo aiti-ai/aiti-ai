@@ -8,7 +8,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { apiUrl, editorBase, ensureEditorTicket, ticketedEditorPath, extSvc, getTopicItems, regSvc, t } from "./host-shim.ts";
 import { createTicketedApi } from "./ticket-api";
 import { getCtx, editorRefHolder } from "./env";
-import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTheme, describeMonacoError } from "./lib";
+import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTheme, describeMonacoError, stepIndex } from "./lib";
 import { detectLanguage, mdFenceDescriptors } from "./registry";
 import { markdownPreviewHtml, markdownRenderHtml, frontmatterToFence } from "./markdown";
 import { previewKindOf, defaultViewModeOf, previewModeItems } from "./preview";
@@ -83,6 +83,18 @@ function ensureLineHitCss(): void {
   st.textContent = ".aiti-ed-line-hit{background:color-mix(in srgb, var(--accent,#3b82f6) 16%, transparent)!important;}"
     + ".aiti-ed-line-hit-bar{background:var(--accent,#3b82f6);width:3px!important;border-radius:2px;margin-left:3px;}";
   document.head.appendChild(st);
+}
+
+/** Path identity for list matching: separators unified to `/`, duplicate/trailing slashes
+ *  dropped, and Windows-style roots lowercased (that filesystem is case-insensitive).
+ *  The server lists with path.join, while a tab may carry the host's `/` form (`D:/x`
+ *  vs `D:\\x`) or a link-written path with `//`/trailing separators: raw string
+ *  comparison made the current file "not in the list" and the ‹ › arrows no-ops. */
+function pathKey(p: string): string {
+  let s = String(p || "").replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  if (s.length > 1) s = s.replace(/\/+$/, "");
+  if (/^[a-zA-Z]:\//.test(s) || s.startsWith("//")) s = s.toLowerCase();
+  return s;
 }
 
 /** Directory of a path, both separators, drive root kept (C:/a → C:/, /a → /). */
@@ -717,12 +729,13 @@ export function EditorApp(props: Record<string, any>) {
       }).catch(() => {});
     return () => { cancelled = true; };
   }, [filePath, fileType, siblingsRootOf]);
-  const sibIndex = siblings ? siblings.indexOf(filePath) : -1;
+  const pathKeyOf = pathKey(filePath);
+  const sibIndex = siblings ? siblings.findIndex((p) => pathKey(p) === pathKeyOf) : -1;
   // 不在清单内 → 路径序插入点（next=插入位首个、prev=插入位前一个）
   let navIndex = sibIndex;
   if (navIndex < 0 && siblings && siblings.length > 0) {
     let lo = 0, hi = siblings.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (siblings[mid] < filePath) lo = mid + 1; else hi = mid; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (pathKey(siblings[mid]) < pathKeyOf) lo = mid + 1; else hi = mid; }
     navIndex = lo;
   }
   // 容量控制：文件 tab 数（含即将新开的 extra 个）超 MAX 时，逐出最老 且 未钉住 且 未修改 的文件
@@ -749,27 +762,42 @@ export function EditorApp(props: Record<string, any>) {
   const stepSibling = useCallback((delta: number) => {
     if (!siblings || siblings.length === 0 || navIndex < 0) return;
     const n = siblings.length;
-    const nextPath = siblings[((navIndex + delta) % n + n) % n];
+    // Found → neighbour of the current entry; not found → step off the insertion point
+    // (next = first entry after it, prev = last entry before it), never skip one.
+    const pos = stepIndex(n, sibIndex, navIndex, delta);
+    if (pos < 0) return;
+    const nextPath = siblings[pos];
     const ctx = getCtx();
     const tabs = (ctx && typeof ctx.getFileTabs === "function") ? (ctx.getFileTabs() || []) : [];
     const wasOpen = tabs.some((t: any) => t.filePath === nextPath); // 重访已开文件不触发逐出
     try { ctx?.openFile?.(nextPath, undefined, { select: true }); } catch {}
     if (!wasOpen) applyTabCap(); // 新开文件后做容量控制（FIFO 逐出未修改/未钉住）
-  }, [siblings, navIndex, applyTabCap]);
+  }, [siblings, sibIndex, navIndex, applyTabCap]);
   // 图片预览前后翻：仅在图片文件间导航（过滤 siblings 里的非图片）
   const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico|tiff?)$/i;
   const imgSiblings = siblings ? siblings.filter((p) => IMG_RE.test(p)) : null;
-  const imgIndex = imgSiblings ? imgSiblings.indexOf(filePath) : -1;
+  const imgFound = imgSiblings ? imgSiblings.findIndex((p) => pathKey(p) === pathKeyOf) : -1;
+  // Not in the list (walk truncated at MAX_SIBLINGS, or a path-form drift) → step from the
+  // path-order insertion point instead of no-op'ing: the arrows are rendered whenever the
+  // list has more than one image, so they must always have somewhere to go.
+  let imgIndex = imgFound;
+  if (imgIndex < 0 && imgSiblings && imgSiblings.length > 0) {
+    let lo = 0, hi = imgSiblings.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (pathKey(imgSiblings[mid]) < pathKeyOf) lo = mid + 1; else hi = mid; }
+    imgIndex = lo;
+  }
   const stepImage = useCallback((delta: number) => {
     if (!imgSiblings || imgSiblings.length <= 1 || imgIndex < 0) return;
     const n = imgSiblings.length;
-    const nextPath = imgSiblings[((imgIndex + delta) % n + n) % n];
+    const pos = stepIndex(n, imgFound, imgIndex, delta);
+    if (pos < 0) return;
+    const nextPath = imgSiblings[pos];
     const ctx = getCtx();
     const tabs = (ctx && typeof ctx.getFileTabs === "function") ? (ctx.getFileTabs() || []) : [];
     const wasOpen = tabs.some((t: any) => t.filePath === nextPath);
     try { ctx?.openFile?.(nextPath, undefined, { select: true }); } catch {}
     if (!wasOpen) applyTabCap();
-  }, [imgSiblings, imgIndex, applyTabCap]);
+  }, [imgSiblings, imgIndex, imgFound, applyTabCap]);
 
   const loadContent = useCallback(() => {
     // 第三方渲染 provider 接管：内容读取/缓存链由 provider 自理（EditorHost.readFile），
@@ -2867,7 +2895,8 @@ export function EditorApp(props: Record<string, any>) {
     if (fileType === "image") {
       const hasNav = !!imgSiblings && imgSiblings.length > 1;
       const arrowBtn = { ...T.btn, padding: "9px 13px", fontSize: 18, opacity: 0.8 };
-      const navLabel = (hasNav && imgIndex >= 0) ? ((imgIndex + 1) + "/" + imgSiblings.length) : "";
+      // The count chip only claims a real position; an insertion-point step has no number.
+      const navLabel = (hasNav && imgFound >= 0) ? ((imgFound + 1) + "/" + imgSiblings.length) : "";
       return (
         <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "var(--bg,#fff)", position: "relative" }}>
           {renderBinaryBar(typeLabel)}
