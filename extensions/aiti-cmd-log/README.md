@@ -21,6 +21,14 @@ Two surfaces:
   `aiti-msg-smart`'s popover (copy / quote / fill / new session, link and
   command recognition), and the `@` button mentions the active log file in the
   session's composer.
+- **Duration estimate** (chat bash cards): a running command past the
+  long-command threshold shows an `Est` action next to `Log`. It lists the run
+  history for that command in its cwd — run count, shortest / longest /
+  average / total for successful runs, failures aggregated separately (never in
+  the average) — and the expected finish time with a live remaining count.
+  The estimate is `min(success average × 1.2, longest success)`. Only runs at or
+  above the threshold are counted (20s by default; change it in the dock's
+  settings card, `timing.json`, or `AITI_CMD_LOG_LONG_MS`).
 
 ## Install
 

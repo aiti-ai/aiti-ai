@@ -17,6 +17,7 @@ import {
   seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { buildLogAtText, fileLineOf, rowAtOffset, rowRange } from "./log-smart";
+import { estimateActionVisible } from "./estimate-visible";
 
 export const CL_KEY = "aiti-cmd-log:panel";
 export const CL_ZONE = sidebarZoneOf(CL_KEY);
@@ -103,6 +104,54 @@ export function winSyncDocked(state: string): void {
   winNotify();
 }
 
+// ---------- duration estimate window (opened via the openTiming service) ----------
+/** One shot of the estimate window: the chat card's running long command. */
+export interface TimingOpenPayload {
+  cmdId?: unknown;
+  command?: unknown;
+  cwd?: unknown;
+  /** Chat session owning the run (end detection watches its index line). */
+  sessionId?: unknown;
+  /** Wall-clock start of the run (the host converts its performance clock). */
+  startedAt?: unknown;
+  /** Final duration when the command already settled. */
+  durationMs?: unknown;
+  settled?: unknown;
+}
+
+const timingState = {
+  open: false,
+  cmdId: null as string | null,
+  command: "",
+  cwd: null as string | null,
+  sessionId: null as string | null,
+  startedAt: null as number | null,
+  durationMs: null as number | null,
+  settled: false,
+};
+const timingListeners = new Set<() => void>();
+function timingNotify(): void {
+  for (const fn of timingListeners) { try { fn(); } catch { /* one bad listener must not break the rest */ } }
+}
+
+export function timingOpen(payload: TimingOpenPayload): void {
+  timingState.open = true;
+  timingState.cmdId = payload?.cmdId ? String(payload.cmdId) : null;
+  timingState.command = typeof payload?.command === "string" ? payload.command : "";
+  timingState.cwd = typeof payload?.cwd === "string" && payload.cwd ? payload.cwd : null;
+  timingState.sessionId = typeof payload?.sessionId === "string" && payload.sessionId ? payload.sessionId : null;
+  timingState.startedAt = typeof payload?.startedAt === "number" && Number.isFinite(payload.startedAt) ? payload.startedAt : null;
+  timingState.durationMs = typeof payload?.durationMs === "number" && Number.isFinite(payload.durationMs) ? payload.durationMs : null;
+  timingState.settled = Boolean(payload?.settled);
+  timingNotify();
+}
+
+export function timingClose(): void {
+  if (!timingState.open) return;
+  timingState.open = false;
+  timingNotify();
+}
+
 // ---------- formatting helpers ----------
 function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "";
@@ -118,8 +167,37 @@ function fmtTime(ts?: string): string {
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+/** Compact duration: 45s · 2m 10s · 1h 5m. */
+function fmtMs(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h) return m ? `${h}h ${m}m` : `${h}h`;
+  if (m) return s ? `${m}m ${s}s` : `${m}m`;
+  return `${s}s`;
+}
+
+/** Local wall clock of an epoch timestamp. */
+function fmtClock(epochMs: number): string {
+  const d = new Date(epochMs);
+  const pad = (x: number) => String(x).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 async function getJson(url: string): Promise<any> {
   const res = await fetch(apiUrl(url), { cache: "no-store" });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
+  return body;
+}
+
+async function postJson(url: string, payload: unknown): Promise<any> {
+  const res = await fetch(apiUrl(url), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
+  });
   const body = await res.json().catch(() => null);
   if (!res.ok || !body || body.ok === false) throw new Error((body && body.error) || `HTTP ${res.status}`);
   return body;
@@ -277,6 +355,13 @@ const S: Record<string, any> = {
   captureList: { display: "flex", flexWrap: "wrap", gap: 4 },
   captureItem: { display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 4, padding: "0 5px" },
   captureTag: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, border: "1px solid var(--accent, #4c8dd8)", color: "var(--accent, #4c8dd8)", borderRadius: 4, padding: "0 5px" },
+  timingHero: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", fontSize: 12 },
+  timingBig: { fontSize: 20, fontWeight: 800, fontVariantNumeric: "tabular-nums", lineHeight: 1.1 },
+  timingGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 5 },
+  statCell: { border: "1px solid var(--border, rgba(128,128,128,0.22))", borderRadius: 6, padding: "4px 7px", display: "flex", flexDirection: "column", gap: 1, background: "var(--bg-hover, rgba(128,128,128,0.06))", minWidth: 0 },
+  statLabel: { fontSize: 10, opacity: 0.62, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  statValue: { fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums" },
+  recentRow: { display: "flex", gap: 8, alignItems: "center", fontSize: 11, padding: "2px 0", borderBottom: "1px solid var(--border, rgba(128,128,128,0.16))", minWidth: 0 },
 };
 
 /** Circular-arrow refresh icon (line style, matches the other inline icons). */
@@ -463,6 +548,7 @@ function SessionPicker(props: {
 
 // ---------- capture-command settings ----------
 const CAPTURE_API = "/api/extensions/aiti-cmd-log/capture-commands";
+const TIMING_API = "/api/extensions/aiti-cmd-log/timing/config";
 const COMMAND_RE = /^[A-Za-z0-9._+-]+$/;
 
 /** Inline settings card: manage the pi-cmd-log capture whitelist. */
@@ -473,10 +559,21 @@ function CaptureSettings(props: { onClose: () => void }) {
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [timingCfg, setTimingCfg] = useState<any>(null);
+  const [longSec, setLongSec] = useState("");
+  const [recentKeep, setRecentKeep] = useState("");
+  const [timingSaved, setTimingSaved] = useState(false);
 
   useEffect(() => {
     getJson(CAPTURE_API)
       .then((d) => { setCfg(d); setExtra(d.extra || []); setDisabled(d.disabled || []); })
+      .catch((e) => setError(String((e && e.message) || e)));
+    getJson(TIMING_API)
+      .then((d) => {
+        setTimingCfg(d);
+        setLongSec(String(Math.max(0, Math.round((Number(d.longMs) || 0) / 1000))));
+        setRecentKeep(String(Math.max(0, Math.round(Number(d.recentLimit) || 0))));
+      })
       .catch((e) => setError(String((e && e.message) || e)));
   }, []);
 
@@ -505,6 +602,22 @@ function CaptureSettings(props: { onClose: () => void }) {
       })
       .catch((e) => setError(String((e && e.message) || e)))
       .finally(() => setBusy(false));
+  };
+  const saveTiming = () => {
+    const sec = Number(longSec);
+    const keep = Number(recentKeep);
+    if (!Number.isFinite(sec) || sec < 0) { setError(tr("cl.timing.invalid", "Enter a non-negative number of seconds")); return; }
+    if (!Number.isInteger(keep) || keep < 0 || keep > 100) { setError(tr("cl.timing.invalidRecent", "Enter 0-100 recent records")); return; }
+    setTimingSaved(false);
+    postJson(TIMING_API, { longMs: Math.round(sec * 1000), recentLimit: keep })
+      .then((d) => {
+        setTimingCfg(d);
+        setTimingSaved(true);
+        setError(null);
+        // The estimate action caches the threshold for the page lifetime.
+        if (typeof d.longMs === "number") cachedThresholdMs = d.longMs;
+      })
+      .catch((e) => setError(String((e && e.message) || e)));
   };
 
   const builtin: string[] = Array.isArray(cfg?.builtin) ? cfg.builtin : [];
@@ -547,6 +660,29 @@ function CaptureSettings(props: { onClose: () => void }) {
         <button className="cmdlog-btn" style={S.btn} onClick={props.onClose}>{tr("cl.captureCancel", "Cancel")}</button>
       </div>
       <div style={S.dim}>{tr("cl.captureHint", "New pi sessions pick this up; running sessions keep their set.")}</div>
+      <div style={{ ...S.captureGroup, marginTop: 6 }}>{tr("cl.timing.settings", "Long-command timing")}</div>
+      <div style={S.row}>
+        <span style={S.dim}>{tr("cl.timing.thresholdShort", "Count runs ≥")}</span>
+        <input type="number" min={0} max={86400} step={1} value={longSec}
+          onChange={(e: any) => { setLongSec(e.target.value); setTimingSaved(false); }}
+          onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); saveTiming(); } }}
+          style={{ ...S.acInput, width: 90, flex: "0 0 auto" }} />
+        <span style={S.dim}>{tr("cl.timing.seconds", "seconds")}</span>
+      </div>
+      <div style={S.row}>
+        <span style={S.dim}>{tr("cl.timing.recentShort", "Keep recent")}</span>
+        <input type="number" min={0} max={100} step={1} value={recentKeep}
+          onChange={(e: any) => { setRecentKeep(e.target.value); setTimingSaved(false); }}
+          onKeyDown={(e: any) => { if (e.key === "Enter") { e.preventDefault(); saveTiming(); } }}
+          style={{ ...S.acInput, width: 90, flex: "0 0 auto" }} />
+        <span style={S.dim}>{tr("cl.timing.records", "records")}</span>
+        <button className="cmdlog-btn" style={S.btn} onClick={saveTiming}>{tr("cl.timing.save", "Save")}</button>
+        {timingSaved ? <span style={S.ok}>{tr("cl.timing.saved", "Saved")}</span> : null}
+      </div>
+      {timingCfg?.source === "env" ? <div style={S.dim}>{tr("cl.timing.envOverride", "Overridden by AITI_CMD_LOG_LONG_MS")}</div> : null}
+      {timingCfg?.recentLimitSource === "env" ? <div style={S.dim}>{tr("cl.timing.recentEnvOverride", "Overridden by AITI_CMD_LOG_RECENT_LIMIT")}</div> : null}
+      <div style={S.dim}>{tr("cl.timing.recentHint", "FIFO: the oldest runs drop first once the cap is reached.")}</div>
+      <div style={S.dim}>{tr("cl.timing.hint", "Only runs at or above the threshold are counted; failures are aggregated separately and never enter the average.")}</div>
     </div>
   );
 }
@@ -759,6 +895,321 @@ export function FullLogDockFace() {
         <FollowView key={winState.cmdId} cmdId={winState.cmdId} sessionId={winState.sessionId} command={winState.title} />
       </div>
     </DockBody>
+  );
+}
+
+// ---------- duration estimate window (opened via the openTiming service) ----------
+/** Long-command threshold for the chat action: one read per page lifetime; a settings save refreshes it. */
+let cachedThresholdMs: number | null = null;
+function timingThresholdMs(): Promise<number> {
+  if (cachedThresholdMs != null) return Promise.resolve(cachedThresholdMs);
+  return fetch(apiUrl("/api/extensions/aiti-cmd-log/timing/config"), { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((body) => {
+      const value = typeof body?.longMs === "number" ? body.longMs : 20_000;
+      cachedThresholdMs = value;
+      return value;
+    })
+    .catch(() => 20_000);
+}
+
+/** 1s tick of a running duration (a local clock, not server polling). */
+function useElapsedMs(startedAt?: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  return startedAt === undefined ? 0 : Math.max(0, now - startedAt);
+}
+
+/**
+ * toolCallActions slot item for bash calls: Log (full-output follow window),
+ * download, and the estimate action once the run passes the long threshold.
+ * The host only supplies the facts; every action and its gate lives here.
+ */
+export function BashLogActions(props: {
+  toolCallId?: string; toolName?: string; input?: unknown; sessionId?: string; cwd?: string;
+  running?: boolean; startedAt?: number; durationMs?: number; hasResult?: boolean; notRun?: boolean;
+}) {
+  const [thresholdMs, setThresholdMs] = useState(20_000);
+  useEffect(() => {
+    let alive = true;
+    timingThresholdMs().then((ms) => { if (alive) setThresholdMs(ms); });
+    return () => { alive = false; };
+  }, []);
+  const command = props.toolName === "bash" && props.input && typeof (props.input as { command?: unknown }).command === "string"
+    ? (props.input as { command: string }).command
+    : "";
+  // Hooks must run unconditionally: the command text streams in after the first
+  // render, so an early return before the tick hook would change the hook count.
+  const startedAt = props.running ? props.startedAt : undefined;
+  const elapsedMs = useElapsedMs(startedAt);
+  if (!command || !props.toolCallId || props.notRun) return null;
+  const showEstimate = estimateActionVisible({ running: Boolean(props.running), startedAt, elapsedMs, thresholdMs });
+  // Running: aiti-cmd's live log (what has been written so far, incomplete by
+  // nature). Settled: this extension's archive of the final output.
+  const liveQs = new URLSearchParams();
+  if (props.sessionId) liveQs.set("session", props.sessionId);
+  liveQs.set("cmd", command.slice(0, CMD_MATCH_CHARS));
+  const downloadHref = props.running
+    ? apiUrl(`/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.toolCallId)}/full-log/download?${liveQs.toString()}`)
+    : props.sessionId
+      ? apiUrl(`/api/extensions/aiti-cmd-log/download?session=${encodeURIComponent(props.sessionId)}&toolCallId=${encodeURIComponent(props.toolCallId)}&cmd=${encodeURIComponent(command.slice(0, CMD_MATCH_CHARS))}`)
+      : null;
+  const btnStyle = { ...S.btn, display: "inline-flex", alignItems: "center", gap: 4 };
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0, minWidth: 0 }}>
+      <button type="button" className="cmdlog-btn" onClick={() => winOpen({ cmdId: props.toolCallId, title: command, sessionId: props.sessionId })}
+        title={tr("cl.log.open", "Open the full output")} style={btnStyle}>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9l3 3-3 3" /><path d="M13 15h4" /></svg>
+        {tr("cl.log.button", "Log")}
+      </button>
+      {downloadHref ? (
+        <a href={downloadHref} download="" title={tr("cl.full.download", "Download the full log")} style={{ ...btnStyle, textDecoration: "none" }}>⤓</a>
+      ) : null}
+      {showEstimate ? (
+        <button type="button" className="cmdlog-btn"
+          onClick={() => timingOpen({ cmdId: props.toolCallId, command, cwd: props.cwd, sessionId: props.sessionId, startedAt, settled: false })}
+          title={tr("cl.timing.actionTip", "Run history and expected finish time")} style={btnStyle}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+          {tr("cl.timing.action", "Est")}
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+function StatCell(props: { label: string; value: string; tone?: "err" | "ok" }) {
+  const tone = props.tone === "err" ? S.err : props.tone === "ok" ? S.ok : {};
+  return (
+    <div style={S.statCell}>
+      <span style={S.statLabel}>{props.label}</span>
+      <span style={{ ...S.statValue, ...tone }}>{props.value}</span>
+    </div>
+  );
+}
+
+/**
+ * Long-command history for one chat command: runs at or above the threshold,
+ * success/failure split, success-average + 20% estimate, expected finish.
+ * Reads the stats once on open (local 1s clock afterwards, no server polling).
+ */
+function TimingWindow(props: { cmdId: string; command: string; cwd: string | null; sessionId: string | null; startedAt: number | null; durationMs: number | null; settled: boolean }) {
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  // The command's end, learned from the follow pump (fulllog-end) or from the
+  // follow response when it already finished. Freezes the clock and re-reads stats.
+  const [ended, setEnded] = useState(props.settled);
+  const [endedAt, setEndedAt] = useState<number | null>(props.settled ? Date.now() : null);
+  const endRef = useRef(false);
+
+  const load = () => {
+    if (!props.command) return;
+    setLoading(true);
+    postJson("/api/extensions/aiti-cmd-log/timing", { cmd: props.command, cwd: props.cwd ?? "", toolCallId: props.cmdId })
+      .then((d) => { setData(d); setError(null); })
+      .catch((e) => setError(String((e && e.message) || e)))
+      .finally(() => setLoading(false));
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [props.command, props.cwd]);
+  useEffect(() => {
+    if (ended) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [ended]);
+  // End detection is event-driven: the follow pump publishes fulllog-end on
+  // cmd-<id> when the command's index line lands (no polling). The same pump
+  // also tells us immediately when the command is already finished.
+  useEffect(() => {
+    if (props.settled) return;
+    const markEnded = () => {
+      if (endRef.current) return;
+      endRef.current = true;
+      setEnded(true);
+      setEndedAt(Date.now());
+      load();
+    };
+    let off: (() => void) | null = null;
+    const sub = getExtService<(cb: (f: any) => void, topics: string[]) => { off?: () => void }>("aiti-event-bus.subscribe-topics");
+    if (sub) {
+      const s = sub((f: any) => { if (f?.evt === "fulllog-end") markEnded(); }, [`cmd-${props.cmdId}`]);
+      off = () => { try { s?.off?.(); } catch { /* ignore */ } };
+    }
+    void fetch(apiUrl("/api/extensions/aiti-cmd-log/follow"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session: props.sessionId || "", toolCallId: props.cmdId }),
+    }).then((res) => res.json()).then((body) => {
+      if (body?.finished) markEnded();
+    }).catch(() => { /* no end event; the clock keeps running */ });
+    return () => {
+      off?.();
+      // Release the one follow subscription we started (a finished follow is gone).
+      void fetch(apiUrl("/api/extensions/aiti-cmd-log/unfollow"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ toolCallId: props.cmdId }),
+      }).catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cmdId, props.sessionId, props.settled]);
+
+  const exact = data?.exact ?? null;
+  const global = data?.global ?? null;
+  const stats = exact ?? global;
+  const thresholdMs = typeof data?.longMs === "number" ? data.longMs : 20_000;
+  const estimate = stats?.estimateMs ?? null;
+  const clockNow = endedAt ?? now;
+  // Once ended, prefer the run's exact indexed duration (the end event may
+  // arrive after the fact, e.g. when the window opens past the command's end).
+  const actualMs = ended ? (data?.current?.durationMs ?? props.durationMs ?? null) : null;
+  const elapsed = ended
+    ? (actualMs ?? (props.startedAt != null ? Math.max(0, clockNow - props.startedAt) : null))
+    : props.startedAt != null ? Math.max(0, now - props.startedAt) : null;
+  const expectedEnd = !ended && props.startedAt != null && estimate != null ? props.startedAt + estimate : null;
+  const remaining = expectedEnd != null ? expectedEnd - now : null;
+
+  return (
+    <div style={S.winMask} onClick={timingClose}>
+      <div data-ext-float="1" data-ext-float-w="640" data-ext-float-h="560" data-ext-float-full="1"
+        style={{ ...S.winPanel, width: "640px", height: "auto", maxHeight: "86vh" }} onClick={(e: any) => e.stopPropagation()}>
+        <div style={S.winTitlebar}>
+          <span style={{ width: 18, height: 18, borderRadius: 5, background: "var(--bg-hover, rgba(128,128,128,0.12))", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, color: "var(--accent, #4c8dd8)" }}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+            </svg>
+          </span>
+          <span style={S.winTitle}>{tr("cl.timing.title", "Duration estimate")}</span>
+          <span title={props.cmdId} style={S.winSubtitle}>{props.cmdId}</span>
+          <button className="cmdlog-btn" style={S.btn} onClick={load} title={tr("cl.timing.refresh", "Refresh")} aria-label={tr("cl.timing.refresh", "Refresh")}>
+            {loading ? "…" : (
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" />
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+              </svg>
+            )}
+          </button>
+          <button className="cmdlog-btn" style={S.btn} onClick={timingClose} aria-label="Close">✕</button>
+        </div>
+        <div style={{ ...S.winBody, overflowY: "auto" }}>
+          <pre style={{ ...S.pre, maxHeight: 140 }}>{props.command}</pre>
+          <div style={S.row}>
+            <span style={S.dim}>{tr("cl.timing.cwd", "cwd")}</span>
+            <span style={{ ...S.cmd, flex: 1 }} title={props.cwd ?? ""}>{props.cwd || "—"}</span>
+          </div>
+          {error ? <div style={S.err}>{error}</div> : null}
+          {loading && !data ? <div style={S.dim}>{tr("cl.timing.loading", "Loading…")}</div> : null}
+          {elapsed != null ? (
+            <div style={S.timingHero}>
+              <span style={S.dim}>{tr("cl.timing.elapsed", "Elapsed")}</span>
+              <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{fmtMs(elapsed)}</span>
+              {!ended ? <span style={S.dim}>{tr("cl.timing.running", "running")}</span> : <span style={S.dim}>{tr("cl.timing.settled", "Finished")}</span>}
+            </div>
+          ) : null}
+          {stats ? (
+            <>
+              <div style={S.timingHero}>
+                <span style={S.dim}>{tr("cl.timing.estimate", "Estimated total")}</span>
+                <span style={S.timingBig}>{estimate != null ? fmtMs(estimate) : "—"}</span>
+                <span style={S.dim}>
+                  {estimate != null
+                    ? tr("cl.timing.avgPlus", "success average {avg} + 20%, capped at {max}")
+                      .replace("{avg}", fmtMs(stats.success.avgMs))
+                      .replace("{max}", fmtMs(stats.success.maxMs))
+                    : tr("cl.timing.noSuccess", "No successful run yet")}
+                </span>
+              </div>
+              {!ended && expectedEnd != null && remaining != null ? (
+                <div style={S.timingHero}>
+                  <span style={S.dim}>{tr("cl.timing.expectedEnd", "Expected finish")}</span>
+                  <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{fmtClock(expectedEnd)}</span>
+                  <span style={remaining >= 0 ? S.ok : S.err}>
+                    {remaining >= 0
+                      ? tr("cl.timing.remaining", "remaining {time}").replace("{time}", fmtMs(remaining))
+                      : tr("cl.timing.overdue", "over estimate by {time}").replace("{time}", fmtMs(-remaining))}
+                  </span>
+                </div>
+              ) : null}
+              {ended && elapsed == null && actualMs != null ? (
+                <div style={S.timingHero}>
+                  <span style={S.dim}>{tr("cl.timing.settled", "Finished")}</span>
+                  <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{fmtMs(actualMs)}</span>
+                </div>
+              ) : null}
+              <div style={S.dim}>
+                {tr("cl.timing.scope", "Scope")}: {exact ? tr("cl.timing.scopeCwd", "this directory") : tr("cl.timing.scopeGlobal", "all directories (no run in this directory)")}
+                {` · ≥ ${fmtMs(thresholdMs)}`}
+              </div>
+              <div style={S.timingGrid}>
+                <StatCell label={tr("cl.timing.runs", "Runs")} value={String(stats.count)} />
+                <StatCell label={`${tr("cl.timing.success", "Success")} · ${tr("cl.timing.average", "Average")}`} value={stats.success.count ? fmtMs(stats.success.avgMs) : "—"} tone="ok" />
+                <StatCell label={`${tr("cl.timing.success", "Success")} · ${tr("cl.timing.shortest", "Shortest")}`} value={stats.success.count ? fmtMs(stats.success.minMs) : "—"} />
+                <StatCell label={`${tr("cl.timing.success", "Success")} · ${tr("cl.timing.longest", "Longest")}`} value={stats.success.count ? fmtMs(stats.success.maxMs) : "—"} />
+                <StatCell label={`${tr("cl.timing.success", "Success")} · ${tr("cl.timing.total", "Total")}`} value={stats.success.count ? fmtMs(stats.success.totalMs) : "—"} />
+                <StatCell label={`${tr("cl.timing.failure", "Failure")} · ${tr("cl.timing.runs", "Runs")}`} value={String(stats.failure.count)} tone={stats.failure.count ? "err" : undefined} />
+              </div>
+              {stats.failure.count > 0 ? (
+                <div style={{ ...S.dim, color: "var(--red, #e5484d)" }}>
+                  {`${tr("cl.timing.failure", "Failure")}: ${stats.failure.count} · ${tr("cl.timing.shortest", "Shortest")} ${fmtMs(stats.failure.minMs)} · ${tr("cl.timing.longest", "Longest")} ${fmtMs(stats.failure.maxMs)} · ${tr("cl.timing.average", "Average")} ${fmtMs(stats.failure.avgMs)} · ${tr("cl.timing.total", "Total")} ${fmtMs(stats.failure.totalMs)}`}
+                </div>
+              ) : null}
+              {exact && global && global.count !== exact.count ? (
+                <div style={S.dim}>
+                  {tr("cl.timing.globalRef", "All directories: {count} runs · success average {avg}")
+                    .replace("{count}", String(global.count))
+                    .replace("{avg}", global.success.count ? fmtMs(global.success.avgMs) : "—")}
+                </div>
+              ) : null}
+              <div style={S.captureGroup}>{tr("cl.timing.recent", "Recent runs")}</div>
+              <div>
+                {stats.recent.map((r: any, i: number) => (
+                  <div key={`${r.ts ?? ""}-${i}`} style={S.recentRow}>
+                    <span style={{ width: 118, flexShrink: 0 }}>{fmtTime(r.ts)}</span>
+                    <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 600, width: 70, flexShrink: 0 }}>{fmtMs(Number(r.durationMs) || 0)}</span>
+                    <span style={r.failed ? S.err : S.ok}>{r.failed ? tr("cl.timing.failed", "failed") : `exit ${r.exitCode ?? 0}`}</span>
+                    {r.cwd ? <span style={{ ...S.dim, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.cwd}>{r.cwd}</span> : null}
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (!loading ? (
+            <>
+              <div style={S.dim}>{tr("cl.timing.empty", "No run at or above {sec}s recorded yet.").replace("{sec}", String(Math.round(thresholdMs / 1000)))}</div>
+              <div style={S.dim}>{tr("cl.timing.emptyHint", "The threshold can be changed in the command log settings.")}</div>
+            </>
+          ) : null)}
+          <div style={S.dim}>{tr("cl.timing.hint", "Only runs at or above the threshold are counted; failures are aggregated separately and never enter the average.")}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Host-mounted dialogs slot: renders nothing until the service opens the window. */
+export function TimingWindowSlot() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n: number) => n + 1);
+    timingListeners.add(fn);
+    return () => { timingListeners.delete(fn); };
+  }, []);
+  if (!timingState.open || !timingState.cmdId) return null;
+  return (
+    <TimingWindow
+      key={timingState.cmdId}
+      cmdId={timingState.cmdId}
+      command={timingState.command}
+      cwd={timingState.cwd}
+      sessionId={timingState.sessionId}
+      startedAt={timingState.startedAt}
+      durationMs={timingState.durationMs}
+      settled={timingState.settled}
+    />
   );
 }
 

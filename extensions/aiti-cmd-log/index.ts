@@ -24,7 +24,7 @@ import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "./vendor/pi-cmd-log/src/config.ts";
 import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
 import { createFollowManager, type FollowManager } from "./follow.ts";
-import { DEFAULT_LONG_MS, LONG_MS_ENV, lookupTiming, resolveLongMs, saveLongMs } from "./timing.ts";
+import { DEFAULT_LONG_MS, DEFAULT_RECENT_LIMIT, LONG_MS_ENV, RECENT_LIMIT_ENV, lookupTiming, resolveLongMs, resolveRecentLimit, saveLongMs, saveRecentLimit } from "./timing.ts";
 
 const DEFAULT_WINDOW = 262144; // 256 KiB per output request
 const MAX_WINDOW = 4 * 1024 * 1024;
@@ -327,6 +327,9 @@ export default {
     // The dock face registers this slot from the client (lazy v2: nothing to
     // paint at boot) — the declaration tells the host the slot set up front.
     sidebarExplorerDock: [],
+    // Chat tool-call action row (the estimate action next to Log). Declared so
+    // the lazy client is allowed to register it on first card expansion.
+    toolCallActions: [],
     // Follow view docked in the right panel (registered by the client when docked).
     rightFileDock: [],
     i18n: {
@@ -366,12 +369,57 @@ export default {
         "cl.full.ended": "command ended · follow stopped",
         "cl.full.moreEarlier": "Load earlier",
         "cl.full.download": "Download the full log",
+        "cl.log.button": "Log",
+        "cl.log.open": "Open the full output",
         "cl.full.at": "@ to session",
         "cl.full.atTip": "Mention the log file in the composer (with a line range when known)",
         "cl.full.sourceLive": "live tee capture",
         "cl.full.sourceIndex": "on-disk archive",
         "cl.full.sourceMemory": "memory rolling window (no disk copy)",
         "cl.full.apiMissing": "Full log not found — it may not have been captured (plugin absent, or the command was conservatively skipped), or it has been cleaned up",
+        "cl.timing.title": "Duration estimate",
+        "cl.timing.action": "Est",
+        "cl.timing.actionTip": "Run history and expected finish time",
+        "cl.timing.cwd": "cwd",
+        "cl.timing.refresh": "Refresh",
+        "cl.timing.loading": "Loading…",
+        "cl.timing.elapsed": "Elapsed",
+        "cl.timing.running": "running",
+        "cl.timing.estimate": "Estimated total",
+        "cl.timing.avgPlus": "success average {avg} + 20%, capped at {max}",
+        "cl.timing.noSuccess": "No successful run yet",
+        "cl.timing.expectedEnd": "Expected finish",
+        "cl.timing.remaining": "remaining {time}",
+        "cl.timing.overdue": "over estimate by {time}",
+        "cl.timing.settled": "Finished",
+        "cl.timing.scope": "Scope",
+        "cl.timing.scopeCwd": "this directory",
+        "cl.timing.scopeGlobal": "all directories (no run in this directory)",
+        "cl.timing.runs": "Runs",
+        "cl.timing.success": "Success",
+        "cl.timing.failure": "Failure",
+        "cl.timing.shortest": "Shortest",
+        "cl.timing.longest": "Longest",
+        "cl.timing.average": "Average",
+        "cl.timing.total": "Total",
+        "cl.timing.globalRef": "All directories: {count} runs · success average {avg}",
+        "cl.timing.recent": "Recent runs",
+        "cl.timing.failed": "failed",
+        "cl.timing.empty": "No run at or above {sec}s recorded yet.",
+        "cl.timing.emptyHint": "The threshold can be changed in the command log settings.",
+        "cl.timing.hint": "Only runs at or above the threshold are counted; failures are aggregated separately and never enter the average.",
+        "cl.timing.settings": "Long-command timing",
+        "cl.timing.thresholdShort": "Count runs ≥",
+        "cl.timing.recentShort": "Keep recent",
+        "cl.timing.records": "records",
+        "cl.timing.recentHint": "FIFO: the oldest runs drop first once the cap is reached.",
+        "cl.timing.recentEnvOverride": "Overridden by AITI_CMD_LOG_RECENT_LIMIT",
+        "cl.timing.invalidRecent": "Enter 0-100 recent records",
+        "cl.timing.seconds": "seconds",
+        "cl.timing.save": "Save",
+        "cl.timing.saved": "Saved",
+        "cl.timing.invalid": "Enter a non-negative number of seconds",
+        "cl.timing.envOverride": "Overridden by AITI_CMD_LOG_LONG_MS",
       },
       "zh-CN": {
         "ext.displayName": "命令日志",
@@ -409,12 +457,57 @@ export default {
         "cl.full.ended": "命令已结束 · 跟随停止",
         "cl.full.moreEarlier": "加载较早内容",
         "cl.full.download": "下载完整日志",
+        "cl.log.button": "日志",
+        "cl.log.open": "打开完整输出",
         "cl.full.at": "@ 到会话",
         "cl.full.atTip": "在输入框引用日志文件（已知行号时带行范围）",
         "cl.full.sourceLive": "tee 实时捕获",
         "cl.full.sourceIndex": "磁盘存档",
         "cl.full.sourceMemory": "内存滚动窗（无磁盘全量）",
         "cl.full.apiMissing": "未找到完整日志：可能当时未捕获（插件未装或命令被保守跳过），或已过保留期被清理",
+        "cl.timing.title": "预估时长",
+        "cl.timing.action": "预估",
+        "cl.timing.actionTip": "运行历史与预计结束时间",
+        "cl.timing.cwd": "工作目录",
+        "cl.timing.refresh": "刷新",
+        "cl.timing.loading": "加载中…",
+        "cl.timing.elapsed": "已运行",
+        "cl.timing.running": "运行中",
+        "cl.timing.estimate": "预计总时长",
+        "cl.timing.avgPlus": "成功平均 {avg} + 20%，封顶 {max}",
+        "cl.timing.noSuccess": "还没有成功运行记录",
+        "cl.timing.expectedEnd": "预计结束",
+        "cl.timing.remaining": "剩余 {time}",
+        "cl.timing.overdue": "已超预估 {time}",
+        "cl.timing.settled": "已结束",
+        "cl.timing.scope": "统计范围",
+        "cl.timing.scopeCwd": "当前目录",
+        "cl.timing.scopeGlobal": "全部目录（当前目录无记录）",
+        "cl.timing.runs": "次数",
+        "cl.timing.success": "成功",
+        "cl.timing.failure": "失败",
+        "cl.timing.shortest": "最短",
+        "cl.timing.longest": "最长",
+        "cl.timing.average": "平均",
+        "cl.timing.total": "总时长",
+        "cl.timing.globalRef": "全部目录：{count} 次 · 成功平均 {avg}",
+        "cl.timing.recent": "最近运行",
+        "cl.timing.failed": "失败",
+        "cl.timing.empty": "还没有 ≥ {sec}s 的运行记录。",
+        "cl.timing.emptyHint": "可在命令日志设置里调整阈值。",
+        "cl.timing.hint": "只统计达到阈值的运行；失败单独聚合，绝不进入平均时长。",
+        "cl.timing.settings": "长命令耗时",
+        "cl.timing.thresholdShort": "统计 ≥",
+        "cl.timing.recentShort": "保留最近",
+        "cl.timing.records": "条记录",
+        "cl.timing.recentHint": "先进先出：超过上限后丢弃最旧的记录。",
+        "cl.timing.recentEnvOverride": "已被环境变量 AITI_CMD_LOG_RECENT_LIMIT 覆盖",
+        "cl.timing.invalidRecent": "请输入 0-100 的最近记录条数",
+        "cl.timing.seconds": "秒",
+        "cl.timing.save": "保存",
+        "cl.timing.saved": "已保存",
+        "cl.timing.invalid": "请输入非负的秒数",
+        "cl.timing.envOverride": "已被环境变量 AITI_CMD_LOG_LONG_MS 覆盖",
       },
     },
   },
@@ -556,22 +649,28 @@ export default {
       if (p[0] === "timing") {
         const configDir = String(ctx?.configDir ?? "");
         if (p[1] === "config") {
+          const defaults = { defaultMs: DEFAULT_LONG_MS, defaultRecentLimit: DEFAULT_RECENT_LIMIT, envVar: LONG_MS_ENV, recentEnvVar: RECENT_LIMIT_ENV };
           if (req.method === "POST") {
-            const body = await req.json().catch(() => null) as { longMs?: unknown } | null;
+            const body = await req.json().catch(() => null) as { longMs?: unknown; recentLimit?: unknown } | null;
             try {
-              return json({ ok: true, ...saveLongMs(configDir, body?.longMs), defaultMs: DEFAULT_LONG_MS, envVar: LONG_MS_ENV });
+              const saved = {
+                ...(body?.longMs !== undefined ? saveLongMs(configDir, body.longMs) : resolveLongMs(configDir)),
+                ...(body?.recentLimit !== undefined ? saveRecentLimit(configDir, body.recentLimit) : resolveRecentLimit(configDir)),
+              };
+              return json({ ok: true, ...saved, ...defaults });
             } catch {
-              return json({ ok: false, error: "invalid-long-ms" }, 400);
+              return json({ ok: false, error: "invalid-timing-value" }, 400);
             }
           }
-          return json({ ok: true, ...resolveLongMs(configDir), defaultMs: DEFAULT_LONG_MS, envVar: LONG_MS_ENV });
+          return json({ ok: true, ...resolveLongMs(configDir), ...resolveRecentLimit(configDir), ...defaults });
         }
         if (req.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
-        const body = await req.json().catch(() => null) as { cmd?: unknown; cwd?: unknown } | null;
+        const body = await req.json().catch(() => null) as { cmd?: unknown; cwd?: unknown; toolCallId?: unknown } | null;
         const command = typeof body?.cmd === "string" ? body.cmd : "";
         if (!command.trim()) return json({ ok: false, error: "cmd required" }, 400);
         const cwd = typeof body?.cwd === "string" ? body.cwd : undefined;
-        return json({ ok: true, ...(await lookupTiming({ configDir, cwd, command })) });
+        const toolCallId = typeof body?.toolCallId === "string" ? body.toolCallId : undefined;
+        return json({ ok: true, ...(await lookupTiming({ configDir, cwd, command, toolCallId })) });
       }
       if (p[0] === "output") {
         const session = safeSessionId(params.get("session") ?? "");

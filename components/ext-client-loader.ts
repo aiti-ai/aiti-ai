@@ -469,6 +469,10 @@ export const INTERACTIVE_SLOTS: ReadonlySet<string> = new Set([
   // on the welcome page (widgets need a real render; static items can only enter the
   // panel) — an explicit opt-in by the extension.
   "newSessionWidgets",
+  // Tool-call action row: it only mounts inside an EXPANDED tool card, so the
+  // first expansion is the interaction moment. A lazy extension declaring it
+  // (the command-log estimate) materializes then, not on first paint.
+  "toolCallActions",
 ]);
 // ❌ Removed (page-open plan §1 F2/F3, 2026-09-12): these two slots are NOT real
 // interaction slots —
