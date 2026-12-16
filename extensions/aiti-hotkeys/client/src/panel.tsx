@@ -114,6 +114,7 @@ const WORDS: Record<string, [string, string]> = {
   helpTitle: ["Shortcuts that work right now", "当前可用的快捷键"],
   helpHint: ["Search by action or key", "按动作或键位搜索"],
   helpEmpty: ["No shortcut is active here", "这里没有可用的快捷键"],
+  gestureDoubleShift: ["Double Shift gesture (not rebindable)", "双击 Shift 手势（不可改键）"],
 };
 
 function isZh(): boolean {
@@ -145,6 +146,11 @@ const CORE_ACTION_TITLES: Record<string, [string, string]> = {
   "composer.openModelSelector": ["Select model", "选择模型"],
   "composer.focus": ["Focus the composer", "聚焦输入框"],
   "composer.compact": ["Compact the context", "压缩上下文"],
+};
+
+/** Gestures the keybinding grammar cannot express (modifier-only strokes), shown read-only beside the real chips. */
+const GESTURE_HINTS: Record<string, string[]> = {
+  "ext.aiti-search-everywhere.open": ["Shift Shift"],
 };
 
 const CATEGORY_TITLES: Record<string, [string, string]> = {
@@ -669,10 +675,16 @@ function PanelBody() {
                         </div>
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                        {bindings.length === 0 ? <span style={ST.muted}>—</span> : bindings.map((binding, index) => (
+                        {bindings.length === 0 && (GESTURE_HINTS[row.action.id] ?? []).length === 0 ? <span style={ST.muted}>—</span> : null}
+                        {bindings.map((binding, index) => (
                           <span key={`b:${row.action.id}:${binding.signature}:${index}`} style={ST.kbd} title={binding.when ?? ""}>
                             {displaySignature(binding.signature, platform)}
                             {conflictSignatures.has(binding.signature) ? " ⚠" : ""}
+                          </span>
+                        ))}
+                        {(GESTURE_HINTS[row.action.id] ?? []).map((gesture) => (
+                          <span key={`g:${row.action.id}:${gesture}`} style={{ ...ST.kbd, opacity: 0.7, borderStyle: "dashed" }} title={w("gestureDoubleShift")}>
+                            {gesture}
                           </span>
                         ))}
                       </div>

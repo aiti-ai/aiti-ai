@@ -24,6 +24,8 @@ Category: System tools · Tags: `shortcuts` · `keybindings` · `hotkeys` · `re
 - **The manager** — an action tree with search (by action or by key), recording (one combo, or two
   within 1.2 s for a chord), reset, per-action disable, a master switch, conflict groups, and
   import/export of the user layer with a `old → new` preview before anything is applied.
+  Modifier-only gestures (Search Everywhere's double Shift) cannot be expressed as chords: they
+  are shown as a dashed read-only pill on their action row, not recordable or rebindable.
 - **The cheat sheet** — `mod+/` (or `?` when no text field has focus) lists the bindings that would
   fire *right now*: the host evaluates each `when` first, so a hint never promises a dead key.
 - **Live tooltips** — any element carrying `data-aiti-shortkey="<command>"` gets the current chord
