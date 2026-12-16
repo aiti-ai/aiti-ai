@@ -1408,7 +1408,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   const attachSaveTask = useCallback((taskId: string, provider: string) => {
     try { saveEsRef.current?.close(); } catch { /* ignore */ }
     setSaveTask({ id: taskId, provider, status: "running", events: [], startedAt: Date.now() });
-    const es = new EventSource(apiUrl("/save-progress?taskId=" + encodeURIComponent(taskId)));
+    const es = new EventSource(apiUrl("/api/extensions/aiti-model-wizard/save-progress?taskId=" + encodeURIComponent(taskId)));
     saveEsRef.current = es;
     es.addEventListener("progress", (e: any) => {
       let ev: any = null;
