@@ -9,6 +9,12 @@ import exifr from "exifr";
 import { formatSize, guessImageExt } from "./lib";
 import { t } from "./host-shim.ts";
 import { OcrTextLayer, requestOcr, ocrStatus, wordsToText, type OcrWord } from "./image-ocr";
+import { formatNotesBlock } from "@aiti-ai/ext-shared/media-notes";
+import { ImageNotesLayer } from "./notes/ImageNotesLayer";
+import { NotesPanel } from "./notes/NotesPanel";
+import { useMediaNotes } from "./notes/notes-model";
+import { deliverNotes } from "./notes/notes-delivery";
+import { renderMarkedImage } from "./notes/notes-canvas";
 
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
@@ -172,6 +178,7 @@ export function ImageViewer(props: {
     setOcrPanel(false); setOcrSel(null);
     if (ocrPanelTimerRef.current) { clearTimeout(ocrPanelTimerRef.current); ocrPanelTimerRef.current = null; }
     setOcrDims(null); ocrDimsRef.current = null;
+    setNotesOpen(false); setActiveNoteId(null);
   }, [src]);
   useEffect(() => () => { ocrAbortRef.current?.abort(); }, []);
 
@@ -465,6 +472,44 @@ export function ImageViewer(props: {
   const uiFg = isDark ? "#ddd" : "#333";
   const uiBorder = isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
 
+  // Notes: anchors stay in the viewer; only a send hands the numbered text + marked copy to the composer.
+  const mediaNotes = useMediaNotes(filePath || src);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [notesSending, setNotesSending] = useState(false);
+  const [notesFb, setNotesFb] = useState<string | null>(null);
+  const notesFbTimer = useRef<any>(null);
+  useEffect(() => () => { if (notesFbTimer.current) clearTimeout(notesFbTimer.current); }, []);
+  const flashNotes = (text: string) => {
+    setNotesFb(text);
+    if (notesFbTimer.current) clearTimeout(notesFbTimer.current);
+    notesFbTimer.current = setTimeout(() => { notesFbTimer.current = null; setNotesFb(null); }, 2400);
+  };
+  const sendNotes = async () => {
+    const kept = mediaNotes.notes.filter((note) => note.text.trim());
+    const text = formatNotesBlock(kept, { kind: "image", title: name, label: t("图片批注") });
+    if (!text) return;
+    setNotesSending(true);
+    try {
+      const marked = await renderMarkedImage(src, kept, name);
+      const result = await deliverNotes({ text, image: marked, delivery: mediaNotes.delivery });
+      if (!result.text) {
+        flashNotes(t("没有可用的聊天输入框"));
+        return;
+      }
+      mediaNotes.clear();
+      flashNotes(
+        result.image === "attached" ? t("已加入输入框，未发送")
+          : result.image === "saved" ? t("已保存标记图并插入 @ 引用，未发送")
+          : t("已插入文本，未发送")
+      );
+    } catch {
+      flashNotes(t("发送失败"));
+    } finally {
+      setNotesSending(false);
+    }
+  };
+
   // The first tap must win: while a selection is live, touch browsers may spend the tap
   // on clearing it and never dispatch a click (iOS Safari), which made the OCR card look
   // dead. Terminal actions (copy all / exit text select) therefore run on pointerup and
@@ -635,8 +680,23 @@ export function ImageViewer(props: {
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn("ⓘ", t("图片信息"), () => setShowInfo((v) => !v), showInfo ? { background: isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.09)" } : undefined)}
         {!isDataUrl ? tbtn("↗", t("新窗口打开原图"), () => window.open(src, "_blank")) : null}
+        <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
+        {tbtn("✎", t("批注（Notes）"), () => {
+          setNotesOpen((open) => {
+            const next = !open;
+            if (next) { setRot(0); setTextMode(false); }
+            return next;
+          });
+        }, notesOpen ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined)}
       </div>
       </div>
+
+      {/* Annotation overlay sharing the image transform (annotation mode never rotates). */}
+      {notesOpen && loaded && dims ? (
+        <ImageNotesLayer width={dims.w} height={dims.h} scale={scale} pos={pos}
+          notes={mediaNotes.notes} activeId={activeNoteId} onActivate={setActiveNoteId}
+          onAdd={(anchor) => { const id = mediaNotes.add(anchor); if (id) setActiveNoteId(id); }} />
+      ) : null}
 
       {/* 信息面板 */}
       {showInfo && (
@@ -691,6 +751,23 @@ export function ImageViewer(props: {
           </div>
         </div>
       )}
+
+      {/* Notes panel + delivery feedback */}
+      {notesOpen ? (
+        <NotesPanel notes={mediaNotes.notes} activeId={activeNoteId} onActivate={setActiveNoteId}
+          onEdit={mediaNotes.edit} onRemove={mediaNotes.remove} onClear={mediaNotes.clear}
+          onSend={() => void sendNotes()} delivery={mediaNotes.delivery} onDelivery={mediaNotes.setDelivery}
+          canSend={mediaNotes.notes.some((note) => note.text.trim().length > 0)}
+          sending={notesSending} uiFg={uiFg} uiBg={uiBg} uiBorder={uiBorder} isDark={isDark}
+          hint={t("在图片上点击或拖框，添加第一条批注")} />
+      ) : null}
+      {notesFb ? (
+        <div style={{ position: "absolute", bottom: 64, left: "50%", transform: "translateX(-50%)",
+            zIndex: 8, padding: "5px 12px", borderRadius: 999, background: "rgba(0,0,0,0.62)",
+            color: "#fff", fontSize: 12, whiteSpace: "nowrap", pointerEvents: "none" }}>
+          {notesFb}
+        </div>
+      ) : null}
 
       {/* 快捷键提示（首次加载后短暂显示可省略；此处仅放 title 提示在工具条上） */}
     </div>

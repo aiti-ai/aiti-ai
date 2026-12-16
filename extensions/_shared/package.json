@@ -47,6 +47,7 @@
     "./host-tools-allow": "./host-tools-allow.ts",
     "./ignore-semantics": "./ignore-semantics.ts",
     "./lazy-loading-metrics": "./lazy-loading-metrics.mjs",
+    "./media-notes": "./media-notes.ts",
     "./new-session-cwd": "./new-session-cwd.ts",
     "./open-viewer-window": "./open-viewer-window.ts",
     "./overlay-back-client": "./overlay-back-client.ts",
