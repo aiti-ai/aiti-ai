@@ -22,13 +22,20 @@ Category: Interface · Tags: `search` · `quick-open` · `command-palette` · `p
 - **One entry**: `Ctrl+P` / `⌘P` (host registry, rebindable in Keyboard Shortcuts) or the
   IDEA-style double `Shift` gesture; on touch devices double-tap the empty composer or
   the blank message area, or use the App Center command `Search Everywhere`.
-- **Ranges and prefixes are one state**: `>` commands, `/` files, `s ` sessions, `d ` documents,
+- **Ranges and prefixes are one state**: `>` commands, `/` files, `s ` sessions, `p ` prompts, `d ` documents,
   `w ` work items (CodeHub), `?` help; the range chips and `Tab` write the same prefix.
+- **Prompt history**: the `p ` range lists your own messages, newest first, with
+  `Current session` / `All sessions` / `Archived` scopes. `Ctrl+2` or `Ctrl+I` appends the
+  selected prompt to the composer (a file result inserts `@path`), never sends it. The
+  history icon in the composer (or `Ctrl+Shift+H`) opens it directly; it shares the spot with
+  the × clear button (icon when empty, × when there is content).
 - **Providers are a public service**: `aiti-search-everywhere.providers` (`register / list /
   subscribe`), so another extension adds a source without touching this bundle.
 - **Recent list**: the empty state shows the last opened results whose provider can reopen them
   (`localStorage`, max 8).
-- **Keyboard first**: `↑↓` select, `Enter` open, `Tab`/`Shift+Tab` range, `Esc` close.
+- **Keyboard first**: `↑↓` select, `Enter` open, `Ctrl+2`/`Ctrl+I` insert, `Tab`/`Shift+Tab` range,
+  `Esc` close; the sheet at the bottom reads the live chords from the host registry (including
+  the double-`Shift` gesture).
 - Cancellable queries (one `AbortController` per keystroke, 200 ms debounce), per-provider failure
   isolation and stale-response rejection.
 

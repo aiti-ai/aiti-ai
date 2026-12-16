@@ -31,6 +31,12 @@
         "key": "mod+p",
         "when": "!dialogOpen",
         "title": "i18n:se.open.title"
+      },
+      {
+        "command": "ext.aiti-search-everywhere.openPromptHistory",
+        "key": "mod+shift+h",
+        "when": "!dialogOpen",
+        "title": "i18n:se.promptHistory.title"
       }
     ]
   },

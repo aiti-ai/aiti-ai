@@ -100,6 +100,7 @@ test("double tap accepts touch, pen and mouse, and rejects slow, far, non-primar
 test("everything mode caps each group, a range goes deep", () => {
   assert.equal(groupLimit(""), 5);
   assert.equal(groupLimit("s"), 20);
+  assert.equal(groupLimit("p"), 500);
 });
 
 test("joinPath follows the base separator and keeps absolute paths", () => {

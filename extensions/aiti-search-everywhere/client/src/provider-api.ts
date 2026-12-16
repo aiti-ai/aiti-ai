@@ -13,7 +13,12 @@ export interface SearchQueryContext {
   /** Workspace directory of the active session, when one is open. */
   cwd?: string;
   sessionId?: string;
+  /** Prompt history bucket; only the prompts provider reads it. */
+  scope?: PromptScope;
 }
+
+/** Prompt history buckets: the open session, live sessions, archived ones. */
+export type PromptScope = "current" | "all" | "archived";
 
 export interface SearchResult {
   /** Stable id inside the provider. */
@@ -22,6 +27,12 @@ export interface SearchResult {
   subtitle?: string;
   badge?: string;
   score?: number;
+  /** Text the palette appends to the composer on Ctrl+2 / Ctrl+I. */
+  insert?: string;
+  /** Render the title over two lines (prompt history reads better than one ellipsis). */
+  multiline?: boolean;
+  /** Informational row: rendered in the group but never selectable or runnable. */
+  hint?: boolean;
   /** Serializable target for the recent list; recorded after a successful run. */
   recent?: unknown;
   run: () => void | Promise<void>;

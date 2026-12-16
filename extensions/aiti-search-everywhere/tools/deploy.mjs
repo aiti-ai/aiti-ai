@@ -2,9 +2,10 @@
 /**
  * Deploy aiti-search-everywhere to ~/.pi/web{,-dev}/extensions/.
  *
- * No build step: the extension is a manifest-only keymap pack (index.ts +
- * package.json + icon). Defaults to both trees; `--prod` writes the production
- * tree only, `--dev` the development tree only (deploy-all.mjs forwards them).
+ * The extension is index.ts (manifest + prompt-history server), the client
+ * bundle, its server helpers and the icon. Defaults to both trees; `--prod`
+ * writes the production tree only, `--dev` the development tree only
+ * (deploy-all.mjs forwards them).
  */
 import { cpSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -17,7 +18,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wantClient = existsSync(join(root, "client", "src", "entry.tsx"));
 const prodOnly = process.argv.includes("--prod");
 const devOnly = process.argv.includes("--dev");
-const files = ["index.ts", "package.json", "icons/search.svg"];
+const files = ["index.ts", "package.json", "icons/search.svg", "server"];
 
 const bases = [
   ...(prodOnly ? [] : [devExtensionsRepo()]),
@@ -39,7 +40,7 @@ for (const base of bases) {
   for (const file of files) {
     if (!existsSync(join(root, file))) continue;
     mkdirSync(dirname(join(dest, file)), { recursive: true });
-    cpSync(join(root, file), join(dest, file));
+    cpSync(join(root, file), join(dest, file), { recursive: true });
   }
   if (wantClient && existsSync(join(root, "dist", "aiti-search-everywhere.mjs"))) {
     mkdirSync(join(dest, "dist"), { recursive: true });
