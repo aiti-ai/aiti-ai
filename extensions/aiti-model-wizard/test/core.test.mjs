@@ -470,7 +470,7 @@ ok("⑪j OR 刚下过(<30min)→强刷降级为 TTL 不重复下载", dlCalls ==
   const store = { ds: { models: [{ id: "m1", contextWindow: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } };
   const d2 = { providers: {} };
   const r2 = wz.upsertProviderData(d2, { provider: "ds", baseUrl: "x", api: "openai-completions", models: [{ id: "m1" }], store });
-  ok("⑰d fills 报告反填来源（内置目录）", Array.isArray(r2.fills) && r2.fills.length === 1 && r2.fills[0].fills.contextWindow === "内置目录" && r2.fills[0].fills.cost === "内置目录", JSON.stringify(r2.fills));
+  ok("⑰d fills 报告反填来源（内置目录）", Array.isArray(r2.fills) && r2.fills.length === 1 && r2.fills[0].fills.contextWindow === "builtin" && r2.fills[0].fills.cost === "builtin", JSON.stringify(r2.fills));
   const d3 = { providers: {} };
   const r3 = wz.upsertProviderData(d3, { provider: "ds", baseUrl: "x", api: "openai-completions", models: [{ id: "m1", contextWindow: 1000 }], store });
   ok("⑰e 显式传入的字段不进 fills", r3.fills.every((f) => f.fills.contextWindow === undefined));
