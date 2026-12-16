@@ -1,12 +1,12 @@
 import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
 import { access, lstat } from "fs/promises";
-import { basename, dirname, join, normalize, resolve } from "path";
+import { basename, dirname, join, normalize, resolve, sep } from "path";
 import { promisify } from "util";
-import { allowFileRoot } from "./allowed-roots";
-import { projectGitEnvironment } from "./git-environment";
-import { samePath, toNativePath } from "./paths";
-import { errorMessage } from "./errors";
+import { allowFileRoot } from "./allowed-roots.ts";
+import { projectGitEnvironment } from "./git-environment.ts";
+import { samePath, toNativePath } from "./paths.ts";
+import { errorMessage } from "./errors.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -44,7 +44,7 @@ declare global {
   var __piProjectCacheGeneration: number | undefined;
 }
 
-const PROJECT_CACHE_TTL_MS = 60_000;
+const PROJECT_CACHE_TTL_MS = 300_000; // stale-while-revalidate: serve the old value past expiry + refresh in the background; the TTL bounds maximum staleness
 
 function getProjectCache(): Map<string, { info: ProjectInfo; expiresAt: number }> {
   if (!globalThis.__piProjectCache) globalThis.__piProjectCache = new Map();
@@ -59,6 +59,7 @@ export function invalidateProjectCache(): void {
 
 async function git(cwd: string, args: string[], timeoutMs = 10_000): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
+    windowsHide: true,
     timeout: timeoutMs,
     maxBuffer: 1024 * 1024,
     // Pin the message locale so error-text matching (e.g. the dirty-worktree
@@ -410,8 +411,29 @@ export function resolveWorktreeBaseDir(repoRoot: string): string {
   return resolve(`${resolve(repoRoot)}${worktreeBaseSuffix()}`);
 }
 
+/**
+ * A path that must stay inside `base`: the worktree folder sinks below are
+ * bounded to the repository's `<repoRoot>-worktrees` directory. Throws on NUL
+ * bytes and on a target whose resolved path escapes `base`.
+ */
+function resolveWithin(base: string, target: string): string {
+  if (target.includes("\0")) throw new Error("path escapes base directory");
+  const resolvedBase = resolve(base);
+  const resolved = resolve(resolvedBase, target);
+  if (resolved !== resolvedBase && !resolved.startsWith(resolvedBase + sep)) {
+    throw new Error("path escapes base directory");
+  }
+  return resolved;
+}
+
 function sanitizeBranchForDir(branch: string): string {
-  return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
+  // Trim anchored dash runs with plain loops (the `^-+`/`-+$` regex passes are
+  // still flagged as slow matching on long dash sequences by the updated query);
+  // the middle character-class replace is kept.
+  branch = branch.replace(/[\/\\:*?"<>|\s]+/g, "-");
+  while (branch.startsWith("-")) branch = branch.slice(1);
+  while (branch.endsWith("-")) branch = branch.slice(0, -1);
+  return branch;
 }
 
 /**
@@ -420,10 +442,16 @@ function sanitizeBranchForDir(branch: string): string {
  * `git worktree prune` clears the entry (never run here).
  */
 export class WorktreeBranchInUseError extends Error {
-  constructor(readonly branch: string, readonly worktreePath: string, readonly missing: boolean) {
+  readonly branch: string;
+  readonly worktreePath: string;
+  readonly missing: boolean;
+  constructor(branch: string, worktreePath: string, missing: boolean) {
     super(missing
       ? `Branch '${branch}' belongs to a worktree whose folder is gone: ${worktreePath}; git worktree prune clears it`
       : `Branch '${branch}' is already checked out at ${worktreePath}`);
+    this.branch = branch;
+    this.worktreePath = worktreePath;
+    this.missing = missing;
   }
 }
 
@@ -441,7 +469,7 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
   const holder = (await listRegisteredWorktrees(repoRoot)).find((worktree) => worktree.branch === trimmed);
   if (holder) throw new WorktreeBranchInUseError(trimmed, holder.path, holder.missing);
   const baseDir = resolveWorktreeBaseDir(repoRoot);
-  const worktreePath = join(baseDir, dirName);
+  const worktreePath = resolveWithin(baseDir, join(baseDir, dirName));
   if (existsSync(worktreePath)) {
     throw new Error(`Directory already exists: ${worktreePath}`);
   }

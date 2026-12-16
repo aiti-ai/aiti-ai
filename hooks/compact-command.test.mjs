@@ -76,6 +76,56 @@ test("/compact passes its instructions to the detached compaction", async (t) =>
   await step();
 });
 
+// The compaction's new share is server truth right away (a /compact prompt emits no
+// usage frame): the page pulls it instead of leaving the old % until the next reply.
+test("a manual compaction pulls the post-compaction context share at once", async (t) => {
+  const { hook, step, server, compaction, reads } = await setup(t);
+  assert.deepEqual(await hook.result.handleBuiltinSlashCommand("/compact"), { handled: true, action: "compact" });
+  await step();
+  server.status = () => ({ running: false, state: { contextUsage: { percent: 3, contextWindow: 0, tokens: null } } });
+  compaction.resolve({ tokensBefore: 160000, estimatedTokensAfter: 4000 });
+  await step();
+  for (const read of reads.splice(0)) read.resolve();
+  await step();
+  assert.deepEqual(hook.result.contextUsage, { percent: 3, contextWindow: 0, tokens: null });
+});
+
+test("a compaction_end refreshes the context share too", async (t) => {
+  const { hook, emit, server } = await setup(t);
+  server.status = () => ({ running: false, state: { contextUsage: { percent: 4, contextWindow: 0, tokens: null } } });
+  await emit({ type: "compaction_end", reason: "threshold", result: { tokensBefore: 160000, estimatedTokensAfter: 4000 } });
+  assert.deepEqual(hook.result.contextUsage, { percent: 4, contextWindow: 0, tokens: null });
+});
+
+// [fork] queue-if-busy compaction (fork red line, lib/compact-queue): the POST always carries
+// queueIfBusy, and a `{ queued: true }` answer parks the compaction server-side — pending
+// state, not an in-flight one: no spinner left, no result banner, no history read, no promotion.
+test("a busy session parks the compaction server-side (queued response)", async (t) => {
+  const { hook, step, compacts, compaction, reads } = await setup(t);
+  assert.deepEqual(await hook.result.handleBuiltinSlashCommand("/compact"), { handled: true, action: "compact" });
+  await step();
+  // The request carries the queue flag; the server answers "parked" instead of a result.
+  assert.equal(compacts()[0].queueIfBusy, true);
+  compaction.resolve({ queued: true, queuedAt: Date.now() });
+  await step();
+  assert.equal(hook.result.compactQueued, true);
+  assert.equal(hook.result.isCompacting, false);
+  assert.deepEqual(hook.result.compactResult, null);
+  assert.deepEqual(reads, [], "a parked compaction reads no history and promotes nothing");
+});
+
+test("the queued flag rides along with custom instructions", async (t) => {
+  const { hook, step, compacts, compaction, reads } = await setup(t);
+  assert.deepEqual(await hook.result.handleBuiltinSlashCommand("/compact focus on the queue work"), { handled: true, action: "compact" });
+  await step();
+  assert.equal(compacts()[0].queueIfBusy, true);
+  assert.equal(compacts()[0].customInstructions, "focus on the queue work");
+  compaction.resolve({});
+  await step();
+  for (const read of reads) read.resolve();
+  await step();
+});
+
 test("/compact gives its instructions back when the compaction fails", async (t) => {
   const { hook, step, restored, compaction } = await setup(t);
   await hook.result.handleBuiltinSlashCommand("/compact keep the tests");

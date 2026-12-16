@@ -215,3 +215,17 @@ test("a dangling models.json symbolic link is refused instead of replaced", asyn
   assert.match((await response.json()).error, /dangling symbolic link/);
   assert.equal((await lstat(modelsPath)).isSymbolicLink(), true);
 });
+
+test("a non-object JSON body is refused and never replaces models.json", async () => {
+  const original = JSON.stringify({ providers: { acme: { models: [{ id: "m1" }] } } }, null, 2);
+  await writeFile(modelsPath, original);
+  for (const raw of ['"{oops"', "[1,2,3]", "42", "null", '"providers"']) {
+    const response = await PUT(new Request("http://localhost/api/models-config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Host: "localhost" },
+      body: raw,
+    }));
+    assert.equal(response.status, 400, `body ${raw}`);
+    assert.equal(await readFile(modelsPath, "utf8"), original, `models.json changed after ${raw}`);
+  }
+});

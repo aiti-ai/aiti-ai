@@ -5,15 +5,15 @@
 // `createExtensionUiContext()` to pi's extension runner, and routes the page's
 // answers and input to it; the host reaches the session only through `options`.
 
-import type { PiWebAgentEvent } from "./agent-events";
+import type { PiWebAgentEvent } from "./agent-events.ts";
 import { Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import type { ExtensionUiContextLike, ToolInfo } from "./pi-types";
-import type { ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, WebCardOnRequest } from "./types";
-import { extensionUiTheme } from "./extension-ui-theme";
-import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepareGitBranchSource, type ExtensionFrameFactory, type GitBranchSource } from "./extension-frame";
-import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
+import type { ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
+import type { ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, WebCardOnRequest } from "./types.ts";
+import { extensionUiTheme } from "./extension-ui-theme.ts";
+import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepareGitBranchSource, type ExtensionFrameFactory, type GitBranchSource } from "./extension-frame.ts";
+import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
 import {
   rememberWebCards,
   resolveWebCardModule,
@@ -23,9 +23,9 @@ import {
   type WebCardClaim,
   type WebCardModuleRef,
   type WebCardPlacement,
-} from "./web-plugins";
-import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell";
-import { type McpCommandCandidate } from "./mcp-command";
+} from "./web-plugins.ts";
+import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell.ts";
+import { type McpCommandCandidate } from "./mcp-command.ts";
 
 type PendingUiResponse = {
   resolve: (response: ExtensionUiResponse) => void;
@@ -112,6 +112,12 @@ export interface ExtensionUiHostOptions {
   rememberWebCards: boolean;
   /** How many providers the session can pick a model from, as a footer's `footerData` reports it. */
   availableProviderCount?(): number;
+  /**
+   * How many pages listen to this session's event streams right now. A timed request
+   * waits for one before its countdown starts (a tab that reattached a moment later still
+   * shows the dialog for the reader's whole window). Omitted: treated as delivered at once.
+   */
+  subscriberCount?(): number;
 }
 
 /** A footer or header is drawn again this long after the session last moved, at most once. */
@@ -126,6 +132,8 @@ export class ExtensionUiHost {
   /** Custom requests a web card answers (ADR 0008), by request id. */
   private claimedCustomUis = new Map<string, CustomUiClaim>();
   private extensionUiAbortController = new AbortController();
+  /** Requests whose countdown waits for a page to receive them, by request id. */
+  private readonly pendingDeadlines = new Map<string, () => void>();
   readonly extensionStatuses = new Map<string, string>();
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
   private activeExtensionWidgets = new Map<string, ActiveExtensionWidget>();
@@ -398,6 +406,18 @@ export class ExtensionUiHost {
     this.emitExtensionWidgetError(key, error);
   }
 
+  private isExtensionWidgetUnchanged(
+    key: string,
+    lines: readonly string[],
+    placement: "aboveEditor" | "belowEditor",
+  ): boolean {
+    const previous = this.extensionWidgets.get(key);
+    return previous !== undefined
+      && previous.placement === placement
+      && previous.lines.length === lines.length
+      && previous.lines.every((line, index) => line === lines[index]);
+  }
+
   private renderExtensionWidget(active: ActiveExtensionWidget): void {
     if (
       this.activeExtensionWidgets.get(active.key) !== active
@@ -426,6 +446,11 @@ export class ExtensionUiHost {
     ) return;
 
     const widgetLines = lines as string[];
+    // A re-render whose lines did not change (a reentrant update's requestRender) does not
+    // re-emit: the stored snapshot stays authoritative without event churn.
+    if (active.rendered && this.isExtensionWidgetUnchanged(active.key, widgetLines, active.placement)) {
+      return;
+    }
     this.extensionWidgets.set(active.key, {
       key: active.key,
       lines: widgetLines,
@@ -794,7 +819,10 @@ export class ExtensionUiHost {
     const abortSignal = signal ? AbortSignal.any([signal, stopSignal]) : stopSignal;
 
     const id = randomUUID();
-    const deadline = Date.now() + (timeout ?? 0);
+    // The deadline is the reader's window to answer, so it starts when a page receives the
+    // request: emitting it to nobody (the tab is parked between streams) and counting from
+    // there spent the window before a dialog could appear — a 4s select never showed.
+    let deadline = timeout ? Date.now() + timeout : 0;
     // Each caller builds the body of its own method.
     const fullRequest = {
       type: "extension_ui_request",
@@ -808,6 +836,7 @@ export class ExtensionUiHost {
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       const cleanup = () => {
         if (timeoutId) clearTimeout(timeoutId);
+        this.pendingDeadlines.delete(id);
         abortSignal.removeEventListener("abort", onAbort);
         this.pendingUiRequests.delete(id);
         this.pendingUiResponses.delete(id);
@@ -829,7 +858,22 @@ export class ExtensionUiHost {
           ? setTimeout(() => settle(defaultValue), Math.max(0, left))
           : setTimeout(armTimeout, MAX_TIMER_MS);
       };
-      if (timeout) armTimeout();
+      if (timeout) {
+        // A page already listening answers the request now: its window starts here. Nobody
+        // listening: the countdown waits for startPendingDeadline() (the wrapper calls it when
+        // it hands the request to a stream or replays it on a reconnect).
+        const startDeadline = () => {
+          deadline = Date.now() + timeout;
+          (fullRequest as { expiresAt?: number }).expiresAt = deadline;
+          armTimeout();
+        };
+        if ((this.options.subscriberCount?.() ?? 1) > 0) startDeadline();
+        else {
+          // Nobody has seen it yet: no deadline travels with it until a page receives it.
+          delete (fullRequest as { expiresAt?: number }).expiresAt;
+          this.pendingDeadlines.set(id, startDeadline);
+        }
+      }
       abortSignal.addEventListener("abort", onAbort, { once: true });
 
       this.pendingUiRequests.set(id, fullRequest);
@@ -839,6 +883,14 @@ export class ExtensionUiHost {
       });
       this.options.emit(fullRequest);
     });
+  }
+
+  /** A page received the request with this id: its countdown starts now (see requestExtensionUi). */
+  startPendingDeadline(id: string): void {
+    const start = this.pendingDeadlines.get(id);
+    if (!start) return;
+    this.pendingDeadlines.delete(id);
+    start();
   }
 
   createExtensionUiContext(): ExtensionUiContextLike {
@@ -916,6 +968,8 @@ export class ExtensionUiHost {
           ? this.clearExtensionWidget(key)
           : this.nextExtensionWidgetGeneration(key);
         if (this.extensionWidgetGenerations.get(key) !== generation) return;
+        // Repeated pushes with identical content are skipped; emit only when content changes.
+        if (this.isExtensionWidgetUnchanged(key, content, options?.placement ?? "aboveEditor")) return;
         this.extensionWidgets.set(key, {
           key,
           lines: content,

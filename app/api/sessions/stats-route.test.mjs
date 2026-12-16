@@ -150,6 +150,9 @@ test("reads a live manager's selected branch and refreshes settings when only it
 });
 
 test("yields between every fixed-size group in longer stats requests", async () => {
+  // Warm the session-list scan first: on a machine with real sessions the very first request
+  // also pays the cold scan's own yields, which are not the route's batch yields.
+  assert.equal((await post({ ids: ["warm-up"] })).status, 200);
   const originalSetImmediate = globalThis.setImmediate;
   for (const count of [1, SESSION_STATS_BATCH_SIZE - 1, SESSION_STATS_BATCH_SIZE, SESSION_STATS_BATCH_SIZE + 1, SESSION_STATS_BATCH_SIZE * 2, SESSION_STATS_BATCH_SIZE * 2 + 1, SESSION_STATS_BATCH_SIZE * 3 + 7]) {
     const ids = Array.from({ length: count }, (_, i) => `missing-${i}`);

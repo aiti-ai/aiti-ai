@@ -6,7 +6,13 @@ export const extensionSource = `export default function (pi) {
     handler: async (mode, ctx) => {
       let result;
       if (mode === "timeout") {
-        await ctx.ui.select("E2E timeout", ["Wait"], { timeout: 4000 });
+        // [fork] 9s, not 4s: the dialog has to survive the page's own latency before it is seen.
+        // Event dispatch, the render of a long transcript, and the first paint of a dialog take
+        // seconds on a loaded machine (measured: 1.9-3.1s at 4x CPU throttling, past 4s at 20x),
+        // and a budget that runs out first lands the request and its close in one batch — the dialog
+        // then never paints, which read as "the request was never delivered". The countdown asserts
+        // a single digit (the countdown reads "expires in Ns"), so it stays under ten seconds.
+        await ctx.ui.select("E2E timeout", ["Wait"], { timeout: 9000 });
         result = await ctx.ui.input("E2E after timeout");
       } else if (mode === "select") {
         result = await ctx.ui.select("E2E select", Array.from({ length: 30 }, (_, i) => "Option " + (i + 1)));
@@ -143,7 +149,10 @@ export async function checkExtensionDialogs(page, artifacts, width) {
       await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
       await composer.fill("/e2e-dialog panel");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      const panel = page.getByRole("dialog").filter({ hasText: "E2E panel" });
+      // A plain custom() UI (no web card) is the floating extension panel: the TUI component is
+      // drawn on a canvas, so its own text is not in the DOM — locate the panel by its stable
+      // float key instead.
+      const panel = page.locator('[role="dialog"][data-ext-float-key="chat:extension-panel"]');
       await panel.waitFor();
       const before = commands.length;
       await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
@@ -287,7 +296,10 @@ export async function checkExtensionDialogSizing(page, width) {
   const codeWidth = await settledWidth(page, code);
   assert.ok(codeWidth >= proseWidth, "A code block never makes the dialog narrower");
   assert.ok(codeWidth <= available + 1, "The dialog stays inside the content region");
-  if (width > 600) assert.ok(codeWidth > 560, `Code that cannot fit in 560px widens the dialog, got ${codeWidth}px`);
+  // The viewport says nothing about the room the dialog gets: the sidebar and the right
+  // file panel both narrow the chat column (the preceding check leaves that panel open), so
+  // the "wider than 560" expectation only applies when the container itself allows it.
+  if (available > 600) assert.ok(codeWidth > 560, `Code that cannot fit in 560px widens the dialog, got ${codeWidth}px of ${available}px available`);
   assert.equal(await scrollsSideways(code), false, "The code block shows whole, or wraps where the screen is the limit");
 
   // Maximize is a per-dialog override: full width, and restore goes back to the fitted width.

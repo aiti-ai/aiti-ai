@@ -82,7 +82,8 @@ test("a command appends on the file's leaf, not the leaf the wrapper last wrote"
 
   const response = await post(sessionId, { type: "set_session_name", name: "renamed after the CLI" });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { success: true, data: null });
+  // [fork] the route reports which runtime answered (`via`).
+  assert.deepEqual(await response.json(), { success: true, data: null, via: "local-runtime" });
 
   assert.notEqual(getRpcSession(sessionId), session, "the wrapper the file moved past was replaced");
   const last = readEntries(sessionFile).at(-1);

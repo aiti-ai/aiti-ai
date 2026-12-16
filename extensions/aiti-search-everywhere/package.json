@@ -1,0 +1,54 @@
+{
+  "name": "@aiti-ai/aiti-search-everywhere",
+  "version": "0.1.2",
+  "type": "module",
+  "description": "One search box for Pi Web: commands, sessions and files from a centered palette (Ctrl+P or double Shift), with IDEA-style range tabs and VS Code-style prefixes.",
+  "displayNameI18n": {
+    "en": "Search Everywhere"
+  },
+  "descriptionI18n": {
+    "zh-CN": "Pi Web 的统一搜索入口：命令、会话、文件集中在一个居中面板（Ctrl+P 或双击 Shift），融合 IDEA 的范围页签与 VS Code 的前缀操作符。"
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs",
+    "watch": "node tools/build-client.mjs",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "aitiConfigs": {
+    "configFiles": []
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-search-everywhere",
+        "entry": "./index.ts"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "ext.aiti-search-everywhere.open",
+        "key": "mod+p",
+        "when": "!dialogOpen",
+        "title": "i18n:se.open.title"
+      }
+    ]
+  },
+  "aitiExtProtocol": "1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-search-everywhere"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai/tree/main/extensions/aiti-search-everywhere",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  }
+}

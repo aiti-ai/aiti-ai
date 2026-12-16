@@ -1,0 +1,16 @@
+{
+  "$comment": "Offline snapshot of revoked extension versions, shipped with the release. The online source of truth is the docs-site extension catalog (/extensions.json); this file exists so a machine with no network still heals a known-broken install. Add an entry only when a published version is broken AND a fixed version is already published.",
+  "releasedAt": "2026-12-12",
+  "extensions": [
+    {
+      "id": "aiti-codehub",
+      "brokenVersions": [
+        {
+          "version": "0.1.6",
+          "reason": "Work items panel threw ReferenceError: apiUrl used without an import (client bundle had no binding). Fixed in 0.1.7."
+        }
+      ],
+      "fixedIn": "0.1.7"
+    }
+  ]
+}

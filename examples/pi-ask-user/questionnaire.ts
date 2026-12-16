@@ -13,7 +13,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { type Answer, MAX_OTHER_CHARS, normalizeAnswers, OTHER, type Question } from "./answers";
+import { type Answer, MAX_OTHER_CHARS, normalizeAnswers, OTHER, type Question } from "./answers.ts";
 
 function editorTheme(theme: Theme): EditorTheme {
   return {

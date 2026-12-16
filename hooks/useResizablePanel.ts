@@ -286,6 +286,11 @@ export function useResizablePanel(options: UseResizablePanelOptions) {
     panelRef,
     reclampWidth,
     resetWidth,
+    /** Programmatic resize (layout modes like the right-panel wide state): same
+     * commit path as a drag (clamped, live CSS variable + widthRef), with
+     * persist:false by default so layout modes never overwrite the user's size. */
+    setWidth: (candidate: number, commitOptions: { forcePersist?: boolean; persist?: boolean } = {}) =>
+      commitWidth(candidate, commitOptions.persist || commitOptions.forcePersist ? "user" : "fit"),
     separatorProps: {
       "aria-label": ariaLabel,
       "aria-orientation": axis === "vertical" ? "horizontal" as const : "vertical" as const,
