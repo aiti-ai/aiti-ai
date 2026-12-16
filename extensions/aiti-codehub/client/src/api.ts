@@ -241,8 +241,14 @@ export interface WorkItem {
   state: "open" | "closed" | "other";
   statusStage?: string;
   assignee?: string;
+  assignees?: string[];
   creator?: string;
   priority?: string;
+  milestone?: string;
+  dependencies?: string[];
+  parentId?: string;
+  dueAt?: number;
+  acceptanceCriteria?: Array<{ text: string; done: boolean }>;
   tags: string[];
   description?: string;
   descriptionFormat?: "markdown" | "richtext" | "text";
@@ -326,6 +332,66 @@ export async function searchAllWorkItems(
 
 export async function getWorkItem(provider: string, scope: Scope, id: string, kind?: "pr" | "discussion"): Promise<{ item: WorkItem; usage: any }> {
   return request(`/workitems/${encodeURIComponent(id)}${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, kind })}`);
+}
+
+/** Input for a work-item write; providers take what they support. */
+export interface WorkItemCreateInput {
+  title: string;
+  description?: string;
+  status?: string;
+  type?: string;
+  priority?: string;
+  assignees?: string[];
+  labels?: string[];
+  milestone?: string;
+  parentId?: string;
+  dependencies?: string[];
+  acceptanceCriteria?: string[];
+}
+
+export interface WorkItemPatch {
+  title?: string;
+  description?: string;
+  status?: string;
+  type?: string;
+  priority?: string | null;
+  assignees?: string[];
+  labels?: string[];
+  milestone?: string | null;
+  dependencies?: string[];
+  acceptanceCriteria?: string[];
+}
+
+/** Create a work item on a provider that supports writes (local Backlog.md today). */
+export async function createWorkItem(provider: string, scope: Scope, input: WorkItemCreateInput): Promise<{ item: WorkItem }> {
+  return request(`/workitems`, {
+    method: "POST",
+    body: { provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, input },
+  });
+}
+
+/** Sparse update: only the fields passed are changed. */
+export async function updateWorkItem(provider: string, scope: Scope, id: string, patch: WorkItemPatch): Promise<{ item: WorkItem }> {
+  return request(`/workitems/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: { provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, patch },
+  });
+}
+
+/** Delete a work item (the store keeps a trash copy). */
+export async function deleteWorkItem(provider: string, scope: Scope, id: string): Promise<{ ok: true }> {
+  return request(`/workitems/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    body: { provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label },
+  });
+}
+
+/** Add a comment to a work item. */
+export async function addWorkItemComment(provider: string, scope: Scope, id: string, body: string): Promise<{ comment: any }> {
+  return request(`/workitems/${encodeURIComponent(id)}/comments`, {
+    method: "POST",
+    body: { provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, body },
+  });
 }
 
 export interface ActivityField {

@@ -12,6 +12,26 @@
  */
 export const UI_I18N: Record<string, Record<string, string>> = {
   en: {
+    "ch.wi.delete": "Delete",
+    "ch.wi.deleted": "Work item deleted",
+    "ch.wi.deleteConfirmTitle": "Delete work item",
+    "ch.wi.deleteConfirm": "Delete #{key}? It goes to the system trash.",
+    "ch.common.save": "Save",
+    "ch.wi.newItem": "New work item",
+    "ch.wi.newTitle": "Title",
+    "ch.wi.newDesc": "Description",
+    "ch.wi.newStatus": "Status",
+    "ch.wi.newPriority": "Priority",
+    "ch.wi.newLabels": "Labels (comma separated)",
+    "ch.wi.newAssignees": "Assignees (comma separated)",
+    "ch.wi.newAc": "Acceptance criteria (one per line)",
+    "ch.wi.create": "Create",
+    "ch.wi.edit": "Edit",
+    "ch.wi.updated": "Work item updated",
+    "ch.settings.backlogStorePath": "Backlog.md project path",
+    "ch.settings.backlogStorePathHint": "The folder holding backlog/config.yml. Add another account for another project.",
+    "ch.settings.backlogStorePathPh": "~/workspace/backlog",
+    "ch.settings.backlogReadOnly": "Read-only (list and open, never write)",
     /* ── framework: toolbar / dock / dialogs (manifest slot items) ── */
     "ch.toolbar.open": "CodeHub",
     "ch.toolbar.title": "CodeHub: work items and repositories",
@@ -592,6 +612,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
     /* ── provider descriptor copy (client-side translation; server value is the fallback) ── */
     "ch.prov.platform.yunxiao": "Yunxiao",
+    "ch.prov.platform.backlog": "Local (Backlog.md)",
     "ch.prov.platform.github": "GitHub",
     "ch.prov.platform.gitee": "Gitee",
     "ch.prov.platform.gitlab": "GitLab",
@@ -650,6 +671,26 @@ export const UI_I18N: Record<string, Record<string, string>> = {
   },
 
   "zh-CN": {
+    "ch.wi.delete": "删除",
+    "ch.wi.deleted": "工作项已删除",
+    "ch.wi.deleteConfirmTitle": "删除工作项",
+    "ch.wi.deleteConfirm": "确定删除 #{key}？文件会进入系统回收站。",
+    "ch.common.save": "保存",
+    "ch.wi.newItem": "新建工作项",
+    "ch.wi.newTitle": "标题",
+    "ch.wi.newDesc": "描述",
+    "ch.wi.newStatus": "状态",
+    "ch.wi.newPriority": "优先级",
+    "ch.wi.newLabels": "标签（逗号分隔）",
+    "ch.wi.newAssignees": "指派人（逗号分隔）",
+    "ch.wi.newAc": "验收标准（每行一条）",
+    "ch.wi.create": "创建",
+    "ch.wi.edit": "编辑",
+    "ch.wi.updated": "工作项已更新",
+    "ch.settings.backlogStorePath": "Backlog.md 项目路径",
+    "ch.settings.backlogStorePathHint": "包含 backlog/config.yml 的目录；另一个项目就再建一个账号。",
+    "ch.settings.backlogStorePathPh": "~/workspace/backlog",
+    "ch.settings.backlogReadOnly": "只读（可查看，不写入）",
     /* ── framework: toolbar / dock / dialogs (manifest static slots)── */
     "ch.toolbar.open": "研发平台",
     "ch.toolbar.title": "研发平台：工作项与代码库",
@@ -1229,6 +1270,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
     /* ── provider descriptor copy (client translates by key, server value as fallback)── */
     "ch.prov.platform.yunxiao": "云效",
+    "ch.prov.platform.backlog": "本地 (Backlog.md)",
     "ch.prov.platform.github": "GitHub",
     "ch.prov.platform.gitee": "Gitee",
     "ch.prov.platform.gitlab": "GitLab",
@@ -1287,6 +1329,26 @@ export const UI_I18N: Record<string, Record<string, string>> = {
   },
 
   "zh-TW": {
+    "ch.wi.delete": "刪除",
+    "ch.wi.deleted": "工作項已刪除",
+    "ch.wi.deleteConfirmTitle": "刪除工作項",
+    "ch.wi.deleteConfirm": "確定刪除 #{key}？檔案會進入系統回收桶。",
+    "ch.common.save": "儲存",
+    "ch.wi.newItem": "新建工作項",
+    "ch.wi.newTitle": "標題",
+    "ch.wi.newDesc": "描述",
+    "ch.wi.newStatus": "狀態",
+    "ch.wi.newPriority": "優先級",
+    "ch.wi.newLabels": "標籤（逗號分隔）",
+    "ch.wi.newAssignees": "指派者（逗號分隔）",
+    "ch.wi.newAc": "驗收標準（每行一條）",
+    "ch.wi.create": "建立",
+    "ch.wi.edit": "編輯",
+    "ch.wi.updated": "工作項已更新",
+    "ch.settings.backlogStorePath": "Backlog.md 專案路徑",
+    "ch.settings.backlogStorePathHint": "包含 backlog/config.yml 的目錄；另一個專案就再建一個帳號。",
+    "ch.settings.backlogStorePathPh": "~/workspace/backlog",
+    "ch.settings.backlogReadOnly": "唯讀（可檢視，不寫入）",
     /* ── framework: toolbar / dock / dialogs (manifest static slots)── */
     "ch.toolbar.open": "研發平台",
     "ch.toolbar.title": "研發平台：工作項與程式碼庫",
@@ -1866,6 +1928,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
     /* ── provider descriptor copy (client translates by key, server value as fallback)── */
     "ch.prov.platform.yunxiao": "雲效",
+    "ch.prov.platform.backlog": "本地 (Backlog.md)",
     "ch.prov.platform.github": "GitHub",
     "ch.prov.platform.gitee": "Gitee",
     "ch.prov.platform.gitlab": "GitLab",

@@ -5,12 +5,12 @@ import { useEffect, useRef, useState, t } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock-lite";
 /* In-page confirm (never window.confirm): a git write must be an explicit choice. */
 import { uiConfirm } from "../../../_shared/ui-dialogs";
-import { addDiscussionComment, addPullRequestComment, getActivity, getWorkItem, markUsage, mergePullRequest, setPullRequestState, type Activity, type Repo, type Scope, type WorkItem } from "./api";
+import { addDiscussionComment, addPullRequestComment, addWorkItemComment, deleteWorkItem, getActivity, getWorkItem, markUsage, mergePullRequest, setPullRequestState, updateWorkItem, type Activity, type Repo, type Scope, type WorkItem } from "./api";
 import { aliasOf, loadConfig, platformLabelOf } from "./store";
 import { apiUrl, currentCwd, extSvc, setComposer, stageNewSession } from "./host-shim";
 import { isBound, isPicked, submitPick, usePickMode } from "./workitem-picker";
 import { formatBranchName, formatWorkItemText } from "../../server/format.ts";
-import { Btn, clip, ErrBox, FloatShell, friendlyError, fmtTime, Ic, ICONS, S, Spinner, StateBadge, Tag, toast, useLocaleTick } from "./ui";
+import { Btn, clip, ErrBox, FloatShell, friendlyError, fmtTime, Ic, ICONS, Input, S, Spinner, StateBadge, Tag, toast, useLocaleTick } from "./ui";
 import { fileIdentifierOf, fileProxyUrl, RichBody } from "./rich";
 import { DETAIL_KEY, SETTINGS_KEY } from "./keys";
 
@@ -19,6 +19,8 @@ export interface DetailTarget {
   scope: Scope;
   /** List row or a stub from recents; the full item is fetched on open. */
   item: WorkItem;
+  /** What the provider allows for this item; absent in surfaces that do not know it. */
+  caps?: { comment?: boolean; update?: boolean };
 }
 
 let target: DetailTarget | null = null;
@@ -73,11 +75,15 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
   const [branch, setBranch] = useState<string | null>(null);
   const [usage, setUsage] = useState<any>(null);
   const [commentText, setCommentText] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editForm, setEditForm] = useState({ title: "", status: "", priority: "", labels: "", assignees: "", ac: "" });
   const aliveRef = useRef(true);
 
   const itemKind = stub.kind === "pr" || stub.kind === "discussion" ? stub.kind : undefined;
   const repoOfScope = (): Repo => ({ id: scope.id, name: scope.id.split("/").pop() || scope.id, path: scope.id });
-  const canComment = !!itemKind && scope.kind === "repo";
+  const canComment = (!!itemKind && scope.kind === "repo") || (!itemKind && p.target.caps?.comment === true);
+  const canUpdate = !itemKind && p.target.caps?.update === true;
 
   async function load(refresh = false): Promise<void> {
     setLoading(true);
@@ -275,11 +281,12 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
 
   async function sendComment(): Promise<void> {
     const text = commentText.trim();
-    if (!text || !itemKind) return;
+    if (!text) return;
     setBusy("comment");
     try {
       if (itemKind === "pr") await addPullRequestComment(provider, repoOfScope(), stub.id, text);
-      else await addDiscussionComment(provider, repoOfScope(), stub.id, text);
+      else if (itemKind === "discussion") await addDiscussionComment(provider, repoOfScope(), stub.id, text);
+      else await addWorkItemComment(provider, scope, stub.id, text);
       setCommentText("");
       toast(t("ch.pr.commentDone"));
       await load(true);
@@ -287,6 +294,64 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
       toast(friendlyError(e));
     } finally {
       setBusy(null);
+    }
+  }
+
+  function startEdit(): void {
+    if (!item) return;
+    setEditForm({
+      title: item.title || "",
+      status: item.status || "",
+      priority: item.priority || "",
+      labels: (item.tags || []).join(", "),
+      assignees: (item.assignees || (item.assignee ? [item.assignee] : [])).join(", "),
+      ac: (item.acceptanceCriteria || []).map((row) => row.text).join("\n"),
+    });
+    setEditing(true);
+  }
+
+  async function removeItem(): Promise<void> {
+    if (!item) return;
+    const confirmed = await uiConfirm({
+      title: t("ch.wi.deleteConfirmTitle"),
+      message: t("ch.wi.deleteConfirm", { key: item.key }),
+      confirmText: t("ch.wi.delete"),
+    });
+    if (!confirmed) return;
+    setBusy("delete");
+    try {
+      await deleteWorkItem(provider, scope, item.id);
+      toast(t("ch.wi.deleted"));
+      setItem(null);
+      if (p.onBack) p.onBack();
+      else closePanel(DETAIL_KEY);
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveEdit(): Promise<void> {
+    if (!item) return;
+    setEditBusy(true);
+    try {
+      const split = (value: string): string[] => value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+      await updateWorkItem(provider, scope, item.id, {
+        title: editForm.title.trim() || undefined,
+        status: editForm.status.trim() || undefined,
+        priority: editForm.priority.trim() || null,
+        labels: split(editForm.labels),
+        assignees: split(editForm.assignees),
+        acceptanceCriteria: editForm.ac.split(/\n/).map((s) => s.trim()).filter(Boolean),
+      });
+      setEditing(false);
+      toast(t("ch.wi.updated"));
+      await load(true);
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      setEditBusy(false);
     }
   }
 
@@ -350,6 +415,8 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         {branch || usage?.branch ? <Tag title={t("ch.detail.tagBranch")}>⎇ {branch || usage.branch}</Tag> : null}
         <Btn small onClick={openWeb} title={t("ch.detail.openWebTip")}><Ic paths={ICONS.external} /> {t("ch.common.open")}</Btn>
         <Btn small onClick={() => void load(true)} disabled={loading} title={t("ch.activity.refresh")}><Ic paths={ICONS.refresh} /></Btn>
+        {canUpdate ? <Btn small onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? t("ch.common.cancel") : t("ch.wi.edit")}</Btn> : null}
+        {canUpdate ? <Btn small onClick={() => void removeItem()} disabled={busy === "delete"}>{busy === "delete" ? t("ch.common.loading") : t("ch.wi.delete")}</Btn> : null}
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 16px 18px" }}>
@@ -399,6 +466,27 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         ) : null}
 
         <div style={{ ...S.sectionTitle }}>{t("ch.detail.description")}</div>
+        {editing && canUpdate ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 10 }}>
+            <Input value={editForm.title} onChange={(v) => setEditForm({ ...editForm, title: v })} placeholder={t("ch.wi.newTitle")} />
+            <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+              <Input value={editForm.status} onChange={(v) => setEditForm({ ...editForm, status: v })} placeholder={t("ch.wi.newStatus")} style={{ width: 130 }} />
+              <Input value={editForm.priority} onChange={(v) => setEditForm({ ...editForm, priority: v })} placeholder={t("ch.wi.newPriority")} style={{ width: 110 }} />
+              <Input value={editForm.labels} onChange={(v) => setEditForm({ ...editForm, labels: v })} placeholder={t("ch.wi.newLabels")} style={{ width: 140 }} />
+              <Input value={editForm.assignees} onChange={(v) => setEditForm({ ...editForm, assignees: v })} placeholder={t("ch.wi.newAssignees")} style={{ width: 140 }} />
+            </div>
+            <textarea
+              value={editForm.ac}
+              onChange={(e: any) => setEditForm({ ...editForm, ac: e.target.value })}
+              placeholder={t("ch.wi.newAc")}
+              rows={3}
+              style={{ width: "100%", boxSizing: "border-box", resize: "vertical", font: "inherit", fontSize: 12, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border, #3a3a3a)", background: "var(--bg-input, transparent)", color: "inherit" }}
+            />
+            <div>
+              <Btn small primary onClick={() => void saveEdit()} disabled={editBusy}>{editBusy ? t("ch.common.loading") : t("ch.common.save")}</Btn>
+            </div>
+          </div>
+        ) : null}
         {it.description || it.descriptionHtml ? (
           <RichBody text={it.description} html={it.descriptionHtml} format={it.descriptionFormat} workitemId={it.id} instance={provider} />
         ) : (

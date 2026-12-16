@@ -2,7 +2,7 @@
  * Settings panel: providers + auth (PAT/OAuth) + global templates/defaults + integration status.
  * Used both as a tab inside the panels and as the standalone settings dialog.
  */
-import { useEffect, useMemo, useState, t } from "./host-shim";
+import { currentCwd, useEffect, useMemo, useState, t } from "./host-shim";
 import {
   cancelDevice, createInstance, deleteInstance, saveConfig, testAuth, logout, startOAuth, deviceStatus,
   ghStatus, ghRefresh, type ConfigPayload, type ProviderInfo, type GhStatusResult,
@@ -83,6 +83,8 @@ export function SettingsPanel(p: { compact?: boolean }) {
       oauthProfile: current.status.oauthProfile || "read",
       orgId: current.status.orgId || "",
       baseUrl: current.status.baseUrl || "",
+      backlogStorePath: String((current.status as any).backlog?.storePath || "") || (currentPlatform === "backlog" ? currentCwd() || "" : ""),
+      backlogReadOnly: (current.status as any).backlog?.readOnly === true,
       ghHost: current.status.ghHost || "github.com",
       ghUser: current.status.ghUser || "",
       username: current.status.username || "",
@@ -187,6 +189,14 @@ export function SettingsPanel(p: { compact?: boolean }) {
           oauthProfile: form.oauthProfile || undefined,
           orgId: form.orgId || undefined,
           baseUrl: form.baseUrl || undefined,
+          ...(currentPlatform === "backlog"
+            ? {
+                backlog: {
+                  storePath: String(form.backlogStorePath || "").trim() || undefined,
+                  ...(form.backlogReadOnly ? { readOnly: true } : {}),
+                },
+              }
+            : {}),
           ghHost: form.authType === "gh" ? form.ghHost || "github.com" : undefined,
           ghUser: form.authType === "gh" ? form.ghUser || undefined : undefined,
           username: form.username || undefined,
@@ -706,20 +716,39 @@ export function SettingsPanel(p: { compact?: boolean }) {
                 </>
               ) : null}
 
-              <div style={{ marginTop: 10 }}>
-                <label style={S.label}>{t("ch.settings.apiBaseLabel")}</label>
-                <Input
-                  value={String(form.baseUrl || "")}
-                  onChange={(v) => setForm({ ...form, baseUrl: v })}
-                  placeholder={current.defaultBaseUrl || ""}
-                />
-                {currentPlatform === "yunxiao" ? (
-                  <div style={{ ...S.dim, marginTop: 3 }}>{t("ch.settings.yunxiaoApiHint")}</div>
-                ) : null}
-                <div style={{ marginTop: 6 }}>
-                  <Btn small onClick={() => void saveProvider()} disabled={busy === "save"}>{t("ch.settings.saveBtn")}</Btn>
+              {currentPlatform === "backlog" ? (
+                <div style={{ marginTop: 10 }}>
+                  <label style={S.label}>{t("ch.settings.backlogStorePath")}</label>
+                  <Input
+                    value={String(form.backlogStorePath || "")}
+                    onChange={(v) => setForm({ ...form, backlogStorePath: v })}
+                    placeholder={t("ch.settings.backlogStorePathPh")}
+                  />
+                  <div style={{ ...S.dim, marginTop: 3 }}>{t("ch.settings.backlogStorePathHint")}</div>
+                  <label style={{ ...S.muted, display: "inline-flex", alignItems: "center", gap: 5, marginTop: 8, fontSize: 12, cursor: "pointer" }}>
+                    <input type="checkbox" checked={!!form.backlogReadOnly} onChange={(e: any) => setForm({ ...form, backlogReadOnly: !!e.target.checked })} />
+                    {t("ch.settings.backlogReadOnly")}
+                  </label>
+                  <div style={{ marginTop: 6 }}>
+                    <Btn small onClick={() => void saveProvider()} disabled={busy === "save"}>{t("ch.settings.saveBtn")}</Btn>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div style={{ marginTop: 10 }}>
+                  <label style={S.label}>{t("ch.settings.apiBaseLabel")}</label>
+                  <Input
+                    value={String(form.baseUrl || "")}
+                    onChange={(v) => setForm({ ...form, baseUrl: v })}
+                    placeholder={current.defaultBaseUrl || ""}
+                  />
+                  {currentPlatform === "yunxiao" ? (
+                    <div style={{ ...S.dim, marginTop: 3 }}>{t("ch.settings.yunxiaoApiHint")}</div>
+                  ) : null}
+                  <div style={{ marginTop: 6 }}>
+                    <Btn small onClick={() => void saveProvider()} disabled={busy === "save"}>{t("ch.settings.saveBtn")}</Btn>
+                  </div>
+                </div>
+              )}
             </Section>
 
             {current.auth.oauth ? (

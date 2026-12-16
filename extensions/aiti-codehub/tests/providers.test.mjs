@@ -341,11 +341,11 @@ test("gitlab repos and branches mapping (self-hosted base)", async () => {
 
 test("builtin providers expose a consistent contract", () => {
   const ids = BUILTIN_PROVIDERS.map((p) => p.id);
-  assert.deepEqual(ids, ["yunxiao", "github", "gitee", "gitlab", "coding", "atomgit", "cnb", "gitea", "bitbucket",
+  assert.deepEqual(ids, ["backlog", "yunxiao", "github", "gitee", "gitlab", "coding", "atomgit", "cnb", "gitea", "bitbucket",
     "jira", "linear", "azureboards", "tapd", "youtrack", "feishu-project"]);
   for (const p of BUILTIN_PROVIDERS) {
     assert.equal(p.contract, 1);
-    assert.ok(p.capabilities.auth.includes("pat"), `${p.id} supports PAT`);
+    assert.ok(p.capabilities.auth.length === 0 || p.capabilities.auth.includes("pat"), `${p.id} declares its auth`);
     assert.equal(typeof p.httpFor, "function");
     assert.ok(p.capabilities.workItems, `${p.id} has work items`);
     /* Pure work-item platforms intentionally have no code capability. */
@@ -362,7 +362,7 @@ test("builtin providers expose a consistent contract", () => {
     const d = describeProvider(p);
     assert.equal(d.id, p.id);
     assert.equal(d.defaults.branch, "{type}_{id}");
-    assert.ok(d.auth.pat.fields.length > 0);
+    if (p.capabilities.auth.length > 0) assert.ok(d.auth.pat.fields.length > 0);
     if (p.auth.oauth?.mode === "client-credentials") assert.ok(d.auth.oauth.clientFields.length >= 2);
     if (p.auth.oauth?.mode === "device-code") assert.ok(d.auth.oauth.clientFields.length >= 1);
   }

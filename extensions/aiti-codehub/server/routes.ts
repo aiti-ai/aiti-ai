@@ -14,7 +14,9 @@ import type {
   ForgeWorkItem,
   ForgeWorkItemScope,
   ProviderConfig,
+  WorkItemCreateInput,
   WorkItemFilter,
+  WorkItemPatch,
 } from "./contract.ts";
 import { cancelDevice, deviceStatus } from "./device.ts";
 import { ghCli, withGhToken } from "./gh-cli.ts";
@@ -177,7 +179,12 @@ function configPayload(req: Request): Record<string, unknown> {
       contract: 1,
       status: {
         ...status,
-        configured: !!(cfg.token || (cfg.authType === "gh" && !!(cfg.ghHost || cfg.ghUser))),
+        configured: !!(
+          cfg.token ||
+          (cfg.authType === "gh" && !!(cfg.ghHost || cfg.ghUser)) ||
+          // A local provider has no credentials: its settings are what configure it.
+          (((descriptor as any).capabilities?.auth?.length ?? 0) === 0 && !!cfg.backlog?.storePath)
+        ),
         hasToken: !!cfg.token,
         authType: cfg.authType || "pat",
         needsLogin: !!cfg.needsLogin,
@@ -206,7 +213,13 @@ function configPayload(req: Request): Record<string, unknown> {
     if (real.some((i) => i.platform === platform)) continue;
     instances.push(view({ id: platform, platform, alias: "", createdAt: 0 }, true));
   }
-  instances.sort((a, b) => String(a.platform).localeCompare(String(b.platform)) || Number(a.status.createdAt) - Number(b.status.createdAt) || String(a.id).localeCompare(String(b.id)));
+  // The local Backlog.md store always heads the list; the rest stay alphabetical.
+  const platformRank = (platform: string): number => (platform === "backlog" ? 0 : 1);
+  instances.sort((a, b) =>
+    platformRank(String(a.platform)) - platformRank(String(b.platform)) ||
+    String(a.platform).localeCompare(String(b.platform)) ||
+    Number(a.status.createdAt) - Number(b.status.createdAt) ||
+    String(a.id).localeCompare(String(b.id)));
 
   // Backward-compatible view: one entry per platform (its default instance).
   const providers = descriptors.map((d) => {
@@ -294,7 +307,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         const provider = inst.adapter;
         const patchIn = (body.config && typeof body.config === "object" ? body.config : {}) as Record<string, unknown>;
         const patch: Partial<ProviderConfig> = {};
-        const allowed: Array<keyof ProviderConfig> = ["authType", "token", "refreshToken", "clientId", "clientSecret", "orgId", "baseUrl", "redirectUri", "ghHost", "ghUser", "username", "oauthProfile"];
+        const allowed: Array<keyof ProviderConfig> = ["authType", "token", "refreshToken", "clientId", "clientSecret", "orgId", "baseUrl", "redirectUri", "ghHost", "ghUser", "username", "oauthProfile", "backlog"];
         for (const key of allowed) {
           if (key in patchIn) (patch as Record<string, unknown>)[key] = patchIn[key];
         }
@@ -686,6 +699,83 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
 
     /* ───────── work items ───────── */
     if (head === "workitems") {
+      /* ── writes (providers opt in through capabilities) ── */
+      if (!second && req.method === "POST") {
+        const body = await bodyJson(req);
+        const inst = bind(String(body.provider || ""), typeof body.account === "string" ? body.account : undefined);
+        const api = inst.adapter.workItems;
+        if (!api?.create) throw new ForgeHttpError("This platform does not support creating work items", { status: 400, code: "bad_request" });
+        const scopeId = String(body.scopeId || "").trim();
+        if (!scopeId) throw new ForgeHttpError("scopeId is required", { status: 400, code: "bad_request" });
+        const scope: ForgeWorkItemScope = {
+          kind: body.scopeKind === "repo" ? "repo" : "project",
+          id: scopeId,
+          label: String(body.scopeLabel || scopeId),
+        };
+        const cfg = await cfgOf(inst);
+        const input = (body.input && typeof body.input === "object" ? body.input : {}) as WorkItemCreateInput;
+        const item = await api.create(cfg, inst.adapter.httpFor(cfg), scope, input);
+        publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "create", id: item.id });
+        return json({ ok: true, item });
+      }
+      if (second && third === "comments" && req.method === "POST") {
+        const body = await bodyJson(req);
+        const inst = bind(String(body.provider || ""), typeof body.account === "string" ? body.account : undefined);
+        const api = inst.adapter.workItems;
+        if (!api?.addComment) throw new ForgeHttpError("This platform does not support commenting through codehub", { status: 400, code: "bad_request" });
+        const scopeId = String(body.scopeId || "").trim();
+        if (!scopeId) throw new ForgeHttpError("scopeId is required", { status: 400, code: "bad_request" });
+        const scope: ForgeWorkItemScope = {
+          kind: body.scopeKind === "repo" ? "repo" : "project",
+          id: scopeId,
+          label: String(body.scopeLabel || scopeId),
+        };
+        const cfg = await cfgOf(inst);
+        const http = inst.adapter.httpFor(cfg);
+        const item = await api.get(cfg, http, scope, second);
+        const comment = await api.addComment(cfg, http, item, String(body.body || ""));
+        publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "comment", id: item.id });
+        return json({ ok: true, comment });
+      }
+      if (second && req.method === "PATCH") {
+        const body = await bodyJson(req);
+        const inst = bind(String(body.provider || ""), typeof body.account === "string" ? body.account : undefined);
+        const api = inst.adapter.workItems;
+        if (!api?.update) throw new ForgeHttpError("This platform does not support updating work items", { status: 400, code: "bad_request" });
+        const scopeId = String(body.scopeId || "").trim();
+        if (!scopeId) throw new ForgeHttpError("scopeId is required", { status: 400, code: "bad_request" });
+        const scope: ForgeWorkItemScope = {
+          kind: body.scopeKind === "repo" ? "repo" : "project",
+          id: scopeId,
+          label: String(body.scopeLabel || scopeId),
+        };
+        const cfg = await cfgOf(inst);
+        const http = inst.adapter.httpFor(cfg);
+        const item = await api.get(cfg, http, scope, second);
+        const patch = (body.patch && typeof body.patch === "object" ? body.patch : {}) as WorkItemPatch;
+        const updated = await api.update(cfg, http, item, patch);
+        publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "update", id: item.id });
+        return json({ ok: true, item: updated });
+      }
+      if (second && req.method === "DELETE") {
+        const body = await bodyJson(req);
+        const inst = bind(String(body.provider || ""), typeof body.account === "string" ? body.account : undefined);
+        const api = inst.adapter.workItems;
+        if (!api?.delete) throw new ForgeHttpError("This platform does not support deleting work items", { status: 400, code: "bad_request" });
+        const scopeId = String(body.scopeId || "").trim();
+        if (!scopeId) throw new ForgeHttpError("scopeId is required", { status: 400, code: "bad_request" });
+        const scope: ForgeWorkItemScope = {
+          kind: body.scopeKind === "repo" ? "repo" : "project",
+          id: scopeId,
+          label: String(body.scopeLabel || scopeId),
+        };
+        const cfg = await cfgOf(inst);
+        const http = inst.adapter.httpFor(cfg);
+        const item = await api.get(cfg, http, scope, second);
+        await api.delete(cfg, http, item);
+        publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "delete", id: item.id });
+        return json({ ok: true });
+      }
       if (second === "scopes" && req.method === "GET") {
         const inst = bind(q.get("provider") || "", q.get("account") || undefined);
         const provider = inst.adapter;
