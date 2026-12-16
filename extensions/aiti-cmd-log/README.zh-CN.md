@@ -58,11 +58,11 @@ npm install @aiti-ai/aiti-cmd-log
 ## 本地开发
 
 ```sh
-node tools/sync-plugin-vendor.mjs   # 从 pi-plugins/pi-cmd-log 刷新 vendor/（声明版本来源）
 npm run build:client                # 刷新 dist/
 ```
 
-`pi-plugins/pi-cmd-log` 发版后须重新同步 vendor 并 bump 本扩展依赖声明——settings 声明的版本来自 vendor。
+pi-cmd-log 插件是普通 npm 依赖（`dependencies` 里的 `@aiti-ai/pi-cmd-log`）：
+`pi-plugins/pi-cmd-log` 发版后 bump 该范围即可——settings 声明由它推导。
 
 ## 测试
 

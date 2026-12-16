@@ -72,12 +72,12 @@ the store any time — it is regenerable.
 ## Local development
 
 ```sh
-node tools/sync-plugin-vendor.mjs   # refresh vendor/ from pi-plugins/pi-cmd-log
 npm run build:client                # refresh dist/
 ```
 
-The vendored plugin copy must be re-synced whenever `pi-plugins/pi-cmd-log`
-changes — it is what gets provisioned into the agent dir.
+The pi-cmd-log plugin is a plain npm dependency (`@aiti-ai/pi-cmd-log` in
+`dependencies`): bump that range when `pi-plugins/pi-cmd-log` releases — the
+settings declaration derives from it.
 
 ## Tests
 
