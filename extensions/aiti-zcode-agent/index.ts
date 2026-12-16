@@ -243,7 +243,6 @@ const ZCODE_CAPABILITIES_BASE: SessionCapabilitiesLike = {
   navigateTree: false, // zcode has no session tree — "edit from here" uses fork semantics (see zcodeCapabilities fork note)
   deleteSession: false,
   getCommands: false, // readable via `zcode.cjs commands list`, P2
-  respondPermission: false, // app-server reverse requests are auto-approved (backend semantics); bidirectional permission UI bridging is future work
   getUsage: true,
   listModels: true,
   fileAttachments: true, // images → v4 attachment begin/chunk/commit upload + session/send attachments (same as the desktop app-server, 2026-09-17)
@@ -2184,6 +2183,10 @@ export default {
         agentKey: "zcode",
         reapable: true, // CLI/app-server spawned by pi-web (idle reap, E6)
         maxCapabilities: zcodeCapabilities(),
+        // Runtime gate (display/docs only): fork is available only on the app-server transport (see zcodeCapabilities).
+        capabilityGates: [
+          { key: "fork", reason: "仅 app-server 传输支持会话 fork", probe: "zcode.transport=app-server" },
+        ] as const,
         // Detachable-hosting opt-in (getter: follows the transport — only the long-lived
         // app-server channel can cross restarts; oneshot spawns a fresh process per turn so
         // there is nothing to keep, and the host reads this field dynamically).

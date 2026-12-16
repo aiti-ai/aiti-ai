@@ -26,6 +26,8 @@ import {
   type CbcCredentials, type CbcFrame, type CbcToolResult, type ResolvedCli, type TurnUsage,
 } from "./codebuddy-core.ts";
 import { createBackendQueueSupport, createQueueFilePersistence, migrateQueueSidecar, type BackendQueue, type QueueTurnImageLike } from "@aiti-ai/ext-shared/backend-queue";
+// Shared interaction ledger: can_use_tool and other user-answer requests use the interaction_* contract
+import { createInteractionLedger, deriveAskKind, toControlResponse, type InteractionAnswer } from "@aiti-ai/ext-shared/agent-interaction";
 import { spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // 冷恢复工具行回放共享口径（权威源 pi-web-ext/_shared/seed-tool.ts；D18 四家归一）
@@ -130,19 +132,18 @@ export const CBC_CAPABILITIES: SessionCapabilitiesLike = {
   navigateTree: false,
   deleteSession: false,
   getCommands: true, // system/init 帧 slash_commands
-  respondPermission: true, // can_use_tool 控制请求 → 前端批准/拒绝
+  respondInteraction: true, // can_use_tool control request -> frontend approve/reject
   getUsage: true,
   listModels: true,
   fileAttachments: false, // stdin 文本通道；图片附件 P1 评估
   setPermissionMode: true, // 运行中 control_request set_permission_mode（实测支持）
   queueManage: true, // backend-queue 共享层全 CRUD
-  respondInteraction: false,
 };
 
 /** 兼容档 capability（exec：每轮单发，模型/权限切换下轮 spawn 生效；无交互审批面）。 */
 export const CBC_EXEC_CAPABILITIES: SessionCapabilitiesLike = {
   ...CBC_CAPABILITIES,
-  respondPermission: false,
+  respondInteraction: false,
 };
 
 /** stdout 行读取（跨 chunk 缓冲；与 aiti-claude-code-agent 同实现）。 */
@@ -599,6 +600,15 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
   private permissionPending = new Set<string>();
   /** 待决授权元数据（requestId → 工具/入参）——决策/过期记录进会话消息流用（D4）。 */
   private permissionMeta = new Map<string, { toolName?: string; input?: unknown }>();
+  /** Pending-answer ledger (shared agent-interaction): can_use_tool in, respondInteraction out. */
+  private interactions = createInteractionLedger({
+    emit: (e) => this.emit(e as unknown as Record<string, unknown>),
+    sidecarFile: () =>
+      queueStateDir && this.sessId
+        ? join(queueStateDir, "interactions", `${`codebuddy:${this.sessId}`.replace(/[^A-Za-z0-9._-]+/g, "_")}.json`)
+        : undefined,
+    record: (n) => this.recordPermissionCustom(n.toolName, n.input, n.decision, n.requestId, n.note),
+  });
   /** 本轮已发出 interrupt（result 到达时以 aborted 收口）。 */
   private abortRequested = false;
   /** turn-ack：上一轮 result 文本/时间（吞输入判定 + 写入门控）。 */
@@ -721,6 +731,8 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
       this.markDead(`process exited (${code ?? "signal"})`);
     });
     child.once("error", (err) => this.markDead(`process error: ${err.message}`));
+    // Restore pending answers across a handle rebuild (sidecar): the card and the ledger come back after a refresh/reload.
+    this.interactions.load();
   }
 
   protected cleanupOnDead(): void {
@@ -733,6 +745,7 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
     this.turn = null;
     for (const w of this.controlWaiters.values()) w(false);
     this.controlWaiters.clear();
+    this.interactions.failPending("dead");
     this.permissionPending.clear();
   }
 
@@ -894,16 +907,21 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
       const req = (frame.request ?? {}) as Record<string, unknown>;
       if (String(req.subtype ?? "") === "can_use_tool") {
         const reqId = String(frame.request_id ?? "");
+        const toolName = req.tool_name as string | undefined;
+        const input = req.input;
         this.permissionPending.add(reqId);
-        this.permissionMeta.set(reqId, { toolName: req.tool_name as string | undefined, input: req.input });
-        this.emit({
-          type: "permission_request",
+        this.permissionMeta.set(reqId, { toolName, input });
+        // Unified contract: kind is derived from the tool name/input (tool_auth / ask_user / plan_approval),
+        // the ledger broadcasts, persists and records in the message stream (D4).
+        const kind = deriveAskKind(toolName, input);
+        const questions = kind === "ask_user" ? (input as { questions?: unknown } | undefined)?.questions : undefined;
+        this.interactions.open({
           requestId: reqId,
-          toolName: req.tool_name,
-          input: req.input,
+          kind,
+          ...(toolName ? { toolName } : {}),
+          ...(input !== undefined ? { input } : {}),
+          ...(Array.isArray(questions) ? { questions: questions as never } : {}),
         });
-        // D4：请求写进会话消息流（ask 模式有卡有记录，刷新可回放）
-        this.recordPermissionCustom(req.tool_name as string | undefined, req.input, "pending", reqId);
       }
       return;
     }
@@ -948,12 +966,8 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
       this.turn = null;
       this.lastResultText = resultText;
       this.lastResultAt = Date.now();
-      // 结果帧终结所有未决授权（轮次已结束）——D4：取消记录进会话消息流
-      for (const rid of this.permissionPending) {
-        const m = this.permissionMeta.get(rid);
-        this.recordPermissionCustom(m?.toolName, m?.input, "cancelled", rid);
-        this.emit({ type: "permission_expired", requestId: rid });
-      }
+      // The result frame ends every pending answer (the turn is over) -- the ledger emits interaction_expired and records it
+      this.interactions.failPending("turn_end");
       this.permissionPending.clear();
       this.permissionMeta.clear();
       if (frame.is_error === true) {
@@ -1089,20 +1103,31 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
     return ok;
   }
 
+  /** Replay pending requests to a new subscriber only: after a refresh the card is gone while the CLI still waits, so no replay means a permanent hang. */
+  subscribe(listener: Listener): () => void {
+    const off = super.subscribe(listener);
+    for (const event of this.interactions.replay()) {
+      try {
+        listener(event as unknown as Record<string, unknown>);
+      } catch (e) {
+        console.error(`[aiti-codebuddy-agent] replay error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return off;
+  }
+
   /** 工具授权应答（can_use_tool → control_response，CC 同形协议）。 */
-  async respondPermission(requestId: string, decision: { behavior: "allow" | "deny"; updatedInput?: Record<string, unknown>; message?: string }): Promise<boolean> {
+  async respondInteraction(requestId: string, answer: InteractionAnswer): Promise<boolean> {
     if (!this.aliveFlag) throw new Error("[aiti-codebuddy-agent] session disposed");
-    const response: Record<string, unknown> = decision.behavior === "allow"
-      ? { behavior: "allow", ...(decision.updatedInput ? { updatedInput: decision.updatedInput } : {}) }
-      : { behavior: "deny", message: decision.message ?? "denied by user" };
+    // Not in the ledger (duplicate answer / settled with the turn) -> false; never write a frame the CLI cannot match
+    const ask = this.interactions.settle(requestId, answer);
+    if (!ask) return false;
+    // Answer conversion (answers/approved/feedback -> updatedInput) lives in the shared layer; this only writes the frame.
+    const response = toControlResponse(ask, answer);
     const ok = this.writeRaw(JSON.stringify({
       type: "control_response",
       response: { subtype: "success", request_id: requestId, response },
     }));
-    // D4：决策写进会话消息流（deny 理由 / allow 备注）
-    const meta = this.permissionMeta.get(requestId);
-    this.recordPermissionCustom(meta?.toolName, meta?.input, decision.behavior, requestId,
-      decision.behavior === "deny" ? (decision.message ?? undefined) : (decision.updatedInput ? "入参已修正" : undefined));
     this.permissionPending.delete(requestId);
     this.permissionMeta.delete(requestId);
     return ok;

@@ -2,8 +2,8 @@
  * aiti-claude-code-agent — handle 单测（D4 权限记录 / D5 工具直播卡 / followUp 队列）。
  *
  * 用假 child（stdout = PassThrough，stdin.write 捕获）直驱 handle，钉死：
- *   1. can_use_tool → permission_request 事件 + 🔐 pending 记录进 liveHistory（D4）；
- *   2. respondPermission → control_response 写回 + 决策记录（D4）；
+ *   1. can_use_tool -> interaction_request event + the pending record in liveHistory (D4);
+ *   2. respondInteraction -> control_response written back + decision record (D4);
  *   3. result 帧收口未决授权 → cancelled 记录 + agent_settled + 队列续轮（D4/D11）；
  *   4. assistant tool_use → liveHistory 原生 toolCall 块 + 原生直播条目（方案 X）；
  *   5. user tool_result → 原生 toolResult 条目（liveHistory + 直播，折叠配对，方案 X）；
@@ -58,11 +58,13 @@ const historyCustoms = (h, type) => h.liveHistory.filter((m) => m?.role === "cus
 const messageEnds = (events, role) => events.filter((e) => e.type === "message_end" && e.message?.role === role);
 const historyRoles = (h, role) => h.liveHistory.filter((m) => m?.role === role);
 
-test("D4: can_use_tool → permission_request + 🔐 pending 记录", () => {
+test("D4: can_use_tool → interaction_request + 🔐 pending 记录", () => {
   const { h, events, write } = makeHandle();
   write({ type: "control_request", request_id: "toolu_1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls -la" } } });
-  const req = events.find((e) => e.type === "permission_request");
+  const req = events.find((e) => e.type === "interaction_request");
   assert.equal(req?.toolName, "Bash");
+  assert.equal(req?.kind, "tool_auth");
+  assert.equal(req?.capability, "respondInteraction");
   const pending = historyCustoms(h, "🔐 工具授权");
   assert.equal(pending.length, 1);
   assert.match(pending[0].content, /Bash/);
@@ -71,10 +73,10 @@ test("D4: can_use_tool → permission_request + 🔐 pending 记录", () => {
   assert.equal(pending[0].details.requestId, "toolu_1");
 });
 
-test("D4: respondPermission → control_response 写回 + 决策记录", () => {
+test("D4: respondInteraction → control_response 写回 + 决策记录", () => {
   const { h, events, stdinWrites, write } = makeHandle();
   write({ type: "control_request", request_id: "toolu_2", request: { subtype: "can_use_tool", tool_name: "Write", input: { path: "a.txt" } } });
-  return h.respondPermission("toolu_2", { behavior: "deny", message: "too risky" }).then((ok) => {
+  return h.respondInteraction("toolu_2", { action: "decline", message: "too risky" }).then((ok) => {
     assert.equal(ok, true);
     const resp = stdinWrites.find((s) => s.includes("control_response"));
     assert.ok(resp, "应写回 control_response");
@@ -83,6 +85,11 @@ test("D4: respondPermission → control_response 写回 + 决策记录", () => {
     assert.equal(decided.length, 2, "pending + decision 两条");
     assert.match(decided[1].content, /⛔ 已拒绝/);
     assert.match(decided[1].content, /too risky/);
+    // duplicate answer is idempotent: the ledger is clear, so no second frame
+    return h.respondInteraction("toolu_2", { action: "accept" }).then((again) => {
+      assert.equal(again, false);
+      assert.equal(stdinWrites.filter((s) => s.includes("control_response")).length, 1);
+    });
   });
 });
 
@@ -100,6 +107,7 @@ test("D4: result 帧收口未决授权 → cancelled 记录 + settled + 队列�
   await flush();
   const cancelled = historyCustoms(h, "🔐 工具授权").filter((m) => m.content.includes("已取消"));
   assert.equal(cancelled.length, 1, "未决授权应记取消");
+  assert.ok(events.some((e) => e.type === "interaction_expired" && e.requestId === "toolu_3"), "应发 interaction_expired");
   assert.ok(events.some((e) => e.type === "agent_settled"), "result 应发 settled");
   await flush();
   const userTurn2 = stdinWrites.filter((s) => s.includes("Reply") || s.includes("second"));

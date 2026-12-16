@@ -186,11 +186,11 @@ const GUARDS = [
     ],
   },
   {
-    name: "useAgentSession: permission/expired/extension-dialog-closed tri-state events + basePath wrapping (union sample)",
+    name: "useAgentSession: interaction/expired/extension-dialog-closed tri-state events + basePath wrapping (union sample)",
     file: "../hooks/useAgentSession.ts",
     must: [
-      /case "permission_request":/,
-      /case "permission_expired":/,
+      /case "interaction_request":/,
+      /case "interaction_expired":/,
       /const sessionRequest = useMemo/,                              // unified request-card view (de-cored seam)
       /const respondToSessionRequest = useCallback/,                 // unified answer dispatch (shared by extension + fallback cards)
       /case "extension_ui_closed":/,                                 // upstream #612 dismissible dialog close event

@@ -29,9 +29,12 @@ function parseScalar(v) {
 export function parseConfig(raw) {
     const cfg = {
         apiAddr: "",
+        dataDir: "",
+        language: "zh",
         management: { enabled: false, port: 9820, token: "" },
         bridge: { enabled: false, port: 9810, token: "", path: "/bridge/ws" },
         logLevel: "info",
+        display: {},
         projects: [],
     };
     const lines = raw.split(/\r?\n/);
@@ -55,6 +58,16 @@ export function parseConfig(raw) {
                 cfg.apiAddr = String(parseScalar(m[1]));
                 continue;
             }
+            const md = /^data_dir\s*=\s*(.+)$/.exec(line);
+            if (md) {
+                cfg.dataDir = String(parseScalar(md[1]));
+                continue;
+            }
+            const ml = /^language\s*=\s*(.+)$/.exec(line);
+            if (ml) {
+                cfg.language = String(parseScalar(ml[1]));
+                continue;
+            }
             if (/^\[/.test(line)) { /* 落到下方段头处理 */ }
         }
         if (line.startsWith("[[")) {
@@ -71,6 +84,9 @@ export function parseConfig(raw) {
                 section = "projects.platforms";
                 curPlatform = { type: "", options: {} };
             }
+            else if (name === "projects.display") {
+                section = "projects.display";
+            }
             else {
                 section = name;
             }
@@ -80,7 +96,7 @@ export function parseConfig(raw) {
             const name = line.slice(1, -1).trim();
             // platform 内部子段（[projects.platforms.options]）不提交 curPlatform——
             // 否则 options 键会因 curPlatform 置空而丢失（platform 由 [[..]] 段提交）
-            if (!name.startsWith("projects.platforms."))
+            if (!name.startsWith("projects.platforms.") && !name.startsWith("projects.display"))
                 commitPlatform();
             section = name;
             inProjectAgent = name === "projects.agent";
@@ -114,6 +130,24 @@ export function parseConfig(raw) {
         if (section === "log") {
             if (key === "level")
                 cfg.logLevel = String(val);
+            continue;
+        }
+        if (section === "display") {
+            if (key === "mode")
+                cfg.display.mode = String(val);
+            else if (key === "tool_messages")
+                cfg.display.tool_messages = !!val;
+            else if (key === "thinking_messages")
+                cfg.display.thinking_messages = !!val;
+            continue;
+        }
+        if (section === "projects.display" && curProject) {
+            if (key === "mode")
+                (curProject.display ??= {}).mode = String(val);
+            else if (key === "tool_messages")
+                (curProject.display ??= {}).tool_messages = !!val;
+            else if (key === "thinking_messages")
+                (curProject.display ??= {}).thinking_messages = !!val;
             continue;
         }
         if (section === "projects" && curProject) {

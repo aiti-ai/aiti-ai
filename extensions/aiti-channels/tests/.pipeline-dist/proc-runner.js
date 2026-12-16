@@ -47,7 +47,9 @@ export function userManagerEnv(uid) {
 }
 function probeSystemdRunAlive(env) {
     return new Promise((resolve) => {
-        execFile("systemctl", ["--user", "is-system-running"], { env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
+        execFile("systemctl", ["--user", "is-system-running"], {
+            windowsHide: true, env: { ...process.env, ...env }, timeout: 4000
+        }, (err, stdout) => {
             if (err) {
                 // "degraded" still means the manager answers D-Bus; only a hard failure
                 // (no bus / no manager) disqualifies the runner.
@@ -103,16 +105,23 @@ export async function probeRunner() {
         ? { kind: "systemd-run", env, detail: decided.detail }
         : { kind: "plain", env, detail: "systemd user manager not answering" };
 }
-/** Transient unit name for an instance (stable per instance id, systemd-safe). */
+/** Transient unit name for an instance (stable per instance id, systemd-safe).
+ *  AITI_CC_UNIT_SUFFIX disambiguates multiple pi-web instances on one host:
+ *  two servers both running instance "default" would otherwise fight over the
+ *  same transient unit name (unitBusy) — set e.g. AITI_CC_UNIT_SUFFIX=-rec on
+ *  the secondary server. Default empty = legacy names, no migration. */
 export function unitNameFor(instanceId) {
     const safe = String(instanceId || "default").replace(/[^A-Za-z0-9:_.\-]/g, "_").slice(0, 120);
-    return `aiti-cc-${safe}`;
+    const suffix = String(process.env.AITI_CC_UNIT_SUFFIX || "").replace(/[^A-Za-z0-9:_.\-]/g, "");
+    return `aiti-cc-${safe}${suffix}`;
 }
 /** Is a transient unit still loaded (active or on its way there/out)? A unit
  *  whose name is taken must not be spawned again (systemd-run would refuse). */
 export function unitBusy(unit, env = {}) {
     return new Promise((resolve) => {
-        execFile("systemctl", ["--user", "is-active", unit], { env: { ...process.env, ...env }, timeout: 4000 }, (_err, stdout) => {
+        execFile("systemctl", ["--user", "is-active", unit], {
+            windowsHide: true, env: { ...process.env, ...env }, timeout: 4000
+        }, (_err, stdout) => {
             const state = String(stdout ?? "").trim();
             resolve(state === "active" || state === "activating" || state === "reloading" || state === "deactivating");
         });
@@ -130,11 +139,21 @@ export function launchSystemd(o) {
         "--property", "KillMode=mixed",
         "--property", `StandardOutput=append:${o.logFile}`,
         "--property", `StandardError=append:${o.logFile}`,
+        // Pin PATH from the caller (pi-web env carries the user bin dirs: claude,
+        // codex, …). The systemd user manager's own PATH is the distro default and
+        // resets whenever the manager restarts — an agent CLI then goes missing and
+        // the instance dies at agent creation (2026-12-02 win-k4, claudecode).
+        // --setenv NAME=VALUE (equals form): older systemd builds reject the
+        // two-arg form — systemd-run then parses VALUE as the command and fails
+        // with "Failed to find executable <PATH>" (2026-12-03 wind-k4, systemd 247)
+        ...(process.env.PATH ? ["--setenv", "PATH=" + process.env.PATH] : []),
         "--",
         o.bin, "-config", o.config,
     ];
     return new Promise((resolve, reject) => {
-        execFile("systemd-run", args, { env: { ...process.env, ...o.env }, timeout: 15000 }, (err, _stdout, stderr) => {
+        execFile("systemd-run", args, {
+            windowsHide: true, env: { ...process.env, ...o.env }, timeout: 15000
+        }, (err, _stdout, stderr) => {
             if (err)
                 reject(new Error(`systemd-run failed: ${err.message}${stderr ? ` (${String(stderr).trim()})` : ""}`));
             else
@@ -145,16 +164,58 @@ export function launchSystemd(o) {
 /** Windows detached start via Win32_Process.Create (outside console/job);
  *  log redirection via a cmd wrapper (CIM cannot redirect stdio itself). */
 export function launchWindowsCim(o) {
-    const quote = (arg) => `"${arg.replace(/"/g, '\\"')}"`;
+    // MSVCRT/CommandLineToArgvW quoting: backslash runs preceding a quote are doubled
+    // and the quote becomes \" — backslashes elsewhere (e.g. Windows paths) stay as-is.
+    // Linear char walk (the old /(\\*)"/g replace backtracked quadratically on long
+    // backslash runs): a run is doubled only when a quote follows; a trailing run
+    // with no quote stays verbatim, exactly like the old replace.
+    const quote = (arg) => {
+        let out = '"';
+        let bs = 0;
+        const s = String(arg);
+        for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
+            if (ch === "\\") {
+                bs++;
+                continue;
+            }
+            if (ch === '"')
+                out += "\\".repeat(bs * 2) + '\\"';
+            else
+                out += "\\".repeat(bs) + ch;
+            bs = 0;
+        }
+        return out + "\\".repeat(bs) + '"';
+    };
     const inner = [quote(o.bin), "-config", quote(o.config), ">>", quote(o.logFile), "2>&1"].join(" ");
-    const commandLine = `cmd /c ${inner}`;
+    // cmd /c quote handling (2026-12-02 win/24 log-redirect matrix): with a
+    // single outer pair (`cmd /c "bin" args >> "log"`) the redirect silently
+    // never materializes; the classic DOUBLE outer pair makes cmd strip one
+    // level and run the line with redirects intact (v2 in the on-host matrix —
+    // the only form whose log file actually appeared).
+    const commandLine = `cmd /c "${inner}"`;
+    // ShowWindow=0 (SW_HIDE) on the startup info keeps the console window that
+    // cmd.exe creates from flashing on the user's desktop. The CIM variant of
+    // Win32_Process.Create rejects ProcessStartupInformation (0x80041005), so
+    // use the legacy [wmiclass] API (present in Windows PowerShell 5.1) and fall
+    // back to CIM on hosts where it is gone (pwsh 7) — there the flash remains
+    // but the start still succeeds.
+    const cl = commandLine.replace(/'/g, "''");
     const ps = [
         "$ErrorActionPreference='Stop'",
-        `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}' }`,
+        "try {",
+        "  $startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance()",
+        "  $startup.ShowWindow = 0",
+        `  $r = ([wmiclass]'Win32_Process').Create('${cl}', $null, $startup)`,
+        "} catch {",
+        `  $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cl}' }`,
+        "}",
         "Write-Output $r.ProcessId",
-    ].join("; ");
+    ].join("\n");
     return new Promise((resolve, reject) => {
-        execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 20000 }, (err, stdout, stderr) => {
+        execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], {
+            windowsHide: true, timeout: 20000
+        }, (err, stdout, stderr) => {
             if (err)
                 reject(new Error(`Win32_Process.Create failed: ${err.message}${stderr ? ` (${String(stderr).trim()})` : ""}`));
             else {
@@ -195,13 +256,17 @@ export function launchPlain(o) {
 /** Stop a transient unit and wait for systemctl to accept the stop. */
 export function stopUnitAndWait(unit, env = {}) {
     return new Promise((resolve) => {
-        execFile("systemctl", ["--user", "stop", unit], { timeout: 12_000, env: { ...process.env, ...env } }, () => resolve());
+        execFile("systemctl", ["--user", "stop", unit], {
+            windowsHide: true, timeout: 12_000, env: { ...process.env, ...env }
+        }, () => resolve());
     });
 }
 /** Best-effort stop of a half-started launcher (ready-wait timeout path). */
 export function stopLauncher(kind, unit, pid, env = {}) {
     if (kind === "systemd-run" && unit) {
-        execFile("systemctl", ["--user", "stop", unit], { timeout: 5000, env: { ...process.env, ...env } }, () => {
+        execFile("systemctl", ["--user", "stop", unit], {
+            windowsHide: true, timeout: 5000, env: { ...process.env, ...env }
+        }, () => {
             /* best effort: the unit may already be gone */
         });
         return;

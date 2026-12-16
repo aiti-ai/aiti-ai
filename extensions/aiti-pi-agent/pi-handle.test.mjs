@@ -234,8 +234,8 @@ test("capabilitiesFor（pi）：contextUsage/listTools 无、fail-loud 不变、
   assert.equal(pi.deleteSession, false);
   // 拆分时补全（B5）：respondInteraction 已实现 → 能力位声明 true
   assert.equal(pi.respondInteraction, true);
-  // 待实测面（B5）：保守 false
-  assert.equal(pi.respondPermission, false);
+  // the legacy respondPermission is no longer declared after the unified contract (S4 cleanup)
+  assert.equal("respondPermission" in pi, false);
   // getUsage flipped to true (2026-12): host provider-quota fallback semantics (not an
   // RPC command) — see capabilities-contract.test.mjs and pi-web-pi-session-provider-quota §4-A4
   assert.equal(pi.getUsage, true);

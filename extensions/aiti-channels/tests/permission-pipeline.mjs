@@ -5,7 +5,7 @@
  * 链路：fake ACP 客户端（socket）→ 真 AcpConnection/AcpServer（本进程）→ 真 bridge
  *       → fake __piLocalSessionFactory / fake wrapper（模拟 pi 会话）→ 事件回流。
  * 覆盖：反向请求发送/响应路由（selected+optionId / cancelled / 垃圾响应）、
- *       连接断开 pending 全拒、轮末 permissionAsk 清理、respondPermission 回灌
+ *       disconnect rejects all pending, permissionAsk is cleared at turn end, respondInteraction answers
  *       （allow/deny）、无连接跳过、cancel 打断、未知会话报错。
  *
  * 实现方式：tsc 把 lib/*.ts 编译到临时目录（类型错误容忍——lib 里 config/manager
@@ -86,7 +86,7 @@ const wrapperCalls = [];            // { kind, ... }
 const factoryCalls = [];            // 每次 start(sessionId, sessionFile, cwd) 记录
 const SESSION_FILE = path.join(DATA_DIR, "fake-pi-session.json");
 fs.writeFileSync(SESSION_FILE, "{}");
-let respondImpl = null;             // 测试随时注入/撤掉 respondPermission 行为
+let respondImpl = null;             // test injects/removes respondInteraction behavior
 const wrapper = {
   sessionId: "pi-fake-1",
   onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
@@ -94,8 +94,8 @@ const wrapper = {
   isAlive: () => true,
   isRunning: () => false,
   inner: { sessionManager: { getSessionFile: () => SESSION_FILE } },
-  respondPermission: async (...args) => {
-    wrapperCalls.push({ kind: "respondPermission", args });
+  respondInteraction: async (...args) => {
+    wrapperCalls.push({ kind: "respondInteraction", args });
     return respondImpl ? respondImpl(...args) : true;
   },
 };
@@ -115,7 +115,7 @@ globalThis.__piLocalSessionFactory = {
       isAlive: () => true,
       isRunning: () => false,
       inner: { sessionManager: { getSessionFile: () => SESSION_FILE } },
-      respondPermission: async (...args) => { wCalls.push({ kind: "respondPermission", args }); return true; },
+      respondInteraction: async (...args) => { wCalls.push({ kind: "respondInteraction", args }); return true; },
     };
     extraWrappers.push({ w, listeners: wListeners, calls: wCalls });
     return { session: w, realSessionId: w.sessionId };
@@ -214,15 +214,15 @@ function connectClient() {
 
 const timeout = (ms, tag) => new Promise((_, rej) => setTimeout(() => rej(new Error("timeout: " + tag)), ms));
 
-/** 等待 wrapper 侧出现某次 respondPermission 记录（服务端异步续体，需让一让） */
+/** wait for a respondInteraction record on the wrapper side (server async continuation; give it a tick) */
 function waitRespond(requestId, ms = 5000) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const t = setInterval(() => {
       const pool = (typeof ACP_SID !== "undefined" && ACP_SID ? runtimeCalls() : wrapperCalls);
-      const hit = pool.find((x) => x.kind === "respondPermission" && x.args?.[0] === requestId);
+      const hit = pool.find((x) => x.kind === "respondInteraction" && x.args?.[0] === requestId);
       if (hit) { clearInterval(t); resolve(hit); }
-      else if (Date.now() - t0 > ms) { clearInterval(t); reject(new Error("timeout: respondPermission " + requestId)); }
+      else if (Date.now() - t0 > ms) { clearInterval(t); reject(new Error("timeout: respondInteraction " + requestId)); }
     }, 10);
   });
 }
@@ -262,7 +262,7 @@ check("返回非空 acpSessionId", typeof ACP_SID === "string" && ACP_SID.length
 check("registry 落盘（重定向 tmp dataDir）", fs.existsSync(path.join(DATA_DIR, "acp", "sessions.json")));
 check("wrapper.send 尚无 prompt", sendsOf("prompt").length === 0);
 
-console.log("\n▶ B4 人闸全链路：permission_request → ACP request_permission → IM allow → 回灌 allow");
+console.log("\n▶ B4 人闸全链路：interaction_request(tool_auth) → ACP request_permission → IM allow → 回灌 allow");
 {
   const promptP = Promise.race([
     c.rpc("session/prompt", { sessionId: ACP_SID, prompt: [{ type: "text", text: "hi" }] }),
@@ -275,7 +275,7 @@ console.log("\n▶ B4 人闸全链路：permission_request → ACP request_permi
     (m) => m.method === "session/request_permission" && m.params?.toolCall?.toolCallId === "perm-1",
     { outcome: { outcome: "selected", optionId: "allow" } },
   );
-  emitToWrapper({ type: "permission_request", requestId: "perm-1", toolName: "bash", input: { command: "ls" } });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-1", toolName: "bash", input: { command: "ls" } });
   const req = await reqP;
   check("toolCall.toolCallId=requestId", req.params?.toolCall?.toolCallId === "perm-1");
   check("toolCall.title=工具名", req.params?.toolCall?.title === "bash");
@@ -285,7 +285,7 @@ console.log("\n▶ B4 人闸全链路：permission_request → ACP request_permi
   })(), JSON.stringify(req.params?.options));
   const rp = (await Promise.race([waitRespond("perm-1"), timeout(5000, "respond perm-1")]));
   check("回灌 requestId 正确", rp.args?.[0] === "perm-1");
-  check("回灌 behavior=allow", rp.args?.[1]?.behavior === "allow", JSON.stringify(rp.args));
+  check("回灌 action=accept", rp.args?.[1]?.action === "accept", JSON.stringify(rp.args));
   emitToWrapper({ type: "agent_settled" });
   const done = await promptP;
   check("轮末 stopReason=end_turn", done.result?.stopReason === "end_turn", JSON.stringify(done.result));
@@ -304,10 +304,10 @@ console.log("\n▶ B5 IM 拒绝（reject 选项）→ 回灌 deny+message");
     (m) => m.method === "session/request_permission" && m.params?.toolCall?.toolCallId === "perm-2",
     { outcome: { outcome: "selected", optionId: "reject" } },
   );
-  emitToWrapper({ type: "permission_request", requestId: "perm-2", toolName: "write", input: {} });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-2", toolName: "write", input: {} });
   await reqP;
   const last = await Promise.race([waitRespond("perm-2"), timeout(5000, "respond perm-2")]);
-  check("回灌 behavior=deny", last?.args?.[0] === "perm-2" && last?.args?.[1]?.behavior === "deny", JSON.stringify(last));
+  check("回灌 behavior=deny", last?.args?.[0] === "perm-2" && last?.args?.[1]?.action === "decline", JSON.stringify(last));
   check("deny 带 message", typeof last?.args?.[1]?.message === "string" && last.args[1].message.includes("IM"));
   emitToWrapper({ type: "agent_settled" });
   await promptP;
@@ -326,10 +326,10 @@ console.log("\n▶ B6 IM 取消（cancelled outcome）→ 按 deny 处理");
     (m) => m.method === "session/request_permission" && m.params?.toolCall?.toolCallId === "perm-3",
     { outcome: { outcome: "cancelled" } },
   );
-  emitToWrapper({ type: "permission_request", requestId: "perm-3", toolName: "bash", input: {} });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-3", toolName: "bash", input: {} });
   await reqP;
   const last = await Promise.race([waitRespond("perm-3"), timeout(5000, "respond perm-3")]);
-  check("cancelled → behavior=deny", last?.args?.[0] === "perm-3" && last?.args?.[1]?.behavior === "deny", JSON.stringify(last));
+  check("cancelled → behavior=deny", last?.args?.[0] === "perm-3" && last?.args?.[1]?.action === "decline", JSON.stringify(last));
   emitToWrapper({ type: "agent_settled" });
   await promptP;
 }
@@ -343,10 +343,10 @@ console.log("\n▶ B7 连接断开 → pending 反向请求全拒 → 无人批�
   await Promise.race([new Promise((r) => {
     const t = setInterval(() => { if (sendsOf("prompt").length === 4) { clearInterval(t); r(); } }, 10);
   }), timeout(3000, "wait send4")]);
-  emitToWrapper({ type: "permission_request", requestId: "perm-4", toolName: "bash", input: {} });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-4", toolName: "bash", input: {} });
   await c.close(); // 不回结果，直接断
   const last = await Promise.race([waitRespond("perm-4"), timeout(5000, "respond perm-4")]);
-  check("断连 → deny 回灌（fail-closed）", last?.args?.[1]?.behavior === "deny", JSON.stringify(last));
+  check("断连 → deny 回灌（fail-closed）", last?.args?.[1]?.action === "decline", JSON.stringify(last));
   // 断连后 emit/权限事件不再有出口，仍要能收轮：直发 settled，观察服务端 runtime.settle 清理
   promptP.catch(() => {}); // client 侧 promise 因断连 reject，属预期
   emitToWrapper({ type: "agent_settled" });
@@ -361,12 +361,12 @@ console.log("\n▶ B7 连接断开 → pending 反向请求全拒 → 无人批�
   check("轮正常收束（emit 断连不影响 settle）", settleCleared);
 }
 
-console.log("\n▶ B8 轮末清通道：无 prompt 进行中收到 permission_request → 跳过（不回灌）");
+console.log("\n▶ B8 轮末清通道：无 prompt 进行中收到 interaction_request → 跳过（不回灌）");
 {
-  const before = wrapperCalls.filter((x) => x.kind === "respondPermission").length;
-  emitToWrapper({ type: "permission_request", requestId: "perm-idle", toolName: "bash", input: {} });
+  const before = wrapperCalls.filter((x) => x.kind === "respondInteraction").length;
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-idle", toolName: "bash", input: {} });
   await new Promise((r) => setTimeout(r, 50));
-  const after = wrapperCalls.filter((x) => x.kind === "respondPermission").length;
+  const after = wrapperCalls.filter((x) => x.kind === "respondInteraction").length;
   check("无 ACP 在看 → 不产生回灌", before === after, `${before} -> ${after}`);
 }
 
@@ -432,11 +432,11 @@ console.log("\n▶ D1 人闸超时（env 注入 3s）→ fail-closed 按 deny �
   await Promise.race([new Promise((r) => {
     const t = setInterval(() => { if (sendsOf("prompt").length === before + 1) { clearInterval(t); r(); } }, 10);
   }), timeout(3000, "wait send-d1")]);
-  emitToWrapper({ type: "permission_request", requestId: "perm-timeout", toolName: "bash", input: {} });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-timeout", toolName: "bash", input: {} });
   const t0 = Date.now();
   const last = await Promise.race([waitRespond("perm-timeout", 8000), timeout(9000, "respond perm-timeout")]);
   const waited = Date.now() - t0;
-  check("超时（≈3s）后回灌 deny", last?.args?.[1]?.behavior === "deny", JSON.stringify(last));
+  check("超时（≈3s）后回灌 deny", last?.args?.[1]?.action === "decline", JSON.stringify(last));
   check("确实等了超时时长（>2.5s，未提前放弃）", waited > 2500, `${waited}ms`);
   emitToWrapper({ type: "agent_settled" });
   const done = await promptP;
@@ -547,7 +547,7 @@ console.log("\n▶ G3 空 prompt → -32602");
   c9.sock.destroy();
 }
 
-console.log("\n▶ G4 wrapper 无 respondPermission 能力 → 人闸不 crash、决定放弃（log-only）");
+console.log("\n▶ G4 wrapper 无 respondInteraction 能力 → 人闸不 crash、决定放弃（log-only）");
 {
   const c10 = connectClient();
   await Promise.race([c10.rpc("initialize", {}), timeout(3000, "init-g4")]);
@@ -556,20 +556,20 @@ console.log("\n▶ G4 wrapper 无 respondPermission 能力 → 人闸不 crash�
   await Promise.race([new Promise((r) => {
     const t = setInterval(() => { if (sendsOf("prompt").length === before + 1) { clearInterval(t); r(); } }, 10);
   }), timeout(3000, "wait send-g4")]);
-  const rpBefore = wrapperCalls.filter((x) => x.kind === "respondPermission").length;
-  const saved = wrapper.respondPermission;
-  delete wrapper.respondPermission; // 模拟 pi 侧从未长出回灌能力
+  const rpBefore = wrapperCalls.filter((x) => x.kind === "respondInteraction").length;
+  const saved = wrapper.respondInteraction;
+  delete wrapper.respondInteraction; // simulate the pi side never growing the answer-back capability
   const reqP = c10.onRequest(
     (m) => m.method === "session/request_permission" && m.params?.toolCall?.toolCallId === "perm-nocap",
     { outcome: { outcome: "selected", optionId: "allow" } },
   );
-  emitToWrapper({ type: "permission_request", requestId: "perm-nocap", toolName: "bash", input: {} });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-nocap", toolName: "bash", input: {} });
   await reqP; // 反向请求照发（IM 侧仍会弹卡）
   await new Promise((r) => setTimeout(r, 200));
-  const rpAfter = wrapperCalls.filter((x) => x.kind === "respondPermission").length;
+  const rpAfter = wrapperCalls.filter((x) => x.kind === "respondInteraction").length;
   check("IM 决定照常返回", true);
   check("无能力 → 不回灌、不 crash", rpAfter === rpBefore, `${rpBefore} -> ${rpAfter}`);
-  wrapper.respondPermission = saved;
+  wrapper.respondInteraction = saved;
   emitToWrapper({ type: "agent_settled" });
   const done = await promptP;
   check("轮次照常收束", done.result?.stopReason === "end_turn", JSON.stringify(done.result));
@@ -781,11 +781,11 @@ console.log("\n▶ L4 字符串 id 容错：客户端以字符串 id 回复反�
     const t = setInterval(() => { if (sendsOf("prompt").length === before + 1) { clearInterval(t); r(); } }, 10);
   }), timeout(3000, "wait send-l4")]);
   // 触发人闸，再以「字符串」形式回 id（服务端 resolvePending 的 Number() 归一化路径）
-  emitToWrapper({ type: "permission_request", requestId: "perm-strid", toolName: "bash", input: {} });
+  emitToWrapper({ type: "interaction_request", kind: "tool_auth", requestId: "perm-strid", toolName: "bash", input: {} });
   const req = await c17.waitFor((m) => m.method === "session/request_permission" && m.params?.toolCall?.toolCallId === "perm-strid", "strid request");
   c17.sock.write(JSON.stringify({ jsonrpc: "2.0", id: String(req.id), result: { outcome: { outcome: "selected", optionId: "allow" } } }) + "\n");
   const rp = await Promise.race([waitRespond("perm-strid", 5000), timeout(6000, "respond perm-strid")]);
-  check("字符串 id 响应正确路由并回灌 allow", rp.args?.[1]?.behavior === "allow", JSON.stringify(rp.args));
+  check("字符串 id 响应正确路由并回灌 allow", rp.args?.[1]?.action === "accept", JSON.stringify(rp.args));
   emitToWrapper({ type: "agent_settled" });
   const done = await promptP;
   check("轮次收束", done.result?.stopReason === "end_turn");

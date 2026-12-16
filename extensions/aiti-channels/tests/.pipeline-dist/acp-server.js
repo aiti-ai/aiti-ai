@@ -20,7 +20,7 @@
  *   session/set_mode  → 未声明 modes，容错回成功
  *   session/cancel    → 通知：打断当前轮
  * 反向请求（server → client）：session/request_permission 人闸管道——桥在收到
- *   会话的 permission_request 事件时向客户端（cc-connect）发起，IM 弹批准卡，
+ *   会话的 interaction_request 事件时向客户端（cc-connect）发起，IM 弹批准卡，
  *   响应经本连接回灌。pi 会话目前无审批事件（pi SDK 无审批闸），管道先行就位。
  * 客户端能力声明 fs/terminal 均 false（cc-connect 实测如此），不涉及 fs/terminal 反向请求。
  */
@@ -28,8 +28,10 @@ import * as net from "node:net";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { homedir, platform } from "node:os";
+import { extDir, extensionsRoot, prodWebRoot } from "@aiti-ai/ext-shared/paths";
 import { createHash } from "node:crypto";
 import * as bridge from "./acp-bridge.js";
+import { readConfigFile } from "./config.js";
 export const ACP_PROTOCOL_VERSION = 1;
 export const ACP_AGENT_INFO = { name: "aiti-piweb", title: "AITI Agent (pi-web)", version: bridge.ACP_BRIDGE_VERSION };
 const IS_WIN = platform() === "win32";
@@ -39,14 +41,70 @@ const IS_WIN = platform() === "win32";
  *  registry resolution to fallbacks. index.ts calls setDataDir() at load;
  *  before that the conventional cache layout applies. */
 let _dataDir = "";
-export function setDataDir(d) { _dataDir = d || ""; }
+export function setDataDir(d) {
+    _dataDir = d || "";
+    // Keep the session registry on the same root as the sockets (see
+    // acp-bridge.setRegistryDir: a split manager-module copy used to disagree).
+    bridge.setRegistryDir(_dataDir);
+}
 function dataDir() {
-    return _dataDir || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "cache");
+    return _dataDir || extDir("aiti-channels").cache;
 }
 let _configPath = "";
 export function setConfigPath(p) { _configPath = p || ""; }
 function configPath() {
     return _configPath || path.join(homedir(), ".config", "cc-connect.toml");
+}
+/**
+ * Per-project model preference for `cwd`, read back from the cc-connect config.toml —
+ * the same file the `model-pref-set` route edits surgically (an `model = "…"` line in the
+ * project's block). Read-only; returns null when the project or the model line is absent.
+ */
+export function readSessionModelPref(cwd) {
+    let raw = "";
+    try {
+        raw = fs.readFileSync(configPath(), "utf8");
+    }
+    catch {
+        return null;
+    }
+    if (!raw.trim() || !cwd)
+        return null;
+    const unquote = (v) => {
+        const t = v.trim();
+        if (t.length >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))) {
+            try {
+                return JSON.parse(t);
+            }
+            catch {
+                return t.slice(1, -1);
+            }
+        }
+        return t;
+    };
+    // Walk [[projects]] blocks; a block spans until the next block header. Dotted
+    // single-bracket sub-tables ([projects.agent.options]) stay inside the block,
+    // matching where model-pref-set may insert the model line.
+    let inProjects = false, blockMatches = false, model = null;
+    for (const line of raw.split("\n")) {
+        if (/^\s*\[\[projects/.test(line)) {
+            if (blockMatches)
+                return model;
+            inProjects = true;
+            blockMatches = false;
+            model = null;
+            continue;
+        }
+        if (!inProjects)
+            continue;
+        const wd = /^\s*work_dir\s*=\s*(.+?)\s*$/.exec(line);
+        if (wd)
+            blockMatches = unquote(wd[1]) === cwd;
+        const mo = /^\s*model\s*=\s*(.+?)\s*$/.exec(line);
+        if (mo && blockMatches && model === null)
+            model = unquote(mo[1]);
+    }
+    return blockMatches ? model : null;
 }
 /** Per-cwd session model/thinking preferences (same defaults as the wizard model picker).
  *  state-layer file (user intent — survives cache clears); index.ts injects the
@@ -71,9 +129,18 @@ function projectAgentOptsFor(cwd, configPath) {
     catch { /* config unreadable → no opts */ }
     return undefined;
 }
-/** 连接器稳定路径：部署后固定在 prod 扩展目录（config.toml cmd 用；cc-connect 与 dev/prod 共享） */
+/**
+ * Connector binary path passed to cc-connect's config.toml.
+ *
+ * Resolved from the active extension layer (so an isolated instance uses its own copy), with
+ * the production layer as a fallback: the connector is shared by dev and prod, and a dev
+ * instance that was not deployed with bin/ must still find the production copy.
+ */
 export function connectorBin() {
-    return path.join(homedir(), ".pi", "web", "extensions", "aiti-channels", "bin", "aiti-acp-connector.mjs");
+    const active = path.join(extensionsRoot(), "aiti-channels", "bin", "aiti-acp-connector.mjs");
+    if (fs.existsSync(active))
+        return active;
+    return path.join(prodWebRoot(), "extensions", "aiti-channels", "bin", "aiti-acp-connector.mjs");
 }
 /**
  * ACP 传输端点。Windows 走命名管（`\\.\pipe\aiti-channels-acp-<dataDir摘要>-<id>`——Node/libuv
@@ -149,7 +216,7 @@ export function primaryEndpoint(instanceId) {
 function probeConnect(ep) {
     return new Promise((resolve) => {
         const c = ep.transport === "tcp"
-            ? net.connect({ host: "127.0.0.1", port: ep.port })
+            ? net.connect({ host: "127.0.0.1", port: ep.port ?? 0 })
             : net.connect(ep.socket);
         const done = (v) => { try {
             c.destroy();
@@ -267,6 +334,34 @@ class AcpConnection {
             return null;
         }
     }
+    /**
+     * ACP configOptions for a session: `model` + `thought_level` (the two ids
+     * cc-connect maps onto ModelSwitcher / ReasoningEffortSwitcher). Values are
+     * prefixed `provider/modelId`; the current value is the explicit pick, else the
+     * live session's state, else the pi-web default.
+     */
+    async configOptions(sid, preferModel, preferThinking) {
+        let meta = null;
+        try {
+            meta = await bridge.piMeta(this.lastCwd || process.cwd());
+        }
+        catch { /* degrade: no options */ }
+        if (!meta)
+            return [];
+        const live = await bridge.sessionState(sid);
+        const currentModel = preferModel || live?.model || meta.defaults.model || "";
+        const currentThinking = preferThinking || live?.thinkingLevel || meta.defaults.thinkingLevel || "";
+        const modelOpts = meta.models.map((m) => ({
+            value: m.value,
+            name: m.name,
+            ...(m.description ? { description: m.description } : {}),
+        }));
+        const levels = meta.thinkingLevels.length ? meta.thinkingLevels : ["off", "low", "medium", "high"];
+        return [
+            { type: "select", id: "model", name: "Model", currentValue: currentModel, options: modelOpts },
+            { type: "select", id: "thought_level", name: "Reasoning", currentValue: currentThinking, options: levels.map((v) => ({ value: v, name: v })) },
+        ];
+    }
     async handleLine(line) {
         let msg;
         try {
@@ -296,38 +391,107 @@ class AcpConnection {
         try {
             switch (method) {
                 case "initialize": {
+                    // Model catalogue rides on `_meta` so a client can render /model without
+                    // creating a session (no side effects). Failures degrade to no `_meta`.
+                    const cwdHint = this.lastCwd
+                        || String(p.cwd || "")
+                        || process.cwd();
+                    let piMeta;
+                    try {
+                        piMeta = await bridge.piMeta(cwdHint);
+                    }
+                    catch (e) {
+                        console.log("[aiti-channels][acp] initialize: pi meta unavailable:", e instanceof Error ? e.message : e);
+                    }
                     this.respond(id, {
                         protocolVersion: ACP_PROTOCOL_VERSION,
-                        agentCapabilities: { loadSession: true, sessionCapabilities: {} },
+                        agentCapabilities: {
+                            loadSession: true,
+                            // list/resume are implemented below; advertising them lets standard
+                            // ACP clients (cc-connect's generic acp agent) use them too.
+                            sessionCapabilities: { list: {}, resume: {} },
+                        },
                         agentInfo: ACP_AGENT_INFO,
+                        ...(piMeta ? { _meta: { pi: piMeta } } : {}),
                     });
+                    break;
+                }
+                case "session/list": {
+                    const cwd = p.cwd ? String(p.cwd) : undefined;
+                    const sessions = await bridge.listPiSessions(cwd ? { cwd } : undefined);
+                    this.respond(id, { sessions });
                     break;
                 }
                 case "session/new": {
                     const cwd = String(p.cwd || "");
-                    // per-project agent options from TOML (canonical — cc-connect config.toml
-                    // [projects.agent.options]: model, backend, thinking)
+                    this.lastCwd = cwd;
+                    // Model/thinking priority: client `_meta` (an IM /model switch) > project
+                    // TOML defaults. Both are optional; the pi-web defaults apply otherwise.
+                    const meta = sessionMeta(p._meta);
                     const agentOpts = projectAgentOptsFor(cwd, configPath());
-                    const runtime = await bridge.createSession(cwd, agentOpts ? {
-                        ...(agentOpts.backend ? { backend: agentOpts.backend } : {}),
-                        ...(agentOpts.model ? (() => {
-                            if (agentOpts.model.includes("/")) {
-                                const [provider, ...rest] = agentOpts.model.split("/");
-                                return { initialModel: { provider, modelId: rest.join("/") } };
-                            }
-                            return { initialModel: { provider: "", modelId: agentOpts.model } };
-                        })() : {}),
-                        ...(agentOpts.thinking ? { thinkingLevel: agentOpts.thinking } : {}),
-                    } : undefined);
-                    console.log(`[aiti-channels][acp] session/new ${this.instanceId}: acp=${runtime.info.acpSessionId.slice(0, 8)} pi=${runtime.info.piSessionId.slice(0, 12)} cwd=${cwd}`);
-                    this.respond(id, { sessionId: runtime.info.acpSessionId });
+                    const modelRef = meta.model || agentOpts?.model;
+                    const thinking = meta.thinkingLevel || agentOpts?.thinking;
+                    const runtime = await bridge.createSession(cwd, {
+                        ...(agentOpts?.backend ? { backend: agentOpts.backend } : {}),
+                        ...(modelRef ? { initialModel: parseModelRef(modelRef) } : {}),
+                        ...(thinking ? { thinkingLevel: thinking } : {}),
+                    });
+                    // The ACP-facing id IS the pi session id: cc-connect stores it as its
+                    // AgentSessionID, so /list, /switch and the pi-web UI agree on one id.
+                    const sid = runtime.info.piSessionId;
+                    console.log(`[aiti-channels][acp] session/new ${this.instanceId}: acp=${runtime.info.acpSessionId.slice(0, 8)} pi=${sid.slice(0, 12)} cwd=${cwd}`);
+                    this.respond(id, { sessionId: sid, configOptions: await this.configOptions(sid, modelRef, thinking) });
                     break;
                 }
-                case "session/load": {
+                case "session/load":
+                case "session/resume": {
                     const sid = String(p.sessionId || "");
-                    const runtime = await bridge.reattach(sid);
-                    console.log(`[aiti-channels][acp] session/load ${this.instanceId}: acp=${sid.slice(0, 8)} pi=${runtime.info.piSessionId.slice(0, 12)}`);
-                    this.respond(id, { sessionId: runtime.info.acpSessionId });
+                    const cwd = p.cwd ? String(p.cwd) : undefined;
+                    if (cwd)
+                        this.lastCwd = cwd;
+                    const meta = sessionMeta(p._meta);
+                    const runtime = await bridge.reattach(sid, cwd);
+                    if (meta.model || meta.thinkingLevel) {
+                        await bridge.applyOptions(runtime.info.piSessionId, { model: meta.model, thinkingLevel: meta.thinkingLevel });
+                    }
+                    console.log(`[aiti-channels][acp] session/${method.split("/")[1]} ${this.instanceId}: in=${sid.slice(0, 8)} pi=${runtime.info.piSessionId.slice(0, 12)}`);
+                    this.respond(id, {
+                        sessionId: runtime.info.piSessionId,
+                        configOptions: await this.configOptions(runtime.info.piSessionId, meta.model, meta.thinkingLevel),
+                    });
+                    break;
+                }
+                case "session/set_config_option": {
+                    const sid = String(p.sessionId || "");
+                    const configId = String(p.configId || p.config_id || "");
+                    const value = String(p.value ?? "");
+                    if (!sid) {
+                        this.respondError(id, -32602, "session/set_config_option: sessionId required");
+                        break;
+                    }
+                    if (configId === "model") {
+                        if (!/\//.test(value)) {
+                            this.respondError(id, -32602, `model value must be provider/modelId: ${value}`);
+                            break;
+                        }
+                        const r = await bridge.applyOptions(sid, { model: value });
+                        if (!r.model) {
+                            this.respondError(id, -32000, `model not applied: ${value}`);
+                            break;
+                        }
+                    }
+                    else if (configId === "thought_level") {
+                        const r = await bridge.applyOptions(sid, { thinkingLevel: value });
+                        if (!r.thinkingLevel) {
+                            this.respondError(id, -32000, `thought_level not applied: ${value}`);
+                            break;
+                        }
+                    }
+                    else {
+                        this.respondError(id, -32602, `unknown configId: ${configId}`);
+                        break;
+                    }
+                    this.respond(id, { configOptions: await this.configOptions(sid) });
                     break;
                 }
                 case "session/prompt": {
@@ -338,13 +502,66 @@ class AcpConnection {
                         this.respondError(id, -32602, "empty prompt");
                         break;
                     }
+                    // Native commands that pi implements as RPC commands, not prompts.
+                    if (/^\/(compact|compress)\s*$/.test(text.trim())) {
+                        const ok = await bridge.compact(sid);
+                        if (!ok) {
+                            this.respondError(id, -32000, "no live session to compact");
+                            break;
+                        }
+                        this.respond(id, { stopReason: "end_turn" });
+                        break;
+                    }
                     const r = await bridge.prompt(sid, text, this.emitFor(sid), (toolCall) => this.requestPermission(sid, toolCall));
-                    this.respond(id, { stopReason: r.stopReason });
+                    if (r.queued) {
+                        // Busy: the message is parked in pi's followUp queue. Report it as a
+                        // completed turn with `_meta.queued` so the IM client replies
+                        // "queued" instead of surfacing a JSON-RPC error.
+                        this.respond(id, { stopReason: "end_turn", _meta: { queued: true, queue: r.queue } });
+                        break;
+                    }
+                    // `=== false` (not !r.queued): boolean-literal union members only narrow with strict equality here.
+                    if (r.queued === false)
+                        this.respond(id, { stopReason: r.stopReason });
+                    else
+                        this.respond(id, { stopReason: "end_turn" });
                     break;
                 }
                 case "session/set_mode": {
                     // 未声明 modes；容错回成功（cc-connect 仅在声明过 modes 时才调）
                     this.respond(id, {});
+                    break;
+                }
+                case "_pi/history": {
+                    const sid = String(p.sessionId || "");
+                    const messages = await bridge.history(sid, Number(p.limit) || 0);
+                    if (!messages) {
+                        this.respondError(id, -32000, `unknown session: ${sid}`);
+                        break;
+                    }
+                    this.respond(id, { messages });
+                    break;
+                }
+                case "_pi/skills": {
+                    const sid = String(p.sessionId || "");
+                    this.respond(id, { skills: await bridge.skills(sid) });
+                    break;
+                }
+                case "_pi/memory": {
+                    const cwd = String(p.cwd || "") || this.lastCwd || "";
+                    this.respond(id, bridge.memoryPaths(cwd));
+                    break;
+                }
+                case "_pi/meta": {
+                    const cwd = String(p.cwd || "") || this.lastCwd || process.cwd();
+                    const meta = await bridge.piMeta(cwd);
+                    this.respond(id, { models: meta.models, thinkingLevels: meta.thinkingLevels, defaults: meta.defaults });
+                    break;
+                }
+                case "_pi/queue": {
+                    const sid = String(p.sessionId || "");
+                    const r = await bridge.queue(sid, { ...p, action: String(p.action || "list") });
+                    this.respond(id, r);
                     break;
                 }
                 default:
@@ -355,7 +572,10 @@ class AcpConnection {
         catch (e) {
             const message = e instanceof Error ? e.message : String(e);
             console.error(`[aiti-channels][acp] ${method} 失败:`, message);
-            this.respondError(id, -32000, message);
+            // Never leak pi's raw RPC wording ("Agent is already processing…") to the
+            // chat: the busy case is handled in bridge.prompt, anything left is a real
+            // failure with a neutral message.
+            this.respondError(id, -32000, humanError(message));
         }
     }
 }
@@ -377,6 +597,41 @@ function promptText(blocks) {
         }
     }
     return parts.join("\n").trim();
+}
+/** Client `_meta` on session/new|load: the IM-side model / thinking pick. */
+function sessionMeta(meta) {
+    if (!meta || typeof meta !== "object")
+        return {};
+    const o = meta;
+    const out = {};
+    const model = typeof o.model === "string" ? o.model.trim() : "";
+    if (model && model.includes("/"))
+        out.model = model;
+    const thinking = typeof o.thinkingLevel === "string" ? o.thinkingLevel.trim() : "";
+    if (thinking)
+        out.thinkingLevel = thinking;
+    return out;
+}
+/** "provider/modelId" → createSession's initialModel shape (provider never has '/'). */
+function parseModelRef(ref) {
+    const i = ref.indexOf("/");
+    if (i <= 0)
+        return { provider: "", modelId: ref };
+    return { provider: ref.slice(0, i), modelId: ref.slice(i + 1) };
+}
+/** Neutral, actionable text for -32000: pi's raw RPC wording never reaches a chat. */
+function humanError(msg) {
+    if (/already processing|streamingBehavior/i.test(msg))
+        return "会话正在运行，消息未送达（可重发或 /queue 查看队列）";
+    if (/unknown session/i.test(msg))
+        return msg;
+    if (/__piChannelsSessionIndex|__piLocalSessionFactory/.test(msg))
+        return "pi-web 未就绪（需重启 pi-web 使桥接宿主缝生效）";
+    if (/cwd 不存在/.test(msg))
+        return msg;
+    if (/ECONNREFUSED|no such file or directory/i.test(msg))
+        return "pi-web 会话不可达";
+    return msg;
 }
 // ---------------------------------------------------------------------------
 // server 生命周期（globalThis 单例——reload 复用，socket 不中断）
@@ -424,7 +679,13 @@ async function listenLegacy(instanceId, ep) {
         return { ep, server: null };
     }
     if (!pipe) {
-        fs.mkdirSync(path.dirname(sockPath), { recursive: true });
+        fs.mkdirSync(path.dirname(sockPath), { recursive: true, mode: 0o700 });
+        // The ACP protocol surface has no auth: the directory and socket permissions are
+        // the only local gate. Tighten a directory created by an older build as well.
+        try {
+            fs.chmodSync(path.dirname(sockPath), 0o700);
+        }
+        catch { /* best effort */ }
         try {
             fs.unlinkSync(sockPath);
         }
@@ -444,7 +705,18 @@ async function listenLegacy(instanceId, ep) {
                 else
                     reject(e);
             });
-            server.listen(sockPath, () => resolve());
+            server.listen(sockPath, () => {
+                // Owner-only socket (default would be 0775, letting any local user drive the
+                // sessions). Same rule as pi-web-bridge's TUI socket; Windows named pipes
+                // already isolate by ACL.
+                if (!pipe) {
+                    try {
+                        fs.chmodSync(sockPath, 0o600);
+                    }
+                    catch { /* best effort */ }
+                }
+                resolve();
+            });
         };
         tryListen(1);
     });

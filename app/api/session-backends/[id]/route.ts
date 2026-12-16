@@ -130,15 +130,6 @@ export async function POST(req: Request, ctx: Params) {
         if (!handle.getCommands) throw new UnsupportedCapabilityError("getCommands", handle.source);
         return NextResponse.json({ success: true, data: await handle.getCommands() });
       }
-      case "permission_response": {
-        if (!handle.respondPermission) throw new UnsupportedCapabilityError("respondPermission", handle.source);
-        const ok = await handle.respondPermission(String(body.requestId ?? ""), {
-          behavior: body.behavior === "allow" ? "allow" : "deny",
-          ...(body.updatedInput ? { updatedInput: body.updatedInput as Record<string, unknown> } : {}),
-          ...(typeof body.message === "string" ? { message: body.message } : {}),
-        });
-        return NextResponse.json({ success: ok });
-      }
       case "get_usage": {
         if (!handle.getUsage) throw new UnsupportedCapabilityError("getUsage", handle.source);
         return NextResponse.json({ success: true, data: (await handle.getUsage()) ?? null });

@@ -5,6 +5,7 @@
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
     "./agent-accounts": "./agent-accounts.ts",
+    "./agent-capabilities": "./agent-capabilities.ts",
     "./agent-interaction": "./agent-interaction.ts",
     "./agent-spawn-env": "./agent-spawn-env.ts",
     "./aiti-editor-inject": "./aiti-editor-inject.mjs",

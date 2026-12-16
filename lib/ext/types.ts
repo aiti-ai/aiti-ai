@@ -78,6 +78,8 @@ export interface ExtSessionProviderRegistration {
   label: string;
   /** Capability ceiling declaration (fail-loud contract; the UI shows/hides controls based on it). */
   maxCapabilities: import("../session/types.ts").SessionCapabilities;
+  /** Capabilities gated behind a probe/feature (documentation only; not enforced). */
+  capabilityGates?: readonly import("../session/providers.ts").SessionCapabilityGate[];
   /**
    * Capabilities that hold before the session starts (state route's cold/placeholder branch).
    * Narrower than maxCapabilities by design — only protocol-level surfaces such as
@@ -855,8 +857,8 @@ export interface SessionRequestPayload {
   requestId: string;
   kind: string;
   /** Protocol event family (respond dispatch key). */
-  family: "interaction" | "permission" | "provider_headers";
-  /** Source capability name (metadata: respondInteraction / respondPermission / respondProviderHeaders). */
+  family: "interaction" | "provider_headers";
+  /** Source capability name (metadata: respondInteraction / respondProviderHeaders). */
   capability: string;
   toolName?: string;
   prompt?: string;

@@ -211,7 +211,6 @@ const CODEX_CAPABILITIES: SessionCapabilitiesLike = {
   navigateTree: false,
   deleteSession: false,
   getCommands: false,
-  respondPermission: false,
   getUsage: true,
   // 目录 = 内置 codex 常用模型 + pi 目录（临时状态文件引导，见 ext-model-state.ts）
   listModels: true,

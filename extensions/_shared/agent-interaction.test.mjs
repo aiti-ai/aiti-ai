@@ -158,6 +158,19 @@ test("ledger.failPending: turn settlement/process death → one interaction_expi
   assert.equal(events.length, 1);
 });
 
+test("ledger.expire: one ask settled by timeout/peer → trace + interaction_expired, others untouched", () => {
+  const { ledger, events, notes } = mkLedger();
+  const a = ledger.open({ kind: "tool_auth", toolName: "Bash" });
+  const b = ledger.open({ kind: "tool_auth", toolName: "Write" });
+  events.length = 0;
+  assert.equal(ledger.expire(a, "turn_end"), true);
+  assert.deepEqual(events, [{ type: "interaction_expired", requestId: a, reason: "turn_end" }]);
+  assert.deepEqual(ledger.pending().map((p) => p.requestId), [b]);
+  assert.equal(notes.at(-1).decision, "cancelled");
+  assert.equal(ledger.expire(a, "turn_end"), false, "already expired → idempotent");
+  assert.equal(events.length, 1);
+});
+
 test("ledger sidecar: with sidecarFile given it persists and reads back across instances; without, silent degradation", () => {
   const dir = mkdtempSync(join(tmpdir(), "aiti-ia-"));
   const file = join(dir, "interactions", "qodercn_s1.json");
