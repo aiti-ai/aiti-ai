@@ -24,6 +24,7 @@ import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "./vendor/pi-cmd-log/src/config.ts";
 import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
 import { createFollowManager, type FollowManager } from "./follow.ts";
+import { DEFAULT_LONG_MS, LONG_MS_ENV, lookupTiming, resolveLongMs, saveLongMs } from "./timing.ts";
 
 const DEFAULT_WINDOW = 262144; // 256 KiB per output request
 const MAX_WINDOW = 4 * 1024 * 1024;
@@ -441,7 +442,7 @@ export default {
       const params: URLSearchParams = ctx?.searchParams ?? new URL(req.url).searchParams;
       // GET-only surface, except the capture-command settings write and the
       // follow subscribe/unsubscribe of the follow window.
-      const postAllowed = req.method === "POST" && ["capture-commands", "follow", "unfollow"].includes(p[0]);
+      const postAllowed = req.method === "POST" && ["capture-commands", "follow", "unfollow", "timing"].includes(p[0]);
       if (req.method !== "GET" && !postAllowed) return json({ ok: false, error: "method not allowed" }, 405);
 
       // POST /follow {session,toolCallId,cmd} → watch this command's on-disk
@@ -548,6 +549,29 @@ export default {
           disabled: cfg.disabledCommands,
           effective: [...BUILTIN_CAPTURE_COMMANDS, ...cfg.extraCommands].filter((name) => !disabled.has(name)),
         });
+      }
+      // ---------- long-command timing (chat card estimate + dock settings card) ----------
+      // POST /timing {cmd,cwd} → long-run stats for that command; GET/POST
+      // /timing/config → the 20s threshold (env > timing.json > default).
+      if (p[0] === "timing") {
+        const configDir = String(ctx?.configDir ?? "");
+        if (p[1] === "config") {
+          if (req.method === "POST") {
+            const body = await req.json().catch(() => null) as { longMs?: unknown } | null;
+            try {
+              return json({ ok: true, ...saveLongMs(configDir, body?.longMs), defaultMs: DEFAULT_LONG_MS, envVar: LONG_MS_ENV });
+            } catch {
+              return json({ ok: false, error: "invalid-long-ms" }, 400);
+            }
+          }
+          return json({ ok: true, ...resolveLongMs(configDir), defaultMs: DEFAULT_LONG_MS, envVar: LONG_MS_ENV });
+        }
+        if (req.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+        const body = await req.json().catch(() => null) as { cmd?: unknown; cwd?: unknown } | null;
+        const command = typeof body?.cmd === "string" ? body.cmd : "";
+        if (!command.trim()) return json({ ok: false, error: "cmd required" }, 400);
+        const cwd = typeof body?.cwd === "string" ? body.cwd : undefined;
+        return json({ ok: true, ...(await lookupTiming({ configDir, cwd, command })) });
       }
       if (p[0] === "output") {
         const session = safeSessionId(params.get("session") ?? "");
