@@ -1988,6 +1988,7 @@ export default {
       description: "Executable used for legacy conversions (.doc→.docx/.pdf, .xls→.xlsx, .ppt→.pptx)", group: "Conversion" },
     { id: "editor.binary", label: "Binary file viewing", description: "Render images/video/audio/PDF via registered providers (turn off to fall back to the core viewer)", default: true },
     { id: "editor.mdPreviewSmart", label: "Markdown preview smart click", description: "Click a paragraph/heading/code line in the preview to open the action card (copy/quote/new session/file/link); quotes include @file#line. Requires aiti-msg-smart.", default: true },
+    { id: "notes.enabled", label: "Media notes", description: "Annotate images and files (pins, boxes, timestamps, line ranges) and hand the numbered notes back to the chat composer", default: true },
   ],
   server: {
     startup(ctx: any) {

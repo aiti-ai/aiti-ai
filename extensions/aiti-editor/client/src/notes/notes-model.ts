@@ -71,7 +71,7 @@ function readDraft(key: string): MediaNote[] {
       const n = row as Record<string, unknown>;
       if (typeof n.id !== "string" || typeof n.text !== "string" || !isAnchor(n.anchor)) return [];
       return [{ id: n.id, n: 0, anchor: n.anchor, text: n.text }];
-    }).map((note, index) => ({ ...note, n: index + 1 }));
+    }).slice(0, NOTES_TOTAL_MAX).map((note, index) => ({ ...note, n: index + 1 }));
   } catch {
     return [];
   }
@@ -140,7 +140,9 @@ export function useMediaNotes(identity: string): MediaNotesState {
   // A draft belongs to the identity it was read for: after a switch, the old notes are never
   // written under the new key (the read below supplies the new identity's notes instead).
   const notes = draft.key === key ? draft.notes : readDraft(key);
-  const write = (notes: MediaNote[]) => setDraft({ key, notes });
+  // Functional updates: two edits batched into one render must not lose the first.
+  const mutate = (change: (current: MediaNote[]) => MediaNote[]) =>
+    setDraft((prev) => ({ key, notes: change(prev.key === key ? prev.notes : readDraft(key)) }));
 
   useEffect(() => {
     if (draft.key === key) writeDraft(key, draft.notes);
@@ -151,12 +153,14 @@ export function useMediaNotes(identity: string): MediaNotesState {
     add: (anchor, text = "") => {
       if (notes.length >= NOTES_TOTAL_MAX) return null;
       const id = nextNoteId();
-      write(appendNote(notes, anchor, text.trim() || " ", id));
+      mutate((current) => current.length >= NOTES_TOTAL_MAX
+        ? current
+        : appendNote(current, anchor, text.trim() || " ", id));
       return id;
     },
-    edit: (id, text) => write(updateNote(notes, id, text)),
-    remove: (id) => write(removeNote(notes, id)),
-    clear: () => write([]),
+    edit: (id, text) => mutate((current) => updateNote(current, id, text)),
+    remove: (id) => mutate((current) => removeNote(current, id)),
+    clear: () => mutate(() => []),
     delivery,
     setDelivery: (value) => { setDeliveryState(value); writeDelivery(value); }
   };

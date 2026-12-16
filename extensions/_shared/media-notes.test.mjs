@@ -58,14 +58,13 @@ test("renumber: 1..n and keeps identity when already numbered", () => {
   assert.equal(stable[0].n, 1);
 });
 
-test("appendNote: numbers, caps, rejects empty, truncates", () => {
+test("appendNote: numbers, caps, keeps blank rows, truncates", () => {
   let notes = [];
   notes = appendNote(notes, { kind: "plain" }, "", "a");
-  assert.equal(notes.length, 0);
-  notes = appendNote(notes, { kind: "plain" }, " first ", "a");
-  notes = appendNote(notes, { kind: "plain" }, "second", "b");
+  assert.equal(notes.length, 1);
+  notes = appendNote(notes, { kind: "plain" }, " first ", "b");
   assert.deepEqual(notes.map((n) => n.n), [1, 2]);
-  assert.equal(notes[0].text, " first ");
+  assert.equal(notes[1].text, " first ");
 
   const long = appendNote([], { kind: "plain" }, "x".repeat(NOTE_TEXT_MAX + 50), "c");
   assert.equal(long[0].text.length, NOTE_TEXT_MAX);

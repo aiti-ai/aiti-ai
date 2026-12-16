@@ -121,6 +121,18 @@ export function appendText(text: string): boolean {
   return true;
 }
 
+/** getFeatures(): effective extension feature state (declared defaults applied). */
+export function getFeatures(): Record<string, unknown> {
+  const fn = _ctx?.getFeatures as (() => Record<string, unknown>) | undefined;
+  return fn ? fn() : {};
+}
+
+/** onFeatureChange(cb): subscribe to extman feature toggles; returns the unsubscribe. */
+export function onFeatureChange(cb: () => void): () => void {
+  const fn = _ctx?.onFeatureChange as ((cb: () => void) => () => void) | undefined;
+  return fn ? fn(cb) : () => {};
+}
+
 /** t(key, params?)：扩展 i18n 翻译（index.ts ui.i18n 里的词条）。 */
 export function t(key: string, params?: Record<string, unknown>): string {
   const fn = _ctx?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined;

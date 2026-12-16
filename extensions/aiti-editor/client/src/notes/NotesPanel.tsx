@@ -16,6 +16,7 @@ export type NotesPanelProps = {
   onRemove: (id: string) => void;
   onClear: () => void;
   onSend: () => void;
+  onClose?: () => void;
   onAdd?: () => void;
   delivery: NotesDelivery;
   onDelivery: (value: NotesDelivery) => void;
@@ -31,7 +32,7 @@ export type NotesPanelProps = {
 };
 
 export function NotesPanel(props: NotesPanelProps) {
-  const { notes, activeId, onActivate, onEdit, onRemove, onClear, onSend, onAdd,
+  const { notes, activeId, onActivate, onEdit, onRemove, onClear, onSend, onAdd, onClose,
     delivery, onDelivery, showDelivery = true, canSend, sending, hint, uiFg, uiBg, uiBorder, isDark } = props;
   const listRef = useRef<HTMLDivElement | null>(null);
   const prevIds = useRef<Set<string>>(new Set(notes.map((n) => n.id)));
@@ -76,6 +77,7 @@ export function NotesPanel(props: NotesPanelProps) {
         <span style={{ flex: 1 }} />
         {onAdd ? small(t("添加"), onAdd) : null}
         {notes.length > 0 ? small(t("清空"), onClear, { danger: true }) : null}
+        {onClose ? small("×", onClose) : null}
       </div>
 
       <div ref={listRef} style={{ flex: 1, minHeight: 40, overflow: "auto", display: "flex",
