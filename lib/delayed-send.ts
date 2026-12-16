@@ -43,6 +43,15 @@ export function formatCompactTarget(ms: number, now = Date.now()): string {
   return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/** First local weekday (Mon-Fri) at or after `ms`, keeping the same clock time. */
+export function nextWeekdayTime(ms: number): number {
+  const d = new Date(ms);
+  const day = d.getDay();
+  if (day >= 1 && day <= 5) return ms;
+  d.setDate(d.getDate() + (day === 6 ? 2 : 1));
+  return d.getTime();
+}
+
 /** Clamp one countdown field to a non-negative integer (empty / invalid = 0). */
 export function clampCountdownPart(value: string | number, max: number): number {
   const n = typeof value === "number" ? value : Number.parseInt(String(value).trim(), 10);

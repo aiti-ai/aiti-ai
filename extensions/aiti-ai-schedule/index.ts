@@ -680,8 +680,12 @@ export default {
           const err = validatePlanInput(merged);
           if (err) return json({ ok: false, error: err }, 400);
           const putTrigger = sanitizeTrigger(merged); // merged without a trigger field = undefined (keep current); explicit null/none = clear
+          // The schedule UI serializes anchored specs back to plain text; keep the stored
+          // anchored schedule when the round-tripped expression is semantically unchanged.
+          const oldFp = scheduleFingerprint(plan.schedule);
+          const keepAnchoredSchedule = b?.schedule !== undefined && oldFp !== null && oldFp === scheduleFingerprint(b.schedule);
           Object.assign(plan, {
-            name: String(merged.name).slice(0, 100), schedule: merged.schedule, prompt: String(merged.prompt || ""),
+            name: String(merged.name).slice(0, 100), schedule: keepAnchoredSchedule ? plan.schedule : merged.schedule, prompt: String(merged.prompt || ""),
             cwd: merged.cwd ? String(merged.cwd) : undefined, model: merged.model ? String(merged.model) : undefined,
             backend: merged.backend ? String(merged.backend) : undefined,
             detach: typeof merged.detach === "boolean" ? merged.detach : undefined,
@@ -919,6 +923,18 @@ function sanitizeDelivery(b: any): Pick<Plan, "cc" | "mailTo" | "sendOn"> {
     out.sendOn = ["ok", "error", "all"].includes(b.sendOn) ? b.sendOn : "all";
   }
   return out;
+}
+
+/** Schedule fingerprint ignoring startAt/tz so a plain-text UI round-trip still matches the original anchored spec. */
+function scheduleFingerprint(raw: unknown): string | null {
+  const specs = parseSchedules(raw);
+  if (!specs) return null;
+  return JSON.stringify(specs.map((s) => {
+    const core: Record<string, unknown> = { ...(s as unknown as Record<string, unknown>) };
+    delete core.startAt;
+    delete core.tz;
+    return core;
+  }));
 }
 
 /**
