@@ -120,7 +120,10 @@ function transpileNextConfig(appDir) {
   const r = spawnSync(join(REPO, "node_modules", ".bin", OS === "win32" ? "esbuild.cmd" : "esbuild"),
     [configTs, "--outfile=" + outfile, "--format=esm", "--platform=node", "--target=node20", "--log-level=error"],
     { encoding: "utf8", windowsHide: true });
-  if (r.status !== 0) throw new Error(`next.config.ts transpile failed: ${(r.stderr || r.stdout || "").trim().slice(-300)}`);
+  if (r.status !== 0 || r.error) {
+    const why = r.error?.message || (r.signal ? `killed by signal ${r.signal}` : (r.stderr || r.stdout || "").trim().slice(-300));
+    throw new Error(`next.config.ts transpile failed: ${why}`);
+  }
   rmSync(configTs);
   console.log("[release] next.config: next.config.ts → next.config.mjs (serve needs no SWC)");
 }

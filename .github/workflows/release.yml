@@ -234,6 +234,11 @@ jobs:
           name: package-lock
           path: lock
 
+      # The archive script transpiles next.config.ts with the checkout's esbuild —
+      # the job has no node_modules (no npm ci), so install the one dependency it needs.
+      - name: Install esbuild for the archive script
+        run: npm install esbuild --no-save --no-audit --no-fund --loglevel=error
+
       - name: Build universal release archive
         shell: bash
         env:
