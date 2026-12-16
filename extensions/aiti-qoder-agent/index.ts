@@ -3411,6 +3411,11 @@ const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
   priority: 20, // 高于通用 CC 族驱动的 10：同 agentKey 时优先由本扩展认领
   // 该二进制的实际能力表（steer 只在探针 pass 时开放；宿主按它门控按钮/降级）
   maxCapabilities: { ...qoderCapabilitiesFor(bin), gateway: "env-restart" as const },
+  // Runtime gates (display/docs only, never used for decisions): the probe record decides each bit; this explains why one may be unavailable.
+  capabilityGates: [
+    { key: "steer", reason: "运行中注入需 ACP 实跑探针通过", probe: "steer-probe-acp" },
+    { key: "compact", reason: "CLI 拒绝 /compact 时关闭", probe: "compact-probe" },
+  ] as const,
   // Protocol-level surface available before the session starts: the mode dropdown reads this
   // on a cold/placeholder composite id (state route), so it exists before the first send.
   staticCapabilities: { setPermissionMode: true },

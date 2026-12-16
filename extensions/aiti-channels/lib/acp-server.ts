@@ -20,7 +20,7 @@
  *   session/set_mode  → 未声明 modes，容错回成功
  *   session/cancel    → 通知：打断当前轮
  * 反向请求（server → client）：session/request_permission 人闸管道——桥在收到
- *   会话的 permission_request 事件时向客户端（cc-connect）发起，IM 弹批准卡，
+ *   On a session's interaction_request event it sends a reverse request to the client (cc-connect); the IM side shows an approval card,
  *   响应经本连接回灌。pi 会话目前无审批事件（pi SDK 无审批闸），管道先行就位。
  * 客户端能力声明 fs/terminal 均 false（cc-connect 实测如此），不涉及 fs/terminal 反向请求。
  */

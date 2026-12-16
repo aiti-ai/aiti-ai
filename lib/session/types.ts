@@ -122,8 +122,6 @@ export interface SessionCapabilities {
   getCommands: boolean;
 
   // ---- Advanced capabilities (cc-connect parity) ──────────────────────────────────
-  /** Respond to an agent tool-permission request (cc-connect RespondPermission; e.g. CC's can_use_tool). */
-  respondPermission: boolean;
   /**
    * Respond to an agent interaction-primitive request (interaction_request events:
    * plan approval / question prompts). External backend adapters map their native
@@ -183,7 +181,6 @@ export const FULL_CAPABILITIES: SessionCapabilities = {
   navigateTree: true,
   deleteSession: true,
   getCommands: true,
-  respondPermission: false, // not applicable to local sessions (permissions go through the TUI/extension UI)
   respondInteraction: false, // not applicable to local sessions (interactions go through the TUI/extension UI)
   respondProviderHeaders: false, // not applicable to local sessions
   customUiResult: false,
@@ -255,21 +252,6 @@ export type HandleCommandInfo = {
   source: "extension" | "prompt" | "skill";
 };
 
-/** The user's decision on a tool-permission request (mirrors cc-connect's PermissionResult). */
-export type PermissionDecision = {
-  behavior: "allow" | "deny";
-  /** On allow, may carry corrected tool input arguments. */
-  updatedInput?: Record<string, unknown>;
-  /** Reason when denying. */
-  message?: string;
-  /**
-   * Answer precisely against the host's option table (permission_request event
-   * options[].optionId, e.g. ACP's allow_always = "always allow"). When optionId is
-   * present the handle treats it as authoritative; behavior is only fallback semantics.
-   */
-  optionId?: string;
-};
-
 /**
  * Interaction-primitive request (the unified shape of handle events with
  * type="interaction_request").
@@ -277,9 +259,10 @@ export type PermissionDecision = {
  * Interaction primitives: the agent pauses mid-turn to ask the user for a decision —
  *   - kind="plan_approval": plan approval (e.g. ExitPlanMode; plan = full plan text)
  *   - kind="ask_user": question prompts (e.g. AskUserQuestion; questions = questions + option groups)
- *   - kind="permission": tool permission (reserved; redundant alternate view of permission_request)
  *   - kind="open_url": OAuth login link (e.g. omp login; url/launchUrl fields, one-way, no answer expected)
  *   - kind="generic": anything else in free form (prompt + input only)
+ * Tool authorization is kind="tool_auth" (the extension vocabulary): it rides this same contract,
+ * and the host no longer has a separate permission family.
  * Backends map their native protocols onto this shape; the convention that consumers
  * ignore unknown kinds gracefully keeps older frontends safe.
  */
@@ -287,7 +270,7 @@ export type InteractionRequestEvent = {
   type: "interaction_request";
   /** Unique request id (addressing key for respondInteraction). */
   requestId: string;
-  kind: "plan_approval" | "ask_user" | "permission" | "open_url" | "generic";
+  kind: "plan_approval" | "ask_user" | "tool_auth" | "open_url" | "generic";
   /** Originating tool name (e.g. "ExitPlanMode" / "AskUserQuestion"). */
   toolName?: string;
   /** Request description (the agent's one-line rationale/context). */
@@ -627,12 +610,6 @@ export interface SessionHandle {
   taskList?(): Promise<{
     todos: Array<{ content: string; status: "pending" | "in_progress" | "completed"; priority?: string }>;
   }>;
-  /**
-   * Respond to a pending tool-permission request (the request behind
-   * type="permission_request" in the event stream).
-   * @capability respondPermission
-   */
-  respondPermission?(requestId: string, decision: PermissionDecision): Promise<boolean>;
   /**
    * Respond to a pending interaction-primitive request (the request behind
    * type="interaction_request" in the event stream).

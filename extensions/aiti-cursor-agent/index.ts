@@ -20,7 +20,7 @@
  *     cursor-cli-store.ts）读既往轮次，接管历史会话不再空白。
  *
  * 能力面（fail-loud）：prompt/abort/getMessages ✅；steer（CLI 无交互通道）/
- * fork/rename/compact/respondPermission ❌。权限：print 模式无审批流，工具
+ * fork/rename/compact ❌. Permissions: print mode has no approval flow, so tools
  * 访问由用户 cursor 配置决定（需要收紧时调用方经 extraArgs 传 --mode plan）。
  *
  * ⚠ Legacy backend (2026-11-26): `cursor-agent acp` is the primary Cursor backend —
@@ -126,7 +126,6 @@ const CURSOR_CAPABILITIES: SessionCapabilitiesLike = {
   getMessages: true,
   // 目录 = 内置（auto 等）+ pi 目录；切换 = 下一轮 spawn 的 --model（每轮单发进程，天然生效）
   listModels: true,
-  respondPermission: false,
   getUsage: false,
   fileAttachments: false,
   contextUsage: false,

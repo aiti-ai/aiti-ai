@@ -73,25 +73,37 @@ export function parseCimTable(out) {
 /** 找正在运行的 cc-connect 进程——按 config 路径精确匹配（多实例互不误杀）。 */
 async function findRunning(configPath) {
     if (IS_WIN) {
-        // Windows 无 ps：一次 Get-CimInstance 全表（async——红线禁 execFileSync 秒级外部程序）
-        try {
-            const out = await execFileAsync("powershell.exe", [
-                "-NoProfile", "-NonInteractive", "-Command",
-                'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }',
-            ], { timeoutMs: 15000 });
-            for (const r of parseCimTable(out)) {
-                if (!/^cc-connect(\.exe)?$/i.test(r.name))
-                    continue;
-                if (configPath && !r.cmdline.includes(configPath))
-                    continue;
-                return { pid: r.pid, cmdline: r.cmdline || r.name };
+        // Windows 无 ps：一次 Get-CimInstance 全表（async——红线禁 execFileSync 秒级外部程序）。
+        // 全表扫描偶发超时/抖动（2026-12-02 win/24 在 pi-web 内失败、独立 node 同查询 626ms 成功）
+        // —— 失败重试一次；仍失败由 probe 的 mgmt 握手权威信号兜底。
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const out = await execFileAsync("powershell.exe", [
+                    "-NoProfile", "-NonInteractive", "-Command",
+                    'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }',
+                ], {
+                    timeoutMs: 20000
+                });
+                for (const r of parseCimTable(out)) {
+                    if (!/^cc-connect(\.exe)?$/i.test(r.name))
+                        continue;
+                    if (configPath && !r.cmdline.includes(configPath))
+                        continue;
+                    return { pid: r.pid, cmdline: r.cmdline || r.name };
+                }
+                break; // query succeeded but no match — no point retrying
+            }
+            catch {
+                if (attempt === 1)
+                    return null; // both attempts failed (ignore)
             }
         }
-        catch { /* ignore */ }
         return null;
     }
     try {
-        const out = await execFileAsync("ps", ["-eo", "pid,args"], { timeoutMs: 10000 });
+        const out = await execFileAsync("ps", ["-eo", "pid,args"], {
+            timeoutMs: 10000
+        });
         for (const line of out.split("\n")) {
             const m = line.trim().match(/^(\d+)\s+(.+)$/);
             if (!m)
@@ -162,7 +174,7 @@ tcpAddr) {
                 });
             });
             req.on("error", reject);
-            req.on("timeout", () => { req.destroy(); reject(new Error("tcp api 请求超时")); });
+            req.on("timeout", () => { req.destroy(); reject(new Error("tcp api request timeout")); });
             if (bodyStr)
                 req.write(bodyStr);
             req.end();
@@ -172,7 +184,7 @@ tcpAddr) {
         // （EACCES；libuv 的 socketPath 在 win 是命名管语义）。已通过 api_addr patch（cc-connect win-api-addr
         // 分支）解锁 TCP 通道——配置 api_addr 后走上方 TCP 分支。
         if (!fs.existsSync(sockPath))
-            return reject(new Error(`api.sock 不存在：${sockPath}${IS_WIN ? "（Windows：cc-connect api 仅 AF_UNIX，Node 无法连接——已知缺口，见 windows-compat 方案 §6.1）" : ""}`));
+            return reject(new Error(`api.sock not found: ${sockPath}${IS_WIN ? " (Windows: cc-connect api is AF_UNIX only - Node cannot connect; known gap, see windows-compat plan §6.1)" : ""}`));
         const bodyStr = body === undefined ? null : JSON.stringify(body);
         const req = http.request({
             socketPath: sockPath,
@@ -198,7 +210,7 @@ tcpAddr) {
             });
         });
         req.on("error", reject);
-        req.on("timeout", () => { req.destroy(); reject(new Error("socket 请求超时")); });
+        req.on("timeout", () => { req.destroy(); reject(new Error("socket request timeout")); });
         if (bodyStr)
             req.write(bodyStr);
         req.end();
@@ -256,6 +268,8 @@ export async function status(m) {
     };
 }
 export async function probe(m) {
+    // probe() enriches status()'s result in place (version/mgmtError/pidSource);
+    // status() itself does not emit them.
     const s = await status(m);
     const mgmtPort = s.cfg?.management?.port || 9820;
     const bridgePort = s.cfg?.bridge?.port || 9810;
@@ -290,6 +304,14 @@ export async function probe(m) {
     }
     s.version = version;
     s.mgmtError = mgmtError;
+    // Authoritative liveness: the CIM full-table scan is slow and flaky inside
+    // pi-web (timeouts swallowed by findRunning's catch — 2026-12-02 win/24 the
+    // panel showed "not running" for a healthy instance). A successful
+    // management-port handshake IS the instance, regardless of process listing.
+    if (pMgmt && token && version && !s.running) {
+        s.running = true;
+        s.pidSource = "mgmt-handshake";
+    }
     return s;
 }
 export async function start(m) {
@@ -297,9 +319,52 @@ export async function start(m) {
     const config = resolveConfig(m);
     const logFile = resolveLog(m);
     if (!fs.existsSync(bin))
-        return { ok: false, error: `cc-connect 二进制不存在：${bin}` };
+        return { ok: false, error: `cc-connect binary not found: ${bin}` };
     if (await findRunning(config))
         return { ok: false, error: "cc-connect 已在运行（不重复启动）", note: "如需重启请用 restart" };
+    // Post-spawn liveness confirmation (2026-12-02: a spawn that dies instantly —
+    // bad config, missing CLI in PATH — used to report 已启动 while the instance
+    // was already gone). After launch, wait for the management port + token
+    // handshake (when a management section is configured); if it never comes up,
+    // fail with the log tail so the reason is visible in the panel.
+    const confirmLiveness = async () => {
+        const cfgFile = readConfigFile(config);
+        const mgmtPort = Number(cfgFile?.management?.port) || 0;
+        const mgmtToken = String(cfgFile?.management?.token || "");
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 1000));
+            if (!mgmtPort) {
+                // no management section: fall back to process presence
+                if (await findRunning(config))
+                    return { up: true, tail: "" };
+                continue;
+            }
+            const okUp = await tcpProbe(mgmtPort);
+            if (okUp && mgmtToken) {
+                try {
+                    const res = await fetch(`http://127.0.0.1:${mgmtPort}/api/v1/status`, {
+                        headers: { authorization: `Bearer ${mgmtToken}` },
+                        signal: AbortSignal.timeout(1500),
+                    });
+                    if (res.ok)
+                        return { up: true, tail: "" };
+                }
+                catch { /* keep waiting */ }
+            }
+            else if (okUp) {
+                return { up: true, tail: "" };
+            }
+        }
+        let tail = "";
+        try {
+            if (fs.existsSync(logFile)) {
+                tail = fs.readFileSync(logFile, "utf8").split(/\r?\n/).slice(-15).join("\n");
+            }
+        }
+        catch { /* log tail best-effort */ }
+        return { up: false, tail };
+    };
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     fs.mkdirSync(m.dataDir, { recursive: true });
     // Runner dispatch (decided once per start): systemd-run transient unit when
@@ -316,6 +381,9 @@ export async function start(m) {
             await proc.launchSystemd({ bin, config, logFile, unit, env: probe.env });
             proc.writeRuntime(m.dataDir, { runner: "systemd-run", unit, startedAt: new Date().toISOString() });
             console.log(`[aiti-channels] started via systemd-run unit ${unit} (${probe.detail})`);
+            const live = await confirmLiveness();
+            if (!live.up)
+                return { ok: false, error: `实例启动后未就绪（管理端口未监听）${live.tail ? "\n日志尾部：\n" + live.tail : ""}` };
             return { ok: true, note: `已启动（systemd 单元 ${unit}，免疫 pi-web 重启），日志 ${logFile}` };
         }
         if (probe.kind === "windows-cim") {
@@ -324,6 +392,9 @@ export async function start(m) {
             if (r.launcherPid)
                 writePidFile(m.dataDir, r.launcherPid);
             console.log(`[aiti-channels] started via Win32_Process.Create (${probe.detail})`);
+            const live = await confirmLiveness();
+            if (!live.up)
+                return { ok: false, pid: r.launcherPid, error: `实例启动后未就绪（管理端口未监听，spawn pid ${r.launcherPid ?? "?"}）${live.tail ? "\n日志尾部：\n" + live.tail : ""}` };
             return { ok: true, pid: r.launcherPid, note: `已启动（Win32_Process.Create，pid ${r.launcherPid ?? "?"}），日志 ${logFile}` };
         }
     }
@@ -333,7 +404,18 @@ export async function start(m) {
     const r = await proc.launchPlain({ bin, config, logFile, unit, env: probe.env });
     proc.writeRuntime(m.dataDir, { runner: "plain", pid: r.pid, startedAt: new Date().toISOString() });
     writePidFile(m.dataDir, r.pid);
+    const live = await confirmLiveness();
+    if (!live.up)
+        return { ok: false, pid: r.pid, error: `实例启动后未就绪（管理端口未监听）${live.tail ? "\n日志尾部：\n" + live.tail : ""}` };
     return { ok: true, pid: r.pid, note: `已启动（pid ${r.pid}，plain detached），日志 ${logFile}` };
+}
+/** Trailing path-separator trim without `/[\\/]+$/` — the regex's end-anchor
+ *  rescan is quadratic on separator-heavy inputs. */
+function trimTrailingSeparators(path) {
+    let end = path.length;
+    while (end > 0 && (path.charAt(end - 1) === "/" || path.charAt(end - 1) === "\\"))
+        end--;
+    return path.slice(0, end);
 }
 /** Instance id from its dataDir: the registry maps id→dataDir 1:1, so match
  *  back (default instance ~/.cc-connect included); unknown dirs fall back to a
@@ -343,7 +425,7 @@ function instanceIdOfDataDir(dataDir) {
         if (path.resolve(inst.dataDir) === path.resolve(dataDir))
             return inst.id;
     }
-    const base = path.basename(dataDir.replace(/[\\/]+$/, "")) || "default";
+    const base = path.basename(trimTrailingSeparators(dataDir)) || "default";
     return base.replace(/^\.cc-connect-?/i, "") || "default";
 }
 export async function stop(m) {
@@ -380,7 +462,9 @@ export async function stop(m) {
         // Windows 无 POSIX 信号（process.kill SIGTERM 实为 TerminateProcess 硬杀且不杀子进程）——
         // lessons §0.2 样板：taskkill /T /F 树杀；无优雅退出（flush 丢与否取决于上游），note 里注明
         try {
-            await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], { timeoutMs: 8000 });
+            await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+                timeoutMs: 8000
+            });
             proc.clearRuntime(m.dataDir);
             return { ok: true, note: `已树杀（pid ${pid}，Windows taskkill 强杀，无优雅退出）` };
         }
@@ -499,12 +583,33 @@ export function saveInstance(inst) {
     // operate on the RAW file list — listInstances() merges the default entry,
     // writing that merged view back would resurrect/duplicate it; drop only the
     // entry being saved (a stored default override must survive other saves)
-    const list = storedInstances().filter((i) => i.id !== inst.id);
+    const prevList = storedInstances();
+    // 幂等短路：条目已存在且持久化字段完全一致时不写盘。instances.json 的任何
+    // 写入都会触发 aiti-channels 扩展热重载（client 重挂 → 打开中的对话框被
+    // 关闭）——bootstrap 每次都会 ensureInstance，不短路的话面板流程会在
+    // 「一键准备」后凭空丢一个对话框（2026-12-05 录制流程实测）。
+    const prev = prevList.find((i) => i.id === inst.id);
+    const persisted = ["id", "name", "config", "dataDir", "bin", "logFile", "acpTcpPort", "lifecycle"];
+    if (prev) {
+        // undefined 字段 = 「不改动」：bootstrap 只带 id/config/dataDir（name 缺省），
+        // 不能因为 name undefined 就判定有变化而写盘触发热重载。
+        const same = persisted.every((k) => {
+            const nv = inst[k];
+            if (nv === undefined)
+                return true;
+            return JSON.stringify(prev[k]) === JSON.stringify(nv);
+        });
+        if (same)
+            return;
+    }
+    const list = prevList.filter((i) => i.id !== inst.id);
     if (inst.id === "default") {
         // default exists outside the registry file; store only the override fields
-        const defOnly = { id: "default", name: inst.name, config: inst.config, dataDir: inst.dataDir };
+        const defOnly = { id: "default", name: inst.name || prev?.name || "default", config: inst.config, dataDir: inst.dataDir };
         if (Number.isFinite(inst.acpTcpPort) && Number(inst.acpTcpPort) > 0)
             defOnly.acpTcpPort = Number(inst.acpTcpPort);
+        if (inst.lifecycle)
+            defOnly.lifecycle = inst.lifecycle;
         list.unshift(defOnly);
     }
     else {

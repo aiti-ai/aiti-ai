@@ -21,7 +21,7 @@ test("pickSessionRequestCard: kind match + backend filter + highest priority win
     item("generic", ["interaction:generic"], undefined, 0),
     item("zcode-plan", ["interaction:plan_approval"], "zcode", 5),
     item("plan-any", ["interaction:plan_approval"], "*", 3),
-    item("perm", ["permission"], undefined, 0),
+    item("auth", ["interaction:tool_auth"], undefined, 0),
   ];
 
   assert.equal(pickSessionRequestCard(items, { kind: "interaction:plan_approval" }, "zcode")?.id, "zcode-plan");
@@ -32,25 +32,25 @@ test("pickSessionRequestCard: kind match + backend filter + highest priority win
   // generic hit
   assert.equal(pickSessionRequestCard(items, { kind: "interaction:generic" }, "zcode")?.id, "generic");
   // items without a declared backend match every backend
-  assert.equal(pickSessionRequestCard(items, { kind: "permission" }, "zcode")?.id, "perm");
+  assert.equal(pickSessionRequestCard(items, { kind: "interaction:tool_auth" }, "zcode")?.id, "auth");
   // no match → null (falls to the fallback)
   assert.equal(pickSessionRequestCard(items, { kind: "provider_headers" }, "zcode"), null);
   // items missing kinds in meta / missing meta entirely don't participate
-  assert.equal(pickSessionRequestCard([{ id: "x", render: () => null }, { id: "y", meta: {} }], { kind: "permission" }, "zcode"), null);
+  assert.equal(pickSessionRequestCard([{ id: "x", render: () => null }, { id: "y", meta: {} }], { kind: "interaction:tool_auth" }, "zcode"), null);
   // declarative items without render don't count as a hit: even a high priority doesn't win (otherwise, after ExtSlot
   // filtering, "a hit that renders blank" would skip the fallback)
   assert.equal(pickSessionRequestCard([
-    { id: "declarative", meta: { kinds: ["permission"], priority: 99 } },
-    item("perm", ["permission"], undefined, 0),
-  ], { kind: "permission" }, "zcode")?.id, "perm");
-  assert.equal(pickSessionRequestCard([{ id: "declarative", meta: { kinds: ["permission"], priority: 99 } }], { kind: "permission" }, "zcode"), null);
+    { id: "declarative", meta: { kinds: ["interaction:tool_auth"], priority: 99 } },
+    item("auth", ["interaction:tool_auth"], undefined, 0),
+  ], { kind: "interaction:tool_auth" }, "zcode")?.id, "auth");
+  assert.equal(pickSessionRequestCard([{ id: "declarative", meta: { kinds: ["interaction:tool_auth"], priority: 99 } }], { kind: "interaction:tool_auth" }, "zcode"), null);
 });
 
-test("MinimalRequestCard: permission family — buttons generated from the options table + input summary (SSR)", () => {
+test("MinimalRequestCard: tool_auth — buttons generated from the options table + input summary (SSR)", () => {
   const respond = async () => true;
   const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(MinimalRequestCard, {
     request: {
-      requestId: "p1", kind: "permission", family: "permission", capability: "respondPermission",
+      requestId: "p1", kind: "interaction:tool_auth", family: "interaction", capability: "respondInteraction",
       toolName: "Bash",
       input: { command: "ls -la /tmp" },
       options: [
@@ -68,10 +68,10 @@ test("MinimalRequestCard: permission family — buttons generated from the optio
   assert.match(html, /session-request-fallback-card/);
 });
 
-test("MinimalRequestCard: permission without options → allow/reject fallback; open_url → open the login page (SSR)", () => {
+test("MinimalRequestCard: tool_auth without options → allow/reject fallback; open_url → open the login page (SSR)", () => {
   const respond = async () => true;
   const permHtml = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(MinimalRequestCard, {
-    request: { requestId: "p2", kind: "permission", family: "permission", capability: "respondPermission", toolName: "Read" },
+    request: { requestId: "p2", kind: "interaction:tool_auth", family: "interaction", capability: "respondInteraction", toolName: "Read" },
     onRespond: respond,
   })));
   assert.match(permHtml, /Allow/);
@@ -90,7 +90,7 @@ test("MinimalRequestCard: permission without options → allow/reject fallback; 
   // floating-dialog extension contract (plan §2.1): the interaction fallback card carries the floating-window markers (same keys as inside the extension)
   assert.match(urlHtml, /data-ext-float="1"/);
   assert.match(urlHtml, /data-ext-float-key="piweb-interaction-card"/);
-  assert.doesNotMatch(permHtml, /data-ext-float=/); // the permission card, originally in core, has no floating-window contract — stays attribute-free
+  assert.match(permHtml, /data-ext-float=/); // tool_auth now rides the interaction fallback card, which carries the floating-window contract
 });
 
 test("MinimalRequestCard: an ask with no dedicated body still shows the input summary and default answer actions (SSR)", () => {

@@ -22,6 +22,16 @@ import type { SessionRequestCardProps, SessionRequestQuestion } from "./types";
 
 const SUMMARY_KEYS = ["reason", "command", "path", "file_path", "url", "pattern", "query", "description"];
 
+/** Option button labels (kind -> label; name wins) -- the old PermissionCard branch folded into tool_auth. */
+function permissionOptionLabel(o: { kind?: string; name?: string }): string {
+  if (o.name) return o.name;
+  const map: Record<string, string> = {
+    allow_once: "本次允许", allow_always: "总是允许",
+    reject_once: "本次拒绝", reject_always: "总是拒绝",
+  };
+  return map[String(o.kind ?? "")] ?? String(o.kind ?? "选择");
+}
+
 /** agent 工具授权负载 → 人话摘要：已知键逐行挑出，allowedPrompts 单列，其余退 JSON。 */
 function askSummary(input: unknown): string {
   if (input == null) return "";
@@ -84,7 +94,9 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
 
   const isPlan = request.kind === "interaction:plan_approval";
   const isAsk = request.kind === "interaction:ask_user";
-  const isToolAuth = request.kind === "interaction:tool_auth";
+  // "permission" is the legacy kind still sent by permission_request backends until S6;
+  // one route renders it as tool_auth so the option table keeps working in the window.
+  const isToolAuth = request.kind === "interaction:tool_auth" || request.kind === "permission";
   const isGeneric = request.kind === "interaction:generic";
   const isOpenUrl = request.kind === "interaction:open_url";
   /** Body-less shapes (tool_auth/generic, and plan without a body) → input summary keeps the card alive.
@@ -92,6 +104,9 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
    *  actions too — never a buttonless dead-end card. */
   const isUnknownKind = !isPlan && !isAsk && !isToolAuth && !isGeneric && !isOpenUrl;
   const summaryText = askSummary(request.input);
+  /** The option table (ACP optionId/kind): protocol semantics such as "always allow" must travel as optionId. */
+  const permissionOptions = request.options?.length ? request.options : null;
+  const allowOptionId = permissionOptions?.find((o) => String(o.kind ?? "").startsWith("allow"))?.optionId;
   const showSummary = !!summaryText && (isToolAuth || isGeneric || isUnknownKind || (isPlan && !request.plan));
   /** 打开登录页用完整 URL；复制优先本机短链（长 OAuth URL 手抄易截断）。 */
   const openUrlTarget = request.url ?? request.launchUrl;
@@ -112,7 +127,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
     return Array.isArray(v) ? v.length > 0 : typeof v === "string";
   });
 
-  const respondWith = async (action: "accept" | "decline", extra?: { answers?: Record<string, string | string[]>; message?: string }) => {
+  const respondWith = async (action: "accept" | "decline", extra?: { answers?: Record<string, string | string[]>; message?: string; optionId?: string }) => {
     if (busy) return;
     setBusy(true);
     try {
@@ -405,7 +420,7 @@ const buttonColors = {
             提交回答
           </button>
         )}
-        {isToolAuth && (
+        {isToolAuth && !permissionOptions && (
           <>
             <button
               type="button"
@@ -427,6 +442,20 @@ const buttonColors = {
             </button>
           </>
         )}
+        {isToolAuth && permissionOptions?.map((o) => {
+          const deny = String(o.kind ?? "").startsWith("reject");
+          return (
+            <button
+              key={String(o.optionId ?? o.kind ?? o.name)}
+              type="button"
+              disabled={busy}
+              onClick={() => void respondWith(deny ? "decline" : "accept", { optionId: o.optionId })}
+              className={buttonBase} style={deny ? buttonColors.danger : buttonColors.primary}
+            >
+              {permissionOptionLabel(o)}
+            </button>
+          );
+        })}
         {isPlan && planFeedback === null && (
           <button
             type="button"
@@ -525,10 +554,21 @@ const buttonColors = {
           </>
         )}
       </div>
+      {isToolAuth && request.input != null && (
+        <details style={{ margin: "0 0 8px" }}>
+          <summary style={{ fontSize: 11, color: "var(--text-muted)", cursor: "pointer", userSelect: "none" }}>详情（完整入参）</summary>
+          <pre style={{
+            maxHeight: 160, overflowY: "auto", fontSize: 11, background: "var(--bg)", borderRadius: 6,
+            padding: "6px 8px", margin: "6px 0 0", whiteSpace: "pre-wrap", wordBreak: "break-all", color: "var(--text-muted)",
+          }}>
+            {typeof request.input === "string" ? request.input : JSON.stringify(request.input, null, 2)}
+          </pre>
+        </details>
+      )}
       {/* Only tool authorization carries a permission decision; plan/ask/open_url are not
           "allow-ish" interactions and must not offer a mode shortcut that answers them. */}
       {isToolAuth && (
-        <SessionPermissionRow request={request} respond={respond} busy={busy} />
+        <SessionPermissionRow request={request} respond={respond} busy={busy} optionId={allowOptionId} />
       )}
     </div>
   );

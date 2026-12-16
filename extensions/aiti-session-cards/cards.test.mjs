@@ -108,7 +108,7 @@ function renderCard(interactionItem, request) {
   return { text: collectText(tree), buttons: collectButtons(tree), answers };
 }
 
-test("entry 注册 interaction+permission 两卡（kinds 元数据）+ feature 门控", async (t) => {
+test("entry 注册单一 interaction 卡（kinds 含 legacy permission）+ feature 门控", async (t) => {
   const registered = [];
   const disposed = [];
   const mod = await buildEntry(t);
@@ -119,13 +119,11 @@ test("entry 注册 interaction+permission 两卡（kinds 元数据）+ feature �
   assert.equal(registered.length, 1);
   assert.equal(registered[0].slot, "sessionRequestCard");
   const ids = registered[0].items.map((it) => it.id);
-  assert.deepEqual(ids.sort(), ["interaction", "permission"]);
+  assert.deepEqual(ids, ["interaction"]);
   const interaction = registered[0].items.find((it) => it.id === "interaction");
   assert.deepEqual(interaction.meta.kinds.sort(),
-    ["interaction:ask_user", "interaction:generic", "interaction:open_url", "interaction:plan_approval", "interaction:tool_auth"].sort());
+    ["interaction:ask_user", "interaction:generic", "interaction:open_url", "interaction:plan_approval", "interaction:tool_auth", "permission"].sort());
   assert.ok(!("backend" in interaction.meta), "通用卡不得声明 backend（跨后端共用）");
-  const permission = registered[0].items.find((it) => it.id === "permission");
-  assert.deepEqual(permission.meta.kinds, ["permission"]);
 
   // 关停：dispose + 不注册（core 兜底卡接管）
   registered.length = 0;
@@ -133,7 +131,7 @@ test("entry 注册 interaction+permission 两卡（kinds 元数据）+ feature �
   mod.default(makeCtx({ "sessionCards.enabled": false }, registered, disposed));
   await new Promise((r) => setImmediate(r));
   assert.equal(registered.length, 0, "feature 关停后不得注册");
-  assert.deepEqual(disposed.at(-1), { slot: "sessionRequestCard", ids: ["interaction", "permission"] });
+  assert.deepEqual(disposed.at(-1), { slot: "sessionRequestCard", ids: ["interaction"] });
 });
 
 test("tool_auth 卡（EnterPlanMode）：正文摘要 + 拒绝/允许，且作答出正确的 accept/decline", async (t) => {
@@ -291,9 +289,9 @@ test("permission 卡：声明模式 → 全部允许回传协议 allow optionId�
   const registered = [];
   await (await buildEntry(t)).default(makeCtx({}, registered, []));
   await new Promise((r) => setImmediate(r));
-  const permission = registered[0].items.find((it) => it.id === "permission");
+  const permission = registered[0].items.find((it) => it.id === "interaction");
   const { buttons, answers } = renderCard(permission, {
-    requestId: "req-1", kind: "permission", family: "permission", capability: "respondPermission",
+    requestId: "req-1", kind: "interaction:tool_auth", family: "interaction", capability: "respondInteraction",
     toolName: "Bash", input: { command: "ls" },
     options: [{ optionId: "opt-allow", kind: "allow_once", name: "本次允许" }, { optionId: "opt-deny", kind: "reject_once", name: "拒绝" }],
     permissionMode: "default", permissionModes: MODES,
@@ -308,9 +306,9 @@ test("permission 卡：已是信任档 → 不再给「全部允许」（没有�
   const registered = [];
   await (await buildEntry(t)).default(makeCtx({}, registered, []));
   await new Promise((r) => setImmediate(r));
-  const permission = registered[0].items.find((it) => it.id === "permission");
+  const permission = registered[0].items.find((it) => it.id === "interaction");
   const { text, buttons } = renderCard(permission, {
-    requestId: "req-2", kind: "permission", family: "permission", capability: "respondPermission",
+    requestId: "req-2", kind: "interaction:tool_auth", family: "interaction", capability: "respondInteraction",
     toolName: "Bash", input: { command: "ls" },
     permissionMode: "bypassPermissions", permissionModes: MODES,
   });

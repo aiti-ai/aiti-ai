@@ -18,36 +18,18 @@ import test from "node:test";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CAPABILITY_TO_HANDLE_METHOD } from "./agent-capabilities.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** capability key → handle method names (multiple candidates = any one present suffices).
- *  Based on the lookup names in pi-web's handle-adapter.ts command table. */
+ *  Based on the lookup names in pi-web's handle-adapter.ts command table.
+ *  The capability vocabulary itself lives in agent-capabilities.ts; prompt/abort are
+ *  mandatory handle methods that some extensions still declare in the same object. */
 const CAP_TO_METHODS = {
 	prompt: ["prompt"],
 	abort: ["abort"],
-	steer: ["steer"],
-	followUp: ["followUp"],
-	getMessages: ["getMessages"],
-	getUsage: ["getUsage"],
-	contextUsage: ["getContextUsage"],
-	getCommands: ["getCommands"],
-	respondPermission: ["respondPermission"],
-	respondInteraction: ["respondInteraction"],
-	queueManage: ["queueManage"],
-	setModel: ["setModel"],
-	setThinkingLevel: ["setThinkingLevel"],
-	setPermissionMode: ["setPermissionMode"],
-	fork: ["fork"],
-	renameSession: ["setSessionName"], // adapter set_session_name → h.setSessionName!()
-	compact: ["compact"],
-	executeBash: ["executeBash"],
-	setActiveTools: ["setActiveTools"],
-	navigateTree: ["navigateTree"],
-	deleteSession: ["deleteSession"],
-	listModels: ["getAvailableModels"],
-	// adapter get_tools goes through the h.send direct channel or the getAllTools snapshot, either suffices
-	listTools: ["getAllTools", "getTools", "send"],
+	...CAPABILITY_TO_HANDLE_METHOD,
 };
 
 /** Capabilities with no standalone method surface (declaring true is legal, no method needed): */

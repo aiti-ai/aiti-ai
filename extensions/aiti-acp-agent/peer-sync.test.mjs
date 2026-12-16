@@ -123,6 +123,7 @@ test("replayed prompts (loading window) are history only — no remote turn", ()
 
 test("peer permission answer settles the local card", () => {
   const { h, events } = makeHandle();
+  h.interactions.open({ requestId: "9", kind: "tool_auth", toolName: "Bash", input: { command: "ls" } });
   h.permissionRequests.set("9", {
     allowOpt: { kind: "allow_once", optionId: "a1" },
     rawId: 9,
@@ -132,10 +133,10 @@ test("peer permission answer settles the local card", () => {
   });
   h.onPeerLine(JSON.stringify({ jsonrpc: "2.0", id: 9, result: { outcome: { outcome: "selected", optionId: "a1" } } }));
   assert.equal(h.permissionRequests.size, 0);
-  assert.ok(events.some((e) => e.type === "permission_expired" && e.requestId === "9"));
-  const card = events.find((e) => e.type === "message_end" && e.message?.customType === "工具授权");
+  assert.ok(events.some((e) => e.type === "interaction_expired" && e.requestId === "9"));
+  const card = events.filter((e) => e.type === "message_end" && e.message?.customType === "工具授权").at(-1);
   assert.ok(card, "decision recorded in the message stream");
-  assert.match(String(card.message.content), /已人工允许/);
+  assert.match(String(card.message.content), /已取消/);
 });
 
 test("peer set_mode mirror aligns the local mode", () => {

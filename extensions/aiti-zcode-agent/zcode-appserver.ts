@@ -48,6 +48,8 @@ import { spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from 
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // Task list (TodoWrite-family tool event derivation) parse/update semantics live in the shared layer (authoritative source _shared/task-list.ts)
 import { createTaskListMirror, type TaskEntry } from "@aiti-ai/ext-shared/task-list";
+// Shared interaction ledger: requestUserInput and other user-answer requests share the interaction_* lifecycle contract
+import { createInteractionLedger, type InteractionAnswer } from "@aiti-ai/ext-shared/agent-interaction";
 
 /** Detachable-hosting strategy injected by the host (agent-starter wrapper; absent = plain spawn). */
 export interface ZcodeAgentStarterLike {
@@ -594,6 +596,10 @@ export class AppServerSession {
   private disposedFlag = false;
   /** Pending interaction-primitive requests (interaction_request emitted, waiting for the user's answer; addressed by requestId). */
   private pendingInteractions = new Map<string, PendingInteraction>();
+  /** Pending-answer ledger (shared agent-interaction): requestUserInput in, respondInteraction out. */
+  private interactions = createInteractionLedger({
+    emit: (e) => this.emit(e as unknown as Record<string, unknown>),
+  });
   /** Current turn has settled (turn.completed/failed handled): reverse requests arriving afterwards are no longer pended and get declined directly (leak prevention). */
   private turnSettled = true;
   // ---- Detachable hosting (wrapper-hosted process survives pi-web restarts; journal replay recovery) ----
@@ -1174,8 +1180,8 @@ export class AppServerSession {
 
     let resolve!: (answer: JsonRecord) => void;
     const promise = new Promise<JsonRecord>((r) => { resolve = r; });
-    const event: JsonRecord = {
-      type: "interaction_request",
+    // The ledger broadcasts/settles uniformly (zcode's schema/toolName decides kind); the event is still kept for reannounce re-sends.
+    this.interactions.open({
       requestId,
       kind,
       ...(toolName ? { toolName } : {}),
@@ -1183,9 +1189,10 @@ export class AppServerSession {
       ...(kind === "plan_approval" && plan ? { plan } : {}),
       ...(questions.length > 0 ? { questions } : {}),
       ...(kind === "generic" ? { input } : {}),
-    };
+    });
+    const event = this.interactions.replay().find((e) => e.requestId === requestId) as unknown as JsonRecord
+      ?? { type: "interaction_request", requestId, kind };
     this.pendingInteractions.set(requestId, { kind, requestId, promise, resolve, event });
-    this.emit(event);
     this.log(`[aiti-zcode-agent] 交互请求已桥接前端: kind=${kind} tool=${toolName || "?"} requestId=${requestId}`);
     return promise;
   }
@@ -1199,6 +1206,7 @@ export class AppServerSession {
     if (!pending) return false;
     this.pendingInteractions.delete(requestId);
     pending.resolve(buildUserInputAnswer(pending.kind, answer));
+    this.interactions.settle(requestId, answer as InteractionAnswer);
     // Broadcast the invalidation frame: multi-client (multi-tab) card clearing in sync
     this.emit({ type: "interaction_expired", requestId, reason: "resolved" });
     return true;
@@ -1206,11 +1214,14 @@ export class AppServerSession {
 
   /** Turn settle / dispose: all pending interactions get declined (the zcode-side agent continues/wraps up on rejection), and invalidation frames are broadcast. */
   private failPendingInteractions(reason: string): void {
-    for (const [requestId, pending] of this.pendingInteractions) {
+    for (const [, pending] of this.pendingInteractions) {
       pending.resolve({ action: "decline", reason });
-      this.emit({ type: "interaction_expired", requestId, reason });
     }
     this.pendingInteractions.clear();
+    // The shared ledger emits interaction_expired (reason folded into the shared enum).
+    this.interactions.failPending(
+      reason === "turn ended" ? "turn_end" : reason === "session disposed" ? "dead" : "cancelled",
+    );
   }
 
   // ------------------------------------------------------------------

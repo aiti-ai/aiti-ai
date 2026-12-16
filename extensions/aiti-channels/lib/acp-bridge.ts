@@ -19,10 +19,10 @@
  *   agent_settled / aborted               → prompt 完成（end_turn / cancelled）
  *
  * 工具审批：桥有 session/request_permission 全套管道（协议面见 acp-server.ts）——
- * 收到会话的 permission_request 事件时向 ACP 客户端（cc-connect）发起反向请求，
- * IM 弹批准卡，决定经 wrapper.respondPermission?.() 回灌。pi 会话目前没有审批
+ * On a session's interaction_request event it sends a reverse request to the ACP client (cc-connect),
+ * the IM side shows an approval card, and the decision goes back through wrapper.respondInteraction?.(). pi sessions have no approval
  * 事件（pi SDK 无审批闸），所以今天这条链路处于待命状态：管道就位，等 pi 侧
- * 事件出现即生效（事件形状按 pi-web SessionHandle 事件流契约 type="permission_request"）。
+ * the event takes effect as soon as it appears (shape: pi-web SessionHandle contract type="interaction_request").
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -78,8 +78,8 @@ function backendFactory(): ChannelsBackendFactory | null {
 }
 
 /** Adapt an external-backend session handle (AcpHandle-shaped: prompt/subscribe/
- *  abort/alive/isRunning/respondPermission/id) to the bridge's WrapperLike —
- *  the AcpHandle's event contract (message_update/message_end/permission_request/
+ *  abort/alive/isRunning/respondInteraction/id) to the bridge's WrapperLike —
+ *  the AcpHandle's event contract (message_update/message_end/interaction_request/
  *  agent_settled) is exactly what attach() translates (reserved since v2). */
 function handleAsWrapper(handle: {
   id: string;
@@ -88,7 +88,7 @@ function handleAsWrapper(handle: {
   abort(): Promise<void>;
   alive(): boolean;
   isRunning(): boolean;
-  respondPermission(requestId: string, decision: unknown): Promise<boolean>;
+  respondInteraction(requestId: string, answer: unknown): Promise<boolean>;
 }): WrapperLike {
   return {
     sessionId: handle.id,
@@ -99,7 +99,7 @@ function handleAsWrapper(handle: {
     },
     isAlive: () => handle.alive(),
     isRunning: () => handle.isRunning(),
-    respondPermission: (requestId: string, decision: unknown) => handle.respondPermission(requestId, decision),
+    respondInteraction: (requestId: string, answer: unknown) => handle.respondInteraction(requestId, answer),
   } as WrapperLike;
 }
 
@@ -116,10 +116,10 @@ type WrapperLike = {
   inner?: { sessionManager?: { getSessionFile?: () => string | undefined } };
   /**
    * 工具授权回灌（pi-web SessionHandle 同名能力；wrapper 现未实现——pi 会话
-   * 目前无审批闸）。出现 permission_request 事件且本方法缺席时，IM 侧决定无处
+   * gate today). When an interaction_request arrives and this method is absent, the IM decision has
    * 回灌，桥记日志并放弃（不阻塞轮次）。
    */
-  respondPermission?(requestId: string, decision: { behavior: "allow" | "deny"; updatedInput?: Record<string, unknown>; message?: string }): Promise<boolean>;
+  respondInteraction?(requestId: string, answer: { action: "accept" | "decline"; answers?: Record<string, string | string[]>; message?: string; optionId?: string }): Promise<boolean>;
 };
 
 function factory(): LocalSessionFactory {
@@ -344,7 +344,7 @@ function attach(runtime: RuntimeSession, wrapper: WrapperLike) {
     }
     // 人闸：会话请求工具授权 → ACP 反向请求（IM 批准卡）→ 决定回灌会话。
     // pi 会话目前不发该事件（无审批闸）；事件形状按 SessionHandle 事件流契约预留。
-    if (type === "permission_request") {
+    if (type === "interaction_request" && (ev.kind === "tool_auth" || ev.kind === "permission")) {
       void handlePermissionRequest(runtime, ev);
       return;
     }
@@ -368,8 +368,8 @@ function attach(runtime: RuntimeSession, wrapper: WrapperLike) {
 }
 
 /**
- * 人闸触发点：permission_request 事件 → ACP session/request_permission（IM 卡）
- * → 决定回灌 wrapper.respondPermission。ACP 连接离线（无 IM 在看）或请求失败时
+ * Human-approval trigger: interaction_request (tool_auth) -> ACP session/request_permission (IM card)
+ * -> the decision goes back through wrapper.respondInteraction. When no ACP connection is watching (no IM) or the request fails,
  * 不产生决定，pi 侧行为不受影响（今天=等价无操作；未来 pi 有审批闸时由 pi 侧
  * 超时策略接管）。
  */
@@ -377,7 +377,7 @@ async function handlePermissionRequest(runtime: RuntimeSession, ev: Record<strin
   const ask = runtime.permissionAsk;
   const requestId = String(ev.requestId ?? "");
   if (!ask) {
-    console.log(`[aiti-channels][acp] permission_request ${requestId.slice(0, 8)} 无 ACP 连接在看（无 IM 人闸），跳过`);
+    console.log(`[aiti-channels][acp] permission ${requestId.slice(0, 8)} 无 ACP 连接在看（无 IM 人闸），跳过`);
     return;
   }
   const input = (ev.input ?? {}) as Record<string, unknown>;
@@ -390,13 +390,15 @@ async function handlePermissionRequest(runtime: RuntimeSession, ev: Record<strin
   const outcome = await ask(toolCall);
   const allow = outcome?.outcome === "selected" && outcome.optionId === "allow";
   console.log(`[aiti-channels][acp] permission ${toolCall.toolCallId.slice(0, 8)} IM 决定=${allow ? "allow" : "deny/none"}`);
-  const respond = runtime.wrapper?.respondPermission?.bind(runtime.wrapper);
+  const respond = runtime.wrapper?.respondInteraction?.bind(runtime.wrapper);
   if (!respond) {
-    console.log(`[aiti-channels][acp] permission ${toolCall.toolCallId.slice(0, 8)} wrapper 无 respondPermission 能力（pi 侧暂无审批闸），决定无处回灌`);
+    console.log(`[aiti-channels][acp] permission ${toolCall.toolCallId.slice(0, 8)} wrapper 无 respondInteraction 能力（pi 侧暂无审批闸），决定无处回灌`);
     return;
   }
   try {
-    await respond(requestId, allow ? { behavior: "allow" } : { behavior: "deny", message: "IM 侧拒绝（aiti-channels 人闸）" });
+    await respond(requestId, allow
+      ? { action: "accept" }
+      : { action: "decline", message: "IM 侧拒绝（aiti-channels 人闸）" });
   } catch (e) {
     console.error(`[aiti-channels][acp] permission 回灌失败:`, e instanceof Error ? e.message : e);
   }

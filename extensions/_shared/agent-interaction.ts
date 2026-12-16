@@ -103,6 +103,8 @@ export interface InteractionLedger {
   replay(): InteractionRequestEvent[];
   /** Turn settlement / process death: one interaction_expired each + leave a trace + clear. */
   failPending(reason: InteractionExpireReason): number;
+  /** Settles one ask without a user answer (timeout, peer answered, auto-resolved): trace + interaction_expired. False when unknown. */
+  expire(requestId: string, reason: InteractionExpireReason): boolean;
   /** Restores pending asks from the sidecar at startup, returning the recovered count (0 when there is no sidecar path). */
   load(): number;
 }
@@ -314,6 +316,16 @@ export function createInteractionLedger(opts: {
       }
       persist();
       return list.length;
+    },
+
+    expire: (requestId, reason) => {
+      const entry = entries.get(requestId);
+      if (!entry) return false;
+      note(entry.ask, "cancelled");
+      entries.delete(requestId);
+      persist();
+      opts.emit({ type: "interaction_expired", requestId, reason });
+      return true;
     },
 
     load: () => {

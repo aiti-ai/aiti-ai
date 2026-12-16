@@ -153,8 +153,6 @@ type ForkAgentWireEvent =
   | { type: "session_backend_dead" }
   | { type: "session_backend_ready"; id: string }
   | { type: "model_select"; model?: { id?: unknown; provider?: unknown } }
-  | { type: "permission_request"; requestId: unknown; toolName?: unknown; input?: unknown; options?: unknown }
-  | { type: "permission_expired" }
   /** Backend switched its permission mode (set_mode echo, or a CLI-side change such as the
    *  agent entering/leaving plan). `modes` rides along when the backend re-announces its
    *  list with the change. */
@@ -1042,17 +1040,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // provider-headers) stay last-write-wins — a backend surfaces one at a time.
   const [extensionDialogs, setExtensionDialogs] = useState<ExtensionUiDialogRequest[]>([]);
   const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
-  /** Backend session tool-permission request (permission_request event; one at a time, simplified to last-write-wins) */
-  const [permissionRequest, setPermissionRequest] = useState<{
-    requestId: string;
-    toolName?: string;
-    input?: unknown;
-    /** Host-provided option list (ACP etc.: optionId/kind/name) — when present, buttons are generated from options (incl. "always allow"); otherwise the default is Allow/Deny. */
-    options?: Array<{ optionId?: string; kind?: string; name?: string }>;
-  } | null>(null);
-  const permissionRespondingRef = useRef(false);
-  /**
-   * Backend session interaction-primitive request (interaction_request event;
+  /** Backend session interaction-primitive request (interaction_request event;
    * one at a time, later arrivals overwrite earlier ones).
    * plan_approval = plan-approval card (zcode ExitPlanMode); ask_user =
    * question-options card (zcode AskUserQuestion); open_url = OAuth login card
@@ -1060,7 +1048,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   const [interactionRequest, setInteractionRequest] = useState<{
     requestId: string;
-    kind: "plan_approval" | "ask_user" | "tool_auth" | "permission" | "open_url" | "generic";
+    kind: "plan_approval" | "ask_user" | "tool_auth" | "open_url" | "generic";
     toolName?: string;
     prompt?: string;
     plan?: string;
@@ -4013,21 +4001,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "extension_ui_request":
                 handleExtensionUiRequest(event);
         break;
-      case "permission_request":
-        setPermissionRequest({
-          requestId: String(event.requestId ?? ""),
-          toolName: typeof event.toolName === "string" ? event.toolName : undefined,
-          input: event.input,
-          ...(Array.isArray(event.options) && event.options.length
-            ? { options: (event.options as Array<{ optionId?: string; kind?: string; name?: string }>)
-              .filter((o) => o && typeof o === "object") }
-            : {}),
-        });
-        addNotice({ type: "error", message: t("session.toolAuth", { tool: typeof event.toolName === "string" ? event.toolName : "unknown" }) });
-        break;
-      case "permission_expired":
-        setPermissionRequest(null);
-        break;
       case "permission_mode_changed":
         // The agent's own account of the mode in effect. Never optimistic on the local side:
         // a switch request only moves this state when the backend echoes it here (or a
@@ -4045,7 +4018,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           kind: event.kind === "plan_approval" || event.kind === "ask_user" || event.kind === "tool_auth"
             || event.kind === "open_url" || event.kind === "generic"
             ? event.kind
-            : event.kind === "permission" ? "tool_auth" : "generic",
+            : "generic",
           toolName: typeof event.toolName === "string" ? event.toolName : undefined,
           prompt: typeof event.prompt === "string" ? event.prompt : undefined,
           plan: typeof event.plan === "string" ? event.plan : undefined,
@@ -4102,6 +4075,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     action: "accept" | "decline";
     answers?: Record<string, string | string[]>;
     message?: string;
+    optionId?: string;
   }): Promise<boolean> => {
     if (interactionRespondingRef.current) return false;
     interactionRespondingRef.current = true;
@@ -4112,6 +4086,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         action: answer.action,
         ...(answer.answers ? { answers: answer.answers } : {}),
         ...(answer.message ? { message: answer.message } : {}),
+        ...(answer.optionId ? { optionId: answer.optionId } : {}),
       });
       // Clear the card locally right away (other clients sync via the interaction_expired broadcast frame)
       setInteractionRequest((current) => current?.requestId === requestId ? null : current);
@@ -4181,26 +4156,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, sessionIdRef, session?.id, t]);
   switchPermissionModeRef.current = switchPermissionMode;
 
-  const respondToPermission = useCallback(async (behavior: "allow" | "deny", optionId?: string) => {
-    const req = permissionRequest;
-    if (!req || permissionRespondingRef.current) return;
-    permissionRespondingRef.current = true;
-    try {
-      await sendAgentCommand(sessionIdRef.current ?? session?.id ?? "", {
-        type: "permission_response",
-        requestId: req.requestId,
-        behavior,
-        ...(optionId ? { optionId } : {}),
-        message: behavior === "deny" ? "denied in web ui" : undefined,
-      });
-      setPermissionRequest(null);
-    } catch (e) {
-      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
-    } finally {
-      permissionRespondingRef.current = false;
-    }
-  }, [permissionRequest, session?.id, addNotice]);
-
   /**
    * Unified view of session requests (routing data source for the
    * session-request-card slot; agent-capability UI de-coring plan §2.3): the
@@ -4236,18 +4191,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ...permissionSurface,
       };
     }
-    if (permissionRequest) {
-      return {
-        requestId: permissionRequest.requestId,
-        kind: "permission",
-        family: "permission",
-        capability: "respondPermission",
-        toolName: permissionRequest.toolName,
-        input: permissionRequest.input,
-        options: permissionRequest.options,
-        ...permissionSurface,
-      };
-    }
     if (providerHeadersRequest) {
       return {
         requestId: providerHeadersRequest.requestId,
@@ -4261,7 +4204,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
     }
     return null;
-  }, [interactionRequest, permissionRequest, providerHeadersRequest, permissionSurface]);
+  }, [interactionRequest, providerHeadersRequest, permissionSurface]);
 
   /**
    * Unified answer dispatch (shared entry for the extension card and the
@@ -4271,7 +4214,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   const respondToSessionRequest = useCallback(async (requestId: string, answer: SessionRequestAnswer): Promise<boolean> => {
     const pending = (interactionRequest?.requestId === requestId && interactionRequest)
-      || (permissionRequest?.requestId === requestId && permissionRequest)
       || (providerHeadersRequest?.requestId === requestId && providerHeadersRequest)
       || null;
     // "switch_mode" answers nothing: it only moves the session's permission mode and the card
@@ -4296,7 +4238,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!pending) return true;
     }
     if (interactionRequest && interactionRequest.requestId === requestId) {
-      return respondToInteraction(requestId, { action: answer.action === "decline" ? "decline" : "accept", answers: answer.answers, message: answer.message });
+      return respondToInteraction(requestId, { action: answer.action === "decline" ? "decline" : "accept", answers: answer.answers, message: answer.message, optionId: answer.optionId });
     }
     if (providerHeadersRequest && providerHeadersRequest.requestId === requestId) {
       if (answer.error) return respondToProviderHeaders(requestId, { error: answer.error });
@@ -4305,12 +4247,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ? { captchaVerifyParam: answer.captchaVerifyParam, ...(answer.region ? { region: answer.region } : {}) }
         : { cancel: true });
     }
-    if (permissionRequest && permissionRequest.requestId === requestId) {
-      await respondToPermission(answer.action === "accept" ? "allow" : "deny", answer.optionId);
-      return true;
-    }
     return false;
-  }, [interactionRequest, providerHeadersRequest, permissionRequest, respondToInteraction, respondToProviderHeaders, respondToPermission, switchPermissionMode]);
+  }, [interactionRequest, providerHeadersRequest, respondToInteraction, respondToProviderHeaders, switchPermissionMode]);
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], files?: AttachedFile[]) => {
     const trimmedMessage = message.trim();
@@ -6946,7 +6884,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
-    permissionRequest, respondToPermission, switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
+    
+    switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     providerHeadersRequest, respondToProviderHeaders,
     interactionRequest, respondToInteraction,
     sessionRequest, respondToSessionRequest,

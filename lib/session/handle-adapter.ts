@@ -154,8 +154,8 @@ const runSettledAtByHandle = new WeakMap<SessionHandle, number>();
  * Their *_expired counterparts evict the buffered frame (a closed turn must not
  * resurrect a dead card).
  */
-const PENDING_ASK_EVENTS = new Set(["interaction_request", "permission_request", "provider_runtime_headers_request", "extension_ui_request"]);
-const PENDING_ASK_EXPIRED = new Set(["interaction_expired", "permission_expired", "provider_headers_expired"]);
+const PENDING_ASK_EVENTS = new Set(["interaction_request", "provider_runtime_headers_request", "extension_ui_request"]);
+const PENDING_ASK_EXPIRED = new Set(["interaction_expired", "provider_headers_expired"]);
 /** Same requestId re-replayed overwrites; a cap keeps a listener-less adapter bounded. */
 const PENDING_ASK_CAP = 16;
 
@@ -1124,20 +1124,6 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "get_last_assistant_text":
         return { text: undefined };
 
-      case "permission_response": {
-        if (!h.respondPermission) this.fail("permission_response", "respondPermission");
-        const ok = await h.respondPermission(
-          String(command.requestId ?? ""),
-          {
-            behavior: command.behavior === "allow" ? "allow" : "deny",
-            ...(command.updatedInput ? { updatedInput: command.updatedInput as Record<string, unknown> } : {}),
-            ...(typeof command.message === "string" ? { message: command.message } : {}),
-            ...(typeof command.optionId === "string" && command.optionId ? { optionId: command.optionId } : {}),
-          },
-        );
-        return { success: ok };
-      }
-
       case "respond_interaction": {
         if (!h.respondInteraction) this.fail("respond_interaction", "respondInteraction");
         const ok = await h.respondInteraction(
@@ -1148,6 +1134,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
               ? { answers: command.answers as Record<string, string | string[]> }
               : {}),
             ...(typeof command.message === "string" ? { message: command.message } : {}),
+            ...(typeof command.optionId === "string" && command.optionId ? { optionId: command.optionId } : {}),
           },
         );
         return { success: ok };

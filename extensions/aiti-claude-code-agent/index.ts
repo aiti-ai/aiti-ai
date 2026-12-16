@@ -45,6 +45,8 @@ import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFea
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // 队列共享实现层（权威源 pi-web-ext/_shared/backend-queue.ts，副本随扩展部署——改动须双向同步）
 import { createBackendQueueSupport, createQueueFilePersistence, migrateQueueSidecar, type BackendQueue } from "@aiti-ai/ext-shared/backend-queue";
+// Shared interaction ledger: can_use_tool and other user-answer requests use the interaction_* contract
+import { createInteractionLedger, deriveAskKind, toControlResponse, type InteractionAnswer } from "@aiti-ai/ext-shared/agent-interaction";
 import {
   readExtModelState, readAgentLastUsedModel, readPiModels, renameExtModelState, writeExtModelState,
   mergeModelCatalogs, withCurrentFirst, withLastUsedFirst, type ExtModelEntry,
@@ -247,7 +249,8 @@ const CC_CAPABILITIES: SessionCapabilitiesLike = {  steer: false,
   // backend-queue 共享层本地队列实现（settle= result 帧，自动续轮，可撤回）。
   followUp: true,
   getMessages: true,
-  respondPermission: true,
+  // S3: permission requests use the interaction_* contract (respondInteraction)
+  respondInteraction: true,
   getUsage: true,
   listModels: true,
   fileAttachments: true,
@@ -329,6 +332,21 @@ export class ClaudeCodeHandle {
   private permissionPending = new Map<string, (allowed: boolean) => void>();
   /** 待决授权元数据（requestId → 工具/入参）——决策/过期记录进会话消息流用（D4）。 */
   private permissionMeta = new Map<string, { toolName?: string; input?: unknown }>();
+  /**
+   * Pending-answer ledger (shared agent-interaction): can_use_tool in, respondInteraction out.
+   * the sidecar path reads this.id lazily (still a placeholder during construction); records go to the session message stream (D4).
+   */
+  private interactions = createInteractionLedger({
+    emit: (e) => this.emit(e as unknown as Record<string, unknown>),
+    sidecarFile: () => {
+      const sid = this.id.startsWith("claude:") ? this.id.slice("claude:".length) : "";
+      const real = /^[0-9a-f-]{36}$/.test(sid) || sid.startsWith("sess_");
+      return queueStateDir && real
+        ? join(queueStateDir, "interactions", `${this.id.replace(/[^A-Za-z0-9._-]+/g, "_")}.json`)
+        : undefined;
+    },
+    record: (n) => this.recordPermissionCustom(n.toolName, n.input, n.decision, n.requestId, n.note),
+  });
   /** 直播期工具调用账本：toolCallId → 工具/入参（user 帧 tool_result 回填 toolName，方案 X）。 */
   private toolCallOpen = new Map<string, { name: string; input: unknown }>();
   /** 最近一轮用量/成本（result 帧提取） */
@@ -403,6 +421,8 @@ export class ClaudeCodeHandle {
       this.markDead(`process exited (${code ?? "signal"})`);
     });
     child.once("error", (err) => this.markDead(`process error: ${err.message}`));
+    // Restore pending answers across a handle rebuild (sidecar): the card and the ledger come back after a refresh/reload.
+    this.interactions.load();
   }
 
   private markDead(reason: string): void {
@@ -420,6 +440,7 @@ export class ClaudeCodeHandle {
     this.pmWaiters.clear();
     for (const w of this.smWaiters.values()) w(false);
     this.smWaiters.clear();
+    this.interactions.failPending("dead");
     this.permissionPending.clear();
     this.permissionMeta.clear();
     this.q.dispose(); // 队列清空 + 停未决续轮（进程死了队列没有未来）
@@ -603,17 +624,22 @@ export class ClaudeCodeHandle {
     if (type === "control_request" && String((msg.request as Record<string, unknown>)?.subtype ?? "") === "can_use_tool") {
       const reqId = String(msg.request_id ?? "");
       const request = msg.request as Record<string, unknown>;
+      const toolName = request.tool_name as string | undefined;
+      const input = request.input;
       // 挂起并广播给客户端（Web 端可渲染批准对话框；超时/断连由 dispose 清理）
       this.permissionPending.set(reqId, () => {});
-      this.permissionMeta.set(reqId, { toolName: request.tool_name as string, input: request.input });
-      this.emit({
-        type: "permission_request",
+      this.permissionMeta.set(reqId, { toolName, input });
+      // Unified contract: kind is derived from the tool name/input (tool_auth / ask_user / plan_approval),
+      // the ledger broadcasts, persists and records in the message stream (D4).
+      const kind = deriveAskKind(toolName, input);
+      const questions = kind === "ask_user" ? (input as { questions?: unknown } | undefined)?.questions : undefined;
+      this.interactions.open({
         requestId: reqId,
-        toolName: request.tool_name,
-        input: request.input,
+        kind,
+        ...(toolName ? { toolName } : {}),
+        ...(input !== undefined ? { input } : {}),
+        ...(Array.isArray(questions) ? { questions: questions as never } : {}),
       });
-      // D4：请求写进会话消息流（ask 模式有卡有记录，刷新可回放；规范 §6）
-      this.recordPermissionCustom(request.tool_name as string, request.input, "pending", reqId);
       return;
     }
 
@@ -655,12 +681,8 @@ export class ClaudeCodeHandle {
         ...(firstModel ? { inputTokens: firstModel[1].inputTokens, outputTokens: firstModel[1].outputTokens, cacheReadTokens: firstModel[1].cacheReadInputTokens, costUsd: firstModel[1].costUSD } : {}),
       };
       this.accumulateUsage(this.lastUsage);
-      // 结果帧终结所有未决授权（轮次已结束）——D4：取消记录进会话消息流
-      for (const [rid, meta] of this.permissionPending) {
-        const m = this.permissionMeta.get(rid);
-        this.recordPermissionCustom(m?.toolName, m?.input, "cancelled", rid);
-        this.emit({ type: "permission_expired", requestId: rid });
-      }
+      // The result frame ends every pending answer (the turn is over) -- the ledger emits interaction_expired and records it
+      this.interactions.failPending("turn_end");
       this.permissionPending.clear();
       this.permissionMeta.clear();
       const isError = msg.is_error === true;
@@ -920,6 +942,14 @@ export class ClaudeCodeHandle {
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
+    // Replay pending requests to a new subscriber only: after a frontend refresh the card is gone while the CLI still waits, so no replay means a permanent hang.
+    for (const event of this.interactions.replay()) {
+      try {
+        listener(event as unknown as Record<string, unknown>);
+      } catch (e) {
+        console.error(`[aiti-claude-code-agent] replay error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     return () => {
       this.listeners.delete(listener);
     };
@@ -1188,21 +1218,21 @@ export class ClaudeCodeHandle {
     return [...this.prelude, ...this.liveHistory];
   }
 
-  async respondPermission(requestId: string, decision: { behavior: "allow" | "deny"; updatedInput?: Record<string, unknown>; message?: string }): Promise<boolean> {
+  async respondInteraction(requestId: string, answer: InteractionAnswer): Promise<boolean> {
     if (!this.aliveFlag) throw new Error("[aiti-claude-code-agent] stdin closed");
-    const response: Record<string, unknown> = decision.behavior === "allow"
-      ? { behavior: "allow", ...(decision.updatedInput ? { updatedInput: decision.updatedInput } : {}) }
-      : { behavior: "deny", message: decision.message ?? "denied by user" };
+    // Not in the ledger (duplicate answer / settled with the turn) -> false; never write a frame the CLI cannot match
+    const ask = this.interactions.settle(requestId, answer);
+    if (!ask) return false;
+    const resolver = this.permissionPending.get(requestId);
+    this.permissionPending.delete(requestId);
+    this.permissionMeta.delete(requestId);
+    // Answer conversion (answers/approved/feedback -> updatedInput) lives in the shared layer; this only writes the frame.
+    const response = toControlResponse(ask, answer);
     const ok = this.writeLine({
       type: "control_response",
       response: { subtype: "success", request_id: requestId, response },
     });
-    // D4：决策写进会话消息流（deny 理由 / allow 备注；写失败也记录人工操作轨迹）
-    const meta = this.permissionMeta.get(requestId);
-    this.recordPermissionCustom(meta?.toolName, meta?.input, decision.behavior, requestId,
-      decision.behavior === "deny" ? (decision.message ?? undefined) : (decision.updatedInput ? "入参已修正" : undefined));
-    this.permissionPending.delete(requestId);
-    this.permissionMeta.delete(requestId);
+    resolver?.(response.behavior === "allow");
     return ok;
   }
 

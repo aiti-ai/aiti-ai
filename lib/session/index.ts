@@ -42,7 +42,7 @@ export {
 } from "./types.ts";
 
 // Layer 1 — registry (incl. extension slot lifecycle)
-export type { SessionProvider, CreateSessionOptions } from "./providers.ts";
+export type { SessionProvider, CreateSessionOptions, SessionCapabilityGate } from "./providers.ts";
 export {
   registerProvider,
   registerExtensionProvider,
@@ -73,7 +73,7 @@ export { createLocalHandle } from "./local.ts";
 // Wrapper-compatible adapter (lets existing /api/agent/* routes drive handles)
 export { HandleSessionAdapter, handleModelToClient, type WrappedSessionLike } from "./handle-adapter.ts";
 
-import { getProvider, findProvidersForAgent, listProviders, DEFAULT_PROVIDER_TYPE, type SessionProvider } from "./providers.ts";
+import { getProvider, findProvidersForAgent, listProviders, DEFAULT_PROVIDER_TYPE, type SessionProvider, type SessionCapabilityGate } from "./providers.ts";
 import type { CreateSessionOptions, QueueSeedEntry } from "./providers.ts";
 import { loadQueue } from "../queue-store.ts";
 import { BridgeOccupiedError } from "./types.ts";
@@ -100,6 +100,8 @@ export type ProviderInfo = {
   /** External agent key this backend can drive (all-sessions join key), if any. */
   agentKey?: string;
   maxCapabilities: SessionCapabilities;
+  /** Capabilities gated behind a probe/feature (documentation only; see SessionProvider). */
+  capabilityGates?: readonly SessionCapabilityGate[];
   /** false = dependency (CLI) missing at scan time — entry renders greyed out. */
   available?: boolean;
   /** Install command / download URL shown for unavailable entries. */
@@ -114,6 +116,7 @@ export function listProviderInfos(): ProviderInfo[] {
       ...(p.agentKey ? { agentKey: p.agentKey } : {}),
       ...(p.detachable === true ? { detachable: true } : {}),
       maxCapabilities: p.maxCapabilities,
+      ...(p.capabilityGates?.length ? { capabilityGates: p.capabilityGates } : {}),
       ...(p.available === false ? { available: false } : {}),
       ...(p.available === false && p.installHint ? { installHint: p.installHint } : {}),
     }))

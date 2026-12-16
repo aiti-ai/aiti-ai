@@ -175,39 +175,6 @@ export function MinimalRequestCard({ request, onRespond }: {
   const copyUrlTarget = request.launchUrl ?? request.url;
   const { t } = useI18n();
 
-  if (request.family === "permission") {
-    const summary = askInputSummary(request.input);
-    const options = request.options?.length ? request.options : null;
-    return (
-      <CardShell width="min(480px, 92vw)" borderColor="#f59e0b88" testId="session-request-fallback-card">
-        <CardHeader icon="🔐" title={t("sessionReq.toolAuth")} toolName={requestTagLabel(request.toolName, t)} />
-        {summary && (
-          <div style={{ fontSize: 12, color: "var(--text)", background: "var(--bg)", borderRadius: 6, padding: "6px 8px", margin: "0 0 6px", whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{summary}</div>
-        )}
-        {request.input != null && (
-          <pre style={preStyle}>{typeof request.input === "string" ? request.input : JSON.stringify(request.input, null, 2)}</pre>
-        )}
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
-          {options
-            ? options.map((o) => {
-              const deny = String(o.kind ?? "").startsWith("reject");
-              return (
-                <button key={String(o.optionId ?? o.kind ?? o.name)} type="button"
-                  className={deny ? dangerButton : primaryButton}
-                  onClick={() => void onRespond({ action: deny ? "decline" : "accept", optionId: o.optionId })}>
-                  {permissionOptionLabel(o, t)}
-                </button>
-              );
-            })
-            : (<>
-              <button type="button" className={dangerButton} onClick={() => void onRespond({ action: "decline" })}>{t("sessionReq.deny")}</button>
-              <button type="button" className={primaryButton} onClick={() => void onRespond({ action: "accept" })}>{t("sessionReq.allow")}</button>
-            </>)}
-        </div>
-      </CardShell>
-    );
-  }
-
   if (request.family === "provider_headers") {
     // Captcha can't be handled by the fallback (it needs the official SDK): offer "Cancel" to
     // close out the turn; the full card lives in the zcode-agent extension client.
@@ -306,7 +273,17 @@ export function MinimalRequestCard({ request, onRespond }: {
               ...(freeTextQuestion ? { answers: { [freeTextQuestion.question]: freeTextValue } } : {}),
             })}>{t("sessionReq.submit")}</button>
         </>)}
-        {defaultActions && (<>
+        {isToolAuth && request.options?.length ? request.options.map((o) => {
+          const deny = String(o.kind ?? "").startsWith("reject");
+          return (
+            <button key={String(o.optionId ?? o.kind ?? o.name)} type="button"
+              className={deny ? dangerButton : primaryButton}
+              onClick={() => void onRespond({ action: deny ? "decline" : "accept", optionId: o.optionId })}>
+              {permissionOptionLabel(o, t)}
+            </button>
+          );
+        }) : null}
+        {defaultActions && !(isToolAuth && request.options?.length) && (<>
           <button type="button" className={dangerButton} onClick={() => void onRespond({ action: "decline" })}>{t("sessionReq.deny")}</button>
           <button type="button" className={primaryButton} onClick={() => void onRespond({ action: "accept" })}>
             {isToolAuth ? t("sessionReq.allow") : t("sessionReq.accept")}

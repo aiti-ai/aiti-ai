@@ -53,6 +53,8 @@ import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { readAgentLastUsedModel, readExtModelState, withLastUsedFirst, writeExtModelState, type ExtModelEntry } from "@aiti-ai/ext-shared/ext-model-state";
 // 队列共享实现层（权威源 pi-web-ext/_shared/backend-queue.ts，副本随扩展部署——改动须双向同步）
 import { createBackendQueueSupport, createQueueFilePersistence, type BackendQueue } from "@aiti-ai/ext-shared/backend-queue";
+// Shared interaction ledger: session/request_permission and other user-answer requests use the interaction_* contract
+import { createInteractionLedger, toAcpOptionId, type InteractionAnswer } from "@aiti-ai/ext-shared/agent-interaction";
 // 工具结果空白占位（权威源 pi-web-ext/_shared/seed-tool.ts；D18 各家同口径——卡片不裸奔）
 import { EMPTY_TOOL_ERROR, EMPTY_TOOL_OUTPUT } from "@aiti-ai/ext-shared/seed-tool";
 import { probeCbcCatalog, runCliCapture } from "@aiti-ai/ext-shared/cbc-model-catalog";
@@ -699,7 +701,7 @@ const ACP_CAPABILITIES: SessionCapabilitiesLike = {
   navigateTree: false,
   deleteSession: false,
   getCommands: true, // available_commands_update 帧；帧未到时空数组（合法空态）
-  respondPermission: true,
+  respondInteraction: true,
   getUsage: true, // usage_update 帧；帧未到时空态 undefined
   queueManage: true, // D3：backend-queue 共享层全 CRUD（followUp 组；无 steer 组——协议无注入面）
   listModels: true,
@@ -1102,11 +1104,7 @@ export class AcpHandle {
         if (entry.timer) clearTimeout(entry.timer);
         entry.autoResolved = true;
         this.permissionRequests.delete(key);
-        const result = (msg.result ?? {}) as { outcome?: { outcome?: string; optionId?: string } };
-        const chosen = entry.rawOptions?.find((o) => String(o.optionId ?? "") === String(result.outcome?.optionId ?? ""));
-        const behavior = chosen && String(chosen.kind ?? "").startsWith("allow") ? "allow" : "deny";
-        this.emit({ type: "permission_expired", requestId: key });
-        this.recordPermissionCustom(entry.toolName ?? "tool", entry.input, behavior, false, key);
+        this.interactions.expire(key, "cancelled");
         return;
       }
       if (this.remoteTurnId !== null && key === String(this.remoteTurnId)) {
@@ -1531,9 +1529,23 @@ export class AcpHandle {
           this.permissionRequests.delete(key);
           this.recordPermissionCustom(toolName, input, "allow", true, key);
         } else {
-          // ask（或 allow 但无允许选项 → fail-safe 转人工）：前端卡等待人工；超时兜底
-          this.emit({ type: "permission_request", requestId: key, toolName, input, options });
-          this.recordPermissionCustom(toolName, input, "pending", false, key);
+          // ask (or allow without an allow option -> fail safe to manual): the frontend card waits for a person; timeout is the fallback.
+          // Unified contract: the ledger broadcasts interaction_request (kind=tool_auth) and records it.
+          this.interactions.open({
+            requestId: key,
+            kind: "tool_auth",
+            ...(toolName ? { toolName } : {}),
+            ...(input !== undefined ? { input } : {}),
+            ...(options.length
+              ? {
+                  options: options.map((o) => ({
+                    optionId: String(o.optionId ?? ""),
+                    ...(o.kind !== undefined ? { kind: String(o.kind) } : o.optionKind !== undefined ? { kind: String(o.optionKind) } : {}),
+                    ...(o.name !== undefined ? { name: String(o.name) } : {}),
+                  })),
+                }
+              : {}),
+          });
           this.armPermissionTimeout(key, entry);
         }
         return;
@@ -1674,10 +1686,18 @@ export class AcpHandle {
   }
 
   /**
-   * 待决权限请求表：request_id(String) → 原始 id/选项/计时器（respondPermission 消费）。
+   * Pending permission requests: request_id(String) -> raw id/options/timer (consumed by respondInteraction).
    * rawId 必须原样回写：cbc 首个请求 id=数字 0，经 String/Number 转换会变字符串 "0" 致挂死。
    */
   private permissionRequests = new Map<string, PermissionRequestEntry>();
+  /**
+   * Pending-answer ledger (shared agent-interaction): request_permission in, respondInteraction out.
+   * No sidecar: rawId/options are not persisted, so a card restored after a rebuild could not be answered; prefer not restoring it (same as before).
+   */
+  private interactions = createInteractionLedger({
+    emit: (e) => this.emit(e as unknown as Record<string, unknown>),
+    record: (n) => this.recordPermissionCustom(n.toolName ?? "tool", n.input, n.decision, false, n.requestId),
+  });
   /** 工具调用状态跟踪：已开始/已结束集合 + 最近一次有效工具名/入参（多帧更新时补齐首帧缺的信息）。 */
   private toolCallSeen = new Set<string>();
   private toolCallDone = new Set<string>();
@@ -1752,8 +1772,8 @@ export class AcpHandle {
       if (cur.allowOpt) this.writePermissionSelected(cur.rawId ?? key, cur.allowOpt);
       else this.writePermissionCancelled(cur.rawId ?? key);
       this.permissionRequests.delete(key);
-      this.emit({ type: "permission_expired", requestId: key });
-      this.recordPermissionCustom(cur.toolName ?? "tool", cur.input, cur.allowOpt ? "allow" : "cancelled", true, key);
+      // The ledger settles it: record + interaction_expired (closes the frontend card)
+      this.interactions.expire(key, "turn_end");
     }, ms);
     (entry.timer as unknown as { unref?: () => void }).unref?.();
   }
@@ -2134,16 +2154,23 @@ export class AcpHandle {
       if (entry.timer) clearTimeout(entry.timer);
       if (!entry.autoResolved) {
         this.writePermissionCancelled(entry.rawId ?? key);
-        this.emit({ type: "permission_expired", requestId: key });
-        this.recordPermissionCustom(entry.toolName ?? "tool", entry.input, "cancelled", false, key);
       }
     }
     this.permissionRequests.clear();
+    this.interactions.failPending("cancelled");
     if (reason) console.log(`[acp:${this.agentName}] pending permissions cancelled: ${reason}`);
   }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
+    // Replay pending requests to a new subscriber only: after a refresh the card is gone while the CLI still waits, so no replay means a permanent hang.
+    for (const event of this.interactions.replay()) {
+      try {
+        listener(event as unknown as Record<string, unknown>);
+      } catch (e) {
+        console.error(`[acp:${this.agentName}] replay error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     return () => {
       this.listeners.delete(listener);
     };
@@ -2314,29 +2341,34 @@ export class AcpHandle {
    * - 无 optionId：allow → allow_always/allow_once（信任选项）；deny → reject_once（旧行为）。
    * id 原样回写（rawId）；已自动/超时放行者幂等返回 true。
    */
-  async respondPermission(requestId: string, decision: { behavior: "allow" | "deny"; optionId?: string; message?: string }): Promise<boolean> {
+  async respondInteraction(requestId: string, answer: InteractionAnswer): Promise<boolean> {
     const entry = this.permissionRequests.get(requestId);
     if (!entry) return false;
     // 已（自动/超时）放行的请求：幂等返回 true，不重复写回同一 id（重复响应对端会报错）
     if (entry.autoResolved) return true;
+    const options = (entry.rawOptions ?? []).map((o) => ({
+      optionId: String(o.optionId ?? ""),
+      ...(o.kind !== undefined ? { kind: String(o.kind) } : o.optionKind !== undefined ? { kind: String(o.optionKind) } : {}),
+      ...(o.name !== undefined ? { name: String(o.name) } : {}),
+    }));
     let chosen: AcpPermissionOptionLike | undefined;
-    if (decision.optionId) {
-      chosen = entry.rawOptions?.find((o) => String(o.optionId ?? "") === decision.optionId);
+    if (answer.optionId) {
+      chosen = entry.rawOptions?.find((o) => String(o.optionId ?? "") === answer.optionId);
       if (!chosen) return false; // 前端传了未知 optionId：fail-loud 不乱应答
     } else {
-      chosen = decision.behavior === "allow"
-        ? entry.allowOpt
-        : entry.denyOpt ?? entry.allowOpt;
+      const id = toAcpOptionId(options, answer);
+      chosen = id ? entry.rawOptions?.find((o) => String(o.optionId ?? "") === id) : undefined;
+      if (!chosen) chosen = answer.action === "accept" ? entry.allowOpt : entry.denyOpt ?? entry.allowOpt;
     }
     if (!chosen) return false;
-    // 记录用的行为语义按实际应答的选项定性（optionId 可能与 behavior 不同，如 allow_always）
-    const effectiveBehavior: "allow" | "deny" = String(chosen.kind ?? "").startsWith("allow") ? "allow" : "deny";
+    // Not in the ledger (duplicate answer / settled with the turn) -> false; never write a frame the CLI cannot match
+    const ask = this.interactions.settle(requestId, answer);
+    if (!ask) return false;
     if (entry.timer) clearTimeout(entry.timer);
     this.writePermissionSelected(entry.rawId ?? requestId, chosen);
     entry.autoResolved = true;
     this.permissionRequests.delete(requestId);
-    this.emit({ type: "permission_expired", requestId });
-    this.recordPermissionCustom(entry.toolName ?? "tool", entry.input, effectiveBehavior, false, requestId);
+    this.emit({ type: "interaction_expired", requestId });
     return true;
   }
 

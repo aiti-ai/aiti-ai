@@ -100,6 +100,15 @@ export interface CreateSessionOptions {
   };
 }
 
+/** A capability that is off unless a probe/feature says otherwise. Pure documentation. */
+export type SessionCapabilityGate = {
+  key: keyof SessionCapabilities;
+  /** One user-facing line explaining why it may be unavailable. */
+  reason: string;
+  /** Probe or feature id that decides it, when one exists. */
+  probe?: string;
+};
+
 export interface SessionProvider {
   /** Registry name, also the SessionHandle.source value. */
   readonly type: string;
@@ -150,6 +159,13 @@ export interface SessionProvider {
    * handles may report less (e.g. an attached agent lacking model switching).
    */
   readonly maxCapabilities: SessionCapabilities;
+
+  /**
+   * Capabilities that are off unless a probe/feature says otherwise. Documentation for the
+   * UI and the capability matrix only: nothing validates or enforces these at runtime.
+   * A gate for a capability that is already `true` in maxCapabilities is meaningless.
+   */
+  readonly capabilityGates?: readonly SessionCapabilityGate[];
 
   /**
    * Capabilities that hold for a session of this backend **before it starts** (the provider

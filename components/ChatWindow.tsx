@@ -565,7 +565,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice,
-    permissionRequest, interactionRequest, providerHeadersRequest,
+    interactionRequest, providerHeadersRequest,
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
     switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
@@ -643,7 +643,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const extensionUiWaiting = Boolean(extensionDialog || extensionCustomUi || webCardWaits.size > 0);
   /** The agent is parked on a person (approval card, extension dialog, session request): the quiet hint would be wrong. */
   const agentAwaitingUser = extensionUiWaiting
-    || Boolean(permissionRequest || interactionRequest || providerHeadersRequest || sessionRequest);
+    || Boolean(interactionRequest || providerHeadersRequest || sessionRequest);
 
   // FX rates: only subscribe/fetch when the floating bar actually has a USD cost to show (/api/fx is pulled on demand).
   useMoneySynced((backendUsage?.costUsd ?? 0) > 0);
