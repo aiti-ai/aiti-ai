@@ -13,6 +13,7 @@ const { buildHandoffJsonl } = await import("./handoff-jsonl.ts");
 const { buildHandoffSummary, HANDOFF_MAX_SUMMARY_CHARS } = await import("./handoff-summary.ts");
 const { buildHandoffPrompt } = await import("./handoff-prompt.ts");
 const { writeHandoffPackage, sweepHandoffPackages, handoffRoot } = await import("./handoff-package.ts");
+const { readHandoffSettings, HANDOFF_FEATURE_IDS, HANDOFF_DEFAULTS } = await import("./handoff-config.ts");
 
 function parsedFixture(overrides = {}) {
   return {
@@ -105,6 +106,15 @@ test("prompt: carries the summary and the path, never the full record", () => {
   assert.ok(!prompt.includes('"type":"tool"'));
   // The tail's own backticks cannot close the fence.
   assert.ok(prompt.includes("````text"));
+});
+
+test("config: feature values override defaults, invalid values fall back", () => {
+  assert.deepEqual(readHandoffSettings(), HANDOFF_DEFAULTS);
+  const values = new Map([[HANDOFF_FEATURE_IDS.maxMb, "10"], [HANDOFF_FEATURE_IDS.tailChars, "0"]]);
+  assert.deepEqual(readHandoffSettings((id) => values.get(id)), { maxBytes: 10 * 1024 * 1024, tailChars: 0 });
+  const invalid = readHandoffSettings((id) => (id === HANDOFF_FEATURE_IDS.maxMb ? "nope" : "-5"));
+  assert.equal(invalid.maxBytes, HANDOFF_DEFAULTS.maxBytes);
+  assert.equal(invalid.tailChars, 0); // clamped to the minimum, not the fallback
 });
 
 test("package: writes 0600 files and sweeps the oldest packages over the cap", () => {

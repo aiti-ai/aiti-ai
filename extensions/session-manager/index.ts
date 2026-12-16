@@ -22,6 +22,7 @@ import { indexDbPath } from "./lib/index-db-path.ts";
 import { dirname, join } from "node:path";
 import { enrichForSession, probePlanSvc, writeAgentToolsKillswitch } from "./server/session-enrich.ts";
 import { createExternalHistoryService } from "./server/external-history.ts";
+import { HANDOFF_FEATURE_IDS } from "./lib/handoff/handoff-config.ts";
 
 let archiveTimer: ReturnType<typeof setInterval> | null = null;
 let smConfigDir = ""; // services.tags 出口用（startup 时填充）
@@ -29,6 +30,7 @@ let smStateDir = ""; // handoff packages / external-history imports (filled at s
 let smCoreRef: ExtCoreLike | null = null; // agentTools 懒同步用（startup 存 / shutdown 清）
 let lastToolSyncAt = 0; // agentTools 懒同步节流（5s 内不重复 sync）
 let smServicesGet: ((key: string) => unknown) | null = null; // enrich consumes aiti-plan-first.plans (the execute closure has no ctx; startup pins the lookup fn)
+let smFeaturesGet: ((id: string) => unknown) | null = null; // handoff feature values for server-side import paths
 let busMissingLogged = false; // one-shot warn when the pending-archive publish cannot reach the event bus
 let pendingScheduler: { rescheduleCountdowns(): void } | null = null; // feature-change hook (grace edits)
 
@@ -255,6 +257,10 @@ const ext = {
       description: "待归档会话本轮结束后的等待分钟数，到点自动归档。默认 3；支持小数（如 0.1 = 6 秒，便于验证）。在这里改即时生效：进行中的倒计时会按新值重新计时；到期时仍只在运行正常完成时归档。" },
     { id: "behavior.folder-quota", type: "string", label: "左栏文件夹区块保留数", group: "界面", value: "3", placeholder: "3",
       description: "切换项目时自动打开的文件夹区块数量上限（未钉住的先进先出；钉住的不占配额）。默认 3，可填 1-9，非法值回落 3。在 extman「功能管理」里改。" },
+    { id: HANDOFF_FEATURE_IDS.maxMb, type: "string", label: "接管包保留上限（MB）", group: "行为", value: "100", placeholder: "100",
+      description: "导入外部会话时生成的 handoff 包总体积上限（默认 100MB）；超出后从最旧的包开始删除。在 extman「功能管理」里改。" },
+    { id: HANDOFF_FEATURE_IDS.tailChars, type: "string", label: "接管 prompt 尾部摘录长度", group: "行为", value: "36000", placeholder: "36000",
+      description: "prompt 内联的最近原文摘录字符数（默认 36000）；0 = 不内联，只给摘要与 JSONL 路径。" },
     { id: "agentTools.enabled", label: "会话检索工具（session_search / session_read）", group: "AI", default: true,
       description: "给新建的 pi 会话注入两个只读工具：全文检索本机全部 agent 的历史会话、按会话读原始消息（压缩找回/翻旧账）。关闭后仅新建会话不再获得工具（存量会话在 wrapper 重建前仍持有）。" },
   ],
@@ -314,9 +320,10 @@ const ext = {
     },
     /** Cold external-session history: adapter read → live-shaped messages, zero process spawn (plan E1/E2). */
     get externalHistory() {
-      return createExternalHistoryService((id) => ext.services.sessions.parseSession(id), {
+return createExternalHistoryService((id) => ext.services.sessions.parseSession(id), {
         configDir: smConfigDir,
         stateDir: smStateDir,
+        featureValue: (id: string) => smFeaturesGet?.(id),
         homeDir: () => (smCoreRef as unknown as { getHomeDir?: () => string | Promise<string> } | null)?.getHomeDir?.() ?? process.env.HOME ?? "",
         core: smCoreRef,
       });
@@ -380,6 +387,7 @@ const ext = {
       smCoreRef = ctx.core as ExtCoreLike | null;
       lastToolSyncAt = 0;
       smServicesGet = typeof ctx.services?.get === "function" ? (key: string) => ctx.services.get(key) : null;
+      smFeaturesGet = typeof ctx.features?.get === "function" ? (id: string) => ctx.features.get(id) : null;
       // kill-switch persistence (pi-session-search B-side yield probe, docs/pi-session-search-enrich-tags-plan.md §4.2):
       // feature switches go extman → reload → this startup rerun rewrites; new B-side sessions read the new value.
       writeAgentToolsKillswitch(smConfigDir);
@@ -931,6 +939,10 @@ const ext = {
         "sm.pendingCancelUnindexed": "Session is gone — pending archive cancelled: {title}",
         "feat.behavior.composer-archive.desc": "Archive button in the composer toolbar (mobile: plus panel): one click archives an idle session; a running session arms a pending archive that fires after a normal finish and cancels on errors/stops",
         "feat.behavior.pending-archive-grace.desc": "Minutes to wait after a pending-archive run finishes normally before archiving (default 3; fractional values allowed)",
+        "feat.handoff.max-mb": "Handoff package cap (MB)",
+        "feat.handoff.max-mb.desc": "Total size cap for the handoff packages written when an external session is imported (default 100 MB); beyond it the oldest packages are removed first.",
+        "feat.handoff.tail-chars": "Handoff prompt tail excerpt",
+        "feat.handoff.tail-chars.desc": "Characters of the most recent conversation inlined into the handoff prompt (default 36000); 0 inlines nothing and leaves the summary plus the JSONL path.",
         "sm.archiveDialogTitle": "Archive session",
         "sm.archiveResolved": "Archive as resolved",
         "sm.archiveUnresolved": "Archive as unresolved",
@@ -1273,6 +1285,8 @@ const ext = {
         "sm.pendingCancelUnindexed": "會話已不存在，待歸檔已取消：{title}",
         "feat.behavior.composer-archive.desc": "輸入框工具列顯示歸檔按鈕（手機在 ＋ 面板）：空閒會話一鍵歸檔；執行中的會話改為待歸檔（正常結束後自動歸檔，報錯/中止自動取消）",
         "feat.behavior.pending-archive-grace.desc": "待歸檔會話正常結束後等待幾分鐘再歸檔（預設 3，可用小數）",
+        "feat.handoff.max-mb.desc": "匯入外部會話時生成的 handoff 包總體積上限（預設 100MB）；超出後從最舊的包開始刪除。",
+        "feat.handoff.tail-chars.desc": "prompt 內聯的最近原文摘錄字元數（預設 36000）；0 = 不內聯，只給摘要與 JSONL 路徑。",
         "sm.extRemoveTitle": "收進已封存分組，列表不再顯示；隨時可恢復接管，ZCode 等應用內資料不受影響。",
         "sm.extChildrenTogetherBtn": "同時移除 {count} 個子會話",
         "sm.extChildrenKeepBtn": "只移除主會話",
