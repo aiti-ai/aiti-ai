@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { generateSessionTitle } from "@/lib/session-title";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
+import { attachIfBridged } from "@/lib/session";
 import { invalidateSessionListCache, resolveSessionPath } from "@/lib/session-reader";
 import { errorMessage, httpErrorStatus } from "@/lib/errors";
+import { autoNameProviderOwned, findSessionFileOwner } from "@/lib/session-auto-name";
+import { SESSION_BRIDGED_CODE, TUI_ATTACH_BACKEND } from "@/lib/session-owner";
 
 export async function POST(
   _req: Request,
@@ -11,16 +14,62 @@ export async function POST(
 ) {
   const { id } = await params;
 
+  // TUI bridge claims the file: the single-writer gate forbids a local runtime. The
+  // `code` lets the frontend tell this apart from a real failure and degrade to a
+  // manual rename (parsing the message text alone is brittle).
+  const bridgedConflict = () =>
+    NextResponse.json(
+      { error: "session bridged; auto-name skipped", code: SESSION_BRIDGED_CODE },
+      { status: 409 },
+    );
+
   try {
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
 
+    // Provider-owned file (e.g. an aiti-pi-agent spawn session): the single-writer
+    // gate forbids a local runtime, so the name is generated without one — file /
+    // handle read + one-shot model call + handle RPC or file append. See
+    // lib/session-auto-name.ts. This runs BEFORE the bridge check: attachIfBridged
+    // now also revives provider sessions (detached wrapper / spawn resume), and a
+    // naming request must not pull a subprocess up just to be named.
+    const owner = await findSessionFileOwner(filePath);
+    if (owner) {
+      // The TUI-bridge attach backend keeps its 409: the frontend detects bridged
+      // sessions up front and downgrades to manual rename (sm.autoNameBridged).
+      if (owner.type === TUI_ATTACH_BACKEND) return bridgedConflict();
+      const result = await autoNameProviderOwned(id, filePath);
+      return NextResponse.json({ title: result.title, usage: result.usage ?? null });
+    }
+
+    // Detect bridge occupation for non-owned files (same as agent/[id] POST): a
+    // session claimed by a TUI bridge must not start a local runtime for the naming
+    // turn (it would double-write the file); attachIfBridged also cleans up the
+    // race window (kills the twin).
+    try {
+      const bridged = await attachIfBridged(filePath);
+      if (bridged?.isAlive()) return bridgedConflict();
+    } catch (e) {
+      if ((e as { name?: string }).name === "BridgeOccupiedError") return bridgedConflict();
+      throw e;
+    }
+
     const existing = getRpcSession(id);
-    const { session } = existing?.isAlive()
-      ? { session: existing }
-      : await startRpcSession(id, filePath, undefined);
+    let session: NonNullable<typeof existing>;
+    if (existing?.isAlive()) {
+      session = existing;
+    } else {
+      try {
+        ({ session } = await startRpcSession(id, filePath, undefined));
+      } catch (e) {
+        // A bridge-occupied session cannot start a local runtime — fall back to skipping auto-naming
+        // (the TUI side can name the session itself)
+        if ((e as { name?: string }).name === "BridgeOccupiedError") return bridgedConflict();
+        throw e;
+      }
+    }
 
     // globalThis keeps wrappers alive across dev hot reloads; older instances
     // may predate waitUntilReady(), but those have already completed startup.

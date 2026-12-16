@@ -1,4 +1,4 @@
-import type { DebugSessionLifecycle } from "./debug-types";
+import type { DebugSessionLifecycle } from "./debug-types.ts";
 
 // Each session id's wrapper starts and closes, recorded for the Debug panel by the
 // registry (`lib/rpc-manager.ts`) and by the wrapper itself when it closes.

@@ -3,16 +3,16 @@ import { DefaultPackageManager, getAgentDir, type LoadExtensionsResult, type Set
 import { dump as stringifyYaml } from "js-yaml";
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
-import { parseFrontmatter } from "./frontmatter";
-import { parseNpmSource } from "./npm-source";
-import { writePrivateFileAtomicSync } from "./atomic-file";
-import { isExistingPathWithinRoots } from "./path-security";
-import { getProjectTrustStatus } from "./project-trust";
-import { disabledBuiltInSubagents } from "./subagent-settings";
-import { PRESET_READ_ONLY } from "./tool-presets";
-import type { SessionEntry, SubagentSessionStatus } from "./types";
-import { isThinkingLevel } from "./thinking-levels";
-import { isRecord } from "./is-record";
+import { parseFrontmatter } from "./frontmatter.ts";
+import { parseNpmSource } from "./npm-source.ts";
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+import { isExistingPathWithinRoots } from "./path-security.ts";
+import { getProjectTrustStatus } from "./project-trust.ts";
+import { disabledBuiltInSubagents } from "./subagent-settings.ts";
+import { PRESET_READ_ONLY } from "./tool-presets.ts";
+import type { SessionEntry, SubagentSessionStatus } from "./types.ts";
+import { isThinkingLevel } from "./thinking-levels.ts";
+import { isRecord } from "./is-record.ts";
 
 export const SUBAGENT_META_TYPE = "pi-web:subagent";
 export const SUBAGENT_STATUS_TYPE = "pi-web:subagent-status";
@@ -332,9 +332,10 @@ function parseExtensionToolSelectors(value: unknown): string[] {
 }
 
 /** Read existing frontmatter without allowing malformed metadata to be overwritten. */
-function readStoredFrontmatter(filePath: string): Record<string, unknown> {
-  if (!existsSync(filePath)) return {};
-  const source = readFileSync(filePath, "utf8");
+function readStoredFrontmatter(filePath: string, baseDir: string): Record<string, unknown> {
+  const safePath = resolveWithin(baseDir, filePath);
+  if (!existsSync(safePath)) return {};
+  const source = readFileSync(safePath, "utf8");
   const { data } = parseFrontmatter(source);
   if (data) return data;
   if (FRONTMATTER_OPEN_RE.test(source)) {
@@ -378,9 +379,9 @@ function syncFlagAlias(
     || (typeof storedValue === "string" && OWNED_ALIAS_VALUES.has(storedValue.trim().toLowerCase()));
   if (owned) frontmatter[alias] = flag;
 }
-function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfile | null {
+function parseProfileFile(dir: string, filePath: string, scope: SubagentScope): SubagentProfile | null {
   try {
-    const source = readFileSync(filePath, "utf8");
+    const source = readFileSync(resolveWithin(dir, filePath), "utf8");
     const { data, rest } = parseFrontmatter(source);
     const name = stringValue(data?.name) ?? basename(filePath, ".md");
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return null;
@@ -439,16 +440,44 @@ function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfi
   }
 }
 
+/**
+ * A profile path that must stay inside `base`: the profile file sinks are
+ * bounded to the project root (global scope uses the operator's own agent dir,
+ * which no request path reaches). Throws on NUL bytes and on a target whose
+ * resolved path escapes `base`.
+ */
+function resolveWithin(base: string, target: string): string {
+  if (target.includes("\0")) throw new Error("path escapes base directory");
+  const resolvedBase = resolve(base);
+  const resolved = resolve(resolvedBase, target);
+  if (resolved !== resolvedBase && !resolved.startsWith(resolvedBase + sep)) {
+    throw new Error("path escapes base directory");
+  }
+  return resolved;
+}
+
+function isWithinDirectory(base: string, target: string): boolean {
+  try {
+    resolveWithin(base, target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isProjectProfilePathAllowed(cwd: string, target: string): boolean {
   return isExistingPathWithinRoots(target, new Set([cwd]));
 }
 
 function readProfileDirectory(dir: string, scope: SubagentScope, cwd: string): SubagentProfile[] {
-  if (!existsSync(dir)) return [];
   if (scope !== "global" && !isProjectProfilePathAllowed(cwd, dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
+  // Project dirs are cwd-derived and re-bounded here; global dirs live in the
+  // agent dir, which no request path reaches.
+  const safeDir = scope === "global" ? dir : resolveWithin(cwd, dir);
+  if (!existsSync(safeDir)) return [];
+  return readdirSync(safeDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => parseProfileFile(join(dir, entry.name), scope))
+    .map((entry) => parseProfileFile(safeDir, join(safeDir, entry.name), scope))
     .filter((profile): profile is SubagentProfile => profile !== null);
 }
 
@@ -521,7 +550,11 @@ function assertWritableProfileDirectory(cwd: string, scope: SubagentWritableScop
   if (scope === "global") return dir;
 
   let existingAncestor = dir;
-  while (!existsSync(existingAncestor)) {
+  for (;;) {
+    // The walk only climbs ancestors of the cwd-derived dir, which stay inside
+    // the project root; stop rather than stat outside it.
+    if (!isWithinDirectory(cwd, existingAncestor)) throw new Error("Agent profile directory is outside the project root");
+    if (existsSync(existingAncestor)) break;
     const parent = dirname(existingAncestor);
     if (parent === existingAncestor) throw new Error("Agent profile directory is outside the project root");
     existingAncestor = parent;
@@ -559,12 +592,13 @@ export function saveSubagentProfile(
   const requestedMcp = validateSavedMcp(profile.mcp);
   const promptMode = profile.promptMode === "replace" ? "replace" : "append";
   const dir = assertWritableProfileDirectory(cwd, scope);
-  mkdirSync(dir, { recursive: true });
+  const safeDir = scope === "global" ? dir : resolveWithin(cwd, dir);
+  mkdirSync(safeDir, { recursive: true });
   if (scope === "project" && !isProjectProfilePathAllowed(cwd, dir)) {
     throw new Error("Agent profile directory is outside the project root");
   }
-  const filePath = join(dir, `${name}.md`);
-  const stored = readStoredFrontmatter(filePath);
+  const filePath = resolveWithin(dir, join(dir, `${name}.md`));
+  const stored = readStoredFrontmatter(filePath, dir);
   const mcp = requestedMcp ?? parseMcp(stored.mcp);
   const managed: Record<string, unknown> = {
     description,
@@ -632,7 +666,8 @@ export function saveSubagentProfile(
 
 export function deleteSubagentProfile(cwd: string, scope: SubagentWritableScope, name: string): void {
   const safeName = assertProfileName(name);
-  const filePath = join(assertWritableProfileDirectory(cwd, scope), `${safeName}.md`);
+  const dir = assertWritableProfileDirectory(cwd, scope);
+  const filePath = resolveWithin(dir, join(dir, `${safeName}.md`));
   if (existsSync(filePath)) unlinkSync(filePath);
 }
 

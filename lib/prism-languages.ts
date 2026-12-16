@@ -9,7 +9,7 @@
 // with, so every language and alias works as it did.
 
 import { refractor } from "refractor/core";
-import { PRISM_LANGUAGE_ALIASES, PRISM_LANGUAGE_MODULES } from "./prism-language-table";
+import { PRISM_LANGUAGE_ALIASES, PRISM_LANGUAGE_MODULES } from "./prism-language-table.ts";
 
 /** The module that registers `name`, a Prism language or alias; undefined for a name Prism lacks. */
 function moduleOf(name: string): string | undefined {

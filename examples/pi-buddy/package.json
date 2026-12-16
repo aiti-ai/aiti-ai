@@ -21,7 +21,7 @@
     "test": "npm run bundle && node --experimental-strip-types --test companion.test.mjs idle.test.mjs integration.test.mjs reactions.test.mjs teletype.test.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.27.4",
+    "esbuild": "0.28.1",
     "three": "0.184.0"
   }
 }

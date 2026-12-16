@@ -1,6 +1,6 @@
-import type { McpConfigFieldRef, McpConfigFileProblem, McpOverrideKey, McpServerInfo, McpVariableReference } from "./api-types";
-import type { MessageKey } from "./i18n/types";
-import { shortenPath } from "./display-path";
+import type { McpConfigFieldRef, McpConfigFileProblem, McpOverrideKey, McpServerInfo, McpVariableReference } from "./api-types.ts";
+import type { MessageKey } from "./i18n/types.ts";
+import { shortenPath } from "./display-path.ts";
 
 // Display helpers for MCP server descriptions (`McpServerInfo`), shared by the
 // trust dialog and Settings › MCP. Client-safe: no Node imports.
