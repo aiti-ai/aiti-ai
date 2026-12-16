@@ -219,6 +219,18 @@ export function FileToolbar(props: {
     if (!menuOpen) setMenuXY(clampedMenuPos(menuAnchorRef.current, "right", 230));
     setMenuOpen(!menuOpen);
   };
+  // Close the ⋯ menu on any outside mousedown (buttons, preview, edit area) - same recipe as
+  // owOpen/modeOpen. Previews can be iframes (markdown/html): a click inside one never reaches the
+  // parent document as mousedown, it only blurs the parent window, so listen for blur as well
+  // (closing on window switch is harmless too).
+  useEffect(() => {
+    if (!menuOpen) return;
+    const h = (e: any) => { if (!(e.target as Element).closest?.("[data-more-dd]")) setMenuOpen(false); };
+    const onBlur = () => setMenuOpen(false);
+    document.addEventListener("mousedown", h);
+    window.addEventListener("blur", onBlur);
+    return () => { document.removeEventListener("mousedown", h); window.removeEventListener("blur", onBlur); };
+  }, [menuOpen]);
   const [aboutOpen, setAboutOpen] = useState(false);
   // 小屏系统返回 = 关闭「关于」弹窗
   useEffect(() => {
@@ -621,7 +633,7 @@ export function FileToolbar(props: {
         </button>
       ))}
       {/* 更多菜单（⋮，2026-09-16 重排）：钉住 → 关闭排 → 上/下一文件 → 保存组 → @组 → 查看/整理/打开 */}
-      <div ref={menuAnchorRef} style={{ position: "relative", flexShrink: 0 }}>
+      <div data-more-dd="1" ref={menuAnchorRef} style={{ position: "relative", flexShrink: 0 }}>
         <button type="button" onClick={toggleMore}
           style={{ ...S.btn, padding: "4px 8px", fontWeight: 700 }} title={t("更多")}>⋮</button>
         {menuOpen && menu}
