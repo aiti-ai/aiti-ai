@@ -29,7 +29,7 @@ import {
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { sessionCommandEnvironment } from "./session-display.ts";
 
-import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionPathCache, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
+import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 
 import { computeSessionStats } from "./session-stats.ts";
 import { computeSessionTotalActiveMs } from "./session-timing.ts";
@@ -112,6 +112,7 @@ import {
   SDK_DEFAULT_THINKING_LEVEL,
   SESSION_IDLE_TIMEOUT_MS,
   SESSION_SHUTDOWN_DEADLINE_MS,
+  isReadOnlyCommand,
   resolveActiveToolNames,
   type RpcSessionStartOptions,
 } from "./agent-session-wrapper.ts";
@@ -267,6 +268,20 @@ export function getRpcSession(sessionId: string): AgentSessionWrapperImpl | unde
 export function getLiveRpcSession(sessionId: string): AgentSessionWrapperImpl | undefined {
   const rpc = getRpcSession(sessionId);
   return rpc?.isAlive() ? rpc : undefined;
+}
+
+/**
+ * The pi CLI and the page can hold the same session file. The page's reads come from the file
+ * (GET /api/sessions/[id]), while a live wrapper keeps the leaf this process last appended
+ * under: once the CLI pushes the session forward and quits, the wrapper is behind, and a
+ * command sent through it would hang off that stale leaf, making the CLI's turns a dead
+ * branch (the page then regresses to the point it last wrote, #2075). Drop it before a command
+ * that writes, as a ?force=1 read does, so the start that follows opens the file to its end.
+ * A read-only command appends nothing and keeps the wrapper it has.
+ */
+export function evictStaleRpcSession(sessionId: string, commandType: string): boolean {
+  if (isReadOnlyCommand(commandType)) return false;
+  return getLiveRpcSession(sessionId)?.evictIfDiskAhead() === true;
 }
 
 /**
@@ -890,6 +905,10 @@ export function startRpcSession(
   // that appeared while probing, a wrapper that owned the id all along): those never reach
   // its startup finally, and a leaked lock would block every later caller of this session
   // (setRpcSessionTools waits on it and re-enters on every turn).
+  // A writable runtime is about to open this file: release the read-only preview now,
+  // before the first await, so a reader arriving during startup does not pin it.
+  if (sessionFile) invalidateSessionManagerCache(sessionFile);
+
   const started: Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> =
     startReservedRpcSession(sessionId, sessionFile, cwd, options, releaseLock)
       .finally(() => { releaseLock(); });
@@ -1023,6 +1042,9 @@ async function startReservedRpcSession(
       invalidateSessionListCache();
       throw refusal("Session not found", 404);
     }
+    // Release the read-only preview before parsing a separate writable copy.
+    // Existing readers keep their snapshot until they finish.
+    invalidateSessionManagerCache(sessionFile);
     sessionManager = SessionManager.open(sessionFile, undefined);
   } else {
     if (!cwd) throw new Error("cwd is required for a new session");

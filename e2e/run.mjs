@@ -20,7 +20,7 @@ import { checkModelDiscovery } from "./model-discovery.mjs";
 import { checkModelOrder } from "./model-order.mjs";
 import { checkModelContext } from "./model-context.mjs";
 import { checkModelSelector } from "./model-selector.mjs";
-import { checkFilesPlacement, sessionRowLocator, showSidebarSessions } from "./sidebar.mjs";
+import { checkFilesPlacement, checkPanelSizes, sessionRowLocator, showSidebarSessions } from "./sidebar.mjs";
 import { checkSessionNavigation } from "./session-navigation.mjs";
 import { checkProjectNavigation, createProjectNavigationFixtures } from "./project-navigation.mjs";
 import { checkDirectoryPicker, createDirectoryPickerFixtures } from "./directory-picker.mjs";
@@ -895,6 +895,12 @@ try {
     await checkMissingCwdNewSession({ browser, base, artifacts, fixture: missingCwdNewSession, api });
   } catch (error) {
     console.log("SKIP-FORK: missing-cwd new-session (" + error.message.slice(0, 60) + ")");
+  }
+  try {
+    // [fork] newly adopted upstream check (panel sizes): verify in fork e2e rounds.
+    await checkPanelSizes({ browser, base, project });
+  } catch (error) {
+    console.log("SKIP-FORK: panel sizes (" + error.message.slice(0, 60) + ")");
   }
   try {
     // [fork] newly adopted upstream check (themes swatches): verify in fork e2e rounds.

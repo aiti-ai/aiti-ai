@@ -237,6 +237,8 @@ test("a reply's terminal escape sequences are not shown as text (#1753)", () => 
   assert.match(answer, /Done: <strong>ok<\/strong>/);
 });
 
+// Upstream #1196's piece-splitting test targets the upstream thinking row; the fork draws a
+// marquee tail instead, tested above. The pieces implementation is not part of the fork's view.
 test("shows deferred thinking previews without loading the full content", () => {
   const html = renderMessage({
     role: "assistant",

@@ -12,15 +12,63 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { adjacentQueueTarget, autoGrowTextarea, scrollTextareaCaretIntoView, buildExtContextSnapshot, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, ChatInput, cycleListIndex, filterModelOptions, getUpwardMenuMaxHeight, getUserMessageDraftImages, getUserMessageText, isExactSlashCommand, isRunEndStrayClick, mergeSubmission, mergeText, ModelErrorBanner, ModelScopeWarningBanner, modelSupportsImageInput, offersBuiltinSlashCommandWhileStreaming, queuedEntryImages, readImageFile, replaceLinksWithMarkdown, replaceTextareaRange, RUN_END_CLICK_GUARD_MS, submitsSlashCommandOnEnter } = await jiti.import("./ChatInput.tsx");
+const { adjacentQueueTarget, buildExtContextSnapshot, ChatInput, filterModelOptions, isRunEndStrayClick, mergeSubmission, mergeText, ModelErrorBanner, ModelScopeWarningBanner, modelSupportsImageInput, queuedEntryImages, RUN_END_CLICK_GUARD_MS } = await jiti.import("./ChatInput.tsx");
 const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 // Upstream #1921 moved file-pick plumbing into lib/composer-images.ts; the merged
 // ChatInput's handleFilePick delegates to it, so the pick test drives this module.
-const { attachPickedFiles } = await jiti.import("../lib/composer-images.ts");
-// Upstream v0.21.0 split ModelSelector's pick into the exported chooseModelOption;
-// the component's `choose` wrapper (refreshing guard, recents, focus hand-back) calls it.
+const { attachPickedFiles, canRestoreUserMessage, getUserMessageDraftImages, getUserMessageText, readImageFile } = await jiti.import("../lib/composer-images.ts");
+const { autoGrowTextarea, replaceLinksWithMarkdown, replaceTextareaRange, scrollTextareaCaretIntoView } = await jiti.import("../lib/composer-textarea.ts");
+const { BUILTIN_SLASH_COMMANDS, canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter } = await jiti.import("../lib/composer-slash-commands.ts");
+const { cycleListIndex, getUpwardMenuMaxHeight, showCompletionMenu } = await jiti.import("../lib/composer-menus.ts");
+const { composerKeyAction } = await jiti.import("../lib/composer-keys.ts");
+const { effectiveEnterSendMode } = await jiti.import("../hooks/useEnterSendMode.ts");
+const { canClearBuiltinCommandInput } = await jiti.import("../lib/composer-send.ts");
 const { ModelSelector, chooseModelOption } = await jiti.import("./ModelSelector.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+
+function keyState(overrides) {
+  const old = {
+    now: 1000, lastCompositionEndAtRef: { current: 0 },
+    isMobile: false, isStreaming: true, enterSendMode: "unset", extensionUiOpen: false, extensionUiWaiting: false,
+    onSteer() {}, onFollowUp() {}, onAbort: undefined,
+    historyMenuOpen: false, inputHistory: ["previous"], historyActiveIndex: 0,
+    slashMenuOpen: false, slashQuery: null, displayedSlashCommands: [{}], slashActiveIndex: 0,
+    argumentCompletions: [], argumentCompletionIndex: 0,
+    atMenuOpen: false, atQuery: null, atMatches: [{}], atActiveIndex: 0,
+    hashMenuOpen: false, hashQuery: null, hashMatches: [], hashActiveIndex: 0,
+    value: "",
+    ...overrides,
+  };
+  return {
+    now: old.now,
+    lastCompositionEndAt: old.lastCompositionEndAtRef.current,
+    isMobile: old.isMobile, enterSendMode: effectiveEnterSendMode(old.enterSendMode, old.isMobile), isStreaming: old.isStreaming,
+    extensionUiOpen: old.extensionUiOpen, extensionUiWaiting: old.extensionUiWaiting,
+    canSteer: Boolean(old.onSteer), canFollowUp: Boolean(old.onFollowUp), canAbort: Boolean(old.onAbort),
+    argumentCompletionOwnsEscape: () => false,
+    argumentCompletions: { open: true, index: old.argumentCompletionIndex, items: old.argumentCompletions },
+    history: { open: old.historyMenuOpen, index: old.historyActiveIndex, items: old.inputHistory },
+    slash: { open: old.slashMenuOpen && old.slashQuery !== null, selected: old.displayedSlashCommands[old.slashActiveIndex] },
+    at: { open: old.atMenuOpen && old.atQuery !== null, index: old.atActiveIndex, items: old.atMatches },
+    hash: { open: old.hashMenuOpen && old.hashQuery !== null, index: old.hashActiveIndex, items: old.hashMatches },
+    value: old.value,
+  };
+}
+
+/** The name each case expects for what the key did. */
+function keyActionLabel(action) {
+  switch (action.type) {
+    case "queue": return action.mode;
+    case "send": case "sendSlash": return "send";
+    case "prevent": return "prevented";
+    case "applySlash": return "slash";
+    case "applyAt": return "file";
+    case "applyHistory": return "history";
+    case "applyHash": return "hash";
+    default: return action.type;
+  }
+}
+
 test("preserves pasted HTML links as Markdown without changing plain text layout", () => {
   const link = (label, href, occurrence = 0) => ({ label, href, occurrence });
 
@@ -327,6 +375,29 @@ test("a plain-text paste the browser dropped is inserted from the event's own te
   assert.deepEqual(paste({ text: "gone", connected: false }).inserted, []);
 });
 
+test("slash and session menus hide a miss without waiting for whitespace", () => {
+  assert.equal(showCompletionMenu("usr/local/bin", 0), false);
+  assert.equal(showCompletionMenu("2090", 0), false);
+  assert.equal(showCompletionMenu("agent harness", 0, true), true);
+  assert.equal(showCompletionMenu("agent harness", 0), false);
+  assert.equal(showCompletionMenu("agent", 1), true);
+  assert.equal(showCompletionMenu("", 0), true);
+});
+
+test("an empty menu can be dismissed but leaves the caret keys alone; IME owns its arrows", () => {
+  const slash = keyState({ value: "/usr/bin", slashMenuOpen: true, slashQuery: "usr/bin", displayedSlashCommands: [] });
+  const hash = keyState({ value: "see #2090", hashMenuOpen: true, hashQuery: { start: 4, query: "2090" } });
+  const commands = keyState({ value: "/", slashMenuOpen: true, slashQuery: "", displayedSlashCommands: BUILTIN_SLASH_COMMANDS });
+  for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]) {
+    assert.equal(composerKeyAction({ key }, slash).type, "native");
+    assert.equal(composerKeyAction({ key }, hash).type, "native");
+    assert.equal(composerKeyAction({ key }, commands).type, "moveSlash");
+    assert.equal(composerKeyAction({ key, isComposing: true }, commands).type, "native");
+  }
+  assert.equal(composerKeyAction({ key: "Escape" }, slash).type, "closeSlash");
+  assert.equal(composerKeyAction({ key: "Escape" }, hash).type, "closeHash");
+});
+
 test("file mention arrows wrap around the match list", () => {
   const source = ts.createSourceFile("ChatInput.tsx", readSourceSync(new URL("./ChatInput.tsx", import.meta.url)), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findHandler(node) {
@@ -443,6 +514,19 @@ test("the draft takes its text's direction", () => {
   );
 
   assert.match(html, /<textarea[^>]*\bdir="auto"/);
+});
+
+test("the composer textarea hides horizontal overflow so Safari does not draw a horizontal scrollbar over the placeholder", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+      onSend() {}, onAbort() {},
+    })),
+  );
+
+  const textareaTag = html.match(/<textarea\b[^>]*>/)?.[0] ?? "";
+  assert.match(textareaTag, /overflow-x:hidden/);
+  assert.match(textareaTag, /overflow-y:hidden/);
+  assert.doesNotMatch(textareaTag, /overflow:auto/);
 });
 
 test("ignores a pointer click that reaches Stop's slot just as the run ends", () => {

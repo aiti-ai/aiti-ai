@@ -584,7 +584,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
             {skill && (
               <ExpandableBlock
                 label={t("chat.skillBlock")}
-                title={<span style={{ ...EXPANDABLE_TITLE_STYLE, color: "var(--text)" }}>{skill.name}</span>}
+                title={<span dir="auto" style={{ ...EXPANDABLE_TITLE_STYLE, color: "var(--text)" }}>{skill.name}</span>}
               >
                 <MarkdownBody className="markdown-user-message" keepLineBreaks cwd={cwd} onOpenFile={onOpenFile}>{skill.content}</MarkdownBody>
               </ExpandableBlock>
@@ -1443,6 +1443,8 @@ export function ThinkingBlock({ block, duration, isStreaming, sessionId, entryId
             color: error ? "var(--danger)" : "var(--text-muted)",
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
+            unicodeBidi: "plaintext",
+            textAlign: "start",
           }}
         >
            {encryptedOnly
@@ -1646,7 +1648,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
               </>
             ) : block.toolName}
           </span>
-          <span style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
+          <span dir="auto" style={{ color: "var(--text-dim)", fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }}>
             {isStreamingInput
               ? t("chat.generatingToolInput")
               : (patchLabel ?? (codemode ? codemodeScriptPreview(codemode.code) : toolInputPreview(block.input, resultPatchPath, block.toolName)))}
@@ -2477,7 +2479,7 @@ function CustomMessageView({ message, cwd, onOpenFile, entryId }: { message: Cus
               {title}
             </span>
             {!contentExpanded && text && (
-              <span style={{ color: "var(--text-dim)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+              <span dir="auto" style={{ color: "var(--text-dim)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
                 {customMessagePreview(text)}
               </span>
             )}

@@ -44,7 +44,7 @@ test("a toast shows its message, its actions and a labelled dismiss button", () 
     ],
   });
   assert.match(html, /^<div class="sidebar-toast-region" role="status" aria-live="polite"><div class="sidebar-toast">/);
-  assert.match(html, /<span class="sidebar-toast-message" title="Archived “Fix the flaky test”">Archived “Fix the flaky test”<\/span>/);
+  assert.match(html, /<span class="sidebar-toast-message" dir="auto" title="Archived “Fix the flaky test”">Archived “Fix the flaky test”<\/span>/);
   assert.match(html, /<button type="button" class="sidebar-toast-action">Undo<\/button><button type="button" class="sidebar-toast-action">View<\/button>/);
   assert.match(html, /<button type="button" class="sidebar-toast-dismiss" aria-label="Dismiss" title="Dismiss"><svg[^>]*aria-hidden="true"/);
 });
@@ -57,7 +57,7 @@ test("a toast without actions shows only its message and the dismiss button", ()
 
 test("a tail stays in view after the message, which alone is cut", () => {
   const html = render({ id: 5, message: "Forked “PR#1030 状态栏命令按钮", tail: " · 3f9a”", actions: [] });
-  assert.match(html, /<span class="sidebar-toast-message has-tail" title="Forked “PR#1030 状态栏命令按钮 · 3f9a”"><span class="sidebar-toast-message-head">Forked “PR#1030 状态栏命令按钮<\/span><span class="sidebar-toast-message-tail"> · 3f9a”<\/span><\/span>/);
+  assert.match(html, /<span class="sidebar-toast-message has-tail" title="Forked “PR#1030 状态栏命令按钮 · 3f9a”"><span class="sidebar-toast-message-head" dir="auto">Forked “PR#1030 状态栏命令按钮<\/span><span class="sidebar-toast-message-tail"> · 3f9a”<\/span><\/span>/);
   assert.match(cssRule(".sidebar-toast-message.has-tail"), /^\s*display: flex;\s*$/);
   assert.match(cssRule(".sidebar-toast-message-head"), /min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;/);
   assert.match(cssRule(".sidebar-toast-message-tail"), /flex: none;\s*white-space: pre;/, "never shrinks; keeps its leading space");

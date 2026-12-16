@@ -298,6 +298,14 @@ const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "custom_ui_message",
 ]);
 
+/**
+ * True for a command that only reads or answers the page: it appends nothing to the session
+ * file and branches from nothing, so it cannot leave another process's entries behind.
+ */
+export function isReadOnlyCommand(type: string): boolean {
+  return COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT.has(type);
+}
+
 export interface RpcSessionStartOptions {
   toolNames?: string[];
   /** A subagent child reopens on its parent's model runtime (providers registered by the parent's extensions come along). */
@@ -432,6 +440,8 @@ export function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
   if (wrapper.sessionFile) {
     const reportedFile = wrapper.sessionFile;
     cacheSessionPath(sessionId, reportedFile);
+    // A history read can refill the preview while async startup is in progress.
+    invalidateSessionManagerCache(reportedFile);
     // A live agent keeps appending to the path it opened even after that file was moved
     // away, leaving a headerless tail there (2026-11-29 incident). Such a report must not
     // pin the session path away from the real history: when the header is missing or
