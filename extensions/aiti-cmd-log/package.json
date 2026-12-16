@@ -40,7 +40,7 @@
   ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22",
-    "@aiti-ai/pi-cmd-log": "^0.1.16",
+    "@aiti-ai/pi-cmd-log": "^0.1.17",
     "archiver": "^5.3.2"
   },
   "repository": {
