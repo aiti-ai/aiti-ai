@@ -111,8 +111,20 @@ export interface ForgeWorkItem {
   };
   statusStage?: string;
   assignee?: string;
+  /** Every assignee, for platforms (or local stores) that allow more than one. */
+  assignees?: string[];
   creator?: string;
   priority?: string;
+  /** Milestone / iteration title, when the platform has them. */
+  milestone?: string;
+  /** Ids of items this one is blocked by. */
+  dependencies?: string[];
+  /** Parent work item id (sub-issue / subtask). */
+  parentId?: string;
+  /** Due date (epoch ms). */
+  dueAt?: number;
+  /** Acceptance criteria rows (text + checked state). */
+  acceptanceCriteria?: Array<{ text: string; done: boolean }>;
   tags: string[];
   description?: string;
   /** Rich description form: "markdown" (render markdown), "richtext" (sanitized HTML in descriptionHtml), "text". */
@@ -307,6 +319,15 @@ export interface ProviderConfig {
   expiry?: number;
   orgId?: string;
   baseUrl?: string;
+  /** Local Backlog.md provider: where its stores live and how they are written. */
+  backlog?: {
+    /** The one Backlog.md project root this account reads and writes. */
+    storePath?: string;
+    /** Read-only even when the files are writable. */
+    readOnly?: boolean;
+    /** Statuses counted as closed (defaults to the store config's terminal statuses). */
+    closedStatuses?: string[];
+  };
   /** gh CLI mode: host (github.com / GHES) and optional account login. */
   ghHost?: string;
   ghUser?: string;
@@ -456,6 +477,11 @@ export interface ProviderCapabilities {
     comments: boolean;
     /** Work-item activity timeline support (false for platforms that removed it). */
     activities?: boolean;
+    /** Write support; absent means read-only (every existing provider stays unchanged). */
+    create?: boolean;
+    update?: boolean;
+    comment?: boolean;
+    delete?: boolean;
   };
   code?: {
     namespaces: boolean;
@@ -484,6 +510,37 @@ export interface ProviderAuth {
   gh?: { label?: string; helpUrl?: string };
 }
 
+/** Fields a create call may set. Providers take what they support and ignore the rest. */
+export interface WorkItemCreateInput {
+  title: string;
+  description?: string;
+  status?: string;
+  type?: string;
+  priority?: string;
+  assignees?: string[];
+  labels?: string[];
+  milestone?: string;
+  dueAt?: number;
+  parentId?: string;
+  dependencies?: string[];
+  acceptanceCriteria?: string[];
+}
+
+/** Sparse update: only the keys present are changed; null clears a field. */
+export interface WorkItemPatch {
+  title?: string;
+  description?: string;
+  status?: string;
+  type?: string;
+  priority?: string | null;
+  assignees?: string[];
+  labels?: string[];
+  milestone?: string | null;
+  dueAt?: number | null;
+  dependencies?: string[];
+  acceptanceCriteria?: string[];
+}
+
 export interface ProviderWorkItems {
   listScopes(cfg: ProviderConfig, http: Http, page?: { page?: number; pageSize?: number; q?: string }): Promise<Page<ForgeProject | ForgeRepo>>;
   list(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, filter: WorkItemFilter, page?: { page?: number; pageSize?: number }): Promise<Page<ForgeWorkItem>>;
@@ -500,6 +557,12 @@ export interface ProviderWorkItems {
    * scope it belongs to. Platforms without it fall back to favorite / recent scopes.
    */
   searchGlobal?(cfg: ProviderConfig, http: Http, q: { keyword: string; limit: number }): Promise<Array<{ item: ForgeWorkItem; scope: ForgeWorkItemScope }>>;
+  /** Writes are optional; a provider that implements none stays read-only. */
+  create?(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, input: WorkItemCreateInput): Promise<ForgeWorkItem>;
+  update?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem, patch: WorkItemPatch): Promise<ForgeWorkItem>;
+  addComment?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem, body: string): Promise<ForgeComment>;
+  /** Takes the item off the store. Providers that cannot delete simply omit it. */
+  delete?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem): Promise<void>;
 }
 
 export interface ProviderCode {

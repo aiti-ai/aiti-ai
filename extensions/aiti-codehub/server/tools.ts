@@ -33,7 +33,8 @@ async function cfgOf(inst: InstanceBinding) {
   let cfg = getStore().provider(inst.id);
   if (cfg.authType === "oauth" && cfg.token) cfg = await refreshIfNeeded(runtime(), inst.id);
   if (cfg.authType === "gh") cfg = await withGhToken(cfg);
-  if (!cfg.token) throw new ForgeHttpError(`${inst.id} is not configured (no token)`, { status: 401, code: "auth" });
+  // Local providers (Backlog.md) have no credentials at all.
+  if (!cfg.token && (inst.adapter.capabilities.auth?.length ?? 0) > 0) throw new ForgeHttpError(`${inst.id} is not configured (no token)`, { status: 401, code: "auth" });
   return cfg;
 }
 
@@ -122,12 +123,13 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
           }));
           const instances = getStore().instances().map((i) => {
             const cfg = getStore().provider(i.id);
-            const platformLabel = getRegistry().get(i.platform)?.label || i.platform;
+            const adapter = getRegistry().get(i.platform);
+            const platformLabel = adapter?.label || i.platform;
             return {
               id: i.id,
               platform: i.platform,
               alias: instanceLabel({ ...i, alias: cfg.alias || i.alias }, platformLabel),
-              configured: !!cfg.token,
+              configured: !!cfg.token || ((adapter?.capabilities.auth?.length ?? 0) === 0 && !!cfg.backlog?.storePath),
               authType: cfg.authType || "pat",
               account: cfg.account?.username || null,
               orgId: cfg.orgId || "",
@@ -808,6 +810,187 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
           if (!text) return fail({ ok: false, error: "body is required" });
           const cfg = await cfgOf(inst);
           const comment = await p.code.addDiscussionComment(cfg, p.httpFor(cfg), repoOf(params), String(params?.id || ""), text);
+          return ok({ ok: true, comment });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_workitem_create",
+      label: "aiti_codehub_workitem_create",
+      description:
+        "Create a work item on a provider that supports writes (Backlog.md today). Requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "scopeId", "title"],
+        properties: {
+          provider: { type: "string", description: "Instance id or platform id" },
+          account: { type: "string" },
+          scopeKind: { type: "string" },
+          scopeId: { type: "string" },
+          scopeLabel: { type: "string" },
+          title: { type: "string" },
+          description: { type: "string" },
+          status: { type: "string" },
+          type: { type: "string" },
+          priority: { type: "string" },
+          assignees: { type: "array", items: { type: "string" } },
+          labels: { type: "array", items: { type: "string" } },
+          milestone: { type: "string" },
+          parentId: { type: "string" },
+          dependencies: { type: "array", items: { type: "string" } },
+          acceptanceCriteria: { type: "array", items: { type: "string" } },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for work item writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.workItems?.create) return fail({ ok: false, error: "provider does not support creating work items" });
+          const cfg = await cfgOf(inst);
+          const item = await p.workItems.create(cfg, p.httpFor(cfg), scopeOf(params), {
+            title: String(params?.title || ""),
+            ...(params?.description ? { description: String(params.description) } : {}),
+            ...(params?.status ? { status: String(params.status) } : {}),
+            ...(params?.type ? { type: String(params.type) } : {}),
+            ...(params?.priority ? { priority: String(params.priority) } : {}),
+            ...(Array.isArray(params?.assignees) ? { assignees: params.assignees.map(String) } : {}),
+            ...(Array.isArray(params?.labels) ? { labels: params.labels.map(String) } : {}),
+            ...(params?.milestone ? { milestone: String(params.milestone) } : {}),
+            ...(params?.parentId ? { parentId: String(params.parentId) } : {}),
+            ...(Array.isArray(params?.dependencies) ? { dependencies: params.dependencies.map(String) } : {}),
+            ...(Array.isArray(params?.acceptanceCriteria) ? { acceptanceCriteria: params.acceptanceCriteria.map(String) } : {}),
+          });
+          return ok({ ok: true, item: summary(item) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_workitem_update",
+      label: "aiti_codehub_workitem_update",
+      description:
+        "Update fields of a work item (status, title, labels, assignees, priority, description, acceptance criteria...). Requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "scopeId", "id"],
+        properties: {
+          provider: { type: "string" },
+          account: { type: "string" },
+          scopeKind: { type: "string" },
+          scopeId: { type: "string" },
+          scopeLabel: { type: "string" },
+          id: { type: "string" },
+          title: { type: "string" },
+          description: { type: "string" },
+          status: { type: "string" },
+          type: { type: "string" },
+          priority: { type: "string" },
+          assignees: { type: "array", items: { type: "string" } },
+          labels: { type: "array", items: { type: "string" } },
+          milestone: { type: "string" },
+          dependencies: { type: "array", items: { type: "string" } },
+          acceptanceCriteria: { type: "array", items: { type: "string" } },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for work item writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.workItems?.update) return fail({ ok: false, error: "provider does not support updating work items" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const scope = scopeOf(params);
+          const item = await p.workItems.get(cfg, http, scope, String(params?.id || ""));
+          const patch: Record<string, unknown> = {};
+          for (const key of ["title", "description", "status", "type", "priority", "milestone"]) {
+            if (params?.[key] !== undefined) patch[key] = String(params[key]);
+          }
+          for (const key of ["assignees", "labels", "dependencies", "acceptanceCriteria"]) {
+            if (Array.isArray(params?.[key])) patch[key] = params[key].map(String);
+          }
+          const updated = await p.workItems.update(cfg, http, item, patch);
+          return ok({ ok: true, item: summary(updated) });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_workitem_delete",
+      label: "aiti_codehub_workitem_delete",
+      description: "Delete a work item (the store keeps a trash copy). Requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "scopeId", "id"],
+        properties: {
+          provider: { type: "string" },
+          account: { type: "string" },
+          scopeKind: { type: "string" },
+          scopeId: { type: "string" },
+          scopeLabel: { type: "string" },
+          id: { type: "string" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for work item writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.workItems?.delete) return fail({ ok: false, error: "provider does not support deleting work items" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const scope = scopeOf(params);
+          const item = await p.workItems.get(cfg, http, scope, String(params?.id || ""));
+          await p.workItems.delete(cfg, http, item);
+          return ok({ ok: true, id: item.id });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_workitem_comment",
+      label: "aiti_codehub_workitem_comment",
+      description: "Add a comment to a work item. Requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "scopeId", "id", "body"],
+        properties: {
+          provider: { type: "string" },
+          account: { type: "string" },
+          scopeKind: { type: "string" },
+          scopeId: { type: "string" },
+          scopeLabel: { type: "string" },
+          id: { type: "string" },
+          body: { type: "string" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for work item writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.workItems?.addComment) return fail({ ok: false, error: "provider does not support comments through codehub" });
+          const text = String(params?.body || "").trim();
+          if (!text) return fail({ ok: false, error: "body is required" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const scope = scopeOf(params);
+          const item = await p.workItems.get(cfg, http, scope, String(params?.id || ""));
+          const comment = await p.workItems.addComment(cfg, http, item, text);
           return ok({ ok: true, comment });
         } catch (e) {
           return fail({ ok: false, error: msg(e) });

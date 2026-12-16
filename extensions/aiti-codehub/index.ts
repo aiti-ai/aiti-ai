@@ -22,6 +22,7 @@ export default {
     "gitea", "forgejo", "codeberg", "bitbucket", "sourceforge",
     "jira", "linear", "azureboards", "azure boards", "tapd", "youtrack", "feishu-project", "飞书项目",
     "工作项", "work item", "issue", "repository", "分支", "branch", "merge request",
+    "backlog", "backlog.md", "local issue", "本地任务",
   ],
   client: "dist/aiti-codehub-client.mjs",
 
@@ -36,6 +37,10 @@ export default {
     { id: "tool.aiti_codehub_pr_merge", label: "Tool: merge pull request", description: "Allow the agent to merge pull requests (remote write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_pr_state", label: "Tool: PR close/reopen", description: "Allow the agent to close or reopen pull requests (remote write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_discussion_comment", label: "Tool: discussion comment", description: "Allow the agent to comment on GitHub Discussions (remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_create", label: "Tool: create work item", description: "Allow the agent to create work items on providers that support writes (local write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_update", label: "Tool: update work item", description: "Allow the agent to update work items on providers that support writes (local write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_delete", label: "Tool: delete work item", description: "Allow the agent to delete work items on providers that support writes (local write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_comment", label: "Tool: comment on work item", description: "Allow the agent to comment on work items (local write).", group: "AI", default: false },
   ],
 
   optionalDependsOn: ["aiti-quickstart", "aiti-folder", "aiti-git-ops", "aiti-float", "aiti-event-bus", "aiti-app-center"],

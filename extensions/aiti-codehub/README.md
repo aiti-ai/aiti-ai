@@ -58,6 +58,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 
 | Provider | Auth | Work items | Code | Merge request |
 |---|---|---|---|---|
+| Backlog.md (local) | none: a Markdown store on disk | local tasks (read/write, comments, acceptance criteria) | — | — |
 | Yunxiao | PAT + OAuth (DCR + PKCE, zero setup) | projects/work items | groups/repos/branches | create |
 | GitHub | PAT + device code (shared OAuth App) + local `gh` CLI | issues + PRs | org/repos/branches | read/write (PR) |
 | Gitee | PAT only (this round) | issues + PRs | org/repos/branches | read/write (PR) |

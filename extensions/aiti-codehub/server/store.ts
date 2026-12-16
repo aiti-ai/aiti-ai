@@ -282,7 +282,9 @@ export class Store {
       }
       out.push(instanceFromConfig(id, cfg, mtime));
     }
-    out.sort((a, b) => a.platform.localeCompare(b.platform) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    // The local Backlog.md store is the first entry in every list.
+    const rank = (platform: string): number => (platform === "backlog" ? 0 : 1);
+    out.sort((a, b) => rank(a.platform) - rank(b.platform) || a.platform.localeCompare(b.platform) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     return out;
   }
 

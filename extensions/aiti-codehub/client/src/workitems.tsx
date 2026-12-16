@@ -4,6 +4,7 @@
  */
 import { apiUrl, useEffect, useMemo, useRef, useState, t } from "./host-shim";
 import {
+  createWorkItem,
   fetchCounts,
   getState,
   getWorkItem,
@@ -97,6 +98,42 @@ export function WorkItemsPanel() {
   const workItemsCap = (provider?.capabilities as any)?.workItems;
   const scopeKind: "project" | "repo" = workItemsCap?.scope === "project" ? "project" : "repo";
   const filters = (workItemsCap?.filters || []) as any[];
+  const canCreate = !!workItemsCap?.create && !picking;
+
+  /* create form (only providers that declare the capability) */
+  const [creating, setCreating] = useState(false);
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createErr, setCreateErr] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ title: "", description: "", status: "", priority: "", labels: "", assignees: "", ac: "" });
+
+  async function submitCreate(): Promise<void> {
+    if (!scope) return;
+    const title = draft.title.trim();
+    if (!title) return;
+    setCreateBusy(true);
+    setCreateErr(null);
+    try {
+      const split = (value: string): string[] => value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+      await createWorkItem(providerId, scope, {
+        title,
+        ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
+        ...(draft.status.trim() ? { status: draft.status.trim() } : {}),
+        ...(draft.priority.trim() ? { priority: draft.priority.trim() } : {}),
+        ...(split(draft.labels).length ? { labels: split(draft.labels) } : {}),
+        ...(split(draft.assignees).length ? { assignees: split(draft.assignees) } : {}),
+        ...(draft.ac.split(/\n/).map((s) => s.trim()).filter(Boolean).length
+          ? { acceptanceCriteria: draft.ac.split(/\n/).map((s) => s.trim()).filter(Boolean) }
+          : {}),
+      });
+      setDraft({ title: "", description: "", status: "", priority: "", labels: "", assignees: "", ac: "" });
+      setCreating(false);
+      await loadItems(1, false);
+    } catch (e) {
+      setCreateErr(friendlyError(e));
+    } finally {
+      setCreateBusy(false);
+    }
+  }
 
   /* scope list */
   useEffect(() => {
@@ -316,7 +353,15 @@ export function WorkItemsPanel() {
   }
 
   function openDetail(item: WorkItem): void {
-    const tgt = { provider: providerId, scope: item.scope || scope!, item };
+    const tgt = {
+      provider: providerId,
+      scope: item.scope || scope!,
+      item,
+      caps: {
+        comment: workItemsCap?.comment === true,
+        update: workItemsCap?.update === true,
+      },
+    };
     if (isPickMode()) { openPickDetail(tgt); return; }
     openWorkItem(tgt);
   }
@@ -407,7 +452,46 @@ export function WorkItemsPanel() {
             </div>
             <Btn small primary onClick={() => void loadItems(1, false)} disabled={loading}><Ic paths={ICONS.search} /> {t("ch.common.search")}</Btn>
             <Btn small onClick={() => { setKeyword(""); setSelected({}); setAssignee(""); setLabels(""); void loadItems(1, false); }} disabled={loading}>{t("ch.common.clear")}</Btn>
+            {canCreate ? (
+              <Btn small onClick={() => setCreating((v) => !v)} disabled={!scope || createBusy}>
+                {creating ? t("ch.common.cancel") : `+ ${t("ch.wi.newItem")}`}
+              </Btn>
+            ) : null}
           </div>
+
+          {creating && canCreate ? (
+            <div style={{ padding: "6px 10px 0" }}>
+              <Section title={t("ch.wi.newItem")}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <Input value={draft.title} onChange={(v) => setDraft({ ...draft, title: v })} placeholder={t("ch.wi.newTitle")} />
+                  <textarea
+                    value={draft.description}
+                    onChange={(e: any) => setDraft({ ...draft, description: e.target.value })}
+                    placeholder={t("ch.wi.newDesc")}
+                    rows={3}
+                    style={{ ...(S.input as any), resize: "vertical", fontFamily: "inherit" }}
+                  />
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                    <Input value={draft.status} onChange={(v) => setDraft({ ...draft, status: v })} placeholder={t("ch.wi.newStatus")} style={{ width: 130 }} />
+                    <Input value={draft.priority} onChange={(v) => setDraft({ ...draft, priority: v })} placeholder={t("ch.wi.newPriority")} style={{ width: 110 }} />
+                    <Input value={draft.labels} onChange={(v) => setDraft({ ...draft, labels: v })} placeholder={t("ch.wi.newLabels")} style={{ width: 140 }} />
+                    <Input value={draft.assignees} onChange={(v) => setDraft({ ...draft, assignees: v })} placeholder={t("ch.wi.newAssignees")} style={{ width: 140 }} />
+                  </div>
+                  <textarea
+                    value={draft.ac}
+                    onChange={(e: any) => setDraft({ ...draft, ac: e.target.value })}
+                    placeholder={t("ch.wi.newAc")}
+                    rows={2}
+                    style={{ ...(S.input as any), resize: "vertical", fontFamily: "inherit" }}
+                  />
+                  {createErr ? <div style={{ ...S.dim, color: "var(--danger, #e5484d)" }}>{createErr}</div> : null}
+                  <div style={{ display: "flex", gap: 5 }}>
+                    <Btn small primary onClick={() => void submitCreate()} disabled={createBusy || !draft.title.trim()}>{createBusy ? t("ch.common.loading") : t("ch.wi.create")}</Btn>
+                  </div>
+                </div>
+              </Section>
+            </div>
+          ) : null}
 
           {filters.length ? (
             <div style={{ padding: "6px 10px 0" }}>
@@ -459,7 +543,7 @@ export function WorkItemsPanel() {
                     {filters.map((f) => {
                       if (f.kind === "bool") {
                         return (
-                          <label key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, ...S.muted, cursor: "pointer" }}>
+                          <label key={f.key} style={{ ...S.muted, display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer" }}>
                             <input type="checkbox" checked={exclude} onChange={(e: any) => setExclude(!!e.target.checked)} />
                             {filterLabel(providerId, f)}
                           </label>

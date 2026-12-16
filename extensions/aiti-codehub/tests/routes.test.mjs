@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { api } from "../server/routes.ts";
 import { registry } from "../server/registry.ts";
-import { shutdown, startup } from "../server/runtime.ts";
+import { getStore, shutdown, startup } from "../server/runtime.ts";
+import { backlogMdProvider } from "../providers/backlog-md/index.ts";
 
 const root = mkdtempSync(join(tmpdir(), "codehub-routes-"));
 startup({
@@ -76,6 +77,7 @@ const fakeProvider = {
   },
 };
 registry.register(fakeProvider);
+registry.register(backlogMdProvider);
 
 async function call(method, segments, query = {}, body) {
   const url = new URL("http://127.0.0.1:30142/api/extensions/aiti-codehub/" + segments.join("/"));
@@ -364,6 +366,57 @@ test("file proxy: direct urls still need host + path prefix", async () => {
   assert.match(String(badHost.data?.error || ""), /not allow-listed/);
   const badPath = await call("GET", ["file"], { provider: "fake", url: "https://example.com/other/a.png" });
   assert.match(String(badPath.data?.error || ""), /not allow-listed/);
+});
+
+
+test("local backlog: scopes and work-item writes through the routes", async () => {
+  const project = mkdtempSync(join(tmpdir(), "codehub-backlog-route-"));
+  try {
+    mkdirSync(join(project, "backlog", "tasks"), { recursive: true });
+    writeFileSync(join(project, "backlog", "config.yml"), [
+      'project_name: "Local"',
+      'default_status: "To Do"',
+      'statuses: ["To Do", "In Progress", "Done"]',
+      'task_prefix: "task"',
+    ].join("\n"));
+    getStore().saveProvider("backlog", { backlog: { storePath: project } });
+
+    const scopes = await call("GET", ["workitems", "scopes"], { provider: "backlog" });
+    assert.equal(scopes.status, 200);
+    assert.equal(scopes.data.items[0].id, project);
+
+    const created = await call("POST", ["workitems"], {}, {
+      provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local",
+      input: { title: "Route task", description: "body", acceptanceCriteria: ["works"] },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.data.item.key, "TASK-1");
+
+    const id = created.data.item.id;
+    const updated = await call("PATCH", ["workitems", id], {}, {
+      provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local",
+      patch: { status: "Done" },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.data.item.state, "closed");
+
+    const commented = await call("POST", ["workitems", id, "comments"], {}, {
+      provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local", body: "route comment",
+    });
+    assert.equal(commented.status, 200);
+    assert.equal(commented.data.comment.body, "route comment");
+
+    const detail = await call("GET", ["workitems", id], { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.data.item.status, "Done");
+
+    const removed = await call("DELETE", ["workitems", id], {}, { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });
+    assert.equal(removed.status, 200);
+    const gone = await call("GET", ["workitems", id], { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });
+    assert.equal(gone.status, 404);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
 });
 
 test("cleanup", () => {

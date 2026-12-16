@@ -44,6 +44,7 @@
   "dependencies": {
     "dompurify": "^3.5.0",
     "marked": "^18.3.0",
+    "yaml": "^2.9.0",
     "@aiti-ai/ext-shared": "^0.1.48"
   },
   "contentHash": "8db55ce6cf46cbe7"

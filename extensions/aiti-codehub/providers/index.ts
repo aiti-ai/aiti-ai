@@ -17,8 +17,10 @@ import { azureboardsProvider } from "./azureboards/index.ts";
 import { tapdProvider } from "./tapd/index.ts";
 import { youtrackProvider } from "./youtrack/index.ts";
 import { feishuProjectProvider } from "./feishu-project/index.ts";
+import { backlogMdProvider } from "./backlog-md/index.ts";
 
 export const BUILTIN_PROVIDERS: ForgeProvider[] = [
+  backlogMdProvider,
   yunxiaoProvider,
   githubProvider,
   giteeProvider,
