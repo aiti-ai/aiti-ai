@@ -12,8 +12,8 @@ const { summarizeShellCommand } = await import("../src/running-activity.pure.ts"
 const primary = (cmd) => summarizeShellCommand(cmd).primary;
 
 test("simple commands keep their executable", () => {
-  assert.equal(primary("scp a keyea@host:D:/x"), "scp");
-  assert.equal(primary("ssh keyea@host \"node app.js\""), "ssh");
+  assert.equal(primary("scp a user@host:D:/x"), "scp");
+  assert.equal(primary("ssh user@host \"node app.js\""), "ssh");
   assert.equal(primary("node scripts/build.mjs"), "node");
   assert.equal(primary("python3 -m http.server"), "python3");
   assert.equal(primary("git -C dir status"), "git");
@@ -21,7 +21,7 @@ test("simple commands keep their executable", () => {
 });
 
 test("cd and other scaffolding resolve to the next real command", () => {
-  assert.equal(primary("cd /home/demo/workspace/aiti-ai && grep -n foo x"), "grep");
+  assert.equal(primary("cd /home/user/app && grep -n foo x"), "grep");
   assert.equal(primary("cd /x; scp a b"), "scp");
   assert.equal(primary("set -e; npm test"), "npm");
   assert.equal(primary("[ -f x ] && echo ok"), "echo");

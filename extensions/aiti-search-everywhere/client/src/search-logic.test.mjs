@@ -103,8 +103,8 @@ test("everything mode caps each group, a range goes deep", () => {
 });
 
 test("joinPath follows the base separator and keeps absolute paths", () => {
-  assert.equal(joinPath("/home/demo/workspace/aiti-ai", "lib/ext/actions.ts"), "/home/demo/workspace/aiti-ai/lib/ext/actions.ts");
-  assert.equal(joinPath("/home/demo/workspace/aiti-ai/", "lib/ext/actions.ts"), "/home/demo/workspace/aiti-ai/lib/ext/actions.ts");
+  assert.equal(joinPath("/home/user/app", "lib/ext/actions.ts"), "/home/user/app/lib/ext/actions.ts");
+  assert.equal(joinPath("/home/user/app/", "lib/ext/actions.ts"), "/home/user/app/lib/ext/actions.ts");
   assert.equal(joinPath("D:\\workspace\\aiti-ai", "lib/ext/actions.ts"), "D:\\workspace\\aiti-ai\\lib\\ext\\actions.ts");
   assert.equal(joinPath("D:\\workspace", "C:\\other\\file.ts"), "C:\\other\\file.ts");
 });

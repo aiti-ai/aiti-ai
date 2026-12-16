@@ -58,10 +58,10 @@ test("runner applyPolicy matches _shared applyCommitPolicy on every vector", () 
 });
 
 test("runner buildRuleChain matches _shared on chain vectors", () => {
-  const rules = new Set(["/r", "/w/pi-work", "/w"]);
+  const rules = new Set(["/r", "/w/proj", "/w"]);
   const mk = (mod) => mod.buildRuleChain({
     repoKey: "/r",
-    sessionCwd: "/w/pi-work",
+    sessionCwd: "/w/proj",
     hasRule: (s) => rules.has(s),
     isManaged: () => true,
   });
