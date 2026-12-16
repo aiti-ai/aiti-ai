@@ -4698,7 +4698,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             </button>
           ) : (
             <button className="amw-btn is-primary amw-tb-btn" title={ti("mw.a.609")} onClick={() => { setTab("add"); setMsg(""); }}>
-              ＋<span className="amw-tb-label"> {ti("mw.tx.178")}<span className="amw-label-long"> provider</span></span>
+              ＋<span className="amw-tb-label"> {ti("mw.tx.178")}</span>
             </button>
           )}
           {isSettings ? null : <button className="amw-btn" onClick={onClose} aria-label={ti("mw.a.25")} title={ti("mw.a.610")}><Ic size={12} paths={ICONS.x} /></button>}
