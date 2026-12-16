@@ -37,6 +37,7 @@ import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readF
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
+import { pruneMonacoAssets } from "./monaco-prune.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const extSrc = resolve(scriptDir, "..");
@@ -120,6 +121,7 @@ try {
   const outVs = join(extDir, "monaco", "vs");
   copyMonacoLicenses(srcVs, extDir);
   if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === fp && existsSync(join(outVs, "loader.js"))) {
+    pruneMonacoAssets(outVs);
     console.log(`[materialize-monaco] assets up to date (${fp}) → skip`);
   } else {
     // plain rm+cp: materialization runs at pack/build time, offline from page traffic —
@@ -127,6 +129,7 @@ try {
     rmSync(outVs, { recursive: true, force: true });
     mkdirSync(dirname(outVs), { recursive: true });
     cpSync(srcVs, outVs, { recursive: true });
+    pruneMonacoAssets(outVs);
     const fd = openSync(stampFile, "w");
     writeFileSync(fd, fp);
     closeSync(fd);

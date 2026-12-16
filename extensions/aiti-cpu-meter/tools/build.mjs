@@ -15,7 +15,7 @@ import { mkdirSync } from "node:fs";
 const root = resolve(import.meta.dirname, "..");
 mkdirSync(resolve(root, "dist"), { recursive: true });
 
-const common = { bundle: true, minify: false, sourcemap: false, target: "es2020", logLevel: "warning" };
+const common = { bundle: true, minify: true, sourcemap: false, target: "es2020", logLevel: "warning" };
 
 // 内部版：pi-web 扩展 client（ESM，export default register）
 await build({

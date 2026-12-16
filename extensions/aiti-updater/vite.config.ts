@@ -36,7 +36,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     target: "es2020",
-    minify: false,
+    minify: true,
     sourcemap: false,
     // Inline every dependency (npm packages included): the browser cannot import
     // bare specifiers. `@aiti-ai/ext-shared` resolves through the repo-root
