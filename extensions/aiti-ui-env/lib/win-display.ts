@@ -416,25 +416,37 @@ async function winDisplayList(cacheDir: string, refresh = false): Promise<{ moni
   });
   const byAdapter = new Map(adapters.map((a) => [a.instanceId.toUpperCase(), a]));
   const devices = new Map((data.monitorDevices || []).map((m) => [m.instance.toUpperCase(), m]));
-  const pathMap = new Map((data.paths || []).map((p) => [p.id, p]));
+  // One GDI screen can have several targets (duplicate/clone mode): a virtual
+  // monitor mirrored onto a physical panel must not be reported as virtual.
+  const pathMap = new Map<string, { refresh: number; monitorPath: string }[]>();
+  for (const p of data.paths || []) {
+    const list = pathMap.get(p.id) || [];
+    list.push({ refresh: p.refresh, monitorPath: p.monitorPath });
+    pathMap.set(p.id, list);
+  }
   const monitors: WinMonitor[] = (data.monitors || []).map((m) => {
     const index = Number(/DISPLAY(\d+)$/i.exec(m.id)?.[1] || 0);
-    const p = pathMap.get(m.id);
-    const instance = p?.monitorPath ? monitorInstanceFromPath(p.monitorPath) : null;
-    const dev = instance ? devices.get(instance.toUpperCase()) : undefined;
-    const adapter = dev?.parent ? byAdapter.get(String(dev.parent).toUpperCase()) : undefined;
+    const paths = pathMap.get(m.id) || [];
+    const devs = paths
+      .map((p) => (p.monitorPath ? devices.get((monitorInstanceFromPath(p.monitorPath) || "").toUpperCase()) : undefined))
+      .filter((d): d is NonNullable<typeof d> => !!d);
+    const adapters = devs.map((d) => (d.parent ? byAdapter.get(String(d.parent).toUpperCase()) : undefined));
+    // All targets virtual → virtual; any physical target → treat as physical
+    // (the desktop is also on real hardware, so there is nothing to isolate).
+    const allVirtual = adapters.length > 0 && adapters.every((a) => a?.virtual);
+    const adapter = allVirtual ? adapters.find((a) => a?.virtual) : adapters.find((a) => a && !a.virtual);
     return {
       index,
       id: m.id,
-      name: dev?.name || `Display ${index}`,
-      instance,
-      parent: dev?.parent ?? null,
-      virtual: !!adapter?.virtual,
+      name: devs.map((d) => d.name).filter(Boolean).join(" + ") || `Display ${index}`,
+      instance: devs[0]?.instance ?? null,
+      parent: devs[0]?.parent ?? null,
+      virtual: allVirtual,
       vendor: adapter?.vendor ?? "physical",
       primary: !!m.primary,
       rect: { x: m.x, y: m.y, w: m.w, h: m.h },
       resolution: `${m.w}x${m.h}`,
-      refresh: p?.refresh ?? 0,
+      refresh: paths[0]?.refresh ?? 0,
     };
   }).sort((a, b) => a.index - b.index);
   listCache = { at: Date.now(), monitors, adapters };
