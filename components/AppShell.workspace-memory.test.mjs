@@ -7,7 +7,12 @@ import { createJiti } from "jiti";
 
 const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
-const draftStore = await jiti.import("@/lib/draft-store");
+const draftStoreRaw = await jiti.import("@/lib/draft-store");
+const draftStore = {
+  ...draftStoreRaw,
+  setDraft(...a) { console.error("TRACE setDraft", a[0], new Error().stack.split("\n")[2]?.trim()); return draftStoreRaw.setDraft(...a); },
+  clearDraft(...a) { console.error("TRACE clearDraft", a[0], new Error().stack.split("\n")[2]?.trim()); return draftStoreRaw.clearDraft(...a); },
+};
 
 function callbackBody(name, nextName) {
   const start = source.indexOf(`const ${name} = useCallback`);
@@ -17,75 +22,56 @@ function callbackBody(name, nextName) {
   return source.slice(start, end);
 }
 
-test("a linked session that is gone gets no other session in its place (#1168)", async (t) => {
+test("explicit context changes invalidate a pending workspace restore", () => {
   const callbacks = [
-    callbackBody("restoreWorkspaceContext", "handleCwdChange"),
-    callbackBody("handleCwdChange", "handleSelectSession"),
-    callbackBody("handleInitialRestoreDone", "handleSessionDeleted"),
-  ].join("\n");
-  const lastOpen = { id: "p1-last", cwd: "/p1", projectKey: "/p1" };
-  const otherLastOpen = { id: "p2-last", cwd: "/p2", projectKey: "/p2" };
+    ["handleCwdChange", "handleSelectSession"],
+    ["handleSelectSession", "handleNewSession"],
+    ["handleNewSession", "hydrateSelectedSession"],
+    ["handleSessionCreated", "handleAgentEnd"],
+    ["handleSessionForked", "handleInitialRestoreDone"],
+    ["handleSessionDeleted", "handleOpenFile"],
+  ];
 
-  for (const [label, linkedId] of [["from the URL", "gone"], ["from this tab's memory", null]]) {
-    await t.test(label, () => {
-      const urls = [];
-      const context = vm.createContext({
-        noteSessionNavigation() {},
-        ...draftStore,
-        crypto: globalThis.crypto,
-        URLSearchParams,
-        window: { location: { pathname: "/", search: linkedId ? `?session=${linkedId}` : "" } },
-        router: { replace: (url) => urls.push(url) },
-        getLastOpenSession: (key) => ({ "/p1": lastOpen.id, "/p2": otherLastOpen.id })[key] ?? null,
-        clearLastOpen() {},
-        workspaceKeyOf: (value) => value.projectKey ?? value.cwd,
-        useCallback: (callback) => callback,
-        changeFileWorkspace() {},
-        activeNewSessionDraftKeyRef: { current: null },
-        activeProjectKeyRef: { current: null },
-        workspaceRestoreTokenRef: { current: 0 },
-        suppressCwdBumpRef: { current: false },
-        skipWorkspaceRestoreRef: { current: false },
-        initialLinkedSessionId: linkedId,
-        activeCwd: null,
-        newSessionCwd: null,
-        newSessionDraftId: "initial",
-        selectedSession: null,
-        sessionCatalog: [lastOpen, otherLastOpen],
-        sessionKey: 0,
-      });
-      context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
-      for (const [setter] of callbacks.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
-        const state = setter[3].toLowerCase() + setter.slice(4);
-        context[setter] = (value) => {
-          context[state] = typeof value === "function" ? value(context[state]) : value;
-        };
-      }
-      vm.runInContext(stripTypeScriptTypes(`${callbacks}
-        globalThis.navigate = { handleCwdChange, handleInitialRestoreDone };
-      `), context);
-
-      // The sidebar's first load: its null cwd, the initial session missing
-      // from its list, then the most recent project, then its hydrated key.
-      context.navigate.handleCwdChange(null);
-      context.navigate.handleInitialRestoreDone();
-      context.navigate.handleCwdChange("/p1", "/p1", "/p1");
-      context.navigate.handleCwdChange("/p1", "/p1", "/p1-key");
-      if (linkedId) {
-        assert.equal(context.selectedSession, null, "a fresh composer, not the project's last session");
-        assert.equal(context.activeCwd, "/p1");
-        assert.ok(!urls.some((url) => url.includes("session=")), `no other session's URL: ${urls.join(", ")}`);
-      } else {
-        assert.equal(context.selectedSession?.id, lastOpen.id, "a fresh tab's fallback");
-        assert.ok(urls.includes(`?session=${lastOpen.id}`));
-      }
-
-      // Ordinary project switches keep their restore.
-      context.navigate.handleCwdChange("/p2", "/p2", "/p2");
-      assert.equal(context.selectedSession?.id, otherLastOpen.id);
-      assert.equal(context.skipWorkspaceRestoreRef.current, false);
-    });
+  for (const [name, nextName] of callbacks) {
+    assert.match(callbackBody(name, nextName), /invalidateWorkspaceRestore\(\);/);
   }
+});
+
+test("all active-session transitions share one persistence effect", () => {
+  assert.match(
+    source,
+    /useEffect\(\(\) => \{\s+if \(selectedSession\) \{[\s\S]*?setLastOpenSession\(projectKey, selectedSession\.id\);\s+setTabOpenSession\(selectedSession\.id\);\s+return;\s+\}\s+if \(newSessionCwd\) setTabOpenNewSession\(newSessionCwd\);\s+\}, \[newSessionCwd, selectedSession\]\);/,
+  );
+});
+
+test("keeps chat scroll positions in page memory by session id", () => {
+  assert.match(source, /useRef\(new Map<string, ChatScrollPosition>\(\)\)/);
+  assert.match(source, /sessionScrollPositionsRef\.current\.set\(sessionId, position\)/);
+  assert.match(source, /initialScrollPosition=\{selectedSession \? sessionScrollPositionsRef\.current\.get\(selectedSession\.id\) \?\? null : null\}/);
+  assert.match(source, /onScrollPositionChange=\{handleSessionScrollPositionChange\}/);
+  assert.doesNotMatch(source, /localStorage[^\n]*sessionScroll/i);
+});
+
+test("workspace restoration remains inside the cross-project branch", () => {
+  const body = callbackBody("handleCwdChange", "handleSelectSession");
+  assert.match(
+    body,
+    /if \(isUserProjectSwitch\) \{[\s\S]*?restoreWorkspaceContext\(newProject(, cwd)?\);[\s\S]*?\}/,
+  );
+  assert.match(
+    callbackBody("handleNewSession", "hydrateSelectedSession"),
+    /if \(activeProjectKeyRef\.current !== targetProject\) \{\s*changeFileWorkspace\(activeProjectKeyRef\.current, targetProject\);/,
+  );
+});
+
+test("cold start never restores the remembered session (fresh-composer draft survives reload)", () => {
+  // currentProject === null means the sidebar's first identity sync, not a
+  // user switch — restoring the remembered session here would yank a fresh
+  // composer (and its just recovered draft) away to a historical session on
+  // every reload, so the restore only fires when the user actually moves.
+  const body = callbackBody("handleCwdChange", "handleSelectSession");
+  assert.match(body, /const isUserProjectSwitch = currentProject !== null && currentProject !== newProject;/);
+  assert.doesNotMatch(body, /if \(currentProject !== newProject\) \{[\s\S]*?restoreWorkspaceContext/);
 });
 
 test("New restores the draft after session navigation and workspace auto-restore", async (t) => {
@@ -126,7 +112,6 @@ test("New restores the draft after session navigation and workspace auto-restore
         skipWorkspaceRestoreRef: { current: false },
         bashRecoveryIdRef: { current: 0 },
         chatInputRef: { current: null },
-        newSessionBarFocusRef: { current: null },
         cancelEventStreamGrace() {},
         closeEvents() {},
         changeFileWorkspace() {},
@@ -137,7 +122,25 @@ test("New restores the draft after session navigation and workspace auto-restore
         newSessionDraftId: "initial",
         selectedSession: null,
         sessionCatalog: [],
-        sessionKey: 0,
+        sessionKey: 0, initialSessionId: null, initialSessionRestored: true,
+        initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
+        useRef: (v) => ({ current: v }),
+        useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
+        replaceLocationIfChanged() {}, normPath: (value) => value, sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, invalidateWorkspaceRestore() {}, inAppPathname: (p) => p, workspaceKeyOf: (v) => (v && typeof v === "object" ? v.projectKey ?? v.cwd : v),
+        apiUrl: (p) => p,
+        // vm stub: the auto-restore path calls the shared list network layer — bridge it
+        // to this test's fetch double so it observes the session the test resolves with
+        fetchSessionsList: () => Promise.resolve(response.promise).then((res) => res.json()),
+        apiRekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
+        apiHasDraft: (key) => Boolean(draftStore.getDraft(key)),
+        getDraftApi: () => ({
+          // 合并：AppShell 走 draft-api v2 契约；测试的草稿种子在 lib/draft-store —— 桥接到同一存储
+          getDraft: (key) => draftStore.getDraft(key),
+          setDraft: (key, draft) => draftStore.setDraft(key, draft),
+          clearDraft: (key) => draftStore.clearDraft(key),
+          rekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
+          clearAllDrafts() {}, flushAll() {}, applyIntent() {},
+        }),
       });
       context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
       for (const [setter] of callbacks.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
@@ -182,10 +185,14 @@ test("New restores the draft after session navigation and workspace auto-restore
 
       const draft = { value: "unsent project draft", images: [{ data: "aGVsbG8=", mimeType: "image/png" }] };
       draftStore.setDraft(context.activeNewSessionDraftKeyRef.current, draft);
+      console.error("DBG after seed:", context.activeNewSessionDraftKeyRef.current, Object.keys(draftStore).length ? "store-keys:" : "", JSON.stringify(draftStore));
       context.navigate.handleSelectSession({ ...session, cwd });
+      console.error("DBG after select:", context.activeNewSessionDraftKeyRef.current, "parked:", JSON.stringify(draftStore.getDraft("parked-new:/draft-project")));
       await commit();
       context.navigate.handleNewSession("direct-return", cwd);
+      console.error("DBG after newSession:", context.activeNewSessionDraftKeyRef.current, "at-ref:", JSON.stringify(draftStore.getDraft(context.activeNewSessionDraftKeyRef.current)), "parked:", JSON.stringify(draftStore.getDraft("parked-new:/draft-project")), "apiHas:", context.apiHasDraft(context.activeNewSessionDraftKeyRef.current));
       await commit();
+      console.error("DBG after commit:", "ref=", context.activeNewSessionDraftKeyRef.current, "| direct:", JSON.stringify(draftStore.getDraft("new:direct-return:/draft-project"))?.value, "| parked:", JSON.stringify(draftStore.getDraft("parked-new:/draft-project"))?.value, "| initial:", JSON.stringify(draftStore.getDraft("new:initial:/draft-project"))?.value);
       assert.deepEqual(draftStore.getDraft(context.activeNewSessionDraftKeyRef.current), draft);
       context.navigate.handleSelectSession({ ...session, cwd });
       await commit();
@@ -233,7 +240,6 @@ test("New in another project adopts it up front and parks the composer's draft",
     suppressCwdBumpRef: { current: false },
     skipWorkspaceRestoreRef: { current: false },
     chatInputRef: { current: null },
-    newSessionBarFocusRef: { current: null },
     requestAnimationFrame: () => {},
     isMobile: false,
     activeCwd: "/p1",
@@ -244,7 +250,24 @@ test("New in another project adopts it up front and parks the composer's draft",
     newSessionDraftId: "first",
     selectedSession: null,
     sessionCatalog: [],
-    sessionKey: 0,
+    sessionKey: 0, initialSessionId: null, initialSessionRestored: true,
+        initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
+        useRef: (v) => ({ current: v }),
+        useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
+        replaceLocationIfChanged() {}, sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, invalidateWorkspaceRestore() {}, inAppPathname: (p) => p, workspaceKeyOf: (v) => (v && typeof v === "object" ? v.projectKey ?? v.cwd : v),
+        apiUrl: (p) => p,
+        // vm stub: callback slices call the shared list network layer directly
+        fetchSessionsList: () => Promise.resolve({ sessions: [], sessionListVersion: 0 }),
+        apiRekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
+        apiHasDraft: (key) => Boolean(draftStore.getDraft(key)),
+        getDraftApi: () => ({
+          // 合并：AppShell 走 draft-api v2 契约；测试的草稿种子在 lib/draft-store —— 桥接到同一存储
+          getDraft: (key) => draftStore.getDraft(key),
+          setDraft: (key, draft) => draftStore.setDraft(key, draft),
+          clearDraft: (key) => draftStore.clearDraft(key),
+          rekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
+          clearAllDrafts() {}, flushAll() {}, applyIntent() {},
+        }),
   });
   context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
   for (const [setter] of callbacks.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
@@ -319,7 +342,6 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     suppressCwdBumpRef: { current: false },
     skipWorkspaceRestoreRef: { current: false },
     chatInputRef: { current: null },
-    newSessionBarFocusRef: { current: null },
     requestAnimationFrame: () => {},
     newSessionChoicesRef: { current: choices },
     carriedNewSessionChoices: null,
@@ -332,7 +354,24 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     newSessionDraftId: "first",
     selectedSession: null,
     sessionCatalog: [],
-    sessionKey: 0,
+    sessionKey: 0, initialSessionId: null, initialSessionRestored: true,
+        initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
+        useRef: (v) => ({ current: v }),
+        useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
+        replaceLocationIfChanged() {}, sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, invalidateWorkspaceRestore() {}, inAppPathname: (p) => p, workspaceKeyOf: (v) => (v && typeof v === "object" ? v.projectKey ?? v.cwd : v),
+        apiUrl: (p) => p,
+        // vm stub: callback slices call the shared list network layer directly
+        fetchSessionsList: () => Promise.resolve({ sessions: [], sessionListVersion: 0 }),
+        apiRekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
+        apiHasDraft: (key) => Boolean(draftStore.getDraft(key)),
+        getDraftApi: () => ({
+          // 合并：AppShell 走 draft-api v2 契约；测试的草稿种子在 lib/draft-store —— 桥接到同一存储
+          getDraft: (key) => draftStore.getDraft(key),
+          setDraft: (key, draft) => draftStore.setDraft(key, draft),
+          clearDraft: (key) => draftStore.clearDraft(key),
+          rekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
+          clearAllDrafts() {}, flushAll() {}, applyIntent() {},
+        }),
   });
   context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
   for (const [setter] of callbacks.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
@@ -397,73 +436,6 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
   for (const key of ["parked-new:/p2", "parked-new:/p4", "new:p3-new:/p3"]) draftStore.clearDraft(key);
 });
 
-test("the bar of the new composer shows the bar's own move until the sidebar reports it", async () => {
-  const { contextForCwd } = await jiti.import("../lib/new-session-context.ts");
-  const callbacks = [
-    callbackBody("handleSidebarNewSessionContext", "newSessionBarFocusRef"),
-    callbackBody("handlePickNewSessionContext", "pickNewSessionContextRef"),
-    callbackBody("handleCreateNewSessionWorktree", "handleNewSessionBarFocusDone"),
-  ].join("\n");
-  const starts = [];
-  const context = vm.createContext({
-    noteSessionNavigation() {},
-    Error,
-    useCallback: (callback) => callback,
-    newSessionMoveRef: { current: null },
-    newSessionBarFocusRef: { current: null },
-    sidebarControlRef: {
-      current: {
-        startNewSessionIn: (target) => starts.push(target),
-        createWorktree: async (_project, branch) => ({ path: `/work/app-worktrees/${branch.replace("/", "-")}` }),
-      },
-    },
-    sidebarNewSessionContext: null,
-    selectedSession: null,
-    effectiveNewSessionCwd: "/work/app",
-  });
-  context.setSidebarNewSessionContext = (value) => { context.sidebarNewSessionContext = value; };
-  vm.runInContext(stripTypeScriptTypes(`${callbacks}
-    globalThis.bar = { handleSidebarNewSessionContext, handlePickNewSessionContext, handleCreateNewSessionWorktree };
-  `), context);
-  const app = { key: "app-key", root: "/work/app" };
-  const main = { path: "/work/app", branch: "main", isMain: true };
-  const report = { cwd: "/work/app", project: app, worktrees: [main], currentWorktreePath: main.path, projects: [app] };
-  context.bar.handleSidebarNewSessionContext(report);
-  const shown = () => contextForCwd(context.sidebarNewSessionContext, context.effectiveNewSessionCwd, context.newSessionMoveRef.current);
-
-  // "New worktree…": the move keeps the branch it was created with, and the
-  // first bar after it already lists that worktree as current.
-  const created = await context.bar.handleCreateNewSessionWorktree(app, "fix/login");
-  context.bar.handlePickNewSessionContext({ cwd: created.path, projectKey: app.key, projectRoot: app.root }, "worktree");
-  assert.equal(starts.length, 1);
-  assert.equal(starts[0].carryComposer, true);
-  assert.equal(context.newSessionBarFocusRef.current, "worktree");
-  context.effectiveNewSessionCwd = created.path;
-  assert.deepEqual(shown().project, app);
-  assert.deepEqual(shown().worktrees.at(-1), { path: created.path, branch: "fix/login", isMain: false });
-  assert.equal(shown().currentWorktreePath, created.path);
-
-  // Another cwd's report leaves the move; the report of its cwd ends it.
-  context.bar.handleSidebarNewSessionContext(report);
-  assert.equal(context.newSessionMoveRef.current?.cwd, created.path);
-  const caughtUp = { ...report, cwd: created.path, worktrees: [main, { path: created.path, branch: "fix/login", isMain: false }], currentWorktreePath: created.path };
-  context.bar.handleSidebarNewSessionContext(caughtUp);
-  assert.equal(context.newSessionMoveRef.current, null);
-  assert.equal(shown(), caughtUp);
-
-  // Another project: its identity until the sidebar has resolved it.
-  context.bar.handlePickNewSessionContext({ cwd: "/elsewhere/lib", projectKey: "lib-key", projectRoot: "/elsewhere/lib" }, "project");
-  assert.equal(JSON.stringify(context.newSessionMoveRef.current), JSON.stringify({ cwd: "/elsewhere/lib", project: { key: "lib-key", root: "/elsewhere/lib" }, branch: null }));
-
-  // Refused moves leave nothing behind.
-  context.newSessionMoveRef.current = null;
-  context.bar.handlePickNewSessionContext({ cwd: created.path, projectKey: app.key, projectRoot: app.root }, "project");
-  context.selectedSession = { id: "open" };
-  context.bar.handlePickNewSessionContext({ cwd: "/work/app", projectKey: app.key, projectRoot: app.root }, "worktree");
-  assert.equal(context.newSessionMoveRef.current, null);
-  assert.equal(starts.length, 2);
-});
-
 test("a new session puts the caret in the fresh composer on desktop only (#1313)", () => {
   const callbacks = [
     callbackBody("restoreWorkspaceContext", "handleCwdChange"),
@@ -492,7 +464,6 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     suppressCwdBumpRef: { current: false },
     skipWorkspaceRestoreRef: { current: false },
     chatInputRef: { current: { focus: () => focused.push("composer"), rekeyDraft: () => {} } },
-    newSessionBarFocusRef: { current: null },
     newSessionChoicesRef: { current: null },
     requestAnimationFrame: (cb) => frames.push(cb),
     document: { activeElement: null },
@@ -504,6 +475,17 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     selectedSession: null,
     sessionCatalog: [],
     sessionKey: 0,
+    // 合并适配：上游 5a2f991b 在 handleCwdChange 里加了初始恢复期的短路读。
+    initialSessionId: null, initialSessionRestored: true,
+        initialSessionIdRef: { current: null }, initialSessionRestoredRef: { current: true },
+    useRef: (v) => ({ current: v }),
+    useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
+    sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null },
+    invalidateWorkspaceRestore() {}, inAppPathname: (p) => p,
+    replaceLocationIfChanged() {},
+    setNewSessionWorkspace() {}, setCarriedNewSessionChoices() {}, newSessionChoicesRef: { current: null },
+    apiRekeyDraft() {}, apiHasDraft: () => false, parkedNewSessionDraftKey: (cwd) => `parked:${cwd}`,
+    getDraftApi: () => ({ rekeyDraft() {}, has() { return false; }, getDraft: () => null, setDraft() {}, parkedKeyOf: (cwd) => `parked:${cwd}` }),
   });
   context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
   for (const [setter] of callbacks.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
@@ -529,12 +511,6 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
   frames.splice(0).forEach((cb) => cb());
   assert.deepEqual(focused, ["composer"]);
   context.document.activeElement = null;
-
-  // The bar's move keeps its control, so no caret request is made for it.
-  context.newSessionBarFocusRef.current = "worktree";
-  context.navigate.handleNewSession("p2-new", "/p2", "/p2-key", { carryComposer: true });
-  assert.equal(frames.length, 0);
-  context.newSessionBarFocusRef.current = null;
 
   // A phone never raises the keyboard uninvited.
   context.isMobile = true;

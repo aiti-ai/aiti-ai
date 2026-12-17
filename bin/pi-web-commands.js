@@ -22,7 +22,7 @@ function getPackageVersion(pkgDir = path.join(__dirname, "..")) {
 }
 
 function killWindowsProcessTree(pid) {
-  const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { encoding: "utf8" });
+  const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { encoding: "utf8", windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error((result.stderr || result.stdout || `taskkill exited ${result.status}`).trim());
 }
@@ -71,6 +71,9 @@ async function runCommand(options, {
   log = console.log,
   error = console.error,
 } = {}) {
+  // A staged updater copy (see pi-web-update.js) runs from a temporary directory:
+  // --pkg-dir points it at the installation it must act on.
+  if (typeof options.pkgDir === "string" && options.pkgDir) pkgDir = options.pkgDir;
   const list = () => records.listRunRecords(runDir, { isAnswering, isOurs });
   switch (options.command) {
     case "version":
@@ -87,6 +90,14 @@ async function runCommand(options, {
     case "open": {
       const selected = records.selectRunRecord(await list(), options.port);
       if (!selected.record) {
+        if (options.command === "stop") {
+          // Idempotent: stopping an already-stopped server is success. The
+          // upgrade assistant calls stop inside its stop window, where the
+          // server may have exited already; a nonzero exit there aborted the
+          // rollback path.
+          log(selected.error);
+          return 0;
+        }
         error(selected.error);
         return 1;
       }
@@ -100,19 +111,28 @@ async function runCommand(options, {
       return 0;
     }
     case "update":
-      return runUpdate({
-        check: options.check,
-        currentVersion: getPackageVersion(pkgDir),
+      return runUpdate(buildUpdateRunOptions(options, {
         pkgDir,
+        currentVersion: getPackageVersion(pkgDir),
         listRecords: list,
         formatRecord: records.formatRunRecord,
         log,
         error,
-      });
+      }));
     default:
       error(`Unknown command: ${options.command}`);
       return 1;
   }
 }
 
-module.exports = { getPackageVersion, runCommand, stopServer };
+/** Options forwarded from the parsed command line into runUpdate.
+ *
+ *  A hand-written field list silently dropped every new update flag (the git
+ *  channel's --install-cmd/--dist-dir/--build-env/--mode parsed fine and then
+ *  vanished), so the parsed object is spread instead and only the runtime
+ *  dependencies are overridden. */
+function buildUpdateRunOptions(options, deps) {
+  return { ...options, ...deps };
+}
+
+module.exports = { getPackageVersion, runCommand, stopServer, buildUpdateRunOptions };

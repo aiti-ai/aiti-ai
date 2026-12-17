@@ -1,0 +1,51 @@
+{
+  "name": "@aiti-ai/ppt-deck",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AI-authored HTML presentation deck toolkit: validate, preview, and export to editable (dom-to-pptx) or high-fidelity image PPTX (PptxGenJS).",
+  "files": [
+    "SKILL.md",
+    "README.md",
+    "references",
+    "scripts",
+    "demo/slides.html"
+  ],
+  "scripts": {
+    "validate": "node scripts/validate.mjs demo/slides.html",
+    "preview": "node scripts/preview.mjs demo/slides.html --out /tmp/ppt-deck-preview",
+    "export": "node scripts/export.mjs demo/slides.html -o /tmp/ppt-deck-demo.pptx",
+    "export:image": "node scripts/export.mjs demo/slides.html --image -o /tmp/ppt-deck-demo-image.pptx",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@jvmr/pptx-to-html": "^1.1.3",
+    "dom-to-pptx": "^2.1.3",
+    "jsdom": "^27.4.0",
+    "jszip": "^3.10.1",
+    "pptxgenjs": "^4.0.1",
+    "pptxtojson": "^3.0.3",
+    "puppeteer": "^25.1.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "skills/ppt-deck"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "keywords": [
+    "aiti-ext",
+    "ppt",
+    "pptx",
+    "presentation",
+    "slides",
+    "html-to-pptx",
+    "pptx-to-html",
+    "narration",
+    "tts"
+  ],
+  "license": "MIT",
+  "contentHash": "4a9264cd676a57ac"
+}

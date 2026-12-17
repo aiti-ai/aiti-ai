@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { hasParentDirectorySegment, hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
-import { isGitName, validateUploadFileNames } from "./file-upload";
+import { hasParentDirectorySegment, hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
+import { isGitName, validateUploadFileNames } from "./file-upload.ts";
 
 /**
  * The explorer's three writes besides uploads: create a folder, move or rename
@@ -21,7 +21,7 @@ export class FileManageError extends Error {
  * case-sensitive disk is refused, not "not found"), and again once links are
  * resolved.
  */
-function refuseGitPath(target: string, roots: Iterable<string>): void {
+export function refuseGitPath(target: string, roots: Iterable<string>): void {
   // The deepest root: a project opened inside another keeps its own view.
   let root = "";
   for (const candidate of roots) {

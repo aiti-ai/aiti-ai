@@ -14,7 +14,7 @@
 // An element a script made has no lines and resolves to its nearest tagged
 // ancestor.
 import { parse } from "parse5";
-import { PICK_CANCEL, PICK_DONE, PICK_HELLO, PICK_READY, PICK_SET } from "./html-preview-pick-client";
+import { PICK_CANCEL, PICK_DONE, PICK_HELLO, PICK_READY, PICK_SET } from "./html-preview-pick-client.ts";
 
 export const HTML_PICK_ATTRIBUTE = "data-pi-l";
 

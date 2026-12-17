@@ -9,12 +9,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { gt, maxSatisfying, rcompare, valid, validRange } from "semver";
 import type { PluginScope, PluginUpdateResult } from "@/lib/api-types";
-import { nodeCliInvocation } from "./node-cli";
-import { parseNpmSource } from "./npm-source";
-import { isPiOffline } from "./pi-offline";
-import { sanitizeProjectCommandEnvironment } from "./project-command-env";
-import { getProjectTrustStatus } from "./project-trust";
-import { errorMessage } from "./errors";
+import { nodeCliInvocation } from "./node-cli.ts";
+import { parseNpmSource } from "./npm-source.ts";
+import { isPiOffline } from "./pi-offline.ts";
+import { sanitizeProjectCommandEnvironment } from "./project-command-env.ts";
+import { getProjectTrustStatus } from "./project-trust.ts";
+import { errorMessage } from "./errors.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -34,6 +34,8 @@ type CheckOptions = {
   packages?: ConfiguredPackage[];
   npmCommand?: string[];
   runCommand?: CommandRunner;
+  /** In-flight checks per batch (default: all at once, the pre-existing behaviour). */
+  concurrency?: number;
 };
 
 /** `project` stays `project`; anything else is a global package. */
@@ -69,6 +71,7 @@ function result(
   pkg: ConfiguredPackage,
   state: PluginUpdateResult["state"],
   message?: string,
+  versions?: { current?: string; latest?: string },
 ): PluginUpdateResult {
   const npm = parseNpmSource(pkg.source);
   return {
@@ -77,7 +80,9 @@ function result(
     displayName: npm?.name ?? pkg.source,
     type: npm ? "npm" : "git",
     state,
-    message,
+    ...(message ? { message } : {}),
+    ...(versions?.current ? { currentVersion: versions.current } : {}),
+    ...(versions?.latest ? { latestVersion: versions.latest } : {}),
   };
 }
 
@@ -103,6 +108,7 @@ async function runCommand(
   // spawn (CVE-2024-27980); run the bundled `npm-cli.js` through `node`.
   const invocation = command === "npm" ? nodeCliInvocation("npm", args) : { command, args };
   const { stdout } = await execFileAsync(invocation.command, invocation.args, {
+    windowsHide: true,
     cwd: options.cwd,
     env: updateCheckEnvironment(options.env),
     encoding: "utf8",
@@ -153,7 +159,10 @@ async function checkNpmPackage(
   );
   const range = npm.version ? validRange(npm.version) ?? undefined : undefined;
   const latest = readLatestVersion(stdout, range);
-  return result(pkg, gt(latest, current) ? "update-available" : "up-to-date");
+  return result(pkg, gt(latest, current) ? "update-available" : "up-to-date", undefined, {
+    current,
+    latest,
+  });
 }
 
 async function checkGitPackage(
@@ -177,7 +186,33 @@ async function checkGitPackage(
   const remoteOutput = await runner("git", ["ls-remote", "origin", ref], options);
   const remote = remoteOutput.match(/^([0-9a-f]{40,64})\s+/m)?.[1];
   if (!remote) throw new Error(`Failed to determine remote ${ref}.`);
-  return result(pkg, local === remote ? "up-to-date" : "update-available");
+  return result(pkg, local === remote ? "up-to-date" : "update-available", undefined, {
+    current: local.slice(0, 7),
+    latest: remote.slice(0, 7),
+  });
+}
+
+/** Ordered map with a bounded number of in-flight tasks (~13 npm spawns at once is wasteful). */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.max(1, Math.min(Math.floor(limit) || 1, items.length)) },
+    async () => {
+      for (;;) {
+        const index = next;
+        next += 1;
+        if (index >= items.length) return;
+        results[index] = await run(items[index]);
+      }
+    },
+  );
+  await Promise.all(workers);
+  return results;
 }
 
 export async function checkPluginUpdates(
@@ -203,7 +238,7 @@ export async function checkPluginUpdates(
   });
   const runner = options.runCommand ?? runCommand;
 
-  return Promise.all(selected.map(async (pkg) => {
+  const check = async (pkg: ConfiguredPackage): Promise<PluginUpdateResult> => {
     if (!isPluginSourceCheckable(pkg.source)) {
       return result(pkg, "unsupported", "Pinned or local packages cannot be checked automatically.");
     }
@@ -217,5 +252,9 @@ export async function checkPluginUpdates(
     } catch (error) {
       return result(pkg, "error", errorMessage(error));
     }
-  }));
+  };
+
+  return options.concurrency
+    ? mapWithConcurrency(selected, options.concurrency, check)
+    : Promise.all(selected.map(check));
 }

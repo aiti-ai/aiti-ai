@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { errorMessage } from "@/lib/errors";
 import type { NewSessionTarget } from "@/lib/new-session-context";
 
@@ -72,7 +73,7 @@ export function useCustomProjectPath({ onSelectCwd, focusAfterCommit }: CustomPr
     setValidating(true);
     setError(null);
     try {
-      const res = await fetch("/api/cwd/validate", {
+      const res = await fetch(apiUrl("/api/cwd/validate"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd: path }),
@@ -140,7 +141,7 @@ export function useCustomProjectPath({ onSelectCwd, focusAfterCommit }: CustomPr
    */
   const openCreatedDirectory = useCallback(async (endpoint: CreatedDirectoryEndpoint, purpose: CustomPathPurpose) => {
     try {
-      const res = await fetch(endpoint, { method: "POST" });
+      const res = await fetch(apiUrl(endpoint), { method: "POST" });
       const data = await res.json() as { cwd?: string; error?: string };
       // Select it like any other directory, so validation, project identity and
       // the file allow-list all go through /api/cwd/validate. It is not a path

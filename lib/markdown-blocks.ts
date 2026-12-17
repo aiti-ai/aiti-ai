@@ -95,3 +95,47 @@ export function parseFenceBlock(block: string): { lang: string; code: string; cl
   const end = closed ? close : lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
   return { lang, code: lines.slice(1, end).join("\n"), closed };
 }
+
+/** A fenced code block found in a streaming text, in document order. */
+export interface FenceScanEntry {
+  /** 1-based line of the opening fence. */
+  startLine: number;
+  lang: string;
+  /** Whether the closing fence line has arrived. */
+  closed: boolean;
+}
+
+const FENCE_SCAN_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*(.*)$/;
+const FENCE_SCAN_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+/**
+ * Every top-level fenced code block of a streaming text, in order, with
+ * whether its closing line has arrived: MarkdownBody hands a closed diagram
+ * fence to its diagram renderer as finished, so it previews while the rest of
+ * the reply still streams (#2105). A fence nested in a list or blockquote, or
+ * indented four spaces, is not listed: the caller keeps its streaming default
+ * for it.
+ */
+export function scanFences(markdown: string): FenceScanEntry[] {
+  const lines = markdown.split(/\r\n|\r|\n/);
+  const entries: FenceScanEntry[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const open = lines[i].match(FENCE_SCAN_OPEN);
+    if (!open) continue;
+    const marker = open[1][0];
+    const info = open[2];
+    // A backtick fence's info string cannot hold a backtick (CommonMark).
+    if (marker === "`" && info.includes("`")) continue;
+    const size = open[1].length;
+    let closed = false;
+    let j = i + 1;
+    for (; j < lines.length; j += 1) {
+      const close = lines[j].match(FENCE_SCAN_CLOSE);
+      if (close && close[1][0] === marker && close[1].length >= size) { closed = true; break; }
+    }
+    entries.push({ startLine: i + 1, lang: info.trim().split(/\s+/, 1)[0].toLowerCase(), closed });
+    // An open fence swallows the rest; a closed one resumes after its closing line.
+    i = closed ? j : lines.length;
+  }
+  return entries;
+}

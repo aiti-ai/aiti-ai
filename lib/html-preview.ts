@@ -15,10 +15,10 @@ import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { injectSandboxedHtmlPolyfill } from "./html-sandbox-polyfill";
-import { HTML_PREVIEW_PICK_SCRIPT, tagHtmlSourceLines } from "./html-preview-pick";
-import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
-import { hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
+import { injectSandboxedHtmlPolyfill } from "./html-sandbox-polyfill.ts";
+import { HTML_PREVIEW_PICK_SCRIPT, tagHtmlSourceLines } from "./html-preview-pick.ts";
+import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox.ts";
+import { hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
 
 const GRANT_IDLE_MS = 30 * 60_000;
 const MAX_GRANTS = 200;

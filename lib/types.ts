@@ -1,27 +1,25 @@
-// Session file entries are pi's own (the SDK's session-manager types): what `SessionManager`
-// reads and writes, raw. The message and content types below are pi-web's display shape, the
-// one the page renders after normalizeToolCalls() converts a raw message: tool calls by
-// `toolCallId` / `toolName` / `input`; an image in pi's inline shape or a `source` pi-web built.
+// Session-header/entry types are pi's own (the SDK's session-manager types), re-exported:
+// what `SessionManager` reads and writes, raw. The message and content types below are
+// pi-web's display shape, the one the page renders after normalizeToolCalls() converts a
+// raw message. Mirroring them locally drifted every SDK upgrade, so they come from the SDK.
 export type {
   BranchSummaryEntry,
   CompactionEntry,
   ContextEditEntry,
   CustomEntry,
   CustomMessageEntry,
-  FileEntry,
   ModelChangeEntry,
   SessionEntry,
-  SessionEntryBase,
   SessionHeader,
   SessionInfoEntry,
   SessionMessageEntry,
   ThinkingLevelChangeEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
 
-/** pi's package root does not export these two entry types; the union holds them. */
-export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
-export type UsageEntry = Extract<SessionEntry, { type: "usage" }>;
+import type { SessionLastRun } from "./run-outcome.ts";
+
+export type { SessionLastRun };
 
 export interface TextContent {
   type: "text";
@@ -56,6 +54,10 @@ export interface ThinkingContent {
   thinking: string;
   /** Historical content is a short preview; full reasoning is loaded on demand. */
   deferred?: boolean;
+  /** The provider returned encrypted reasoning; set by the browser projection (the ciphertext is never sent). */
+  encryptedReasoning?: boolean;
+  /** Plain-text summary extracted from the provider reasoning item, when present. */
+  reasoningSummary?: string;
 }
 
 export interface ToolCallContent {
@@ -80,6 +82,8 @@ export interface AgentUsage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** Reasoning tokens the provider reported, when it does. */
+  reasoning?: number;
   cost: {
     input: number;
     output: number;
@@ -140,6 +144,23 @@ export interface BashExecutionMessage {
 }
 
 export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | CustomMessage | BashExecutionMessage;
+
+/**
+ * Prompt and tool loadout carried by the session transcript (Pi >= 0.86). The
+ * leading one holds the base prompt; later ones patch `sections` by name and
+ * list tool changes. Never a chat message: the UI hides it everywhere.
+ */
+export interface SystemMessage {
+  role: "system";
+  content: string | TextContent[];
+  sections?: Record<string, string | null>;
+  toolsAdded?: unknown[];
+  toolsRemoved?: Array<{ name: string }>;
+  timestamp?: number;
+}
+
+/** Any message a `message` entry can store, including transcript system messages. */
+export type SessionMessage = AgentMessage | SystemMessage;
 
 export type ExtensionUiRequest =
   | {
@@ -221,8 +242,8 @@ export type ExtensionUiRequest =
     };
 
 export type WebCardOnRequest =
-  | { toolCallId: string }
-  | { placement: "float" | "panel"; props?: unknown };
+  | { toolCallId: string; /** Bridged frames carry the module text (no /api route on that backend). */ source?: string }
+  | { placement: "float" | "panel"; props?: unknown; /** Bridged frames carry the module text. */ source?: string };
 
 export type BlockingExtensionUiRequest = Extract<
   ExtensionUiRequest,
@@ -244,6 +265,12 @@ export interface ExtensionWidgetItem {
   lines: string[];
   placement: "aboveEditor" | "belowEditor";
 }
+
+/** pi's package root does not export these two entry types; the union holds them. */
+export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
+export type UsageEntry = Extract<SessionEntry, { type: "usage" }>;
+
+export type FileEntry = SessionHeader | SessionEntry;
 
 export interface BranchPreview {
   role?: "user" | "assistant";
@@ -306,6 +333,17 @@ export interface SessionInfo {
   /** True while the runtime session exists only in memory and its JSONL file
    *  has not been created yet. Disk-backed actions must wait until this clears. */
   transient?: boolean;
+  /** Backend/agent tag for non-local sessions (e.g. "claude-code", "spawn").
+   *  Absent (= "pi") for host-native local sessions. Rendered as a sidebar badge. */
+  agent?: string;
+  /** True when the session was last hosted detached (survive-restart marker; the
+   *  sessions API sets it, session-manager row-menu reads it to offer re-hosting). */
+  detachPref?: boolean;
+  /** Terminal run outcome of the most recent run (see lib/run-outcome.ts). undefined = unknown or
+   *  no assistant messages yet; the session runtime UI prefers a running indicator over this.
+   *  failed/aborted/interrupted drive error badges in the list and completion-notify routing
+   *  (failures carry an error summary). */
+  lastRun?: SessionLastRun;
 }
 
 export interface SessionContext {

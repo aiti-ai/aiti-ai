@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
@@ -162,4 +163,22 @@ test("without persistClamp a click on the separator saves nothing", () => {
   assert.equal(panel.saved(), "400", "not the short window's clamp");
   panel.resize(1000);
   assert.equal(panel.shown(), 400, "back to the user's size");
+});
+
+// Source-level pins for the fork's own contract (kept from the fork's shorter test file).
+const source = await readFile(new URL("./useResizablePanel.ts", import.meta.url), "utf8");
+
+test("vertical panels use vertical pointer movement, cursor, keys, and separator orientation", () => {
+  assert.match(source, /axis === "vertical" \? event\.clientY : event\.clientX/);
+  assert.match(source, /axis === "vertical" \? "row-resize" : "col-resize"/);
+  assert.match(source, /axis === "vertical" \? "ArrowDown" : "ArrowRight"/);
+  assert.match(source, /axis === "vertical" \? "ArrowUp" : "ArrowLeft"/);
+  assert.match(source, /axis === "vertical" \? "horizontal" as const : "vertical" as const/);
+});
+
+test("resized values continue to persist and reset through the shared panel contract", () => {
+  assert.match(source, /writeStoredWidth\("[^"]+", storageKey, /);
+  assert.match(source, /onDoubleClick: resetWidth/);
+  assert.match(source, /event\.key === "Enter"/);
+  assert.match(source, /window\.addEventListener\("resize", onResize\)/);
 });

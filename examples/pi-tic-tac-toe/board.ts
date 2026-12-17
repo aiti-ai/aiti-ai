@@ -3,7 +3,13 @@
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Key, matchesKey } from "@earendil-works/pi-tui";
-import { type Game, outcome } from "./game";
+import { type Game, outcome } from "./game.ts";
+
+/** What the board draws: the game, the score since the board opened, and a stalled agent. */
+export interface BoardState extends Game {
+  score: { X: number; O: number; draw: number };
+  stalled: boolean;
+}
 
 /** What the board draws: the game, the score since the board opened, and a stalled agent. */
 export interface BoardState extends Game {

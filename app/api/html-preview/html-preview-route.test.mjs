@@ -38,9 +38,16 @@ function segments(file) {
 }
 
 async function grantUrl(file) {
-  const response = await files.GET(new NextRequest("http://localhost/api/files/x?type=html-preview"), {
-    params: Promise.resolve({ path: segments(file) }),
-  });
+  // The fork keeps file paths out of URLs: the grant goes through the body channel,
+  // POST /api/files/get { path, type } (upstream reads GET /api/files/<path>?type=html-preview).
+  const response = await files.POST(
+    new NextRequest("http://localhost/api/files/get", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost", host: "localhost" },
+      body: JSON.stringify({ path: file, type: "html-preview" }),
+    }),
+    { params: Promise.resolve({ path: ["get"] }) },
+  );
   return { status: response.status, body: await response.json() };
 }
 
@@ -98,7 +105,7 @@ test("unknown tokens, dot files and missing files are not found", async () => {
   }
 });
 
-test("the proxy lets the sandboxed page's own requests through, Host check included", () => {
+test("the proxy lets the sandboxed page's own requests through, Host check included", async () => {
   process.env.PI_WEB_PASSWORD = "secret";
   try {
     const frameRequest = (url, init = {}) => new NextRequest(url, {
@@ -106,12 +113,13 @@ test("the proxy lets the sandboxed page's own requests through, Host check inclu
       headers: { host: new URL(url).host, "sec-fetch-site": "cross-site", origin: "null", ...init.headers },
     });
     // No cookie and cross-site, as the frame's module scripts and fetches arrive.
-    assert.equal(proxy(frameRequest("http://localhost/api/html-preview/t/app.js")).status, 200);
-    assert.equal(proxy(frameRequest("http://evil.example/api/html-preview/t/app.js")).status, 403);
+    // The fork's proxy is async (extension middleware hooks), so every probe is awaited.
+    assert.equal((await proxy(frameRequest("http://localhost/api/html-preview/t/app.js"))).status, 200);
+    assert.equal((await proxy(frameRequest("http://evil.example/api/html-preview/t/app.js"))).status, 403);
     // Only reads: anything else, and any other route, goes through the usual checks.
-    assert.equal(proxy(frameRequest("http://localhost/api/html-preview/t/x", { method: "POST" })).status, 403);
-    assert.equal(proxy(frameRequest("http://localhost/api/files/x?type=read")).status, 403);
-    assert.equal(proxy(new NextRequest("http://localhost/api/html-previewx/t", { headers: { host: "localhost" } })).status, 401);
+    assert.equal((await proxy(frameRequest("http://localhost/api/html-preview/t/x", { method: "POST" }))).status, 403);
+    assert.equal((await proxy(frameRequest("http://localhost/api/files/x?type=read"))).status, 403);
+    assert.equal((await proxy(new NextRequest("http://localhost/api/html-previewx/t", { headers: { host: "localhost" } }))).status, 401);
   } finally {
     delete process.env.PI_WEB_PASSWORD;
   }
