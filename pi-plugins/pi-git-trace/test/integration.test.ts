@@ -259,6 +259,21 @@ test("turn_end 兜底：脏工作区被 flush（不占 op 编号），下一 op 
   assert.equal(log2.length, 2); // [P0-2] flush, after（before 探测干净 → 零写）
 });
 
+test("turn_end 大 summary 经 stdin 提交：超 32K argv 上限不再 spawn ENAMETOOLONG", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "s-bigmsg");
+  await e.init();
+  await e.onTurnStart();
+  // ~280 × 121 字符路径 → summary > 32K（Windows CreateProcess 命令行上限）
+  const longName = "f".repeat(112);
+  for (let i = 0; i < 280; i++) fx.write(`${longName}-${String(i).padStart(4, "0")}.txt`, "x\n");
+  await e.onTurnEnd();
+  const log = branchLog(fx.repo, sessionBranch("s-bigmsg"));
+  assert.equal(log.length, 1);
+  assert.ok(log[0].includes("Tool: _turn_flush"));
+  assert.ok(Buffer.byteLength(log[0], "utf8") > 32_000);
+});
+
 /* ---------------- 嵌套仓 ---------------- */
 
 test("嵌套仓：发现→父 store 排除+注册副 store→副 store 正式配对", async (t) => {
