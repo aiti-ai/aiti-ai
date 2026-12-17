@@ -8,6 +8,7 @@ import {
   joinPath,
   mergeByKey,
   nextRange,
+  nextSelection,
   parsePrefix,
   promptMatches,
   rangeInput,
@@ -129,4 +130,21 @@ test("mergeByKey: first list wins, duplicate/empty keys dropped, order kept", ()
   const first = [{ text: "a" }, { text: "b" }];
   const second = [{ text: "b" }, { text: "c" }, { text: "  " }, { text: "a" }];
   assert.deepEqual(mergeByKey(first, second, (item) => item.text).map((item) => item.text), ["a", "b", "c"]);
+});
+
+test("nextSelection: ArrowUp from the first row returns to the input", () => {
+  assert.equal(nextSelection(0, 3, "ArrowUp"), -1);
+  assert.equal(nextSelection(-1, 3, "ArrowDown"), 0);
+  assert.equal(nextSelection(1, 3, "ArrowUp"), 0);
+  assert.equal(nextSelection(2, 3, "ArrowDown"), 2);
+});
+
+test("nextSelection: page moves and home/end", () => {
+  assert.equal(nextSelection(-1, 30, "PageDown", 10), 9);
+  assert.equal(nextSelection(9, 30, "PageDown", 10), 19);
+  assert.equal(nextSelection(19, 30, "PageUp", 10), 9);
+  assert.equal(nextSelection(0, 30, "PageUp", 10), -1);
+  assert.equal(nextSelection(12, 30, "Home"), 0);
+  assert.equal(nextSelection(12, 30, "End"), 29);
+  assert.equal(nextSelection(0, 0, "ArrowDown"), -1);
 });

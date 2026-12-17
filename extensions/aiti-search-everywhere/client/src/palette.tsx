@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { currentSessionId, insertIntoComposer, t, useKeybindingLabel } from "./host-shim";
-import { groupLimit, nextRange, parsePrefix, rangeInput, type SearchPrefix } from "./search-logic";
+import { groupLimit, nextRange, nextSelection, parsePrefix, rangeInput, type ListNavKey, type SearchPrefix } from "./search-logic";
 import { loadRecents, pushRecent, saveRecents } from "./recents";
 import type { PromptScope, RecentEntry, SearchProvider, SearchProviderRegistry, SearchResult } from "./provider-api";
 
@@ -218,6 +218,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
   const [busy, setBusy] = useState(false);
   const [providerTick, setProviderTick] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const versionRef = useRef(0);
   const storage = typeof window !== "undefined" ? window.localStorage : null;
@@ -300,9 +301,15 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
 
   // Keep the keyboard selection visible while ↓/↑ walk a long prompt history.
   useEffect(() => {
-    if (!rows.length) return;
+    if (selected < 0 || !rows.length) return;
     document.getElementById(`se-row-${selected}`)?.scrollIntoView({ block: "nearest" });
   }, [selected, rows.length]);
+
+  /** Rows that fit the results viewport, for PageUp/PageDown. */
+  const pageSize = (): number => {
+    const height = bodyRef.current?.clientHeight ?? 320;
+    return Math.max(1, Math.floor(height / 34));
+  };
 
   const remember = (provider: SearchProvider, result: SearchResult) => {
     if (result.recent === undefined || !provider.openRecent) return;
@@ -370,12 +377,11 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
         return;
       }
     }
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "PageDown" || event.key === "PageUp" || event.key === "Home" || event.key === "End") {
       event.preventDefault?.();
-      setSelected((index) => (rows.length ? Math.min(index + 1, rows.length - 1) : 0));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault?.();
-      setSelected((index) => Math.max(index - 1, 0));
+      // -1 = back in the input: ArrowUp from the first result leaves the list,
+      // Page moves use the visible page, Home/End jump to the ends.
+      setSelected((index) => nextSelection(index, rows.length, event.key as ListNavKey, pageSize()));
     } else if (event.key === "Enter") {
       event.preventDefault?.();
       run(rows[selected]);
@@ -425,7 +431,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
             placeholder={t("se.placeholder")}
             aria-label={t("se.placeholder")}
             aria-controls="se-results"
-            aria-activedescendant={rows.length ? `se-row-${selected}` : undefined}
+            aria-activedescendant={rows.length && selected >= 0 ? `se-row-${selected}` : undefined}
             onChange={(event: { target: { value: string } }) => setInput(event.target.value)}
             onKeyDown={onKeyDown}
           />
@@ -467,7 +473,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
             </label>
           </div>
         ) : null}
-        <div id="se-results" style={BODY} role="listbox">
+        <div id="se-results" ref={bodyRef} style={BODY} role="listbox">
           {prefix === "?" ? help : null}
           {prefix !== "?" && prefix !== "p" && input === "" && recents.length > 0 ? (
             <div>

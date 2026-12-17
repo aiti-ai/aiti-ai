@@ -21,7 +21,7 @@
 - **提示词历史**：`p ` 范围倒序列出我发过的消息，可在 `当前会话` / `全部会话` / `已归档` 三档间切换。默认勾选 **收藏** 时还会并入 aiti-prompts 里保存的提示词，旧收藏依然可搜。`Ctrl+2` 或 `Ctrl+I` 把选中项追加进输入框（文件结果是 `@路径`），从不发送。输入框里的历史图标（或 `Ctrl+Shift+H`）直接打开它；该位置与 × 清空按钮互斥（空输入显示图标，有内容显示 ×）。
 - **Provider 是公开服务**：`aiti-search-everywhere.providers`（`register / list / subscribe`），其他扩展无需改动本包即可新增数据源。
 - **最近列表**：空状态下展示最近打开过的结果，前提是对应 provider 能重新打开它们（`localStorage`，最多 8 条）。
-- **键盘优先**：`↑↓` 选择、`Enter` 打开、`Ctrl+2`/`Ctrl+I` 插入、`Tab`/`Shift+Tab` 切换范围、`Esc` 关闭；底部快捷键说明从宿主注册表读取实时键位（含双击 `Shift` 手势）。
+- **键盘优先**：`↑↓` 选择（第一条再按 ↑ 回到输入框）、`PageUp`/`PageDown` 翻页、`Home`/`End` 跳到首尾、`Enter` 打开、`Ctrl+2`/`Ctrl+I` 插入、`Tab`/`Shift+Tab` 切换范围、`Esc` 关闭；底部快捷键说明从宿主注册表读取实时键位（含双击 `Shift` 手势）。
 - 查询可取消（每次按键一个 `AbortController`，200 ms 防抖），单个 provider 出错相互隔离，并丢弃过期响应。
 
 ## 开发
