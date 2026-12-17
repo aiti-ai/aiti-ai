@@ -11,12 +11,12 @@ import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
 import {
   store, useStore, panelOpen, kanbanOpen,
   refreshRunning, refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
-  emit, setPendingSearch, displayCwd,
+  emit, setPendingSearch, setPendingArchived, displayCwd,
   applyRunningFrame, subscribeRunningFrames, isRunningSseHealthy,
   hidePendingRow, subscribePendingRemovals, collapsePanelIfCovering,
   useRunActivity, refreshRunActivity,
 } from "./store";
-import { sessionTitle, agentBadge, fmtRelative, ensureReadability } from "./helpers";
+import { sessionTitle, agentBadge, fmtRelative, ensureReadability, SIc } from "./helpers";
 import {
   sessionOrigin, rowStage, stageLabel, stageTone, needsAttention, attentionCount,
   pendingHint, pendingExtra, queueTexts, queuedCount, commandPreview,
@@ -479,6 +479,19 @@ export function SidebarSessionsMenu(props: {
             <path d="M17 12H7" />
           </svg>
           {t("sm.openAll")}
+        </button>
+        <button
+          onClick={() => { props.onClose(); setPendingArchived(true); panelOpen.onOpen(); }}
+          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+          style={{
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+            width: "100%", padding: "7px 10px", border: "none", background: "none",
+            borderRadius: 7, color: "var(--text-muted)", cursor: "pointer", fontSize: 11,
+          }}
+        >
+          <SIc name="archive" size={12} />
+          {t("sm.openArchived")}
         </button>
       </div>
     </div>,
