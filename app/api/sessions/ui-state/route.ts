@@ -18,8 +18,9 @@ import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
-// The sidebar's pins, archive, project order, project names and read times
-// (lib/session-ui-state.ts). Ids and projectKeys are not checked against the
+// The sidebar's pins, archive, project order, project names, read times and the
+// dock blocks' collapse states (lib/session-ui-state.ts; extension clients write
+// the collapse map through the ext-float-dock sync). Ids and projectKeys are not checked against the
 // session list: an entry for a session that is gone is harmless, and deleting
 // a session removes its entry; a project no longer shown keeps its place in
 // the order and its name.

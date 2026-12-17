@@ -1,6 +1,6 @@
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { TranscriptNotice } from "./transcript-notices";
-import type { AgentMessage, ExtensionUiRequest } from "./types";
+import type { TranscriptNotice } from "./transcript-notices.ts";
+import type { AgentMessage, ExtensionUiRequest } from "./types.ts";
 
 // A session's events on both sides of its stream (`GET /api/agent/[id]/events`), as
 // discriminated unions. Types only, so client and server share them.
@@ -58,8 +58,10 @@ export type ClientMessageUpdateEvent = {
   assistantMessageEvent: ClientAssistantMessageEvent;
 };
 
-/** A message announced on the stream: a non-assistant `message_start` keeps only its role. */
-type AnnouncedMessage = AgentMessage | { role: AgentMessage["role"] };
+/** A message announced on the stream: a non-assistant `message_start` keeps only its role.
+ *  Pi's own raw message (SDK `message_start` carries it) also announces, before normalizeToolCalls(). */
+type AnnouncedMessageRole = AgentMessage["role"] | Extract<AgentSessionEvent, { type: "message_start" }>["message"]["role"];
+export type AnnouncedMessage = AgentMessage | Extract<AgentSessionEvent, { type: "message_start" }>["message"] | { role: AnnouncedMessageRole };
 
 /** A message pi appended, with the notices pi's TUI shows under it (`notices.*`, #1265). */
 export type MessageEndWireEvent = {
@@ -102,13 +104,16 @@ export type ToolExecutionEndWireEvent = {
 /** The events pi-web's server adds to pi's own. */
 export type PiWebAgentEvent =
   /** The stream's first event; the server then replays what the session still holds. */
-  | { type: "connected"; sessionId: string; isStreaming: boolean; pendingExtensionUiIds: string[] }
+  | { type: "connected"; sessionId: string; canonicalSessionId?: string; isStreaming: boolean; isRunning?: boolean; pendingExtensionUiIds: string[] }
   | { type: "heartbeat" }
   /** The session could not start: the stream's last event, and the page stops reconnecting. */
   | { type: "startup_error"; errorMessage: string }
   /** The session's runtime is gone: its owner shut it down, deleted it or the server stops. */
   | { type: "session_ended"; sessionId: string }
   | { type: "session_shutdown" }
+  /** The handle behind the stream is gone (child crash, wrapper superseded, liveness probe):
+   *  the stream forwards it and ends, so the page reconnects onto the current handle (fork). */
+  | { type: "session_backend_dead"; reason?: string }
   /** A prompt sent through the wrapper settled; `subagentsActive` while a subagent may still run here. */
   | { type: "prompt_done"; aborted?: true; subagentsActive?: true }
   | { type: "prompt_error"; errorMessage: string }
@@ -116,7 +121,23 @@ export type PiWebAgentEvent =
   /** The entry pi appended for the user message just delivered (#1746). */
   | { type: "user_message_entry"; entryId: string; timestamp: unknown }
   /** The output tail of a running `!` command. */
-  | { type: "bash_output"; command: string; output: string }
+  | { type: "bash_output"; id?: string; command: string; output: string }
+  /** A `!` / `!!` command started: the composer's shell path, not a model tool call. pi emits
+   *  only `bash_execution_update` for it, so the wrapper brackets the run for extensions that
+   *  list running commands (aiti-cmd's Running view). */
+  | { type: "bash_execution_start"; id: string; command: string; excludeFromContext: boolean; cwd: string }
+  /** That command finished. `exitCode` is null when it never produced one (cancelled or failed
+   *  to start); `error` carries why it never ran. */
+  | {
+    type: "bash_execution_end";
+    id: string;
+    command: string;
+    excludeFromContext: boolean;
+    exitCode: number | null;
+    cancelled: boolean;
+    durationMs: number;
+    error?: string;
+  }
   | { type: "editor_paste"; text: string }
   /** The lines of an extension's `ctx.ui.setFooter()` / `setHeader()` component; `null` once it is gone. */
   | { type: "extension_footer"; lines: string[] | null }

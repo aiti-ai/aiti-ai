@@ -1,0 +1,17 @@
+[package]
+name = "tts-polyphone"
+version = "0.2.4"
+edition = "2021"
+description = "Chinese TTS polyphone disambiguation via same-pronunciation rewriting (多音字同音字替换): literal + regex rules, curated default table for text-to-speech preprocessing"
+license = "MIT"
+repository = "https://github.com/aiti-ai/aiti-ai"
+homepage = "https://aiti.pw"
+documentation = "https://docs.rs/tts-polyphone"
+readme = "../README.md"
+keywords = ["tts", "chinese", "polyphone", "pinyin", "pronunciation"]
+categories = ["text-processing"]
+
+[dependencies]
+fancy-regex = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

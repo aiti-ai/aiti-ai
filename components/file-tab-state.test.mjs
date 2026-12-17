@@ -5,11 +5,14 @@ import {
   MAX_KEPT_FILE_TABS,
   dropDeletedFileTabs,
   openFileTab,
+  // fork: folder tabs（文件树的目录页签）。
+  openFolderTab,
   retargetFileTabId,
   retargetFileTabs,
   saveFileViewerState,
   saveParkedFileViewerState,
   switchFileWorkspace,
+  // 上游 0.21.0：MRU 页签上限。
   updateKeptFileTabIds,
 } from "./file-tab-state.ts";
 
@@ -146,6 +149,73 @@ test("a remounted viewer ignores the previous revision's late cleanup", () => {
   assert.equal(stale[0].viewerState.displayMode, "diff");
 });
 
+const openFolderA = {
+  folderName: "src",
+  folderPath: "/repo/src",
+  tabId: "folder:/repo/src",
+};
+
+test("opening a folder tab adds a folder-kind tab", () => {
+  const tabs = openFolderTab([tabA], openFolderA);
+  assert.equal(tabs.length, 2);
+  assert.equal(tabs[1].id, "folder:/repo/src");
+  assert.equal(tabs[1].kind, "folder");
+  assert.equal(tabs[1].label, "src");
+  assert.equal(tabs[1].filePath, "/repo/src");
+});
+
+test("reopening an already-open folder is a no-op (caller reselects)", () => {
+  const first = openFolderTab([tabA], openFolderA);
+  const second = openFolderTab(first, openFolderA);
+  assert.strictEqual(second, first);
+});
+
+// ── findDormantFileFacePath (guards the file-editor extension's lazy-materialization window) ──
+import { findDormantFileFacePath } from "./file-tab-state.ts";
+
+// Minimal localStorage stub (the node:test environment has no window)
+function withFakeLocalStorage(entries, run) {
+  const store = new Map(Object.entries(entries));
+  const fake = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+    clear: () => { store.clear(); },
+  };
+  const g = globalThis;
+  const had = "localStorage" in g;
+  const prev = had ? g.localStorage : undefined;
+  Object.defineProperty(g, "localStorage", { value: fake, configurable: true });
+  try { run(); } finally {
+    if (had) Object.defineProperty(g, "localStorage", { value: prev, configurable: true });
+    else delete g.localStorage;
+  }
+}
+
+test("findDormantFileFacePath returns the stored instance path on exact match", () => {
+  withFakeLocalStorage({ "pi:sidebar-dock:files": JSON.stringify(["/repo/docs/plan.md"]) }, () => {
+    assert.equal(findDormantFileFacePath("/repo/docs/plan.md"), "/repo/docs/plan.md");
+  });
+});
+
+test("findDormantFileFacePath matches ignoring trailing slashes and backslash form", () => {
+  withFakeLocalStorage({ "pi:sidebar-dock:files": JSON.stringify(["C:/repo/docs/plan.md"]) }, () => {
+    assert.equal(findDormantFileFacePath("C:\\repo\\docs\\plan.md\\"), "C:/repo/docs/plan.md");
+  });
+});
+
+test("findDormantFileFacePath returns null when the list is empty or malformed", () => {
+  withFakeLocalStorage({ "pi:sidebar-dock:files": "not-json" }, () => {
+    assert.equal(findDormantFileFacePath("/repo/docs/plan.md"), null);
+  });
+  withFakeLocalStorage({}, () => {
+    assert.equal(findDormantFileFacePath("/repo/docs/plan.md"), null);
+  });
+  withFakeLocalStorage({ "pi:sidebar-dock:files": JSON.stringify(["/repo/other.md"]) }, () => {
+    assert.equal(findDormantFileFacePath("/repo/docs/plan.md"), null);
+  });
+});
+
 test("a PDF page link remounts the viewer so the document jumps", () => {
   const [next] = openFileTab([tabA], { ...openA, page: 12 });
   assert.equal(next.page, 12);
@@ -177,12 +247,14 @@ test("a line link opens a new tab in the source at its lines", () => {
 });
 
 test("a line link turns an open tab to its source and remounts it, even for the same lines", () => {
-  const inDiff = { ...tabA, viewerState: { ...tabA.viewerState, displayMode: "diff" } };
+  const inDiff = { ...tabA, initialDisplayMode: "diff", viewerState: { ...tabA.viewerState, displayMode: "diff" } };
   const [next] = openFileTab([inDiff], { ...openA, lines: { start: 10, end: 20 } });
   assert.deepEqual(next.lines, { start: 10, end: 20 });
   assert.equal(next.viewerRevision, 1);
   // The reader's wrap choice stays; the old scroll gives way to the lines.
   assert.deepEqual(next.viewerState, { displayMode: "source", wrapLines: true, scrollTop: 0, scrollLeft: 0 });
+  // A takeover viewer reads initialDisplayMode rather than viewerState: it must not stay on diff.
+  assert.equal(next.initialDisplayMode, undefined);
 
   const [again] = openFileTab([next], { ...openA, lines: { start: 10, end: 20 } });
   assert.equal(again.viewerRevision, 2);
@@ -215,6 +287,7 @@ test("tabs follow a moved file or folder and close when it is deleted", () => {
   assert.equal(dropDeletedFileTabs(tabs, "/q"), tabs);
 });
 
+// 两侧新增并集：上游的 MRU 页签上限测试 + fork 的 revision 页签测试。
 test("updateKeptFileTabIds keeps at most MAX_KEPT_FILE_TABS in MRU order and drops closed tabs", () => {
   assert.equal(MAX_KEPT_FILE_TABS, 3);
   const tabC = { id: "file:/repo/c.ts", label: "c.ts", filePath: "/repo/c.ts", viewerRevision: 0 };
@@ -251,4 +324,19 @@ test("updateKeptFileTabIds keeps at most MAX_KEPT_FILE_TABS in MRU order and dro
   const otherWorkspaceTab = { id: "file:/other/x.ts", label: "x.ts", filePath: "/other/x.ts", viewerRevision: 0 };
   kept = updateKeptFileTabIds(kept, [otherWorkspaceTab], otherWorkspaceTab.id);
   assert.deepEqual(kept, [otherWorkspaceTab.id]);
+});
+
+test("revision tabs carry atRevision and are distinct per ref", () => {
+  const rev1 = { ref: "aaaaaaaaaaaaaaaaaaaa", gitDir: "/repo/.aiti-trace" };
+  const rev2 = { ref: "bbbbbbbbbbbbbbbbbbbb", gitDir: "/repo/.aiti-trace" };
+  const open1 = { ...openA, atRevision: rev1, tabId: "file:/repo/a.ts@aaaaaaaaaaaa" };
+  const open2 = { ...openA, atRevision: rev2, tabId: "file:/repo/a.ts@bbbbbbbbbbbb" };
+  const [t1] = openFileTab([], open1);
+  assert.deepEqual(t1.atRevision, rev1);
+  const two = openFileTab([t1], open2);
+  assert.equal(two.length, 2, "different refs → distinct tabs");
+  // Reopening the same revision is idempotent (no duplicate, no revision bump).
+  const again = openFileTab(two, open1);
+  assert.equal(again.length, 2);
+  assert.equal(again.find((tab) => tab.id === open1.tabId).viewerRevision ?? 0, 0);
 });

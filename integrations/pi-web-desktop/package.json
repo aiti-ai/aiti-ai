@@ -1,0 +1,19 @@
+{
+  "name": "@aiti-ai/pi-web-desktop",
+  "version": "0.1.0",
+  "description": "pi-web as a desktop app — aiti-desktop-widget shell wrapper (profile probing, app window preset, pi-web brand icon, tray ownership)",
+  "type": "module",
+  "bin": {
+    "pi-web-desktop": "bin/pi-web-desktop.mjs"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "integrations/pi-web-desktop"
+  }
+}

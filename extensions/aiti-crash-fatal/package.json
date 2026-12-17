@@ -1,0 +1,20 @@
+{
+  "name": "@aiti-ai/aiti-crash-fatal",
+  "version": "0.0.3",
+  "private": true,
+  "type": "module",
+  "description": "Fatal crash-testing extension (dev only): deliberately breaks one core file to verify the full recovery loop (global-error rescue page / partial startup failure / CLI watchdog)",
+  "displayNameI18n": {
+    "en": "Crash Drill"
+  },
+  "descriptionI18n": {
+    "zh-CN": "flag 写入 → startup throw → ⚠ 指示器 + restore-ext 幂等清除——崩溃自愈链路的演习工具"
+  },
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-crash-fatal", "entry": "./index.ts" }] },
+  "scripts": {
+    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('client/src/crash-fatal-client.mjs','dist/crash-fatal-client.mjs')\""
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}

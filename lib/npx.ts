@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { nodeCliInvocation } from "./node-cli";
-import { sanitizeProjectCommandEnvironment } from "./project-command-env";
+import { nodeCliInvocation } from "./node-cli.ts";
+import { sanitizeProjectCommandEnvironment } from "./project-command-env.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -34,6 +34,7 @@ export function npxEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
 export async function runNpx(args: string[], opts: RunNpxOptions = {}): Promise<RunNpxResult> {
   const { command, args: commandArgs } = nodeCliInvocation("npx", args);
   return execFileAsync(command, commandArgs, {
+    windowsHide: true,
     timeout: opts.timeout,
     cwd: opts.cwd,
     env: npxEnvironment(),

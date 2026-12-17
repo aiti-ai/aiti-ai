@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; }
+  .slide {
+    width: 1920px; height: 1080px; position: relative; overflow: hidden;
+    background: #ffffff; color: #1a1a2e; padding: 100px 120px;
+  }
+  .title-slide {
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 55%, #0f3460 100%);
+    color: #ffffff; display: flex; flex-direction: column; justify-content: center;
+  }
+  .title-slide h1 { font-size: 110px; line-height: 1.15; letter-spacing: -2px; }
+  .title-slide .sub { font-size: 42px; color: #a8b2d1; margin-top: 40px; }
+  .title-slide .accent { width: 160px; height: 10px; background: #e94560; border-radius: 5px; margin-bottom: 50px; }
+  h2 { font-size: 72px; margin-bottom: 60px; color: #0f3460; }
+  ul { font-size: 44px; line-height: 1.7; padding-left: 60px; }
+  li { margin-bottom: 24px; }
+  .cols { display: flex; gap: 60px; margin-top: 40px; }
+  .card {
+    flex: 1; background: #f4f6fb; border-radius: 24px; padding: 60px;
+    border-left: 12px solid #e94560; box-shadow: 0 12px 40px rgba(15, 52, 96, 0.12);
+  }
+  .card h3 { font-size: 48px; margin-bottom: 24px; color: #0f3460; }
+  .card p { font-size: 36px; line-height: 1.6; color: #40506b; }
+  .footer { position: absolute; bottom: 50px; right: 80px; font-size: 28px; color: #8a94a8; }
+  table { width: 100%; border-collapse: collapse; font-size: 36px; margin-top: 30px; }
+  th, td { text-align: left; padding: 26px 30px; border-bottom: 2px solid #e3e8f2; }
+  th { background: #0f3460; color: #fff; }
+  tr:nth-child(even) td { background: #f7f9fd; }
+</style>
+</head>
+<body>
+  <section class="slide title-slide" data-pptx-notes="开场：介绍本次分享主题">
+    <div class="accent"></div>
+    <h1>AI 生成演示文稿<br>HTML → PPT 流水线调研</h1>
+    <p class="sub">2026 · aiti-dev 调研报告</p>
+  </section>
+
+  <section class="slide">
+    <h2>为什么要 HTML 先行</h2>
+    <ul>
+      <li>HTML/CSS 是 AI 最擅长的布局语言，迭代快、可预览</li>
+      <li>一次生成，多端复用：网页演示、PDF、PPTX</li>
+      <li>设计自由度远高于直接拼 PPT 形状</li>
+      <li>可版本化、可 diff、可回滚</li>
+    </ul>
+    <div class="footer">01 / 03</div>
+  </section>
+
+  <section class="slide">
+    <h2>两条转换路线</h2>
+    <div class="cols">
+      <div class="card">
+        <h3>截图路线</h3>
+        <p>每页渲染成图片塞进 PPT。保真度最高，但文字不可编辑、不可搜索。</p>
+      </div>
+      <div class="card">
+        <h3>可编辑路线</h3>
+        <p>解析 DOM 计算样式，映射成原生文本框与形状。可改字、可换色，保真度略降。</p>
+      </div>
+    </div>
+    <div class="footer">02 / 03</div>
+  </section>
+
+  <section class="slide">
+    <h2>候选框架对比</h2>
+    <table>
+      <tr><th>框架</th><th>输入</th><th>PPTX</th><th>可编辑</th></tr>
+      <tr><td>dom-to-pptx</td><td>HTML DOM</td><td>原生 CLI</td><td>是</td></tr>
+      <tr><td>Slidev</td><td>Markdown + Vue</td><td>内置导出</td><td>pptx-editable</td></tr>
+      <tr><td>Marp</td><td>Markdown</td><td>实验性</td><td>--pptx-editable</td></tr>
+      <tr><td>PptxGenJS</td><td>JS API</td><td>是</td><td>是（需写代码）</td></tr>
+    </table>
+    <div class="footer">03 / 03</div>
+  </section>
+</body>
+</html>
