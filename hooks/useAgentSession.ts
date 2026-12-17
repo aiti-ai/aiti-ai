@@ -2715,6 +2715,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
+  /** The panel holds this many terminal columns: the component renders again to fit them. */
+  const resizeExtensionCustomUi = useCallback(async (requestId: string, columns: number) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, {
+        type: "extension_ui_resize",
+        id: requestId,
+        columns,
+      });
+    } catch (e) {
+      console.error("Failed to resize extension custom UI:", e);
+    }
+  }, []);
+
   const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; sticky?: boolean }) => {
     const message = notice.message.trim();
     if (!message) return;
@@ -6978,7 +6993,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport,
     queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage,
-    notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput,
+    notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     
