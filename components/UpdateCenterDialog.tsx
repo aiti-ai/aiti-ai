@@ -573,12 +573,22 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
     // docker/packaged installs to a static guide even though the launcher can
     // drive them (it is the same launcher the service card uses). The guide is
     // the fallback for hosts where no updater extension is installed.
-    if (await launchUpdater()) {
-      onClose();
-      return;
+    // Busy feedback matters here: the launch waits for the assistant to publish
+    // its lock (up to the updater's launchTimeoutMs, 90 s by default), and this
+    // dialog has no other sign of life — without it the button looks dead.
+    setBusy("app");
+    setProgress(t("updateCenter.launchingUpdater"));
+    try {
+      if (await launchUpdater()) {
+        onClose();
+        return;
+      }
+      setGuideOpen(true);
+    } finally {
+      setBusy(null);
+      setProgress(null);
     }
-    setGuideOpen(true);
-  }, [launchUpdater, onClose]);
+  }, [launchUpdater, onClose, t]);
 
   const updateAll = useCallback(async () => {
     setResults({});

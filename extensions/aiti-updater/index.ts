@@ -822,21 +822,35 @@ function withAssistantToken(url: string, token: string | null | undefined): stri
   return `${url}${url.includes("?") ? "&" : "?"}tk=${encodeURIComponent(token)}`;
 }
 
+/** PowerShell via `-EncodedCommand` (UTF-16LE base64): the script never passes through
+ *  the outer shell, so aiti-cmd's shell on Windows (Git Bash) cannot expand `$_`,
+ *  `$()` or quotes inside the double-quoted argument before PowerShell sees it. */
+export function powershellEncodedCommand(script: string): string {
+  return `powershell -NoProfile -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`;
+}
+
+/** The `tail -f boot.log` command handed to aiti-cmd (pure, unit-tested). `runDir`
+ *  known → follow that run's log; unknown (assistant still starting) → newest run. */
+export function buildLogWatcherCommand(platform: NodeJS.Platform, runDir: string | null, assistDir: string): string {
+  if (platform === "win32") {
+    const script = runDir
+      ? `Get-Content -LiteralPath '${join(runDir, "boot.log").replace(/'/g, "''")}' -Tail 200 -Wait`
+      : `Get-ChildItem -Path '${assistDir.replace(/'/g, "''")}' -Filter boot.log -Recurse | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 200 -Wait }`;
+    return powershellEncodedCommand(script);
+  }
+  if (runDir) return `tail -n +1 -f ${JSON.stringify(join(runDir, "boot.log"))}`;
+  // The `$( )` is deliberately expanded by the shell aiti-cmd starts: it picks the newest run.
+  return `tail -n +1 -f "$(ls -dt ${JSON.stringify(assistDir)}/run-*/boot.log 2>/dev/null | head -1)"`;
+}
+
 async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Promise<{ sessionId: string } | { error: string } | null> {
   try {
     type Runner = { run?: (o: Record<string, unknown>) => { ok?: boolean; sessionId?: string; error?: string } };
     const runner = (ctx as unknown as { services?: { get?: (n: string) => unknown } }).services?.get?.("aiti-cmd.runner") as Runner | undefined;
     if (!runner) return null; // not installed: the panel falls back to the log-path hint
     if (typeof runner.run !== "function") return { error: `aiti-cmd.runner has no run() (got ${typeof runner})` };
-    const logPath = runDir ? join(runDir, "boot.log") : join(svcAssistDir(), "**", "boot.log");
     // tail -f equivalent per platform: keep following, and show what already happened.
-    const command = process.platform === "win32"
-      ? runDir
-        ? `powershell -NoProfile -Command "Get-Content -LiteralPath '${logPath.replace(/'/g, "''")}' -Tail 200 -Wait"`
-        : `powershell -NoProfile -Command "Get-ChildItem -Path '${svcAssistDir()}' -Filter boot.log -Recurse | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 200 -Wait }"`
-      : runDir
-        ? `tail -n +1 -f ${JSON.stringify(logPath)}`
-        : `tail -n +1 -f "$(ls -dt ${JSON.stringify(svcAssistDir())}/run-*/boot.log 2>/dev/null | head -1)"`;
+    const command = buildLogWatcherCommand(process.platform, runDir, svcAssistDir());
     const r = runner.run({ command, cwd: homeDir() || process.cwd(), name: "升级助手 启动日志", source: "service" });
     if (r && r.ok && r.sessionId) return { sessionId: r.sessionId };
     return { error: `aiti-cmd watcher rejected: ${JSON.stringify(r ?? null).slice(0, 160)}` };

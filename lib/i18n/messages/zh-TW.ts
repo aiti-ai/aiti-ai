@@ -272,6 +272,7 @@ export const zhTWLocale: LocalePlugin = {
     "updateCenter.scopeGlobal": "全域",
     "updateCenter.scopeProject": "專案",
     "updateCenter.runningStep": "正在更新{step}…",
+    "updateCenter.launchingUpdater": "正在啟動升級助手（最長約 90 秒）…",
     "updateCenter.stepPlugins": " pi 外掛",
     "updateCenter.stepExtensions": "擴充",
     "updateCenter.stepApp": " Pi Web",
