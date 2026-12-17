@@ -937,7 +937,7 @@ function renderUiEnvDialog(face?: string) {
                   <span style={{ fontSize: 11, fontWeight: 600, fontFamily: C.mono }}>TightVNC</span>
                   <span style={chip(tv.installed ? C.ok : C.dim)}>{tv.installed ? t("已安装") : t("未安装")}</span>
                   <span style={chip(tv.service === "running" ? C.ok : tv.service === "stopped" ? C.warn : C.dim)}>{svcText}</span>
-                  <span style={chip(tv.listening ? C.ok : C.dim)}>{"5900 " + (tv.listening ? t("在听") : t("未听"))}</span>
+                  <span style={chip(tv.listening ? C.ok : C.dim)}>{"5900" + (tv.listening ? t("监听中") : t("未监听"))}</span>
                   <span style={{ fontSize: 10, color: C.dim, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tv.path || ""}</span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "5px 0" }}>
