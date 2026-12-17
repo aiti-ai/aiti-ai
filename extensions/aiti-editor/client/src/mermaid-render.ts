@@ -69,7 +69,7 @@ export async function renderMermaidForDocx(code: string, dark = false): Promise<
     cleanup(id);
     const sized = normalizeSvgSize(svg);
     const png = await pngBytes(sized.svg);
-    return png ? { svg: sized.svg, png, width: sized.width, height: sized.height } : null;
+    return png ? { svg: sized.svg, png, width: sized.width, height: sized.height, alt: "mermaid", fit: "up" } : null;
   } catch {
     cleanup(id);
     return null;

@@ -310,15 +310,23 @@ export function resolveImageHref(href: string, base?: string | null): string | n
 }
 
 /** Give an SVG an explicit pixel size (viewBox fallback) so <img>/canvas can raster it. */
-export function normalizeSvgSize(svg: string, maxSide = 2000): { svg: string; width: number; height: number } {
+export function normalizeSvgSize(svg: string, maxSide = 2000, defaultWidth = 0): { svg: string; width: number; height: number } {
   const text = String(svg || "");
-  const vb = text.match(/viewBox\s*=\s*["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+  const open = (text.match(/<svg\b[^>]*>/i) || [""])[0];
+  const vb = open.match(/viewBox\s*=\s*["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
   const attr = (name: string) => {
-    const m = text.match(new RegExp("\\s" + name + "\\s*=\\s*[\"']([\\d.]+)(?:px)?[\"']", "i"));
+    const m = open.match(new RegExp("\\s" + name + "\\s*=\\s*[\"']([\\d.]+)(?:px)?[\"']", "i"));
     return m ? Number(m[1]) : NaN;
   };
   let w = attr("width");
   let h = attr("height");
+  // Browsers size an <img> with no intrinsic width at 300px (aspect ratio from viewBox);
+  // mirror that instead of using the viewBox width, or small files look tiny in Word.
+  if ((!Number.isFinite(w) || w <= 0) && defaultWidth > 0 && vb) {
+    const ratio = Number(vb[4]) / Number(vb[3]);
+    w = defaultWidth;
+    h = Number.isFinite(ratio) && ratio > 0 ? defaultWidth * ratio : defaultWidth * 0.75;
+  }
   if (!Number.isFinite(w) || w <= 0) w = vb ? Number(vb[3]) : 600;
   if (!Number.isFinite(h) || h <= 0) h = vb ? Number(vb[4]) : 400;
   if (!Number.isFinite(w) || w <= 0) w = 600;
@@ -420,9 +428,9 @@ async function byteSize(bytes: Uint8Array): Promise<{ width: number; height: num
 /** Normalize SVG bytes to a vector item (SVG + PNG fallback). */
 async function toVectorImage(bytes: Uint8Array, alt?: string): Promise<DocxVectorImage | null> {
   if (!isSvgPayload(bytes)) return null;
-  const sized = normalizeSvgSize(new TextDecoder().decode(bytes));
+  const sized = normalizeSvgSize(new TextDecoder().decode(bytes), 2000, 300);
   const png = await svgToPng(sized.svg, 2);
-  return png ? { svg: sized.svg, png: png.data, width: sized.width, height: sized.height, alt: alt || "image" } : null;
+  return png ? { svg: sized.svg, png: png.data, width: sized.width, height: sized.height, alt: alt || "image", fit: "down" } : null;
 }
 
 /** Normalize fetched bytes to an embeddable image (convert when Word cannot read the format). */
@@ -467,6 +475,8 @@ export interface DocxVectorImage {
   height: number;
   /** Alternative text written into the drawing properties. */
   alt?: string;
+  /** "up" may scale small diagrams up to the page width; "down" never upscales. */
+  fit?: "up" | "down";
 }
 
 /** Character ranges of fenced code blocks (images inside them stay literal). */
@@ -601,7 +611,7 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
   const inst = new MarkdownDocx(md, {
     math: { engine: "katex", libreOfficeCompat: true },
     document,
-    theme: { imageDefaultSize: "auto", imageHorizontalAlign: "center" },
+    theme: { imageDefaultSize: "auto", imageHorizontalAlign: "center", lineSpacing: 1.5, collapseEmptyLines: true },
     imageAdapter: async (token): Promise<MarkdownImageItem | null> => {
       const href = String(token.href || "").trim();
       const url = resolveImageHref(href, opts.imageBase);
@@ -637,7 +647,7 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
         if (text.includes(token)) { img = candidate; break; }
       }
       if (!img) continue;
-      const k = Math.min(1, 600 / img.width, 760 / img.height);
+      const k = img.fit === "up" ? Math.min(600 / img.width, 760 / img.height, 2) : Math.min(1, 600 / img.width, 760 / img.height);
       bodyRoot[i] = new Paragraph({
         alignment: AlignmentType.CENTER,
         children: [new ImageRun({
