@@ -16,9 +16,18 @@ Nothing is stored in hidden directories.
 
 ## Install
 
+The toolkit is published as `@aiti-ai/ppt-deck` (the `aiti-ppt` pi-web
+extension depends on it):
+
+```bash
+npm i @aiti-ai/ppt-deck
+```
+
+Working from this checkout instead:
+
 ```bash
 cd skills/ppt-deck
-npm install          # dom-to-pptx, jszip, pptxgenjs, puppeteer
+npm install          # dom-to-pptx, jszip, pptxgenjs, puppeteer, ...
 ```
 
 A Chrome/Chromium build is required. Puppeteer downloads one on install; to use

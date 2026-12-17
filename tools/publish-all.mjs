@@ -24,6 +24,8 @@ import { readHostCompatDeclaration, parseHostRange, rangeFloor, compareHostVersi
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "extensions");
 const REPO = resolve(ROOT, "..");
+/** Packages that live outside extensions/ but are published independently. */
+const STANDALONE_PKG_DIRS = ["skills/ppt-deck"];
 // The pi-web version this checkout builds — an extension may not demand a newer host.
 const HOST_VERSION = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")).version;
 const SCOPE = "@aiti-ai";
@@ -242,6 +244,12 @@ function addPkg(pkgDir) {
 for (const d of readdirSync(ROOT)) {
   const pj = join(ROOT, d, "package.json");
   if (existsSync(pj)) addPkg(join(ROOT, d));
+}
+// Standalone packages outside extensions/ that ship on their own (the ppt-deck
+// toolkit consumed by aiti-ppt; aiti-ppt itself is a normal extension package).
+for (const rel of STANDALONE_PKG_DIRS) {
+  const abs = join(REPO, rel);
+  if (existsSync(join(abs, "package.json"))) addPkg(abs);
 }
 for (const rel of PLUGIN_ROOTS) {
   const abs = join(REPO, rel);

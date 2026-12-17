@@ -15,8 +15,10 @@
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -26,9 +28,20 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 type SkillLocation = { dir: string; source: string };
 
+/** The published toolkit installed as a dependency (walks up to the shared node_modules). */
+function nodeModuleSkillDir(): string | undefined {
+  try {
+    const req = createRequire(path.join(path.dirname(fileURLToPath(import.meta.url)), "noop.js"));
+    return path.dirname(req.resolve("@aiti-ai/ppt-deck/package.json"));
+  } catch {
+    return undefined;
+  }
+}
+
 function resolveSkillDir(): SkillLocation | null {
   const candidates: Array<[string | undefined, string]> = [
     [process.env.AITI_PPT_SKILL_DIR, "env AITI_PPT_SKILL_DIR"],
+    [nodeModuleSkillDir(), "node_modules/@aiti-ai/ppt-deck"],
     [path.join(process.cwd(), "skills", "ppt-deck"), "cwd/skills/ppt-deck"],
     [path.join(agentDir(), "skills", "ppt-deck"), "agent skills/ppt-deck"],
   ];
