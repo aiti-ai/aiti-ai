@@ -155,6 +155,34 @@ export function mergeByKey<T>(first: readonly T[], second: readonly T[], key: (i
   return out;
 }
 
+/** Keys that move the palette's result selection. */
+export type ListNavKey = "ArrowDown" | "ArrowUp" | "PageDown" | "PageUp" | "Home" | "End";
+
+/**
+ * The next list selection. `-1` means "no row selected, back in the input",
+ * so ArrowUp from the first result leaves the list instead of sticking to it.
+ * Page moves use the visible page size; Home/End jump to the ends.
+ */
+export function nextSelection(current: number, count: number, key: ListNavKey, pageSize = 10): number {
+  if (count <= 0) return -1;
+  const last = count - 1;
+  const page = Math.max(1, Math.floor(pageSize));
+  switch (key) {
+    case "ArrowDown":
+      return current < 0 ? 0 : Math.min(current + 1, last);
+    case "ArrowUp":
+      return current <= 0 ? -1 : current - 1;
+    case "PageDown":
+      return Math.min((current < 0 ? -1 : current) + page, last);
+    case "PageUp":
+      return current <= 0 ? -1 : Math.max(0, current - page);
+    case "Home":
+      return 0;
+    case "End":
+      return last;
+  }
+}
+
 /** The final path segment, for a file/tab title. */
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);

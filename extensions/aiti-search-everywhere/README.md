@@ -34,9 +34,10 @@ Category: Interface · Tags: `search` · `quick-open` · `command-palette` · `p
   subscribe`), so another extension adds a source without touching this bundle.
 - **Recent list**: the empty state shows the last opened results whose provider can reopen them
   (`localStorage`, max 8).
-- **Keyboard first**: `↑↓` select, `Enter` open, `Ctrl+2`/`Ctrl+I` insert, `Tab`/`Shift+Tab` range,
-  `Esc` close; the sheet at the bottom reads the live chords from the host registry (including
-  the double-`Shift` gesture).
+- **Keyboard first**: `↑↓` select (↑ on the first row returns to the input), `PageUp`/`PageDown`
+  move a page, `Home`/`End` jump to the ends, `Enter` open, `Ctrl+2`/`Ctrl+I` insert,
+  `Tab`/`Shift+Tab` range, `Esc` close; the sheet at the bottom reads the live chords from the
+  host registry (including the double-`Shift` gesture).
 - Cancellable queries (one `AbortController` per keystroke, 200 ms debounce), per-provider failure
   isolation and stale-response rejection.
 
