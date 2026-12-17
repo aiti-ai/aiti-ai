@@ -96,7 +96,45 @@ function repairTables(fragment, pptx) {
   return doc.body.innerHTML;
 }
 
-const repaired = repairTables(body, pptxJson);
+/**
+ * @jvmr/pptx-to-html recomputes line boxes (~1.45em) instead of the PPTX
+ * paragraph line spacing, which shifts every wrapped title line. pptxtojson
+ * exposes the original `line-height: <n>pt` per paragraph, so copy it back
+ * onto matching text leaves. pt -> px at 96dpi is exact for a 10in slide.
+ */
+function repairLineHeights(fragment, pptx) {
+  if (!pptx || !Array.isArray(pptx.slides)) return fragment;
+  const dom = new JSDOM(`<body>${fragment}</body>`);
+  const doc = dom.window.document;
+  [...doc.querySelectorAll(".slide")].forEach((slideEl, i) => {
+    const byText = new Map();
+    for (const sh of pptx.slides[i]?.elements || []) {
+      if (!sh.content) continue;
+      const sdom = new JSDOM(`<body>${sh.content}</body>`);
+      for (const p of sdom.window.document.querySelectorAll("p")) {
+        const text = (p.textContent || "").replace(/\s+/g, " ").trim();
+        const m = /line-height:\s*([\d.]+)pt/.exec(p.getAttribute("style") || "");
+        if (text && m) byText.set(text, Math.round((parseFloat(m[1]) * 96) / 72));
+      }
+    }
+    if (!byText.size) return;
+    for (const el of slideEl.querySelectorAll("*")) {
+      if (el.children.length) continue;
+      const key = (el.textContent || "").replace(/\s+/g, " ").trim();
+      const px = byText.get(key);
+      if (!px) continue;
+      el.style.lineHeight = px + "px";
+      // The font's content area can exceed line-height and grow the line box
+      // (baseline alignment); pin the paragraph height to the PPTX line spacing.
+      el.style.verticalAlign = "top";
+      const parent = el.parentElement;
+      if (parent) { parent.style.height = px + "px"; parent.style.overflow = "visible"; }
+    }
+  });
+  return doc.body.innerHTML;
+}
+
+const repaired = repairLineHeights(repairTables(body, pptxJson), pptxJson);
 const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
