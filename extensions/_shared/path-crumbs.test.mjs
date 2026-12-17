@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { draftPathNeedle, isAbsolutePath, isPathUnder, parentOfPath, splitPathSegments } from "./path-crumbs.ts";
+import { draftPathNeedle, isAbsolutePath, isPathUnder, parentOfPath, splitPathSegments, withTrailingSeparator } from "./path-crumbs.ts";
 
 test("POSIX absolute path: root plus cumulative segments", () => {
   assert.deepEqual(splitPathSegments("/home/alice/projects"), {
@@ -128,4 +128,15 @@ test("isPathUnder: base itself or below it, never a lexical sibling", () => {
   assert.equal(isPathUnder("D:\\x", "C:"), false);
   assert.equal(isPathUnder("/HOME/Demo", "/home/demo"), true);
   assert.equal(isPathUnder("", "/home"), false);
+});
+
+test("withTrailingSeparator: one separator of the path's own kind, never doubled", () => {
+  assert.equal(withTrailingSeparator("/a/b"), "/a/b/");
+  assert.equal(withTrailingSeparator("/a/b/"), "/a/b/");
+  assert.equal(withTrailingSeparator("/"), "/");
+  assert.equal(withTrailingSeparator("C:\\a"), "C:\\a\\");
+  assert.equal(withTrailingSeparator("C:"), "C:\\");
+  assert.equal(withTrailingSeparator("\\\\server\\share"), "\\\\server\\share\\");
+  assert.equal(withTrailingSeparator("relative/dir"), "relative/dir/");
+  assert.equal(withTrailingSeparator(""), "");
 });

@@ -8,7 +8,8 @@
  *   Explorer does. Alt+D / Ctrl+L / F2 / Enter or typing any printable character
  *   enters edit mode, so "open the picker and type a path" still works.
  *   On a pointer-less (touch) screen a tap puts the caret at the end instead of
- *   selecting everything, and a seeded edit (type-to-edit) always keeps the caret
+ *   selecting everything (the folder gets its trailing separator first, so typing
+ *   continues below it), and a seeded edit (type-to-edit) always keeps the caret
  *   after the seed so the next keystroke appends rather than replaces.
  * - Edit hooks: consumers may watch the draft (to filter a listing), claim keys
  *   (list navigation), decide Enter (open the active suggestion), and gate what
@@ -18,7 +19,7 @@
  * focus/commit plumbing. Consumers: directory pickers that want the bar (directory-picker).
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { splitPathSegments } from "./path-crumbs";
+import { splitPathSegments, withTrailingSeparator } from "./path-crumbs";
 
 export interface PathBreadcrumbProps {
   /** The current (resolved) folder — what the bar shows in display mode. */
@@ -190,10 +191,15 @@ export function PathBreadcrumb(props: PathBreadcrumbProps) {
     // A printable character starts the edit with that character; the caret must sit
     // after it, or the next keystroke replaces it (select-all keeps one char).
     // A touch tap also wants a caret, not a select-all that a tap cannot undo.
-    const next = seed !== undefined ? seed : propsRef.current.value;
+    const seeded = seed !== undefined;
+    const caretAtEnd = seeded || prefersCaretAtEnd();
+    const base = seeded ? seed : propsRef.current.value;
+    // Appending below a folder: end the path with its separator so typing a child
+    // name does not merge into the last segment.
+    const next = !seeded && caretAtEnd ? withTrailingSeparator(base) : base;
     draftRef.current = next;
     setDraft(next);
-    caretAtEndRef.current = seed !== undefined || prefersCaretAtEnd();
+    caretAtEndRef.current = caretAtEnd;
     setEditing(true);
     propsRef.current.onDraftChange?.(next);
   }, [setEditing]);
