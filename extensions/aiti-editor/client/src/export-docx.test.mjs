@@ -78,6 +78,14 @@ test("normalizeSvgSize fills missing dimensions from the viewBox and caps the si
   const b = normalizeSvgSize('<svg width="100%" height="100%" viewBox="0 0 4000 1000"></svg>');
   assert.equal(b.width, 2000);
   assert.equal(b.height, 500);
+  // No explicit size: browsers use a 300px default width with the viewBox ratio.
+  const c = normalizeSvgSize('<svg viewBox="0 0 120 60"></svg>', 2000, 300);
+  assert.equal(c.width, 300);
+  assert.equal(c.height, 150);
+  // Nested shape width/height must not be mistaken for the root's.
+  const d = normalizeSvgSize('<svg viewBox="0 0 160 80"><rect width="156" height="76"/></svg>', 2000, 300);
+  assert.equal(d.width, 300);
+  assert.equal(d.height, 150);
 });
 
 test("decodeEntities handles named and numeric entities", () => {
