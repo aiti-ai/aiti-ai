@@ -23,6 +23,29 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 3;
 
+/** Expand an IPv6 literal to eight 16-bit words (embedded IPv4 included); null when malformed. */
+function ipv6Words(ip: string): number[] | null {
+  let s = String(ip || "").toLowerCase().split("%")[0];
+  const v4 = s.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4) {
+    const p = v4[1].split(".").map(Number);
+    if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    s = s.slice(0, -v4[1].length) + ((p[0] << 8) | p[1]).toString(16) + ":" + ((p[2] << 8) | p[3]).toString(16);
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 ? (halves[1] ? halves[1].split(":") : []) : [];
+  const words = (arr: string[]) => arr.map((x) => parseInt(x, 16));
+  if (halves.length === 1) {
+    const all = words(head);
+    return all.length === 8 && all.every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? all : null;
+  }
+  const fill = 8 - head.length - tail.length;
+  if (fill < 1) return null;
+  return [...words(head), ...Array(fill).fill(0), ...words(tail)];
+}
+
 /** Loopback / private / link-local / CGNAT / multicast / reserved ranges (v4 + v6). */
 export function isPrivateAddress(ip: string): boolean {
   const version = isIP(ip);
@@ -41,24 +64,19 @@ export function isPrivateAddress(ip: string): boolean {
     return false;
   }
   if (version === 6) {
-    const s = ip.toLowerCase().split("%")[0];
-    if (s === "::" || s === "::1") return true;
-    if (s.startsWith("fe80") || s.startsWith("fc") || s.startsWith("fd")) return true;
-    if (s.startsWith("ff")) return true; // multicast
-    if (s.startsWith("2002:")) {
-      // 6to4 embeds an IPv4 address in the next 32 bits.
-      const hex = s.split(":")[1] + s.split(":")[2];
-      const v4 = [0, 2, 4, 6].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(".");
-      return isPrivateAddress(v4);
-    }
-    const mapped = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateAddress(mapped[1]);
-    const mappedHex = s.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (mappedHex) {
-      const hi = parseInt(mappedHex[1], 16);
-      const lo = parseInt(mappedHex[2], 16);
-      return isPrivateAddress([hi >> 8, hi & 255, lo >> 8, lo & 255].join("."));
-    }
+    const w = ipv6Words(ip);
+    if (!w) return true; // malformed literal: refuse rather than guess
+    const v4Of = (a: number, b: number) => [a >> 8, a & 255, b >> 8, b & 255].join(".");
+    if (w.every((x) => x === 0)) return true; // ::
+    if (w.slice(0, 7).every((x) => x === 0) && w[7] === 1) return true; // ::1
+    if ((w[0] & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
+    if ((w[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+    if ((w[0] & 0xff00) === 0xff00) return true; // multicast
+    // Embedded IPv4 in any of its forms: mapped (::ffff:), compatible (::),
+    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16).
+    if (w.slice(0, 5).every((x) => x === 0) && (w[5] === 0xffff || w[5] === 0)) return isPrivateAddress(v4Of(w[6], w[7]));
+    if (w[0] === 0x64 && w[1] === 0xff9b && w.slice(2, 6).every((x) => x === 0)) return isPrivateAddress(v4Of(w[6], w[7]));
+    if (w[0] === 0x2002) return isPrivateAddress(v4Of(w[1], w[2]));
     return false;
   }
   return true; // not an IP literal: callers must resolve first

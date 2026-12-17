@@ -26,8 +26,14 @@ test("blocks loopback, ULA, link-local and multicast IPv6", () => {
   }
 });
 
+test("blocks IPv6 with an embedded private IPv4 in non-canonical forms", () => {
+  for (const ip of ["0:0:0:0:0:ffff:127.0.0.1", "0:0:0:0:0:ffff:7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::", "::7f00:1"]) {
+    assert.equal(isPrivateAddress(ip), true, ip);
+  }
+});
+
 test("allows public IPv6 and mapped public IPv4", () => {
-  for (const ip of ["2606:4700:4700::1111", "::ffff:8.8.8.8"]) {
+  for (const ip of ["2606:4700:4700::1111", "::ffff:8.8.8.8", "0:0:0:0:0:ffff:8.8.8.8", "64:ff9b::808:808", "2002:808:808::"]) {
     assert.equal(isPrivateAddress(ip), false, ip);
   }
 });

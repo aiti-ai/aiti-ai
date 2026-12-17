@@ -185,3 +185,9 @@ test("normalizeCssColor converts rgb/rgba to hex and keeps other values", () => 
   assert.deepEqual(normalizeCssColor("#abcdef"), { value: "#abcdef" });
   assert.deepEqual(normalizeCssColor("none"), { value: "none" });
 });
+
+test("normalizeHtmlForDocx leaves fenced and inline code untouched", () => {
+  const out = normalizeHtmlForDocx("```html\n<b>x</b>\n```\n\nuse `<i>y</i>`");
+  assert.match(out, /<b>x<\/b>/);
+  assert.match(out, /<i>y<\/i>/);
+});
