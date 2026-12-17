@@ -2008,6 +2008,7 @@ export const ruLocale: LocalePlugin = {
     "updateCenter.scopeGlobal": "global",
     "updateCenter.scopeProject": "project",
     "updateCenter.runningStep": "Updating {step}…",
+    "updateCenter.launchingUpdater": "Launching the upgrade assistant (up to ~90 s)…",
     "updateCenter.stepPlugins": "pi plugins",
     "updateCenter.stepExtensions": "extensions",
     "updateCenter.stepApp": "Pi Web",

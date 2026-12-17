@@ -1915,7 +1915,28 @@ test("POST /settings: whitelisted serviceManager writer (atomic merge)", async (
 // so every form/preflight/persist probe silently failed and systemd-run
 // servers were misreported as bare processes ("manual"/"free").
 
-const { systemdUnitFromCgroup, resolveSystemCmd, defaultRunner } = mod;
+const { systemdUnitFromCgroup, resolveSystemCmd, defaultRunner, buildLogWatcherCommand } = mod;
+
+test("buildLogWatcherCommand: windows script survives an outer shell (EncodedCommand)", () => {
+  const cmd = buildLogWatcherCommand("win32", null, "C:\\Users\\night\\.svc-assistant");
+  assert.ok(cmd.startsWith("powershell -NoProfile -EncodedCommand "), "must use -EncodedCommand so Git Bash cannot expand $ variables");
+  // nothing shell-expandable may leak into the command line itself
+  assert.ok(!cmd.includes("$_"), "$_ must only exist inside the encoded script");
+  const script = Buffer.from(cmd.slice("powershell -NoProfile -EncodedCommand ".length), "base64").toString("utf16le");
+  assert.ok(script.includes("$_.FullName"), "the pipeline variable must reach PowerShell intact");
+  assert.ok(script.includes("C:\\Users\\night\\.svc-assistant"), "assist dir must be embedded");
+  assert.ok(script.includes("-Wait"), "follow mode stays on");
+  // known run dir: literal path, still encoded
+  const runCmd = buildLogWatcherCommand("win32", "C:\\runs\\run-1", "C:\\assist");
+  const runScript = Buffer.from(runCmd.slice("powershell -NoProfile -EncodedCommand ".length), "base64").toString("utf16le");
+  assert.ok(runScript.includes("run-1") && runScript.includes("boot.log"), "run dir path is embedded (separator is host-specific)");
+});
+
+test("buildLogWatcherCommand: posix keeps the shell-expanded newest-run tail", () => {
+  assert.equal(buildLogWatcherCommand("linux", "/runs/run-1", "/assist"), 'tail -n +1 -f "/runs/run-1/boot.log"');
+  const newest = buildLogWatcherCommand("linux", null, "/assist");
+  assert.ok(newest.includes("$(ls -dt ") && newest.includes("/run-*/boot.log"), "shell picks the newest run when the dir is unknown");
+});
 
 test("systemdUnitFromCgroup: trailing-newline safe, innermost .service segment wins", () => {
   assert.equal(systemdUnitFromCgroup("0::/system.slice/pi-web-dev.service\n"), "pi-web-dev.service", "real /proc shape: trailing newline must not break extraction");

@@ -310,6 +310,7 @@ export const zhCNLocale: LocalePlugin = {
     "updateCenter.scopeGlobal": "全局",
     "updateCenter.scopeProject": "项目",
     "updateCenter.runningStep": "正在更新{step}…",
+    "updateCenter.launchingUpdater": "正在启动升级助手（最长约 90 秒）…",
     "updateCenter.stepPlugins": " pi 插件",
     "updateCenter.stepExtensions": "扩展",
     "updateCenter.stepApp": " Pi Web",

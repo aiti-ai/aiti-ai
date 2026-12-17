@@ -329,6 +329,7 @@ export const koLocale: LocalePlugin = {
     "updateCenter.scopeGlobal": "전역",
     "updateCenter.scopeProject": "프로젝트",
     "updateCenter.runningStep": "{step} 업데이트 중…",
+    "updateCenter.launchingUpdater": "업그레이드 도우미를 시작하는 중입니다(최대 약 90초)…",
     "updateCenter.stepPlugins": "pi 플러그인",
     "updateCenter.stepExtensions": "확장",
     "updateCenter.stepApp": "Pi Web",

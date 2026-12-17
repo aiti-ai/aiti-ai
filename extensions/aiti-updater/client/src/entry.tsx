@@ -29,11 +29,35 @@ export async function probeFromBrowser(url: string): Promise<boolean> {
 /** Launch + per-candidate browser-side probing + candidate list on the MAIN page.
  *  The user clicks an address to open the assistant (a real link click — never
  *  eaten by popup blockers). Unreachable → guidance banner instead of a dead popup. */
+/** Immediate feedback while /launch waits for the assistant's lock (up to
+ *  launchTimeoutMs): the caller gets nothing back until the server answers, so
+ *  without this card the button looks dead for a minute. The elapsed counter is
+ *  driven by the launch's own progress timer (same #aiti-launch-progress id).
+ *  Returns a remover; the still-starting card replaces it by id. */
+function showLaunchPending(zh: boolean): () => void {
+  try { document.getElementById("aiti-updater-launch-pending")?.remove(); } catch { /* absent */ }
+  const box = document.createElement("div");
+  box.id = "aiti-updater-launch-pending";
+  box.style.cssText = "position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:2147483000;max-width:460px;width:calc(100% - 40px);background:var(--bg-panel,#fff);border:1px solid var(--border,rgba(0,0,0,.12));border-radius:10px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.18);font-size:13px;line-height:1.6";
+  box.innerHTML =
+    `<div style="font-weight:600">${zh ? "升级助手启动中…" : "Starting the upgrade assistant…"}</div>`
+    + `<div style="color:var(--text-muted,#6b7280)">${zh
+      ? "首次启动要先 reconcile 扩展依赖与预取，可能需要一分钟左右；就绪后会打开助手页面。"
+      : "The first boot reconciles extension deps and prefetches, so about a minute is normal; the assistant page opens once it is ready."}</div>`
+    + `<div id="aiti-launch-progress" style="margin-top:6px;font-variant-numeric:tabular-nums;color:var(--text-muted,#6b7280)"></div>`;
+  document.body.appendChild(box);
+  return () => { try { box.remove(); } catch { /* gone */ } };
+}
+
 export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, opts?: { exposeMode?: string; config?: string }): Promise<void> {
   const exposeMode = opts?.exposeMode;
   const config = opts?.config;
   let j: any = null;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
+  // No placeholder window (e.g. the Update Center's install-and-restart button):
+  // show a live "starting" card at once, otherwise the click looks dead while the
+  // server waits for the assistant to boot.
+  const removePending = ph ? null : showLaunchPending(zh);
   // Local progress while the assistant boots (the server waits up to launchTimeoutMs).
   // A plain timer — no polling: first boots reconcile extensions and can take a minute.
   const startedAt = Date.now();
@@ -54,10 +78,12 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
   try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), ...(config ? { config } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
     try { ph?.close(); } catch {}
     window.clearInterval(progressTimer);
+    removePending?.();
     void uiAlert({ message: zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120), kind: "error" });
     return;
   }
   window.clearInterval(progressTimer);
+  removePending?.();
   if (j?.setupHint) {
     // credential-gated tunnel without a preset: guide to the tunnels config and
     // open the service-tunnels panel on the main page (same document)
@@ -74,7 +100,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     try { ph?.close(); } catch {}
     // "still starting" is not a failure: offer the terminal instead of a dead end.
     if (j.stillStarting) {
-      showLaunchStillStarting(j, zh);
+      showLaunchStillStarting(j, zh, launchUrl);
       return;
     }
     void uiAlert({ message: zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""), kind: "error" });
@@ -121,7 +147,7 @@ function openLaunchTerminal(sessionId: string, zh: boolean): void {
 
 /** "Still starting" card: the launch did not finish inside the window, but the assistant
  *  may be booting normally — show elapsed time and the terminal entry point. */
-function showLaunchStillStarting(j: any, zh: boolean): void {
+function showLaunchStillStarting(j: any, zh: boolean, launchUrl: string): void {
   try { document.getElementById("aiti-updater-launch-pending")?.remove(); } catch { /* absent */ }
   const box = document.createElement("div");
   box.id = "aiti-updater-launch-pending";
@@ -152,7 +178,9 @@ function showLaunchStillStarting(j: any, zh: boolean): void {
   document.getElementById("aiti-launch-retry")!.onclick = () => {
     window.clearInterval(tick);
     box.remove();
-    void launchAndShowCandidates((window as any).__aitiLaunchUrl || "", null, zh);
+    // Re-check against the SAME launch endpoint: the assistant may have come up
+    // after the wait window (idempotent reopen returns its URL when it is live).
+    void launchAndShowCandidates(launchUrl, null, zh);
   };
   document.getElementById("aiti-launch-dismiss")!.onclick = () => { window.clearInterval(tick); box.remove(); };
 }
