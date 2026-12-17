@@ -7,8 +7,8 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import exifr from "exifr";
 import { formatSize, guessImageExt } from "./lib";
-import { t } from "./host-shim.ts";
-import { OcrTextLayer, requestOcr, ocrStatus, wordsToText, type OcrWord } from "./image-ocr";
+import { t, ensureMaterialized, extSvc } from "./host-shim.ts";
+import { OcrTextLayer, requestOcr, ocrStatus, installOcr, wordsToText, type OcrWord, type OcrStatus } from "./image-ocr";
 import { formatNotesBlock } from "@aiti-ai/ext-shared/media-notes";
 import { ImageNotesLayer } from "./notes/ImageNotesLayer";
 import { NotesPanel } from "./notes/NotesPanel";
@@ -21,6 +21,13 @@ const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
 
 function clampScale(s: number) { return Math.min(MAX_SCALE, Math.max(MIN_SCALE, s)); }
+
+/** Install/repair card state shown when OCR is unavailable (the toolbar button stays visible). */
+type OcrSetup =
+  | { phase: "prompt" }
+  | { phase: "installing"; log: string[]; step?: string }
+  | { phase: "error"; error: string; log: string[]; helperOpened?: boolean; helperError?: string }
+  | { phase: "done" };
 
 /** EXIF 快门时间格式化：0.004 → 1/250；2 → 2s */
 function fmtShutter(t: any): string {
@@ -103,6 +110,10 @@ export function ImageViewer(props: {
   const [grabbing, setGrabbing] = useState(false);
   // ── OCR text layer: server-side recognition, drag-to-select words over the image ──
   const [ocrAvailable, setOcrAvailable] = useState(false);
+  const [ocrStatusInfo, setOcrStatusInfo] = useState<OcrStatus | null>(null);
+  const [ocrSetup, setOcrSetup] = useState<OcrSetup>(null);
+  const installAbortRef = useRef<AbortController | null>(null);
+  const helperAskedRef = useRef(false);
   const [ocrState, setOcrState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [ocrWords, setOcrWords] = useState<OcrWord[]>([]);
   const [ocrPlain, setOcrPlain] = useState("");
@@ -119,7 +130,7 @@ export function ImageViewer(props: {
   const [ocrSel, setOcrSel] = useState<{ a: number; b: number } | null>(null);
   useEffect(() => {
     let alive = true;
-    ocrStatus().then((st) => { if (alive) setOcrAvailable(!!st.available); });
+    ocrStatus().then((st) => { if (alive) { setOcrStatusInfo(st); setOcrAvailable(!!st.available); } });
     return () => { alive = false; };
   }, []);
   // 复制图片到剪贴板：瞬时反馈文案
@@ -132,6 +143,7 @@ export function ImageViewer(props: {
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     if (ocrPanelTimerRef.current) clearTimeout(ocrPanelTimerRef.current);
+    installAbortRef.current?.abort();
   }, []);
 
   // ── EXIF 懒解析：首次展开信息面板才拉取解析（不拖累普通预览）──
@@ -543,6 +555,111 @@ export function ImageViewer(props: {
     >{label}</button>
   );
 
+  // ── OCR install/repair card ─────────────────────────────────────────────
+  // The OCR button is always offered. When nothing can OCR, the click opens this card
+  // instead of doing nothing: auto-install first (server-side fixed command table,
+  // streamed as NDJSON), and on failure hand over to aiti-helper with install-ocr.
+  const setupPrompt = !ocrStatusInfo
+    ? t("正在检测 OCR 环境…")
+    : ocrStatusInfo.bin
+      ? t("已检测到 OCR 引擎，但缺少中文语言包。可自动补齐，失败时让 AI 协助。")
+      : t("服务器上未检测到 OCR 引擎（tesseract 或 MCP 图片工具）。可自动安装（约 1–3 分钟），失败时让 AI 协助。");
+
+  const setupLog = (log: string[]) => log.length ? (
+    <div style={{ marginTop: 6, maxHeight: 140, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all",
+        fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, opacity: 0.75,
+        background: isDark ? "rgba(0,0,0,0.25)" : "rgba(0,0,0,0.05)", borderRadius: 6, padding: "4px 6px" }}>
+      {log.join("\n")}
+    </div>
+  ) : null;
+
+  /** Open aiti-helper with the install-ocr skill (materialize it first when lazy). */
+  const askAiForOcr = async (detail: string) => {
+    const getInvoke = () => extSvc<(o: Record<string, unknown>) => unknown>("aiti-helper.invoke")
+      ?? ((window as any).__aitiHelperInvoke as ((o: Record<string, unknown>) => unknown) | undefined);
+    let invoke = getInvoke();
+    if (typeof invoke !== "function") {
+      try { await ensureMaterialized("aiti-helper"); } catch { /* helper not installed / old host */ }
+      invoke = getInvoke();
+    }
+    if (typeof invoke !== "function") {
+      setOcrSetup((prev) => (prev && prev.phase === "error" ? { ...prev, helperError: t("AI 助手不可用：请按上方提示手动安装。") } : prev));
+      return;
+    }
+    try {
+      invoke({
+        helperId: "install-ocr",
+        message: t("图片预览的 OCR 自动安装失败：{err}", { err: detail }) + " " +
+          t("请按 install-ocr 手册在本机修复/安装 OCR 引擎与中文语言包，并用 /api/extensions/aiti-editor/ocr/status?refresh=1 验证 available 且 langs 含 chi_sim。"),
+        autoSend: true,
+        contextLabel: t("OCR 安装协助"),
+        extId: "aiti-editor",
+        extName: "aiti-editor",
+      });
+      setOcrSetup((prev) => (prev && prev.phase === "error" ? { ...prev, helperOpened: true } : prev));
+    } catch {
+      setOcrSetup((prev) => (prev && prev.phase === "error" ? { ...prev, helperError: t("AI 助手调用失败。") } : prev));
+    }
+  };
+
+  /** Stream the server install job; on failure fall back to the AI helper exactly once. */
+  const startOcrInstall = async () => {
+    if (ocrSetup?.phase === "installing") return;
+    helperAskedRef.current = false;
+    installAbortRef.current?.abort();
+    const ac = new AbortController();
+    installAbortRef.current = ac;
+    setOcrSetup({ phase: "installing", log: [] });
+    try {
+      const done = await installOcr((ev) => {
+        if (ev.type === "log") {
+          setOcrSetup((prev) => (prev && prev.phase === "installing"
+            ? { ...prev, log: [...prev.log, String(ev.line || "")].slice(-80) } : prev));
+        } else if (ev.type === "step") {
+          setOcrSetup((prev) => (prev && prev.phase === "installing" ? { ...prev, step: ev.label } : prev));
+        }
+      }, ac.signal);
+      if (ac.signal.aborted) return;
+      installAbortRef.current = null;
+      if (done?.ok) {
+        const st = await ocrStatus(true);
+        setOcrStatusInfo(st);
+        setOcrAvailable(!!st.available);
+        setOcrSetup({ phase: "done" });
+        // The click meant "extract text": finish the intent once the engine is ready.
+        void runOcr();
+        setTimeout(() => setOcrSetup((s) => (s && s.phase === "done" ? null : s)), 2500);
+        return;
+      }
+      const err = String(done?.error || t("安装失败"));
+      setOcrSetup((prev) => ({ phase: "error", error: err, log: prev && prev.phase === "installing" ? prev.log : [] }));
+      if (!helperAskedRef.current) { helperAskedRef.current = true; void askAiForOcr(err); }
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      installAbortRef.current = null;
+      const err = String((e as Error)?.message || e);
+      setOcrSetup((prev) => ({ phase: "error", error: err, log: prev && prev.phase === "installing" ? prev.log : [] }));
+      if (!helperAskedRef.current) { helperAskedRef.current = true; void askAiForOcr(err); }
+    }
+  };
+
+  /** Toolbar OCR click: probe first, then either recognize or open the install card. */
+  const onOcrClick = async () => {
+    if (ocrState === "loading") return;
+    if (!ocrAvailable) {
+      const st = await ocrStatus(true);
+      setOcrStatusInfo(st);
+      setOcrAvailable(!!st.available);
+      if (st.available) { void runOcr(); return; }
+      setOcrSetup({ phase: "prompt" });
+      return;
+    }
+    if (ocrState !== "ready") { void runOcr(); return; }
+    if (ocrWords.length === 0) { void runOcr(true); return; }
+    // Entering text mode also brings the result card back (it stays reachable).
+    setTextMode((v) => { if (!v) setOcrPanel(true); return !v; });
+  };
+
   return (
     <div ref={wrapRef} style={{ position: "absolute", inset: 0, overflow: "hidden",
         background: "repeating-conic-gradient(var(--bg, #26262b) 0% 25%, var(--bg-panel, #2e2e33) 0% 50%) 50% / 22px 22px",
@@ -622,6 +739,59 @@ export function ImageViewer(props: {
         </div>
       )}
 
+      {/* OCR unavailable: install/repair card (the toolbar button stays visible). */}
+      {ocrSetup ? (
+        <div style={{ position: "absolute", top: 12, right: 12, maxWidth: "min(390px, calc(100% - 24px))",
+            padding: "10px 12px", borderRadius: 10, background: uiBg, backdropFilter: "blur(6px)",
+            border: `1px solid ${uiBorder}`, boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
+            fontSize: 12, color: uiFg, lineHeight: 1.6, zIndex: 7, cursor: "default", pointerEvents: "auto" }}
+          onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontWeight: 600 }}>
+              {ocrSetup.phase === "installing" ? t("正在安装 OCR 引擎…")
+                : ocrSetup.phase === "done" ? t("OCR 已就绪")
+                : t("提取图片文字需要 OCR 引擎")}
+            </span>
+            <button type="button" title={t("关闭")}
+              onClick={() => { installAbortRef.current?.abort(); installAbortRef.current = null; setOcrSetup(null); }}
+              style={{ marginLeft: "auto", border: "none", background: "transparent", color: uiFg,
+                cursor: "pointer", fontSize: 14, lineHeight: 1, padding: "2px 4px" }}>✕</button>
+          </div>
+          {ocrSetup.phase === "prompt" ? (
+            <>
+              <div style={{ marginTop: 4, opacity: 0.8 }}>{setupPrompt}</div>
+              <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                {tbtn(t("自动安装"), t("按当前平台自动安装 OCR 引擎与中文语言包"), () => { void startOcrInstall(); })}
+                {tbtn(t("让 AI 协助"), t("打开 aiti-helper 并选中 install-ocr"),
+                  () => { void askAiForOcr(ocrStatusInfo?.bin ? t("缺少中文语言包") : t("未检测到 OCR 引擎")); })}
+              </div>
+            </>
+          ) : null}
+          {ocrSetup.phase === "installing" ? (
+            <>
+              <div style={{ marginTop: 4, opacity: 0.8 }}>{ocrSetup.step || t("准备安装…")}</div>
+              <div style={{ marginTop: 2, opacity: 0.55, fontSize: 11 }}>{t("关闭窗口不会中断安装。")}</div>
+              {setupLog(ocrSetup.log)}
+            </>
+          ) : null}
+          {ocrSetup.phase === "error" ? (
+            <>
+              <div style={{ marginTop: 4, color: "var(--danger, #f87171)" }}>{ocrSetup.error}</div>
+              {ocrSetup.helperOpened ? <div style={{ marginTop: 2, opacity: 0.7 }}>{t("已唤起 AI 助手协助安装。")}</div> : null}
+              {ocrSetup.helperError ? <div style={{ marginTop: 2, opacity: 0.7 }}>{ocrSetup.helperError}</div> : null}
+              {setupLog(ocrSetup.log)}
+              <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                {tbtn(t("重试"), t("再自动安装一次"), () => { void startOcrInstall(); })}
+                {tbtn(t("让 AI 协助"), t("打开 aiti-helper 并选中 install-ocr"), () => { void askAiForOcr(ocrSetup.error); })}
+              </div>
+            </>
+          ) : null}
+          {ocrSetup.phase === "done" ? (
+            <div style={{ marginTop: 4, opacity: 0.8 }}>{t("OCR 已就绪，正在识别…")}</div>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* 底部工具条（小屏：safe-area + 限宽换行）
           The bar lives inside a full-width centring row: a left:50% + translateX bar is
           shrink-to-fit against only half the available width (absolute positioning
@@ -655,23 +825,19 @@ export function ImageViewer(props: {
           copyFb ? { color: "var(--ok, #4ade80)", minWidth: 28, justifyContent: "center" } : undefined)}
         {/* @ mention: hand the image to the composer as an attachment (no send). */}
         {onMention ? tbtn("@", t("图片加入聊天输入框（不发送）"), () => { void onMention(); }) : null}
-        {/* OCR: first click recognizes; with words it toggles the selection layer, without
-            words it retries (there is nothing to select, so a toggle would look dead). */}
-        {ocrAvailable ? tbtn(
+        {/* OCR: always offered. With an engine the first click recognizes, words toggle
+            the selection layer, no words retries; without one the click opens the
+            install card (auto-install → AI helper on failure). */}
+        {tbtn(
           ocrState === "loading" ? "…" : "文",
-          ocrState === "loading" ? t("正在识别文字…")
+          !ocrAvailable ? t("提取图片文字（OCR）· 首次使用会提示安装")
+            : ocrState === "loading" ? t("正在识别文字…")
             : ocrState !== "ready" ? t("识别图片中的文字（OCR）")
             : ocrWords.length === 0 ? t("重新识别（未识别到文字）")
             : (textMode ? t("退出选字（可拖拽平移）") : t("选择图片中的文字")),
-          () => {
-            if (ocrState === "loading") return;
-            if (ocrState !== "ready") { void runOcr(); return; }
-            if (ocrWords.length === 0) { void runOcr(true); return; }
-            // Entering text mode also brings the result card back (it stays reachable).
-            setTextMode((v) => { if (!v) setOcrPanel(true); return !v; });
-          },
+          () => { void onOcrClick(); },
           (textMode && ocrWords.length > 0 ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined),
-        ) : null}
+        )}
         {downloadName ? (
           <a href={src} download={downloadName} title={t("下载原图（保存到本地）")} aria-label={t("下载原图")}
             style={{ border: "none", background: "transparent", color: uiFg, cursor: "pointer", fontSize: 13,

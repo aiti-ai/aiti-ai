@@ -43,16 +43,77 @@ export interface OcrStatus {
   bin?: string | null;
 }
 
+/** One NDJSON event from POST /ocr/install (server streams the install job). */
+export interface OcrInstallEvent {
+  type: "open" | "log" | "step" | "done";
+  line?: string;
+  id?: string;
+  label?: string;
+  ok?: boolean;
+  error?: string | null;
+  status?: OcrStatus;
+  ms?: number;
+}
+
 let statusPromise: Promise<OcrStatus> | null = null;
 
-/** Availability probe (cached for the page lifetime — the server set changes on reload). */
-export function ocrStatus(): Promise<OcrStatus> {
+/** Availability probe. `force` re-probes after an install (the page-lifetime cache would
+ *  otherwise keep the pre-install answer forever). */
+export function ocrStatus(force = false): Promise<OcrStatus> {
+  if (force) statusPromise = null;
   if (!statusPromise) {
     statusPromise = fetch(apiUrl("/api/extensions/aiti-editor/ocr/status"), { cache: "no-store" })
       .then((r) => r.json() as Promise<OcrStatus>)
       .catch(() => ({ available: false, provider: "none", langs: [], mcpConfigured: false, maxBytes: 0 }));
   }
   return statusPromise;
+}
+
+/**
+ * Run (or attach to) the server-side OCR install and stream its progress as NDJSON.
+ * Resolves with the terminal `done` event; throws on an HTTP-level failure.
+ */
+export async function installOcr(
+  onEvent: (ev: OcrInstallEvent) => void,
+  signal?: AbortSignal,
+): Promise<OcrInstallEvent | null> {
+  const res = await fetch(apiUrl("/api/extensions/aiti-editor/ocr/install"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ confirm: true }),
+    signal,
+  });
+  if (!res.ok) {
+    let detail = "HTTP " + res.status;
+    try {
+      const d = await res.json() as { error?: string } | null;
+      if (d?.error) detail = String(d.error);
+    } catch { /* non-JSON error body */ }
+    throw new Error(detail);
+  }
+  if (!res.body) throw new Error("empty install stream");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let terminal: OcrInstallEvent | null = null;
+  const handle = (raw: string) => {
+    const line = raw.trim();
+    if (!line) return;
+    let ev: OcrInstallEvent;
+    try { ev = JSON.parse(line) as OcrInstallEvent; } catch { return; }
+    if (ev.type === "done") terminal = ev;
+    onEvent(ev);
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const line of lines) handle(line);
+  }
+  if (buf.trim()) handle(buf);
+  return terminal;
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {

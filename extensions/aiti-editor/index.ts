@@ -30,6 +30,7 @@ import {
 } from "./shared/limits";
 import { readTextWindow, countFileLines } from "./server/text-window";
 import { ocrImageBuffer, ocrImageFile, ocrStatus, OCR_MAX_BYTES } from "./server/ocr.ts";
+import { subscribeOcrInstall } from "./server/ocr-install.ts";
 import { saveNotesImage } from "./server/notes-save.ts";
 import { fetchRemoteImage } from "./server/image-fetch.ts";
 
@@ -1089,6 +1090,30 @@ export default {
         "选字": "选字",
         "回到拖拽平移": "回到拖拽平移",
         "开启文字选择": "开启文字选择",
+        "提取图片文字（OCR）· 首次使用会提示安装": "提取图片文字（OCR）· 首次使用会提示安装",
+        "提取图片文字需要 OCR 引擎": "提取图片文字需要 OCR 引擎",
+        "正在检测 OCR 环境…": "正在检测 OCR 环境…",
+        "服务器上未检测到 OCR 引擎（tesseract 或 MCP 图片工具）。可自动安装（约 1–3 分钟），失败时让 AI 协助。": "服务器上未检测到 OCR 引擎（tesseract 或 MCP 图片工具）。可自动安装（约 1–3 分钟），失败时让 AI 协助。",
+        "已检测到 OCR 引擎，但缺少中文语言包。可自动补齐，失败时让 AI 协助。": "已检测到 OCR 引擎，但缺少中文语言包。可自动补齐，失败时让 AI 协助。",
+        "自动安装": "自动安装",
+        "按当前平台自动安装 OCR 引擎与中文语言包": "按当前平台自动安装 OCR 引擎与中文语言包",
+        "让 AI 协助": "让 AI 协助",
+        "打开 aiti-helper 并选中 install-ocr": "打开 aiti-helper 并选中 install-ocr",
+        "缺少中文语言包": "缺少中文语言包",
+        "未检测到 OCR 引擎": "未检测到 OCR 引擎",
+        "正在安装 OCR 引擎…": "正在安装 OCR 引擎…",
+        "准备安装…": "准备安装…",
+        "关闭窗口不会中断安装。": "关闭窗口不会中断安装。",
+        "安装失败": "安装失败",
+        "OCR 已就绪": "OCR 已就绪",
+        "OCR 已就绪，正在识别…": "OCR 已就绪，正在识别…",
+        "已唤起 AI 助手协助安装。": "已唤起 AI 助手协助安装。",
+        "AI 助手不可用：请按上方提示手动安装。": "AI 助手不可用：请按上方提示手动安装。",
+        "AI 助手调用失败。": "AI 助手调用失败。",
+        "再自动安装一次": "再自动安装一次",
+        "OCR 安装协助": "OCR 安装协助",
+        "图片预览的 OCR 自动安装失败：{err}": "图片预览的 OCR 自动安装失败：{err}",
+        "请按 install-ocr 手册在本机修复/安装 OCR 引擎与中文语言包，并用 /api/extensions/aiti-editor/ocr/status?refresh=1 验证 available 且 langs 含 chi_sim。": "请按 install-ocr 手册在本机修复/安装 OCR 引擎与中文语言包，并用 /api/extensions/aiti-editor/ocr/status?refresh=1 验证 available 且 langs 含 chi_sim。",
         "复制失败": "复制失败",
         "复制文件全部内容到剪贴板（超过 1MB 拒绝）": "复制文件全部内容到剪贴板（超过 1MB 拒绝）",
         "复制路径": "复制路径",
@@ -1730,6 +1755,30 @@ export default {
         "选字": "Select text",
         "回到拖拽平移": "Back to pan",
         "开启文字选择": "Enable text selection",
+        "提取图片文字（OCR）· 首次使用会提示安装": "Extract text (OCR) · prompts to install on first use",
+        "提取图片文字需要 OCR 引擎": "Extracting text from images needs an OCR engine",
+        "正在检测 OCR 环境…": "Checking the OCR environment…",
+        "服务器上未检测到 OCR 引擎（tesseract 或 MCP 图片工具）。可自动安装（约 1–3 分钟），失败时让 AI 协助。": "No OCR engine (tesseract or an MCP image tool) was detected on the server. It can be installed automatically (about 1–3 minutes); if that fails, let the AI help.",
+        "已检测到 OCR 引擎，但缺少中文语言包。可自动补齐，失败时让 AI 协助。": "An OCR engine was found, but the Chinese language data is missing. It can be added automatically; if that fails, let the AI help.",
+        "自动安装": "Auto-install",
+        "按当前平台自动安装 OCR 引擎与中文语言包": "Install the OCR engine and Chinese language data for this platform",
+        "让 AI 协助": "Ask AI for help",
+        "打开 aiti-helper 并选中 install-ocr": "Open aiti-helper with the install-ocr skill",
+        "缺少中文语言包": "Chinese language data is missing",
+        "未检测到 OCR 引擎": "No OCR engine detected",
+        "正在安装 OCR 引擎…": "Installing the OCR engine…",
+        "准备安装…": "Preparing the install…",
+        "关闭窗口不会中断安装。": "Closing this card does not stop the install.",
+        "安装失败": "Install failed",
+        "OCR 已就绪": "OCR is ready",
+        "OCR 已就绪，正在识别…": "OCR is ready, recognizing text…",
+        "已唤起 AI 助手协助安装。": "AI helper was opened to assist with the install.",
+        "AI 助手不可用：请按上方提示手动安装。": "AI helper is unavailable: install manually using the hints above.",
+        "AI 助手调用失败。": "Failed to call the AI helper.",
+        "再自动安装一次": "Run the automatic install again",
+        "OCR 安装协助": "OCR install assistance",
+        "图片预览的 OCR 自动安装失败：{err}": "OCR auto-install failed in the image preview: {err}",
+        "请按 install-ocr 手册在本机修复/安装 OCR 引擎与中文语言包，并用 /api/extensions/aiti-editor/ocr/status?refresh=1 验证 available 且 langs 含 chi_sim。": "Repair/install the OCR engine and Chinese language data on this machine following the install-ocr skill, then verify with /api/extensions/aiti-editor/ocr/status?refresh=1 that available is true and langs includes chi_sim.",
         "复制失败": "Copy failed",
         "复制文件全部内容到剪贴板（超过 1MB 拒绝）": "Copy the whole file content to clipboard (rejected over 1MB)",
         "复制路径": "Copy path",
@@ -2123,6 +2172,49 @@ export default {
         if (approx > OCR_MAX_BYTES) return json({ ok: false, error: "image is too large (" + Math.round(approx / 1048576) + "MB)" }, 413);
         const buf = Buffer.from(m[2], "base64");
         return json(await ocrImageBuffer(ensureCacheDir(), configDir, buf, { langs, refresh }));
+      }
+      // POST /ocr/install → NDJSON progress stream for the OCR auto-install job.
+      // The command table lives on the server (fixed, no request input); a second caller
+      // attaches to the running job and replays its log. A client disconnect only
+      // unsubscribes — the package manager is never killed mid-install.
+      if (p[p.length - 1] === "install" && p[p.length - 2] === "ocr" && req.method === "POST") {
+        const body = await req.json().catch(() => null) as { confirm?: unknown } | null;
+        if (!body || body.confirm !== true) {
+          return json({ ok: false, error: "confirm:true is required" }, 400);
+        }
+        const job = subscribeOcrInstall(configDir);
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            let closed = false;
+            const write = (ev: unknown) => {
+              if (closed) return;
+              try { controller.enqueue(enc.encode(JSON.stringify(ev) + "\n")); } catch { closed = true; }
+            };
+            for (const ev of job.replay) write(ev);
+            const unsub = job.subscribe(write);
+            const onAbort = () => {
+              unsub();
+              closed = true;
+              try { controller.close(); } catch { /* already closed */ }
+            };
+            try { req.signal?.addEventListener?.("abort", onAbort); } catch { /* no signal */ }
+            try {
+              await job.result;
+            } finally {
+              try { req.signal?.removeEventListener?.("abort", onAbort); } catch { /* no signal */ }
+              unsub();
+              if (!closed) { closed = true; try { controller.close(); } catch { /* already closed */ } }
+            }
+          },
+        });
+        return new Response(stream, {
+          headers: {
+            "content-type": "application/x-ndjson; charset=utf-8",
+            "cache-control": "no-store, no-transform",
+            "x-accel-buffering": "no",
+          },
+        });
       }
       // -- POST /notes/save: keeps the marked copy in cache and returns its absolute path
       //    (@ file delivery fallback; never writes the workspace) --

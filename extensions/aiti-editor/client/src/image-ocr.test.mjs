@@ -57,6 +57,18 @@ test("layer: transparent text that stays selectable, and a <br> per line for mul
   assert.match(layerSrc, /userSelect: interactive \? "text" : "none"/);
 });
 
+test("install stream: force status refresh + NDJSON parsing", () => {
+  // After an install the page-lifetime status cache must be dropped.
+  assert.match(layerSrc, /export function ocrStatus\(force = false\)/);
+  assert.match(layerSrc, /if \(force\) statusPromise = null/);
+  // The install is a streamed POST (no polling) that resolves with the terminal event.
+  assert.match(layerSrc, /export async function installOcr\(/);
+  assert.match(layerSrc, /confirm: true/);
+  assert.match(layerSrc, /res\.body\.getReader\(\)/);
+  assert.match(layerSrc, /JSON\.parse\(line\) as OcrInstallEvent/);
+  assert.match(layerSrc, /if \(ev\.type === "done"\) terminal = ev/);
+});
+
 test("layer: drag selection works on a phone (word hit-testing, not native text selection)", () => {
   // A layer scaled down with the image leaves words a few pixels tall; native selection needs a
   // long-press + handle drag there, so the layer drags a range itself. Every move hits the
@@ -89,9 +101,10 @@ test("viewer: screen→image inverse mapping feeds the layer hit-test", () => {
 });
 
 test("viewer: recognition is on demand, resets per image, and can be cancelled", () => {
-  // the toolbar button only appears when the server can OCR
+  // the toolbar button is always offered; without an engine the click opens the install card
   assert.match(viewerSrc, /ocrStatus\(\)\.then/);
-  assert.match(viewerSrc, /ocrAvailable \? tbtn\(/);
+  assert.doesNotMatch(viewerSrc, /ocrAvailable \? tbtn\(/);
+  assert.match(viewerSrc, /!ocrAvailable \? t\(/);
   // src change aborts the in-flight request and clears the previous result
   assert.match(viewerSrc, /ocrAbortRef\.current\?\.abort\(\)/);
   assert.match(viewerSrc, /setOcrState\("idle"\); setOcrWords\(\[\]\)/);
