@@ -162,6 +162,30 @@ function buildMessage(meta: CommitMeta, summary: string): string {
  * ledger / trace store objects. */
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 
+/** Max paths per `git add` call, and max chars of paths in one call's argv.
+ * Windows caps the whole command line at 32767 chars; 16K leaves headroom for
+ * git's own args and Node's quoting/escaping. */
+const ADD_BATCH_PATHS = 500;
+const ADD_ARGV_BUDGET_CHARS = 16 * 1024;
+
+function chunkPathsForAdd(paths: string[]): string[][] {
+  const batches: string[][] = [];
+  let cur: string[] = [];
+  let chars = 0;
+  for (const p of paths) {
+    const add = p.length + 3; // "--" + separating space + quotes allowance
+    if (cur.length > 0 && (cur.length >= ADD_BATCH_PATHS || chars + add > ADD_ARGV_BUDGET_CHARS)) {
+      batches.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push(p);
+    chars += add;
+  }
+  if (cur.length) batches.push(cur);
+  return batches;
+}
+
 export function clampArgvString(s: string): string {
   const buf = Buffer.from(s, "utf8");
   if (buf.length <= MAX_MESSAGE_BYTES) return s;
@@ -936,8 +960,7 @@ export class TraceEngine {
       this.lastSkipped = skipped;
       return null;
     }
-    for (let i = 0; i < addPaths.length; i += 500) {
-      const batch = addPaths.slice(i, i + 500);
+    for (const batch of chunkPathsForAdd(addPaths)) {
       const r = await rt.git.tryRun(["add", "--", ...batch]);
       if (!r.ok) {
         // Timeout = oversized work-tree: abort the whole op instead of degrading to
@@ -989,8 +1012,10 @@ export class TraceEngine {
     const msg = buildMessage(meta, summary);
     const args = ["commit-tree", tree];
     if (parent) args.push("-p", parent);
-    args.push("-m", msg);
-    const sha = (await rt.git.run(args)).trim();
+    args.push("-F", "-");
+    // Message goes over stdin: Windows caps the whole command line at 32767
+    // chars, so a large summary in argv dies with spawn ENAMETOOLONG.
+    const sha = (await rt.git.run(args, { input: msg })).trim();
     await rt.git.run(["update-ref", branch, sha]);
     this.lastSkipped = skipped;
     return sha;

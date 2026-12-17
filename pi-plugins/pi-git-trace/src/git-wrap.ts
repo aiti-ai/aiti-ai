@@ -68,10 +68,11 @@ export function execFileAsync(
     env?: NodeJS.ProcessEnv;
     timeoutMs?: number;
     maxBuffer?: number;
+    input?: string;
   } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       bin,
       args,
       {
@@ -99,6 +100,10 @@ export function execFileAsync(
         resolve(stdout);
       },
     );
+    if (opts.input !== undefined) {
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(opts.input);
+    }
   });
 }
 
@@ -114,7 +119,7 @@ export class HermeticGit {
   }
 
   /** 追踪仓写/读操作（异步；全部带 hermetic 三件套 + 关 hooks/gpgsign） */
-  async run(args: string[], opts: { timeoutMs?: number } = {}): Promise<string> {
+  async run(args: string[], opts: { timeoutMs?: number; input?: string } = {}): Promise<string> {
     const ctx = this.ctx();
     const t0 = Date.now();
     try {
@@ -132,6 +137,7 @@ export class HermeticGit {
           maxBuffer: 64 * 1024 * 1024,
           timeoutMs: opts.timeoutMs ?? this.timeoutMs ?? 120_000,
           env: { ...baseEnv(), GIT_INDEX_FILE: ctx.indexFile },
+          input: opts.input,
         },
       );
     } catch (e) {
