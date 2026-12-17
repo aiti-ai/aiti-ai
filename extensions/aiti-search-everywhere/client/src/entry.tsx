@@ -18,6 +18,9 @@ import { Palette, createOpenState } from "./palette";
 
 const AFFIX_BUTTON = {
   width: 20, height: 20, display: "flex", alignItems: "center", justifyContent: "center",
+  // The affix row is a default-stretch flex row: without this the 20px button pins
+  // to the row top and sits ~6px above the 32px voice/image buttons next to it.
+  alignSelf: "center",
   padding: 0, background: "none", border: "none", borderRadius: 99,
   color: "var(--text-dim)", cursor: "pointer", touchAction: "manipulation", userSelect: "none",
 } as const;
