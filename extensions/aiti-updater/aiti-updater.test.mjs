@@ -2167,6 +2167,46 @@ test("launch 默认 DETACHED：不经 PTY 启动，只挂一个 tail 观察会�
   }
 });
 
+test("launch 清理残留锁：死 pid 的旧锁被移除，活 pid 的锁保留", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  const lockFile = path.join(sandbox, ".svc-assistant", "lock.json");
+  const old = new Date(Date.now() - 3 * 24 * 3600_000);
+  const runLaunch = async () => {
+    sandboxWrite("updater-settings.json", JSON.stringify({
+      upgradeConfig: path.join(sandbox, "upg.json"),
+      stCli: "/fake/st-cli",
+      launchTimeoutMs: 1234,
+    }));
+    setLaunchDeps({
+      probeSudoFn: async () => false,
+      probeUserManagerFn: async () => false,
+      detachedSpawnFn: () => ({ pid: 4242 }),
+      waitForReadyFn: async () => null,
+    });
+    const ctx = { configDir: sandbox, services: { get: () => undefined } };
+    return api("POST", "launch", {}, ctx);
+  };
+  try {
+    // dead owner + old lock (the leftover prefetch lock that blocked every launch)
+    sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ phase: "PREFETCH", pid: 999999, ts: old.toISOString() }));
+    fs.utimesSync(lockFile, old, old);
+    assert.equal((await runLaunch()).status, 504);
+    assert.equal(fs.existsSync(lockFile), false, "a lock whose owner is gone must be cleared before spawning");
+
+    // live owner: a slow prefetch keeps its lock no matter how old it is
+    sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ phase: "PREFETCH", pid: process.pid, ts: old.toISOString() }));
+    fs.utimesSync(lockFile, old, old);
+    assert.equal((await runLaunch()).status, 504);
+    assert.equal(fs.existsSync(lockFile), true, "a live owner's lock is never cleared");
+    fs.rmSync(lockFile, { force: true });
+  } finally {
+    resetLaunchDeps();
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  }
+});
+
 test("launchViaCmd 显式开启时才把启动器放进 PTY（默认关，保住 detached 语义）", async () => {
   const prev = process.env.PI_WEB_PKG_DIR;
   delete process.env.PI_WEB_PKG_DIR;
