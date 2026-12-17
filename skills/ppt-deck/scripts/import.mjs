@@ -18,6 +18,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 import { pptxToHtml } from "@jvmr/pptx-to-html";
+// pptxtojson has no usable CJS/ESM root export (UMD exports nothing); its ESM build is the entry.
+import { parse as parsePptxJson } from "pptxtojson/dist/index.js";
 import { parseArgs, withExt } from "./lib.mjs";
 
 const args = parseArgs(process.argv.slice(2), { booleans: ["json"], aliases: { o: "output" } });
@@ -28,10 +30,12 @@ if (!input) {
 }
 
 let slides;
+let pptxJson = null;
 try {
   const buf = readFileSync(input);
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
   slides = await pptxToHtml(ab, { domParserFactory: () => new (new JSDOM()).window.DOMParser() });
+  try { pptxJson = await parsePptxJson(ab); } catch { pptxJson = null; }
 } catch (e) {
   console.error(`import failed: ${(e && e.message) || e}`);
   process.exit(1);
@@ -42,6 +46,57 @@ if (!slides || !slides.length) {
 }
 
 const body = slides.join("\n");
+
+/**
+ * @jvmr/pptx-to-html drops table cell fills/borders/margins (header text ends up
+ * white on transparent). pptxtojson already parses those fields, so re-apply
+ * them by table order - no OOXML parsing of our own.
+ */
+function repairTables(fragment, pptx) {
+  if (!pptx || !Array.isArray(pptx.slides)) return fragment;
+  const dom = new JSDOM(`<body>${fragment}</body>`);
+  const doc = dom.window.document;
+  const baseW = Number(pptx.size?.width) || 720;
+  const slideEls = [...doc.querySelectorAll(".slide")];
+  slideEls.forEach((slideEl, i) => {
+    const jsonTables = (pptx.slides[i]?.elements || []).filter((e) => e.type === "table");
+    if (!jsonTables.length) return;
+    const htmlTables = [...slideEl.querySelectorAll("table")];
+    const htmlW = parseFloat(slideEl.style.width) || 960;
+    const scale = htmlW / baseW;
+    htmlTables.forEach((tableEl, ti) => {
+      const jt = jsonTables[ti];
+      if (!jt || !Array.isArray(jt.data)) return;
+      tableEl.style.borderCollapse = "collapse";
+      const rows = [...tableEl.querySelectorAll("tr")];
+      jt.data.forEach((row, ri) => {
+        const tr = rows[ri];
+        if (!tr) return;
+        const cells = [...tr.querySelectorAll("td,th")];
+        row.forEach((cell, ci) => {
+          const td = cells[ci];
+          if (!td) return;
+          if (cell.fillColor) td.style.backgroundColor = cell.fillColor;
+          if (cell.vAlign) td.style.verticalAlign = cell.vAlign === "mid" ? "middle" : String(cell.vAlign);
+          const m = cell.margins || {};
+          td.style.padding = [m.t, m.r, m.b, m.l].map((v) => Math.round(Number(v || 0) * scale) + "px").join(" ");
+          td.style.boxSizing = "border-box";
+          for (const side of ["top", "right", "bottom", "left"]) {
+            const b = (cell.borders || {})[side];
+            const wPt = Number(b?.borderWidth) || 0;
+            const prop = "border" + side[0].toUpperCase() + side.slice(1);
+            td.style[prop] = wPt > 0
+              ? `${Math.max(1, Math.round((wPt * 96) / 72))}px ${b.borderType || "solid"} ${b.borderColor || "#000"}`
+              : "none";
+          }
+        });
+      });
+    });
+  });
+  return doc.body.innerHTML;
+}
+
+const repaired = repairTables(body, pptxJson);
 const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -53,7 +108,7 @@ const html = `<!DOCTYPE html>
 </style>
 </head>
 <body>
-${body}
+${repaired}
 </body>
 </html>
 `;
@@ -72,6 +127,7 @@ const summary = {
   characters: body.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().length,
   images: (body.match(/<img\b/g) || []).length,
   bytes: Buffer.byteLength(html),
+  tableRepair: !!pptxJson,
 };
 
 if (args.json) {
