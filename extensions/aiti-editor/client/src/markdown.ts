@@ -10,7 +10,7 @@
 import { getBase } from "./env.ts";
 import { t } from "./host-shim.ts";
 import { mdSlug } from "./lib.ts";
-import { previewDocBase } from "./preview-resource.ts";
+import { previewDocBase, rewriteElementUrls } from "./preview-resource.ts";
 
 /**
  * 参与 srcdoc 构建的围栏渲染器描述（md-plugins M0 §3.1）。
@@ -854,4 +854,54 @@ export async function markdownRenderHtml(content: string, dark: boolean, title: 
         + '})()<' + '/script>'
       : '')
     + '</body></html>';
+}
+
+/**
+ * Resolve once every image under the document has settled (load or error),
+ * or after `timeoutMs` (printing must never hang on a dead image).
+ */
+export function waitForDocImages(doc: Document, timeoutMs = 8000): Promise<void> {
+  const root: any = doc && typeof (doc as any).querySelectorAll === "function" ? doc : (doc ? doc.documentElement : null);
+  const imgs: any[] = root && typeof root.querySelectorAll === "function" ? Array.from(root.querySelectorAll("img")) : [];
+  const pending = imgs.filter((img) => !img.complete);
+  if (!pending.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    let left = pending.length;
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); resolve(); };
+    const timer = setTimeout(finish, timeoutMs);
+    for (const img of pending) {
+      let settled = false;
+      const one = () => { if (settled) return; settled = true; left -= 1; if (left <= 0) finish(); };
+      img.addEventListener("load", one, { once: true });
+      img.addEventListener("error", one, { once: true });
+    }
+  });
+}
+
+/**
+ * Prepare an already-rendered export document for printing (PDF export).
+ * While the document still lives inside pi-web, relative references are rewritten
+ * through the preview namespace (same resolver as the markdown preview) and the
+ * call waits for images to settle, so the printed PDF keeps its pictures.
+ * The exported HTML file is intentionally left alone: once it leaves pi-web it
+ * should keep the author's original relative paths
+ * (docs/aiti-editor-preview-resource-resolution-plan.md, section 7).
+ */
+export async function preparePrintDocument(doc: Document, ns: MdPreviewResource | null, timeoutMs = 8000): Promise<void> {
+  if (!doc) return;
+  if (ns && ns.base) {
+    try {
+      rewriteElementUrls(doc.documentElement as any, ns);
+      // Base covers references the walker does not know (e.g. SVG <image href> created by
+      // mermaid after this point): relative URLs resolve inside the preview namespace.
+      const head: any = doc.head;
+      if (head && typeof head.querySelector === "function" && !head.querySelector("base")) {
+        const b = doc.createElement("base");
+        b.setAttribute("href", previewDocBase(ns.base, ns.docDir));
+        head.insertBefore(b, head.firstChild || null);
+      }
+    } catch { /* best effort: printing still proceeds */ }
+  }
+  await waitForDocImages(doc, timeoutMs);
 }

@@ -10,7 +10,7 @@ import { createTicketedApi } from "./ticket-api";
 import { getCtx, editorRefHolder } from "./env";
 import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTheme, describeMonacoError, stepIndex } from "./lib";
 import { detectLanguage, mdFenceDescriptors } from "./registry";
-import { markdownPreviewHtml, markdownRenderHtml, frontmatterToFence } from "./markdown";
+import { markdownPreviewHtml, markdownRenderHtml, preparePrintDocument, frontmatterToFence } from "./markdown";
 import { previewKindOf, defaultViewModeOf, previewModeItems } from "./preview";
 import { absPreviewBase, docDirRel, namespaceRootOf, previewBasePath, resolvePreviewPath } from "./preview-resource";
 import { sameDiskSig, shouldAutoReload, sigOfFrame, mediaUrlWithBust, previewBudget, diffRange, DISK_RELOAD_QUIET_MS, DISK_RELOAD_MAX_MS, type DiskSig } from "./disk-refresh";
@@ -2290,11 +2290,30 @@ export function EditorApp(props: Record<string, any>) {
   function doExportPdf(): void {
     const content = editorRef.current ? editorRef.current.getValue() : (meta ? meta.content : "");
     if (!content) return;
-    markdownRenderHtml(content, isDarkTheme(), fileName).then((html) => {
+    // Print document resources: while the popup is still inside pi-web, rewrite its
+    // relative references through the preview namespace and wait for images to settle
+    // (about:blank has no base URL, and printing before images load drops them).
+    // The downloaded HTML export keeps the author's original relative paths (plan section 7).
+    const nsPromise = ensureEditorTicket(filePath, previewNsRoot || undefined)
+      .then((tk) => {
+        const base = absPreviewBase(previewBasePath(editorBase(), tk), location.href);
+        return base ? { base, docDir: previewDocDir } : null;
+      })
+      .catch(() => null);
+    Promise.all([markdownRenderHtml(content, isDarkTheme(), fileName), nsPromise]).then(([html, ns]) => {
       const w = window.open("", "_blank", "width=1000,height=800");
       if (w) {
-        w.document.write(html); w.document.close();
-        setTimeout(() => { w.focus(); w.print(); }, 600);
+        const started = Date.now();
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+        preparePrintDocument(w.document, ns).then(() => {
+          // Keep the original 600ms grace for async blocks (mermaid) on top of image readiness.
+          const wait = Math.max(0, 600 - (Date.now() - started));
+          setTimeout(() => {
+            try { if (!w.closed) { w.focus(); w.print(); } } catch { /* popup closed by user */ }
+          }, wait);
+        });
       } else {
         // 弹窗被拦截：退化为下载 .html
         const blob = new Blob([html], { type: "text/html;charset=utf-8" });
