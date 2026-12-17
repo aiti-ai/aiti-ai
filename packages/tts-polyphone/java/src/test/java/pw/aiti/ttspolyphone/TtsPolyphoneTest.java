@@ -27,6 +27,13 @@ class TtsPolyphoneTest {
     }
 
     @Test
+    void brandNameReadsAti() {
+        assertEquals("啊替 是品牌名", TtsPolyphone.rewrite("aiti 是品牌名"));
+        assertEquals("waiting for 啊替", TtsPolyphone.rewrite("waiting for aiti"));
+        assertEquals("啊替-ai", TtsPolyphone.rewrite("AITI-ai"));
+    }
+
+    @Test
     void literalWordRules() {
         assertEquals("湖坡边", TtsPolyphone.rewrite("湖泊边"));
         assertEquals("薛弱", TtsPolyphone.rewrite("削弱"));

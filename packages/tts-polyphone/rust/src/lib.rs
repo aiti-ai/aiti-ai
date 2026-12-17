@@ -363,6 +363,14 @@ mod tests {
     }
 
     #[test]
+    fn brand_name_reads_ati() {
+        let engine = TtsPolyphone::with_defaults();
+        assert_eq!(engine.apply("aiti 是品牌名"), "啊替 是品牌名");
+        assert_eq!(engine.apply("waiting for aiti"), "waiting for 啊替");
+        assert_eq!(engine.apply("AITI-ai"), "啊替-ai");
+    }
+
+    #[test]
     fn bundled_defaults_loaded() {
         assert!(default_rules().len() >= 20);
     }

@@ -980,5 +980,17 @@
     "to": "撞",
     "regex": true,
     "note": "zhuang4 — building measure word"
+  },
+  {
+    "from": "(^|[^A-Za-z])aiti(?=[^A-Za-z]|$)",
+    "to": "$1啊替",
+    "regex": true,
+    "note": "brand name; reads a-ti"
+  },
+  {
+    "from": "(^|[^A-Za-z])AITI(?=[^A-Za-z]|$)",
+    "to": "$1啊替",
+    "regex": true,
+    "note": "brand name (uppercase); reads a-ti"
   }
 ]
