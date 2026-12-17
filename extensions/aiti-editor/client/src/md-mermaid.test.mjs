@@ -112,6 +112,36 @@ test("懒加载：mermaid.min.js 走自托管资产路由，且一个 iframe 文
   assert.equal(f2.doc.head.children.filter((c) => c.tagName === "SCRIPT").length, 1);
 });
 
+test("srcdoc rebuild (same WindowProxy, new document) reloads the vendor instead of reusing the old instance", async () => {
+  const first = mermaidStub();
+  const f1 = fixture();
+  await renderWith(f1, first);
+  // An iframe keeps its WindowProxy across srcdoc navigations; only the document changes.
+  const doc2 = makeDoc(f1.win);
+  f1.win.document = doc2;
+  delete f1.win.mermaid; // the new inner window has no vendor instance yet
+  const fence = doc2.createElement("div");
+  fence.className = "md-fence";
+  const actions = doc2.createElement("span");
+  actions.className = "md-fence-actions";
+  fence.appendChild(actions);
+  const view = doc2.createElement("button");
+  view.className = "md-fence-view";
+  view.setAttribute("data-md-fence", "mermaid");
+  fence.appendChild(view);
+  const second = mermaidStub();
+  const p = mermaidRenderer.render(view, CODE, { ...f1.ctx, iframeDoc: doc2, actions });
+  await flush();
+  const tag = doc2.head.children.find((c) => c.tagName === "SCRIPT");
+  assert.ok(tag, "the new document must load its own mermaid");
+  assert.equal(tag.src, "/api/extensions/aiti-editor/assets/vendor/mermaid.min.js");
+  f1.win.mermaid = second.mm;
+  tag.onload();
+  await p;
+  assert.equal(second.calls.render.length, 1); // rendered by the new instance
+  assert.equal(first.calls.render.length, 1); // the destroyed document's instance is not reused
+});
+
 test("渲染参数与 pi-web MermaidBlock 一致（strict / suppressErrorRendering / 主题跟随）", async () => {
   const s = mermaidStub();
   await renderWith(fixture({ mermaid: s.mm }), s);
