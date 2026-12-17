@@ -73,8 +73,7 @@ export default function register(ctx: Record<string, any>) {
 
   // Touch screens and mice: double-tap / double-click the empty composer or
   // the blank message area. Taps on messages, links, buttons and filled inputs
-  // are ignored; the listener is read-only (no preventDefault), so scrolling
-  // and text selection are unaffected.
+  // are ignored.
   const tapOpensSearch = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
     const input = target.closest("[data-chat-input]");
@@ -84,13 +83,35 @@ export default function register(ctx: Record<string, any>) {
   };
   const doubleTap = createDoubleTapDetector();
   let lastTapAllowed = false;
+  // The tap that opens the palette is also the second tap of a browser double
+  // tap, and its default action runs after the open: a word gets selected in
+  // the fresh palette (the native selection popup then covers it), the
+  // compatibility mouse events fire (their click could even run the row under
+  // the finger) and the input loses the focus. Cancel that touchend while it
+  // is still ahead; an engine that dispatches it before pointerup leaves
+  // nothing to cancel, and the palette also drops any selection that lands.
+  let openerTapPending = false;
+  const onPointerDown = () => { openerTapPending = false; };
+  const onTouchEnd = (event: TouchEvent) => {
+    if (!openerTapPending) return;
+    openerTapPending = false;
+    event.preventDefault();
+  };
   const onPointerUp = (event: PointerEvent) => {
     const allowed = tapOpensSearch(event.target);
     const doubled = doubleTap(event);
-    if (doubled && allowed && lastTapAllowed && !state.isOpen()) state.open();
+    if (doubled && allowed && lastTapAllowed && !state.isOpen()) {
+      state.open();
+      if (event.pointerType === "touch") openerTapPending = true;
+    }
     lastTapAllowed = allowed;
   };
-  if (typeof window !== "undefined") window.addEventListener("pointerup", onPointerUp, true);
+  if (typeof window !== "undefined") {
+    window.addEventListener("pointerdown", onPointerDown, true);
+    // Non-passive on purpose: the opening tap's touchend is canceled.
+    window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+    window.addEventListener("pointerup", onPointerUp, true);
+  }
 
   const serviceDisposer = regSvc("aiti-search-everywhere.providers", registry);
 
@@ -151,7 +172,11 @@ export default function register(ctx: Record<string, any>) {
     if (doubleShiftEnabled && typeof window !== "undefined") {
       window.removeEventListener("keydown", onKeyDown, true);
     }
-    if (typeof window !== "undefined") window.removeEventListener("pointerup", onPointerUp, true);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("touchend", onTouchEnd, true);
+      window.removeEventListener("pointerup", onPointerUp, true);
+    }
     for (const dispose of providerDisposers) dispose();
     serviceDisposer?.();
   };
