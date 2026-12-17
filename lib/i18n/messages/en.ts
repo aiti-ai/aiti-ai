@@ -934,6 +934,7 @@ export const enMessages = {
   "chat.delayedSendInvalid": "Choose a time in the future",
   "chat.delayedSendPlanName": "Delayed send · {text}",
   "chat.delayedSendCreated": "Scheduled — will send at {time}",
+  "chat.delayedSendViewTasks": "View in Tasks",
   "chat.delayedSendFailed": "Could not schedule: {error}",
   "chat.delayedSendExpired": "The scheduled time has passed — pick a new time",
   "chat.delayedSendRepeat": "Repeat",

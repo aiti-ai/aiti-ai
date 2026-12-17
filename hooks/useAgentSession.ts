@@ -47,7 +47,7 @@ import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import type { SessionRequestAnswer, SessionRequestPayload } from "@/lib/ext/types";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
-import { buildDelayedSendPlanPayload, formatLocalDateTime, type DelayedSendValue } from "@/lib/delayed-send";
+import { buildDelayedSendPlanPayload, type DelayedSendValue } from "@/lib/delayed-send";
 import { useI18n } from "@/hooks/useI18n";
 import { carryMessageKeys, messageRenderKeys, withLiveUserEntryId, type DeliveredUserMessage } from "@/lib/message-keys";
 import { createIdleMessageReads, entriesAfter } from "@/lib/idle-message-read";
@@ -427,6 +427,8 @@ export interface UseAgentSessionOptions {
   newSessionDelayedSend?: DelayedSendValue | null;
   /** Called once a delayed-send one-shot schedule task was created (clears the composer alarm). */
   onNewSessionDelayedConsumed?: () => void;
+  /** A delayed-send schedule task was created: the composer hint shows when it sends and where to manage it. */
+  onNewSessionDelayedScheduled?: (info: { at: number; recurring: boolean }) => void;
   /** Preparer pipeline run before new-session creation (extensions register via the newSessionPreparers surface; ChatWindow collects and passes them through).
    *  ensureNewSession awaits them in order before the POST: {cwd} rewrites the target directory (that is how the branch/worktree picker
    *  reuses/creates a worktree), {abort} cancels creation (throw → the existing notice channel). */
@@ -835,6 +837,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   newSessionDelayedSendRef.current = opts.newSessionDelayedSend;
   const onNewSessionDelayedConsumedRef = useRef(opts.onNewSessionDelayedConsumed);
   onNewSessionDelayedConsumedRef.current = opts.onNewSessionDelayedConsumed;
+  const onNewSessionDelayedScheduledRef = useRef(opts.onNewSessionDelayedScheduled);
+  onNewSessionDelayedScheduledRef.current = opts.onNewSessionDelayedScheduled;
 
   // New-session preparer pipeline (branch/worktree intents etc.), mirrored in a ref (slot item identities change on
   // every store bump; the ref is what keeps the callback stable); the resolved cwd records the pipeline-rewritten
@@ -4374,12 +4378,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!res.ok || !result?.ok) throw new Error(result?.error || `HTTP ${res.status}`);
         onNewSessionDelayedConsumedRef.current?.();
         const recurring = delayed.repeat.type !== "once";
-        addNotice({
-          type: "success",
-          message: translate(recurring ? "chat.delayedSendCreatedRepeat" : "chat.delayedSendCreated", {
-            time: formatLocalDateTime(delayedAt),
-          }),
-        });
+        // The confirmation lives next to the composer (the top-right notice shelf was too
+        // easy to miss) and names both the send time and where to manage the task.
+        onNewSessionDelayedScheduledRef.current?.({ at: delayedAt, recurring });
       } catch (e) {
         addNotice({
           type: "error",
