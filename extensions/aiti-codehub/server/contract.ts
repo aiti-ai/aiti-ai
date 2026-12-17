@@ -511,6 +511,24 @@ export interface ProviderAuth {
   gh?: { label?: string; helpUrl?: string };
 }
 
+/** One option of a create-form field (a status, a priority, a type...). */
+export interface WorkItemFieldOption {
+  value: string;
+  label: string;
+}
+
+/** One create-form field as the platform describes it. */
+export interface WorkItemFieldSpec {
+  /** Input key: a WorkItemCreateInput field, or a provider-specific one. */
+  key: string;
+  label: string;
+  kind: "text" | "textarea" | "select" | "multiselect" | "date" | "user";
+  required?: boolean;
+  options?: WorkItemFieldOption[];
+  placeholder?: string;
+  default?: string | string[];
+}
+
 /** Fields a create call may set. Providers take what they support and ignore the rest. */
 export interface WorkItemCreateInput {
   title: string;
@@ -525,6 +543,8 @@ export interface WorkItemCreateInput {
   parentId?: string;
   dependencies?: string[];
   acceptanceCriteria?: string[];
+  /** Provider-specific values from createFields (key → value). */
+  fields?: Record<string, string | string[]>;
 }
 
 /** Sparse update: only the keys present are changed; null clears a field. */
@@ -558,6 +578,8 @@ export interface ProviderWorkItems {
    * scope it belongs to. Platforms without it fall back to favorite / recent scopes.
    */
   searchGlobal?(cfg: ProviderConfig, http: Http, q: { keyword: string; limit: number }): Promise<Array<{ item: ForgeWorkItem; scope: ForgeWorkItemScope }>>;
+  /** The platform's create form: required fields, status/priority candidates... */
+  createFields?(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope): Promise<WorkItemFieldSpec[]>;
   /** Writes are optional; a provider that implements none stays read-only. */
   create?(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, input: WorkItemCreateInput): Promise<ForgeWorkItem>;
   update?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem, patch: WorkItemPatch): Promise<ForgeWorkItem>;
@@ -672,12 +694,24 @@ export const DEFAULT_TEMPLATES = {
 
 export function describeProvider(p: ForgeProvider): ProviderDescriptor {
   const oauth = p.auth.oauth;
+  // Write flags describe what the adapter can actually do: a platform may declare
+  // an intention it has no method for, and the UI must not offer a dead action.
+  const workItems = p.capabilities.workItems
+    ? {
+        ...p.capabilities.workItems,
+        create: !!p.workItems?.create,
+        update: !!p.workItems?.update,
+        comment: !!p.workItems?.addComment,
+        archive: !!p.workItems?.archive,
+        delete: !!p.workItems?.delete,
+      }
+    : undefined;
   return {
     id: p.id,
     label: p.label,
     icon: p.icon,
     contract: 1,
-    capabilities: p.capabilities,
+    capabilities: { ...p.capabilities, ...(workItems ? { workItems } : {}) },
     auth: {
       ...(p.auth.pat ? { pat: { fields: p.auth.pat.fields } } : {}),
       ...(p.auth.gh ? { gh: p.auth.gh } : {}),

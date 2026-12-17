@@ -795,6 +795,14 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "delete", id: item.id });
         return json({ ok: true });
       }
+      if (second === "create-fields" && req.method === "GET") {
+        const inst = bind(q.get("provider") || "", q.get("account") || undefined);
+        const api = inst.adapter.workItems;
+        if (!api?.createFields) return json({ ok: true, fields: [] });
+        const cfg = await cfgOf(inst);
+        const fields = await api.createFields(cfg, inst.adapter.httpFor(cfg), scopeOf(q));
+        return json({ ok: true, fields });
+      }
       if (second === "scopes" && req.method === "GET") {
         const inst = bind(q.get("provider") || "", q.get("account") || undefined);
         const provider = inst.adapter;

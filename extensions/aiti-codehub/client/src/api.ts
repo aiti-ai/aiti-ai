@@ -334,6 +334,25 @@ export async function getWorkItem(provider: string, scope: Scope, id: string, ki
   return request(`/workitems/${encodeURIComponent(id)}${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, kind })}`);
 }
 
+/** One field of a platform's create form (required flag, candidate options). */
+export interface WorkItemFieldSpec {
+  key: string;
+  label: string;
+  kind: "text" | "textarea" | "select" | "multiselect" | "date" | "user";
+  required?: boolean;
+  options?: Array<{ value: string; label: string }>;
+  placeholder?: string;
+  default?: string | string[];
+}
+
+/** The platform's create form for one project/repo. */
+export async function getCreateFields(provider: string, scope: Scope): Promise<WorkItemFieldSpec[]> {
+  const page = await request<{ fields?: WorkItemFieldSpec[] }>(
+    `/workitems/create-fields${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label })}`
+  );
+  return page.fields || [];
+}
+
 /** Input for a work-item write; providers take what they support. */
 export interface WorkItemCreateInput {
   title: string;

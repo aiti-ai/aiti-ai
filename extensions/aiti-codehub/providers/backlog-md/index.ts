@@ -9,6 +9,7 @@ import {
   addComment,
   archiveWorkItem,
   counts,
+  createFields,
   createWorkItem,
   deleteWorkItem,
   getWorkItem,
@@ -76,6 +77,7 @@ export const backlogMdProvider: ForgeProvider = {
       const result = counts(cfg, scope, seenAt);
       return Promise.resolve({ open: result.open, changed: result.changed });
     },
+    createFields: (cfg, _http, scope) => Promise.resolve(createFields(cfg, scope)),
     create: (cfg, _http, scope, input) => createWorkItem(cfg, scope, input),
     update: (cfg, _http, item, patch) => updateWorkItem(cfg, item, patch),
     addComment: (cfg, _http, item, body) => addComment(cfg, item, body),
