@@ -757,6 +757,25 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "update", id: item.id });
         return json({ ok: true, item: updated });
       }
+      if (second && third === "archive" && req.method === "POST") {
+        const body = await bodyJson(req);
+        const inst = bind(String(body.provider || ""), typeof body.account === "string" ? body.account : undefined);
+        const api = inst.adapter.workItems;
+        if (!api?.archive) throw new ForgeHttpError("This platform does not support archiving work items", { status: 400, code: "bad_request" });
+        const scopeId = String(body.scopeId || "").trim();
+        if (!scopeId) throw new ForgeHttpError("scopeId is required", { status: 400, code: "bad_request" });
+        const scope: ForgeWorkItemScope = {
+          kind: body.scopeKind === "repo" ? "repo" : "project",
+          id: scopeId,
+          label: String(body.scopeLabel || scopeId),
+        };
+        const cfg = await cfgOf(inst);
+        const http = inst.adapter.httpFor(cfg);
+        const item = await api.get(cfg, http, scope, second);
+        await api.archive(cfg, http, item);
+        publish("aiti-codehub.workitems", { provider: inst.id, scopeId, action: "archive", id: item.id });
+        return json({ ok: true });
+      }
       if (second && req.method === "DELETE") {
         const body = await bodyJson(req);
         const inst = bind(String(body.provider || ""), typeof body.account === "string" ? body.account : undefined);

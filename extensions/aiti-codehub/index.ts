@@ -39,6 +39,7 @@ export default {
     { id: "tool.aiti_codehub_discussion_comment", label: "Tool: discussion comment", description: "Allow the agent to comment on GitHub Discussions (remote write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_workitem_create", label: "Tool: create work item", description: "Allow the agent to create work items on providers that support writes (local write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_workitem_update", label: "Tool: update work item", description: "Allow the agent to update work items on providers that support writes (local write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_archive", label: "Tool: archive work item", description: "Allow the agent to archive work items (reversible local write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_workitem_delete", label: "Tool: delete work item", description: "Allow the agent to delete work items on providers that support writes (local write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_workitem_comment", label: "Tool: comment on work item", description: "Allow the agent to comment on work items (local write).", group: "AI", default: false },
   ],

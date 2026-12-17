@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, t } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock-lite";
 /* In-page confirm (never window.confirm): a git write must be an explicit choice. */
 import { uiConfirm } from "../../../_shared/ui-dialogs";
-import { addDiscussionComment, addPullRequestComment, addWorkItemComment, deleteWorkItem, getActivity, getWorkItem, markUsage, mergePullRequest, setPullRequestState, updateWorkItem, type Activity, type Repo, type Scope, type WorkItem } from "./api";
+import { addDiscussionComment, addPullRequestComment, addWorkItemComment, archiveWorkItem, deleteWorkItem, getActivity, getWorkItem, markUsage, mergePullRequest, setPullRequestState, updateWorkItem, type Activity, type Repo, type Scope, type WorkItem } from "./api";
 import { aliasOf, loadConfig, platformLabelOf } from "./store";
 import { apiUrl, currentCwd, extSvc, setComposer, stageNewSession } from "./host-shim";
 import { isBound, isPicked, submitPick, usePickMode } from "./workitem-picker";
@@ -310,6 +310,28 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
     setEditing(true);
   }
 
+  async function archiveItem(): Promise<void> {
+    if (!item) return;
+    const confirmed = await uiConfirm({
+      title: t("ch.wi.archiveConfirmTitle"),
+      message: t("ch.wi.archiveConfirm", { key: item.key }),
+      confirmText: t("ch.wi.archive"),
+    });
+    if (!confirmed) return;
+    setBusy("archive");
+    try {
+      await archiveWorkItem(provider, scope, item.id);
+      toast(t("ch.wi.archived"));
+      setItem(null);
+      if (p.onBack) p.onBack();
+      else closePanel(DETAIL_KEY);
+    } catch (e) {
+      toast(friendlyError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function removeItem(): Promise<void> {
     if (!item) return;
     const confirmed = await uiConfirm({
@@ -416,6 +438,7 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         <Btn small onClick={openWeb} title={t("ch.detail.openWebTip")}><Ic paths={ICONS.external} /> {t("ch.common.open")}</Btn>
         <Btn small onClick={() => void load(true)} disabled={loading} title={t("ch.activity.refresh")}><Ic paths={ICONS.refresh} /></Btn>
         {canUpdate ? <Btn small onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? t("ch.common.cancel") : t("ch.wi.edit")}</Btn> : null}
+        {canUpdate ? <Btn small primary onClick={() => void archiveItem()} disabled={busy === "archive"}>{busy === "archive" ? t("ch.common.loading") : t("ch.wi.archive")}</Btn> : null}
         {canUpdate ? <Btn small onClick={() => void removeItem()} disabled={busy === "delete"}>{busy === "delete" ? t("ch.common.loading") : t("ch.wi.delete")}</Btn> : null}
       </div>
 

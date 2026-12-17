@@ -378,6 +378,14 @@ export async function updateWorkItem(provider: string, scope: Scope, id: string,
   });
 }
 
+/** Archive a work item: off the board, id kept, reversible. */
+export async function archiveWorkItem(provider: string, scope: Scope, id: string): Promise<{ ok: true }> {
+  return request(`/workitems/${encodeURIComponent(id)}/archive`, {
+    method: "POST",
+    body: { provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label },
+  });
+}
+
 /** Delete a work item (the store keeps a trash copy). */
 export async function deleteWorkItem(provider: string, scope: Scope, id: string): Promise<{ ok: true }> {
   return request(`/workitems/${encodeURIComponent(id)}`, {

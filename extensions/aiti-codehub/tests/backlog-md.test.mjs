@@ -320,6 +320,11 @@ test("provider: create, update and comment write Backlog.md files", async () => 
     const reread = api.getWorkItem(cfg, scope, "TASK-2");
     assert.equal(reread.status, "Done");
     assert.equal(api.listComments(cfg, reread).at(-1).body, "hello from codehub");
+    await api.archiveWorkItem(cfg, reread);
+    const archivedRef = listTaskFiles(store).find((ref) => ref.id === "TASK-2");
+    assert.equal(archivedRef.archived, true);
+    assert.equal(api.listWorkItems(cfg, scope).items.some((row) => row.key === "TASK-2"), false);
+    assert.equal(api.getWorkItem(cfg, scope, "TASK-2").status, "Done");
     const dataHome = mkdtempSync(join(tmpdir(), "codehub-trash-"));
     const priorDataHome = process.env.XDG_DATA_HOME;
     process.env.XDG_DATA_HOME = dataHome;

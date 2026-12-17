@@ -6,7 +6,7 @@
  * inside it, so two worktrees (or two pi-web instances) never allocate the same
  * id or overwrite each other.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -418,6 +418,23 @@ export async function addComment(
     atomicWrite(ref.path, renderTaskFile(parsed, { addComment: text }, { now }));
     return { id: `comment:${parsed.task.comments.length + 1}`, body: text, bodyFormat: "markdown", createdAt: parseEpoch(now) };
   }, `comment ${item.id}`);
+}
+
+/** Moves one task into `backlog/archive/tasks/`: the id and its record stay. */
+export async function archiveWorkItem(cfg: ProviderConfig, item: ForgeWorkItem): Promise<void> {
+  requireWritable(cfg);
+  const store = storeForScope(cfg, item.scope);
+  const ref = findTaskRef(store, item.id);
+  if (!ref) throw new ForgeHttpError(`work item ${item.id} not found`, { status: 404, code: "not_found" });
+  if (ref.archived) return;
+  await withStoreLock(store.dir, async () => {
+    mkdirSync(store.archiveTasksDir, { recursive: true });
+    const name = basename(ref.path);
+    let target = join(store.archiveTasksDir, name);
+    // A name already in the archive (an older copy) must not be overwritten.
+    if (existsSync(target)) target = join(store.archiveTasksDir, name.replace(/\.md$/i, `.${Date.now()}.md`));
+    renameSync(ref.path, target);
+  }, `archive ${item.id}`);
 }
 
 /** Takes one task off the store, keeping a copy under `<store>/.codehub-trash/<time>/`. */
