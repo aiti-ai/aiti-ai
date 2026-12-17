@@ -97,3 +97,8 @@ test("cleanupMarkdown restores single backslashes inside math", () => {
   assert.equal(cleanupMarkdown("$\\\\frac{a}{b}$"), "$\\frac{a}{b}$");
   assert.equal(cleanupMarkdown("```\n$a \\\\to b$\n```"), "```\n$a \\\\to b$\n```");
 });
+
+test("cleanupMarkdown keeps failed images usable and drops zero-width separators", () => {
+  assert.equal(cleanupMarkdown("\\[!alt\\](a.png)"), "![alt](a.png)");
+  assert.equal(cleanupMarkdown("a\n\n\u200b\n\nb"), "a\n\nb");
+});
