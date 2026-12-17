@@ -136,8 +136,13 @@ export default {
         "st.pendingOff": "待触发(调度关)",
         "st.pendingApproval": "待确认",
         "st.disabled": "已停用",
+        "st.done": "已处理",
+        "st.paused": "已暂停",
         "st.running": "执行中…",
         "st.enabled": "启用",
+        "flt.active": "现在有效",
+        "flt.paused": "已暂停",
+        "flt.done": "已处理",
 
         "tz.other": "其他",
         "tz.defaultLocal": "缺省（本机{tz}）",
@@ -253,6 +258,13 @@ export default {
         "run.ccFail": "IM 送达失败：{e}",
         "run.mailOk": "邮件已送达",
         "run.mailFail": "邮件送达失败：{e}",
+        "ses.title": "已发会话",
+        "ses.th.time": "时间",
+        "ses.th.task": "任务",
+        "ses.th.status": "状态",
+        "ses.th.session": "会话",
+        "ses.empty": "暂无会话记录",
+        "ses.open": "打开会话",
 
         "dlg.title": "定时任务与计划",
         "dlg.triggerTip": "点击切换运行时暂停（env 门控不变）",
@@ -261,6 +273,9 @@ export default {
         "dlg.history": "历史",
         "dlg.closeTip": "关闭 (ESC)",
         "dlg.empty": "暂无任务——右上角新建，或在对话里让 AI「每天早上9点总结 git 提交」",
+        "dlg.emptyActive": "没有进行中的任务",
+        "dlg.emptyPaused": "没有已暂停的任务",
+        "dlg.emptyDone": "没有已处理的任务",
         "dlg.badge.ai": "AI计划",
         "dlg.badge.ext": "扩展任务",
         "dlg.approveTip": "批准该 AI 创建的计划生效",
@@ -268,6 +283,7 @@ export default {
         "dlg.run": "▶ 执行",
         "dlg.pause": "暂停",
         "dlg.enable": "启用",
+        "dlg.sessions": "会话",
         "dlg.edit": "编辑",
         "dlg.delete": "删除",
         "dlg.delConfirm": "删除计划「{name}」？",
@@ -339,8 +355,13 @@ export default {
         "st.pendingOff": "Pending (trigger off)",
         "st.pendingApproval": "Needs approval",
         "st.disabled": "Disabled",
+        "st.done": "Processed",
+        "st.paused": "Paused",
         "st.running": "Running…",
         "st.enabled": "Enabled",
+        "flt.active": "Active",
+        "flt.paused": "Paused",
+        "flt.done": "Processed",
 
         "tz.other": "Other",
         "tz.defaultLocal": "Default (local{tz})",
@@ -456,6 +477,13 @@ export default {
         "run.ccFail": "IM delivery failed: {e}",
         "run.mailOk": "Email delivered",
         "run.mailFail": "Email delivery failed: {e}",
+        "ses.title": "Sent sessions",
+        "ses.th.time": "Time",
+        "ses.th.task": "Task",
+        "ses.th.status": "Status",
+        "ses.th.session": "Session",
+        "ses.empty": "No sessions recorded yet",
+        "ses.open": "Open session",
 
         "dlg.title": "Timed tasks & plans",
         "dlg.triggerTip": "Click to toggle runtime pause (env gating unchanged)",
@@ -464,6 +492,9 @@ export default {
         "dlg.history": "History",
         "dlg.closeTip": "Close (ESC)",
         "dlg.empty": "No tasks yet — create one top-right, or ask the AI in chat to \"summarize git commits every morning at 9am\"",
+        "dlg.emptyActive": "No active tasks",
+        "dlg.emptyPaused": "No paused tasks",
+        "dlg.emptyDone": "No processed tasks",
         "dlg.badge.ai": "AI plan",
         "dlg.badge.ext": "Ext task",
         "dlg.approveTip": "Approve this AI-created plan",
@@ -471,6 +502,7 @@ export default {
         "dlg.run": "▶ Run",
         "dlg.pause": "Pause",
         "dlg.enable": "Enable",
+        "dlg.sessions": "Sessions",
         "dlg.edit": "Edit",
         "dlg.delete": "Delete",
         "dlg.delConfirm": "Delete plan \"{name}\"?",
@@ -558,6 +590,21 @@ export default {
       if (req.method === "GET" && p[0] === "runs") {
         const limit = Math.min(500, Number(url.searchParams.get("limit")) || 100);
         return json({ ok: true, runs: engine.store.recentRuns(limit) });
+      }
+
+      // ---- Sent sessions (task → session relation): index file + runs backfill, deduped by sessionId ----
+      if (req.method === "GET" && p[0] === "sessions" && p.length === 1) {
+        const taskId = url.searchParams.get("taskId") || "";
+        const limit = Math.min(1000, Number(url.searchParams.get("limit")) || 200);
+        // Filter first, then dedupe: a session steered by two tasks must still show up under each of them
+        const match = (id: string) => !taskId || id === taskId || id === "plan:" + taskId || id === "hook:" + taskId;
+        const map = new Map<string, any>();
+        const add = (s: any) => { if (s?.sessionId && match(String(s.targetId || "")) && !map.has(s.sessionId)) map.set(s.sessionId, s); };
+        for (const s of engine.store.recentSentSessions(1000)) add(s);
+        // Older sessions that predate the index but are still inside the (truncated) runs history
+        for (const r of engine.store.recentRuns(500)) if (r.sessionId) add({ sessionId: r.sessionId, targetId: r.targetId, name: r.name, at: r.at, status: r.status, mode: r.mode });
+        const list = [...map.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);
+        return json({ ok: true, sessions: list });
       }
 
       // ---- cc-connect 代理（集成方案 §4.4：必须走代理——外网 https 下浏览器直连 9820 是

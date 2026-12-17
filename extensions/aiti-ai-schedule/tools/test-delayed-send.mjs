@@ -111,6 +111,7 @@ test("delayed-send plan: attachment sanitize, prompt delivery, fire-and-forget c
     const plans = (await apiCall("GET", "/plans")).body.plans;
     const done = plans.find((p) => p.id === id);
     assert.equal(done.enabled, false, "once plan self-disables");
+    assert.equal(done.done, true, "exhausted once plan is reported as processed (not merely disabled)");
     // Attachments are stripped after delivery; raw store can be checked through the module's saved state.
     const raw = JSON.parse((await import("node:fs")).readFileSync(join(tmp, "ext", "state", "plans.json"), "utf8"));
     const saved = raw.find((p) => p.id === id);

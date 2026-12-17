@@ -48,6 +48,7 @@ const ICONS: Record<string, string[]> = {
   check: ["M20 6 9 17l-5-5"],
   play: ["M8 5v14l11-7z"],
   pause: ["M9 4v16", "M15 4v16"],
+  chat: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
 };
 function Ic({ size, paths }: { size: number; paths: string[] }) {
   return (
@@ -81,11 +82,26 @@ function relTime(ts?: number | null): string {
 }
 function statusBadge(task: any): [string, string] {
   if (!task.triggerEnabled && task.enabled) return [t("st.pendingOff"), "var(--warn, #f59e0b)"];
-  if (!task.enabled) return task.autoApprove === false ? [t("st.pendingApproval"), "var(--warn, #f59e0b)"] : [t("st.disabled"), "#8a8a8a"];
+  if (!task.enabled) {
+    if (task.autoApprove === false) return [t("st.pendingApproval"), "var(--warn, #f59e0b)"];
+    // Finished one-shots / maxRuns-exhausted plans are "processed", not "disabled"
+    if (task.done) return [t("st.done"), "#8a8a8a"];
+    // AI plans are paused by the user (or auto-paused after failures); hook tasks come disabled from their extension
+    return task.kind === "ai" ? [t("st.paused"), "#8a8a8a"] : [t("st.disabled"), "#8a8a8a"];
+  }
   if (task.running) return [t("st.running"), "#3b82f6"];
   return [t("st.enabled"), "var(--ok, #10b981)"];
 }
+/** Active view keeps actionable items: enabled tasks + AI plans awaiting approval.
+ *  Everything else lands in the paused view (paused, failed-paused, trigger-only off) or the done view (exhausted). */
+function isActionable(task: any): boolean {
+  return task.enabled === true || (task.kind === "ai" && task.autoApprove === false && task.enabled === false);
+}
 function scheduleHuman(t: any): string { return Array.isArray(t.schedule) ? t.schedule.join(" · ") : String(t.schedule); }
+/** Open a session in the host SPA (AppShell listens on this event). Standalone bridge = no channel, ignore. */
+function openSessionById(id: string) {
+  try { window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id } })); } catch { /* non-DOM env */ }
+}
 const btnStyle = (bg: string, color: string): React.CSSProperties => ({
   padding: "2px 10px", borderRadius: 6, fontSize: 11.5, cursor: "pointer",
   background: bg, border: "1px solid var(--border)", color,
@@ -1165,6 +1181,10 @@ function RunsPanel({ onClose }: { onClose: () => void }) {
                   <td style={{ ...tdStyle, maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     title={r.error || r.text || ""}>
                     {r.error ? "⚠ " + r.error : (r.text || "")}
+                    {r.sessionId && (
+                      <button onClick={() => openSessionById(r.sessionId)} title={t("ses.open")}
+                        style={{ background: "none", border: "none", cursor: "pointer", padding: "0 2px", marginLeft: 4, fontSize: 11.5 }}>💬</button>
+                    )}
                     {r.ccSent && (
                       <span style={{ color: ccOk ? "var(--ok, #10b981)" : "var(--danger, #ef4444)", marginLeft: 6 }}
                         title={ccOk ? t("run.ccOk") : t("run.ccFail", { e: r.ccSent })}>{ccOk ? t("run.delivered") : t("run.deliverFail")}</span>
@@ -1177,6 +1197,53 @@ function RunsPanel({ onClose }: { onClose: () => void }) {
                 </tr>
               );
             })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+// ---------- Sent sessions (task → session; click opens it in the host) ----------
+function SessionsPanel({ taskKey, taskName, onClose }: { taskKey?: string; taskName?: string; onClose: () => void }) {
+  const [sessions, setSessions] = useState<any[] | null>(null);
+  useEffect(() => {
+    fetch(API("/sessions?limit=300" + (taskKey ? "&taskId=" + encodeURIComponent(taskKey) : "")))
+      .then((r) => r.json()).then((d) => setSessions(d.sessions || [])).catch(() => setSessions([]));
+  }, [taskKey]);
+  return (
+    <div style={{ position: "absolute", inset: 0, background: "var(--bg,#fff)", zIndex: 20, overflowY: "auto", padding: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <Ic size={13} paths={ICONS.chat} />
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("ses.title")}{taskName ? " · " + taskName : ""}</span>
+        </div>
+        <button onClick={onClose} aria-label={t("ui.close")} title={t("ui.close")}
+          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "2px 6px", flexShrink: 0 }}>✕</button>
+      </div>
+      {sessions === null && <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("ui.loading")}</div>}
+      {sessions !== null && sessions.length === 0 && <div style={{ padding: "24px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>{t("ses.empty")}</div>}
+      {sessions !== null && sessions.length > 0 && (
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+          <thead>
+            <tr>{[t("ses.th.time"), ...(taskKey ? [] : [t("ses.th.task")]), t("ses.th.status"), t("ses.th.session")].map((th) => (
+              <th key={th} style={{ textAlign: "left", padding: "4px 8px", borderBottom: "1px solid var(--border)", color: "var(--text-muted)" }}>{th}</th>
+            ))}</tr>
+          </thead>
+          <tbody>
+            {sessions.map((s) => (
+              <tr key={s.sessionId}>
+                <td style={tdStyle} title={s.at}>{new Date(s.at).toLocaleString()}</td>
+                {!taskKey && <td style={tdStyle}>{taskDisplayName(s.targetId, s.name)}</td>}
+                <td style={tdStyle}>{s.status || ""}</td>
+                <td style={tdStyle}>
+                  <button onClick={() => openSessionById(s.sessionId)} title={t("ses.open")}
+                    style={{ ...btnStyle("var(--bg-hover)", "var(--text)"), fontFamily: "monospace" }}>
+                    💬 {String(s.sessionId).slice(0, 14)}…
+                  </button>
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       )}
@@ -1197,6 +1264,8 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
   }, []);
   const [editing, setEditing] = useState<any | undefined>(initialEditing); // undefined=关 | null=新建 | object=预填/编辑
   const [showRuns, setShowRuns] = useState(false);
+  const [sessionsFor, setSessionsFor] = useState<null | { taskKey: string; taskName: string }>(null);
+  const [taskView, setTaskView] = useState<"active" | "paused" | "done">("active"); // list filter (active by default)
   const [config, setConfig] = useState<any>(null);
   const [refreshDone, setRefreshDone] = useState(false);
   const liveRef = useRef(true);
@@ -1343,9 +1412,38 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
             {t("dlg.empty")}
           </div>
         )}
-        {tasks !== null && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {tasks.map((task) => {
+        {tasks !== null && tasks.length > 0 && (() => {
+          const actionable = tasks.filter(isActionable);
+          const done = tasks.filter((x) => !isActionable(x) && x.done === true);
+          const paused = tasks.filter((x) => !isActionable(x) && x.done !== true);
+          const shown = taskView === "done" ? done : taskView === "paused" ? paused : actionable;
+          const tabs: ["active" | "paused" | "done", string, number][] = [
+            ["active", t("flt.active"), actionable.length],
+            ["paused", t("flt.paused"), paused.length],
+            ["done", t("flt.done"), done.length],
+          ];
+          return (
+            <>
+              {/* Active / paused / processed switch (active only by default) */}
+              <div style={{ display: "flex", gap: 4, padding: 3, borderRadius: 8, background: "var(--bg-subtle, #f5f5f5)", alignSelf: "flex-start", marginBottom: 8 }}>
+                {tabs.map(([v, label, n]) => (
+                  <button key={v} onClick={() => setTaskView(v)}
+                    style={{ padding: "3px 12px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontFamily: "inherit",
+                      background: taskView === v ? "var(--bg, #fff)" : "transparent",
+                      color: taskView === v ? "var(--text, #1a1a1a)" : "var(--text-muted)",
+                      fontWeight: taskView === v ? 600 : 400,
+                      boxShadow: taskView === v ? "0 1px 3px rgba(0,0,0,.12)" : "none" }}>
+                    {label} {n}
+                  </button>
+                ))}
+              </div>
+              {shown.length === 0 && (
+                <div style={{ padding: "24px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>
+                  {taskView === "done" ? t("dlg.emptyDone") : taskView === "paused" ? t("dlg.emptyPaused") : t("dlg.emptyActive")}
+                </div>
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {shown.map((task) => {
               const [badgeText, badgeColor] = statusBadge(task);
               const isAi = task.kind === "ai";
               return (
@@ -1365,7 +1463,9 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                       <button style={btnStyle("var(--bg-hover)", "var(--text)")}
                         onClick={() => act(isAi ? "/plans/" + task.id + "/run" : "/schedules/" + encodeURIComponent(task.id) + "/run")}
                         disabled={task.running}>{task.running ? "…" : t("dlg.run")}</button>
-                      {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
+                      {/* no pause/enable on processed tasks: an exhausted plan has no future slot to resume */}
+                      {isAi && !task.done && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
+                      {isAi && task.lastRunAt && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setSessionsFor({ taskKey: task.key, taskName: taskDisplayName(task.key, task.name) })}>{t("dlg.sessions")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing(task)}>{t("dlg.edit")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--danger, #ef4444)")} onClick={async () => { if (await uiConfirm({ message: t("dlg.delConfirm", { name: task.name }), danger: true })) act("/plans/" + task.id, "DELETE"); }}>{t("dlg.delete")}</button>}
                     </div>
@@ -1390,10 +1490,13 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                   </div>
                 </div>
               );
-            })}
-          </div>
-        )}
+                })}
+              </div>
+            </>
+          );
+        })()}
         {showRuns && <RunsPanel onClose={() => setShowRuns(false)} />}
+        {sessionsFor && <SessionsPanel taskKey={sessionsFor.taskKey} taskName={sessionsFor.taskName} onClose={() => setSessionsFor(null)} />}
       </div>
 
       {/* 新建/编辑浮层（盖过弹窗本体） */}
