@@ -8,7 +8,7 @@
  *
  * CNB is Tencent's designated successor for CODING (which stops serving 2028-09-30).
  */
-import { createHttp } from "../../server/http.ts";
+import { createHttp, ForgeHttpError } from "../../server/http.ts";
 import {
   type ForgeAccount,
   type ForgeActivity,
@@ -28,7 +28,9 @@ import {
   type Page,
   type ProviderConfig,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://api.cnb.cool";
@@ -476,6 +478,72 @@ export async function listComments(
 
 function payloadOf(value: unknown): Obj {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
+}
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+function issueState(status: string): "open" | "closed" {
+  const v = status.trim().toLowerCase();
+  if (["open", "opened", "reopen", "reopened"].includes(v)) return "open";
+  if (["closed", "close", "done", "resolved", "completed"].includes(v)) return "closed";
+  throw new ForgeHttpError(`unsupported status "${status}": CNB accepts open / closed`, { status: 400, code: "bad_request" });
+}
+
+function issueWriteBody(patch: { title?: string; description?: string; status?: string; labels?: string[]; assignees?: string[] }): Obj {
+  const body: Obj = {};
+  if (patch.title !== undefined) body.title = patch.title;
+  if (patch.description !== undefined) body.body = patch.description;
+  if (patch.status !== undefined) body.state = issueState(patch.status);
+  if (patch.labels !== undefined) body.labels = patch.labels;
+  if (patch.assignees !== undefined) body.assignees = patch.assignees;
+  return body;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const body = issueWriteBody({
+    title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.labels !== undefined ? { labels: input.labels } : {}),
+    ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+  });
+  const raw = await http.json<Obj>(`/${scope.id}/-/issues`, { method: "POST", body });
+  return mapIssue(raw, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const body = issueWriteBody({
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.status !== undefined ? { status: patch.status } : {}),
+    ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
+    ...(patch.assignees !== undefined ? { assignees: patch.assignees } : {}),
+  });
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/${item.scope.id}/-/issues/${encodeURIComponent(item.key)}`, { method: "PATCH", body });
+  return mapIssue(raw, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/${item.scope.id}/-/issues/${encodeURIComponent(item.key)}/comments`, {
+    method: "POST",
+    body: { body: text },
+  });
+  return { id: String(str(raw.id) ?? ""), author: userOf(raw.author), body: String(str(raw.body) || text), bodyFormat: "markdown", createdAt: ts(raw.created_at) };
 }
 
 function activityTime(row: Obj): number | undefined {

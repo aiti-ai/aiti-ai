@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildConditions, createMR, getWorkItem, listComments, listProjects, listWorkItems } from "../providers/yunxiao/api.ts";
+import { addWorkItemComment, buildConditions, createMR, createWorkItem, deleteWorkItem, getWorkItem, listComments, listProjects, listWorkItems, updateWorkItem } from "../providers/yunxiao/api.ts";
 
 const cfg = { orgId: "o1", token: "t", authType: "pat" };
 const scope = { kind: "project", id: "p1", label: "项目一" };
@@ -130,4 +130,113 @@ test("createMR builds the request body and web URL fallback", async () => {
   assert.equal(http.calls[0].path, "/oapi/v1/codeup/organizations/o1/repositories/42/changeRequests");
   assert.equal(http.calls[0].opts.body.sourceProjectId, 42);
   assert.equal(http.calls[0].opts.body.triggerAIReviewRun, false);
+});
+
+/* ───────── work item writes ───────── */
+
+function fakeRoutes(routes) {
+  const calls = [];
+  const pick = (path, method) => {
+    const key = `${method || "GET"} ${path}`;
+    if (key in routes) return routes[key];
+    if (path in routes) return routes[path];
+    for (const k of Object.keys(routes)) if (k.endsWith("*") && (key.startsWith(k.slice(0, -1)) || path.startsWith(k.slice(0, -1)))) return routes[k];
+    return undefined;
+  };
+  return {
+    calls,
+    baseUrl: "https://api.example.com",
+    async req(path, opts) {
+      calls.push({ path, opts });
+      return { data: pick(path, opts?.method), status: 200, headers: new Headers() };
+    },
+    async json(path, opts) {
+      calls.push({ path, opts });
+      const value = pick(path, opts?.method);
+      if (value instanceof Error) throw value;
+      return value;
+    },
+  };
+}
+
+test("yunxiao: create resolves the type + self assignee and re-reads the item", async () => {
+  const http = fakeRoutes({
+    "/oapi/v1/platform/user": { id: "u1", username: "alice" },
+    "/oapi/v1/projex/organizations/o1/projects/p1/workitemTypes": [{ id: "t1", defaultType: true }],
+    "POST /oapi/v1/projex/organizations/o1/workitems": { id: "w9" },
+    "/oapi/v1/projex/organizations/o1/workitems/w9": rawItem,
+  });
+  const created = await createWorkItem(cfg, scope, { title: "新的", description: "d" }, http);
+  assert.equal(created.key, "CEXP-1");
+  const post = http.calls.find((c) => c.opts?.method === "POST");
+  assert.equal(post.opts.body.spaceId, "p1");
+  assert.equal(post.opts.body.workitemTypeId, "t1");
+  assert.equal(post.opts.body.assignedTo, "u1");
+  assert.equal(post.opts.body.formatType, "MARKDOWN");
+});
+
+test("yunxiao: update maps status by workflow display name", async () => {
+  const http = fakeRoutes({
+    "GET /oapi/v1/projex/organizations/o1/workitems/w1": { ...rawItem, workitemTypeId: "t1" },
+    "/oapi/v1/projex/organizations/o1/projects/p1/workitemTypes/t1/workflows": { statuses: [{ id: "s2", displayName: "已完成" }] },
+    "PUT /oapi/v1/projex/organizations/o1/workitems/w1": {},
+  });
+  const item = { id: "w1", key: "CEXP-1", status: "进行中", scope };
+  const updated = await updateWorkItem(cfg, item, { status: "已完成" }, http);
+  const put = http.calls.find((c) => c.opts?.method === "PUT");
+  assert.equal(put.opts.body.status, "s2");
+  assert.equal(updated.key, "CEXP-1");
+});
+
+test("yunxiao: an unknown status lists the workflow instead of guessing", async () => {
+  const http = fakeRoutes({
+    "GET /oapi/v1/projex/organizations/o1/workitems/w1": { ...rawItem, workitemTypeId: "t1" },
+    "/oapi/v1/projex/organizations/o1/projects/p1/workitemTypes/t1/workflows": { statuses: [{ id: "s2", displayName: "已完成" }] },
+  });
+  await assert.rejects(
+    () => updateWorkItem(cfg, { id: "w1", key: "CEXP-1", status: "进行中", scope }, { status: "不存在" }, http),
+    /available: 已完成/,
+  );
+});
+
+test("yunxiao: comment and delete hit the work item endpoints", async () => {
+  const http = fakeRoutes({
+    "POST /oapi/v1/projex/organizations/o1/workitems/w1/comments": { id: "c1" },
+    "DELETE /oapi/v1/projex/organizations/o1/workitems/w1": {},
+  });
+  const item = { id: "w1", key: "CEXP-1", scope };
+  const c = await addWorkItemComment(cfg, item, "hi", http);
+  assert.equal(c.body, "hi");
+  await deleteWorkItem(cfg, item, http);
+});
+
+test("yunxiao: assignee, priority and labels resolve to platform ids", async () => {
+  const http = fakeRoutes({
+    "/oapi/v1/platform/user": { id: "u1", username: "alice" },
+    "/oapi/v1/platform/organizations/o1/members:search": [{ name: "Alice", userId: "u9" }],
+    "/oapi/v1/projex/organizations/o1/projects/p1/workitemTypes": [{ id: "t1", defaultType: true }],
+    "/oapi/v1/projex/organizations/o1/projects/p1/workitemTypes/t1/fields": [
+      { id: "priority", name: "优先级", options: [{ id: "pr1", displayValue: "高" }] },
+    ],
+    "/oapi/v1/projex/organizations/o1/projects/p1/labels": [{ id: "l1", name: "ui" }],
+    "POST /oapi/v1/projex/organizations/o1/workitems": { id: "w9" },
+    "/oapi/v1/projex/organizations/o1/workitems/w9": rawItem,
+  });
+  await createWorkItem(cfg, scope, { title: "新的", assignees: ["alice"], priority: "高", labels: ["ui"] }, http);
+  const post = http.calls.find((c) => c.opts?.method === "POST" && c.path.endsWith("/workitems"));
+  assert.equal(post.opts.body.assignedTo, "u9");
+  assert.deepEqual(post.opts.body.labels, ["l1"]);
+  assert.equal(post.opts.body.customFieldValues.priority, "pr1");
+});
+
+test("yunxiao: an unknown member or label is rejected instead of dropped", async () => {
+  const http = fakeRoutes({
+    "/oapi/v1/platform/user": { id: "u1" },
+    "/oapi/v1/platform/organizations/o1/members:search": [],
+    "/oapi/v1/projex/organizations/o1/projects/p1/workitemTypes": [{ id: "t1", defaultType: true }],
+  });
+  await assert.rejects(
+    () => createWorkItem(cfg, scope, { title: "x", assignees: ["nobody"] }, http),
+    /unknown organization member/,
+  );
 });

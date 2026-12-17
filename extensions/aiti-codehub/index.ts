@@ -37,11 +37,11 @@ export default {
     { id: "tool.aiti_codehub_pr_merge", label: "Tool: merge pull request", description: "Allow the agent to merge pull requests (remote write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_pr_state", label: "Tool: PR close/reopen", description: "Allow the agent to close or reopen pull requests (remote write).", group: "AI", default: false },
     { id: "tool.aiti_codehub_discussion_comment", label: "Tool: discussion comment", description: "Allow the agent to comment on GitHub Discussions (remote write).", group: "AI", default: false },
-    { id: "tool.aiti_codehub_workitem_create", label: "Tool: create work item", description: "Allow the agent to create work items on providers that support writes (local write).", group: "AI", default: false },
-    { id: "tool.aiti_codehub_workitem_update", label: "Tool: update work item", description: "Allow the agent to update work items on providers that support writes (local write).", group: "AI", default: false },
-    { id: "tool.aiti_codehub_workitem_archive", label: "Tool: archive work item", description: "Allow the agent to archive work items (reversible local write).", group: "AI", default: false },
-    { id: "tool.aiti_codehub_workitem_delete", label: "Tool: delete work item", description: "Allow the agent to delete work items on providers that support writes (local write).", group: "AI", default: false },
-    { id: "tool.aiti_codehub_workitem_comment", label: "Tool: comment on work item", description: "Allow the agent to comment on work items (local write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_create", label: "Tool: create work item", description: "Allow the agent to create work items on providers that support writes (remote write).", group: "AI", default: true },
+    { id: "tool.aiti_codehub_workitem_update", label: "Tool: update work item", description: "Allow the agent to update work items on providers that support writes (remote write).", group: "AI", default: true },
+    { id: "tool.aiti_codehub_workitem_archive", label: "Tool: archive work item", description: "Allow the agent to archive work items where the platform supports it (reversible remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_delete", label: "Tool: delete work item", description: "Allow the agent to delete work items on providers that support it (irreversible remote write).", group: "AI", default: false },
+    { id: "tool.aiti_codehub_workitem_comment", label: "Tool: comment on work item", description: "Allow the agent to comment on work items (remote write).", group: "AI", default: true },
   ],
 
   optionalDependsOn: ["aiti-quickstart", "aiti-folder", "aiti-git-ops", "aiti-float", "aiti-event-bus", "aiti-app-center"],
@@ -91,7 +91,7 @@ export default {
 
   ai: {
     manage: true,
-    intro: "AI can read work items and timelines across Yunxiao, GitHub, Gitee, GitLab, Jira, Linear, Azure Boards, TAPD, YouTrack and Feishu Project, browse repos where the platform hosts code, create local branches from work items, and open merge requests where supported",
+    intro: "AI can read and write work items and timelines across Yunxiao, GitHub, Gitee, GitLab, Gitea, AtomGit | GitCode, CNB, Bitbucket, CODING, Jira, Linear, Azure Boards, TAPD, YouTrack, Feishu Project and local Backlog.md stores (create / update / comment; archive and delete only where the platform supports them), browse repos where the platform hosts code, create local branches from work items, and open merge requests where supported",
     skills: "skills",
   },
 

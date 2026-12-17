@@ -130,3 +130,41 @@ test("gitee-family: the AtomGit dialect follows the mirror host for web URLs", a
   const onAtomGit = await atomgit.listRepos({ token: "t" }, undefined, {}, http);
   assert.equal(onAtomGit.items[0].webUrl, "https://atomgit.com/o/r");
 });
+
+test("gitee-family: issue writes use POST / PATCH / comments / DELETE and map the response", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/issues": { number: 7, title: "New", state: "open", body: "b", labels: [{ name: "bug" }] },
+    "/repos/o/r/issues/7": { number: 7, title: "Renamed", state: "closed" },
+    "/repos/o/r/issues/7/comments": { id: 3, body: "hi", user: { login: "alice" } },
+  });
+  const scope = { kind: "repo", id: "o/r", label: "o/r" };
+  const created = await gitee.createWorkItem({ token: "t" }, scope, { title: "New", description: "b", labels: ["bug"] }, http);
+  assert.equal(created.id, "7");
+  assert.equal(http.calls[0].path, "/repos/o/r/issues");
+  assert.equal(http.calls[0].opts.method, "POST");
+  assert.equal(http.calls[0].opts.query.access_token, "t");
+  assert.equal(http.calls[0].opts.body.title, "New");
+  assert.equal(http.calls[0].opts.body.labels, "bug");
+
+  const item = { ...created, scope };
+  const updated = await gitee.updateWorkItem({ token: "t" }, item, { title: "Renamed", status: "closed" }, http);
+  assert.equal(updated.status, "closed");
+  assert.equal(http.calls[1].opts.method, "PATCH");
+  assert.equal(http.calls[1].opts.body.state, "closed");
+
+  const c = await gitee.addWorkItemComment({ token: "t" }, item, "hi", http);
+  assert.equal(c.body, "hi");
+  assert.equal(http.calls[2].opts.method, "POST");
+
+  await gitee.deleteWorkItem({ token: "t" }, item, http);
+  assert.equal(http.calls[3].opts.method, "DELETE");
+
+  const atomgitProvider = BUILTIN_PROVIDERS.find((x) => x.id === "atomgit");
+  assert.equal(atomgitProvider.workItems.delete, undefined, "AtomGit does not declare issue delete");
+});
+
+test("gitee-family: an unknown issue status is rejected instead of guessed", async () => {
+  const http = fakeHttp({ "/repos/o/r/issues/7": {} });
+  const item = { id: "7", key: "7", scope: { kind: "repo", id: "o/r", label: "o/r" } };
+  await assert.rejects(() => gitee.updateWorkItem({ token: "t" }, item, { status: "weird" }, http), /unsupported status/);
+});

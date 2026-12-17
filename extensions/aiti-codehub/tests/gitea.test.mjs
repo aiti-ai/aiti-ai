@@ -183,3 +183,40 @@ test("gitea: merge sends the Do body and re-reads the pull request", async () =>
   assert.equal(pr.pr.merged, true);
   assert.equal(pr.state, "other");
 });
+
+test("gitea: issue writes resolve label/milestone names and map the response", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/labels": [{ id: 11, name: "bug" }, { id: 12, name: "ui" }],
+    "/repos/o/r/milestones": [{ id: 3, title: "v1" }],
+    "/repos/o/r/issues": { number: 5, title: "New", state: "open", assignees: [{ login: "alice" }] },
+    "/repos/o/r/issues/5": { number: 5, title: "Renamed", state: "closed" },
+    "/repos/o/r/issues/5/comments": { id: 9, body: "hi", user: { login: "alice" } },
+  });
+  const cfg = { baseUrl: "https://g.example", token: "t" };
+  const scope = { kind: "repo", id: "o/r", label: "o/r" };
+  const created = await gitea.createWorkItem(cfg, scope, { title: "New", labels: ["bug"], milestone: "v1", assignees: ["alice"] }, http);
+  assert.equal(created.key, "5");
+  const createCall = http.calls.find((c) => c.path === "/repos/o/r/issues" && c.opts?.method === "POST");
+  assert.deepEqual(createCall.opts.body.labels, [11]);
+  assert.equal(createCall.opts.body.milestone, 3);
+  assert.deepEqual(createCall.opts.body.assignees, ["alice"]);
+
+  const item = { ...created, scope };
+  const updated = await gitea.updateWorkItem(cfg, item, { status: "closed" }, http);
+  assert.equal(updated.status, "closed");
+  const patchCall = http.calls.find((c) => c.path === "/repos/o/r/issues/5" && c.opts?.method === "PATCH");
+  assert.equal(patchCall.opts.body.state, "closed");
+
+  const c = await gitea.addWorkItemComment(cfg, item, "hi", http);
+  assert.equal(c.body, "hi");
+  await gitea.deleteWorkItem(cfg, item, http);
+  assert.ok(http.calls.some((c) => c.path === "/repos/o/r/issues/5" && c.opts?.method === "DELETE"));
+});
+
+test("gitea: an unknown label is rejected instead of silently dropped", async () => {
+  const http = fakeHttp({ "/repos/o/r/labels": [] });
+  await assert.rejects(
+    () => gitea.createWorkItem({ baseUrl: "https://g.example", token: "t" }, { kind: "repo", id: "o/r", label: "o/r" }, { title: "x", labels: ["nope"] }, http),
+    /unknown label/,
+  );
+});

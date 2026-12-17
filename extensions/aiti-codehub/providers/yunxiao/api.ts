@@ -5,7 +5,7 @@
  * (yunxiao-workitem-helper), minus axios / VS Code. All calls use the shared Http
  * helper so timeouts, pagination and error mapping stay uniform.
  */
-import { createHttp, intHeader } from "../../server/http.ts";
+import { createHttp, ForgeHttpError, intHeader } from "../../server/http.ts";
 import {
   emptyPage,
   type ForgeActivity,
@@ -22,7 +22,9 @@ import {
   type Page,
   type ProviderConfig,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 import { normalizeRichContent } from "../../server/format.ts";
 import { ALL_CATEGORY_IDS, categoryName, projectWebUrl, stateOf, TERMINAL_STAGES, workItemWebUrl } from "./constants.ts";
@@ -349,6 +351,181 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
       top: c.top === true,
     };
   });
+}
+
+/* ───────────────────────────── work item writes ───────────────────────────── */
+
+const YX_ID = /^[0-9a-f]{24}$/i;
+
+function yxBase(cfg: ProviderConfig): string {
+  return `/oapi/v1/projex/organizations/${encodeURIComponent(orgIdOf(cfg))}`;
+}
+
+/** Category label (Req / Bug / Task ...) or a raw category id → work item type id. */
+async function resolveWorkitemTypeId(cfg: ProviderConfig, projectId: string, category: string, http: Http): Promise<string> {
+  const raw = await http.json<unknown>(`${yxBase(cfg)}/projects/${encodeURIComponent(projectId)}/workitemTypes`, { query: { category } });
+  const rows = asArray<Record<string, unknown>>(raw);
+  const hit = rows.find((r) => r.defaultType === true) || rows[0];
+  if (!hit?.id) throw new ForgeHttpError(`no work item type for category "${category}"`, { status: 400, code: "bad_request" });
+  return String(hit.id);
+}
+
+async function statusesOf(cfg: ProviderConfig, projectId: string, typeId: string, http: Http): Promise<Array<Record<string, unknown>>> {
+  const raw = await http.json<Record<string, unknown>>(`${yxBase(cfg)}/projects/${encodeURIComponent(projectId)}/workitemTypes/${encodeURIComponent(typeId)}/workflows`);
+  return asArray<Record<string, unknown>>(raw.statuses);
+}
+
+/** Status display name → status id; on a miss the error lists what the workflow offers. */
+async function resolveStatusId(cfg: ProviderConfig, projectId: string, typeId: string, status: string, http: Http): Promise<string> {
+  const statuses = await statusesOf(cfg, projectId, typeId, http);
+  const want = status.trim().toLowerCase();
+  const hit = statuses.find((s) => [s.displayName, s.name, s.nameEn].some((v) => String(v || "").toLowerCase() === want));
+  if (!hit?.id) {
+    const available = statuses.map((s) => String(s.displayName || s.name || s.id)).filter(Boolean).join(", ");
+    throw new ForgeHttpError(`unknown status "${status}"${available ? `; available: ${available}` : ""}`, { status: 400, code: "bad_request" });
+  }
+  return String(hit.id);
+}
+
+/** Display name / email → Yunxiao userId (what assignedTo expects); a raw id passes through. */
+async function resolveUserId(cfg: ProviderConfig, value: string, http: Http): Promise<string> {
+  if (YX_ID.test(value)) return value;
+  const org = orgIdOf(cfg);
+  const rows = await http.json<Array<Record<string, unknown>>>(
+    `/oapi/v1/platform/organizations/${encodeURIComponent(org)}/members:search`,
+    { method: "POST", body: { query: value, page: 1, perPage: 100 } },
+  );
+  const want = value.trim().toLowerCase();
+  const hit = (Array.isArray(rows) ? rows : []).find((m) =>
+    [m.name, m.email, m.id, m.userId].some((v) => String(v || "").toLowerCase() === want));
+  if (!hit) throw new ForgeHttpError(`unknown organization member "${value}"`, { status: 400, code: "bad_request" });
+  return String(hit.userId || hit.id || "");
+}
+
+async function fieldConfigOf(cfg: ProviderConfig, projectId: string, typeId: string, http: Http): Promise<Array<Record<string, unknown>>> {
+  const org = orgIdOf(cfg);
+  const raw = await http.json<unknown>(
+    `/oapi/v1/projex/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(projectId)}/workitemTypes/${encodeURIComponent(typeId)}/fields`,
+  );
+  return asArray<Record<string, unknown>>(raw);
+}
+
+/** Priority display value → option id (the value customFieldValues / priority takes). */
+async function resolvePriorityId(cfg: ProviderConfig, projectId: string, typeId: string, priority: string, http: Http): Promise<string> {
+  const fields = await fieldConfigOf(cfg, projectId, typeId, http);
+  const field = fields.find((f) => /priority|优先级/i.test(String(f.name || "")) || String(f.id || "") === "priority");
+  const options = field && Array.isArray(field.options) ? (field.options as Array<Record<string, unknown>>) : [];
+  const want = priority.trim().toLowerCase();
+  const hit = options.find((o) => [o.displayValue, o.value, o.id].some((v) => String(v || "").toLowerCase() === want));
+  if (!hit) {
+    const available = options.map((o) => String(o.displayValue || o.value || "")).filter(Boolean).join(", ");
+    throw new ForgeHttpError(`unknown priority "${priority}"${available ? `; available: ${available}` : ""}`, { status: 400, code: "bad_request" });
+  }
+  return String(hit.id || hit.value || "");
+}
+
+/** Label names → label ids (one project label page). */
+async function resolveLabelIds(cfg: ProviderConfig, projectId: string, names: string[], http: Http): Promise<string[]> {
+  if (!names.length) return [];
+  const org = orgIdOf(cfg);
+  const raw = await http.json<unknown>(
+    `/oapi/v1/projex/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(projectId)}/labels`,
+    { query: { page: 1, perPage: 100 } },
+  );
+  const rows = asArray<Record<string, unknown>>(raw);
+  const ids: string[] = [];
+  const missing: string[] = [];
+  for (const name of names) {
+    const hit = rows.find((l) => String(l.name || "").toLowerCase() === name.toLowerCase());
+    if (hit?.id) ids.push(String(hit.id));
+    else missing.push(name);
+  }
+  if (missing.length) throw new ForgeHttpError(`unknown label(s): ${missing.join(", ")}`, { status: 400, code: "bad_request" });
+  return ids;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const category = input.type?.trim() || "Req";
+  const typeId = await resolveWorkitemTypeId(cfg, scope.id, category, http);
+  const me = await getUser(cfg, http);
+  const assignedTo = input.assignees?.length ? await resolveUserId(cfg, input.assignees[0], http) : me.id;
+  if (!assignedTo) throw new ForgeHttpError("cannot resolve an assignee (userId) for this account", { status: 400, code: "bad_request" });
+  const created = await http.json<Record<string, unknown>>(`${yxBase(cfg)}/workitems`, {
+    method: "POST",
+    body: {
+      spaceId: scope.id,
+      workitemTypeId: typeId,
+      subject: title,
+      assignedTo,
+      ...(input.description !== undefined ? { description: input.description, formatType: "MARKDOWN" } : {}),
+      ...(input.parentId ? { parentId: input.parentId } : {}),
+      ...(input.labels?.length ? { labels: await resolveLabelIds(cfg, scope.id, input.labels, http) } : {}),
+      ...(input.priority !== undefined ? { customFieldValues: { priority: await resolvePriorityId(cfg, scope.id, typeId, input.priority, http) } } : {}),
+    },
+  });
+  const id = String(created.id || "");
+  if (!id) throw new ForgeHttpError("Yunxiao did not return the created work item id", { status: 502, code: "server" });
+  const raw = await http.json<Record<string, unknown>>(`${yxBase(cfg)}/workitems/${encodeURIComponent(id)}`);
+  return mapWorkItem(raw, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const current = await http.json<Record<string, unknown>>(`${yxBase(cfg)}/workitems/${encodeURIComponent(item.id)}`);
+  const body: Record<string, unknown> = {};
+  if (patch.title !== undefined) body.subject = patch.title;
+  if (patch.description !== undefined) {
+    body.description = patch.description;
+    body.formatType = "MARKDOWN";
+  }
+  if (patch.status !== undefined) {
+    const currentStatus = (current.status || {}) as Record<string, unknown>;
+    const currentName = String(currentStatus.displayName || currentStatus.name || "").toLowerCase();
+    if (patch.status.trim().toLowerCase() !== currentName) {
+      const typeId = String(current.workitemTypeId || "");
+      if (!typeId) throw new ForgeHttpError("cannot resolve this work item's type for the status change", { status: 400, code: "bad_request" });
+      body.status = await resolveStatusId(cfg, item.scope.id, typeId, patch.status, http);
+    }
+  }
+  if (patch.assignees !== undefined) {
+    if (!patch.assignees.length) throw new ForgeHttpError("Yunxiao cannot clear the assignee; pass one member name", { status: 400, code: "bad_request" });
+    body.assignedTo = await resolveUserId(cfg, patch.assignees[0], http);
+  }
+  if (patch.priority !== undefined && patch.priority !== null) {
+    const typeId = String(current.workitemTypeId || "");
+    if (!typeId) throw new ForgeHttpError("cannot resolve this work item's type for the priority change", { status: 400, code: "bad_request" });
+    body.priority = await resolvePriorityId(cfg, item.scope.id, typeId, patch.priority, http);
+  }
+  if (patch.labels !== undefined) body.labels = await resolveLabelIds(cfg, item.scope.id, patch.labels, http);
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  await http.json<unknown>(`${yxBase(cfg)}/workitems/${encodeURIComponent(item.id)}`, { method: "PUT", body });
+  const fresh = await http.json<Record<string, unknown>>(`${yxBase(cfg)}/workitems/${encodeURIComponent(item.id)}`);
+  return mapWorkItem(fresh, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Record<string, unknown>>(`${yxBase(cfg)}/workitems/${encodeURIComponent(item.id)}/comments`, {
+    method: "POST",
+    body: { content: text },
+  });
+  return { id: String(raw.id || ""), body: text, bodyFormat: "markdown", createdAt: Date.now() };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await http.json<unknown>(`${yxBase(cfg)}/workitems/${encodeURIComponent(item.id)}`, { method: "DELETE" });
 }
 
 /* ───────────────────────────── work-item activity ───────────────────────────── */

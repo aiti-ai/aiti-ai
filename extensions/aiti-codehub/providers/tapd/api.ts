@@ -6,7 +6,7 @@ import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import { htmlToText } from "../../server/format.ts";
 import type {
   ForgeAccount, ForgeActivity, ForgeComment, ForgeWorkItem, ForgeWorkItemScope,
-  Http, Page, ProviderConfig, WICounts, WorkItemFilter,
+  Http, Page, ProviderConfig, WICounts, WorkItemCreateInput, WorkItemFilter, WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://api.tapd.cn";
@@ -164,6 +164,66 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
       updatedAt: ts(c.modified),
     };
   });
+}
+
+/* ───────────────────────────── work item writes ───────────────────────────── */
+
+function kindOfCreate(type: string | undefined): Kind {
+  const t = String(type || "story").toLowerCase();
+  if (t.startsWith("bug")) return "bug";
+  if (t.startsWith("task")) return "task";
+  return "story";
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const kind = kindOfCreate(input.type);
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const body: Obj = { workspace_id: scope.id, name: title };
+  if (input.description !== undefined) body.description = input.description;
+  if (input.status !== undefined) body.status = input.status;
+  if (input.assignees?.length) body.owner = input.assignees[0];
+  if (input.priority !== undefined) body.priority = input.priority;
+  const data = await http.json<Obj>(`/${PLURALS[kind]}`, { method: "POST", body });
+  const raw = unwrap<Obj>(data?.data, WRAPPERS[kind])[0];
+  if (!raw) throw new ForgeHttpError("TAPD did not return the created work item", { code: "server" });
+  return mapWorkItem(raw, scope, kind);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const kind = kindOf(item.id);
+  const body: Obj = { workspace_id: item.scope.id, id: localId(item.id) };
+  if (patch.title !== undefined) body.name = patch.title;
+  if (patch.description !== undefined) body.description = patch.description;
+  if (patch.status !== undefined) body.status = patch.status;
+  if (patch.assignees !== undefined) body.owner = patch.assignees[0] || "";
+  if (patch.priority !== undefined && patch.priority !== null) body.priority = patch.priority;
+  if (Object.keys(body).length <= 2) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const data = await http.json<Obj>(`/${PLURALS[kind]}`, { method: "POST", body });
+  const raw = unwrap<Obj>(data?.data, WRAPPERS[kind])[0];
+  return raw ? mapWorkItem(raw, item.scope, kind) : getWorkItem(cfg, item.scope, item.id, http);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const kind = kindOf(item.id);
+  const data = await http.json<Obj>("/comments", {
+    method: "POST",
+    body: { workspace_id: item.scope.id, entry_type: PLURALS[kind], entry_id: localId(item.id), description: text },
+  });
+  const c = unwrap<Obj>(data?.data, "Comment")[0] || {};
+  return { id: String(c.id || ""), author: str(c.author), body: text, bodyFormat: "text", createdAt: ts(c.created) };
 }
 
 function parseChanges(v: unknown): Array<{ field?: string; old_value?: string; new_value?: string }> {

@@ -28,7 +28,9 @@ import {
   type Page,
   type ProviderConfig,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://api.bitbucket.org/2.0";
@@ -459,6 +461,81 @@ export async function listComments(
       updatedAt: ts(c.updated_on),
     } satisfies ForgeComment;
   });
+}
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+const BB_STATES = ["new", "open", "resolved", "on hold", "closed", "invalid", "duplicate", "wontfix"];
+
+function issueState(status: string): string {
+  const v = status.trim().toLowerCase();
+  if (["open", "opened", "reopen", "reopened"].includes(v)) return "open";
+  if (["closed", "close", "done", "resolved", "completed"].includes(v)) return "resolved";
+  const native = BB_STATES.find((s) => s === v);
+  if (native) return native;
+  throw new ForgeHttpError(`unsupported status "${status}": Bitbucket accepts ${BB_STATES.join(" / ")}`, { status: 400, code: "bad_request" });
+}
+
+function issueWriteBody(patch: { title?: string; description?: string; status?: string; type?: string; priority?: string | null }): Obj {
+  const body: Obj = {};
+  if (patch.title !== undefined) body.title = patch.title;
+  if (patch.description !== undefined) body.content = { raw: patch.description };
+  if (patch.status !== undefined) body.state = issueState(patch.status);
+  if (patch.type !== undefined) body.kind = patch.type.toLowerCase();
+  if (patch.priority !== undefined) body.priority = patch.priority === null ? undefined : patch.priority;
+  return body;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const body = issueWriteBody({
+    title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.type !== undefined ? { type: input.type } : {}),
+    ...(input.priority !== undefined ? { priority: input.priority } : {}),
+  });
+  const raw = await http.json<Obj>(`/repositories/${scope.id}/issues`, { method: "POST", body });
+  return mapIssue(raw, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const body = issueWriteBody({
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.status !== undefined ? { status: patch.status } : {}),
+    ...(patch.type !== undefined ? { type: patch.type } : {}),
+    ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+  });
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/repositories/${item.scope.id}/issues/${encodeURIComponent(item.key)}`, { method: "PUT", body });
+  return mapIssue(raw, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/repositories/${item.scope.id}/issues/${encodeURIComponent(item.key)}/comments`, {
+    method: "POST",
+    body: { content: { raw: text } },
+  });
+  const content = (raw.content || {}) as Obj;
+  return { id: String(str(raw.id) ?? ""), author: displayName(raw.user), body: String(str(content.raw) || text), bodyFormat: "markdown", createdAt: ts(raw.created_on) };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await http.json<unknown>(`/repositories/${item.scope.id}/issues/${encodeURIComponent(item.key)}`, { method: "DELETE" });
 }
 
 export async function counts(

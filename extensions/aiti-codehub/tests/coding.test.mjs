@@ -210,3 +210,53 @@ test("coding: a malformed attachment reference fails loudly", async () => {
   const http = fakeHttp({});
   await assert.rejects(() => coding.resolveFileUrl({ token: "t" }, http, { workitemId: "x", fileId: "nope" }), /project/);
 });
+
+test("coding: create/update/comment/delete use the Action envelope", async () => {
+  const http = fakeHttp({
+    CreateIssue: ok({ Issue: { Code: 101, Type: "MISSION", Name: "New" } }),
+    DescribeIssue: ok({ Issue: { Code: 101, Type: "MISSION", Name: "New", IssueStatusType: "TODO" } }),
+    ModifyIssue: ok({}),
+    CreateIssueComment: ok({ Comment: { CommentId: 7, Content: "hi" } }),
+    DeleteIssue: ok({}),
+  });
+  const scope = { kind: "project", id: "proj", label: "proj" };
+  const created = await coding.createWorkItem({ token: "t" }, scope, { title: "New", description: "d" }, http);
+  assert.equal(created.key, "101");
+  const createCall = http.calls.find((c) => c.opts.body.Action === "CreateIssue");
+  assert.equal(createCall.opts.body.Type, "MISSION");
+  assert.equal(createCall.opts.body.Name, "New");
+
+  const updated = await coding.updateWorkItem({ token: "t" }, created, { title: "Renamed" }, http);
+  assert.equal(updated.key, "101");
+  assert.ok(http.calls.some((c) => c.opts.body.Action === "ModifyIssue" && c.opts.body.Name === "Renamed"));
+
+  const c = await coding.addWorkItemComment({ token: "t" }, created, "hi", http);
+  assert.equal(c.body, "hi");
+  assert.ok(http.calls.some((c) => c.opts.body.Action === "CreateIssueComment" && c.opts.body.Content === "hi"));
+
+  await coding.deleteWorkItem({ token: "t" }, created, http);
+  assert.ok(http.calls.some((c) => c.opts.body.Action === "DeleteIssue"));
+});
+
+test("coding: an unknown status is rejected with the available list", async () => {
+  const http = fakeHttp({
+    DescribeProjectIssueStatusList: ok({ ProjectIssueStatusList: [{ IssueStatusId: 1, IssueStatus: { Id: 1, Name: "未开始" } }] }),
+  });
+  const item = { id: "101", key: "101", type: "Task", scope: { kind: "project", id: "proj", label: "proj" } };
+  await assert.rejects(() => coding.updateWorkItem({ token: "t" }, item, { status: "不存在" }, http), /available: 未开始/);
+});
+
+test("coding: status and assignee resolve platform ids before ModifyIssue", async () => {
+  const http = fakeHttp({
+    DescribeProjectIssueStatusList: ok({ ProjectIssueStatusList: [{ IssueStatusId: 2, IssueStatus: { Id: 2, Name: "已完成" } }] }),
+    DescribeTeamMembers: ok({ Data: { TeamMembers: [{ Id: 7, Name: "alice", Email: "a@example.com" }] } }),
+    ModifyIssue: ok({}),
+    DescribeIssue: ok({ Issue: { Code: 101, Type: "MISSION", Name: "x", IssueStatusType: "COMPLETED" } }),
+  });
+  const item = { id: "101", key: "101", type: "Task", scope: { kind: "project", id: "proj", label: "proj" } };
+  const updated = await coding.updateWorkItem({ token: "t" }, item, { status: "已完成", assignees: ["alice"] }, http);
+  assert.equal(updated.key, "101");
+  const mod = http.calls.find((c) => c.opts.body.Action === "ModifyIssue");
+  assert.equal(mod.opts.body.StatusId, 2);
+  assert.equal(mod.opts.body.AssigneeId, 7);
+});

@@ -204,3 +204,166 @@ test("feishu-project: work-item filter, comments and op_records map to the share
   assert.deepEqual(acts[0].fields[0], { label: "status", oldValue: "doing", newValue: "done" });
   assert.deepEqual(await feishu.counts(cfg, scope, undefined, h), { open: 9, changed: 9 });
 });
+
+test("jira: create posts ADF fields and re-reads the issue", async () => {
+  const cfg = { baseUrl: "https://acme.atlassian.net", token: "synthetic", email: "dev@example.invalid" };
+  const h = httpOf((path, opts) => {
+    if (path === "/rest/api/3/issue" && opts.method === "POST") return { id: "10001", key: "ABC-9" };
+    if (path === "/rest/api/3/issue/ABC-9") return { key: "ABC-9", fields: { summary: "New", status: { name: "To Do", statusCategory: { key: "new" } }, issuetype: { name: "Bug" } } };
+    throw new Error("unexpected " + path);
+  });
+  const created = await jira.createWorkItem(cfg, scope, { title: "New", description: "line1\nline2", type: "Bug" }, h);
+  assert.equal(created.key, "ABC-9");
+  const post = h.calls.find((c) => c.opts.method === "POST");
+  assert.equal(post.opts.body.fields.project.key, "P1");
+  assert.equal(post.opts.body.fields.issuetype.name, "Bug");
+  assert.equal(post.opts.body.fields.description.type, "doc");
+});
+
+test("jira: update transitions by status name", async () => {
+  const cfg = { baseUrl: "https://acme.atlassian.net", token: "synthetic", email: "dev@example.invalid" };
+  const h = httpOf((path, opts = {}) => {
+    if (path.endsWith("/transitions") && !opts.method) return { transitions: [{ id: "31", name: "Done", to: { name: "Done" } }] };
+    if (path.endsWith("/transitions") && opts.method === "POST") return {};
+    if (path === "/rest/api/3/issue/ABC-7") return { key: "ABC-7", fields: { summary: "x", status: { name: "Done", statusCategory: { key: "done" } } } };
+    throw new Error("unexpected " + path);
+  });
+  const item = { id: "ABC-7", key: "ABC-7", scope };
+  const updated = await jira.updateWorkItem(cfg, item, { status: "Done" }, h);
+  assert.equal(updated.state, "closed");
+  const post = h.calls.find((c) => String(c.path).endsWith("/transitions") && c.opts.method === "POST");
+  assert.equal(post.opts.body.transition.id, "31");
+});
+
+test("jira: comment and delete use the v3 endpoints", async () => {
+  const cfg = { baseUrl: "https://acme.atlassian.net", token: "synthetic", email: "dev@example.invalid" };
+  const h = httpOf((path, opts = {}) => {
+    if (path.endsWith("/comment") && opts.method === "POST") return { id: "c1", body: {}, author: { displayName: "dev" } };
+    if (opts.method === "DELETE") return {};
+    throw new Error("unexpected " + path);
+  });
+  const item = { id: "ABC-7", key: "ABC-7", scope };
+  const c = await jira.addWorkItemComment(cfg, item, "hi", h);
+  assert.equal(c.body, "hi");
+  await jira.deleteWorkItem(cfg, item, h);
+});
+
+test("azureboards: create sends a JSON Patch and re-reads the item", async () => {
+  const cfg = { org: "acme", token: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path.endsWith("/_apis/wit/workitems/$Issue") && opts.method === "POST") return { id: 42, fields: { "System.Id": 42 } };
+    if (path.endsWith("/_apis/wit/workItems")) return { value: [{ id: 42, fields: { "System.Id": 42, "System.Title": "New", "System.State": "New", "System.WorkItemType": "Issue" } }] };
+    throw new Error("unexpected " + path);
+  });
+  const created = await azure.createWorkItem(cfg, scope, { title: "New", description: "a\nb", priority: "High" }, h);
+  assert.equal(created.key, "42");
+  const post = h.calls.find((c) => c.opts.method === "POST");
+  assert.equal(post.opts.headers["content-type"], "application/json-patch+json");
+  assert.equal(post.opts.body[0].path, "/fields/System.Title");
+  assert.equal(post.opts.body[1].value, "<p>a</p><p>b</p>");
+  assert.equal(post.opts.body[2].value, 2);
+});
+
+test("azureboards: update PATCHes and comments/delete hit their endpoints", async () => {
+  const cfg = { org: "acme", token: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path.endsWith("/_apis/wit/workitems/42") && opts.method === "PATCH") return { id: 42 };
+    if (path.endsWith("/_apis/wit/workItems")) return { value: [{ id: 42, fields: { "System.Id": 42, "System.Title": "Renamed", "System.State": "Closed", "System.WorkItemType": "Issue" } }] };
+    if (path.endsWith("/comments") && opts.method === "POST") return { id: 1, text: "<p>hi</p>", createdBy: { displayName: "dev" } };
+    if (path.endsWith("/_apis/wit/workitems/42") && opts.method === "DELETE") return {};
+    throw new Error("unexpected " + path);
+  });
+  const item = { id: "42", key: "42", scope };
+  const updated = await azure.updateWorkItem(cfg, item, { status: "Closed" }, h);
+  assert.equal(updated.state, "closed");
+  const patch = h.calls.find((c) => c.opts.method === "PATCH");
+  assert.equal(patch.opts.body[0].op, "replace");
+  assert.equal(patch.opts.body[0].value, "Closed");
+  const c = await azure.addWorkItemComment(cfg, item, "hi", h);
+  assert.equal(c.body, "hi");
+  await azure.deleteWorkItem(cfg, item, h);
+});
+
+test("youtrack: create posts the project + summary and maps the re-read issue", async () => {
+  const cfg = { baseUrl: "https://yt.example", token: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path === "/api/issues" && opts.method === "POST") return { id: "1-1" };
+    if (path === "/api/issues/1-1") return { id: "1-1", idReadable: "PRJ-1", summary: "New", state: { name: "Open" } };
+    throw new Error("unexpected " + path);
+  });
+  const created = await youtrack.createWorkItem(cfg, scope, { title: "New" }, h);
+  assert.equal(created.key, "PRJ-1");
+  const post = h.calls.find((c) => c.path === "/api/issues" && c.opts.method === "POST");
+  assert.equal(post.opts.body.project.id, "P1");
+  assert.equal(post.opts.body.summary, "New");
+});
+
+test("youtrack: update resolves the custom-field $type before writing State", async () => {
+  const cfg = { baseUrl: "https://yt.example", token: "t" };
+  const issue = { id: "1-1", idReadable: "PRJ-1", summary: "x", state: { name: "Fixed" }, customFields: [{ name: "State", $type: "StateIssueCustomField" }] };
+  const h = httpOf((path, opts = {}) => {
+    if (path === "/api/issues/1-1" && opts.method === "POST") return {};
+    if (path === "/api/issues/1-1") return issue;
+    throw new Error("unexpected " + path);
+  });
+  const item = { id: "1-1", key: "PRJ-1", scope };
+  const updated = await youtrack.updateWorkItem(cfg, item, { status: "Fixed" }, h);
+  assert.equal(updated.status, "Fixed");
+  const post = h.calls.find((c) => c.path === "/api/issues/1-1" && c.opts.method === "POST");
+  assert.deepEqual(post.opts.body.customFields, [{ name: "State", $type: "StateIssueCustomField", value: { name: "Fixed" } }]);
+});
+
+test("youtrack: comment and delete use the issue endpoints", async () => {
+  const cfg = { baseUrl: "https://yt.example", token: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path.endsWith("/comments") && opts.method === "POST") return { id: "c1", text: "hi", created: "2026-01-01T00:00:00Z" };
+    if (path === "/api/issues/1-1" && opts.method === "DELETE") return {};
+    throw new Error("unexpected " + path);
+  });
+  const item = { id: "1-1", key: "PRJ-1", scope };
+  const c = await youtrack.addWorkItemComment(cfg, item, "hi", h);
+  assert.equal(c.body, "hi");
+  await youtrack.deleteWorkItem(cfg, item, h);
+});
+
+test("tapd: create/update/comment map the wrapped response", async () => {
+  const cfg = { workspaceId: "w1", username: "u", token: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path === "/stories" && opts.method === "POST") return { data: [{ Story: { id: "1", name: "New", status: "open" } }] };
+    if (path === "/bugs" && opts.method === "POST") return { data: [{ Bug: { id: "2", name: "Renamed", status: "resolved" } }] };
+    if (path === "/comments" && opts.method === "POST") return { data: [{ Comment: { id: "c1", description: "hi", author: "alice" } }] };
+    throw new Error("unexpected " + path);
+  });
+  const created = await tapd.createWorkItem(cfg, scope, { title: "New", description: "d" }, h);
+  assert.equal(created.id, "story:1");
+  assert.equal(h.calls[0].opts.body.workspace_id, "P1");
+  const updated = await tapd.updateWorkItem(cfg, { id: "bug:2", key: "2", scope }, { status: "resolved" }, h);
+  assert.equal(updated.state, "closed");
+  assert.equal(h.calls[1].opts.body.id, "2");
+  const c = await tapd.addWorkItemComment(cfg, { id: "story:1", key: "1", scope }, "hi", h);
+  assert.equal(c.body, "hi");
+});
+
+test("feishu-project: create posts the type/name and re-reads the item", async () => {
+  const cfg = { projectKey: "P1", pluginToken: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path === "/open_api/P1/work_item/create" && opts.method === "POST") return { data: { id: "9" } };
+    if (path === "/open_api/P1/work_item/story/query" && opts.method === "POST") return { data: [{ id: "9", name: "New", work_item_type_key: "story" }] };
+    throw new Error("unexpected " + path);
+  });
+  const created = await feishu.createWorkItem(cfg, scope, { title: "New", description: "d" }, h);
+  assert.equal(created.id, "story:9");
+  const post = h.calls[0];
+  assert.equal(post.opts.body.work_item_type_key, "story");
+  assert.equal(post.opts.body.name, "New");
+});
+
+test("feishu-project: comment posts to the typed comment endpoint", async () => {
+  const cfg = { projectKey: "P1", pluginToken: "t" };
+  const h = httpOf((path, opts = {}) => {
+    if (path === "/open_api/P1/work_item/story/9/comments" && opts.method === "POST") return { data: { id: "c1", content: "hi" } };
+    throw new Error("unexpected " + path);
+  });
+  const c = await feishu.addWorkItemComment(cfg, { id: "story:9", key: "9", scope }, "hi", h);
+  assert.equal(c.body, "hi");
+});

@@ -1,7 +1,7 @@
 /** Feishu Project / Meegle provider entry (space-scoped work items, no code). */
 import { DEFAULT_TEMPLATES, type ForgeProvider } from "../../server/contract.ts";
 import {
-  ALLOWED_HOSTS, DEFAULT_BASE_URL, counts, getWorkItem, getUser, httpFor,
+  ALLOWED_HOSTS, DEFAULT_BASE_URL, addWorkItemComment, counts, createWorkItem, getWorkItem, getUser, httpFor,
   listActivities, listComments, listScopes, listWorkItems, validateBase,
 } from "./api.ts";
 
@@ -20,6 +20,8 @@ export const feishuProjectProvider: ForgeProvider = {
       scope: "project",
       comments: true,
       activities: true,
+      create: true,
+      comment: true,
       filters: [
         { key: "keyword", kind: "text", label: "Keyword" },
         { key: "type", kind: "multi", label: "Work item type", options: [
@@ -50,6 +52,8 @@ export const feishuProjectProvider: ForgeProvider = {
     comments: (cfg, http, item) => listComments(cfg, item, http),
     activities: (cfg, http, item) => listActivities(cfg, item, http),
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
+    create: (cfg, http, scope, input) => createWorkItem(cfg, scope, input, http),
+    addComment: (cfg, http, item, body) => addWorkItemComment(cfg, item, body, http),
   },
 
   web: { workItem: (item) => item.webUrl || null },

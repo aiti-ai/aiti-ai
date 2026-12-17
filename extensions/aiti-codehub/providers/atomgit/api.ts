@@ -29,6 +29,8 @@ export const ATOMGIT_DIALECT: V5Dialect = {
   },
   allowedHosts: ["atomgit.com", "gitcode.com"],
   cloneHosts: ["atomgit.com", "gitcode.com"],
+  /** AtomGit takes close / reopen as the issue state value (mapped to state_event server-side). */
+  issueStateValues: "close-reopen",
   paths: {
     ...v5Paths,
     /** AtomGit-family: organisations live under /users/orgs (there is no /user/orgs). */
@@ -59,6 +61,9 @@ export const searchRepos = api.searchRepos;
 export const listBranches = api.listBranches;
 export const listWorkItems = api.listWorkItems;
 export const getWorkItem = api.getWorkItem;
+export const createWorkItem = api.createWorkItem;
+export const updateWorkItem = api.updateWorkItem;
+export const addWorkItemComment = api.addWorkItemComment;
 export const counts = api.counts;
 export const listComments = api.listComments;
 export const listActivities = api.listActivities;

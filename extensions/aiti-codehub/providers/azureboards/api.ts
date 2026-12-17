@@ -9,7 +9,7 @@ import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import { htmlToText } from "../../server/format.ts";
 import type {
   ForgeAccount, ForgeActivity, ForgeComment, ForgeWorkItem, ForgeWorkItemScope,
-  Http, Page, ProviderConfig, WorkItemFilter,
+  Http, Page, ProviderConfig, WorkItemCreateInput, WorkItemFilter, WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://dev.azure.com/your-org";
@@ -204,6 +204,102 @@ export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, h
       ...(body ? { body } : {}),
       fields: changes,
     };
+  });
+}
+
+/* ───────────────────────────── work item writes ───────────────────────────── */
+
+const JSON_PATCH = { "content-type": "application/json-patch+json" };
+
+/** Plain text → the minimal HTML Azure Boards renders for a description. */
+function htmlOf(text: string): string {
+  return String(text)
+    .split(/\r?\n/)
+    .map((line) => `<p>${line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`)
+    .join("");
+}
+
+function priorityNumber(value: string): number {
+  if (/^[1-4]$/.test(value.trim())) return Number(value.trim());
+  const v = value.trim().toLowerCase();
+  if (["urgent", "critical", "blocker"].includes(v)) return 1;
+  if (v === "high") return 2;
+  if (["normal", "medium", "mid"].includes(v)) return 3;
+  if (v === "low") return 4;
+  throw new ForgeHttpError(`unsupported priority "${value}": Azure Boards accepts 1-4 or Urgent / High / Normal / Low`, { status: 400, code: "bad_request" });
+}
+
+function patchOps(fields: { title?: string; description?: string; status?: string; assignees?: string[]; labels?: string[]; priority?: string | null }): Obj[] {
+  const ops: Obj[] = [];
+  const add = (name: string, value: unknown): void => { ops.push({ op: "add", path: `/fields/${name}`, value }); };
+  if (fields.title !== undefined) add("System.Title", fields.title);
+  if (fields.description !== undefined) add("System.Description", htmlOf(fields.description));
+  if (fields.status !== undefined) add("System.State", fields.status);
+  if (fields.assignees !== undefined) add("System.AssignedTo", fields.assignees[0] || "");
+  if (fields.labels !== undefined) add("System.Tags", fields.labels.join("; "));
+  if (fields.priority !== undefined && fields.priority !== null) add("Microsoft.VSTS.Common.Priority", priorityNumber(fields.priority));
+  return ops;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const type = (input.type?.trim() || "Issue").replace(/\s+/g, " ");
+  const ops = patchOps({
+    title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+    ...(input.labels !== undefined ? { labels: input.labels } : {}),
+    ...(input.priority !== undefined ? { priority: input.priority } : {}),
+  });
+  const raw = await http.json<Obj>(
+    `${projectPath(scope)}/_apis/wit/workitems/$${encodeURIComponent(type)}`,
+    { method: "POST", query: { "api-version": API }, headers: JSON_PATCH, body: ops },
+  );
+  const id = String(((raw.fields || {}) as Obj)["System.Id"] ?? raw.id ?? "");
+  if (!id) throw new ForgeHttpError("Azure Boards did not return the created work item id", { code: "server" });
+  return getWorkItem(cfg, scope, id, http);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const ops = patchOps({
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.status !== undefined ? { status: patch.status } : {}),
+    ...(patch.assignees !== undefined ? { assignees: patch.assignees } : {}),
+    ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
+    ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+  }).map((op) => ({ ...op, op: "replace" }));
+  if (!ops.length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  await http.json<Obj>(`${projectPath(item.scope)}/_apis/wit/workitems/${encodeURIComponent(item.id)}`, {
+    method: "PATCH", query: { "api-version": API }, headers: JSON_PATCH, body: ops,
+  });
+  return getWorkItem(cfg, item.scope, item.id, http);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`${projectPath(item.scope)}/_apis/wit/workItems/${encodeURIComponent(item.id)}/comments`, {
+    method: "POST", query: { "api-version": COMMENTS_API }, body: { text: htmlOf(text) },
+  });
+  return { id: String(raw.id || ""), author: str(raw.createdBy), body: text, bodyFormat: "text", createdAt: ts(raw.createdDate) };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await http.json<unknown>(`${projectPath(item.scope)}/_apis/wit/workitems/${encodeURIComponent(item.id)}`, {
+    method: "DELETE", query: { "api-version": API },
   });
 }
 

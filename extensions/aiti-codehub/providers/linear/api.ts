@@ -5,7 +5,7 @@
 import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import type {
   ForgeAccount, ForgeActivity, ForgeComment, ForgeWorkItem, ForgeWorkItemScope,
-  Http, Page, ProviderConfig, WICounts, WorkItemFilter,
+  Http, Page, ProviderConfig, WICounts, WorkItemCreateInput, WorkItemFilter, WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://api.linear.app";
@@ -136,8 +136,118 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
   }));
 }
 
-/** Resolve the UUIDs in issue.history into readable names (one metadata query per call). */
-async function names(http: Http): Promise<{ states: Map<string, string>; users: Map<string, string> }> {
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+const PRIORITY_NAMES: Record<string, number> = {
+  none: 0, "no priority": 0, urgent: 1, critical: 1, high: 2, medium: 3, normal: 3, low: 4,
+};
+
+function priorityValue(value: string | null | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return 0;
+  const v = String(value).trim().toLowerCase();
+  if (/^[0-4]$/.test(v)) return Number(v);
+  const hit = PRIORITY_NAMES[v];
+  if (hit === undefined) throw new ForgeHttpError(`unsupported priority "${value}": Linear accepts Urgent / High / Normal / Low (or 1-4)`, { status: 400, code: "bad_request" });
+  return hit;
+}
+
+async function stateIdOf(teamId: string, status: string, http: Http): Promise<string> {
+  const data = await gql<{ team: { states: { nodes: Obj[] } } }>(http,
+    "query States($id: String!) { team(id: $id) { states(first: 100) { nodes { id name } } } }", { id: teamId });
+  const rows = data.team?.states?.nodes || [];
+  const hit = rows.find((s) => String(s.name || "").toLowerCase() === status.trim().toLowerCase());
+  if (!hit?.id) {
+    const available = rows.map((s) => String(s.name || "")).filter(Boolean).join(", ");
+    throw new ForgeHttpError(`unknown Linear state "${status}"${available ? `; available: ${available}` : ""}`, { status: 400, code: "bad_request" });
+  }
+  return String(hit.id);
+}
+
+async function userIdOf(name: string, http: Http): Promise<string> {
+  const data = await gql<{ users: { nodes: Obj[] } }>(http,
+    "query Users { users(first: 250) { nodes { id name displayName email } } }");
+  const rows = data.users?.nodes || [];
+  const want = name.trim().toLowerCase();
+  const hit = rows.find((u) => [u.name, u.displayName, u.email].some((v) => String(v || "").toLowerCase() === want));
+  if (!hit?.id) throw new ForgeHttpError(`unknown Linear user "${name}"`, { status: 400, code: "bad_request" });
+  return String(hit.id);
+}
+
+async function labelIdsOf(teamId: string, names: string[], http: Http): Promise<string[]> {
+  const data = await gql<{ team: { labels: { nodes: Obj[] } } }>(http,
+    "query Labels($id: String!) { team(id: $id) { labels(first: 100) { nodes { id name } } } }", { id: teamId });
+  const rows = data.team?.labels?.nodes || [];
+  const ids: string[] = [];
+  const missing: string[] = [];
+  for (const n of names) {
+    const hit = rows.find((l) => String(l.name || "").toLowerCase() === n.toLowerCase());
+    if (hit?.id) ids.push(String(hit.id));
+    else missing.push(n);
+  }
+  if (missing.length) throw new ForgeHttpError(`unknown Linear label(s): ${missing.join(", ")}`, { status: 400, code: "bad_request" });
+  return ids;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const issueInput: Obj = { teamId: scope.id, title };
+  if (input.description !== undefined) issueInput.description = input.description;
+  if (input.status !== undefined) issueInput.stateId = await stateIdOf(scope.id, input.status, http);
+  if (input.assignees?.length) issueInput.assigneeId = await userIdOf(input.assignees[0], http);
+  if (input.labels?.length) issueInput.labelIds = await labelIdsOf(scope.id, input.labels, http);
+  if (input.priority !== undefined) issueInput.priority = priorityValue(input.priority);
+  const data = await gql<{ issueCreate: { success: boolean; issue: Obj } }>(http,
+    `mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
+    { input: issueInput });
+  if (!data.issueCreate?.success || !data.issueCreate.issue) throw new ForgeHttpError("Linear did not create the issue", { code: "server" });
+  return mapWorkItem(data.issueCreate.issue, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const input: Obj = {};
+  if (patch.title !== undefined) input.title = patch.title;
+  if (patch.description !== undefined) input.description = patch.description;
+  if (patch.status !== undefined) input.stateId = await stateIdOf(item.scope.id, patch.status, http);
+  if (patch.assignees !== undefined) input.assigneeId = patch.assignees.length ? await userIdOf(patch.assignees[0], http) : null;
+  if (patch.labels !== undefined) input.labelIds = await labelIdsOf(item.scope.id, patch.labels, http);
+  if (patch.priority !== undefined) input.priority = priorityValue(patch.priority);
+  if (!Object.keys(input).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const data = await gql<{ issueUpdate: { success: boolean; issue: Obj } }>(http,
+    `mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
+    { id: item.id, input });
+  if (!data.issueUpdate?.success || !data.issueUpdate.issue) throw new ForgeHttpError("Linear did not update the issue", { code: "server" });
+  return mapWorkItem(data.issueUpdate.issue, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const data = await gql<{ commentCreate: { success: boolean; comment: Obj } }>(http,
+    "mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id body createdAt updatedAt url user { name } } } }",
+    { input: { issueId: item.id, body: text } });
+  const c = data.commentCreate?.comment || {};
+  return { id: String(c.id || ""), author: String(obj(c.user).name || "") || undefined, body: String(c.body || text), bodyFormat: "markdown", createdAt: ts(c.createdAt) };
+}
+
+export async function archiveWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  const data = await gql<{ issueArchive: { success: boolean } }>(http,
+    "mutation Archive($id: String!) { issueArchive(id: $id) { success } }", { id: item.id });
+  if (!data.issueArchive?.success) throw new ForgeHttpError("Linear did not archive the issue", { code: "server" });
+}
+
+/** Resolve the UUIDs in issue.history into readable names (one metadata query per call). */async function names(http: Http): Promise<{ states: Map<string, string>; users: Map<string, string> }> {
   const data = await gql<{ workflowStates: { nodes: Obj[] }; users: { nodes: Obj[] } }>(http,
     "query Meta { workflowStates(first: 100) { nodes { id name } } users(first: 100) { nodes { id name } } }");
   const states = new Map<string, string>();

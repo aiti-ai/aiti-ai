@@ -9,7 +9,7 @@ import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import { adfToMarkdown, htmlToText } from "../../server/format.ts";
 import type {
   ForgeAccount, ForgeActivity, ForgeComment, ForgeWorkItem, ForgeWorkItemScope,
-  Http, Page, ProviderConfig, WICounts, WorkItemFilter,
+  Http, Page, ProviderConfig, WICounts, WorkItemCreateInput, WorkItemFilter, WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://your-domain.atlassian.net";
@@ -244,6 +244,105 @@ async function countJql(cfg: ProviderConfig, jql: string, http: Http): Promise<n
   }
   const data = await http.json<Obj>("/rest/api/2/search", { query: { jql, maxResults: 0, fields: "id" } });
   return typeof data.total === "number" ? data.total : 0;
+}
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+/** Plain text → Atlassian Document Format (Cloud v3 writes take ADF, DC v2 takes a string). */
+function adfOf(text: string): Obj {
+  const content = String(text).split(/\r?\n/).map((line) =>
+    line.trim()
+      ? { type: "paragraph", content: [{ type: "text", text: line }] }
+      : { type: "paragraph", content: [] },
+  );
+  return { type: "doc", version: 1, content: content.length ? content : [{ type: "paragraph", content: [] }] };
+}
+
+function richBody(cfg: ProviderConfig, text: string): unknown {
+  return editionOf(cfg) === "cloud" ? adfOf(text) : text;
+}
+
+async function assigneeField(cfg: ProviderConfig, name: string, http: Http): Promise<Obj> {
+  if (editionOf(cfg) !== "cloud") return { name };
+  const rows = await http.json<Obj[]>("/rest/api/3/user/search", { query: { query: name, maxResults: 50 } });
+  const want = name.trim().toLowerCase();
+  const hit = (Array.isArray(rows) ? rows : []).find((u) =>
+    [u.displayName, u.emailAddress, u.accountId].some((v) => String(v || "").toLowerCase() === want));
+  if (!hit?.accountId) throw new ForgeHttpError(`unknown Jira user "${name}"`, { status: 400, code: "bad_request" });
+  return { accountId: String(hit.accountId) };
+}
+
+async function transitionTo(cfg: ProviderConfig, key: string, status: string, http: Http): Promise<void> {
+  const base = editionOf(cfg) === "cloud" ? "/rest/api/3" : "/rest/api/2";
+  const data = await http.json<Obj>(`${base}/issue/${encodeURIComponent(key)}/transitions`);
+  const rows = Array.isArray(data.transitions) ? (data.transitions as Obj[]) : [];
+  const want = status.trim().toLowerCase();
+  const hit = rows.find((t) => {
+    const to = (t.to || {}) as Obj;
+    return String(to.name || "").toLowerCase() === want || String(t.name || "").toLowerCase() === want;
+  });
+  if (!hit?.id) {
+    const available = rows.map((t) => String(((t.to || {}) as Obj).name || t.name || "")).filter(Boolean).join(", ");
+    throw new ForgeHttpError(`unknown Jira transition "${status}"${available ? `; available: ${available}` : ""}`, { status: 400, code: "bad_request" });
+  }
+  await http.json<unknown>(`${base}/issue/${encodeURIComponent(key)}/transitions`, { method: "POST", body: { transition: { id: String(hit.id) } } });
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const base = editionOf(cfg) === "cloud" ? "/rest/api/3" : "/rest/api/2";
+  const fields: Obj = { project: { key: scope.id }, summary: title, issuetype: { name: input.type?.trim() || "Task" } };
+  if (input.description !== undefined) fields.description = richBody(cfg, input.description);
+  if (input.assignees?.length) fields.assignee = await assigneeField(cfg, input.assignees[0], http);
+  if (input.labels?.length) fields.labels = input.labels;
+  if (input.priority) fields.priority = { name: input.priority };
+  const created = await http.json<Obj>(`${base}/issue`, { method: "POST", body: { fields } });
+  const key = String(created.key || created.id || "");
+  if (!key) throw new ForgeHttpError("Jira did not return the created issue key", { code: "server" });
+  return getWorkItem(cfg, scope, key, http);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const base = editionOf(cfg) === "cloud" ? "/rest/api/3" : "/rest/api/2";
+  const fields: Obj = {};
+  if (patch.title !== undefined) fields.summary = patch.title;
+  if (patch.description !== undefined) fields.description = richBody(cfg, patch.description);
+  if (patch.labels !== undefined) fields.labels = patch.labels;
+  if (patch.assignees !== undefined) fields.assignee = patch.assignees.length ? await assigneeField(cfg, patch.assignees[0], http) : null;
+  if (patch.priority !== undefined) fields.priority = patch.priority === null ? null : { name: patch.priority };
+  if (Object.keys(fields).length) {
+    await http.json<unknown>(`${base}/issue/${encodeURIComponent(item.id)}`, { method: "PUT", body: { fields } });
+  }
+  if (patch.status !== undefined) await transitionTo(cfg, item.id, patch.status, http);
+  if (!Object.keys(fields).length && patch.status === undefined) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  return getWorkItem(cfg, item.scope, item.id, http);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const base = editionOf(cfg) === "cloud" ? "/rest/api/3" : "/rest/api/2";
+  const raw = await http.json<Obj>(`${base}/issue/${encodeURIComponent(item.id)}/comment`, {
+    method: "POST",
+    body: { body: richBody(cfg, text) },
+  });
+  return { id: String(raw.id || ""), author: named(raw.author), body: text, bodyFormat: "markdown", createdAt: ts(raw.created) };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  const base = editionOf(cfg) === "cloud" ? "/rest/api/3" : "/rest/api/2";
+  await http.json<unknown>(`${base}/issue/${encodeURIComponent(item.id)}`, { method: "DELETE" });
 }
 
 export async function validateBase(cfg: ProviderConfig, http = httpFor(cfg)): Promise<void> {

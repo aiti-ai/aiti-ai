@@ -1,8 +1,8 @@
 /** YouTrack provider entry (REST, issue-scoped work items, no code hosting). */
 import { DEFAULT_TEMPLATES, type ForgeProvider } from "../../server/contract.ts";
 import {
-  ACTIVITY_CATEGORIES, ALLOWED_HOSTS, DEFAULT_BASE_URL, getWorkItem, getUser, httpFor,
-  listActivities, listComments, listScopes, listWorkItems, validateBase,
+  ACTIVITY_CATEGORIES, ALLOWED_HOSTS, DEFAULT_BASE_URL, addWorkItemComment, createWorkItem, deleteWorkItem, getWorkItem, getUser, httpFor,
+  listActivities, listComments, listScopes, listWorkItems, updateWorkItem, validateBase,
 } from "./api.ts";
 
 void ACTIVITY_CATEGORIES; // exported for tests; the adapter owns its category list
@@ -21,6 +21,10 @@ export const youtrackProvider: ForgeProvider = {
       scope: "project",
       comments: true,
       activities: true,
+      create: true,
+      update: true,
+      comment: true,
+      delete: true,
       filters: [
         { key: "keyword", kind: "text", label: "Query / keyword" },
         { key: "state", kind: "multi", label: "State", options: [
@@ -50,6 +54,10 @@ export const youtrackProvider: ForgeProvider = {
     get: (cfg, http, scope, id) => getWorkItem(cfg, scope, id, http),
     comments: (cfg, http, item) => listComments(cfg, item, http),
     activities: (cfg, http, item) => listActivities(cfg, item, http),
+    create: (cfg, http, scope, input) => createWorkItem(cfg, scope, input, http),
+    update: (cfg, http, item, patch) => updateWorkItem(cfg, item, patch, http),
+    addComment: (cfg, http, item, body) => addWorkItemComment(cfg, item, body, http),
+    delete: (cfg, http, item) => deleteWorkItem(cfg, item, http),
   },
 
   web: { workItem: (item) => item.webUrl || null },

@@ -214,3 +214,27 @@ test("bitbucket: a missing account email fails before hitting the network", asyn
   const http = { async req() { throw new Error("should not be called"); }, async json() { throw new Error("should not be called"); } };
   await assert.rejects(() => bb.getUser({ token: "t" }, http), /Atlassian account email/);
 });
+
+test("bitbucket: issue writes use POST / PUT / comments / DELETE", async () => {
+  const http = fakeHttp({
+    "/repositories/o/r/issues": { id: 8, title: "New", state: "open", content: { raw: "b" } },
+    "/repositories/o/r/issues/8": { id: 8, title: "Renamed", state: "resolved", content: { raw: "b" } },
+    "/repositories/o/r/issues/8/comments": { id: 2, content: { raw: "hi" }, user: { display_name: "alice" } },
+  });
+  const cfg = { username: "me@example.com", token: "t" };
+  const scope = { kind: "repo", id: "o/r", label: "o/r" };
+  const created = await bb.createWorkItem(cfg, scope, { title: "New", description: "b", status: "open" }, http);
+  assert.equal(created.key, "8");
+  assert.equal(http.calls[0].opts.method, "POST");
+  assert.equal(http.calls[0].opts.body.content.raw, "b");
+
+  const item = { ...created, scope };
+  const updated = await bb.updateWorkItem(cfg, item, { status: "closed" }, http);
+  assert.equal(updated.state, "closed");
+  assert.equal(http.calls[1].opts.body.state, "resolved");
+
+  const c = await bb.addWorkItemComment(cfg, item, "hi", http);
+  assert.equal(c.body, "hi");
+  await bb.deleteWorkItem(cfg, item, http);
+  assert.ok(http.calls.some((c) => c.path === "/repositories/o/r/issues/8" && c.opts?.method === "DELETE"));
+});
