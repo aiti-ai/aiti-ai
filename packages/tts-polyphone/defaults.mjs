@@ -333,6 +333,22 @@ export const DEFAULT_RULES = [
     regex: true,
     note: "zhuang4 — building measure word",
   },
+
+  // ── brand names ───────────────────────────────────────────────────────────────
+  {
+    // aiti reads a-ti (啊替). The leading ASCII letter is captured and put back, and // cjk-ok
+    // the trailing side is a lookahead, so English words ("waiting") never match.
+    from: "(^|[^A-Za-z])aiti(?=[^A-Za-z]|$)",
+    to: "$1啊替",
+    regex: true,
+    note: "brand name; reads a-ti",
+  },
+  {
+    from: "(^|[^A-Za-z])AITI(?=[^A-Za-z]|$)",
+    to: "$1啊替",
+    regex: true,
+    note: "brand name (uppercase); reads a-ti",
+  },
 ];
 
 /**

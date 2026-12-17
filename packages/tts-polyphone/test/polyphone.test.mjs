@@ -70,6 +70,13 @@ test("applyPolyphone: defaults on by default, off with useDefaults:false", () =>
 
 // ---- DEFAULT_RULES positives/negatives -------------------------------------
 
+test("defaults: brand name aiti reads 啊替 without touching English words", () => {
+  assert.equal(applyPolyphone("aiti 是品牌名"), "啊替 是品牌名");
+  assert.equal(applyPolyphone("aiti-ai 与 aiti.pw"), "啊替-ai 与 啊替.pw");
+  assert.equal(applyPolyphone("waiting for aiti"), "waiting for 啊替");
+  assert.equal(applyPolyphone("AITI"), "啊替");
+});
+
 test("defaults: 行 hang2 context rules hit counts and line refs", () => {
   assert.equal(applyPolyphone("一行代码快速演示"), "一航代码快速演示");
   assert.equal(applyPolyphone("每行文本都检查"), "每航文本都检查");
