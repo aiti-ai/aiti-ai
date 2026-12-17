@@ -788,27 +788,39 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
   // reverse converter can rebuild ```<lang> fences. MdCode paragraphs are emitted
   // line by line; a block starts when the previous paragraph was not code.
   if (codeLangs.length && bodyRoot) {
-    const { Paragraph } = await import("docx");
+    const { Paragraph, TextRun } = await import("docx");
     let blockIndex = 0;
     let currentStyle = "";
     let prevCode = false;
+    const adjacentBlocks: number[] = [];
     for (let i = 0; i < bodyRoot.length; i++) {
       const p: any = bodyRoot[i];
       const isCode = p?.options?.style === "MdCode";
-      if (isCode && !prevCode) {
-        const first = paragraphText(p).trim();
-        // Adjacent blocks without a separator: match the first code line.
-        while (blockIndex < codeBlocks.length - 1
-          && (codeBlocks[blockIndex].code.split("\n")[0] || "").trim() !== first
-          && (codeBlocks[blockIndex].code.split("\n")[0] || "").trim() !== "") blockIndex++;
-        currentStyle = codeBlocks[blockIndex]?.lang ? codeStyleId(codeBlocks[blockIndex].lang) : "";
-        blockIndex++;
+      if (isCode) {
+        // A block starts at the first MdCode paragraph, or when the paragraph text
+        // matches the first non-empty line of the next expected block (two blocks can
+        // be adjacent once separator paragraphs are collapsed). Multi-line blocks such
+        // as the YAML frontmatter are one paragraph with line breaks, so compare with
+        // startsWith instead of equality.
+        const expected = (codeBlocks[blockIndex]?.code.split("\n").find((l) => l.trim()) || "").trim();
+        const text = paragraphText(p).trim();
+        if (!prevCode || (expected && text.startsWith(expected))) {
+          // Two code blocks with no paragraph between them would be merged by the
+          // importer's `pre:separator` style mapping; remember to split them.
+          if (prevCode && blockIndex > 0) adjacentBlocks.push(i);
+          currentStyle = codeBlocks[blockIndex]?.lang ? codeStyleId(codeBlocks[blockIndex].lang) : "";
+          blockIndex++;
+        }
       }
       prevCode = isCode;
       if (isCode && currentStyle) {
         const kids = ((p.root || []) as any[]).filter((c: any) => c?.rootKey !== "w:pPr");
         bodyRoot[i] = new Paragraph({ style: currentStyle, children: kids });
       }
+    }
+    // Zero-width separator: invisible in Word, removed by the reverse converter.
+    for (const at of adjacentBlocks.reverse()) {
+      bodyRoot.splice(at, 0, new Paragraph({ children: [new TextRun("\u200b")] }));
     }
   }
 

@@ -133,6 +133,10 @@ export function cleanupMarkdown(markdown: string): string {
         ? "$$" + block.replace(/\\\\/g, "\\") + "$$"
         : "$" + String(inline).replace(/\\\\/g, "\\") + "$")).join("");
   }
+  // Failed images come back as literal, escaped markdown: keep them usable.
+  md = md.replace(/\\\[!([^\]]*)\\\]\(([^)\s]+)\)/g, "![$1]($2)");
+  // Zero-width separator paragraphs between adjacent code blocks.
+  md = md.replace(/^\u200b+$/gm, "");
   // Word task-list symbols (converted from w:sym): ☑ / ☐ -> GFM checkboxes.
   md = md.replace(/☑\s?/g, "[x] ").replace(/☐\s?/g, "[ ] ");
   // Nested emphasis from Word's double bold/italic runs: ****x**** -> **x**
