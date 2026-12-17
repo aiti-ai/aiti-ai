@@ -2375,9 +2375,14 @@ export function EditorApp(props: Record<string, any>) {
       const target = String(imp.targetPath || "").trim();
       if (!/\.md$/i.test(target)) throw new Error(t("目标文件必须以 .md 结尾"));
       const cut = Math.max(target.lastIndexOf("/"), target.lastIndexOf("\\"));
-      const dir = cut >= 0 ? target.slice(0, cut) : ".";
+      // A bare file name lands in the directory of the file the import started from.
+      const dir = cut >= 0 ? target.slice(0, cut)
+        : (filePath.slice(0, Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"))) || ".");
       const stem = (target.slice(cut + 1) || "import").replace(/\.md$/i, "");
       const assetDir = stem + ".assets";
+      // Never clobber an existing document silently (assets are covered by the same answer).
+      const stat = await api("/stat?filePath=" + encodeURIComponent(target)).then((r) => r.json()).catch(() => null);
+      if (stat && stat.ok && !(await uiConfirm({ message: t("目标文件已存在：\n{p}\n覆盖？", { p: target }), danger: true }))) return;
       const markdown = imp.markdown.split(imp.imageDir + "/").join(assetDir + "/");
       for (const img of imp.images) {
         const r = await api("/save-binary", {
@@ -2407,7 +2412,10 @@ export function EditorApp(props: Record<string, any>) {
     const ctx = getCtx();
     if (typeof ctx?.appendText !== "function") { showToast("err", t("当前窗口不支持发送到聊天输入框")); return; }
     const instruction = t("请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。");
-    ctx.appendText(instruction + "\n\n```markdown\n" + imp.markdown + "\n```\n");
+    // Outer fence must outlast any backtick run inside the document (CommonMark rule).
+    const longest = [...imp.markdown.matchAll(/^ {0,3}(`+)/gm)].reduce((n, m) => Math.max(n, m[1].length), 2);
+    const fence = "`".repeat(Math.max(3, longest + 1));
+    ctx.appendText(instruction + "\n\n" + fence + "markdown\n" + imp.markdown + "\n" + fence + "\n");
     setImportWord(null);
     showToast("ok", t("已发送到聊天输入框"));
   }
