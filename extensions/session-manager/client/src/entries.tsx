@@ -478,7 +478,7 @@ export function SidebarSessionsMenu(props: {
             <path d="M13 8H7" />
             <path d="M17 12H7" />
           </svg>
-          {t("sm.openAll")}
+          {t("sm.openActive")}
         </button>
         <button
           onClick={() => { props.onClose(); setPendingArchived(true); panelOpen.onOpen(); }}
