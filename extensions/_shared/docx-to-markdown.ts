@@ -19,6 +19,7 @@ import mammoth from "mammoth";
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
 import JSZip from "jszip";
+import { ommlToLatex } from "./omml-to-latex.ts";
 
 export interface DocxImage {
   /** Suggested file name (extension from the content type). */
@@ -83,8 +84,12 @@ function defaultStyleMap(): string[] {
 
 /** Turndown needs a real <pre><code> block: mammoth writes code lines as <br> inside a bare <pre>. */
 export function fixPreBlocks(html: string): string {
-  return String(html || "").replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_m, inner: string) => {
-    const lang = (String(inner).match(/<code[^>]*class=["'][^"']*language-([\w-]+)/i) || [])[1] || "";
+  return String(html || "").replace(/<pre\b([^>]*)>([\s\S]*?)<\/pre>/gi, (_m, attrs: string, inner: string) => {
+    // Named code styles arrive as <pre class="lang-java"> (style map); fenced code
+    // from other sources keeps the language on the inner <code>.
+    const cls = (String(attrs).match(/class=["']([^"']*)["']/i) || [])[1] || "";
+    const lang = (cls.match(/(?:^|\s)lang-([\w.+-]+)/) || [])[1]
+      || (String(inner).match(/<code[^>]*class=["'][^"']*language-([\w-]+)/i) || [])[1] || "";
     const text = String(inner).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
     return "<pre><code" + (lang ? " class=\"language-" + lang + "\"" : "") + ">" + text + "</code></pre>";
   });
@@ -120,6 +125,16 @@ export function cleanupMarkdown(markdown: string): string {
   md = md.replace(/^[ \t]+$/gm, "");
   // Uniform list markers (turndown pads them to align with "1. ").
   md = md.replace(/^(\s*)- {1,3}/gm, "$1- ").replace(/^(\s*)(\d+)\. {1,3}/gm, "$1$2. ");
+  // Turndown escapes backslashes in text; LaTeX commands inside math need a single one.
+  {
+    const parts = md.split(/(^`{3,}[\s\S]*?^`{3,}$)/m);
+    md = parts.map((part, i) => i % 2 ? part : part.replace(/\$\$([\s\S]*?)\$\$|\$([^$\n]+?)\$/g,
+      (_m, block: string | undefined, inline: string | undefined) => block !== undefined
+        ? "$$" + block.replace(/\\\\/g, "\\") + "$$"
+        : "$" + String(inline).replace(/\\\\/g, "\\") + "$")).join("");
+  }
+  // Word task-list symbols (converted from w:sym): ☑ / ☐ -> GFM checkboxes.
+  md = md.replace(/☑\s?/g, "[x] ").replace(/☐\s?/g, "[ ] ");
   // Nested emphasis from Word's double bold/italic runs: ****x**** -> **x**
   md = md.replace(/\*\*\*\*([^*\n]+?)\*\*\*\*/g, "**$1**");
   // Heading-line escapes are redundant after "## ": "## 1\. Title" -> "## 1. Title"
@@ -135,19 +150,67 @@ export function cleanupMarkdown(markdown: string): string {
   return md;
 }
 
-/** Count equations and text boxes in the package (mammoth drops them). */
-export async function inspectDocxXml(input: Uint8Array): Promise<{ equations: number; textBoxes: number }> {
-  try {
-    const zip = await JSZip.loadAsync(input);
-    const doc = zip.file("word/document.xml");
-    const xml = doc ? await doc.async("string") : "";
-    return {
-      equations: (xml.match(/<m:oMath[\s>]/g) || []).length,
-      textBoxes: (xml.match(/<w:txbxContent\b/g) || []).length,
-    };
-  } catch {
-    return { equations: 0, textBoxes: 0 };
-  }
+function escapeXml(text: string): string {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export interface PreparedDocx {
+  bytes: Uint8Array;
+  warnings: string[];
+  /** Language suffixes found in named code styles (MdCode-<lang>). */
+  codeLangs: string[];
+}
+
+/**
+ * Rewrite `word/document.xml` before mammoth:
+ *   - `w:sym` characters mammoth cannot map (e.g. ☑ in MS Gothic) → plain text;
+ *   - OMML equations → LaTeX text (mammoth drops OMML entirely);
+ *   - collect `MdCode-<lang>` named styles so the caller can build a style map.
+ * Returns the original bytes when nothing changed (no needless re-zip).
+ */
+export async function prepareDocx(input: Uint8Array): Promise<PreparedDocx> {
+  const warnings: string[] = [];
+  const codeLangs: string[] = [];
+  let zip: JSZip;
+  try { zip = await JSZip.loadAsync(input); } catch { return { bytes: input, warnings, codeLangs }; }
+  const docFile = zip.file("word/document.xml");
+  const stylesFile = zip.file("word/styles.xml");
+  const docXml = docFile ? await docFile.async("string") : "";
+  const stylesXml = stylesFile ? await stylesFile.async("string") : "";
+  for (const m of stylesXml.matchAll(/w:styleId="MdCode-([A-Za-z0-9_+.#-]+)"/g)) codeLangs.push(m[1]);
+
+  let out = docXml;
+  let symbols = 0;
+  out = out.replace(/<w:sym\b[^>]*w:char="([0-9A-Fa-f]+)"[^>]*\/>/g, (whole, hex: string) => {
+    if (/^F0/i.test(hex)) return whole; // private-use dingbats: mammoth maps those itself
+    const n = parseInt(hex, 16);
+    if (!Number.isFinite(n) || n > 0x10ffff) return whole;
+    symbols++;
+    return '<w:t xml:space="preserve">' + escapeXml(String.fromCodePoint(n)) + "</w:t>";
+  });
+
+  let equations = 0;
+  let failed = 0;
+  const convertMath = (re: RegExp, display: boolean) => {
+    out = out.replace(re, (whole) => {
+      equations++;
+      const { latex } = ommlToLatex(whole);
+      if (!latex.trim()) { failed++; return whole; }
+      const text = display ? "$$ " + latex + " $$" : "$" + latex + "$";
+      return '<w:r><w:t xml:space="preserve">' + escapeXml(text) + "</w:t></w:r>";
+    });
+  };
+  convertMath(/<m:oMathPara\b[\s\S]*?<\/m:oMathPara>/g, true);
+  convertMath(/<m:oMath\b[\s\S]*?<\/m:oMath>/g, false);
+
+  if (equations > 0) warnings.push(equations + " equation(s) converted to LaTeX" + (failed ? " (" + failed + " left as-is)" : ""));
+  const textBoxes = (docXml.match(/<w:txbxContent\b/g) || []).length;
+  if (textBoxes > 0) warnings.push(textBoxes + " text box(es) may lose their content or position");
+  if (symbols > 0) warnings.push(symbols + " symbol(s) converted to text");
+
+  if (out === docXml) return { bytes: input, warnings, codeLangs };
+  zip.file("word/document.xml", out);
+  return { bytes: await zip.generateAsync({ type: "uint8array" }), warnings, codeLangs };
 }
 
 function isNodeRuntime(): boolean {
@@ -165,10 +228,17 @@ export async function docxToMarkdown(input: ArrayBuffer | Uint8Array, opts: Docx
   const images: DocxImage[] = [];
   const warnings: string[] = [];
 
+  const prepared = await prepareDocx(bytes);
+  for (const w of prepared.warnings) if (!warnings.includes(w)) warnings.push(w);
+  const preparedBytes = prepared.bytes;
   const source = isNodeRuntime()
-    ? { buffer: Buffer.from(bytes) }
-    : { arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
-  const styleMap = [...defaultStyleMap(), ...(opts.styleMap || [])];
+    ? { buffer: Buffer.from(preparedBytes) }
+    : { arrayBuffer: preparedBytes.buffer.slice(preparedBytes.byteOffset, preparedBytes.byteOffset + preparedBytes.byteLength) };
+  const styleMap = [
+    ...defaultStyleMap(),
+    ...prepared.codeLangs.map((lang) => "p[style-name='MdCode-" + lang + "'] => pre.lang-" + lang + ":separator('\\n')"),
+    ...(opts.styleMap || []),
+  ];
 
   const html = await mammoth.convertToHtml(source as never, {
     styleMap,
@@ -185,10 +255,6 @@ export async function docxToMarkdown(input: ArrayBuffer | Uint8Array, opts: Docx
     }),
   });
   for (const msg of html.messages || []) if (!warnings.includes(msg.message)) warnings.push(msg.message);
-
-  const xmlStats = await inspectDocxXml(bytes);
-  if (xmlStats.equations > 0) warnings.push(xmlStats.equations + " equation(s) (OMML) cannot be converted automatically; use the AI cleanup to restore them as LaTeX");
-  if (xmlStats.textBoxes > 0) warnings.push(xmlStats.textBoxes + " text box(es) may lose their content or position");
 
   const td = new TurndownService({
     headingStyle: "atx",

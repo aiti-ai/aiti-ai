@@ -1,1 +1,1 @@
-["install-soffice", "install-ocr"]
+["install-soffice", "install-ocr", "docx-roundtrip"]

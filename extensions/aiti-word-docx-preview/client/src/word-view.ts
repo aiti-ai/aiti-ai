@@ -227,6 +227,17 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
   menuItem("导出 HTML", exportHtml);
   menuItem("导出 PDF", exportPdf);
   menuItem("导出 Markdown", exportMarkdown);
+  // AI repair: the docx is @-mentioned; the converted Markdown is inline (this view has no
+  // server route to persist a second file, and the inline text is what the AI edits).
+  menuItem("导出 Markdown 并 AI 修复", async () => {
+    if (!docxBytes) throw new Error("文档尚未加载完成");
+    const { docxToMarkdown } = await import("@aiti-ai/ext-shared/docx-to-markdown");
+    const r = await docxToMarkdown(docxBytes, { imageDir: "images" });
+    const append = (host as any).appendText;
+    if (typeof append !== "function") throw new Error("当前窗口不支持发送到聊天输入框");
+    const prompt = "对比修复：下面是由 @ 的 Word 文档导出的 Markdown。按 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）检查标题层级、表格、列表、脚注、公式（OMML → LaTeX）和代码块语言；不要改动事实内容，只输出修复后的 Markdown。";
+    append("@" + ctx.filePath + "\n" + prompt + "\n\n" + r.markdown + "\n");
+  });
   exportBtn.addEventListener("click", () => {
     if (exportMenu.style.display === "block") { closeMenu(); return; }
     exportMenu.style.display = "block";
