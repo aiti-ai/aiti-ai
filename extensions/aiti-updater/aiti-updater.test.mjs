@@ -536,6 +536,25 @@ function clearSandboxLock() {
   fs.rmSync(path.join(sandbox, ".svc-assistant", "lock.json"), { force: true });
 }
 
+// ---- stale lock cleanup: one leftover lock must not block every future launch ----
+const { staleLockReason, LOCK_DEAD_GRACE_MS, LOCK_STALE_MS } = mod;
+
+test("staleLockReason: dead owner is cleared after the grace, live owner is kept", () => {
+  const now = 1_800_000_000_000;
+  const iso = (ms) => new Date(ms).toISOString();
+  // dead pid, old lock (the real case: a crashed prefetch left pid 1299123 for days)
+  assert.match(staleLockReason({ pid: 4242, phase: "PREFETCH", ts: iso(now - 3 * 24 * 3600_000) }, { now, pidAlive: () => false }) || "", /pid 4242 is gone/);
+  // dead pid but fresh: handoff window, keep the grace
+  assert.equal(staleLockReason({ pid: 4242 }, { now, mtimeMs: now - 1000, pidAlive: () => false }), null);
+  assert.equal(staleLockReason({ pid: 4242 }, { now, mtimeMs: now - LOCK_DEAD_GRACE_MS - 1, pidAlive: () => false }) !== null, true);
+  // live pid: a slow prefetch legitimately holds the lock for many minutes
+  assert.equal(staleLockReason({ pid: 4242, phase: "PREFETCH", ts: iso(now - 3600_000) }, { now, pidAlive: () => true }), null);
+  // no owner pid at all: only age decides
+  assert.match(staleLockReason({ phase: "SWAP" }, { now, mtimeMs: now - LOCK_STALE_MS - 1 }) || "", /no owner pid/);
+  assert.equal(staleLockReason({ phase: "SWAP" }, { now, mtimeMs: now - 5000 }), null);
+  assert.equal(staleLockReason(null, { now }), null);
+});
+
 // ============================================================================
 // Version compare + env routes (§§11.2/11.6)
 // ============================================================================

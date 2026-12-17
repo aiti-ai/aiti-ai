@@ -965,6 +965,49 @@ export async function readLockAsync(): Promise<LockShape | null> {
   }
 }
 
+/** An ownerless lock older than this is garbage. */
+export const LOCK_STALE_MS = 10 * 60_000;
+/** Grace before a dead-pid lock is cleared: the st core hands off between
+ *  processes (prefetch → assistant) and the next owner may not have rewritten
+ *  the lock yet. */
+export const LOCK_DEAD_GRACE_MS = 60_000;
+
+export function pidIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    // EPERM = the process exists but belongs to someone else: still alive.
+    return (e as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+/** Why a lock file may be cleared before a launch, or null when it must be kept.
+ *  The st core refuses to start while ANY lock exists, so one leftover lock from
+ *  a crashed run blocked every future launch forever (a lock without a port was
+ *  never cleared: the /launch cleanup only handled once-live assistants).
+ *  A LIVE pid is never cleared — a slow prefetch legitimately holds the lock for
+ *  many minutes; only a really gone owner or an ancient ownerless lock is. */
+export function staleLockReason(
+  lock: LockShape | null,
+  opts: { now?: number; mtimeMs?: number; pidAlive?: (pid: number) => boolean } = {},
+): string | null {
+  if (!lock) return null;
+  const now = opts.now ?? Date.now();
+  const mtime = Number(opts.mtimeMs);
+  const ts = Date.parse(String(lock.ts ?? ""));
+  const age = now - (Number.isFinite(mtime) ? mtime : Number.isFinite(ts) ? ts : now);
+  const ageText = age >= 60_000 ? `${Math.round(age / 60_000)} min` : `${Math.max(0, Math.round(age / 1000))}s`;
+  const pid = Number(lock.pid);
+  if (Number.isInteger(pid) && pid > 0) {
+    const alive = (opts.pidAlive ?? pidIsAlive)(pid);
+    if (!alive && age > LOCK_DEAD_GRACE_MS) return `owner pid ${pid} is gone (lock ${ageText} old)`;
+    return null;
+  }
+  if (age > LOCK_STALE_MS) return `no owner pid and lock is ${ageText} old`;
+  return null;
+}
+
 /** Is the lock's assistant still running? Used to avoid re-opening a boot-log watcher on a
  *  leftover lock of a stopped assistant. EPERM counts as alive (pid exists, other owner);
  *  a lock without a pid cannot be judged, so it passes. */
@@ -3039,6 +3082,17 @@ const ext = {
           });
         };
         const existing = readLock();
+        if (existing && !existing.port) {
+          // A lock without a port is either a booting/prefetching assistant (live
+          // pid → keep it) or garbage from a crashed run. The st core refuses to
+          // start while ANY lock file exists, so garbage would block launches
+          // forever (the port-based cleanup below never saw it).
+          const mtimeMs = (() => { try { return statSync(join(svcAssistDir(), "lock.json")).mtimeMs; } catch { return undefined; } })();
+          const reason = staleLockReason(existing, { mtimeMs });
+          if (reason) {
+            try { unlinkSync(join(svcAssistDir(), "lock.json")); console.warn(`[aiti-updater] cleared stale lock: ${reason}`); } catch { /* best effort */ }
+          }
+        }
         if (existing?.port) {
           const alive = await fetch(`http://127.0.0.1:${existing.port}/`, { signal: AbortSignal.timeout(1500) })
             .then((r) => r.status < 500).catch(() => false);
