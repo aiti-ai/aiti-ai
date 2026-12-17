@@ -15,16 +15,17 @@ HTML deck ⇄ PowerPoint, inside pi-web.
 
 ## Requirements
 
-This extension is a UI over the `ppt-deck` toolkit. It looks for the toolkit in
+This extension is a UI over the `ppt-deck` toolkit, published as
+`@aiti-ai/ppt-deck` and declared as a dependency. At runtime it is looked up in
 this order:
 
-1. `AITI_PPT_SKILL_DIR` (environment variable)
-2. `<cwd>/skills/ppt-deck` (running inside the aiti-ai checkout)
-3. `~/.pi/agent/skills/ppt-deck` (installed skill)
+1. `AITI_PPT_SKILL_DIR` (environment variable, explicit override)
+2. `node_modules/@aiti-ai/ppt-deck` (the declared dependency)
+3. `<cwd>/skills/ppt-deck` (running inside the aiti-ai checkout)
+4. `~/.pi/agent/skills/ppt-deck` (installed skill)
 
-Install the toolkit there and run `npm install` inside it once. Video export
-additionally needs Video Studio, and TTS/ASR use the `aiti-ai-speek` /
-`aiti-ai-input` services when available.
+Video export additionally needs Video Studio, and TTS/ASR use the
+`aiti-ai-speek` / `aiti-ai-input` services when available.
 
 ## Install
 
