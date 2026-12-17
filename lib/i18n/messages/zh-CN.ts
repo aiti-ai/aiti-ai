@@ -974,6 +974,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.delayedSendCancel": "取消",
     "chat.delayedSendInvalid": "请选择未来的时间",
     "chat.delayedSendPlanName": "延迟发送 · {text}",
+    "chat.delayedSendPlanNameRepeat": "循环发送 · {text}",
     "chat.delayedSendCreated": "已创建定时发送任务，将于 {time} 发送",
     "chat.delayedSendViewTasks": "在「任务」页查看",
     "chat.delayedSendFailed": "定时发送创建失败：{error}",
