@@ -3,7 +3,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assembleDiffText, buildCommitPrompt, excerptAgentsMd, parseCommitText, resolveCommitPromptLang, sanitizeCommitInput, sanitizePath, splitDiffOutput } from "./ai-commit.ts";
+import { assembleDiffText, buildCommitPrompt, excerptAgentsMd, parseCommitText, resolveCommitPromptLang, sanitizeCommitInput, sanitizePath, splitDiffOutput, stripLeadingWorkItemRefs } from "./ai-commit.ts";
 
 const baseInput = () => ({
   cwd: "/repo",
@@ -166,6 +166,28 @@ test("sanitize：长 AGENTS.md 被节选后再入 prompt", () => {
   const s = sanitizeCommitInput({ cwd: "/repo", files: [], agentsMds, recentSubjects: [] });
   assert.ok(s.agentsMds[0].content.includes("提交前跑门禁"));
   assert.ok(new TextEncoder().encode(s.agentsMds[0].content).length <= 6 * 1024 + 128);
+});
+
+test("recentSubjects：剥掉开头的工作项引用（避免模型照抄旧工作项号）", () => {
+  assert.equal(stripLeadingWorkItemRefs("#CEXP-6969 【DPP】路由过滤"), "【DPP】路由过滤");
+  assert.equal(stripLeadingWorkItemRefs("CEXP-6969 路由过滤"), "路由过滤");
+  assert.equal(stripLeadingWorkItemRefs("[CEXP-6969] 路由过滤"), "路由过滤");
+  assert.equal(stripLeadingWorkItemRefs("#123 fix login"), "fix login");
+  assert.equal(stripLeadingWorkItemRefs("#123 #456 fix login"), "fix login");
+  assert.equal(stripLeadingWorkItemRefs("fix(a): 修越界"), "fix(a): 修越界");
+  assert.equal(stripLeadingWorkItemRefs("#CEXP-6969"), "");
+  const s = sanitizeCommitInput({
+    cwd: "/repo",
+    files: [],
+    agentsMds: [],
+    recentSubjects: ["#CEXP-6969 【DPP】路由过滤", "#CEXP-6969"],
+  });
+  assert.deepEqual(s.recentSubjects, ["【DPP】路由过滤"]);
+});
+
+test("prompt：明确约束不得照抄最近提交里的工作项号", () => {
+  assert.ok(buildCommitPrompt(baseInput(), "zh").includes("仅当你确认该编号与本次 diff 强相关"));
+  assert.ok(buildCommitPrompt(baseInput(), "en").includes("strongly related to this diff"));
 });
 
 test("parse：裸文本直通", () => {
