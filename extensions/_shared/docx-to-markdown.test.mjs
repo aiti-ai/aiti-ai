@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import JSZip from "jszip";
 
-const { unwrapCellParagraphs, promoteTableHeader, cleanupMarkdown, inspectDocxXml, fixPreBlocks } = await import("./docx-to-markdown.ts");
+const { unwrapCellParagraphs, promoteTableHeader, cleanupMarkdown, prepareDocx, fixPreBlocks } = await import("./docx-to-markdown.ts");
 
 test("unwrapCellParagraphs removes <p> inside table cells only", () => {
   const html = "<table><tr><td><p>A</p></td><th><p>B</p></th></tr></table><p>outside</p>";
@@ -45,15 +45,32 @@ test("cleanupMarkdown normalizes padded list markers", () => {
   assert.equal(out, "- 一\n1. 二\n    - 三");
 });
 
-test("inspectDocxXml counts equations and text boxes", async () => {
+test("prepareDocx converts symbols and equations and collects code styles", async () => {
   const zip = new JSZip();
-  zip.file("word/document.xml", "<w:document><m:oMath>x</m:oMath><m:oMath>y</m:oMath><w:txbxContent/></w:document>");
-  const bytes = new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
-  assert.deepEqual(await inspectDocxXml(bytes), { equations: 2, textBoxes: 1 });
+  zip.file("word/document.xml",
+    '<w:document><w:body><w:p><w:r><w:sym w:font="MS Gothic" w:char="2611"/></w:r></w:p>'
+    + "<w:p><m:oMath><m:r><m:t>E=mc</m:t></m:r></m:oMath></w:p></w:body></w:document>");
+  zip.file("word/styles.xml", '<w:styles><w:style w:type="paragraph" w:styleId="MdCode-java"/></w:styles>');
+  const prepared = await prepareDocx(new Uint8Array(await zip.generateAsync({ type: "uint8array" })));
+  assert.deepEqual(prepared.codeLangs, ["java"]);
+  const out = await JSZip.loadAsync(prepared.bytes);
+  const xml = await out.file("word/document.xml").async("string");
+  assert.match(xml, /☑/);
+  assert.match(xml, /\$E=mc\$/);
+  assert.ok(prepared.warnings.some((w) => /equation/.test(w)));
 });
 
-test("inspectDocxXml is defensive on non-zip input", async () => {
-  assert.deepEqual(await inspectDocxXml(new Uint8Array([1, 2, 3])), { equations: 0, textBoxes: 0 });
+test("prepareDocx returns the original bytes when nothing changed", async () => {
+  const zip = new JSZip();
+  zip.file("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>plain</w:t></w:r></w:p></w:body></w:document>");
+  const bytes = new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
+  const prepared = await prepareDocx(bytes);
+  assert.equal(prepared.bytes, bytes);
+});
+
+test("prepareDocx is defensive on non-zip input", async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  assert.equal((await prepareDocx(bytes)).bytes, bytes);
 });
 
 test("fixPreBlocks turns <br> code lines into a real fenced-code source", () => {
@@ -74,4 +91,9 @@ test("cleanupMarkdown lifts a leading plain fence that looks like YAML", () => {
   assert.equal(cleanupMarkdown("# T\n\n```\ntitle: x\nauthor: y\n```\n\nbody"), "---\ntitle: x\nauthor: y\n---\n\n# T\n\nbody");
   // Not YAML: braces or no key lines -> untouched.
   assert.equal(cleanupMarkdown("```\n{\"a\":1}\n```\n"), "```\n{\"a\":1}\n```\n");
+});
+
+test("cleanupMarkdown restores single backslashes inside math", () => {
+  assert.equal(cleanupMarkdown("$\\\\frac{a}{b}$"), "$\\frac{a}{b}$");
+  assert.equal(cleanupMarkdown("```\n$a \\\\to b$\n```"), "```\n$a \\\\to b$\n```");
 });

@@ -8,7 +8,7 @@ import test from "node:test";
 
 const {
   splitFrontmatter, frontmatterToYamlFence, sniffImageType, resolveImageHref,
-  normalizeHtmlForDocx, normalizeSvgSize, isSvgPayload, decodeEntities, planTableOfContents, fencedCodeRanges, extractLeadingTitle, normalizeCssColor,
+  normalizeHtmlForDocx, normalizeSvgSize, isSvgPayload, decodeEntities, planTableOfContents, fencedCodeRanges, extractLeadingTitle, normalizeCssColor, taskMarkersToSymbols,
 } = await import("./export-docx.ts");
 
 test("splitFrontmatter keeps metadata, body and the raw block", () => {
@@ -190,4 +190,10 @@ test("normalizeHtmlForDocx leaves fenced and inline code untouched", () => {
   const out = normalizeHtmlForDocx("```html\n<b>x</b>\n```\n\nuse `<i>y</i>`");
   assert.match(out, /<b>x<\/b>/);
   assert.match(out, /<i>y<\/i>/);
+});
+
+test("taskMarkersToSymbols keeps checkboxes as text and skips code", () => {
+  assert.equal(taskMarkersToSymbols("- [x] done\n- [ ] todo"), "- ☑ done\n- ☐ todo");
+  assert.equal(taskMarkersToSymbols("- [x] 1. numbered"), "- ☑ 1. numbered");
+  assert.equal(taskMarkersToSymbols("```\n- [x] code\n```"), "```\n- [x] code\n```");
 });

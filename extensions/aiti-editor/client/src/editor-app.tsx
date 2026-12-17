@@ -76,6 +76,10 @@ interface ImportWordState {
   images: Array<{ name: string; bytes: Uint8Array; contentType: string }>;
   warnings: string[];
   targetPath: string;
+  /** Original .docx bytes (saved as <stem>.source.docx when AI repair is requested). */
+  sourceBytes: Uint8Array;
+  /** Default off: hand both files to the AI after saving. */
+  aiRepair: boolean;
 }
 
 /** Base64 for the binary save route (chunked: a spread over the whole file overflows the stack). */
@@ -2360,7 +2364,7 @@ export function EditorApp(props: Record<string, any>) {
       const imageDir = stem + ".assets";
       const r = await docxToMarkdown(bytes, { imageDir });
       const dir = filePath.slice(0, Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"))) || ".";
-      setImportWord({ fileName: file.name, imageDir, markdown: r.markdown, images: r.images, warnings: r.warnings, targetPath: dir + "/" + stem + ".md" });
+      setImportWord({ fileName: file.name, imageDir, markdown: r.markdown, images: r.images, warnings: r.warnings, targetPath: dir + "/" + stem + ".md", sourceBytes: bytes, aiRepair: false });
     } catch (err) {
       showToast("err", String(err));
     } finally {
@@ -2397,9 +2401,23 @@ export function EditorApp(props: Record<string, any>) {
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error((d as any).error || ("save " + r.status));
+      let sourcePath = "";
+      if (imp.aiRepair) {
+        sourcePath = dir + "/" + stem + ".source.docx";
+        const sr = await api("/save-binary", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ filePath: sourcePath, cwd: cwd || undefined, dataBase64: bytesToBase64(imp.sourceBytes) }),
+        });
+        if (!sr.ok) throw new Error(((await sr.json().catch(() => ({}))) as any).error || ("save source " + sr.status));
+      }
       setImportWord(null);
       showToast("ok", t("已保存并打开"));
       try { getCtx()?.openFile?.(target); } catch { /* host without openFile */ }
+      if (sourcePath) {
+        const prompt = t("请对比修复：第一个文件是原始 Word 文档，第二个文件是由它导出的 Markdown。按 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）检查标题层级、表格、列表、脚注、公式（OMML → LaTeX）和代码块语言；不要改动事实内容，只输出修复后的 Markdown。");
+        getCtx()?.appendText?.("@" + sourcePath + " @" + target + "\n" + prompt + "\n");
+        showToast("ok", t("AI 修复请求已发到聊天输入框"));
+      }
     } catch (err) {
       showToast("err", String(err));
     } finally {
@@ -3606,6 +3624,11 @@ export function EditorApp(props: Record<string, any>) {
               <span style={{ flexShrink: 0 }}>{t("保存路径")}</span>
               <input value={importWord.targetPath} onChange={(e) => setImportWord((cur) => cur ? { ...cur, targetPath: e.target.value } : cur)}
                 style={{ flex: "1 1 auto", minWidth: 0, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border,#d0d0d0)", background: "var(--bg,#fff)", color: "inherit", fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11 }} />
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={importWord.aiRepair}
+                onChange={(e) => setImportWord((cur) => cur ? { ...cur, aiRepair: e.target.checked } : cur)} />
+              <span>{t("AI 进一步修复（默认关）：保存后把原始 Word 与导出的 Markdown 一起 @ 给 AI")}</span>
             </label>
             <textarea readOnly value={importWord.markdown} spellCheck={false}
               style={{ flex: "1 1 auto", minHeight: 200, maxHeight: "44vh", resize: "vertical", padding: 10, borderRadius: 8, border: "1px solid var(--border,#d0d0d0)", background: "var(--bg-panel,#f8f8f8)", color: "inherit", fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap" }} />

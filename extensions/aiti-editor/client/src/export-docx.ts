@@ -571,6 +571,57 @@ export function collectMermaidFences(markdown: string): string[] {
   return [...String(markdown || "").matchAll(re)].map((m) => m[2]);
 }
 
+export interface CodeBlock {
+  lang: string;
+  code: string;
+}
+
+/** Fenced code blocks with their info-string language, in document order. */
+export function collectCodeBlocks(markdown: string): CodeBlock[] {
+  const out: CodeBlock[] = [];
+  let fence = "";
+  let lang = "";
+  let buf: string[] = [];
+  for (const line of String(markdown || "").split("\n")) {
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!fence) {
+      if (m) { fence = m[1]; lang = (m[2].trim().split(/\s+/)[0] || "").replace(/[{}]/g, ""); buf = []; }
+      continue;
+    }
+    if (m && m[1][0] === fence[0] && m[1].length >= fence.length) {
+      out.push({ lang, code: buf.join("\n") });
+      fence = "";
+      continue;
+    }
+    buf.push(line);
+  }
+  return out;
+}
+
+/** Style id carrying a code block's language (MdCode-java). */
+export function codeStyleId(lang: string): string {
+  return "MdCode-" + String(lang || "").replace(/[^A-Za-z0-9_+.#-]/g, "-").slice(0, 40);
+}
+
+/**
+ * GFM task markers -> Unicode boxes. markdown-docx drops the checkbox when the
+ * item also starts with an ordered-list marker (`- [x] 1. …`), and Word writes
+ * the checkbox as a w:sym mammoth cannot map back. Plain ☑/☐ text survives both ways.
+ */
+export function taskMarkersToSymbols(markdown: string): string {
+  let fence = "";
+  return String(markdown || "").split("\n").map((line) => {
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (m) {
+      if (!fence) fence = m[1];
+      else if (m[1][0] === fence[0] && m[1].length >= fence.length) fence = "";
+      return line;
+    }
+    if (fence) return line;
+    return line.replace(/^(\s*[-*+]\s+)\[([ xX])\]\s?/, (_m, lead: string, mark: string) => lead + (mark.toLowerCase() === "x" ? "☑ " : "☐ "));
+  }).join("\n");
+}
+
 /** Plain text of a docx XmlComponent tree (Paragraph → runs → text). */
 export function paragraphText(node: any): string {
   if (typeof node === "string") return node;
@@ -651,6 +702,7 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
     }
   }
   md = normalizeHtmlForDocx(md);
+  md = taskMarkersToSymbols(md);
 
   // SVG file images: embed as vectors too (same placeholder mechanism as mermaid).
   // Only .svg/data-svg hrefs are probed; other images keep the normal adapter path.
@@ -680,6 +732,14 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
     if (last > 0) md = out + md.slice(last);
   }
 
+  const codeBlocks = collectCodeBlocks(md);
+  const codeLangs = [...new Set(codeBlocks.map((b) => b.lang).filter(Boolean).map(codeStyleId))];
+  const codeExternalStyles = codeLangs.length
+    ? '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + codeLangs.map((id) => '<w:style w:type="paragraph" w:styleId="' + id + '"><w:name w:val="' + id + '"/><w:basedOn w:val="MdCode"/><w:qFormat/></w:style>').join("")
+      + "</w:styles>"
+    : undefined;
+
   const failedImages: string[] = [];
   const rememberFailure = (href: string) => {
     const label = href || "(empty)";
@@ -694,6 +754,7 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
     description: meta.description || meta.summary,
     keywords: meta.tags || meta.keywords,
     subject: meta.subject,
+    externalStyles: codeExternalStyles,
     // Word refreshes the TOC/page fields on open instead of showing stale entries.
     features: wantToc ? { updateFields: true } : undefined,
   };
@@ -722,6 +783,34 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
 
   const file = await inst.toDocument();
   const bodyRoot = (file as any)?.documentWrapper?.document?.Body?.root as unknown[] | undefined;
+
+  // Code blocks: give each block a language-carrying style (MdCode-<lang>) so the
+  // reverse converter can rebuild ```<lang> fences. MdCode paragraphs are emitted
+  // line by line; a block starts when the previous paragraph was not code.
+  if (codeLangs.length && bodyRoot) {
+    const { Paragraph } = await import("docx");
+    let blockIndex = 0;
+    let currentStyle = "";
+    let prevCode = false;
+    for (let i = 0; i < bodyRoot.length; i++) {
+      const p: any = bodyRoot[i];
+      const isCode = p?.options?.style === "MdCode";
+      if (isCode && !prevCode) {
+        const first = paragraphText(p).trim();
+        // Adjacent blocks without a separator: match the first code line.
+        while (blockIndex < codeBlocks.length - 1
+          && (codeBlocks[blockIndex].code.split("\n")[0] || "").trim() !== first
+          && (codeBlocks[blockIndex].code.split("\n")[0] || "").trim() !== "") blockIndex++;
+        currentStyle = codeBlocks[blockIndex]?.lang ? codeStyleId(codeBlocks[blockIndex].lang) : "";
+        blockIndex++;
+      }
+      prevCode = isCode;
+      if (isCode && currentStyle) {
+        const kids = ((p.root || []) as any[]).filter((c: any) => c?.rootKey !== "w:pPr");
+        bodyRoot[i] = new Paragraph({ style: currentStyle, children: kids });
+      }
+    }
+  }
 
   // Leading H1 = document title: keep the H1 look but remove its outline level so a
   // Word TOC update does not list the title itself.

@@ -747,7 +747,7 @@ const convertSaveAsRoute = createConvertSaveAsRoute({
 // Binary sibling assets of an imported Word document (images written next to the .md).
 const saveBlobRoute = createBlobSaveRoute({
   extId: "aiti-editor",
-  allowedExts: [".md", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tiff", ".ico", ".emf", ".wmf"],
+  allowedExts: [".docx", ".md", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tiff", ".ico", ".emf", ".wmf"],
   maxBytes: 30 * 1024 * 1024,
 });
 
@@ -1214,6 +1214,9 @@ export default {
         "{n} 张图片": "{n} 张图片",
         "{n} 个字符": "{n} 个字符",
         "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。": "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。",
+        "AI 进一步修复（默认关）：保存后把原始 Word 与导出的 Markdown 一起 @ 给 AI": "AI 进一步修复（默认关）：保存后把原始 Word 与导出的 Markdown 一起 @ 给 AI",
+        "AI 修复请求已发到聊天输入框": "AI 修复请求已发到聊天输入框",
+        "请对比修复：第一个文件是原始 Word 文档，第二个文件是由它导出的 Markdown。按 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）检查标题层级、表格、列表、脚注、公式（OMML → LaTeX）和代码块语言；不要改动事实内容，只输出修复后的 Markdown。": "请对比修复：第一个文件是原始 Word 文档，第二个文件是由它导出的 Markdown。按 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）检查标题层级、表格、列表、脚注、公式（OMML → LaTeX）和代码块语言；不要改动事实内容，只输出修复后的 Markdown。",
         "将当前文件写入聊天输入框": "将当前文件写入聊天输入框",
         "尝试其他编辑器": "尝试其他编辑器",
         "工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换": "工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换",
@@ -1509,6 +1512,9 @@ export default {
         "{n} 张图片": "{n} 張圖片",
         "{n} 个字符": "{n} 個字元",
         "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。": "請優化這段由 Word 轉換得到的 Markdown：修正標題層級、表格、列表與腳註；把遺失的公式依上下文補成 LaTeX；不要改動事實內容。只輸出優化後的 Markdown。",
+        "AI 进一步修复（默认关）：保存后把原始 Word 与导出的 Markdown 一起 @ 给 AI": "AI 進一步修復（預設關閉）：儲存後把原始 Word 與匯出的 Markdown 一起 @ 給 AI",
+        "AI 修复请求已发到聊天输入框": "AI 修復請求已送到聊天輸入框",
+        "请对比修复：第一个文件是原始 Word 文档，第二个文件是由它导出的 Markdown。按 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）检查标题层级、表格、列表、脚注、公式（OMML → LaTeX）和代码块语言；不要改动事实内容，只输出修复后的 Markdown。": "請對比修復：第一個檔案是原始 Word 文件，第二個檔案是由它匯出的 Markdown。依 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）檢查標題層級、表格、列表、腳註、公式（OMML → LaTeX）與程式碼區塊語言；不要改動事實內容，只輸出修復後的 Markdown。",
         "HTML 编辑 / 分栏 / 预览（快速态看缓冲、真预览态走目录级预览路由；视口预设、报错回传、相对链接改道 dock）": "HTML 編輯 / 分割 / 預覽（快速態看緩衝、真預覽態走目錄級預覽路由；視窗預設、錯誤回傳、相對連結改道 dock）",
         "多编码打开与保存（UTF-8 / UTF-16 / GBK / Latin-1，含 BOM）": "多編碼開啟與儲存（UTF-8 / UTF-16 / GBK / Latin-1，含 BOM）",
         "保存冲突检测（外部修改 → 409 → 合并或覆盖）": "儲存衝突偵測（外部修改 → 409 → 合併或覆寫）",
@@ -1879,6 +1885,9 @@ export default {
         "{n} 张图片": "{n} image(s)",
         "{n} 个字符": "{n} character(s)",
         "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。": "Clean up this Markdown converted from Word: fix heading levels, tables, lists and footnotes; restore missing equations as LaTeX from context; do not change facts. Output only the cleaned Markdown.",
+        "AI 进一步修复（默认关）：保存后把原始 Word 与导出的 Markdown 一起 @ 给 AI": "AI repair (off by default): after saving, @ both the original Word file and the exported Markdown to the AI",
+        "AI 修复请求已发到聊天输入框": "AI repair request sent to the chat input",
+        "请对比修复：第一个文件是原始 Word 文档，第二个文件是由它导出的 Markdown。按 aiti-editor 的 docx-roundtrip skill（skills/docx-roundtrip/SKILL.md）检查标题层级、表格、列表、脚注、公式（OMML → LaTeX）和代码块语言；不要改动事实内容，只输出修复后的 Markdown。": "Compare and repair: the first file is the original Word document, the second is the Markdown exported from it. Follow the aiti-editor docx-roundtrip skill (skills/docx-roundtrip/SKILL.md): check heading levels, tables, lists, footnotes, equations (OMML -> LaTeX) and code-block languages; do not change facts, output only the repaired Markdown.",
         "将当前文件写入聊天输入框": "Write the current file into the chat input box",
         "尝试其他编辑器": "Try another editor",
         "工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换": "Workspace vs HEAD has uncommitted changes ({label}{dirty}); click to toggle Latest / Side-by-side",
