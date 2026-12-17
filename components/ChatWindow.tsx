@@ -62,7 +62,7 @@ import { copyText } from "@/lib/clipboard";
 import { useContextMenu, useContextMenuTrigger, type ContextMenuTriggerTarget } from "./ContextMenu.tsx";
 import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { UpdateStatusPill } from "./UpdateCenterDialog.tsx";
-import { getExtClientService } from "./ExtSlots.tsx";
+import { ensureExtMaterialized, getExtClientService } from "./ExtSlots.tsx";
 import { SessionRequestCardHost } from "./SessionRequestSlot.tsx";
 import { MarkdownBody } from "./MarkdownBody.tsx";
 import { ChatInput, getUserMessageDraftImages, getUserMessageText, type AttachedImage, type ChatInputHandle } from "./ChatInput.tsx";
@@ -71,7 +71,7 @@ import { ChatMinimap, useMessageRefs } from "./ChatMinimap.tsx";
 import { ExtSlot, useExtSlotItems } from "./ExtSlots.tsx";
 import { NewSessionWidgetZone, NewSessionWidgetsCustomize } from "./NewSessionWidgets.tsx";
 import { DelayedSendControl } from "./DelayedSendControl.tsx";
-import type { DelayedSendValue } from "@/lib/delayed-send";
+import { formatLocalDateTime, type DelayedSendValue } from "@/lib/delayed-send";
 import { hasExtRender } from "@/lib/ext-ui-store";
 import type { NewSessionPreparer } from "@/hooks/new-session-preparers";
 import type { PendingRecoveryItem, QueueEntry } from "@/lib/queue-store";
@@ -388,6 +388,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // New-session delayed send: when set, submitting the first message creates an
   // aiti-ai-schedule task (single or recurring) instead of sending right away.
   const [delayedSend, setDelayedSend] = useState<DelayedSendValue | null>(null);
+  // Open the schedule extension's Tasks page from the delayed-send hint. Its client is
+  // lazy: materialize it first (the click is an interaction moment), then use the
+  // service it registers. A dead click would be worse than the hint without a button.
+  const openTasksPage = useCallback(() => {
+    const open = () => getExtClientService<() => void>("aiti-ai-schedule.open")?.();
+    if (getExtClientService("aiti-ai-schedule.open")) { open(); return; }
+    void ensureExtMaterialized("aiti-ai-schedule").then(open, () => {});
+  }, []);
+  // Confirmation of a created delayed-send task: rendered beside the composer (not the
+  // top-right notice shelf) with the send time and the Tasks page as the place to manage it.
+  const [delayedSendScheduled, setDelayedSendScheduled] = useState<{ at: number; recurring: boolean } | null>(null);
   // Whether any extension declares a backend rescan hook (GET response field).
   // When true the dropdown renders even with zero extension backends ("Pi (built-in)"
   // + the rescan entry) so newly installed CLIs can be picked up without a restart.
@@ -593,7 +604,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
-    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
+    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), onNewSessionDelayedScheduled: (info) => setDelayedSendScheduled(info), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen,
     onOpenSettings, t,
     // The five granular reports ride through toolbarReports: each shim fills the
@@ -2485,6 +2496,31 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           )}
         </div>
       )}
+    {delayedSendScheduled && isNew && (
+      <div style={{ maxWidth: "var(--chat-content-max-width)", margin: "0 auto 6px", padding: "0 16px", boxSizing: "border-box" }}>
+        <div role="status" aria-live="polite" style={{
+          display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
+          padding: "6px 10px", fontSize: 12, lineHeight: 1.5,
+          background: "var(--accent-soft, rgba(99,102,241,0.10))",
+          border: "1px solid var(--accent)", borderRadius: 8,
+        }}>
+          <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, color: "var(--accent)" }}>
+            <circle cx={12} cy={12} r={10} />
+            <path d="M12 7v5l3 3" />
+          </svg>
+          <span style={{ flex: "1 1 220px", minWidth: 0 }}>
+            {t(delayedSendScheduled.recurring ? "chat.delayedSendCreatedRepeat" : "chat.delayedSendCreated", {
+              time: formatLocalDateTime(delayedSendScheduled.at),
+            })}
+          </span>
+          <button type="button" onClick={openTasksPage} style={coldRowBtn(true)}>
+            {t("chat.delayedSendViewTasks")}
+          </button>
+          <button type="button" onClick={() => setDelayedSendScheduled(null)} aria-label={t("chat.close")} style={coldRowBtn()}>✕</button>
+        </div>
+      </div>
+    )}
     <ChatInput
       ref={chatInputRef}
       sessionId={session?.id ?? null}

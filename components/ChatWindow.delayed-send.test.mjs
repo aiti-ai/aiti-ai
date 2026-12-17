@@ -25,8 +25,20 @@ test("delayed send intercepts a new-session send and posts a schedule plan", () 
   const build = useAgentSession.indexOf("buildDelayedSendPlanPayload({");
   assert.ok(build > -1 && post > build, "delayed send must build the plan payload and POST /plans");
   assert.match(useAgentSession, /repeat: delayed\.repeat/);
-  assert.match(useAgentSession, /chat\.delayedSendCreatedRepeat/);
-  assert.match(useAgentSession, /import \{ buildDelayedSendPlanPayload, formatLocalDateTime, type DelayedSendValue \} from "@\/lib\/delayed-send"/);
+  // The confirmation is a composer-level hint now, not a top-right notice: the hook reports
+  // the created task and ChatWindow renders when it sends + where to manage it.
+  assert.match(useAgentSession, /onNewSessionDelayedScheduledRef\.current\?\.\(\{ at: delayedAt, recurring \}\)/);
+  assert.match(chatWindow, /onNewSessionDelayedScheduled: \(info\) => setDelayedSendScheduled\(info\)/);
+  assert.match(chatWindow, /chat\.delayedSendViewTasks/);
+  assert.match(chatWindow, /formatLocalDateTime\(delayedSendScheduled\.at\)/);
+  // Composer-level, not the top-right shelf: the hint sits right above the input and only
+  // on the welcome page; the Tasks button materializes the lazy schedule client first.
+  assert.match(chatWindow, /\{delayedSendScheduled && isNew && \(/);
+  assert.ok(chatWindow.indexOf("chat.delayedSendViewTasks") < chatWindow.search(/<ChatInput\s+ref=\{chatInputRef\}/),
+    "delayed-send hint must render above the composer input");
+  assert.match(chatWindow, /ensureExtMaterialized\("aiti-ai-schedule"\)/);
+  assert.doesNotMatch(useAgentSession, /type: "success",\s*\n\s*message: translate\(recurring \? "chat\.delayedSendCreatedRepeat"/);
+  assert.match(useAgentSession, /import \{ buildDelayedSendPlanPayload, type DelayedSendValue \} from "@\/lib\/delayed-send"/);
   assert.match(useAgentSession, /onNewSessionDelayedConsumedRef\.current\?\.\(\)/);
   assert.match(useAgentSession, /images: images\?\.map\(\(\{ data, mimeType \}\) => \(\{ data, mimeType \}\)\)/);
   assert.match(useAgentSession, /files: files\?\.map\(\(\{ data, mimeType, filename \}\) => \(\{ data, mimeType, filename \}\)\)/);
