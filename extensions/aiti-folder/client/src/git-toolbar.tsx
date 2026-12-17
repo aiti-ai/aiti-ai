@@ -559,6 +559,19 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
     return () => { cancelled = true; };
   }, []);
 
+  // Run a message through the commit policy again (same endpoint as the prefill): the AI
+  // reply replaces the box content, and the bound work-item header must survive the replace.
+  const prepareMessage = useCallback(async (text: string): Promise<string> => {
+    try {
+      const d = await fetch(apiUrl("/api/extensions/aiti-codehub/commit-prepare"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: p.root, sessionId, message: text }),
+      }).then((r) => r.json());
+      const res = d?.result;
+      return res?.changed && res?.message ? String(res.message) : text;
+    } catch { return text; }
+  }, [p.root, sessionId]);
+
   const genMessage = useCallback(async () => {
     if (aiBusy || checked.size === 0) return;
     if (message.trim() && !(await uiConfirm({ title: ct("git.commitTitle"), message: ct("git.aiMessageOverwrite"), confirmText: ct("git.commitBtn"), cancelText: ct("files.cancel") }))) return;
@@ -574,7 +587,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
         // instructions). The generated message still follows the project's own language rule.
         body: JSON.stringify({ cwd: p.root, origin: location.origin, basePath, files: [...checked], amend, locale: currentLocale() }),
       }).then((x) => x.json()).catch(() => null);
-      if (r?.ok) { setMessage(String(r.message || "")); return; }
+      if (r?.ok) { setMessage(await prepareMessage(String(r.message || ""))); return; }
       const pendingId = r?.pending && r?.sessionId ? String(r.sessionId) : "";
       if (pendingId) {
         // The session keeps generating server-side: keep pulling it. Each pull is one long
@@ -585,7 +598,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
             method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ sessionId: pendingId, waitMs: 180_000 }),
           }).then((x) => x.json()).catch(() => null);
-          if (pr?.ok && pr.message) { setMessage(String(pr.message)); return; }
+          if (pr?.ok && pr.message) { setMessage(await prepareMessage(String(pr.message))); return; }
           if (!pr?.ok) break;
           if (!pr.pending) { setError(pr.error || ct("git.aiMessageEmpty")); return; } // settled without a usable answer
         }
@@ -597,7 +610,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
       setAiBusy(false);
       setAiPending(false);
     }
-  }, [aiBusy, checked, message, amend, p.root]);
+  }, [aiBusy, checked, message, amend, p.root, prepareMessage]);
 
   const submit = useCallback(async () => {
     if (busy || (!message.trim() && !amend)) return;
