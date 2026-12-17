@@ -212,6 +212,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
   const [busy, setBusy] = useState(false);
   const [providerTick, setProviderTick] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const versionRef = useRef(0);
   const storage = typeof window !== "undefined" ? window.localStorage : null;
   const [recents, setRecents] = useState<RecentEntry[]>(() => loadRecents(storage));
@@ -229,7 +230,23 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
     [groups],
   );
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    inputRef.current?.focus();
+    // A double-tap opens the palette on pointerup, so the browser's own
+    // double-tap default action runs after this mount and selects a word in
+    // whatever the fresh palette puts under the finger (the footer hint),
+    // leaving the native selection popup over it and pulling the focus off
+    // the input. Drop that selection on the next task and keep the input.
+    const timer = window.setTimeout(() => {
+      const selection = window.getSelection();
+      const panel = panelRef.current;
+      if (selection && panel && selection.anchorNode && panel.contains(selection.anchorNode)) {
+        selection.removeAllRanges();
+      }
+      inputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   // Esc closes from anywhere in the dialog: on touch a chip can own focus, and
   // with a hardware keyboard the key may land outside the input.
   useEffect(() => {
@@ -392,7 +409,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
 
   return (
     <div style={OVERLAY} onPointerDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div style={PANEL} role="dialog" aria-modal="true" aria-label={t("se.open.label")}>
+      <div ref={panelRef} style={PANEL} role="dialog" aria-modal="true" aria-label={t("se.open.label")}>
         <div style={HEAD}>
           <span style={{ opacity: 0.55 }}>⌕</span>
           <input
