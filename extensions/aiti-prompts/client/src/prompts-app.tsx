@@ -181,7 +181,7 @@ const schedulePrompt = (p: any) => {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...prefill, schedule: "0 9 * * *", mode: "auto", enabled: false, autoApprove: false }),
   }).then((r) => r.json()).then((d: any) => {
-    if (d?.ok) showToast(t("已创建待确认计划「") + prefill.name + t("」（默认每天9点，到 ⏰调度 页修改并批准）"));
+    if (d?.ok) showToast(t("已创建待确认计划「") + prefill.name + t("」（默认每天9点，到 ⏰任务 页修改并批准）"));
     else showErr(t("创建失败：") + (d?.error || t("未知错误")));
   }).catch((e) => showErr(t("创建失败：") + String(e)));
 };
