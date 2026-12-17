@@ -1194,6 +1194,20 @@ export default {
         return json({ ok: p.headless.available, available: p.headless.available, error: m.localizeProbe(locale, p.headless).error, displays: await m.listDisplays() });
       }
 
+      // Skill action (windows-virtual-display): install the VDD, always asking for
+      // elevation. The UI surfaces failures with a pointer to the AI helper.
+      if (action === "monitors-install" && req.method === "POST") {
+        if (!env.IS_WIN) return json({ ok: false, error: "Windows monitor management is only available on Windows" }, 400);
+        const body = await parseBody(req);
+        const r = await winDisplay.winInstallVdd({
+          cacheDir: winDisplayCache(),
+          elevate: true,
+          count: Number(body.count) > 0 ? Math.floor(Number(body.count)) : 1,
+          resolution: body.resolution ? String(body.resolution) : undefined,
+        });
+        return json(r, r.ok ? 200 : 409);
+      }
+
       // Windows monitor management (list / configure the managed VDD / place windows).
       // Installing or reconfiguring the driver needs administrator rights: `elevate`
       // asks for a UAC prompt from the user's desktop.

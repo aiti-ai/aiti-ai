@@ -235,6 +235,8 @@ function renderUiEnvDialog(face?: string) {
   const [sysVnc, setSysVnc] = useState<any[] | null>(null);   // 系统 VNC 列表（sys-scan 结果）
   const [sysBusy, setSysBusy] = useState(false);
   const [displaysOpen, setDisplaysOpen] = useState(true);
+  // Last Windows driver-install outcome (success note or the ai-helper hint).
+  const [installHint, setInstallHint] = useState<string | null>(null);
 
   async function refresh() {
     try {
@@ -274,21 +276,45 @@ function renderUiEnvDialog(face?: string) {
   // busyWhat：当前在跑的操作归属（headless/vnc/rdp/deps/mode/disp）——只影响对应卡片的按钮文案，
   // 避免点 VNC 卡的按钮时虚拟屏卡误显「停止中…」（全部按钮仍统一禁用防并发）。
   // 超时保护：任何 fetch 挂起（网络/服务端卡死）最多 60s 自动复位 busy。
-  async function withBusy(what: string, fn: () => Promise<void>) {
+  /** Runs one action with the busy state; returns false when it failed or timed out.
+   *  Explicit user actions that wait on UAC (driver install) pass a longer timeout. */
+  async function withBusy(what: string, fn: () => Promise<void>, timeoutMs = 60000): Promise<boolean> {
     setBusy(true); setBusyWhat(what);
     let done = false;
+    let ok = true;
     const timer = setTimeout(() => {
       if (done) return;
-      done = true;
+      done = true; ok = false;
       setBusy(false);
       setErr(t("操作超时（60s）——后端无响应，已复位面板；请重试或刷新"));
-    }, 60000);
+    }, timeoutMs);
     try {
       await fn();
-    } catch (e: any) { setErr(String(e && e.message || e)); }
-    done = true;
-    clearTimeout(timer);
-    setBusy(false); setBusyWhat(null);
+    } catch (e: any) { ok = false; setErr(String(e && e.message || e)); }
+    if (!done) {
+      done = true;
+      clearTimeout(timer);
+      setBusy(false); setBusyWhat(null);
+    }
+    return ok;
+  }
+
+  /** Install the managed VDD. It waits on a UAC prompt, so it gets its own
+   *  long timeout and a failure hint that points at the AI helper skill. */
+  async function installDriver() {
+    setInstallHint(null);
+    const ok = await withBusy("display", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/monitors"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "install", elevate: true }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || d.hint || ("HTTP " + r.status));
+      await refresh();
+    }, 10 * 60 * 1000);
+    setInstallHint(ok
+      ? t("虚拟显示器驱动已安装（如未出现显示器，请重启驱动或重新登录）")
+      : t("安装失败：请点右上角 🤖 用 AI 助手（ai-helper）安装，或查看 ui-env 的 Windows 虚拟显示器 skill"));
   }
 
   /** Windows 自管 winvnc（UltraVNC）首次启动/安装需要用户提供 VNC 密码：弹框输入 → 写入 server 配置。
@@ -864,11 +890,12 @@ function renderUiEnvDialog(face?: string) {
                   <span style={chip(C.muted)}>{monitors.length}</span>
                   <span style={chip(vdd.installed ? C.ok : C.warn)}>{vdd.installed ? t("驱动已装") : t("驱动未装")}</span>
                   <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                    {!vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "install", elevate: true })} disabled={busy}>{t("安装虚拟显示驱动")}</button> : null}
+                    {!vdd.installed ? <button style={btn()} onClick={() => void installDriver()} disabled={busy}>{t("安装虚拟显示驱动")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "config", count: virtualCount + 1, elevate: true })} disabled={busy}>{t("+ 虚拟显示器")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "restart", elevate: true })} disabled={busy}>{t("重启驱动")}</button> : null}
                   </span>
                 </div>
+                {installHint ? <div style={{ fontSize: 10, color: C.warn, marginBottom: 6, lineHeight: 1.45 }}>{installHint}</div> : null}
                 <div style={{ marginLeft: 4, paddingLeft: 12, borderLeft: "1px solid " + C.border }}>
                   {monitors.map((item: any, idx: number) => (
                     <div key={item.num} style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>

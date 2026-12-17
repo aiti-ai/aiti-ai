@@ -68,7 +68,7 @@ export function invalidateWinDisplayCache(): void { listCache = null; }
 
 // ─────────────────────────── C# helper script ───────────────────────────
 
-const HELPER_VERSION = "8";
+const HELPER_VERSION = "10";
 
 /** Static PowerShell helper (C# via Add-Type). Written once to the cache dir;
  *  each action re-runs it (compile cost is per process, the file avoids
@@ -77,7 +77,7 @@ const HELPER_PS = String.raw`param([string]$Action = "list", [string]$ProcIds = 
 $ErrorActionPreference = "Stop"
 # Compile the C# helper once into a DLL next to this script and load it from
 # there afterwards: Add-Type compilation is the dominant cost of a cold call.
-$dll = Join-Path $PSScriptRoot "AitiDisplay-v3.dll"
+$dll = Join-Path $PSScriptRoot "AitiDisplay-v5.dll"
 $src = @'
 using System;
 using System.Collections.Generic;
@@ -222,7 +222,7 @@ public class AitiDisplay {
 
   // ---- driver install: root-enumerated device (devcon install equivalent) ----
   [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid classGuid, IntPtr hwndParent);
+  static extern IntPtr SetupDiCreateDeviceInfoList(IntPtr classGuid, IntPtr hwndParent);
   [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool SetupDiCreateDeviceInfo(IntPtr set, string deviceName, ref Guid classGuid, string deviceDesc, IntPtr hwndParent, uint flags, ref SP_DEVINFO_DATA data);
   [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -237,11 +237,14 @@ public class AitiDisplay {
    *  (what devcon install does). Must run elevated. */
   public static string InstallRootDevice(string hardwareId, string infPath, string classGuid, string deviceDesc) {
     var guid = new Guid(classGuid);
-    IntPtr set = SetupDiCreateDeviceInfoList(ref guid, IntPtr.Zero);
-    if (set == IntPtr.Zero) return "create-list failed: " + Marshal.GetLastWin32Error();
+    // devcon passes a NULL class to the list and the real class to CreateDeviceInfo.
+    IntPtr set = SetupDiCreateDeviceInfoList(IntPtr.Zero, IntPtr.Zero);
+    if (set == IntPtr.Zero || set == (IntPtr)(-1)) return "create-list failed: " + Marshal.GetLastWin32Error() + " handle=" + set;
     try {
       var data = new SP_DEVINFO_DATA(); data.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
-      if (!SetupDiCreateDeviceInfo(set, hardwareId, ref guid, deviceDesc, IntPtr.Zero, 0x1 /*DICD_GENERATE_ID*/, ref data))
+      // With DICD_GENERATE_ID, DeviceName is a device ID (no backslash): the
+      // class name is what neflib/devcon pass. The hardware id is set next.
+      if (!SetupDiCreateDeviceInfo(set, "Display", ref guid, deviceDesc, IntPtr.Zero, 0x1 /*DICD_GENERATE_ID*/, ref data))
         return "create-device failed: " + Marshal.GetLastWin32Error();
       var hw = System.Text.Encoding.Unicode.GetBytes(hardwareId + "\0\0");
       if (!SetupDiSetDeviceRegistryProperty(set, ref data, 0x1 /*SPDRP_HARDWAREID*/, hw, (uint)hw.Length))
@@ -681,7 +684,10 @@ Write-Output ("SIG=" + $sig.Status + " " + $sig.SignerCertificate.Subject)`, 600
   if (!opts.elevate) {
     return { ok: false, needsAdmin: true, log: `driver verified (${sigLine}); installation needs administrator rights — approve the UAC prompt` };
   }
-  const dll = path.join(cacheDir, "AitiDisplay-v3.dll");
+  // Materialize the helper DLL first: the elevated script loads it and would
+  // otherwise fail on a cold cache (nothing else may have run a list yet).
+  await winMonitors(cacheDir, true);
+  const dll = path.join(cacheDir, "AitiDisplay-v5.dll");
   const script = `$ErrorActionPreference = "Stop"
 pnputil /add-driver '${infPath.replace(/'/g, "''")}' /install
 Write-Output ("PNPUTIL:" + $LASTEXITCODE)
@@ -694,6 +700,10 @@ if ($existing) {
   Write-Output ("DEVICE:" + [AitiDisplay]::InstallRootDevice($hw, '${infPath.replace(/'/g, "''")}', '{4d36e968-e325-11ce-bfc1-08002be10318}', 'Virtual Display Driver'))
 }`;
   const r = await winRunElevated(script, cacheDir);
+  // The elevated process can exit 0 while its script reported an error; the
+  // ERROR line is authoritative.
+  const errLine = r.out.split(/\r?\n/).find((l) => l.startsWith("ERROR:"));
+  if (errLine) return { ok: false, error: errLine.slice(6).trim(), log: r.out.slice(-800) };
   const m = /PNPUTIL:(\d+)/.exec(r.out);
   const code = m ? Number(m[1]) : NaN;
   const dev = /DEVICE:(.+)/.exec(r.out)?.[1]?.trim() || "";
