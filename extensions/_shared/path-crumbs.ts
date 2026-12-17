@@ -101,6 +101,17 @@ export function parentOfPath(input: string): string | null {
   return segments[segments.length - 2].path;
 }
 
+/**
+ * `value` with one trailing separator (the path's own kind) when it has none.
+ * Edit mode appends below a folder, so "/a/b" becomes "/a/b/" and typing
+ * continues with a child name instead of merging into the last segment.
+ */
+export function withTrailingSeparator(value: string): string {
+  const v = typeof value === "string" ? value : "";
+  if (!v || v.endsWith("/") || v.endsWith("\\")) return v;
+  return v + splitPathSegments(v).sep;
+}
+
 /** Separators differ by platform; comparisons normalize them to "/". */
 function normalizeSlashes(value: string): string {
   return value.replace(/\\/g, "/");
