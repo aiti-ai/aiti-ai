@@ -1177,6 +1177,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // E8: backend liveness from the 30s lease reply. null = unknown (no reply yet).
   // Drives the cold-session start veil; no extra request is introduced here.
   const [sessionAlive, setSessionAlive] = useState<boolean | null>(null);
+  // Mirrored for the control handlers: a click must know whether the session is
+  // dormant without waiting for a re-render.
+  const sessionAliveRef = useRef<boolean | null>(null);
+  sessionAliveRef.current = sessionAlive;
   const reattachEventStreamRef = useRef<(sid: string, reason: "visible" | "activity") => void>(() => {});
   // Lease-reply corrections (fork): repairs a half-dead stream's phase from the reply's
   // runningTools, and settles a run the server says is over but whose agent_settled
@@ -1228,6 +1232,59 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // follows settings.json defaultTools and the picker must say so rather than
   // labelling it with whichever preset the resolved tools happen to match.
   const sessionToolsPinnedRef = useRef(false);
+
+  // ── Cold-session control deferral ─────────────────────────────────────────
+  // Preference commands (model / reasoning / tools / permission) do not need a
+  // live agent to be *chosen*: on a dormant session they are held here and
+  // applied by the next real start (send / continue / explicit Start), so a
+  // toolbar click never spawns an agent on its own. Last command of a type wins.
+  const pendingControlsRef = useRef(new Map<string, Map<string, Record<string, unknown>>>());
+  const flushingControlsRef = useRef(false);
+  const deferControlCommand = useCallback((sid: string, command: Record<string, unknown>): boolean => {
+    if (flushingControlsRef.current) return false;
+    if (sessionAliveRef.current !== false || sid !== sessionIdRef.current) return false;
+    const pending = pendingControlsRef.current.get(sid) ?? new Map<string, Record<string, unknown>>();
+    pending.set(String(command.type ?? ""), command);
+    pendingControlsRef.current.set(sid, pending);
+    return true;
+  }, []);
+  /** Apply held controls in order; returns the id the caller must use afterwards
+   *  (set_tools may rebuild the wrapper under a new id). */
+  const flushPendingControls = useCallback(async (sid: string): Promise<string> => {
+    const pending = pendingControlsRef.current.get(sid);
+    if (!pending?.size) return sid;
+    pendingControlsRef.current.delete(sid);
+    flushingControlsRef.current = true;
+    let effective = sid;
+    try {
+      for (const command of pending.values()) {
+        try {
+          const result = await sendAgentCommand<{ sessionId?: string; recreated?: boolean } | null>(effective, command);
+          if (command.type === "set_tools") {
+            sessionToolsPinnedRef.current = command.toolNames !== undefined;
+            if (result && typeof result.sessionId === "string" && result.sessionId !== effective) {
+              effective = result.sessionId;
+              sessionIdRef.current = effective;
+              setCommandSessionId(effective);
+            }
+          }
+        } catch (e) {
+          console.error("Failed to apply deferred control command:", e);
+        }
+      }
+    } finally {
+      flushingControlsRef.current = false;
+    }
+    return effective;
+  }, []);
+  // A session that became live by any route (explicit Start, another tab, a
+  // prompt) gets the choices made while it was dormant.
+  useEffect(() => {
+    if (sessionAlive !== true) return;
+    const sid = sessionIdRef.current ?? session?.id;
+    if (!sid || !pendingControlsRef.current.get(sid)?.size) return;
+    void flushPendingControls(sid);
+  }, [sessionAlive, flushPendingControls, session?.id]);
   const agentRunningRef = useRef(false);
   // Current run start (epoch ms): reset on agent_start, cleared on agent_settled — the origin of the phase-label elapsed timer (same semantics as zcode desktop's "working (xm ys)")
   const runStartedAtRef = useRef<number | null>(null);
@@ -4144,6 +4201,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const switchPermissionMode = useCallback(async (mode: string): Promise<boolean> => {
     const sid = sessionIdRef.current ?? session?.id;
     if (!sid) return false;
+    // Dormant session: remember the choice (same key the restore path reads) and
+    // apply it on the next real start instead of spawning an agent now.
+    if (deferControlCommand(sid, { type: "set_permission_mode", mode })) {
+      setPermissionMode(mode);
+      try { window.localStorage.setItem(`pi:permission-mode:${sid}`, mode); } catch { /* storage disabled */ }
+      return true;
+    }
     try {
       // The backend answers with its own verdict: qoder/zcode reject ids their CLI does not
       // declare and return { success: false } instead of throwing. Trusting the transport
@@ -4166,7 +4230,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
       return false;
     }
-  }, [addNotice, sessionIdRef, session?.id, t]);
+  }, [addNotice, deferControlCommand, sessionIdRef, session?.id, t]);
   switchPermissionModeRef.current = switchPermissionMode;
 
   /**
@@ -4491,23 +4555,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const sid = existingSid ?? await ensureNewSession();
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
-        sentSessionId = sid;
+        // Picks made while the session was dormant apply before the first prompt,
+        // so the turn runs with them (set_tools may hand back a rebuilt id).
+        const activeSid = await flushPendingControls(sid);
+        sentSessionId = activeSid;
         if (selectedModel) {
           setPendingModel(selectedModel);
           if (existingSid) {
-            await sendAgentCommand(sid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId });
+            await sendAgentCommand(activeSid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId });
           }
         }
         // Switching sessions unmounts this composer and closes its stream. The
         // prompt still goes out, so the new session runs and gets its sidebar
         // row instead of losing the submitted text (#1146).
         if (sessionHookMountedRef.current) {
-          await ensureEventsConnected(sid).catch((error) => {
+          await ensureEventsConnected(activeSid).catch((error) => {
             if (sessionHookMountedRef.current) throw error;
           });
         }
         promptRequestStarted = true;
-        const queuedAck = await sendAgentCommand<{ queued?: boolean }>(sid, {
+        const queuedAck = await sendAgentCommand<{ queued?: boolean }>(activeSid, {
           type: "prompt",
           message,
           ...(piImages?.length ? { images: piImages } : {}),
@@ -4516,10 +4583,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (queuedAck?.queued) dropOptimisticUserMessage();
         promoteNewSession(1, message);
       } else if (session) {
-        sentSessionId = session.id;
-        await ensureEventsConnected(session.id);
+        const activeSid = await flushPendingControls(session.id);
+        sentSessionId = activeSid;
+        await ensureEventsConnected(activeSid);
         promptRequestStarted = true;
-        const queuedAck = await sendAgentCommand<{ queued?: boolean }>(session.id, {
+        const queuedAck = await sendAgentCommand<{ queued?: boolean }>(activeSid, {
           type: "prompt",
           message,
           ...(piImages?.length ? { images: piImages } : {}),
@@ -4582,7 +4650,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatchStream({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatchStream, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, t]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, flushPendingControls, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatchStream, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, t]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (bashRunningRef.current) return;
@@ -4939,6 +5007,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       );
       const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
       if (!sid) return;
+      // A session already started behind the composer gets the pick; otherwise it
+      // rides into ensure_session with the first message (never spawn one here).
+      if (deferControlCommand(sid, { type: "set_model", provider, modelId })) return;
       // A session already started behind the composer (a `/` menu, the System panel) runs the
       // level a start with these picks would: pi's set_model takes the new model's own level or
       // the default instead, while the composer still showed the pick (#1986).
@@ -4971,6 +5042,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     modelSwitchPendingRef.current = true;
     setCurrentModelOverride(target);
     setModelSwitching(true);
+    // Dormant session: hold the pick until the next real start instead of
+    // spawning a whole agent just to store a preference.
+    if (deferControlCommand(sid, { type: "set_model", provider, modelId })) {
+      modelSwitchPendingRef.current = false;
+      setModelSwitching(false);
+      return;
+    }
     // A switch during a run applies from the run's next model request, as the
     // reasoning level does. Reading the file then would swap the run's messages
     // under the stream, so take the model and level from the live state; the
@@ -5030,7 +5108,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       modelSwitchPendingRef.current = false;
       setModelSwitching(false);
     }
-  }, [addNotice, agentRunning, currentModelOverride, isNew, loadSession, setDefaultThinkingLevel, setNewSessionModel, syncLiveModel]);
+  }, [addNotice, agentRunning, currentModelOverride, deferControlCommand, isNew, loadSession, setDefaultThinkingLevel, setNewSessionModel, syncLiveModel]);
 
   const runCompactNow = useCallback(async (customInstructions?: string): Promise<boolean> => {
     const sid = sessionIdRef.current;
@@ -5817,18 +5895,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current;
     if (!sid) return false;
     try {
-      const result = await sendAgentCommand<{ started?: boolean; empty?: boolean }>(sid, {
+      const activeSid = await flushPendingControls(sid);
+      const result = await sendAgentCommand<{ started?: boolean; empty?: boolean }>(activeSid, {
         type: "continue_queue",
       });
       if (!result?.started) return false;
-      await adoptRemoteRun(sid);
+      await adoptRemoteRun(activeSid);
       return true;
     } catch (e) {
       console.error("Failed to continue queue:", e);
       addNotice({ type: "error", message: "Failed to continue queue" });
       return false;
     }
-  }, [adoptRemoteRun, addNotice]);
+  }, [adoptRemoteRun, addNotice, flushPendingControls]);
 
   /** Fetch the full live queue + recovery entries (with images) for export. */
   const exportQueueData = useCallback(async (): Promise<{ live: QueueEntry[]; recovery: QueueEntry[] } | null> => {
@@ -6151,6 +6230,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const automatic = newSessionDefaultThinkingLevelRef.current;
       if (!sid || !automatic || !sessionHookMountedRef.current || sessionIdRef.current !== sid
         || thinkingLevelOverrideRef.current !== null) return;
+      if (deferControlCommand(sid, { type: "set_thinking_level", level: automatic })) return;
       await sendAgentCommand(sid, { type: "set_thinking_level", level: automatic })
         .catch((e) => console.error("Failed to set thinking level:", e));
       return;
@@ -6163,6 +6243,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
     if (!sid) return;
+    // Dormant session: keep the pick in the composer and apply it on the next real start.
+    if (deferControlCommand(sid, { type: "set_thinking_level", level })) return;
     try {
       await sendAgentCommand(sid, { type: "set_thinking_level", level });
       if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
@@ -6173,7 +6255,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       console.error("Failed to set thinking level:", e);
       setCurrentThinkingOverride(null);
     }
-  }, [isNew]);
+  }, [deferControlCommand, isNew]);
 
   const handleSetDefaultThinkingLevel = useCallback(async (level: ConcreteThinkingLevel) => {
     try {
@@ -6196,6 +6278,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionToolsPinnedRef.current = toolNames !== undefined;
       return;
     }
+    // Dormant session: hold the preset until the next real start (set_tools can
+    // rebuild the wrapper, so it must run before the prompt, not on a toolbar click).
+    if (deferControlCommand(sid, { type: "set_tools", ...(toolNames !== undefined ? { toolNames } : {}) })) return;
     try {
       // Omitting toolNames retracts the session's pin so it follows the configured
       // defaults again; the server rebuilds the session to resolve them.
@@ -6236,7 +6321,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       console.error("Failed to set tools:", e);
     }
-  }, [applyExtensionDisplays, cancelEventStreamGrace, clearSlashCommands, closeEvents, dropExtensionUiRequests, loadTools, maintainEventsConnected, setToolPresetState, syncLiveModel]);
+  }, [applyExtensionDisplays, cancelEventStreamGrace, clearSlashCommands, closeEvents, deferControlCommand, dropExtensionUiRequests, loadTools, maintainEventsConnected, setToolPresetState, syncLiveModel]);
 
   const scrollToMessage = useCallback((element: HTMLElement, viewportOffset = 16) => {
     const container = scrollContainerRef.current;

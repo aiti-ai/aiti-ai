@@ -1525,3 +1525,31 @@ test("running reconciliation covers the idle→busy direction: frame-driven adop
   assert.match(effect, /void reconcileAgentState\(sid\);/);
   assert.doesNotMatch(effect, /setInterval\([^)]*reconcileAgentState/);
 });
+
+test("dormant-session preference picks are held until a real start (no toolbar click spawns an agent)", () => {
+  const slice = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+  const modelSource = slice("const handleModelChange = useCallback", "const runCompactNow = useCallback");
+  const thinkingSource = slice("const handleThinkingLevelChange = useCallback", "const handleSetDefaultThinkingLevel = useCallback");
+  const toolsSource = slice("const handleToolPresetChange = useCallback", "const scrollToMessage = useCallback");
+  const permissionSource = slice("const switchPermissionMode = useCallback", "switchPermissionModeRef.current = switchPermissionMode");
+  const sendSource = slice("  const handleSend = useCallback", "  const executeBash = useCallback");
+
+  // The deferral machinery: last command of a type wins, flush applies them in order.
+  assert.match(source, /const deferControlCommand = useCallback/);
+  assert.match(source, /const flushPendingControls = useCallback/);
+  assert.match(source, /pendingControlsRef\.current\.get\(sid\)\?\.size/);
+
+  // Every preference control checks the dormant state before it posts a command.
+  assert.match(modelSource, /deferControlCommand\(sid, \{ type: "set_model"/);
+  assert.match(thinkingSource, /deferControlCommand\(sid, \{ type: "set_thinking_level", level \}\)/);
+  assert.match(toolsSource, /deferControlCommand\(sid, \{ type: "set_tools"/);
+  assert.match(permissionSource, /deferControlCommand\(sid, \{ type: "set_permission_mode"/);
+
+  // A model pick on the welcome page no longer creates a session just to store it
+  // (ensuringNewSessionRef only awaits an in-flight creation).
+  assert.doesNotMatch(modelSource, /await ensureNewSession\(/);
+
+  // The real send applies held picks before the prompt, so the turn runs with them.
+  assert.match(sendSource, /const activeSid = await flushPendingControls\(session\.id\);/);
+  assert.match(sendSource, /const activeSid = await flushPendingControls\(sid\);/);
+});

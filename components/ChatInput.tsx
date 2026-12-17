@@ -3418,7 +3418,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, []);
   const mobilePlusButton = (
     <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
-      <MobileIconButton label={t("chat.plusPanel")} onClick={openInfoSheet}>
+      <MobileIconButton label={t("chat.plusPanel")} onClick={openInfoSheet} lift>
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
       </MobileIconButton>
       {modelSwitchPending && <span style={{ position: "absolute", top: 3, right: 3, width: 7, height: 7, borderRadius: 99, background: "#f59e0b" }} />}
@@ -5637,7 +5637,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               render sites are mutually exclusive, never duplicated (images follow
               the same pattern) */}
           {isMobile && !compact && !mobileExpanded && (
-            <ExtSlot name="composerAffix" extra={composerAffixExtra} />
+            <span style={{ position: "relative", zIndex: 45, display: "inline-flex" }}>
+              <ExtSlot name="composerAffix" extra={composerAffixExtra} />
+            </span>
           )}
           {/* v4 8th review: persistent collapsed-state slot for images (textarea's
               right edge, the unfocused+empty single-line state);
@@ -5647,6 +5649,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <MobileIconButton
               label={t("chat.addImage")}
               onClick={() => fileInputRef.current?.click()}
+              lift
             >
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5" /><circle cx="8.7" cy="8.7" r="1.6" /><path d="M21 15.5l-4.5-4.5L6 21.5" /></svg>
             </MobileIconButton>
@@ -5759,7 +5762,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><line x1="3.5" y1="3.5" x2="10.5" y2="10.5" /><line x1="10.5" y1="3.5" x2="3.5" y2="10.5" /></svg>
                 </button>
               )}
-              <ExtSlot name="composerAffix" extra={composerAffixExtra} />
+              <span style={{ position: "relative", zIndex: 45, display: "inline-flex" }}>
+                <ExtSlot name="composerAffix" extra={composerAffixExtra} />
+              </span>
             </div>
           )}
           </div>
@@ -5785,7 +5790,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                  screen);
                  the flexible spacer span retires with it. The group keeps
                  minWidth 0/flexShrink 1 for ultra-narrow screens. */
-              style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0, flexShrink: 1, flexGrow: (isMobile && mobileExpanded) ? 1 : 0 }}
+              style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0, flexShrink: 1, flexGrow: (isMobile && mobileExpanded) ? 1 : 0, position: "relative", zIndex: 45 }}
             >
               {(compact || (isMobile && mobileExpanded)) && mobilePlusButton}
               {/* Mobile expanded state: model selection shows directly (right of ＋)
@@ -5846,12 +5851,17 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     state — the collapsed state is handled by the wrapper's collapsed
                     slot; the two slots mount mutually exclusively (one instance at
                     any moment), same pattern as images */}
-                {mobileExpanded && <ExtSlot name="composerAffix" extra={composerAffixExtra} />}
+                {mobileExpanded && (
+                  <span style={{ position: "relative", zIndex: 45, display: "inline-flex" }}>
+                    <ExtSlot name="composerAffix" extra={composerAffixExtra} />
+                  </span>
+                )}
                 {/* v4 6th/8th review: images sit after 🎤 voice and before the remaining buttons; rendered only in the expanded state (the collapsed state is handled by the wrapper's right-edge slot — persistent, never duplicated) */}
                 {mobileExpanded && (
                 <MobileIconButton
                   label={t("chat.addImage")}
                   onClick={() => fileInputRef.current?.click()}
+                  lift
                 >
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5" /><circle cx="8.7" cy="8.7" r="1.6" /><path d="M21 15.5l-4.5-4.5L6 21.5" /></svg>
                 </MobileIconButton>
@@ -5886,6 +5896,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     disabled={!mobileSendEnabled}
                     style={{
                       flexShrink: 0,
+                      position: "relative",
+                      zIndex: 45,
                       display: "flex", alignItems: "center", gap: 7,
                       padding: "8px 17px",
                       background: mobileSendEnabled ? "var(--accent)" : "var(--bg-panel)",
@@ -6159,6 +6171,13 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {!compact && !isMobile && effectiveBottomMode !== "minimal" && (
         <div className="chat-input-controls" style={{
           marginTop: 8,
+          // Above the dormant-session veil (zIndex 40): opening a control here is
+          // UI/server work, not agent work, so a cold session must not be woken just
+          // to click one (the veil stays the first-click consent surface for the
+          // input box). The few entries that do act on the agent (compact, queue
+          // import) send their own command and start it themselves.
+          position: "relative",
+          zIndex: 45,
           display: isMobile ? "grid" : "flex",
           gridTemplateColumns: isMobile ? "minmax(0, 1fr) auto" : undefined,
           alignItems: "center",

@@ -578,6 +578,10 @@ function modelSwitchSetup({ pick = null, pins = {}, defaultLevel = "medium", sta
     setPendingModel() {},
     setDefaultThinkingLevel(value) { defaults.push(value); },
     sendAgentCommand: async (sid, command) => { commands.push(command); return null; },
+    // The live hook holds preferences on a dormant session; this sandbox has no
+    // liveness state, so it always sends (the deferral itself is covered in
+    // useAgentSession.test.mjs).
+    deferControlCommand: () => false,
     agentStatusUrl: (sid) => `/api/agent/${sid}?systemPrompt=0`,
     fetch: async () => ({ ok: true, json: async () => ({ state: { thinkingLevel: statusLevel } }) }),
     asConcreteThinkingLevel: (value) => (value ? value : null),

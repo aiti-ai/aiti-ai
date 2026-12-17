@@ -1555,3 +1555,17 @@ test("a programmatic caret at the end scrolls an overflowing box to its bottom, 
   scrollTextareaCaretIntoView(mid);
   assert.equal(mid.scrollTop, 0, "a mid-text caret leaves the scroll alone");
 });
+
+test("the composer control row sits above the dormant-session veil (a cold click must not wake the agent)", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+      onSend() {}, onAbort() {},
+    })),
+  );
+  const row = html.match(/<div class="chat-input-controls" style="([^"]*)"/);
+  assert.ok(row, "the control row renders");
+  // The cold veil is z-index 40 over the composer: the row must win so its
+  // buttons (archive, panels, sound, model, ...) get the click themselves.
+  assert.match(row[1], /position:relative/);
+  assert.match(row[1], /z-index:45/);
+});
