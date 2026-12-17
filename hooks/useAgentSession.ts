@@ -2966,6 +2966,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     rpcPromptPendingRef.current = false;
     optimisticUserMessageKeyRef.current = null;
     const wasRunning = settleUiStage();
+    invalidateSessionReads(sid);
     void loadSession(sid);
     if (wasRunning) onAgentEnd?.({ aborted: false });
   };
@@ -3054,6 +3055,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // must not overwrite the messages of the run currently streaming.
     if (promptRunIdRef.current !== runId) return;
     const readSeqBefore = sessionReadSeqRef.current;
+    if (sid) invalidateSessionReads(sid);
     try {
       if (sid) await loadSession(sid);
     } finally {
@@ -3482,7 +3484,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // kept showing running while the server had long gone idle). loadSession refreshes the session's true state.
         const wasRunning = settleUiStage();
         const sid = sessionIdRef.current;
-        if (sid) void loadSession(sid);
+        if (sid) {
+          invalidateSessionReads(sid);
+          void loadSession(sid);
+        }
         if (wasRunning) onAgentEnd?.({ aborted: true });
         break;
       }
@@ -3619,6 +3624,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
                 if (!rpcPromptPendingRef.current || !agentRunningRef.current) return;
                 rpcPromptPendingRef.current = false;
                 const wasRunning = settleUiStage();
+                // Every qoder/spawn turn settles here (they emit no agent_start / prompt_done):
+                // this read must not join one started before the run ended — its snapshot
+                // lacks the run's last messages and would replace them until a reopen.
+                invalidateSessionReads(settledSid);
                 void loadSession(settledSid);
                 if (wasRunning) onAgentEnd?.({ aborted: false });
               })

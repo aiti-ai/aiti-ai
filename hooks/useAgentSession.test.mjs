@@ -1290,8 +1290,58 @@ test("agent_settled blocked by rpcPromptPending falls back to settling on server
   assert.match(settledSource, /rpcPromptPendingRef\.current = false;/);
   assert.match(settledSource, /const wasRunning = settleUiStage\(\);/);
   assert.match(settledSource, /void loadSession\(settledSid\);/);
+  // Every qoder/spawn turn settles here (no agent_start / prompt_done): a read started
+  // before the run ended must not be joined or applied — it lacks the final messages.
+  assert.match(settledSource, /invalidateSessionReads\(settledSid\);/);
+  assert.ok(
+    settledSource.indexOf("invalidateSessionReads(settledSid)") < settledSource.indexOf("void loadSession(settledSid)"),
+    "the guard-branch settle read must invalidate pre-run-end reads first",
+  );
   // 合并适配：同上
   assert.match(settledSource, /if \(wasRunning\) onAgentEnd\?\.\(\{ aborted: false \}\);/);
+});
+
+test("settle-time reads drop pre-run-end reads so a stale snapshot cannot replace the final reply", () => {
+  // Root cause (2026-12-17): qoder turns emit no agent_start / prompt_done, so they always
+  // settle through the agent_settled guard branch. Its loadSession joined an in-flight read
+  // started before the run ended (hidden-page reattach, adoptRemoteRun's mid-run read) and
+  // the stale snapshot replaced the final streamed reply until the session was reopened.
+  // Every settle-time read must invalidate() first (commit 5c83bea8d contract).
+  const settledSource = source.slice(
+    source.indexOf('case "agent_settled"'),
+    source.indexOf('case "prompt_done"'),
+  );
+  assert.ok(
+    settledSource.indexOf("invalidateSessionReads(settledSid)") < settledSource.indexOf("void loadSession(settledSid)"),
+    "agent_settled guard fallback invalidates before reading",
+  );
+
+  const deadSource = source.slice(
+    source.indexOf('case "session_backend_dead"'),
+    source.indexOf('case "session_backend_ready"'),
+  );
+  assert.ok(
+    deadSource.indexOf("invalidateSessionReads(sid)") < deadSource.indexOf("void loadSession(sid)"),
+    "session_backend_dead invalidates before reading",
+  );
+
+  const leaseSource = source.slice(
+    source.indexOf("leaseCorrectionsRef.current = (reply"),
+    source.indexOf("const notifyPromptStage = useCallback"),
+  );
+  assert.ok(
+    leaseSource.indexOf("invalidateSessionReads(sid)") < leaseSource.indexOf("void loadSession(sid)"),
+    "lease idle correction invalidates before reading",
+  );
+
+  const finishSource = source.slice(
+    source.indexOf("const finishPromptWithoutStream = useCallback"),
+    source.indexOf("const waitForPromptSettlement = useCallback"),
+  );
+  assert.ok(
+    finishSource.indexOf("invalidateSessionReads(sid)") < finishSource.indexOf("await loadSession(sid)"),
+    "finishPromptWithoutStream invalidates before reading",
+  );
 });
 
 test("manual refresh cuts the stale SSE stream, reloads with ?fresh=1 and reconnects", () => {
