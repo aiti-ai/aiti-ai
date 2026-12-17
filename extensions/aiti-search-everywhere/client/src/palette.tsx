@@ -127,6 +127,11 @@ const CHIP_ON = {
   background: "color-mix(in srgb, var(--accent,#2563eb) 10%, transparent)",
 } as const;
 
+const CHECK = {
+  display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11,
+  color: "var(--text-muted,#666)", cursor: "pointer", padding: "0 4px",
+} as const;
+
 const BODY = { overflow: "auto", padding: "4px 8px 8px", minHeight: 80, flex: 1, display: "flex", flexDirection: "column" } as const;
 
 const GROUP = {
@@ -207,6 +212,7 @@ export function Palette({ registry, state }: { registry: SearchProviderRegistry;
 function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegistry; seed: OpenSeed; onClose: () => void }) {
   const [input, setInput] = useState(() => rangeInput(seed.prefix ?? ""));
   const [scope, setScope] = useState<PromptScope>(seed.scope ?? "current");
+  const [includeFavorites, setIncludeFavorites] = useState(true);
   const [groups, setGroups] = useState<Group[]>([]);
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -274,7 +280,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
       const sessionId = currentSessionId();
       void Promise.allSettled(providers.map(async (provider) => ({
         provider,
-        results: await provider.search({ query, signal: controller.signal, limit: groupLimit(prefix), sessionId, scope }),
+        results: await provider.search({ query, signal: controller.signal, limit: groupLimit(prefix), sessionId, scope, includeFavorites }),
       }))).then((settled) => {
         if (controller.signal.aborted || version !== versionRef.current) return;
         const next: Group[] = [];
@@ -290,7 +296,7 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
       clearTimeout(timer);
       controller.abort();
     };
-  }, [prefix, query, scope, registry, providerTick]);
+  }, [prefix, query, scope, includeFavorites, registry, providerTick]);
 
   // Keep the keyboard selection visible while ↓/↑ walk a long prompt history.
   useEffect(() => {
@@ -450,6 +456,15 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
                 onClick={() => { setScope(item.scope); inputRef.current?.focus(); }}
               >{t(item.labelKey)}</button>
             ))}
+            <label style={CHECK} title={t("se.favoritesHint")}>
+              <input
+                type="checkbox"
+                checked={includeFavorites}
+                onChange={(event: { target: { checked: boolean } }) => setIncludeFavorites(event.target.checked)}
+                style={{ margin: 0 }}
+              />
+              {t("se.favorites")}
+            </label>
           </div>
         ) : null}
         <div id="se-results" style={BODY} role="listbox">

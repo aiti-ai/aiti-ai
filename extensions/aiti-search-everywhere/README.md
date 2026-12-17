@@ -25,10 +25,11 @@ Category: Interface · Tags: `search` · `quick-open` · `command-palette` · `p
 - **Ranges and prefixes are one state**: `>` commands, `/` files, `s ` sessions, `p ` prompts, `d ` documents,
   `w ` work items (CodeHub), `?` help; the range chips and `Tab` write the same prefix.
 - **Prompt history**: the `p ` range lists your own messages, newest first, with
-  `Current session` / `All sessions` / `Archived` scopes. `Ctrl+2` or `Ctrl+I` appends the
-  selected prompt to the composer (a file result inserts `@path`), never sends it. The
-  history icon in the composer (or `Ctrl+Shift+H`) opens it directly; it shares the spot with
-  the × clear button (icon when empty, × when there is content).
+  `Current session` / `All sessions` / `Archived` scopes. A checked **Favorites** box (the
+  default) also merges the prompts saved in aiti-prompts, so old favorites stay searchable.
+  `Ctrl+2` or `Ctrl+I` appends the selected prompt to the composer (a file result inserts
+  `@path`), never sends it. The history icon in the composer (or `Ctrl+Shift+H`) opens it
+  directly; it shares the spot with the × clear button (icon when empty, × when there is content).
 - **Providers are a public service**: `aiti-search-everywhere.providers` (`register / list /
   subscribe`), so another extension adds a source without touching this bundle.
 - **Recent list**: the empty state shows the last opened results whose provider can reopen them

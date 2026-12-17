@@ -135,6 +135,26 @@ export function joinPath(base: string, relative: string): string {
   return `${trimmedBase}${sep}${normalizedRel}`;
 }
 
+/** Case-insensitive prompt match over the text plus optional name/tag fields. */
+export function promptMatches(query: string, ...fields: Array<string | undefined | null>): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return fields.some((field) => typeof field === "string" && field.toLowerCase().includes(needle));
+}
+
+/** Concatenates two lists, dropping later items whose key already appeared (favorites win over history). */
+export function mergeByKey<T>(first: readonly T[], second: readonly T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of [...first, ...second]) {
+    const k = key(item).trim();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(item);
+  }
+  return out;
+}
+
 /** The final path segment, for a file/tab title. */
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);

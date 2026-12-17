@@ -15,6 +15,8 @@ export interface SearchQueryContext {
   sessionId?: string;
   /** Prompt history bucket; only the prompts provider reads it. */
   scope?: PromptScope;
+  /** Prompt history: also merge the aiti-prompts favorites (checked by default). */
+  includeFavorites?: boolean;
 }
 
 /** Prompt history buckets: the open session, live sessions, archived ones. */
