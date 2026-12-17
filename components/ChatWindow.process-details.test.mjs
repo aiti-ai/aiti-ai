@@ -53,3 +53,15 @@ test("skips custom messages without display and counts them nowhere (#1043)", ()
     /if \(processMessage\.role === "custom"\) \{[^}]*?if \(isHiddenCustomMessage\(processMessage\)\) continue;/,
   );
 });
+
+test("keeps an open Process details header in reach while reading (#2121)", () => {
+  // Open, the header sticks at the top of the transcript; the negative top undoes
+  // the transcript's pt-4 so no strip of the steps shows above it.
+  assert.match(source, /data-process-header=""/);
+  assert.match(source, /position: "sticky", top: -16, zIndex: 2, background: "var\(--bg\)"/);
+  // Folding from deep in the turn puts the header back where it was clicked.
+  assert.match(source, /foldFromTopRef\.current = headerRef\.current\.getBoundingClientRect\(\)\.top/);
+  assert.match(source, /container\.scrollTop \+= header\.getBoundingClientRect\(\)\.top - fromTop/);
+  // A search hit inside the group lands below the stuck header, not under it.
+  assert.match(source, /scrollToMessage\(element, 16 \+ \(processHeader\?\.offsetHeight \?\? 0\)\)/);
+});
