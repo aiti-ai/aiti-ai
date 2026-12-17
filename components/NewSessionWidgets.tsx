@@ -12,9 +12,9 @@
  *   "recent sessions" widget opens a session on click (delegating to the
  *   host session service's open).
  * - Empty-state discipline: when no entries are registered, both zones render
- *   zero placeholders (bottom keeps the original filler, top renders null) —
- *   visually identical to this component being absent. Hooks still run, so
- *   lazy extension materialization is unaffected by the early return.
+ *   nothing (the flex-1 space above the composer is owned by ChatWindow's top-zone
+ *   wrapper) — visually identical to this component being absent. Hooks still run,
+ *   so lazy extension materialization is unaffected by the early return.
  * - extra only carries data { cwd, isMobile, area } (slot-extra red line);
  *   panel actions only write localStorage prefs + dispatch events (no
  *   polling).
@@ -369,20 +369,21 @@ export function NewSessionWidgetZone({
     </div>
   );
 
-  // No entries registered: render zero placeholders (bottom keeps the
-  // original filler, top renders nothing). All hooks have already run, so
-  // lazy extension materialization effects are unaffected by the early
-  // return (returning null is not the same as unmounting).
+  // No entries registered: render nothing (the free space above the composer is
+  // ChatWindow's top-zone wrapper, so an empty bottom zone must not grow and split
+  // it). All hooks have already run, so lazy extension materialization effects are
+  // unaffected by the early return (returning null is not the same as unmounting).
   if (items.length === 0) {
-    return area === "bottom" ? <div className="min-h-0 flex-1" /> : null;
+    return null;
   }
 
   const visibleCount = layout.top.length + layout.bottom.length;
 
-  // No visible entries in this zone: bottom always keeps the original
-  // filler; top shows a ghost guide tile when everything is empty.
+  // No visible entries in this zone: nothing to paint. The bottom zone used to keep
+  // a flex-1 filler here, but that split the free space with the top zone and lifted
+  // the composer to the middle of the welcome page whenever the bottom was empty.
   if (ids.length === 0) {
-    if (area === "bottom") return <div className="min-h-0 flex-1" />;
+    if (area === "bottom") return null;
     if (visibleCount === 0) {
       return (
         <div className="w-full shrink-0" style={{ paddingTop: 8, paddingBottom: 4 }}>

@@ -2816,12 +2816,18 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           breathing room below; overflowY keeps short windows safe — the composer is never
           squeezed). extra only feeds data {cwd,isMobile,area}; panel state lives in this
           component (nswCustomizeOpen). */}
+      {/* The wrapper stays flex-1 even when the zone renders nothing: it is the single
+          owner of the free space above the composer. Without it an empty top zone (or
+          an empty bottom zone's own filler) split the space and lifted the composer to
+          the middle of the welcome page. */}
       {isEmptyNew && (
-        <NewSessionWidgetZone
-          area="top"
-          cwd={newSessionCwd}
-          onEdit={() => setNswCustomizeOpen(true)}
-        />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <NewSessionWidgetZone
+            area="top"
+            cwd={newSessionCwd}
+            onEdit={() => setNswCustomizeOpen(true)}
+          />
+        </div>
       )}
 
       {/* flex-1 only in session view (hosts the message scroll box); on the welcome page
@@ -3616,7 +3622,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           )}
         </div>
       )}
-      {isEmptyNew && <div className="min-h-0 flex-1" />}
+      {/* Fork welcome layout: no filler here on purpose. The top widget zone is
+          flex-1 and absorbs the free space above the composer; a second filler
+          splits that space and lifts the composer off the bottom. Upstream keeps
+          reintroducing this line in merges - resolve by deleting it (01b51d67c). */}
       {coldExportPickerOpen && (
         <DirectoryPicker
           busy={coldActionBusy}
