@@ -256,6 +256,122 @@ function layoutNodes(allNodes: NodeInfo[], minimapHeight: number): NodeLayout {
   };
 }
 
+interface ChatMinimapTurnsListProps {
+  nodes: readonly NodeInfo[];
+  turnsBefore: number;
+  activeIndex: number | null;
+  touch?: boolean;
+  emptyLabel?: string;
+  onEarlier: () => void;
+  onSelectTurn: (node: NodeInfo) => void;
+  onSelectAssistant: (node: NodeInfo, assistantIndex: number) => void;
+  onSelectHeading: (node: NodeInfo, assistantIndex: number, headingIndex: number) => void;
+}
+
+export const ChatMinimapTurnsList = memo(function ChatMinimapTurnsList({
+  nodes,
+  turnsBefore,
+  activeIndex,
+  touch = false,
+  emptyLabel,
+  onEarlier,
+  onSelectTurn,
+  onSelectAssistant,
+  onSelectHeading,
+}: ChatMinimapTurnsListProps) {
+  const { t } = useI18n();
+  const preview = !touch;
+  return (
+    <div className={styles.list} data-touch={touch ? "true" : undefined}>
+      {turnsBefore > 0 && (
+        <button
+          type="button"
+          className={styles.earlier}
+          data-minimap-preview-earlier={preview ? "" : undefined}
+          data-turn-earlier={touch ? "" : undefined}
+          onClick={onEarlier}
+        >
+          {t("chatMinimap.earlierTurns", { count: turnsBefore })}
+        </button>
+      )}
+      {nodes.length === 0 && emptyLabel ? (
+        <div className={styles.empty}>{emptyLabel}</div>
+      ) : nodes.map((node) => {
+        const isActive = activeIndex === node.index;
+        const hidden = isHiddenCustomMessage(node.targetTurn.userMessage);
+        return (
+          <div
+            key={node.index}
+            className={styles.turn}
+            data-turn-index={node.index}
+            data-minimap-preview-index={preview ? node.index : undefined}
+            data-located={preview && isActive ? "true" : undefined}
+            data-turn-active={touch && isActive ? "" : undefined}
+          >
+            <span className={styles.number}>
+              <span aria-hidden="true">
+                {String(turnsBefore + node.index + 1).padStart(2, "0")}
+              </span>
+              {node.targetTurn.toolCount > 0 && (
+                <span
+                  className={styles.toolBadge}
+                  role="img"
+                  title={t("chatMinimap.toolCalls", { count: node.targetTurn.toolCount })}
+                  aria-label={t("chatMinimap.toolCalls", { count: node.targetTurn.toolCount })}
+                >
+                  {node.targetTurn.toolCount > 99 ? "99+" : node.targetTurn.toolCount}
+                </span>
+              )}
+            </span>
+            <div className={styles.content}>
+              <button
+                type="button"
+                className={styles.user}
+                data-minimap-preview-user={preview ? node.index : undefined}
+                aria-current={touch && isActive ? "location" : undefined}
+                onClick={() => onSelectTurn(node)}
+              >
+                <span className={styles.userText}>
+                  {hidden
+                    ? t("chatMinimap.extensionTurn", {
+                      type: (node.targetTurn.userMessage as CustomMessage).customType,
+                    })
+                    : getUserPreview(node.targetTurn.userMessage)}
+                </span>
+              </button>
+              {node.targetTurn.assistantPreviews.map((assistant, assistantIndex) => (
+                <div
+                  key={assistantIndex}
+                  className={styles.assistant}
+                  data-turn-assistant={touch ? `${node.index}-${assistantIndex}` : undefined}
+                >
+                  <button
+                    type="button"
+                    className={styles.assistantJump}
+                    data-minimap-preview-assistant={preview ? `${node.index}-${assistantIndex}` : undefined}
+                    onClick={() => onSelectAssistant(node, assistantIndex)}
+                    aria-label={t("chatMinimap.locateAssistant")}
+                    title={t("chatMinimap.locateAssistant")}
+                  >
+                    A
+                  </button>
+                  <AssistantOutline
+                    markdown={assistant.markdown}
+                    onAnswerClick={() => onSelectAssistant(node, assistantIndex)}
+                    onHeadingClick={(headingIndex) => (
+                      onSelectHeading(node, assistantIndex, headingIndex)
+                    )}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export function ChatMinimap({
   messages,
   streamingMessage,

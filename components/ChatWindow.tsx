@@ -68,6 +68,7 @@ import { MarkdownBody } from "./MarkdownBody.tsx";
 import { ChatInput, getUserMessageDraftImages, getUserMessageText, type AttachedImage, type ChatInputHandle } from "./ChatInput.tsx";
 import { DirectoryPicker } from "./DirectoryPicker.tsx";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap.tsx";
+import { MobileMinimap } from "./MobileMinimap.tsx";
 import { ExtSlot, useExtSlotItems } from "./ExtSlots.tsx";
 import { NewSessionWidgetZone, NewSessionWidgetsCustomize } from "./NewSessionWidgets.tsx";
 import { DelayedSendControl } from "./DelayedSendControl.tsx";
@@ -151,6 +152,9 @@ interface Props {
   onSessionIdCanonicalized?: (previousId: string, canonicalId: string) => void;
   /** A subagent's or side chat's tab beside the main chat: the page's global shortcuts stay with the main chat. */
   panel?: boolean;
+  /** The phone minimap is open from the top bar (MobileMinimap). */
+  mobileMinimapOpen?: boolean;
+  onMobileMinimapClose?: () => void;
   /** `/side`: a side chat was forked from this session; open its tab. */
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
   modelsRefreshKey?: number;
@@ -363,7 +367,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -575,7 +579,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     isCompacting, compactError, compactResult, compactQueued, cancelCompactQueue, modelSwitchPending, displayModel: displayModelValue, sessionStats, modelSwitching,
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
-    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice,
+    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, setNoticePaused, dismissNotice,
     interactionRequest, providerHeadersRequest,
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
@@ -1912,6 +1916,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // While a run goes, an extension message that opened it anchors its turn before the reply lands.
   const openTail = agentRunning || streamState.isStreaming;
   const turnAnchors = useMemo(() => getTurnAnchors(messages, { openTail }), [messages, openTail]);
+  const hasTurns = turnAnchors.some(Boolean);
+  useEffect(() => {
+    toolbarFeed.set({ hasTurns });
+  }, [hasTurns, toolbarFeed]);
   const turnRefCount = messages.reduce((count, message, idx) => count + (hasTurnRef(message, turnAnchors[idx]) ? 1 : 0), 0);
   // Stable Map identity: `messages` doesn't change during streaming updates
   // (the streaming message lives in streamState), so memoized MessageViews
@@ -2843,6 +2851,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             request={extensionCustomUi}
             waitingCount={waitingExtensionCustomUiCount}
             onInput={sendExtensionCustomInput}
+            onResize={resizeExtensionCustomUi}
             card={commandSessionId && showsPluginUiCard(extensionCustomUi, webCardFallbacks)
               ? { sessionId: commandSessionId, onAnswer: answerWebCard, onMessage: messageWebCard, onFallBack: fallBackWebCard }
               : null}
@@ -3621,6 +3630,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             />
           )}
         </div>
+      )}
+      {isMobile && !panel && (
+        <MobileMinimap
+          open={mobileMinimapOpen}
+          onClose={() => onMobileMinimapClose?.()}
+          messages={messages}
+          getStreamingMessage={() => streamState.streamingMessage}
+          scrollContainer={scrollContainerRef}
+          messageRefs={messageRefs}
+          onRevealHistory={revealHistoryForMinimap}
+          turnsBefore={earlierTurnCount}
+          turnAnchors={turnAnchors}
+        />
       )}
       {/* Fork welcome layout: no filler here on purpose. The top widget zone is
           flex-1 and absorbs the free space above the composer; a second filler
@@ -4575,12 +4597,15 @@ function ExtensionCustomPanel({
   request,
   waitingCount,
   onInput,
+  onResize,
   card,
 }: {
   request: ExtensionCustomRequest;
   /** Further custom panels queued behind this one; each opens after this one closes. */
   waitingCount: number;
   onInput: (request: ExtensionCustomRequest, data: string) => void;
+  /** The panel holds this many terminal columns: the component renders again to fit them. */
+  onResize: (requestId: string, columns: number) => void;
   /** The command's web card draws the request instead of its TUI lines (ADR 0008). */
   card: {
     sessionId: string;
@@ -4611,8 +4636,44 @@ function ExtensionCustomPanel({
   // CSI arrows (`ESC [ A`), as a hardware arrow key does here (toTerminalKeyData).
   const sendExtraKey = (key: TerminalExtraKey) => onInput(request, terminalExtraKeySequence(key, consumeModifiers(), false));
 
+  // pi renders a component to its terminal's width; here the panel is the terminal, so a
+  // phone gets lines it can show whole instead of 92 columns shrunk to fit.
+  const [panelElement, setPanelElement] = useState<HTMLDivElement | null>(null);
+  const [columns, setColumns] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!panelElement || card || collapsed) return;
+    const measure = document.createElement("canvas").getContext("2d");
+    const fit = () => {
+      const style = getComputedStyle(panelElement);
+      // The overlay's padding, and TerminalFrame's frame padding plus gutter.
+      const available = panelElement.clientWidth
+        - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 28;
+      if (!measure || available <= 0) return;
+      const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+      // At TerminalFrame's largest font: the count the panel can show without shrinking.
+      measure.font = `13px ${mono}`;
+      const cell = measure.measureText("0").width;
+      if (cell > 0) setColumns(Math.max(20, Math.floor(available / cell)));
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(panelElement);
+    return () => observer.disconnect();
+  }, [panelElement, card, collapsed]);
+  const requestId = request.id;
+  useEffect(() => {
+    if (columns === null) return;
+    // A window dragged narrower reports once it settles, not on every column it passes.
+    const timer = setTimeout(() => onResize(requestId, columns), 120);
+    return () => clearTimeout(timer);
+  }, [columns, onResize, requestId]);
+
   useEffect(() => {
     if (collapsed || card) return;
+    // On a phone the extra keys navigate; focusing the terminal would open the soft
+    // keyboard over the panel. A tap on the panel still focuses it for typing.
+    if (showExtraKeys) return;
     // A panel can arrive with the page (a reload while a request is parked, or the session
     // opened from a link): the composer mounts in the same commit and its autofocus can run
     // after this effect, leaving the keys with the composer while the panel looks dead.
@@ -4627,10 +4688,11 @@ function ExtensionCustomPanel({
       });
     });
     return () => cancelAnimationFrame(first);
-  }, [card, collapsed]);
+  }, [card, collapsed, showExtraKeys]);
 
   return (
     <div
+      ref={setPanelElement}
       style={{
         position: "absolute",
         inset: 0,

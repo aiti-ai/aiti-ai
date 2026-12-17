@@ -934,7 +934,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const {
     branchTree, branchActiveLeafId, branchSwitchLocked,
     systemPrompt, systemTools, systemInfoLoading,
-    sessionStats, contextUsage,
+    sessionStats, contextUsage, hasTurns,
   } = useSyncExternalStore(
     toolbarFeed?.subscribe ?? subscribeToNothing,
     () => toolbarFeed?.getState() ?? EMPTY_CHAT_TOOLBAR_STATE,
@@ -4113,8 +4113,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // bar while pinned cards missed the cutoff by 11px. Same treatment as debug:
     // sortable / hideable / pinnable / clip-able like every builtin.
     ids.push("agents");
+    // The phone minimap toggle is a managed item too (app center card included).
+    if (isMobile) ids.push("minimap");
     return ids;
-  }, [showChat]);
+  }, [isMobile, showChat]);
   // Nothing extension-owned enters the row before the batch settles (the
   // sidebar-takeover shape): the bar keeps its builtin set, then swaps to the final
   // set once. Reserving skeletons instead still morphed (placeholder set → clipped
@@ -4379,6 +4381,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     { id: "tools", label: translate("tools.label"), icon: { svg: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>' }, kind: "panel", run: () => handleSystemInfoToggle("tools") },
     { id: "agents", label: agentsButtonLabel, icon: { svg: '<rect x="5" y="7" width="14" height="11" rx="2"/><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4"/>' }, kind: "panel", run: () => toggleTopPanel("agents") },
     { id: "debug", label: translate("debug.title"), icon: { svg: '<path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1v-1a3 3 0 0 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9"/><path d="M6.5 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M21 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>' }, kind: "panel", run: () => toggleTopPanel("debug") },
+    ...(isMobile ? [{ id: "minimap", label: translate("chatMinimap.open"), icon: { svg: '<circle cx="4" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="17" r="1" fill="currentColor" stroke="none"/><path d="M8 7h12M8 12h12M8 17h12"/>' }, kind: "action" as const, run: () => handleMinimapToggle() }] : []),
   ];
 
   // ---- Top-bar button rendering (two shells: inline / ⋯ menu) ----
@@ -4735,6 +4738,46 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             </svg>
           </span>
           {menu && <span>{translate("debug.title")}</span>}
+        </button>
+      );
+    }
+    if (id === "minimap") {
+      const unavailable = !showChat || !hasTurns;
+      const active = mobileMinimapOpen;
+      return (
+        <button
+          type="button"
+          onClick={act(handleMinimapToggle)(menu)}
+          disabled={unavailable}
+          aria-controls="chat-minimap-panel"
+          aria-expanded={active}
+          aria-pressed={active}
+          title={translate("chatMinimap.open")}
+          aria-label={translate("chatMinimap.open")}
+          data-mobile-toolbar-minimap="true"
+          style={menu
+            ? { ...topbarMenuRowStyle, opacity: unavailable ? 0.45 : 1, cursor: unavailable ? "not-allowed" : "pointer", ...(active ? { background: "var(--bg-selected)", color: "var(--text)" } : {}) }
+            : {
+              ...topbarRowBtnStyle(),
+              width: TOP_BAR_ICON_BUTTON_SIZE,
+              background: active ? "var(--bg-selected)" : "none",
+              borderLeft: "none",
+              color: unavailable ? "var(--text-dim)" : active ? "var(--text)" : "var(--text-muted)",
+              opacity: unavailable ? 0.45 : 1,
+              cursor: unavailable ? "not-allowed" : "pointer",
+            }}
+          onMouseEnter={menu ? menuEnter : rowEnter}
+          onMouseLeave={menu ? menuLeave : rowLeave}
+        >
+          <span style={menu ? topbarMenuIconSlotStyle : { display: "contents" }}>
+            <svg width={iconDim} height={iconDim} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="4" cy="7" r="1" fill="currentColor" stroke="none" />
+              <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
+              <circle cx="4" cy="17" r="1" fill="currentColor" stroke="none" />
+              <path d="M8 7h12M8 12h12M8 17h12" />
+            </svg>
+          </span>
+          {menu && <span>{translate("chatMinimap.open")}</span>}
         </button>
       );
     }
@@ -5355,6 +5398,19 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     );
   };
 
+  // On a phone the minimap opens a full-screen list, next to the file panel toggle.
+  const [mobileMinimapOpen, setMobileMinimapOpen] = useState(false);
+  const closeMobileMinimap = useCallback(() => {
+    setMobileMinimapOpen(false);
+  }, []);
+  const handleMinimapToggle = useCallback(() => {
+    setMobileMinimapOpen((open) => !open);
+    setActiveTopPanel(null);
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile]);
+  useEffect(() => {
+    setMobileMinimapOpen(false);
+  }, [isMobile, selectedSession?.id, newSessionDraftId]);
   // ── Small-screen system back = close the topmost overlay (does not leave the site /
   //    exit the PWA directly) ────────────────────────────────────────────────────────
   // lib/overlay-back.ts is the single writer of the history back stack (same source as
@@ -6618,6 +6674,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onSessionIdCanonicalized={handleSessionIdCanonicalized}
               onInitialPromptConsumed={() => setPendingQuotePrompt((prev) => (prev && prev.sessionId === selectedSession?.id ? null : prev))}
               onSideSession={handleSideSession}
+              mobileMinimapOpen={mobileMinimapOpen}
+              onMobileMinimapClose={closeMobileMinimap}
               onAskInNewChat={handleAskInNewChat}
               initialPrompt={pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.text : undefined}
               initialPromptImages={pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.images : undefined}
