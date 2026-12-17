@@ -400,3 +400,64 @@ test("the registry picker takes the faster probe and survives one dead registry"
     if (savedLower !== undefined) process.env.npm_config_registry = savedLower;
   }
 });
+
+// ── install manager ────────────────────────────────────────────────────────────────
+// npm is the historical installer; a bun-only host has no npm at all, so bun
+// installs from the same manifest instead.
+test("install manager: npm when present, bun on a bun-only host", () => {
+  const { resolveInstallManager } = _internal;
+  const root = mkdtempSync(join(tmpdir(), "ber-manager-"));
+  try {
+    const exe = (name) => (process.platform === "win32" ? `${name}.${name === "npm" ? "cmd" : "exe"}` : name);
+    const npmDir = join(root, "npm-bin");
+    const bunDir = join(root, "bun-bin");
+    mkdirSync(npmDir);
+    mkdirSync(bunDir);
+    writeFileSync(join(npmDir, exe("npm")), "");
+    writeFileSync(join(bunDir, exe("bun")), "");
+    const home = join(root, "home");
+
+    // npm exists → the historical command, even when the process runs on bun.
+    assert.deepEqual(resolveInstallManager({ env: { PATH: npmDir, HOME: home }, isBun: true }), { manager: "npm", command: "npm" });
+    // No npm, bun on PATH → bun.
+    assert.deepEqual(resolveInstallManager({ env: { PATH: bunDir, HOME: home }, isBun: false }), { manager: "bun", command: `"${join(bunDir, exe("bun"))}"` });
+    // Empty PATH keeps the historical npm path (the failure message is unchanged).
+    assert.deepEqual(resolveInstallManager({ env: { PATH: "" }, isBun: true }), { manager: "npm", command: "npm" });
+    // Narrow service PATH without bun but the running binary is bun → use it.
+    assert.deepEqual(
+      resolveInstallManager({ env: { PATH: join(root, "empty"), HOME: home }, isBun: true, execPath: join(root, "bun-runtime") }),
+      { manager: "bun", command: `"${join(root, "bun-runtime")}"` },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("reconcile installs through bun when npm is absent", { skip: process.platform === "win32" }, async () => {
+  const pkg = makePkg({ deps: { "definitely-not-installed-pkg": "^1.0.0" } });
+  const binDir = mkdtempSync(join(tmpdir(), "ber-bun-bin-"));
+  const bunPath = join(binDir, "bun");
+  writeFileSync(bunPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const prevPath = process.env.PATH;
+  let shared = "";
+  try {
+    const result = await withWebRoot(async (sh) => {
+      process.env.PATH = binDir; // only our fake bun: no npm anywhere
+      try {
+        const r = await reconcileBundledExtensions(pkg);
+        const marker = JSON.parse(readFileSync(join(sh, "node_modules", ".bundled-reconcile.json"), "utf8"));
+        return { r, marker, shared: sh };
+      } finally {
+        process.env.PATH = prevPath;
+      }
+    });
+    shared = result.shared;
+    assert.equal(result.r.installed, true);
+    assert.equal(result.marker.installer, "bun", "the marker records which package manager installed");
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(pkg, { recursive: true, force: true });
+    rmSync(binDir, { recursive: true, force: true });
+    if (shared) rmSync(shared, { recursive: true, force: true });
+  }
+});

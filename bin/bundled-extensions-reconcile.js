@@ -427,6 +427,49 @@ function resolvedVersions(sharedRoot, names, reuse) {
   return out;
 }
 
+// The installer for the shared root. npm stays the historical path; a bun-only
+// host (bun ships a package manager, npm does not) installs through bun. Both
+// read the same <webRoot>/package.json manifest writeManifest() maintains, so
+// `bun install --cwd` installs exactly the desired state npm's `--prefix` would.
+function resolveOnPath(name, { platform = process.platform, env = process.env, exists = fs.existsSync } = {}) {
+  const exts = platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
+  const separator = platform === "win32" ? ";" : ":";
+  const dirs = String(env.PATH || env.Path || "").split(separator).filter(Boolean);
+  const home = env.HOME || env.USERPROFILE || "";
+  // A service-started host has a narrow PATH: the user toolchain dirs are not in it.
+  if (home) dirs.push(path.join(home, ".bun", "bin"), path.join(home, ".local", "bin"));
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, name + ext);
+      try {
+        if (exists(candidate)) return candidate;
+      } catch {
+        // unreadable PATH entry
+      }
+    }
+  }
+  return null;
+}
+
+function resolveInstallManager({
+  platform = process.platform,
+  env = process.env,
+  exists = fs.existsSync,
+  execPath = process.execPath,
+  isBun = Boolean(process.versions && process.versions.bun),
+} = {}) {
+  if (resolveOnPath("npm", { platform, env, exists })) return { manager: "npm", command: "npm" };
+  const bun = resolveOnPath("bun", { platform, env, exists });
+  if (bun) return { manager: "bun", command: `"${bun}"` };
+  // A service-started bun process can have a PATH without bun (systemd starts it
+  // by absolute path); the running binary is still bun. An empty PATH keeps the
+  // historical npm path, so the failure message stays what it was.
+  if (isBun && String(env.PATH || env.Path || "").trim()) {
+    return { manager: "bun", command: `"${execPath}"` };
+  }
+  return { manager: "npm", command: "npm" };
+}
+
 /**
  * Reconcile bundled extensions' runtime dependencies into the shared root.
  * Async: the npm install runs without blocking the caller (server boot).
@@ -614,11 +657,16 @@ async function reconcileBundledExtensions(pkgDir) {
     if (!SAFE_SPEC.test(spec)) throw new Error(`unsafe dependency spec skipped install: ${spec}`);
     return `"${spec}"`;
   });
+  const installer = resolveInstallManager();
   const picked = await pickRegistry();
   if (picked.source !== "user-config") {
     process.stderr.write(`[pi-web] bundled 扩展依赖装包源: ${picked.registry} (${picked.source})\n`);
   }
-  const cmdLine = `npm install --prefix "${path.dirname(sharedRoot)}" --registry "${picked.registry}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
+  const cmdLine = installer.manager === "bun"
+    // bun reads the same <prefix>/package.json manifest; --production is npm's
+    // --omit=dev. It also writes its own bun.lock next to the manifest.
+    ? `${installer.command} install --cwd "${path.dirname(sharedRoot)}" --production --registry "${picked.registry}"`
+    : `npm install --prefix "${path.dirname(sharedRoot)}" --registry "${picked.registry}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
   const progressPath = path.join(sharedRoot, PROGRESS);
   writeMarker(progressPath, {
     state: "running",
@@ -633,6 +681,7 @@ async function reconcileBundledExtensions(pkgDir) {
     specs: names.map((n) => `${n}@${depsUnion[n]}`),
     registry: picked.registry,
     root: path.dirname(sharedRoot),
+    installer: installer.manager,
   });
   const clearProgress = () => { try { fs.unlinkSync(progressPath); } catch { /* absent */ } };
   const shell = await spawnShell(cmdLine, 10 * 60_000);
@@ -640,7 +689,7 @@ async function reconcileBundledExtensions(pkgDir) {
     const tail = (shell.stderr || shell.stdout || "").trim().split("\n").slice(-12).join("\n").slice(-1200);
     process.stderr.write(`[pi-web] bundled 扩展依赖 reconcile 失败（扩展将按缺失依赖降级）:\n${tail}\n`);
     clearProgress();
-    writeMarker(markerPath, { fingerprint, failed: true, at: new Date().toISOString(), error: tail, registry: picked.registry });
+    writeMarker(markerPath, { fingerprint, failed: true, at: new Date().toISOString(), error: tail, registry: picked.registry, installer: installer.manager });
     return { ran: true, installed: false, skipped: "failed", count: withDeps, reuse: Object.keys(reuse).length };
   }
   ensureReuseLinks(sharedRoot, pkgDir, reuse);
@@ -654,11 +703,11 @@ async function reconcileBundledExtensions(pkgDir) {
     const lines = unmet.slice(0, 12).map((u) => `  - ${u.ext}: needs ${u.name}@${u.spec}, shared root has ${u.version ?? "missing"}`);
     process.stderr.write(`[pi-web] bundled 扩展依赖仍有 ${unmet.length} 条声明未满足（共享根单版本 / registry 无匹配版本）:\n${lines.join("\n")}\n`);
   }
-  writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: names.length, reused: Object.keys(reuse).length, pkg: pkgVersion, installed: names, resolved });
+  writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: names.length, reused: Object.keys(reuse).length, pkg: pkgVersion, installed: names, resolved, installer: installer.manager });
   return { ran: true, installed: true, skipped: "", count: withDeps, deps: names.length, reuse: Object.keys(reuse).length };
 }
 
-module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint, pickRegistry, rangeFloor, unionSpec, unsatisfiedInstalled, unmetDeclarations } };
+module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint, pickRegistry, rangeFloor, unionSpec, unsatisfiedInstalled, unmetDeclarations, resolveInstallManager } };
 
 // CLI direct run (bin/pi-web.js, the docker entrypoint, and manual ops use this —
 // node bin/bundled-extensions-reconcile.js).
