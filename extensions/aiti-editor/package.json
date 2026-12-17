@@ -29,6 +29,8 @@
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
+    "docx": "^9.17.0",
+    "markdown-docx": "^1.7.1",
     "marked": "15.0.12",
     "mermaid": "11.16.1",
     "monaco-editor": "^0.56.0",

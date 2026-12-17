@@ -4,7 +4,7 @@
  *
  * 步骤：
  *   1) 拷贝服务端 index.ts + icon.svg → 两个扩展目录
- *   2) 拷贝 client/aiti-editor-client.mjs → client/
+ *   2) copy every client chunk in dist/ (entry aiti-editor-client.mjs + lazy chunks) → dist/
  *   3) 从 node_modules/monaco-editor/min/vs 拷贝 Monaco assets → assets/monaco/vs
  *      （首次或 monaco 版本变化时全量；已有且版本一致则跳过整拷——assets 不进 git）
  *   4) 提交部署状态到扩展 git 仓库（~/.pi/web/extensions/）
@@ -138,8 +138,10 @@ for (const extDir of targets) {
   rmSync(vendorDir, { recursive: true, force: true });
   cpSync(resolve(root, "vendor"), vendorDir, { recursive: true, force: true });
   const clientDir = resolve(extDir, "dist");
-  mkdirSync(clientDir, { recursive: true });
-  copyFileSync(resolve(root, "dist/aiti-editor-client.mjs"), resolve(clientDir, "aiti-editor-client.mjs"));
+  // Whole dist tree: the shell is the entry, but the heavy converter lives in lazy chunks
+  // (dynamic import); a stale or missing chunk would break the first Word export at runtime.
+  rmSync(clientDir, { recursive: true, force: true });
+  cpSync(resolve(root, "dist"), clientDir, { recursive: true, force: true });
   // 安装依赖（纯 JS 压缩包解析：yauzl + tar-stream，跨平台零系统依赖）
   // 正常安装（写 package.json 锚定）：避免后续 npm prune 误清 --no-save 包
   try {

@@ -11,8 +11,10 @@ import { getCtx, editorRefHolder } from "./env";
 import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTheme, describeMonacoError, stepIndex } from "./lib";
 import { detectLanguage, mdFenceDescriptors } from "./registry";
 import { markdownPreviewHtml, markdownRenderHtml, preparePrintDocument, frontmatterToFence } from "./markdown";
+import { markdownToDocxBlob } from "./export-docx";
+import { renderMermaidForDocx } from "./mermaid-render";
 import { previewKindOf, defaultViewModeOf, previewModeItems } from "./preview";
-import { absPreviewBase, docDirRel, namespaceRootOf, previewBasePath, resolvePreviewPath } from "./preview-resource";
+import { absPreviewBase, docDirRel, namespaceRootOf, previewBasePath, previewDocBase, resolvePreviewPath } from "./preview-resource";
 import { sameDiskSig, shouldAutoReload, sigOfFrame, mediaUrlWithBust, previewBudget, diffRange, DISK_RELOAD_QUIET_MS, DISK_RELOAD_MAX_MS, type DiskSig } from "./disk-refresh";
 import { createCoalescer, type Coalescer } from "./coalesce";
 import { normalizeDiffEol, isEolOnlyChange, hunksFromDiffs, pickDiffCounts, detectEolKind, countLines } from "./diff-eol";
@@ -39,7 +41,7 @@ import {
   isDeferredMode, type EditorLimits, type OpenMode,
 } from "../../shared/limits";
 import { setRuntimeLimits } from "./limits-runtime";
-import { FileToolbar, type MenuAction, MiFileText, MiPin, MiChevronL, MiChevronR, MiRefresh } from "./file-toolbar";
+import { FileToolbar, type MenuAction, MiPin, MiChevronL, MiChevronR, MiRefresh } from "./file-toolbar";
 import { MoveToDialog } from "./move-dialog";
 import { ThirdPartyProviderHost } from "./provider-host";
 import { plainSlice, PLAIN_LINE_HEIGHT } from "./plain-view.ts";
@@ -64,6 +66,26 @@ if (typeof document !== "undefined" && !document.getElementById("aiti-live-pulse
   st.id = "aiti-live-pulse-style";
   st.textContent = "@keyframes aitiLivePulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }";
   document.head.appendChild(st);
+}
+
+/** Word import preview state (docx converted in the browser, saved next to the open file). */
+interface ImportWordState {
+  fileName: string;
+  imageDir: string;
+  markdown: string;
+  images: Array<{ name: string; bytes: Uint8Array; contentType: string }>;
+  warnings: string[];
+  targetPath: string;
+}
+
+/** Base64 for the binary save route (chunked: a spread over the whole file overflows the stack). */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
 }
 
 // Spinner keyframes for the read-only hint (monaco-setup injects the same id later;
@@ -310,6 +332,11 @@ export function EditorApp(props: Record<string, any>) {
     toastTimerRef.current = setTimeout(() => { toastTimerRef.current = null; setToast(null); }, 2400);
   }, []);
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
+
+  // ── Word import (.docx → Markdown): hidden file input + preview dialog state ──
+  const importInputRef = useRef<any>(null);
+  const [importWord, setImportWord] = useState<ImportWordState | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   // 🔊 speek follow registration: this instance's three refs enter the registry (keyed by filePath) —
   // when aiti-ai-speek reads this file, follow by view (Monaco/preview)
@@ -2287,6 +2314,103 @@ export function EditorApp(props: Record<string, any>) {
       a.click(); URL.revokeObjectURL(url);
     }).catch(() => {});
   }
+  function doExportDocx(): void {
+    const content = editorRef.current ? editorRef.current.getValue() : (meta ? meta.content : "");
+    if (!content) return;
+    // Resolve relative images through the same preview namespace the PDF export uses,
+    // anchored at the document directory (Word embeds the images into the file).
+    // CORS-blocked remote images fall back to the host's /fetch-image route; mermaid
+    // fences are rendered to PNG through the self-hosted vendor bundle.
+    ensureEditorTicket(filePath, previewNsRoot || undefined, true)
+      .then((tk) => {
+        const root = absPreviewBase(previewBasePath(editorBase(), tk), location.href);
+        return markdownToDocxBlob(content, {
+          imageBase: root ? previewDocBase(root, previewDocDir) : null,
+          imageProxyUrl: editorBase() + "/fetch-image",
+          mermaidAdapter: (code) => renderMermaidForDocx(code, false),
+        });
+      })
+      .then(({ blob, failedImages, failedMermaid }) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName.replace(/\.[^.]+$/, "") + ".docx";
+        a.click();
+        URL.revokeObjectURL(url);
+        const problems: string[] = [];
+        if (failedImages.length) problems.push(t("{n} 张图片未能嵌入", { n: failedImages.length }));
+        if (failedMermaid) problems.push(t("{n} 个 Mermaid 图未能渲染", { n: failedMermaid }));
+        if (problems.length) showToast("warn", problems.join("；"));
+      })
+      .catch((e) => showToast("err", t("导出 Word 失败：{msg}", { msg: String(e) })));
+  }
+  // ── Word import: pick → convert → preview → save/open or hand to the chat for AI cleanup ──
+  function openImportWord(): void {
+    importInputRef.current?.click();
+  }
+  async function onImportWordFile(e: any): Promise<void> {
+    const file = e?.target?.files?.[0];
+    if (e?.target) e.target.value = ""; // allow re-picking the same file
+    if (!file) return;
+    setImportBusy(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const { docxToMarkdown } = await import("@aiti-ai/ext-shared/docx-to-markdown");
+      const stem = String(file.name || "document").replace(/\.docx$/i, "");
+      const imageDir = stem + ".assets";
+      const r = await docxToMarkdown(bytes, { imageDir });
+      const dir = filePath.slice(0, Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"))) || ".";
+      setImportWord({ fileName: file.name, imageDir, markdown: r.markdown, images: r.images, warnings: r.warnings, targetPath: dir + "/" + stem + ".md" });
+    } catch (err) {
+      showToast("err", String(err));
+    } finally {
+      setImportBusy(false);
+    }
+  }
+  async function saveImportedWord(): Promise<void> {
+    const imp = importWord;
+    if (!imp || importBusy) return;
+    setImportBusy(true);
+    try {
+      const target = String(imp.targetPath || "").trim();
+      if (!/\.md$/i.test(target)) throw new Error(t("目标文件必须以 .md 结尾"));
+      const cut = Math.max(target.lastIndexOf("/"), target.lastIndexOf("\\"));
+      const dir = cut >= 0 ? target.slice(0, cut) : ".";
+      const stem = (target.slice(cut + 1) || "import").replace(/\.md$/i, "");
+      const assetDir = stem + ".assets";
+      const markdown = imp.markdown.split(imp.imageDir + "/").join(assetDir + "/");
+      for (const img of imp.images) {
+        const r = await api("/save-binary", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ filePath: dir + "/" + assetDir + "/" + img.name, cwd: cwd || undefined, dataBase64: bytesToBase64(img.bytes) }),
+        });
+        if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as any).error || ("save-binary " + r.status));
+      }
+      const r = await api("/save-binary", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ filePath: target, cwd: cwd || undefined, dataBase64: bytesToBase64(new TextEncoder().encode(markdown)) }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d as any).error || ("save " + r.status));
+      setImportWord(null);
+      showToast("ok", t("已保存并打开"));
+      try { getCtx()?.openFile?.(target); } catch { /* host without openFile */ }
+    } catch (err) {
+      showToast("err", String(err));
+    } finally {
+      setImportBusy(false);
+    }
+  }
+  function aiOptimizeImportedWord(): void {
+    const imp = importWord;
+    if (!imp) return;
+    const ctx = getCtx();
+    if (typeof ctx?.appendText !== "function") { showToast("err", t("当前窗口不支持发送到聊天输入框")); return; }
+    const instruction = t("请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。");
+    ctx.appendText(instruction + "\n\n```markdown\n" + imp.markdown + "\n```\n");
+    setImportWord(null);
+    showToast("ok", t("已发送到聊天输入框"));
+  }
   function doExportPdf(): void {
     const content = editorRef.current ? editorRef.current.getValue() : (meta ? meta.content : "");
     if (!content) return;
@@ -3004,12 +3128,14 @@ export function EditorApp(props: Record<string, any>) {
         )}
         menuTop={[
           ...extMenuTop,
-          ...(isMarkdown && openMode === "edit" ? [
-            { label: t("导出 HTML"), icon: <MiFileText />, onClick: () => doExportHtml() },
-            { label: t("导出 PDF"), icon: <MiFileText />, onClick: () => doExportPdf() },
-          ] : []),
+          { label: t("导入 Word…"), icon: <FileTypeIcon name="x.docx" size={14} />, onClick: openImportWord },
           ...menuTopExtra,
         ]}
+        exportActions={isMarkdown && openMode === "edit" ? [
+          { key: "export-html", title: t("导出 HTML"), icon: <FileTypeIcon name="x.html" size={16} />, onClick: doExportHtml },
+          { key: "export-pdf", title: t("导出 PDF"), icon: <FileTypeIcon name="x.pdf" size={16} />, onClick: doExportPdf },
+          { key: "export-word", title: t("导出 Word"), icon: <FileTypeIcon name="x.docx" size={16} />, onClick: doExportDocx },
+        ] : undefined}
         onNewWindow={openInNewWindow}
         onDownload={doDownload} onCopyPath={copyPath} onCopyContent={deferredMode ? undefined : copyContent} onRename={doRename} onOpenDir={openDir}
         onMove={doMove}
@@ -3444,6 +3570,45 @@ export function EditorApp(props: Record<string, any>) {
       {fileInfoModal}
       {/* 移动到弹窗（⋯ 菜单「移动到...」） */}
       {moveOpen ? <MoveToDialog filePath={filePath} root={cwd || filePath.slice(0, filePath.lastIndexOf("/")) || "/"} onClose={() => setMoveOpen(false)} onMoved={onMoveDone} /> : null}
+      {/* Word import: hidden file input + preview dialog */}
+      <input ref={importInputRef} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style={{ display: "none" }} onChange={onImportWordFile} />
+      {importWord && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 600, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+          onClick={(e) => { if (e.target === e.currentTarget && !importBusy) setImportWord(null); }}>
+          <div style={{ width: "min(820px, 96vw)", maxHeight: "88vh", display: "flex", flexDirection: "column", gap: 10, padding: 16,
+            borderRadius: 12, background: "var(--bg,#fff)", border: "1px solid var(--border,#ddd)", boxShadow: "0 12px 40px rgba(0,0,0,0.3)", fontSize: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <FileTypeIcon name="x.docx" size={18} />
+              <b style={{ fontSize: 14 }}>{t("导入 Word")}</b>
+              <span title={importWord.fileName} style={{ color: "var(--text-dim,#888)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 360 }}>{importWord.fileName}</span>
+              <span style={{ flex: "1 1 auto" }} />
+              <button type="button" disabled={importBusy} onClick={() => setImportWord(null)} style={{ ...T.btn, padding: "2px 9px" }}>✕</button>
+            </div>
+            {importWord.warnings.length > 0 && (
+              <div style={{ maxHeight: 96, overflow: "auto", padding: "6px 9px", borderRadius: 6, background: "rgba(217,119,6,0.12)", color: "var(--warn,#b45309)", lineHeight: 1.5 }}>
+                {importWord.warnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
+            )}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--text-dim,#888)" }}>
+              <span>{t("{n} 张图片", { n: importWord.images.length })}</span>
+              <span>·</span>
+              <span>{t("{n} 个字符", { n: importWord.markdown.length })}</span>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ flexShrink: 0 }}>{t("保存路径")}</span>
+              <input value={importWord.targetPath} onChange={(e) => setImportWord((cur) => cur ? { ...cur, targetPath: e.target.value } : cur)}
+                style={{ flex: "1 1 auto", minWidth: 0, padding: "4px 8px", borderRadius: 6, border: "1px solid var(--border,#d0d0d0)", background: "var(--bg,#fff)", color: "inherit", fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11 }} />
+            </label>
+            <textarea readOnly value={importWord.markdown} spellCheck={false}
+              style={{ flex: "1 1 auto", minHeight: 200, maxHeight: "44vh", resize: "vertical", padding: 10, borderRadius: 8, border: "1px solid var(--border,#d0d0d0)", background: "var(--bg-panel,#f8f8f8)", color: "inherit", fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap" }} />
+            <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+              <button type="button" disabled={importBusy} onClick={aiOptimizeImportedWord} style={{ ...T.btn, gap: 5 }}>✨ {t("AI 优化")}</button>
+              <button type="button" disabled={importBusy} onClick={() => { void saveImportedWord(); }} style={{ ...T.btn, background: "var(--primary,#4f8ef7)", color: "#fff", borderColor: "transparent" }}>{importBusy ? t("保存中…") : t("保存并打开")}</button>
+              <button type="button" disabled={importBusy} onClick={() => setImportWord(null)} style={T.btn}>{t("取消")}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* 瞬时反馈 toast：挂在根容器（任意 phase 可见） */}
       {toast && (
         <div style={{ position: "absolute", top: 40, left: "50%", transform: "translateX(-50%)", zIndex: 700,
