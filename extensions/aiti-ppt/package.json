@@ -1,7 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ppt",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "HTML presentation deck to PPTX (editable or high-fidelity image) with in-browser preview, from pi-web.",
   "displayNameI18n": {
@@ -26,8 +25,35 @@
   },
   "scripts": {
     "build:client": "node tools/build-client.mjs",
+    "prepack": "node tools/build-client.mjs",
     "watch": "vite build --watch --config vite.config.ts"
   },
+  "files": [
+    "index.ts",
+    "icon.svg",
+    "skills",
+    "dist",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ppt"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "keywords": [
+    "aiti-ext",
+    "ppt",
+    "pptx",
+    "presentation",
+    "slides",
+    "html-to-pptx",
+    "pptx-to-html",
+    "dom-to-pptx"
+  ],
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.53"
   },

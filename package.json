@@ -35,6 +35,8 @@
     "!extensions/aiti-crash-fatal/**",
     "!extensions/aiti-cmd-log",
     "!extensions/aiti-cmd-log/**",
+    "!extensions/aiti-ppt",
+    "!extensions/aiti-ppt/**",
     "!extensions/aiti-word-superdoc",
     "!extensions/aiti-word-superdoc/**",
     ".next",
