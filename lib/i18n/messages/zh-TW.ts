@@ -906,6 +906,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.delayedSendCancel": "取消",
     "chat.delayedSendInvalid": "請選擇未來的時間",
     "chat.delayedSendPlanName": "延遲發送 · {text}",
+    "chat.delayedSendPlanNameRepeat": "循環發送 · {text}",
     "chat.delayedSendCreated": "已建立定時發送任務，將於 {time} 發送",
     "chat.delayedSendViewTasks": "在「任務」頁查看",
     "chat.delayedSendFailed": "定時發送建立失敗：{error}",

@@ -2108,6 +2108,7 @@ export const ruLocale: LocalePlugin = {
     "chat.delayedSendCancel": "Отмена",
     "chat.delayedSendInvalid": "Выберите время в будущем",
     "chat.delayedSendPlanName": "Отложенная отправка · {text}",
+    "chat.delayedSendPlanNameRepeat": "Повторяющаяся отправка · {text}",
     "chat.delayedSendCreated": "Запланировано — отправка в {time}",
     "chat.delayedSendViewTasks": "Открыть в «Задачах»",
     "chat.delayedSendFailed": "Не удалось запланировать: {error}",

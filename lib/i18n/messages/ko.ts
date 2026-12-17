@@ -932,6 +932,7 @@ export const koLocale: LocalePlugin = {
     "chat.delayedSendCancel": "취소",
     "chat.delayedSendInvalid": "미래의 시간을 선택하세요",
     "chat.delayedSendPlanName": "지연 전송 · {text}",
+    "chat.delayedSendPlanNameRepeat": "반복 전송 · {text}",
     "chat.delayedSendCreated": "예약됨 — {time}에 전송됩니다",
     "chat.delayedSendViewTasks": "「작업」 페이지에서 보기",
     "chat.delayedSendFailed": "예약하지 못했습니다: {error}",

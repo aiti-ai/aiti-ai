@@ -4357,8 +4357,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const prepared = await runNewSessionPreparers(newSessionPreparersRef.current, newSessionCwd);
         const selectedModel = newSessionModel;
         const snippet = trimmedMessage.replace(/\s+/g, " ").slice(0, 48);
+        // Recurring sends get their own prefix so the task list distinguishes a one-shot
+        // delayed send from a repeating schedule.
+        const planNameKey = delayed.repeat.type === "once"
+          ? "chat.delayedSendPlanName"
+          : "chat.delayedSendPlanNameRepeat";
         const payload = buildDelayedSendPlanPayload({
-          name: translate("chat.delayedSendPlanName", { text: snippet }),
+          name: translate(planNameKey, { text: snippet }),
           message,
           at: delayedAt,
           repeat: delayed.repeat,
