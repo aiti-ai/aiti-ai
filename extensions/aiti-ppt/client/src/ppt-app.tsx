@@ -1171,7 +1171,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
           </div>
           <label className="ppt-fixopt">
             <input type="checkbox" checked={!!fixDialog.useAi} onChange={(e: any) => setFixDialog({ ...fixDialog, useAi: (e.target as HTMLInputElement).checked })} />
-            让 AI 进一步修复 / 优化（默认关闭）
+            让 AI 进一步修复 / 优化
           </label>
           <div className="ppt-muted">勾选后会把源文件和结果文件一起 @ 给 AI，并让它参考 ppt-deck 的规范与转换白名单。</div>
           <div className="ppt-fixactions">
