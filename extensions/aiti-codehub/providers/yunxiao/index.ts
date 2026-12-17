@@ -88,6 +88,7 @@ export const yunxiaoProvider: ForgeProvider = {
     comments: (cfg, http, item) => api.listComments(cfg, item, http),
     activities: (cfg, http, item) => api.listActivities(cfg, item, http),
     counts: (cfg, http, scope, seenAt) => api.counts(cfg, scope, seenAt, http),
+    createFields: (cfg, http, scope) => api.createFields(cfg, scope, http),
     create: (cfg, http, scope, input) => api.createWorkItem(cfg, scope, input, http),
     update: (cfg, http, item, patch) => api.updateWorkItem(cfg, item, patch, http),
     addComment: (cfg, http, item, body) => api.addWorkItemComment(cfg, item, body, http),
