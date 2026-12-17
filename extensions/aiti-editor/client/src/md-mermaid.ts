@@ -49,21 +49,24 @@ export function mermaidFenceCss(dark: boolean): string {
 `;
 }
 
-// 一个 iframe 文档 = 一次 vendor 加载（键为 iframe window：srcdoc 重建即换键，不会拿旧引用）
-const _loading = new WeakMap<any, Promise<any>>();
+// One iframe document = one vendor load. Key by document, not window: an iframe's
+// WindowProxy survives srcdoc rebuilds, so a window-keyed cache would hand the new
+// document a mermaid instance bound to the destroyed one (render then never settles).
+const _loading = new WeakMap<Document, Promise<any>>();
 
 function loadMermaid(w: any): Promise<any> {
   if (w.mermaid) return Promise.resolve(w.mermaid);
-  let p = _loading.get(w);
+  const doc: Document = w.document;
+  let p = _loading.get(doc);
   if (!p) {
     p = new Promise((resolve, reject) => {
       const s = w.document.createElement("script");
       s.src = getBase() + VENDOR_PATH;
       s.onload = () => (w.mermaid ? resolve(w.mermaid) : reject(new Error(INVALID())));
       s.onerror = () => reject(new Error(INVALID()));
-      w.document.head.appendChild(s);
+      doc.head.appendChild(s);
     });
-    _loading.set(w, p);
+    _loading.set(doc, p);
   }
   return p;
 }
