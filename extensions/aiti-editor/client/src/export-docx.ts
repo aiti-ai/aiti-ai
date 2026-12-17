@@ -1,0 +1,661 @@
+/**
+ * Markdown → Word (.docx) export for the editor client (no server round-trip).
+ *
+ * markdown-docx (MIT) owns the markdown → docx mapping; this module adds:
+ *   - frontmatter preservation (YAML fence + Word core properties)
+ *   - inline/block HTML normalization to markdown constructs (the converter
+ *     treats raw HTML as plain text)
+ *   - image resolution against the editor preview namespace, format conversion
+ *     (SVG/WebP/AVIF/ICO/TIFF → PNG) and a same-origin proxy fallback for
+ *     CORS-blocked remote images
+ *   - mermaid fences rendered through an injected adapter (PNG data URL)
+ *   - failure reporting: images that still cannot be embedded are returned to
+ *     the caller instead of being dropped silently.
+ *
+ * The converter itself is loaded on demand (`import("markdown-docx")`): the editor
+ * shell stays small and the docx/katex/marked chunk is fetched on the first export.
+ */
+import type { MarkdownImageItem } from "markdown-docx";
+
+export type DocxImageType = MarkdownImageItem["type"];
+
+/* ───────────────────────────── frontmatter ───────────────────────────── */
+
+export interface FrontmatterSplit {
+  /** Top-level scalar keys (arrays flattened with ", "). */
+  meta: Record<string, string>;
+  /** Body after the closing delimiter. */
+  body: string;
+  /** Raw lines between the delimiters (null when there is no frontmatter). */
+  raw: string | null;
+}
+
+/** Split a leading YAML frontmatter block; an unterminated block is a horizontal rule. */
+export function splitFrontmatter(markdown: string): FrontmatterSplit {
+  const src = String(markdown || "");
+  if (!/^---[ \t]*(?:\r?\n)/.test(src)) return { meta: {}, body: src, raw: null };
+  const lines = src.split("\n");
+  let close = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (/^---[ \t]*\r?$/.test(lines[i])) { close = i; break; }
+  }
+  if (close < 0) return { meta: {}, body: src, raw: null };
+  const rawLines = lines.slice(1, close).map((l) => l.replace(/\r$/, ""));
+  const meta: Record<string, string> = {};
+  for (const line of rawLines) {
+    const m = line.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (!m) continue;
+    const value = m[2].trim().replace(/^["']|["']$/g, "");
+    if (!value) continue;
+    meta[m[1]] = value.replace(/^\[|\]$/g, "").replace(/\s*,\s*/g, ", ");
+  }
+  return { meta, body: lines.slice(close + 1).join("\n"), raw: rawLines.join("\n") };
+}
+
+/** Frontmatter as a YAML fence (nothing is lost; mirrors the HTML/PDF export). */
+export function frontmatterToYamlFence(raw: string): string {
+  if (!raw.trim()) return "";
+  let maxTicks = 0;
+  for (const line of raw.split("\n")) {
+    const m = line.match(/^ {0,3}(`+)/);
+    if (m && m[1].length > maxTicks) maxTicks = m[1].length;
+  }
+  const ticks = "`".repeat(Math.max(3, maxTicks + 1));
+  return ticks + "yaml\n" + raw + "\n" + ticks;
+}
+
+/* ───────────────────────────── table of contents ───────────────────────────── */
+
+export interface TocPlan {
+  /** Markdown with explicit TOC markers removed. */
+  markdown: string;
+  /** Whether a TOC field should be inserted. */
+  toc: boolean;
+  /** Headings counted outside fenced code blocks. */
+  headings: number;
+  /** Pre-built entries (levels 1-3) so the TOC is visible before Word updates the field. */
+  entries: Array<{ title: string; level: number }>;
+}
+
+/** Plain text of a heading line (inline markdown/HTML stripped). */
+export function headingPlainText(text: string): string {
+  return String(text || "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const TOC_MARKER = /^[ \t]*(?:\[\[?toc\]?\]|\[\[_toc_\]\]|<!--[ \t]*toc[ \t]*-->)[ \t]*\r?$/i;
+
+/**
+ * Decide whether to emit a Word TOC field: an explicit `[TOC]` / `[[TOC]]` /
+ * `[[_TOC_]]` / `<!-- TOC -->` marker, or at least `minHeadings` headings.
+ * Markers and headings inside fenced code blocks are ignored.
+ */
+export function planTableOfContents(markdown: string, minHeadings = 2): TocPlan {
+  const out: string[] = [];
+  let fenceChar = "";
+  let fenceLen = 0;
+  let marker = false;
+  let headings = 0;
+  const entries: Array<{ title: string; level: number }> = [];
+  for (const line of String(markdown || "").split("\n")) {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      const ch = fence[1][0];
+      if (!fenceChar) {
+        fenceChar = ch;
+        fenceLen = fence[1].length;
+      } else if (ch === fenceChar && fence[1].length >= fenceLen) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      out.push(line);
+      continue;
+    }
+    if (!fenceChar) {
+      const h = line.match(/^ {0,3}(#{1,6})[ \t]+(.+)$/);
+      if (h) {
+        headings++;
+        if (h[1].length <= 3) entries.push({ level: h[1].length, title: headingPlainText(h[2]) });
+      }
+    }
+    if (!fenceChar && TOC_MARKER.test(line)) {
+      marker = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return { markdown: out.join("\n"), toc: marker || headings >= minHeadings, headings, entries };
+}
+
+/* ───────────────────────────── HTML normalization ───────────────────────────── */
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+  hellip: "…", mdash: "—", ndash: "–", copy: "©", reg: "®", trade: "™",
+  times: "×", divide: "÷", rarr: "→", larr: "←", uarr: "↑", darr: "↓",
+  check: "✓", cross: "✗",
+};
+
+export function decodeEntities(text: string): string {
+  return String(text || "").replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, ent: string) => {
+    if (ent[0] === "#") {
+      const n = ent[1].toLowerCase() === "x" ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
+      return Number.isFinite(n) ? String.fromCodePoint(n) : whole;
+    }
+    return NAMED_ENTITIES[ent.toLowerCase()] ?? whole;
+  });
+}
+
+const SUP: Record<string, string> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", n: "ⁿ", i: "ⁱ" };
+const SUB: Record<string, string> = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎", a: "ₐ", e: "ₑ", o: "ₒ", x: "ₓ", h: "ₕ", k: "ₖ", l: "ₗ", m: "ₘ", n: "ₙ", p: "ₚ", s: "ₛ", t: "ₜ" };
+
+function mapChars(text: string, table: Record<string, string>): string | null {
+  let out = "";
+  for (const ch of text) {
+    const mapped = table[ch.toLowerCase()];
+    if (mapped === undefined) return null;
+    out += mapped;
+  }
+  return out;
+}
+
+function underline(text: string): string {
+  return Array.from(text).map((ch) => (/\s/.test(ch) ? ch : ch + "\u0332")).join("");
+}
+
+function cleanCell(html: string): string {
+  const s = String(html || "")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "");
+  return decodeEntities(s).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+}
+
+function htmlTableToMarkdown(table: string): string {
+  const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((m) => m[1]);
+  const tableRows = rows
+    .map((row) => [...row.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map((m) => cleanCell(m[2])))
+    .filter((cells) => cells.length > 0);
+  if (!tableRows.length) return "";
+  const cols = Math.max(...tableRows.map((r) => r.length));
+  const pad = (r: string[]) => [...r, ...Array(cols - r.length).fill("")];
+  const header = pad(tableRows[0]);
+  const body = tableRows.slice(1).map(pad);
+  const line = (cells: string[]) => "| " + cells.join(" | ") + " |";
+  return [line(header), "| " + header.map(() => "---").join(" | ") + " |", ...body.map(line)].join("\n");
+}
+
+function convertInlineTag(name: string, inner: string): string {
+  const n = name.toLowerCase();
+  if (n === "b" || n === "strong" || n === "mark") return "**" + inner + "**";
+  if (n === "i" || n === "em" || n === "cite") return "*" + inner + "*";
+  if (n === "s" || n === "del" || n === "strike") return "~~" + inner + "~~";
+  if (n === "code" || n === "kbd" || n === "samp" || n === "tt") return "`" + inner + "`";
+  if (n === "u") return underline(inner);
+  if (n === "sup") return mapChars(inner, SUP) ?? inner;
+  if (n === "sub") return mapChars(inner, SUB) ?? inner;
+  return inner; // span/font/small/...: keep the text, drop the styling
+}
+
+/**
+ * Best-effort HTML → markdown normalization for the docx converter.
+ * Handles the constructs AI answers typically emit (inline formatting, <br>,
+ * links, images, details, simple tables/lists/headings) and strips the rest so
+ * no raw tag ends up in the Word document.
+ */
+export function normalizeHtmlForDocx(markdown: string): string {
+  // Code is literal: protect fenced blocks and inline spans from the HTML pass.
+  const stash: string[] = [];
+  const keep = (m: string) => "@@AITI_CODE_" + (stash.push(m) - 1) + "@@";
+  let s = String(markdown || "")
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, keep)
+    .replace(/`[^`\n]+`/g, keep);
+  s = s.replace(/<!--[\s\S]*?-->/g, "");
+
+  // Fenced code inside <pre><code class="language-x">
+  s = s.replace(/<pre\b[^>]*>\s*<code\b([^>]*)>([\s\S]*?)<\/code>\s*<\/pre>/gi, (_m, attrs: string, code: string) => {
+    const lang = (String(attrs).match(/class\s*=\s*["'][^"']*language-([\w-]+)/i) || [])[1] || "";
+    return "\n```" + lang + "\n" + decodeEntities(code.replace(/<[^>]+>/g, "")) + "\n```\n";
+  });
+
+  // Simple HTML tables
+  s = s.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, (table) => "\n" + htmlTableToMarkdown(table) + "\n");
+
+  // Lists (one level; nested lists keep their text)
+  s = s.replace(/<(ul|ol)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_m, tag: string, inner: string) => {
+    let n = 0;
+    const items = [...inner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((li) => {
+      n++;
+      const content = normalizeHtmlForDocx(li[1]).trim().replace(/\n+/g, " ");
+      return (tag.toLowerCase() === "ol" ? n + ". " : "- ") + content;
+    });
+    return "\n" + items.join("\n") + "\n";
+  });
+
+  // Blockquote
+  s = s.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_m, inner: string) =>
+    "\n" + normalizeHtmlForDocx(inner).trim().split("\n").map((l) => "> " + l).join("\n") + "\n");
+
+  // Headings
+  s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, lvl: string, inner: string) =>
+    "\n" + "#".repeat(Number(lvl)) + " " + inner.replace(/<[^>]+>/g, "").trim() + "\n");
+
+  // Images and links
+  s = s.replace(/<img\b[^>]*>/gi, (tag) => {
+    const src = (tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i) || [])[1] || "";
+    const alt = (tag.match(/\balt\s*=\s*["']([^"']*)["']/i) || [])[1] || "";
+    return src ? "![" + alt + "](" + src + ")" : "";
+  });
+  s = s.replace(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) =>
+    "[" + inner.replace(/<[^>]+>/g, "").trim() + "](" + href + ")");
+
+  // Line-ish tags
+  s = s.replace(/<br\s*\/?>/gi, "  \n");
+  s = s.replace(/<hr\b[^>]*\/?>/gi, "\n\n---\n\n");
+
+  // Paired inline formatting (repeat for nesting)
+  const inlineNames = "b|strong|i|em|cite|s|del|strike|code|kbd|samp|tt|u|sup|sub|mark|span|font|small";
+  const inlineRe = new RegExp("<(" + inlineNames + ")\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>", "gi");
+  for (let pass = 0; pass < 5; pass++) {
+    const next = s.replace(inlineRe, (_m, name: string, inner: string) => convertInlineTag(name, inner));
+    if (next === s) break;
+    s = next;
+  }
+
+  // Remaining block tags: keep their text, separate blocks with blank lines
+  s = s.replace(/<\/?(?:div|p|details|summary|section|figure|figcaption|dl|dt|dd|center|article|header|footer|main|aside|nav)\b[^>]*>/gi, "\n");
+
+  // Any tag still left (keep CommonMark autolinks like <https://…> / <mailto:…> / <a@b>)
+  s = s.replace(/<\/?(?!https?:|mailto:|[^ >@]+@)[a-zA-Z][^>]*>/g, "");
+
+  s = decodeEntities(s);
+  s = s.replace(/\n{3,}/g, "\n\n");
+  return s.replace(/@@AITI_CODE_(\d+)@@/g, (_m, i: string) => stash[Number(i)] ?? "");
+}
+
+/* ───────────────────────────── images ───────────────────────────── */
+
+/** Sniff one of the image formats Word supports from the leading magic bytes. */
+export function sniffImageType(bytes: Uint8Array): DocxImageType | null {
+  const b = bytes || new Uint8Array(0);
+  if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return "gif";
+  if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) return "bmp";
+  return null;
+}
+
+/** True when the payload looks like an SVG document (XML prolog/comments allowed). */
+export function isSvgPayload(bytes: Uint8Array): boolean {
+  const head = new TextDecoder("utf-8", { fatal: false }).decode((bytes || new Uint8Array(0)).slice(0, 2048));
+  if (/^\s*(\u0000|\u0001)/.test(head)) return false; // binary junk
+  return /<svg[\s>]/i.test(head);
+}
+
+/** Resolve a markdown image href to an absolute URL (null = leave it out). */
+export function resolveImageHref(href: string, base?: string | null): string | null {
+  const h = String(href || "").trim();
+  if (!h) return null;
+  if (/^(data:|blob:|https?:)/i.test(h)) return h;
+  if (!base) return null;
+  try {
+    return new URL(h, base).href;
+  } catch {
+    return null;
+  }
+}
+
+/** Give an SVG an explicit pixel size (viewBox fallback) so <img>/canvas can raster it. */
+export function normalizeSvgSize(svg: string, maxSide = 2000): { svg: string; width: number; height: number } {
+  const text = String(svg || "");
+  const vb = text.match(/viewBox\s*=\s*["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+  const attr = (name: string) => {
+    const m = text.match(new RegExp("\\s" + name + "\\s*=\\s*[\"']([\\d.]+)(?:px)?[\"']", "i"));
+    return m ? Number(m[1]) : NaN;
+  };
+  let w = attr("width");
+  let h = attr("height");
+  if (!Number.isFinite(w) || w <= 0) w = vb ? Number(vb[3]) : 600;
+  if (!Number.isFinite(h) || h <= 0) h = vb ? Number(vb[4]) : 400;
+  if (!Number.isFinite(w) || w <= 0) w = 600;
+  if (!Number.isFinite(h) || h <= 0) h = 400;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  w = Math.max(1, Math.round(w * scale));
+  h = Math.max(1, Math.round(h * scale));
+  const out = text.replace(/<svg\b([^>]*)>/i, (_m, attrs: string) => {
+    const cleaned = String(attrs)
+      .replace(/\swidth\s*=\s*["'][^"']*["']/i, "")
+      .replace(/\sheight\s*=\s*["'][^"']*["']/i, "");
+    return "<svg" + cleaned + ' width="' + w + '" height="' + h + '">';
+  });
+  return { svg: out, width: w, height: h };
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image decode failed"));
+    img.src = url;
+  });
+}
+
+async function canvasPng(source: CanvasImageSource, width: number, height: number, background?: string): Promise<{ data: Uint8Array; width: number; height: number } | null> {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) return null;
+  return { data: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
+}
+
+/** Rasterize SVG text to PNG (white page background, 2x for crisp text). */
+export async function svgToPng(svg: string, scale = 2): Promise<{ data: Uint8Array; width: number; height: number } | null> {
+  const sized = normalizeSvgSize(svg);
+  const blob = new Blob([sized.svg], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url);
+    const k = Math.max(1, Math.min(scale, 2400 / Math.max(sized.width, sized.height)));
+    return await canvasPng(img, sized.width * k, sized.height * k, "#ffffff");
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Rasterize any browser-decodable image (WebP/AVIF/ICO/TIFF/…) to PNG. */
+async function rasterToPng(bytes: Uint8Array, contentType?: string): Promise<{ data: Uint8Array; width: number; height: number } | null> {
+  const blob = new Blob([bytes as unknown as BlobPart], { type: contentType || "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url);
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
+    const k = Math.min(1, 2400 / Math.max(w, h));
+    return await canvasPng(img, w * k, h * k, "#ffffff");
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function byteSize(bytes: Uint8Array): Promise<{ width: number; height: number } | null> {
+  const blob = new Blob([bytes as unknown as BlobPart]);
+  const cib = (globalThis as any).createImageBitmap;
+  if (typeof cib === "function") {
+    try {
+      const bmp = await cib(blob);
+      const out = bmp && bmp.width && bmp.height ? { width: bmp.width as number, height: bmp.height as number } : null;
+      bmp?.close?.();
+      if (out) return out;
+    } catch { /* fall through */ }
+  }
+  if (typeof Image !== "function") return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url);
+    return img.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : null;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Normalize SVG bytes to a vector item (SVG + PNG fallback). */
+async function toVectorImage(bytes: Uint8Array, alt?: string): Promise<DocxVectorImage | null> {
+  if (!isSvgPayload(bytes)) return null;
+  const sized = normalizeSvgSize(new TextDecoder().decode(bytes));
+  const png = await svgToPng(sized.svg, 2);
+  return png ? { svg: sized.svg, png: png.data, width: sized.width, height: sized.height, alt: alt || "image" } : null;
+}
+
+/** Normalize fetched bytes to an embeddable image (convert when Word cannot read the format). */
+async function toEmbeddableImage(bytes: Uint8Array, contentType: string): Promise<MarkdownImageItem | null> {
+  const native = sniffImageType(bytes);
+  if (native && !isSvgPayload(bytes)) {
+    const size = await byteSize(bytes);
+    return size ? { type: native, data: bytes, width: size.width, height: size.height } : null;
+  }
+  if (isSvgPayload(bytes)) {
+    const png = await svgToPng(new TextDecoder().decode(bytes));
+    return png ? { type: "png", data: png.data, width: png.width, height: png.height } : null;
+  }
+  const png = await rasterToPng(bytes, contentType);
+  return png ? { type: "png", data: png.data, width: png.width, height: png.height } : null;
+}
+
+async function fetchImageBytes(url: string, proxyUrl?: string | null): Promise<{ bytes: Uint8Array; contentType: string }> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return { bytes: new Uint8Array(await r.arrayBuffer()), contentType: r.headers.get("content-type") || "" };
+  } catch (err) {
+    if (!proxyUrl || !/^https?:/i.test(url)) throw err;
+    const r = await fetch(proxyUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    if (!r.ok) throw new Error("proxy HTTP " + r.status);
+    return { bytes: new Uint8Array(await r.arrayBuffer()), contentType: r.headers.get("content-type") || "" };
+  }
+}
+
+/* ───────────────────────────── mermaid ───────────────────────────── */
+
+/** A diagram rendered on both faces: SVG for Word, PNG as the fallback. */
+export interface DocxVectorImage {
+  svg: string;
+  png: Uint8Array;
+  width: number;
+  height: number;
+  /** Alternative text written into the drawing properties. */
+  alt?: string;
+}
+
+/** Character ranges of fenced code blocks (images inside them stay literal). */
+export function fencedCodeRanges(markdown: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let start = -1;
+  let ch = "";
+  let len = 0;
+  let pos = 0;
+  for (const line of String(markdown || "").split("\n")) {
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (m) {
+      if (start < 0) { start = pos; ch = m[1][0]; len = m[1].length; }
+      else if (m[1][0] === ch && m[1].length >= len) { ranges.push([start, pos + line.length]); start = -1; }
+    }
+    pos += line.length + 1;
+  }
+  if (start >= 0) ranges.push([start, markdown.length]);
+  return ranges;
+}
+
+/** Mermaid fence bodies in document order. */
+export function collectMermaidFences(markdown: string): string[] {
+  const re = /^(`{3,})[ \t]*mermaid[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm;
+  return [...String(markdown || "").matchAll(re)].map((m) => m[2]);
+}
+
+/** Plain text of a docx XmlComponent tree (Paragraph → runs → text). */
+export function paragraphText(node: any): string {
+  if (typeof node === "string") return node;
+  if (!node) return "";
+  if (Array.isArray(node)) return node.map(paragraphText).join("");
+  if (Array.isArray(node.root)) return paragraphText(node.root);
+  return "";
+}
+
+/* ───────────────────────────── main ───────────────────────────── */
+
+export interface MarkdownToDocxOptions {
+  /** Absolute base URL of the markdown file's directory (relative images resolve against it). */
+  imageBase?: string | null;
+  /** Same-origin image proxy endpoint used when a remote image is CORS-blocked. */
+  imageProxyUrl?: string | null;
+  /** Render a mermaid fence to an SVG/PNG pair (null = keep the code block). */
+  mermaidAdapter?: (code: string) => Promise<DocxVectorImage | null>;
+}
+
+export interface DocxExportResult {
+  blob: Blob;
+  /** Image hrefs that could not be embedded (reported to the user, never silent). */
+  failedImages: string[];
+  /** Mermaid fences that could not be rendered. */
+  failedMermaid: number;
+}
+
+/** Convert markdown to a Word document. Rejects only on structural failures. */
+export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxOptions = {}): Promise<DocxExportResult> {
+  const { meta, body, raw } = splitFrontmatter(markdown);
+  let md = raw ? frontmatterToYamlFence(raw) + "\n\n" + body : body;
+  const toc = planTableOfContents(md);
+  md = toc.markdown; // explicit TOC markers are consumed here
+
+  let failedMermaid = 0;
+  const mermaidImages: Array<DocxVectorImage | null> = [];
+  if (opts.mermaidAdapter) {
+    for (const code of collectMermaidFences(md)) {
+      let img: DocxVectorImage | null = null;
+      try { img = await opts.mermaidAdapter(code); } catch { img = null; }
+      if (!img) failedMermaid++;
+      mermaidImages.push(img);
+    }
+    if (mermaidImages.some(Boolean)) {
+      // Swap rendered fences for unique placeholder paragraphs; the docx pass below
+      // turns them into SVG images (code blocks are handled by markdown-docx itself,
+      // so there is no block-render hook to intercept).
+      let n = 0;
+      md = md.replace(/^(`{3,})[ \t]*mermaid[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm, (whole) => {
+        const img = mermaidImages[n];
+        const token = "\n\n@@AITI_MERMAID_" + n + "@@\n\n";
+        n++;
+        return img ? token : whole;
+      });
+    }
+  }
+  md = normalizeHtmlForDocx(md);
+
+  // SVG file images: embed as vectors too (same placeholder mechanism as mermaid).
+  // Only .svg/data-svg hrefs are probed; other images keep the normal adapter path.
+  const svgVectors: Array<{ token: string; img: DocxVectorImage }> = [];
+  if (opts.imageBase) {
+    const ranges = fencedCodeRanges(md);
+    const inCode = (i: number) => ranges.some(([a, b]) => i >= a && i < b);
+    const re = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
+    let out = "";
+    let last = 0;
+    for (const m of md.matchAll(re)) {
+      const at = m.index ?? 0;
+      const href = (m[2] || "").replace(/^<|>$/g, "");
+      if (inCode(at) || !(/^data:image\/svg\+xml/i.test(href) || /\.svg(?:[?#]|$)/i.test(href))) continue;
+      const url = resolveImageHref(href, opts.imageBase);
+      if (!url) continue;
+      try {
+        const { bytes } = await fetchImageBytes(url, opts.imageProxyUrl);
+        const img = await toVectorImage(bytes, m[1]);
+        if (!img) continue;
+        const token = "\n\n@@AITI_SVG_IMG_" + svgVectors.length + "@@\n\n";
+        svgVectors.push({ token: token.trim(), img });
+        out += md.slice(last, at) + token;
+        last = at + m[0].length;
+      } catch { /* leave the original markdown: the adapter reports the failure */ }
+    }
+    if (last > 0) md = out + md.slice(last);
+  }
+
+  const failedImages: string[] = [];
+  const rememberFailure = (href: string) => {
+    const label = href || "(empty)";
+    if (!failedImages.includes(label)) failedImages.push(label);
+  };
+
+  // Lazy chunk: pulled on first use only (see module header).
+  const { MarkdownDocx, Packer } = await import("markdown-docx");
+  const document = {
+    title: meta.title,
+    creator: meta.author || meta.creator,
+    description: meta.description || meta.summary,
+    keywords: meta.tags || meta.keywords,
+    subject: meta.subject,
+    // Word refreshes the TOC/page fields on open instead of showing stale entries.
+    features: toc.toc ? { updateFields: true } : undefined,
+  };
+  const inst = new MarkdownDocx(md, {
+    math: { engine: "katex", libreOfficeCompat: true },
+    document,
+    theme: { imageDefaultSize: "auto", imageHorizontalAlign: "center" },
+    imageAdapter: async (token): Promise<MarkdownImageItem | null> => {
+      const href = String(token.href || "").trim();
+      const url = resolveImageHref(href, opts.imageBase);
+      if (!url) {
+        rememberFailure(href);
+        return null;
+      }
+      try {
+        const { bytes, contentType } = await fetchImageBytes(url, opts.imageProxyUrl);
+        const item = await toEmbeddableImage(bytes, contentType);
+        if (!item) rememberFailure(href);
+        return item;
+      } catch {
+        rememberFailure(href);
+        return null;
+      }
+    },
+  });
+
+  const file = await inst.toDocument();
+  const bodyRoot = (file as any)?.documentWrapper?.document?.Body?.root as unknown[] | undefined;
+
+  // Vector placeholders (mermaid + SVG images): replace the paragraph with an SVG image.
+  const vectors = new Map<string, DocxVectorImage>();
+  mermaidImages.forEach((img, i) => { if (img) vectors.set("@@AITI_MERMAID_" + i + "@@", img); });
+  for (const v of svgVectors) vectors.set(v.token, v.img);
+  if (vectors.size > 0 && bodyRoot) {
+    const { Paragraph, ImageRun, AlignmentType } = await import("docx");
+    for (let i = 0; i < bodyRoot.length; i++) {
+      const text = paragraphText(bodyRoot[i]);
+      let img: DocxVectorImage | undefined;
+      for (const [token, candidate] of vectors) {
+        if (text.includes(token)) { img = candidate; break; }
+      }
+      if (!img) continue;
+      const k = Math.min(1, 600 / img.width, 760 / img.height);
+      bodyRoot[i] = new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [new ImageRun({
+          type: "svg",
+          data: new TextEncoder().encode(img.svg),
+          fallback: { type: "png", data: img.png },
+          transformation: { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) },
+          altText: { title: img.alt || "mermaid", description: img.alt || "mermaid diagram", name: img.alt || "mermaid" },
+        })],
+      });
+    }
+  }
+
+  if (toc.toc && bodyRoot && bodyRoot.length > 0) {
+    const { TableOfContents } = await import("docx");
+    // The body starts with a placeholder paragraph that the writer removes; insert
+    // right after it so the TOC survives and lands before the content.
+    bodyRoot.splice(1, 0, new TableOfContents("Contents", { hyperlink: false, headingStyleRange: "1-3", cachedEntries: toc.entries }));
+  }
+  return { blob: await Packer.toBlob(file), failedImages, failedMermaid };
+}

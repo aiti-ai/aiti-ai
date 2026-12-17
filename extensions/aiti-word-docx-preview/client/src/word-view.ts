@@ -4,7 +4,7 @@
  * 数据流（方案 §2.2）：host.readFile（票据流式字节）→ docx-preview renderAsync → HTML 渲染。
  * 纯预览：不注册 ContentProvider.write，编辑诉求由能力联动路由到 aiti-word-superdoc / aiti-onlyoffice。
  */
-import { loadDocxPreview } from "./word-vendor";
+import { loadDocxPreview, loadJSZip } from "./word-vendor";
 
 /** 加载占位（vendor 首拉期间给反馈，不白屏） */
 function loadingPane(text: string): HTMLElement {
@@ -64,6 +64,7 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
 
   let dead = false;
   let blobUrls: string[] = [];
+  let docxBytes: Uint8Array | null = null;
 
   // Render container: docx-preview injects its own paginated wrapper (.docx-wrapper);
   // styles go into a hidden styleContainer. Flex column keeps the page centered, and
@@ -132,7 +133,110 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
   const zoomBox = document.createElement("div");
   zoomBox.style.cssText = "display:flex;align-items:center;gap:3px;flex-shrink:0;";
   zoomBox.append(btnOut, pctLabel, btnIn, btnFit);
-  bar.append(barLabel, zoomBox);
+
+  // ── Export menu (HTML / PDF / Markdown) ──
+  // HTML reuses the rendered DOM + docx-preview styles (blob images inlined as data URLs),
+  // PDF prints that HTML, Markdown converts the original .docx bytes through the shared
+  // converter (images packed next to the .md in a zip).
+  const stem = (ctx.filePath.split(/[\\/]/).pop() || "document").replace(/\.[^.]+$/, "");
+  const baseLabel = barLabel.textContent || "";
+  function showExportError(e: unknown): void {
+    barLabel.textContent = "导出失败：" + (e instanceof Error ? e.message : String(e));
+    barLabel.style.color = "var(--danger,#f87171)";
+    setTimeout(() => { barLabel.textContent = baseLabel; barLabel.style.color = ""; }, 4000);
+  }
+  function downloadBlob(name: string, blob: Blob): void {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+  async function standaloneHtml(): Promise<string> {
+    if (!docxBytes) throw new Error("文档尚未加载完成");
+    const clone = body.cloneNode(true) as HTMLElement;
+    for (const img of [...clone.querySelectorAll("img")]) {
+      const src = img.getAttribute("src") || "";
+      if (!src.startsWith("blob:")) continue;
+      try {
+        const b = await (await fetch(src)).blob();
+        img.setAttribute("src", await new Promise<string>((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result));
+          fr.onerror = rej;
+          fr.readAsDataURL(b);
+        }));
+      } catch { /* keep the blob URL: the page still renders in this browser */ }
+    }
+    return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>" + esc(stem) + "</title>" + styleHost.innerHTML
+      + "<style>body{margin:0;background:#f5f5f5}.docx-wrapper{background:transparent;padding:20px}section.docx{box-shadow:0 1px 4px rgba(0,0,0,.14);margin:0 auto 16px}</style></head><body>"
+      + clone.innerHTML + "</body></html>";
+  }
+  async function exportHtml(): Promise<void> {
+    downloadBlob(stem + ".html", new Blob([await standaloneHtml()], { type: "text/html;charset=utf-8" }));
+  }
+  async function exportPdf(): Promise<void> {
+    const html = await standaloneHtml();
+    const w = window.open("", "_blank", "width=1000,height=800");
+    if (!w) throw new Error("弹窗被拦截");
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+    await new Promise((r) => setTimeout(r, 600)); // let layout settle before printing
+    try { w.focus(); w.print(); } catch { /* popup closed by the user */ }
+  }
+  async function exportMarkdown(): Promise<void> {
+    if (!docxBytes) throw new Error("文档尚未加载完成");
+    const [{ docxToMarkdown }, JSZip] = await Promise.all([
+      import("@aiti-ai/ext-shared/docx-to-markdown"),
+      loadJSZip(),
+    ]);
+    const r = await docxToMarkdown(docxBytes, { imageDir: "images" });
+    if (!r.images.length) {
+      downloadBlob(stem + ".md", new Blob([r.markdown], { type: "text/markdown;charset=utf-8" }));
+      return;
+    }
+    const zip = new JSZip();
+    zip.file(stem + ".md", r.markdown);
+    for (const img of r.images) zip.file("images/" + img.name, img.bytes);
+    downloadBlob(stem + ".md.zip", await zip.generateAsync({ type: "blob" }));
+  }
+
+  const exportBox = document.createElement("div");
+  exportBox.style.cssText = "position:relative;flex-shrink:0;";
+  const exportBtn = mkBtn("导出 ▾", "导出为 HTML / PDF / Markdown");
+  exportBtn.style.width = "auto";
+  exportBtn.style.padding = "0 7px";
+  exportBtn.style.fontSize = "11px";
+  const exportMenu = document.createElement("div");
+  exportMenu.style.cssText = "display:none;position:absolute;top:calc(100% + 4px);right:0;z-index:60;min-width:150px;padding:5px;border:1px solid var(--border,#e0e0e0);border-radius:8px;background:var(--bg,#fff);box-shadow:0 6px 18px rgba(0,0,0,.15);";
+  let offMenu: (() => void) | null = null;
+  const closeMenu = () => { exportMenu.style.display = "none"; if (offMenu) { offMenu(); offMenu = null; } };
+  const menuItem = (label: string, fn: () => Promise<void>) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.style.cssText = "display:block;width:100%;text-align:left;padding:6px 10px;border:0;border-radius:6px;background:transparent;color:var(--text,#333);font-size:12px;cursor:pointer;white-space:nowrap;";
+    b.addEventListener("mouseenter", () => { b.style.background = "var(--bg-hover,#f3f4f6)"; });
+    b.addEventListener("mouseleave", () => { b.style.background = "transparent"; });
+    b.addEventListener("click", () => { closeMenu(); fn().catch(showExportError); });
+    exportMenu.append(b);
+  };
+  menuItem("导出 HTML", exportHtml);
+  menuItem("导出 PDF", exportPdf);
+  menuItem("导出 Markdown", exportMarkdown);
+  exportBtn.addEventListener("click", () => {
+    if (exportMenu.style.display === "block") { closeMenu(); return; }
+    exportMenu.style.display = "block";
+    const onDown = (ev: MouseEvent) => { if (!exportBox.contains(ev.target as Node)) closeMenu(); };
+    document.addEventListener("mousedown", onDown);
+    offMenu = () => document.removeEventListener("mousedown", onDown);
+  });
+  exportBox.append(exportBtn, exportMenu);
+
+  bar.append(barLabel, exportBox, zoomBox);
 
   btnOut.addEventListener("click", () => stepZoom(-0.1));
   btnIn.addEventListener("click", () => stepZoom(0.1));
@@ -144,6 +248,7 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
   (async () => {
     const read = await host.readFile();
     if (dead) return;
+    docxBytes = read.data;
     const docx = await loadDocxPreview();
     if (dead) return;
     clearLoading(viewport);

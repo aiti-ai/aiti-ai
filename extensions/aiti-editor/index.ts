@@ -18,6 +18,7 @@ import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep 
 import diffMatchPatch from "./vendor/diff-match-patch.js";
 import { execFileAsync, whichBin } from "@aiti-ai/ext-shared/exec-async";
 import { createConvertSaveAsRoute } from "@aiti-ai/ext-shared/convert-saveas";
+import { createBlobSaveRoute } from "@aiti-ai/ext-shared/blob-save-route";
 import { locateSoffice, locateSofficeAsync, setSofficeDataDir, invalidateSofficeCache, SOFFICE_INSTALL_HINTS } from "@aiti-ai/ext-shared/soffice-locate";
 import {
   resolvePreviewTarget, previewRelOrEntry, previewCsp, previewMimeOf, isPreviewDoc, servePreviewDoc,
@@ -30,6 +31,7 @@ import {
 import { readTextWindow, countFileLines } from "./server/text-window";
 import { ocrImageBuffer, ocrImageFile, ocrStatus, OCR_MAX_BYTES } from "./server/ocr.ts";
 import { saveNotesImage } from "./server/notes-save.ts";
+import { fetchRemoteImage } from "./server/image-fetch.ts";
 
 // ── 7-Zip 解析链：系统已装 → 直接用；未装 → justget 多源下载 portable 7za（~1-2MB，缓存本地） ──
 //   主源 GitHub develar/7zip-bin；镜像多源（justget 竞速）：
@@ -741,6 +743,13 @@ const convertSaveAsRoute = createConvertSaveAsRoute({
   sofficePath: () => locateSoffice().path,
 });
 
+// Binary sibling assets of an imported Word document (images written next to the .md).
+const saveBlobRoute = createBlobSaveRoute({
+  extId: "aiti-editor",
+  allowedExts: [".md", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".tiff", ".ico", ".emf", ".wmf"],
+  maxBytes: 30 * 1024 * 1024,
+});
+
 // ── 老格式（.doc/.ppt）→ PDF 只读预览：soffice 无头转换，configDir 按 mtime 键控缓存 ──
 const DOC_PDF_EXTS = new Set(["doc", "ppt", "pptx", "odt", "odp"]);
 let _sofficeBusy = 0;
@@ -1107,7 +1116,7 @@ export default {
         "Monaco 在线文本/代码编辑器（含 Markdown 双模式）": "Monaco 在线文本/代码编辑器（含 Markdown 双模式）",
         "单文件超过 1MB 只读": "单文件超过 1MB 只读",
         "二进制文件不接管（交给对应查看器 / 编辑器扩展）": "二进制文件不接管（交给对应查看器 / 编辑器扩展）",
-        "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF）": "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF）",
+        "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF/Word）": "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF/Word）",
         "HTML 编辑 / 分栏 / 预览（快速态看缓冲、真预览态走目录级预览路由；视口预设、报错回传、相对链接改道 dock）": "HTML 编辑 / 分栏 / 预览（快速态看缓冲、真预览态走目录级预览路由；视口预设、报错回传、相对链接改道 dock）",
         "保存冲突检测（外部修改 → 409 → 合并或覆盖）": "保存冲突检测（外部修改 → 409 → 合并或覆盖）",
         "git 变更视图（工作区 vs HEAD：行级标注 / 左右 / 合并 / 大纲）": "git 变更视图（工作区 vs HEAD：行级标注 / 左右 / 合并 / 大纲）",
@@ -1160,8 +1169,26 @@ export default {
         "实时": "实时",
         "实现：": "实现：",
         "实际大小（1）": "实际大小（1）",
+        "导出": "导出",
         "导出 HTML": "导出 HTML",
         "导出 PDF": "导出 PDF",
+        "导出 Word": "导出 Word",
+        "导出 Word 失败：{msg}": "导出 Word 失败：{msg}",
+        "{n} 张图片未能嵌入": "{n} 张图片未能嵌入",
+        "{n} 个 Mermaid 图未能渲染": "{n} 个 Mermaid 图未能渲染",
+        "导入 Word…": "导入 Word…",
+        "导入 Word": "导入 Word",
+        "保存路径": "保存路径",
+        "保存并打开": "保存并打开",
+        "保存中…": "保存中…",
+        "AI 优化": "AI 优化",
+        "已保存并打开": "已保存并打开",
+        "已发送到聊天输入框": "已发送到聊天输入框",
+        "当前窗口不支持发送到聊天输入框": "当前窗口不支持发送到聊天输入框",
+        "目标文件必须以 .md 结尾": "目标文件必须以 .md 结尾",
+        "{n} 张图片": "{n} 张图片",
+        "{n} 个字符": "{n} 个字符",
+        "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。": "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。",
         "将当前文件写入聊天输入框": "将当前文件写入聊天输入框",
         "尝试其他编辑器": "尝试其他编辑器",
         "工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换": "工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换",
@@ -1436,7 +1463,27 @@ export default {
         "单文件超过 1MB 只读": "單檔超過 1MB 唯讀",
         "二进制文件不接管（交给对应查看器 / 编辑器扩展）": "二進位檔案不接管（交給對應檢視器 / 編輯器擴充）",
         "语法高亮与补全（40+ 语言，TS/JS 智能提示、JSON 大纲、CSV 彩虹列）": "語法高亮與補全（40+ 語言，TS/JS 智慧提示、JSON 大綱、CSV 彩虹欄）",
-        "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF）": "Markdown 編輯 / 分割 / 預覽（GFM、TOC、捲動同步、變更區塊定位、匯出 HTML/PDF）",
+        "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF/Word）": "Markdown 編輯 / 分割 / 預覽（GFM、TOC、捲動同步、變更區塊定位、匯出 HTML/PDF/Word）",
+        "导出": "匯出",
+        "导出 HTML": "匯出 HTML",
+        "导出 PDF": "匯出 PDF",
+        "导出 Word": "匯出 Word",
+        "导出 Word 失败：{msg}": "匯出 Word 失敗：{msg}",
+        "{n} 张图片未能嵌入": "{n} 張圖片未能嵌入",
+        "{n} 个 Mermaid 图未能渲染": "{n} 個 Mermaid 圖未能轉譯",
+        "导入 Word…": "匯入 Word…",
+        "导入 Word": "匯入 Word",
+        "保存路径": "儲存路徑",
+        "保存并打开": "儲存並開啟",
+        "保存中…": "儲存中…",
+        "AI 优化": "AI 優化",
+        "已保存并打开": "已儲存並開啟",
+        "已发送到聊天输入框": "已傳送到聊天輸入框",
+        "当前窗口不支持发送到聊天输入框": "目前視窗不支援傳送到聊天輸入框",
+        "目标文件必须以 .md 结尾": "目標檔案必須以 .md 結尾",
+        "{n} 张图片": "{n} 張圖片",
+        "{n} 个字符": "{n} 個字元",
+        "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。": "請優化這段由 Word 轉換得到的 Markdown：修正標題層級、表格、列表與腳註；把遺失的公式依上下文補成 LaTeX；不要改動事實內容。只輸出優化後的 Markdown。",
         "HTML 编辑 / 分栏 / 预览（快速态看缓冲、真预览态走目录级预览路由；视口预设、报错回传、相对链接改道 dock）": "HTML 編輯 / 分割 / 預覽（快速態看緩衝、真預覽態走目錄級預覽路由；視窗預設、錯誤回傳、相對連結改道 dock）",
         "多编码打开与保存（UTF-8 / UTF-16 / GBK / Latin-1，含 BOM）": "多編碼開啟與儲存（UTF-8 / UTF-16 / GBK / Latin-1，含 BOM）",
         "保存冲突检测（外部修改 → 409 → 合并或覆盖）": "儲存衝突偵測（外部修改 → 409 → 合併或覆寫）",
@@ -1710,7 +1757,7 @@ export default {
         "Monaco 在线文本/代码编辑器（含 Markdown 双模式）": "Monaco text/code editor (with Markdown dual mode)",
         "单文件超过 1MB 只读": "Files over 1MB open read-only",
         "二进制文件不接管（交给对应查看器 / 编辑器扩展）": "Binary files are not taken over (their own viewer/editor extensions handle them)",
-        "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF）": "Markdown edit / split / preview (GFM, TOC, scroll sync, change-block jump, export HTML/PDF)",
+        "Markdown 编辑 / 分栏 / 预览（GFM、TOC、滚动同步、变更块定位、导出 HTML/PDF/Word）": "Markdown edit / split / preview (GFM, TOC, scroll sync, change-block jump, export HTML/PDF/Word)",
         "HTML 编辑 / 分栏 / 预览（快速态看缓冲、真预览态走目录级预览路由；视口预设、报错回传、相对链接改道 dock）": "HTML edit / split / preview (fast mode renders the buffer, served mode uses the directory-level preview route; viewport presets, error reporting, relative links reroute to the dock)",
         "保存冲突检测（外部修改 → 409 → 合并或覆盖）": "Save conflict detection (external change → 409 → merge or overwrite)",
         "git 变更视图（工作区 vs HEAD：行级标注 / 左右 / 合并 / 大纲）": "Git change view (worktree vs HEAD: line markers / side-by-side / inline / outline)",
@@ -1763,8 +1810,26 @@ export default {
         "实时": "Live",
         "实现：": "Implementation: ",
         "实际大小（1）": "Actual size (1)",
+        "导出": "Export",
         "导出 HTML": "Export HTML",
         "导出 PDF": "Export PDF",
+        "导出 Word": "Export Word",
+        "导出 Word 失败：{msg}": "Export Word failed: {msg}",
+        "{n} 张图片未能嵌入": "{n} image(s) could not be embedded",
+        "{n} 个 Mermaid 图未能渲染": "{n} mermaid diagram(s) could not be rendered",
+        "导入 Word…": "Import Word…",
+        "导入 Word": "Import Word",
+        "保存路径": "Save path",
+        "保存并打开": "Save and open",
+        "保存中…": "Saving…",
+        "AI 优化": "AI cleanup",
+        "已保存并打开": "Saved and opened",
+        "已发送到聊天输入框": "Sent to the chat input",
+        "当前窗口不支持发送到聊天输入框": "This window cannot send to the chat input",
+        "目标文件必须以 .md 结尾": "The target file must end with .md",
+        "{n} 张图片": "{n} image(s)",
+        "{n} 个字符": "{n} character(s)",
+        "请优化这段由 Word 转换得到的 Markdown：修复标题层级、表格、列表与脚注；把丢失的公式按上下文补成 LaTeX；不要改动事实内容。只输出优化后的 Markdown。": "Clean up this Markdown converted from Word: fix heading levels, tables, lists and footnotes; restore missing equations as LaTeX from context; do not change facts. Output only the cleaned Markdown.",
         "将当前文件写入聊天输入框": "Write the current file into the chat input box",
         "尝试其他编辑器": "Try another editor",
         "工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换": "Workspace vs HEAD has uncommitted changes ({label}{dirty}); click to toggle Latest / Side-by-side",
@@ -2850,6 +2915,22 @@ export default {
       // POST /convert-saveas { filePath } → soffice 转可编辑格式另存（.doc→.docx / .ppt→.pptx）
       if (p[p.length - 1] === "convert-saveas" && req.method === "POST") {
         return await convertSaveAsRoute(req);
+      }
+      // POST /save-binary { filePath, dataBase64, cwd? } → atomic binary write (imported Word images)
+      if (p[p.length - 1] === "save-binary" && req.method === "POST") {
+        return await saveBlobRoute(req);
+      }
+      // POST /fetch-image { url } → remote image bytes fetched by the host. The browser
+      // cannot read CORS-blocked images, so the Word export falls back to this. SSRF
+      // guards (public addresses only, pinned DNS, redirects re-checked) live in
+      // server/image-fetch.ts.
+      if (p[p.length - 1] === "fetch-image" && req.method === "POST") {
+        const body = await req.json().catch(() => null);
+        const url = body && typeof (body as { url?: unknown }).url === "string" ? (body as { url: string }).url : "";
+        if (!url) return json({ ok: false, error: "url is required" }, 400);
+        const r = await fetchRemoteImage(url);
+        if (r.ok === false) return json({ ok: false, error: r.error }, r.status);
+        return new Response(r.data as unknown as BodyInit, { status: 200, headers: { "content-type": r.contentType, "cache-control": "no-store" } });
       }
       return json({ ok: false, error: "not found" }, 404);
     },

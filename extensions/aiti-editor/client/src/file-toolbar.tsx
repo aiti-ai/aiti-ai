@@ -34,6 +34,8 @@ import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { squeezeStep } from "./toolbar-squeeze.ts";
 
 export type MenuAction = { label: string; title?: string; /** 可选图标（ReactNode，如 aiti-git-review 的统一 GrEyeIcon）；渲染在文案左侧 */ icon?: any; onClick: () => void };
+/** Icon-only action rendered inside a labelled group row (same shape as the close row). */
+export type IconAction = { key?: string; title: string; icon: any; onClick: () => void };
 
 /** modes 模式切换内联↔下拉的空间判据（px，读弹性占位宽度）：
  *  下拉→内联：占位 ≥ MODE_INLINE_NEED（≈ 内联 tabs 比下拉钮多占的 ~90px + 余量，切换后仍留正空隙）；
@@ -177,6 +179,9 @@ export function FileToolbar(props: {
   infoAfterNav?: any;
   /** ⋯ 菜单顶部追加项（如 markdown 导出），渲染在默认项之前 */
   menuTop?: MenuAction[];
+  /** Export action group (markdown HTML/PDF/Word): one labelled icon row instead of three menu
+   *  lines, same shape as the close row. Toolbar row drops on squeeze; the ⋯ menu row keeps it. */
+  exportActions?: IconAction[];
   /** 顶栏独立快捷下载按钮（⬇）；不设则仅 ⋯ 菜单内有「下载文件」；compact 态收进菜单 */
   downloadBtn?: boolean;
   onDownload?: () => void;
@@ -205,7 +210,7 @@ export function FileToolbar(props: {
    *  null/缺省 = 不渲染钉住钮（dock face 态无宿主 tab 钉住语义）。 */
   pin?: { isPinned: () => boolean; toggle: () => void } | null;
 }) {
-  const { filePath, dot, nav, notice, leading, modes, openWith, about, onSave, onSaveAs, onMention, mentionTitle, onMentionNewSession, onFileInfo, rightExtra, trailing, menuTop, infoAfterNav } = props;
+  const { filePath, dot, nav, notice, leading, modes, openWith, about, onSave, onSaveAs, onMention, mentionTitle, onMentionNewSession, onFileInfo, rightExtra, trailing, menuTop, exportActions, infoAfterNav } = props;
   const closeActions = props.closeActions;
   const pin = props.pin;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -353,6 +358,9 @@ export function FileToolbar(props: {
       <div style={{ display: "flex", gap: 6, marginLeft: "auto", flexShrink: 0 }}>{items}</div>
     </div>
   );
+  // Export icon row (HTML / PDF / Word): the three formats share one labelled row.
+  const exportIconRow = exportActions && exportActions.length > 0 ? iconRow(t("导出"),
+    exportActions.map((a, i) => closeBtn(a.onClick, a.title, a.icon, 28, a.key || "export-" + i)), "row-export") : null;
   const closeIconRow = closeActions ? (
     <div data-ext-close-icon-row="1" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "5px 10px" }}>
       <span style={{ fontSize: 12, color: "var(--text-dim,#888)", flexShrink: 0, userSelect: "none" }}>{t("关闭")}</span>
@@ -400,6 +408,8 @@ export function FileToolbar(props: {
           {divider}
         </>
       ) : null}
+      {exportIconRow}
+      {exportIconRow && divider}
       {closeIconRow}
       {closeIconRow && divider}
       {/* 浏览排：🔊 朗读当前文件（onSpeak 恒传时渲染）+ 上/下一文件（hasSibs && nav 才渲染）；
@@ -604,6 +614,12 @@ export function FileToolbar(props: {
       {props.onTerminal && !compact && squeeze < 2 && (
         <button type="button" title={t("打开终端（当前文件所在目录）")} onClick={props.onTerminal}
           style={{ ...S.btn, padding: "3px 8px", fontSize: 13, flexShrink: 0 }}>🖥</button>
+      )}
+      {/* export icon row (same group shape as close; strips at squeeze L2, the menu row keeps it) */}
+      {exportActions && exportActions.length > 0 && !compact && squeeze < 2 && (
+        <div data-ext-export-toolbar-row="1" style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+          {exportActions.map((a, i) => closeBtn(a.onClick, a.title, a.icon, 22, a.key || "export-" + i))}
+        </div>
       )}
       {/* close icon row (squeeze L1 strips it first: batch close is low-frequency and the menu
           has the same labelled row; compact collapses it the same way) */}

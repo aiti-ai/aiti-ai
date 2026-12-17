@@ -85,7 +85,8 @@
     "./git-ops-client/graph-view": "./git-ops-client/graph-view.tsx",
     "./git-ops-client/i18n": "./git-ops-client/i18n.mjs",
     "./git-ops-client/remote-dialog": "./git-ops-client/remote-dialog.tsx",
-    "./pty-bun": "./pty-bun.ts"
+    "./pty-bun": "./pty-bun.ts",
+    "./docx-to-markdown": "./docx-to-markdown.ts"
   },
   "license": "MIT",
   "aitiExtProtocol": "1.0",
@@ -98,5 +99,11 @@
   "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "devDependencies": {
+    "jszip": "^3.10.1",
+    "mammoth": "^1.13.1",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2"
   }
 }

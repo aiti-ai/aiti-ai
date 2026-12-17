@@ -1,0 +1,57 @@
+/**
+ * docx-to-markdown helpers: HTML fixes, markdown cleanup, package inspection.
+ *
+ * Run: node --experimental-strip-types --test extensions/_shared/docx-to-markdown.test.mjs
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import JSZip from "jszip";
+
+const { unwrapCellParagraphs, promoteTableHeader, cleanupMarkdown, inspectDocxXml } = await import("./docx-to-markdown.ts");
+
+test("unwrapCellParagraphs removes <p> inside table cells only", () => {
+  const html = "<table><tr><td><p>A</p></td><th><p>B</p></th></tr></table><p>outside</p>";
+  assert.equal(unwrapCellParagraphs(html), "<table><tr><td>A</td><th>B</th></tr></table><p>outside</p>");
+});
+
+test("promoteTableHeader turns the first row into <th> when none exists", () => {
+  const out = promoteTableHeader("<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>");
+  assert.match(out, /<th>A<\/th><th>B<\/th>/);
+  assert.match(out, /<td>1<\/td><td>2<\/td>/);
+});
+
+test("promoteTableHeader keeps tables that already have a header", () => {
+  const html = "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>";
+  assert.equal(promoteTableHeader(html), html);
+});
+
+test("cleanupMarkdown rewrites footnote refs/definitions and list markers", () => {
+  const md = [
+    "正文[\\[1\\]](#footnote-1)与[\\[2\\]](#footnote-2)。",
+    "",
+    "1.  第一条脚注。 [↑](#footnote-ref-1)",
+    "    ",
+    "2.  第二条脚注。 [↑](#footnote-ref-2)",
+  ].join("\n");
+  const out = cleanupMarkdown(md);
+  assert.match(out, /正文\[\^1\]与\[\^2\]。/);
+  assert.match(out, /\[\^1\]: 第一条脚注。/);
+  assert.match(out, /\[\^2\]: 第二条脚注。/);
+  assert.doesNotMatch(out, /↑|footnote-ref/);
+});
+
+test("cleanupMarkdown normalizes padded list markers", () => {
+  const out = cleanupMarkdown("-   一\n1.  二\n    -   三");
+  assert.equal(out, "- 一\n1. 二\n    - 三");
+});
+
+test("inspectDocxXml counts equations and text boxes", async () => {
+  const zip = new JSZip();
+  zip.file("word/document.xml", "<w:document><m:oMath>x</m:oMath><m:oMath>y</m:oMath><w:txbxContent/></w:document>");
+  const bytes = new Uint8Array(await zip.generateAsync({ type: "uint8array" }));
+  assert.deepEqual(await inspectDocxXml(bytes), { equations: 2, textBoxes: 1 });
+});
+
+test("inspectDocxXml is defensive on non-zip input", async () => {
+  assert.deepEqual(await inspectDocxXml(new Uint8Array([1, 2, 3])), { equations: 0, textBoxes: 0 });
+});
