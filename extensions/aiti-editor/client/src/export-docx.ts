@@ -513,6 +513,21 @@ export function paragraphText(node: any): string {
   return "";
 }
 
+/** Placeholder paragraph turned into the Word TOC field after conversion. */
+const TOC_TOKEN = "@@AITI_TOC@@";
+
+/**
+ * Take a leading level-1 heading out of the body (Word convention: it is the
+ * document title, shown before metadata/TOC and kept out of the TOC itself).
+ */
+export function extractLeadingTitle(body: string): { title: string | null; rest: string } {
+  const lines = String(body || "").split("\n");
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  if (i >= lines.length || !/^#\s+\S/.test(lines[i])) return { title: null, rest: body };
+  return { title: lines[i].trim(), rest: [...lines.slice(0, i), ...lines.slice(i + 1)].join("\n") };
+}
+
 /* ───────────────────────────── main ───────────────────────────── */
 
 export interface MarkdownToDocxOptions {
@@ -535,9 +550,16 @@ export interface DocxExportResult {
 /** Convert markdown to a Word document. Rejects only on structural failures. */
 export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxOptions = {}): Promise<DocxExportResult> {
   const { meta, body, raw } = splitFrontmatter(markdown);
-  let md = raw ? frontmatterToYamlFence(raw) + "\n\n" + body : body;
-  const toc = planTableOfContents(md);
-  md = toc.markdown; // explicit TOC markers are consumed here
+  const lead = extractLeadingTitle(body);
+  const toc = planTableOfContents(lead.rest);
+  const wantToc = toc.toc && toc.entries.length > 0;
+  // Document order (Word convention): title → metadata → TOC → content.
+  let md = [
+    lead.title || "",
+    raw ? frontmatterToYamlFence(raw) : "",
+    wantToc ? TOC_TOKEN : "",
+    toc.markdown,
+  ].filter((part) => part.trim() !== "").join("\n\n");
 
   let failedMermaid = 0;
   const mermaidImages: Array<DocxVectorImage | null> = [];
@@ -606,7 +628,7 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
     keywords: meta.tags || meta.keywords,
     subject: meta.subject,
     // Word refreshes the TOC/page fields on open instead of showing stale entries.
-    features: toc.toc ? { updateFields: true } : undefined,
+    features: wantToc ? { updateFields: true } : undefined,
   };
   const inst = new MarkdownDocx(md, {
     math: { engine: "katex", libreOfficeCompat: true },
@@ -633,6 +655,18 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
 
   const file = await inst.toDocument();
   const bodyRoot = (file as any)?.documentWrapper?.document?.Body?.root as unknown[] | undefined;
+
+  // Leading H1 = document title: keep the H1 look but remove its outline level so a
+  // Word TOC update does not list the title itself.
+  if (lead.title && bodyRoot) {
+    const { Paragraph } = await import("docx");
+    const titleText = headingPlainText(lead.title.replace(/^#\s+/, ""));
+    const idx = bodyRoot.findIndex((n: any) => n?.options?.style === "MdHeading1" && paragraphText(n).trim() === titleText);
+    if (idx >= 0) {
+      const kids = ((bodyRoot[idx] as any).root || []).filter((c: any) => c?.rootKey !== "w:pPr");
+      bodyRoot[idx] = new Paragraph({ style: "MdHeading1", outlineLevel: 9, children: kids });
+    }
+  }
 
   // Vector placeholders (mermaid + SVG images): replace the paragraph with an SVG image.
   const vectors = new Map<string, DocxVectorImage>();
@@ -661,11 +695,14 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
     }
   }
 
-  if (toc.toc && bodyRoot && bodyRoot.length > 0) {
+  if (wantToc && bodyRoot) {
     const { TableOfContents } = await import("docx");
-    // The body starts with a placeholder paragraph that the writer removes; insert
-    // right after it so the TOC survives and lands before the content.
-    bodyRoot.splice(1, 0, new TableOfContents("Contents", { hyperlink: false, headingStyleRange: "1-3", cachedEntries: toc.entries }));
+    const tocEl = new TableOfContents("Contents", { hyperlink: false, headingStyleRange: "1-3", cachedEntries: toc.entries });
+    const idx = bodyRoot.findIndex((n) => paragraphText(n).includes(TOC_TOKEN));
+    // Token normally survives as its own paragraph; the splice is a defensive fallback
+    // right after the leading placeholder paragraph the writer removes.
+    if (idx >= 0) bodyRoot[idx] = tocEl;
+    else bodyRoot.splice(1, 0, tocEl);
   }
   return { blob: await Packer.toBlob(file), failedImages, failedMermaid };
 }

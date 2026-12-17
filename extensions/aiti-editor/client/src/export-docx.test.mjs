@@ -8,7 +8,7 @@ import test from "node:test";
 
 const {
   splitFrontmatter, frontmatterToYamlFence, sniffImageType, resolveImageHref,
-  normalizeHtmlForDocx, normalizeSvgSize, isSvgPayload, decodeEntities, planTableOfContents, fencedCodeRanges,
+  normalizeHtmlForDocx, normalizeSvgSize, isSvgPayload, decodeEntities, planTableOfContents, fencedCodeRanges, extractLeadingTitle,
 } = await import("./export-docx.ts");
 
 test("splitFrontmatter keeps metadata, body and the raw block", () => {
@@ -129,6 +129,16 @@ test("normalizeHtmlForDocx keeps markdown autolinks and existing markdown", () =
   assert.match(out, /<https:\/\/x\.test>/);
   assert.match(out, /\*\*md\*\*/);
   assert.match(out, /^# T/);
+});
+
+test("extractLeadingTitle pulls a leading H1 out of the body", () => {
+  const r = extractLeadingTitle("\n\n# Title\n\nbody\n\n## Section\n");
+  assert.equal(r.title, "# Title");
+  assert.equal(r.rest.includes("# Title"), false);
+  assert.equal(r.rest.includes("## Section"), true);
+  // Not a title: no leading H1 (content first, or the first heading is deeper).
+  assert.equal(extractLeadingTitle("intro\n\n# Later").title, null);
+  assert.equal(extractLeadingTitle("## Section").title, null);
 });
 
 test("fencedCodeRanges covers fenced blocks and skips inline code", () => {
