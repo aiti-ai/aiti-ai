@@ -309,6 +309,73 @@ export function resolveImageHref(href: string, base?: string | null): string | n
   }
 }
 
+/** Presentation properties copied from the computed style before embedding SVG in Word. */
+const SVG_STYLE_PROPS = [
+  "fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+  "stroke-linecap", "stroke-linejoin", "opacity", "color", "paint-order",
+  "font-family", "font-size", "font-weight", "font-style", "text-anchor", "dominant-baseline",
+  "marker-start", "marker-mid", "marker-end",
+] as const;
+
+/** CSS rgb()/rgba() → Word-friendly hex (+ opacity). */
+export function normalizeCssColor(v: string): { value: string; alpha?: string } {
+  const m = String(v || "").match(/^rgba?\(([^)]+)\)$/i);
+  if (!m) return { value: v };
+  const parts = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+  if (parts.length < 3 || parts.slice(0, 3).some((n) => !Number.isFinite(n))) return { value: v };
+  const hex = "#" + parts.slice(0, 3).map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0")).join("");
+  return { value: hex, alpha: parts[3] !== undefined && parts[3] < 1 ? String(parts[3]) : undefined };
+}
+
+/**
+ * Inline computed styles into an SVG document. Word's SVG renderer ignores
+ * `<style>` blocks (mermaid puts edge strokes there, so lines disappear);
+ * presentation attributes survive. Rendering happens in a hidden iframe so the
+ * host page's CSS cannot leak into the computed values.
+ */
+export async function inlineSvgStyles(svg: string): Promise<string> {
+  if (typeof document === "undefined" || !document.body) return svg;
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;left:-10000px;top:0;width:1200px;height:1200px;border:0;visibility:hidden";
+  document.body.appendChild(frame);
+  try {
+    const doc = frame.contentDocument;
+    const win = frame.contentWindow;
+    if (!doc || !win) return svg;
+    doc.open();
+    doc.write("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>html,body{margin:0;background:#fff}</style></head><body></body></html>");
+    doc.close();
+    const holder = doc.createElement("div");
+    holder.innerHTML = svg;
+    doc.body.appendChild(holder);
+    const root = holder.querySelector("svg");
+    if (!root) return svg;
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      const cs = win.getComputedStyle(el as Element);
+      for (const prop of SVG_STYLE_PROPS) {
+        let v = cs.getPropertyValue(prop);
+        if (!v || v === "normal" || v === "auto") continue;
+        if ((prop.startsWith("marker") || prop === "stroke-dasharray") && v === "none") continue;
+        let alpha: string | undefined;
+        if (prop === "fill" || prop === "stroke" || prop === "color") {
+          const c = normalizeCssColor(v);
+          v = c.value;
+          alpha = c.alpha;
+        }
+        try { (el as Element).setAttribute(prop, v); } catch { /* readonly attr */ }
+        if (alpha) {
+          try { (el as Element).setAttribute(prop + "-opacity", alpha); } catch { /* readonly attr */ }
+        }
+      }
+    }
+    return new XMLSerializer().serializeToString(root);
+  } catch {
+    return svg;
+  } finally {
+    frame.remove();
+  }
+}
+
 /** Give an SVG an explicit pixel size (viewBox fallback) so <img>/canvas can raster it. */
 export function normalizeSvgSize(svg: string, maxSide = 2000, defaultWidth = 0): { svg: string; width: number; height: number } {
   const text = String(svg || "");
@@ -428,7 +495,7 @@ async function byteSize(bytes: Uint8Array): Promise<{ width: number; height: num
 /** Normalize SVG bytes to a vector item (SVG + PNG fallback). */
 async function toVectorImage(bytes: Uint8Array, alt?: string): Promise<DocxVectorImage | null> {
   if (!isSvgPayload(bytes)) return null;
-  const sized = normalizeSvgSize(new TextDecoder().decode(bytes), 2000, 300);
+  const sized = normalizeSvgSize(await inlineSvgStyles(new TextDecoder().decode(bytes)), 2000, 300);
   const png = await svgToPng(sized.svg, 2);
   return png ? { svg: sized.svg, png: png.data, width: sized.width, height: sized.height, alt: alt || "image", fit: "down" } : null;
 }

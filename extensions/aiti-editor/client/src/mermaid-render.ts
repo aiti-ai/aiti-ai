@@ -7,7 +7,7 @@
  * null means "keep the code block" (the caller reports the failure).
  */
 import { getBase } from "./env.ts";
-import { normalizeSvgSize, svgToPng, type DocxVectorImage } from "./export-docx";
+import { inlineSvgStyles, normalizeSvgSize, svgToPng, type DocxVectorImage } from "./export-docx";
 
 let _load: Promise<any> | null = null;
 let _seq = 0;
@@ -67,7 +67,7 @@ export async function renderMermaidForDocx(code: string, dark = false): Promise<
   try {
     const { svg } = await mermaid.render(id, code);
     cleanup(id);
-    const sized = normalizeSvgSize(svg);
+    const sized = normalizeSvgSize(await inlineSvgStyles(svg));
     const png = await pngBytes(sized.svg);
     return png ? { svg: sized.svg, png, width: sized.width, height: sized.height, alt: "mermaid", fit: "up" } : null;
   } catch {

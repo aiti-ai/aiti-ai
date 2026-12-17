@@ -1,3 +1,4 @@
+/// <reference path="./turndown-plugin-gfm.d.ts" />
 /**
  * docx-to-markdown — Word (.docx) → Markdown, shared by aiti-editor (import) and
  * aiti-word-docx-preview (export menu).
@@ -179,7 +180,7 @@ export async function docxToMarkdown(input: ArrayBuffer | Uint8Array, opts: Docx
   });
   td.use(gfm);
   td.addRule("strikethrough", {
-    filter: ["s", "strike", "del"],
+    filter: (node: HTMLElement) => node.nodeName === "S" || node.nodeName === "STRIKE" || node.nodeName === "DEL",
     replacement: (content) => "~~" + content + "~~",
   });
   td.addRule("underline", {
