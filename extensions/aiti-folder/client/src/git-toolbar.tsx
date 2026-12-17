@@ -477,6 +477,12 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
     } catch { return ""; }
   }, []);
   // Prefill from the session's bound work items once, when the message is still empty.
+  // autoMsg remembers the exact auto-written value: while the message still equals it,
+  // syncAutoMessage may re-pull the header (binding changed after the dialog opened).
+  const autoMsg = useRef<string | null>(null);
+  // Live message value for async callbacks (the sync fetch may outlive the render).
+  const messageRef = useRef(message);
+  messageRef.current = message;
   useEffect(() => {
     if (message.trim()) return;
     let cancelled = false;
@@ -486,11 +492,35 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
     }).then((r) => r.json()).then((d) => {
       if (cancelled) return;
       const res = d?.result;
-      if (res?.changed && res?.message) setMessage((m: string) => (m.trim() ? m : String(res.message)));
+      if (res?.changed && res?.message) setMessage((m: string) => {
+        if (m.trim()) return m;
+        autoMsg.current = String(res.message);
+        return String(res.message);
+      });
     }).catch(() => { /* codehub absent: keep the dialog as-is */ });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /** Re-pull the prefilled header when the binding changed after the dialog opened
+   *  (work-item panel / another tab). Only while the message is exactly the auto value —
+   *  a user edit is never overwritten. Returns the message to use right now. */
+  const syncAutoMessage = useCallback(async (): Promise<string> => {
+    const auto = autoMsg.current;
+    const current = messageRef.current;
+    if (auto === null || current !== auto) return current;
+    const d = await fetch(apiUrl("/api/extensions/aiti-codehub/commit-prepare"), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: p.root, sessionId, message: "" }),
+    }).then((r) => r.json()).catch(() => null);
+    // The user may have typed while the request was in flight: re-check the live value.
+    if (messageRef.current !== auto) return messageRef.current;
+    const res = d?.result;
+    const next = res?.changed && res?.message ? String(res.message) : "";
+    if (next === auto) return messageRef.current;
+    autoMsg.current = next || null;
+    setMessage(next);
+    return next;
+  }, [p.root, sessionId]);
   // Cross-extension action slot (docs: commit-actions.ts) — other extensions
   // register buttons into the message action row (first consumer: aiti-codehub
   // "Work item"); the built-in AI Generate stays the last button.
@@ -573,6 +603,10 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
     if (busy || (!message.trim() && !amend)) return;
     setBusy(true); setError(null);
     try {
+      // The auto header follows the binding: re-pull it before validating/committing
+      // (no-op when the user edited the message or the binding did not change).
+      const finalMessage = await syncAutoMessage();
+      if (!finalMessage.trim() && !amend) return;
       // Final rule check (read-only, rev 5.5): require blocks with an inline reason;
       // warn only annotates. codehub absent → the check is skipped entirely.
       let ruleError: string | null = null;
@@ -580,7 +614,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
       try {
         const v = await fetch(apiUrl("/api/extensions/aiti-codehub/commit-validate"), {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cwd: p.root, sessionId, message }),
+          body: JSON.stringify({ cwd: p.root, sessionId, message: finalMessage }),
         }).then((x) => x.json());
         const res = v?.result;
         if (res?.blocked) ruleError = String(res.reason || ct("git.ruleBlocked"));
@@ -600,13 +634,13 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
         const r = await api.unstage(p.root, toUnstage);
         if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
       }
-      const r = await api.commit(p.root, message.trim() || undefined, amend);
+      const r = await api.commit(p.root, finalMessage.trim() || undefined, amend);
       if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
       p.onDone();
     } finally {
       setBusy(false);
     }
-  }, [busy, message, amend, checked, staged0, api, p.root, p.onDone, sessionId]);
+  }, [busy, message, amend, checked, staged0, api, p.root, p.onDone, sessionId, syncAutoMessage]);
 
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
@@ -655,6 +689,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
         </div>
         <div style={{ padding: "8px 12px 10px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 7 }}>
           <textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder={ct("git.commitPlaceholder")} rows={4}
+            onFocus={() => { void syncAutoMessage(); }}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void submit(); } }}
             style={{ width: "100%", boxSizing: "border-box" as const, resize: "vertical" as const, minHeight: 96, maxHeight: 220, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 11.5, padding: "6px 8px", outline: "none", fontFamily: "inherit" }} />
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
