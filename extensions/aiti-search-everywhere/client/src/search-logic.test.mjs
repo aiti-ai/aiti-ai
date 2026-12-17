@@ -6,8 +6,10 @@ import {
   createDoubleTapDetector,
   groupLimit,
   joinPath,
+  mergeByKey,
   nextRange,
   parsePrefix,
+  promptMatches,
   rangeInput,
 } from "./search-logic.ts";
 
@@ -113,4 +115,18 @@ test("joinPath follows the base separator and keeps absolute paths", () => {
 test("baseName reads both separators", () => {
   assert.equal(baseName("/a/b/c.ts"), "c.ts");
   assert.equal(baseName("D:\\a\\b\\c.ts"), "c.ts");
+});
+
+test("promptMatches: empty query matches, text/name/tags are case-insensitive", () => {
+  assert.equal(promptMatches("  ", "anything"), true);
+  assert.equal(promptMatches("FIX", "fix the bug", "repair"), true);
+  assert.equal(promptMatches("repair", "fix the bug", "repair"), true);
+  assert.equal(promptMatches("deploy", "fix the bug", "repair", "deploy"), true);
+  assert.equal(promptMatches("nope", "fix the bug", "repair"), false);
+});
+
+test("mergeByKey: first list wins, duplicate/empty keys dropped, order kept", () => {
+  const first = [{ text: "a" }, { text: "b" }];
+  const second = [{ text: "b" }, { text: "c" }, { text: "  " }, { text: "a" }];
+  assert.deepEqual(mergeByKey(first, second, (item) => item.text).map((item) => item.text), ["a", "b", "c"]);
 });

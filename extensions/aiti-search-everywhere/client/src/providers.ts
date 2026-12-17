@@ -6,8 +6,8 @@
  * query's AbortSignal into fetch, so a new keystroke cancels the old request.
  */
 
-import { apiUrl, extSvc, openFile, openFolder, t } from "./host-shim";
-import { baseName, joinPath } from "./search-logic";
+import { apiUrl, extSvc, insertIntoComposer, openFile, openFolder, t } from "./host-shim";
+import { baseName, joinPath, mergeByKey, promptMatches } from "./search-logic";
 import type { SearchProvider, SearchResult } from "./provider-api";
 
 interface SessionSnapshot {
@@ -224,32 +224,110 @@ function shortTime(value?: string | number | null): string {
  * history) or from the session-manager index (all / archived). Server side
  * lives in extensions/aiti-search-everywhere/server/prompt-history.ts.
  */
+interface FavoritePrompt {
+  id: string;
+  name?: string;
+  text: string;
+  groupId?: string | null;
+  tags?: string[];
+}
+
+interface FavoriteCache {
+  at: number;
+  prompts: FavoritePrompt[];
+  groups: Map<string, string>;
+}
+
+let favoriteCache: FavoriteCache | null = null;
+const FAVORITES_TTL_MS = 5000;
+
+/**
+ * The aiti-prompts favorites (the prompt library), cached briefly: the palette
+ * queries on every keystroke and the library changes rarely. A missing
+ * extension returns null (or the stale cache) and the history still works.
+ */
+async function loadFavoritePrompts(signal: AbortSignal): Promise<FavoriteCache | null> {
+  if (favoriteCache && Date.now() - favoriteCache.at < FAVORITES_TTL_MS) return favoriteCache;
+  try {
+    const response = await fetch(apiUrl("/api/extensions/aiti-prompts/prompts"), { signal });
+    if (!response.ok) return favoriteCache;
+    const data = (await response.json()) as {
+      prompts?: FavoritePrompt[];
+      groups?: Array<{ id?: string; name?: string }>;
+    };
+    const groups = new Map<string, string>();
+    for (const group of data.groups ?? []) {
+      if (typeof group?.id === "string" && typeof group?.name === "string") groups.set(group.id, group.name);
+    }
+    favoriteCache = { at: Date.now(), prompts: Array.isArray(data.prompts) ? data.prompts : [], groups };
+    return favoriteCache;
+  } catch {
+    return signal.aborted ? null : favoriteCache;
+  }
+}
+
+/** Favorite prompts as palette rows: Enter inserts them, Ctrl+2 / Ctrl+I insert too. */
+function favoriteResults(cache: FavoriteCache, query: string, limit: number): SearchResult[] {
+  const out: SearchResult[] = [];
+  for (const prompt of cache.prompts) {
+    if (!prompt || typeof prompt.text !== "string" || !prompt.text.trim()) continue;
+    if (!promptMatches(query, prompt.text, prompt.name, ...(prompt.tags ?? []))) continue;
+    out.push({
+      id: `fav:${prompt.id}`,
+      title: prompt.text,
+      subtitle: [cache.groups.get(prompt.groupId ?? "") ?? "", t("se.favorite")].filter(Boolean).join(" · "),
+      badge: "fav",
+      insert: prompt.text,
+      multiline: true,
+      run: () => { insertIntoComposer(prompt.text, "text"); },
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Merges the favorites (when enabled) in front of the history rows, deduplicated by text. */
+async function withFavorites(rows: SearchResult[], query: string, limit: number, signal: AbortSignal, include: boolean): Promise<SearchResult[]> {
+  if (!include) return rows;
+  const favorites = await loadFavoritePrompts(signal);
+  if (!favorites) return rows;
+  // Favorites first (curated, and the reason the checkbox exists), history
+  // after; identical texts collapse into one row.
+  return mergeByKey(favoriteResults(favorites, query, limit), rows, (row) => (row.insert ?? row.title)).slice(0, limit);
+}
+
+/**
+ * Prompt history: the user's own messages, from this session (live, full
+ * history) or from the session-manager index (all / archived), optionally
+ * merged with the aiti-prompts favorites.
+ */
 export const promptsProvider: SearchProvider = {
   id: "prompts",
   label: "Prompts",
   prefix: "p",
   priority: 95,
-  async search({ query, signal, limit, sessionId, scope = "current" }) {
+  async search({ query, signal, limit, sessionId, scope = "current", includeFavorites = true }) {
     if (scope === "current" && !sessionId) {
-      return [{ id: "prompt:no-session", title: t("se.noSession"), badge: "!", hint: true, run: () => {} }];
+      return withFavorites([{ id: "prompt:no-session", title: t("se.noSession"), badge: "!", hint: true, run: () => {} }], query, limit, signal, includeFavorites);
     }
     const params = new URLSearchParams({ scope, q: query, limit: String(limit) });
     if (sessionId) params.set("session", sessionId);
     const response = await fetch(apiUrl(`/api/extensions/aiti-search-everywhere/prompt-history?${params}`), { signal });
     if (!response.ok) {
       // A stale/unknown session id (the service can lag behind the welcome page) reads as no session.
-      return scope === "current"
-        ? [{ id: "prompt:no-session", title: t("se.noSession"), badge: "!", hint: true, run: () => {} }]
-        : [];
+      return withFavorites(
+        scope === "current" ? [{ id: "prompt:no-session", title: t("se.noSession"), badge: "!", hint: true, run: () => {} }] : [],
+        query, limit, signal, includeFavorites,
+      );
     }
     const data = (await response.json()) as { ok?: boolean; error?: string; items?: PromptHit[] };
     if (data.ok === false) {
-      if (data.error === "index-unavailable") {
-        return [{ id: "prompt:index-unavailable", title: t("se.indexUnavailable"), badge: "!", hint: true, run: () => {} }];
-      }
-      return [];
+      const rows: SearchResult[] = data.error === "index-unavailable"
+        ? [{ id: "prompt:index-unavailable", title: t("se.indexUnavailable"), badge: "!", hint: true, run: () => {} }]
+        : [];
+      return withFavorites(rows, query, limit, signal, includeFavorites);
     }
-    return (data.items ?? []).map((item, index): SearchResult => {
+    const history = (data.items ?? []).map((item, index): SearchResult => {
       const when = shortTime(item.modified || item.ts);
       return {
         id: `prompt:${item.sessionId}:${item.entryId || index}`,
@@ -262,6 +340,7 @@ export const promptsProvider: SearchProvider = {
         run: () => openSession({ id: item.sessionId, ...(item.entryId ? { entryId: item.entryId } : {}) }),
       };
     });
+    return withFavorites(history, query, limit, signal, includeFavorites);
   },
   openRecent(target) {
     if (!target || typeof target !== "object") return;
