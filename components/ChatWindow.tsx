@@ -308,9 +308,24 @@ function getUserInputText(message: AgentMessage): string | null {
 
 function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const headerRef = useRef<HTMLDivElement>(null);
+  // Where the header stood on screen when it was clicked to fold (#2121).
+  const foldFromTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
+  // Open, the header sticks to the top of the transcript, so a long turn folds from
+  // wherever the reading is. Folding drops the steps above the reading position; the
+  // header is put back where it was clicked, with the answer under it, instead of
+  // leaving the scroll offset to land in whatever now sits below the turn.
+  useLayoutEffect(() => {
+    const fromTop = foldFromTopRef.current;
+    foldFromTopRef.current = null;
+    const header = headerRef.current;
+    if (fromTop === null || !header) return;
+    const container = scrollParent(header);
+    if (container) container.scrollTop += header.getBoundingClientRect().top - fromTop;
+  }, [expanded]);
   const parts = [t("chat.processDetails"), `${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
   if (toolCallCount > 0) parts.push(`${toolCallCount} ${t(toolCallCount === 1 ? "chat.toolCall" : "chat.toolCalls")}`);
   if (durationMs !== undefined) parts.push(t("chat.turnDuration", { time: formatTurnDuration(durationMs) }));
@@ -319,34 +334,45 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, de
   // Folded, the cache misses inside are added up here (#1265); open, each shows under its step.
 
   return (
-    <div style={{ marginBottom: 14 }}>
-      <button
-        type="button"
-        aria-expanded={expanded || reveal}
-        onClick={() => setExpanded((v) => !v)}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          width: "auto",
-          minHeight: 24,
-          padding: "2px 0",
-          border: "none",
-          background: "transparent",
-          color: "var(--text-muted)",
-          cursor: "pointer",
-          fontSize: 12,
-          textAlign: "left",
-        }}
-        title={expanded ? t("chat.collapseProcess") : t("chat.expandProcess")}
+    <div data-process-details="" style={{ marginBottom: 14 }}>
+      <div
+        ref={headerRef}
+        data-process-header=""
+        // A sticky box stops at its scroller's padding edge: the negative top undoes the
+        // transcript's `pt-4` (16px), so no strip of the steps shows above the stuck header.
+        style={expanded || reveal ? { position: "sticky", top: -16, zIndex: 2, background: "var(--bg)" } : undefined}
       >
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: expanded ? "rotate(90deg)" : "none", transition: "transform 0.15s" }}>
-          <polyline points="4 2.5 7.5 6 4 9.5" />
-        </svg>
-        <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {parts.join(" · ")}
-        </span>
-      </button>
+        <button
+          type="button"
+          aria-expanded={expanded || reveal}
+          onClick={() => {
+            if (expanded && headerRef.current) foldFromTopRef.current = headerRef.current.getBoundingClientRect().top;
+            setExpanded((v) => !v);
+          }}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            width: "auto",
+            minHeight: 24,
+            padding: "2px 0",
+            border: "none",
+            background: "transparent",
+            color: "var(--text-muted)",
+            cursor: "pointer",
+            fontSize: 12,
+            textAlign: "left",
+          }}
+          title={expanded ? t("chat.collapseProcess") : t("chat.expandProcess")}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: expanded ? "rotate(90deg)" : "none", transition: "transform 0.15s" }}>
+            <polyline points="4 2.5 7.5 6 4 9.5" />
+          </svg>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {parts.join(" · ")}
+          </span>
+        </button>
+      </div>
       {(expanded || reveal) && (
         <div style={{ marginTop: 8 }}>
           {children}
@@ -358,6 +384,15 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, de
 
 /** Whether this page has already put the caret in the main composer once (#1973). */
 let composerFocusedOnPageLoad = false;
+
+/** The nearest scrolling ancestor of `element`, as the browser scrolls it. */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if (overflowY === "auto" || overflowY === "scroll") return parent;
+  }
+  return null;
+}
 
 export interface CompactControls {
   compact?: (customInstructions?: string) => boolean | Promise<boolean>;
@@ -1680,7 +1715,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     const selector = `[data-entry-id="${CSS.escape(pendingSearchScroll.entryId)}"]`;
     const element = scrollContainerRef.current?.querySelector<HTMLElement>(searchMessage?.role === "user" ? selector : `${selector} [data-search-target]`);
     if (element) {
-      scrollToMessage(element);
+      // A hit inside open Process details lands below their stuck header, not under it.
+      const processHeader = element.closest("[data-process-details]")?.querySelector<HTMLElement>("[data-process-header]");
+      scrollToMessage(element, 16 + (processHeader?.offsetHeight ?? 0));
       element.animate([
         { backgroundColor: "var(--bg-selected)" },
         { backgroundColor: "transparent" },
