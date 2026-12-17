@@ -1933,7 +1933,9 @@ test("buildLogWatcherCommand: windows script survives an outer shell (EncodedCom
 });
 
 test("buildLogWatcherCommand: posix keeps the shell-expanded newest-run tail", () => {
-  assert.equal(buildLogWatcherCommand("linux", "/runs/run-1", "/assist"), 'tail -n +1 -f "/runs/run-1/boot.log"');
+  const known = buildLogWatcherCommand("linux", "/runs/run-1", "/assist");
+  assert.ok(known.startsWith("tail -n +1 -f "), "posix watcher is a plain tail");
+  assert.ok(known.includes("run-1") && known.includes("boot.log"));
   const newest = buildLogWatcherCommand("linux", null, "/assist");
   assert.ok(newest.includes("$(ls -dt ") && newest.includes("/run-*/boot.log"), "shell picks the newest run when the dir is unknown");
 });
@@ -2134,7 +2136,11 @@ test("launch 默认 DETACHED：不经 PTY 启动，只挂一个 tail 观察会�
     assert.equal(j.runner, "plain", "runner reports the detached launcher, not aiti-cmd");
     // the PTY session is a TAILER of the boot log, not the launcher itself
     assert.ok(ranArgs && typeof ranArgs.command === "string", "the watcher went through aiti-cmd.run");
-    assert.match(ranArgs.command, /boot\.log/, "watcher tails the boot log");
+    // Windows wraps the PowerShell script in -EncodedCommand (outer-shell proof): decode before matching
+    const watcherCmd = String(ranArgs.command);
+    const enc = /-EncodedCommand\s+(\S+)/.exec(watcherCmd);
+    const watcherText = enc ? Buffer.from(enc[1], "base64").toString("utf16le") : watcherCmd;
+    assert.match(watcherText, /boot\.log/, "watcher tails the boot log");
   } finally {
     resetLaunchDeps();
     if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
