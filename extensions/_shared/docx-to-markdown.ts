@@ -71,17 +71,23 @@ function defaultStyleMap(): string[] {
   map.push(
     "p[style-name='Block Quotation'] => blockquote:fresh",
     "p[style-name='MdBlockquote'] => blockquote:fresh",
-    "p[style-name='MdParagraph'] => p",
+    "p[style-name='MdParagraph'] => p:fresh",
     "p[style-name='MdCode'] => pre:separator('\\n')",
     "p[style-name='MdTableHeader'] => p:fresh",
     "p[style-name='MdTableCell'] => p:fresh",
     "p[style-name='MdFootnote'] => p:fresh",
-    "r[style-name='MdStrong'] => strong",
-    "r[style-name='MdEm'] => em",
-    "r[style-name='MdDel'] => s",
     "r[style-name='MdCodespan'] => code",
   );
   return map;
+}
+
+/** Turndown needs a real <pre><code> block: mammoth writes code lines as <br> inside a bare <pre>. */
+export function fixPreBlocks(html: string): string {
+  return String(html || "").replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_m, inner: string) => {
+    const lang = (String(inner).match(/<code[^>]*class=["'][^"']*language-([\w-]+)/i) || [])[1] || "";
+    const text = String(inner).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
+    return "<pre><code" + (lang ? " class=\"language-" + lang + "\"" : "") + ">" + text + "</code></pre>";
+  });
 }
 
 /** Unwrap `<p>` inside table cells (turndown would keep the newlines in the cell). */
@@ -114,6 +120,16 @@ export function cleanupMarkdown(markdown: string): string {
   md = md.replace(/^[ \t]+$/gm, "");
   // Uniform list markers (turndown pads them to align with "1. ").
   md = md.replace(/^(\s*)- {1,3}/gm, "$1- ").replace(/^(\s*)(\d+)\. {1,3}/gm, "$1$2. ");
+  // Nested emphasis from Word's double bold/italic runs: ****x**** -> **x**
+  md = md.replace(/\*\*\*\*([^*\n]+?)\*\*\*\*/g, "**$1**");
+  // Heading-line escapes are redundant after "## ": "## 1\. Title" -> "## 1. Title"
+  md = md.replace(/^(#{1,6} [^\n]*)$/gm, (line) => line.replace(/\\([.\-_#+])/g, "$1"));
+  // A leading YAML fence is the document's frontmatter, not a code sample.
+  md = md.replace(/^((?:# [^\n]*\n+)?)(`{3,})(?:yaml)?\r?\n([\s\S]*?)\r?\n\2[ \t]*\r?\n/, (whole, lead: string, _fence, yaml: string) => {
+    // Word code blocks carry no language, so accept a plain fence when it looks like YAML.
+    const looksYaml = /^[A-Za-z0-9_.-]+\s*:/m.test(yaml) && !/[{}<>]/.test(yaml);
+    return looksYaml ? "---\n" + yaml + "\n---\n\n" + lead : whole;
+  });
   // Collapse the runs of empty lines produced by removed wrappers.
   md = md.replace(/\n{3,}/g, "\n\n").replace(/^\n+/, "").replace(/\n+$/, "\n");
   return md;
@@ -156,6 +172,10 @@ export async function docxToMarkdown(input: ArrayBuffer | Uint8Array, opts: Docx
 
   const html = await mammoth.convertToHtml(source as never, {
     styleMap,
+    // Word TOC entries are navigation, not content: empty them so they are ignored
+    // (ignoreEmptyParagraphs is on) instead of being duplicated into the Markdown.
+    transformDocument: (mammoth as any).transforms?.paragraph?.((p: any) =>
+      /^toc(\s|$)/i.test(String(p?.styleName || "")) ? { ...p, children: [] } : p),
     convertImage: mammoth.images.imgElement(async (image) => {
       const contentType = image.contentType || "application/octet-stream";
       const index = images.length;
@@ -188,7 +208,7 @@ export async function docxToMarkdown(input: ArrayBuffer | Uint8Array, opts: Docx
     replacement: (content) => Array.from(String(content)).map((ch) => (/\s/.test(ch) ? ch : ch + "\u0332")).join(""),
   });
 
-  const fixedHtml = promoteTableHeader(unwrapCellParagraphs(html.value));
+  const fixedHtml = promoteTableHeader(unwrapCellParagraphs(fixPreBlocks(html.value)));
   let markdown = td.turndown(fixedHtml);
   for (let i = 0; i < images.length; i++) {
     markdown = markdown.split("__AITI_DOCX_IMAGE_" + i + "__").join(imageDir + "/" + images[i].name);

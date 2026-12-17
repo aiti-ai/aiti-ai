@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import JSZip from "jszip";
 
-const { unwrapCellParagraphs, promoteTableHeader, cleanupMarkdown, inspectDocxXml } = await import("./docx-to-markdown.ts");
+const { unwrapCellParagraphs, promoteTableHeader, cleanupMarkdown, inspectDocxXml, fixPreBlocks } = await import("./docx-to-markdown.ts");
 
 test("unwrapCellParagraphs removes <p> inside table cells only", () => {
   const html = "<table><tr><td><p>A</p></td><th><p>B</p></th></tr></table><p>outside</p>";
@@ -54,4 +54,24 @@ test("inspectDocxXml counts equations and text boxes", async () => {
 
 test("inspectDocxXml is defensive on non-zip input", async () => {
   assert.deepEqual(await inspectDocxXml(new Uint8Array([1, 2, 3])), { equations: 0, textBoxes: 0 });
+});
+
+test("fixPreBlocks turns <br> code lines into a real fenced-code source", () => {
+  assert.equal(fixPreBlocks("<pre>a<br/>b</pre>"), "<pre><code>a\nb</code></pre>");
+  assert.equal(
+    fixPreBlocks('<pre><code class="language-jsonc">{"a":1}</code></pre>'),
+    '<pre><code class="language-jsonc">{"a":1}</code></pre>',
+  );
+});
+
+test("cleanupMarkdown collapses doubled emphasis, heading escapes and leading YAML", () => {
+  assert.equal(cleanupMarkdown("****bold****"), "**bold**");
+  assert.equal(cleanupMarkdown("## 1\\. Title"), "## 1. Title");
+  assert.equal(cleanupMarkdown("```yaml\ntitle: x\n```\n\nbody"), "---\ntitle: x\n---\n\nbody");
+});
+
+test("cleanupMarkdown lifts a leading plain fence that looks like YAML", () => {
+  assert.equal(cleanupMarkdown("# T\n\n```\ntitle: x\nauthor: y\n```\n\nbody"), "---\ntitle: x\nauthor: y\n---\n\n# T\n\nbody");
+  // Not YAML: braces or no key lines -> untouched.
+  assert.equal(cleanupMarkdown("```\n{\"a\":1}\n```\n"), "```\n{\"a\":1}\n```\n");
 });
