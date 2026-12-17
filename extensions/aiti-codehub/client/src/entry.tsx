@@ -25,6 +25,7 @@ import { SessionInfoBindingSection } from "./session-info-binding";
 import { currentSession, bindPicked, getBinding, unbindItems } from "./session-binding";
 import { CODE_KEY, EXT, HUB_SOURCE_ID, PICK_DIALOG_ID, REPO_KEY, SETTINGS_KEY, WORKITEMS_KEY, BINDING_KEY } from "./keys";
 import { registerSearchProvider } from "./search-provider";
+import { ShareCreateFace, openShareCreate } from "./share-create";
 
 function SettingsFace() {
   const gate = useGate(SETTINGS_KEY, "float");
@@ -132,6 +133,7 @@ export default function register(ctx: Record<string, any>) {
     { id: "clone", render: CloneFace, meta: { label: t("ch.dlg.clone") } },
     { id: "commit-rule", render: () => <RuleFace />, meta: { label: t("ch.rule.panelTitle") } },
     { id: "commit-binding", render: () => <BindingFace />, meta: { label: t("ch.rule.bindingTitle") } },
+    { id: "share-create", render: ShareCreateFace, meta: { label: t("ch.share.create") } },
   ]);
 
   // Commit work-item binding: composer row button (§9.1 ①) + session-info
@@ -228,6 +230,19 @@ export default function register(ctx: Record<string, any>) {
   try {
     window.addEventListener(LOCALE_CHANGED_EVENT, registerCommands);
   } catch { /* non-browser (tests) */ }
+
+  // Share dialog sink (aiti-msg-share's share-sink topic): turn the shared text
+  // into a work item. The dialog resolves the sink's promise on create or close.
+  try {
+    ctx.registerTopicItem?.("share-sink", {
+      id: "create-workitem",
+      order: 10,
+      label: () => t("ch.share.create"),
+      icon: { svg: ICONS.list },
+      accepts: (payload: Record<string, any>) => !!String(payload?.text || "").trim(),
+      save: (payload: Record<string, any>) => openShareCreate(payload),
+    });
+  } catch { /* old host without the topic registry */ }
 
   // Workspace-hub clone source (consumed by aiti-quickstart since 2026-11-26).
   try {

@@ -12,6 +12,8 @@ export const CHANGE_EVENT = "aiti-codehub:changed";
 export const PICK_DIALOG_ID = "workitem-pick";
 export const RULE_KEY = `${EXT}:commit-rule`;
 export const BINDING_KEY = `${EXT}:commit-binding`;
+/** Share → Create work item dialog (opened by the share-sink topic item). */
+export const SHARE_CREATE_KEY = `${EXT}:share-create`;
 
 /* localStorage keys: selected account (instance id) per surface */
 export const PROVIDER_KEY = "pi-codehub:provider";
