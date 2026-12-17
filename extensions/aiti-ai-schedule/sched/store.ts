@@ -10,6 +10,18 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, ren
 import { join as pathJoin } from "node:path";
 
 export const RUNS_KEEP = 500;
+/** Keep the sent-session index bounded too (newest kept; oldest sessions fall out). */
+export const SENT_SESSIONS_KEEP = 1000;
+
+/** One task→session relation (a session the scheduler created or steered into). */
+export interface SentSession {
+  sessionId: string;
+  targetId: string;       // "plan:<id>" (or a hook task key)
+  name: string;
+  at: string;             // ISO start time of the run
+  status?: string;        // ok | error | skipped …
+  mode?: string;          // session | invokeAI | auto
+}
 
 // ---- Plan（AI 计划，方案 §3）----
 
@@ -145,6 +157,37 @@ export class Store {
   appendRun(r: RunRecord) {
     try {
       appendFileSync(pathJoin(this.dir, "runs.jsonl"), JSON.stringify(r) + "\n");
+    } catch {}
+  }
+
+  /**
+   * Session index (sent-sessions.jsonl): a durable task → session map. runs.jsonl is truncated by
+   * size, but users still want to reopen the sessions a task created, so each run that produced a
+   * session appends a compact record here (deduped by sessionId at read time).
+   */
+  appendSentSession(s: SentSession) {
+    try {
+      const p = pathJoin(this.dir, "sent-sessions.jsonl");
+      appendFileSync(p, JSON.stringify(s) + "\n");
+      if (statSync(p).size > 256 * 1024) this.truncateJsonl(p, SENT_SESSIONS_KEEP);
+    } catch {}
+  }
+
+  recentSentSessions(limit = 200): SentSession[] {
+    try {
+      const lines = readFileSync(pathJoin(this.dir, "sent-sessions.jsonl"), "utf8").trim().split("\n").filter(Boolean);
+      const out: SentSession[] = [];
+      for (const l of lines.slice(-limit)) { try { out.push(JSON.parse(l)); } catch {} }
+      return out.reverse();
+    } catch { return []; }
+  }
+
+  private truncateJsonl(p: string, keep: number) {
+    try {
+      const lines = readFileSync(p, "utf8").trim().split("\n").filter(Boolean).slice(-keep);
+      const tmp = p + ".tmp." + process.pid;
+      writeFileSync(tmp, lines.join("\n") + "\n");
+      renameSync(tmp, p);
     } catch {}
   }
 

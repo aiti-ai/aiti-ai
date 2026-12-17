@@ -392,6 +392,13 @@ export class Engine {
         nextRunAt: e.nextRunAt, lastRunAt: e.lastRunAt, runCount: e.runCount,
         running: e.running,
         triggerEnabled: this.triggerEnabled(),
+        // Finished ≠ disabled: schedule slots exhausted (a once plan already ran / a cron has no
+        // future slot) or maxRuns reached. The UI labels these "processed" and hides them behind
+        // the done/active toggle instead of showing them as paused.
+        done: !e.enabled && (
+          (e.specs.length > 0 && e.nextRunAt === Number.MAX_SAFE_INTEGER) ||
+          Boolean(e.plan?.maxRuns && e.runCount >= e.plan.maxRuns)
+        ),
       }));
   }
 
@@ -571,6 +578,8 @@ export class Engine {
       this.store.savePlans();
     }
     this.store.appendRun({ ...base, status, ms: Date.now() - started, text: text?.slice(0, 4000), error, sessionId, model });
+    // Durable task→session index (runs.jsonl is size-truncated; this keeps sessions reopenable)
+    if (sessionId) this.store.appendSentSession({ sessionId, targetId: e.key, name: e.name, at: base.at, status, mode: e.kind === "ai" ? e.plan?.mode : "hook" });
     this.events.emit("run", { ...base, status, error, name: e.name, notify: !!(e.kind === "ai" && e.plan?.notify) });
     // 结果送达（方案 §4.3）：fire-and-forget，runId 供 RunRecord 就地补记送达备注
     this.notifyOutbound(e, { status: status as "ok" | "error", text, error, at: base.at, ms: Date.now() - started, runId: base.id });
