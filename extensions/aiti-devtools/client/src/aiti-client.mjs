@@ -74,6 +74,10 @@ function setDetail(idx) { detailIdx = idx; for (const l of detailListeners) l();
 // 候选状态（元素/错误/异步作答 → [元素N]/[回答N]/[错误N]）与去重/ack/localStorage 由 host-protocol 管理；
 // 这里保留 pickedElements/debugTarget 作为 React 可订阅视图（host-protocol 回调同步）。
 let hp = null; // AitiHostProtocol 实例（register 内异步加载）
+// host-protocol ready signal: the bridge connection must wait for it (bridgeConnectParams
+// carries the page instanceId). Resolved with the instance, or null when the script fails.
+let hpReadyResolve = null;
+const hpReady = new Promise((resolve) => { hpReadyResolve = resolve; });
 let pickedElements = [];
 const pickedListeners = new Set();
 let debugTarget = { pageId: null, bridge: null, targetUrl: null, title: null };
@@ -101,6 +105,7 @@ function initHostProtocol() {
       try { if (window.BridgeClient) window.BridgeClient.postEvent(type, payload, (target && target.pageId) || null); } catch (e) {}
     },
   });
+  try { if (hpReadyResolve) hpReadyResolve(hp); } catch (e) {}
   // host-protocol 内部已从 localStorage 恢复候选并回调 onPicked → syncPicked
   return hp;
 }
@@ -151,11 +156,11 @@ export default function register(ctx) {
   // ---------- 宿主协议（host-protocol.js 公共库）加载 + 适配注册 ----------
   // 协议解析/候选/去重/ack 全在公共库；此处只注册 UI 适配（占位符插入/发送描述/消息处理）。
   function loadHostProtocolScript() {
-    if (window.AitiHostProtocol) { initHostProtocol(); if (hp) hp.sendReady(); scheduleOrphanStrip(); maybeAutoConnectAiWindow(); return; }
+    if (window.AitiHostProtocol) { initHostProtocol(); if (hp) hp.sendReady(); scheduleOrphanStrip(); maybeAutoConnectAiWindow(); connectBridgeForPage(); return; }
     const s = document.createElement("script");
     s.src = apiUrl("/api/extensions/aiti-devtools/host-protocol.js");
-    s.onload = () => { initHostProtocol(); registerAdapters(); if (hp) hp.sendReady(); scheduleOrphanStrip(); maybeAutoConnectAiWindow(); };
-    s.onerror = () => console.error("[aiti] host-protocol.js 加载失败");
+    s.onload = () => { initHostProtocol(); registerAdapters(); if (hp) hp.sendReady(); scheduleOrphanStrip(); maybeAutoConnectAiWindow(); connectBridgeForPage(); };
+    s.onerror = () => { try { if (hpReadyResolve) hpReadyResolve(null); } catch (e) {} console.error("[aiti] host-protocol.js 加载失败"); };
     document.head.appendChild(s);
   }
   /** AI-window entry: a launcher-opened AI window carries `pageId` / `__dbg_aiwin` in the ORIGINAL
@@ -169,6 +174,25 @@ export default function register(ctx) {
       const orig = (nav && nav.name) || location.href;
       if (orig.indexOf("__dbg_aiwin=") < 0 && !/[?&]pageId=/.test(orig)) return;
       connectBridge();
+    } catch (e) {}
+  }
+  /** Session pages connect the bridge eagerly, independent of the toolbar row.
+   *  On narrow screens the toolbar clips extension entries and never mounts them (the
+   *  measure strip renders placeholders), so a mount-gated connection left the phone
+   *  page without a page identity: the device-interconnect panel could neither see
+   *  itself nor send. Other pages connect on demand through the
+   *  "aiti-devtools.bridge" service registered below. */
+  function connectBridgeForPage() {
+    try {
+      // Direct load of a session URL (the common phone entry / deep link).
+      if (/[?&]session=/.test(String(location.search || ""))) connectBridge();
+      // SPA session switches never reload the page: follow the host's session-state
+      // service (subscribe fires once immediately, then on every switch).
+      const sess = typeof ctx.getExtService === "function" ? ctx.getExtService("pi-web.session") : null;
+      if (sess && typeof sess.subscribe === "function") {
+        // Only an active session connects: a resolving / failed URL session has no page to debug.
+        sess.subscribe((s) => { if (s && s.phase === "active" && s.sessionId) connectBridge(); }); // idempotent once connected
+      }
     } catch (e) {}
   }
   function registerAdapters() {
@@ -1060,6 +1084,17 @@ export default function register(ctx) {
   // dock v3（P1 批）：右栏「调试」tab——raw itemId "main"（宿主拼 extId:itemId = DIALOG_KEY）
   ctx.registerItems("rightFileDock", [{ id: "main", render: AitiDockFace, meta: { title: "i18n:it.main.title" } }]);
   ctx.registerItems("chatInputTop", [{ id: "aiti-picked", render: ChatInputTop }]);
+
+  // Cross-extension bridge service: consumers (the device-interconnect panel) ask for the
+  // page identity instead of depending on this toolbar entry being mounted. ensureConnected
+  // waits for host-protocol first: connectBridge's params carry the page instanceId from
+  // there, and an early call would attach without it (no bus mode, bogus identity).
+  try {
+    ctx.registerExtService?.("aiti-devtools.bridge", {
+      ensureConnected: () => hpReady.then((ready) => (ready ? connectBridge() : { ok: false, error: "host-protocol unavailable" })),
+      isConnected: () => !!(window.BridgeClient && typeof window.BridgeClient.isConnected === "function" && window.BridgeClient.isConnected()),
+    });
+  } catch (e) {}
 
   // ---------- 按需注入 launcher（首次点击 🎯 才装，初始化零注入） ----------
   // pi-web 页面自身既是 AI 窗又是潜在宿主：🎯「点选页面元素」走 host-protocol postToHost →

@@ -13,6 +13,8 @@
  * Usage:
  *   // widget (one-liner)
  *   const pair = window.AitiPair.mount(el, { base: 'https://host/aiti', name: 'phone' });
+ *   // opts.ensureIdentity: optional hook invoked while the widget has no page identity
+ *   // (bridge-client not connected) so the carrier can ask aiti-devtools to connect.
  *   // headless (protocol only, no UI)
  *   const p2 = window.AitiPair.create({ base });
  *   p2.on('message', m => …); p2.on('file', m => …); p2.on('devices', list => …);
@@ -601,6 +603,17 @@
   function mountWidget(el, opts) {
     opts = opts || {};
     var p = createPair(opts);
+    /** The page identity (bridge-client) may not be connected when the panel mounts:
+     *  on narrow screens the aiti-devtools toolbar entry is clipped and never mounts,
+     *  and that component used to own the bridge connection. Ask the carrier to
+     *  ensure it; called on mount and on every device refresh, so retries ride the
+     *  existing refresh cadence (no new timer) until identity appears. */
+    function ensureIdentity() {
+      try {
+        if (p.isConnected()) return;
+        if (typeof opts.ensureIdentity === "function") opts.ensureIdentity();
+      } catch (e) {}
+    }
     var cssId = 'apair-css';
     if (!document.getElementById(cssId)) {
       var st = document.createElement('style'); st.id = cssId; st.textContent = WIDGET_CSS;
@@ -1248,6 +1261,7 @@
       } catch (e) {}
     });
     p.on('devices', renderDevices);
+    p.on('devices', ensureIdentity); // no identity yet → ask the carrier to connect (see ensureIdentity)
     p.on('history', renderMsgs);
     p.on('status', function (s) {
       var cls = 'apair-dot' + (s.state === 'connected' ? '' : (s.state === 'reconnecting' ? ' mid' : ' off'));
@@ -1268,6 +1282,7 @@
     p.start().then(function () {
       restoreTargetSelection(); // restore the last selection once the page identity is ready; the subsequent devices event re-renders with it
       renderDevices();
+      ensureIdentity();
     });
     return p;
   }

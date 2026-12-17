@@ -58,6 +58,9 @@ function bumpUnread() { setUnread(unread + 1); }
 // C1: the closed-state unread data source = a module-level aiti-pair-msg listener
 // (singleton, not tied to the mount lifecycle) — the badge owns its channel.
 let pairMsgListenerInstalled = false;
+// One-shot guard for the aiti-devtools.bridge service subscription (module-level: hookBridgeService
+// runs before the function body's own declarations execute, a function-scoped `let` would be in TDZ).
+let bridgeServiceHooked = false;
 function installGlobalPairMsgListener() {
   if (pairMsgListenerInstalled || typeof globalThis.addEventListener !== "function") return;
   pairMsgListenerInstalled = true;
@@ -108,6 +111,7 @@ export default function register(ctx) {
   const escapeHtml = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   installGlobalPairMsgListener(); // C1: closed-state unread badge channel (before any mount)
   warmPairLib(); // preload the widget bundle so opening the panel never flashes a loading shell
+  hookBridgeService(); // identity self-heal: connect the page bridge when the pair widget needs it
 
   /* ── Deep link: ?pair=1 pops this panel when the workbench opens (the QR / copy-link points at the
      workbench URL, same experience as desktop "open pi-web → click device pairing"). ──
@@ -220,6 +224,7 @@ export default function register(ctx) {
     mountPromise = loadPairLib().then((AitiPair) => {
       if (!widgetInst) {
         widgetInst = AitiPair.mount(widgetBox, WIDGET_OPTS());
+        ensureBridgeIdentity();
         // The refresh cadence is unchanged (widget poll + push + user-visible moments). What
         // changed is that a refresh whose payload is identical emits nothing and rows only ever
         // patch by key / class — so a tick is invisible instead of a rebuild.
@@ -230,10 +235,36 @@ export default function register(ctx) {
     return mountPromise;
   }
 
+  /* ── Bridge identity self-heal ───────────────────────────────────────────────
+     The widget needs the page identity (published by aiti-devtools' bridge-client
+     when it connects). On narrow screens the
+     aiti-devtools toolbar entry is clipped and never mounts, so no connection may
+     exist when this panel opens. Ask the aiti-devtools bridge service to connect
+     (idempotent), and retry when the service registers late (lazy load order) via
+     onExtServiceChange instead of polling. */
+  function ensureBridgeIdentity() {
+    try {
+      if (widgetInst && typeof widgetInst.isConnected === "function" && widgetInst.isConnected()) return;
+      const svc = typeof ctx.getExtService === "function" ? ctx.getExtService("aiti-devtools.bridge") : null;
+      const ensure = svc && (typeof svc === "function" ? svc : svc.ensureConnected);
+      if (typeof ensure !== "function") return;
+      const pending = ensure();
+      if (pending && typeof pending.catch === "function") pending.catch(() => {});
+    } catch (e) {}
+  }
+  function hookBridgeService() {
+    if (bridgeServiceHooked || typeof ctx.onExtServiceChange !== "function") return;
+    bridgeServiceHooked = true;
+    try {
+      ctx.onExtServiceChange((key) => { if (key === "aiti-devtools.bridge") ensureBridgeIdentity(); });
+    } catch (e) {}
+  }
+
   /** Widget options (openOnPhone hook etc.) — built once at mount time. */
   function WIDGET_OPTS() {
     return {
       base: BRIDGE_BASE(),
+      ensureIdentity: ensureBridgeIdentity,
       // B8: the 📱 phone entry generates the QR with params via the service-tunnels "mobile access"
       // client service (soft dependency; when absent the widget degrades itself to link + copy).
       // Service shape: registerExtService("service-tunnels.mobile", openMobileWith({url|query|title}))
