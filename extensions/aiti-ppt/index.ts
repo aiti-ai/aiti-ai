@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -29,7 +30,7 @@ function resolveSkillDir(): SkillLocation | null {
   const candidates: Array<[string | undefined, string]> = [
     [process.env.AITI_PPT_SKILL_DIR, "env AITI_PPT_SKILL_DIR"],
     [path.join(process.cwd(), "skills", "ppt-deck"), "cwd/skills/ppt-deck"],
-    [path.join(os.homedir(), ".pi", "agent", "skills", "ppt-deck"), "~/.pi/agent/skills/ppt-deck"],
+    [path.join(agentDir(), "skills", "ppt-deck"), "agent skills/ppt-deck"],
   ];
   for (const [dir, source] of candidates) {
     if (dir && existsSync(path.join(dir, "scripts", "export.mjs"))) return { dir, source };
