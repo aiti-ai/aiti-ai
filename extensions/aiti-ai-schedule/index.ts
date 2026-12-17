@@ -259,10 +259,6 @@ export default {
         "run.mailOk": "邮件已送达",
         "run.mailFail": "邮件送达失败：{e}",
         "ses.title": "已发会话",
-        "ses.th.time": "时间",
-        "ses.th.task": "任务",
-        "ses.th.status": "状态",
-        "ses.th.session": "会话",
         "ses.empty": "暂无会话记录",
         "ses.open": "打开会话",
 
@@ -478,10 +474,6 @@ export default {
         "run.mailOk": "Email delivered",
         "run.mailFail": "Email delivery failed: {e}",
         "ses.title": "Sent sessions",
-        "ses.th.time": "Time",
-        "ses.th.task": "Task",
-        "ses.th.status": "Status",
-        "ses.th.session": "Session",
         "ses.empty": "No sessions recorded yet",
         "ses.open": "Open session",
 
