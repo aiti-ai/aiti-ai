@@ -61,7 +61,7 @@ const SCHEDULE_TASK_DESC = `定时任务管理：创建/查询/修改/启停/删
 - prompt 写「目标 + 验收标准」：给未来的 AI 看的完整指令，包含要做什么、输出到哪里、怎样算完成。不要写"如上所述"之类依赖上下文的话。
 - mode 选型：纯问答/汇总报告类（不需要读写文件）→ "invokeAI"；需要读文件/跑命令/写日报文件 → "auto"；明确要注入用户现有会话 → "session"
 - 结果送达（可选）：ccProject+ccSessionKey 推送到 cc-connect 的指定 IM 会话；mailTo 发邮件（经 aiti-mail，多邮箱逗号分隔）；sendOn 控制送达条件（缺省 all=成功失败都发）。用户说「结果发我钉钉/发我邮箱」时用这些参数。
-- 你（agent）创建的计划默认 autoApprove=false，需用户在管理页批准后才生效——创建后告知用户去 ⏰调度 页批准。`;
+- 你（agent）创建的计划默认 autoApprove=false，需用户在管理页批准后才生效——创建后告知用户去 ⏰任务 页批准。`;
 
 export default {
   id: "aiti-ai-schedule",
@@ -96,8 +96,8 @@ export default {
     // UI entries (zh-CN / en bilingual): slot label/title (i18n: prefix) + the client management page's full t() copy
     i18n: {
       "zh-CN": {
-        "ext.displayName": "AI 定时任务",        "sh.app.label": "调度",
-        "sh.app.title": "调度：定时任务与计划管理",
+        "ext.displayName": "AI 定时任务",        "sh.app.label": "任务",
+        "sh.app.title": "任务：定时任务与计划管理",
         "sh.title": "调度语法说明",
         "sh.titleAttr": "调度语法说明",
         "sh.cronHead": "cron 表达式 5 段：分 时 日 月 周（也可 6 段，开头加秒）",
@@ -299,8 +299,8 @@ export default {
         "feat.agentTools.enabled.desc": "Injects the schedule_task tool into sessions (off by default; enable temporarily via the AI helper 🤖 or the extension manager)",
         "ext.displayName": "AI Schedule",
         "feat.agentTools.enabled": "AI tool (scheduling)",
-        "sh.app.label": "Schedule",
-        "sh.app.title": "Schedule: timed tasks & plan management",
+        "sh.app.label": "Tasks",
+        "sh.app.title": "Tasks: timed tasks & plan management",
         "sh.title": "Schedule syntax",
         "sh.titleAttr": "Schedule syntax help",
         "sh.cronHead": "cron expression: 5 fields (min hour day month weekday); optionally 6 fields with leading seconds",
@@ -722,7 +722,7 @@ export default {
           if (p[2] === "enable" || p[2] === "approve") {
             // 权限：agent 创建且未批准的计划必须先经人工批准（enable 不能替代 approve）
             if (plan.createdBy === "agent" && !plan.autoApprove && p[2] === "enable") {
-              return json({ ok: false, error: "该计划由 AI 创建且未批准——请先在 ⏰调度 管理页「✓ 批准」后再启用" }, 403);
+              return json({ ok: false, error: "该计划由 AI 创建且未批准——请先在 ⏰任务 管理页「✓ 批准」后再启用" }, 403);
             }
             plan.enabled = true; plan.autoApprove = plan.autoApprove || p[2] === "approve";
             engine.store.savePlans(); engine.upsertPlanEntry(plan); triggers?.sync(engine.store.plans); emit("plans", {});
@@ -759,11 +759,11 @@ export default {
       // 门控由 core 统一判定（feature agentTools.enabled + per-session enableExtTools），此处无条件返回
       return [{
         name: "schedule_task",
-        description: SCHEDULE_TASK_DESC + "\n\n权限边界：你创建的计划默认停用待用户批准；你不能启用/批准任何计划——创建后务必提示用户去 ⏰调度 页「✓ 批准」。",
+        description: SCHEDULE_TASK_DESC + "\n\n权限边界：你创建的计划默认停用待用户批准；你不能启用/批准任何计划——创建后务必提示用户去 ⏰任务 页「✓ 批准」。",
         inputSchema: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["add", "list", "get", "update", "disable", "remove", "run-now"], description: "操作（启用/批准不在工具能力内——需用户在 ⏰调度 管理页操作）" },
+            action: { type: "string", enum: ["add", "list", "get", "update", "disable", "remove", "run-now"], description: "操作（启用/批准不在工具能力内——需用户在 ⏰任务 管理页操作）" },
             id: { type: "string", description: "计划 id（list/get/update/disable/remove/run-now 用；先 list 拿到）" },
             name: { type: "string", description: "计划名（add/update）" },
             schedule: { type: ["string", "array"], items: { type: "string" }, description: '调度：cron 表达式字符串、"30m"/"+30m" 间隔/一次性、ISO 时间；多调度=数组（如 ["0 9 * * 1-5","0 10 * * 0,6"]，任一到达即执行；每元素与单值同格式）。配置了 trigger 时可省略' },
@@ -774,7 +774,7 @@ export default {
             cwd: { type: "string", description: "可选工作目录（缺省当前会话 cwd）" },
             notify: { type: "boolean", description: "完成后浏览器通知" },
             ccProject: { type: "string", description: "结果送达：cc-connect 项目名（与 ccSessionKey 一起给才生效）" },
-            ccSessionKey: { type: "string", description: "结果送达：cc-connect 会话 key（先在 ⏰调度 编辑页通道选择器查看，只接受已存在的会话）" },
+            ccSessionKey: { type: "string", description: "结果送达：cc-connect 会话 key（先在 ⏰任务 编辑页通道选择器查看，只接受已存在的会话）" },
             mailTo: { type: "string", description: "结果送达：邮箱（逗号分隔可多个）；结果经 aiti-mail 发送" },
             sendOn: { type: "string", enum: ["all", "ok", "error"], description: "送达条件：all=成功失败都发（默认）/ ok=仅成功 / error=仅失败" },
             maxRuns: { type: "number", description: "最多执行 N 次后自停" },
@@ -816,7 +816,7 @@ export default {
                 ...(args.sendOn !== undefined ? { sendOn: args.sendOn } : {}),
               });
               if (!d.ok) return d;
-              return { ok: true, plan: { id: d.plan.id, name: d.plan.name, trigger: d.plan.trigger ?? null }, note: "已创建（待确认生效）——请告知用户在 ⏰调度 管理页批准后才会自动执行" + (d.plan.trigger?.type === "webhook" ? "；webhook URL 在管理页编辑弹窗复制" : "") };
+              return { ok: true, plan: { id: d.plan.id, name: d.plan.name, trigger: d.plan.trigger ?? null }, note: "已创建（待确认生效）——请告知用户在 ⏰任务 管理页批准后才会自动执行" + (d.plan.trigger?.type === "webhook" ? "；webhook URL 在管理页编辑弹窗复制" : "") };
             }
             if (a === "update") {
               if (!args.id) return { ok: false, error: "update 需要 id" };
@@ -829,7 +829,7 @@ export default {
             }
             if (a === "enable" || a === "approve") {
               // 权限边界：批准必须由人在管理页完成
-              return { ok: false, error: "启用/批准需用户在 ⏰调度 管理页操作——请提示用户去批准，而不是调用本工具" };
+              return { ok: false, error: "启用/批准需用户在 ⏰任务 管理页操作——请提示用户去批准，而不是调用本工具" };
             }
             if (a === "disable") return await call("/plans/" + encodeURIComponent(args.id) + "/disable", "POST");
             if (a === "remove") return await call("/plans/" + encodeURIComponent(args.id), "DELETE");
