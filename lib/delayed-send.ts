@@ -154,3 +154,112 @@ export function buildDelayedSendPlanPayload(opts: DelayedSendPlanOptions): Recor
   }
   return payload;
 }
+
+// ---------------------------------------------------------------------------
+// Calendar helpers for the exact-time picker (all local time, month 1-based)
+// ---------------------------------------------------------------------------
+
+/** A local calendar date. `month` is 1-based (January = 1), unlike `Date`. */
+export interface YMD {
+  year: number;
+  month: number;
+  day: number;
+}
+
+/** Proleptic Gregorian leap rule (4 / 100 / 400). */
+export function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/** Fold an arbitrary month number into a real year/month pair (month 0 = previous December). */
+export function normalizeYearMonth(year: number, month: number): { year: number; month: number } {
+  const zero = year * 12 + (month - 1);
+  const y = Math.floor(zero / 12);
+  const m = ((zero % 12) + 12) % 12;
+  return { year: y, month: m + 1 };
+}
+
+/** Days in a month; out-of-range months are normalized first. */
+export function daysInMonth(year: number, month: number): number {
+  const { year: y, month: m } = normalizeYearMonth(year, month);
+  if (m === 2) return isLeapYear(y) ? 29 : 28;
+  return [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+}
+
+/** Clamp a day into the month it belongs to (Jan 31 -> Feb 28/29); invalid input = 1. */
+export function clampDay(year: number, month: number, day: number): number {
+  const n = Math.trunc(day);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(n, daysInMonth(year, month));
+}
+
+/** One cell of the month matrix; padding days from adjacent months have `inMonth: false`. */
+export interface CalendarCell extends YMD {
+  inMonth: boolean;
+}
+
+/**
+ * Monday-first weeks covering the month, padded with adjacent-month days.
+ * Always whole weeks (4-6 rows), so the caller can render a plain grid.
+ */
+export function buildMonthMatrix(year: number, month: number): CalendarCell[][] {
+  const { year: y, month: m } = normalizeYearMonth(year, month);
+  // Years 0-99 are remapped to 1900+ by the Date constructor, so anchor in 2000 and
+  // set the real date with setFullYear.
+  const anchor = new Date(2000, 0, 1);
+  anchor.setFullYear(y, m - 1, 1);
+  const offset = (anchor.getDay() + 6) % 7; // Monday-first leading cells
+  const total = offset + daysInMonth(y, m);
+  const rows = Math.ceil(total / 7);
+  const cells: CalendarCell[] = [];
+  for (let i = 0; i < rows * 7; i++) {
+    const d = new Date(2000, 0, 1);
+    d.setFullYear(y, m - 1, 1 - offset + i);
+    const cy = d.getFullYear();
+    const cm = d.getMonth() + 1;
+    cells.push({ year: cy, month: cm, day: d.getDate(), inMonth: cy === y && cm === m });
+  }
+  const weeks: CalendarCell[][] = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return weeks;
+}
+
+/** Parsed parts of a datetime-local string. */
+export interface LocalDateTimeParts {
+  ymd: YMD;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const LOCAL_INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/** Strictly parse `YYYY-MM-DDTHH:mm[:ss]`; null when malformed or out of range (no Date rollover). */
+export function parseLocalInputParts(value: string): LocalDateTimeParts | null {
+  const m = LOCAL_INPUT_RE.exec(value ?? "");
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = m[6] ? Number(m[6]) : 0;
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  return { ymd: { year, month, day }, hour, minute, second };
+}
+
+/** Compose parts back into the datetime-local string form (seconds always included). */
+export function formatLocalInputParts(parts: LocalDateTimeParts): string {
+  const { ymd, hour, minute, second } = parts;
+  return `${String(ymd.year).padStart(4, "0")}-${pad2(ymd.month)}-${pad2(ymd.day)}`
+    + `T${pad2(hour)}:${pad2(minute)}:${pad2(second)}`;
+}
+
+/** Local Date for a YMD, safe for years 0-99 (the Date constructor remaps those to 1900+). */
+export function localDate(ymd: YMD): Date {
+  const d = new Date(2000, ymd.month - 1, ymd.day);
+  d.setFullYear(ymd.year);
+  return d;
+}

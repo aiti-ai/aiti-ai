@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { DateTimePicker } from "./DateTimePicker";
 import {
   clampCountdownPart,
   countdownToMs,
@@ -350,18 +351,10 @@ export function DelayedSendControl({ value, onChange }: Props) {
             </div>
           ) : (
             <div style={{ marginBottom: 10 }}>
-              <input
-                type="datetime-local"
-                step={1}
+              <DateTimePicker
                 value={atInput}
-                aria-label={t("chat.delayedSendExact")}
-                onChange={(e) => setAtInput(e.target.value)}
-                style={{
-                  ...FIELD_STYLE,
-                  width: "100%",
-                  textAlign: "left",
-                  boxSizing: "border-box",
-                }}
+                onChange={setAtInput}
+                ariaLabel={t("chat.delayedSendExact")}
               />
             </div>
           )}
