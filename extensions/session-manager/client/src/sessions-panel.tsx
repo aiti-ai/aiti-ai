@@ -15,7 +15,7 @@ import {
   store, useStore, panelOpen, managerOpen, refreshSessions, refreshListChannels, ensureTags, collapsePanelIfCovering,
   collapseViewersIfCovering,
   archiveSessions, restoreSession, deleteArchivedSession, act, notifySessionsChanged, hideExtSession,
-  sharedFilter, clearSharedFilter, useSharedFilter, toggleSharedFilter, setPendingSearch, consumePendingSearch,
+  sharedFilter, clearSharedFilter, useSharedFilter, toggleSharedFilter, setPendingSearch, consumePendingSearch, consumePendingArchived,
   displayCwd, EMPTY_TAGS, moveSession, deleteLiveSession, detectSessionCwd,
   refreshSources, sourceAction, reloadAllSources, importSession, openLiveSession, useAgentFilter, toggleAgentFilter,
   fetchRelatedDocs, subscribeRunningFrames,
@@ -1077,6 +1077,11 @@ export function SessionsPanel(props: any) {
   // Top-bar search box: every submit (even with the panel open) injects the query into the panel + focuses the search box;
   // registered even while the panel is closed (hooks still run in components returning null), so the query applies once opened.
   useEffect(() => {
+    const applyArchived = () => {
+      // The sidebar menu's "Archived sessions" entry opens the panel with the archived chip on.
+      const arch = consumePendingArchived();
+      if (arch !== null) { setArchivedOnly(arch); setPage(0); }
+    };
     const l = () => {
       const q = consumePendingSearch();
       if (q) {
@@ -1084,7 +1089,11 @@ export function SessionsPanel(props: any) {
         setPage(0);
         requestAnimationFrame(() => searchRef.current?.focus());
       }
+      applyArchived();
     };
+    // The lazy panel mounts on open: a click made while it was closed arrives before this
+    // listener exists, so consume once at mount as well.
+    applyArchived();
     panelOpen.subs.add(l);
     return () => { panelOpen.subs.delete(l); };
   }, []);

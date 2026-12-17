@@ -2218,6 +2218,16 @@ export function consumePendingSearch(): string {
   return q;
 }
 
+// The sidebar session menu's "Archived sessions" entry → the archived filter of the All
+// Sessions panel, applied when the panel opens (null = leave the filter as the user left it).
+export let pendingArchived: boolean | null = null;
+export function setPendingArchived(v: boolean) { pendingArchived = v; }
+export function consumePendingArchived(): boolean | null {
+  const v = pendingArchived;
+  pendingArchived = null;
+  return v;
+}
+
 /* home dir for ~ display — fetched once from core /api/home (not hardcoded).
    惰性触发：模块顶层 fetch 会早于宿主 register(ctx) 执行，apiUrl 拿不到 basePath
    （子路径部署如 /win 下会打到根路径 404）。首次 displayCwd 渲染时才拉，
