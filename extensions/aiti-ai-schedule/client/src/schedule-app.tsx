@@ -81,6 +81,7 @@ function relTime(ts?: number | null): string {
   return t("time.ago", { v: Math.round(diff / 86400e3) + "d" });
 }
 function statusBadge(task: any): [string, string] {
+  if (task.running) return [t("st.running"), "#3b82f6"];
   if (!task.triggerEnabled && task.enabled) return [t("st.pendingOff"), "var(--warn, #f59e0b)"];
   if (!task.enabled) {
     if (task.autoApprove === false) return [t("st.pendingApproval"), "var(--warn, #f59e0b)"];
@@ -89,7 +90,6 @@ function statusBadge(task: any): [string, string] {
     // AI plans are paused by the user (or auto-paused after failures); hook tasks come disabled from their extension
     return task.kind === "ai" ? [t("st.paused"), "#8a8a8a"] : [t("st.disabled"), "#8a8a8a"];
   }
-  if (task.running) return [t("st.running"), "#3b82f6"];
   return [t("st.enabled"), "var(--ok, #10b981)"];
 }
 /** Active view keeps actionable items: enabled tasks + AI plans awaiting approval.
@@ -1427,7 +1427,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
               {/* Active / paused / processed switch (active only by default) */}
               <div style={{ display: "flex", gap: 4, padding: 3, borderRadius: 8, background: "var(--bg-subtle, #f5f5f5)", alignSelf: "flex-start", marginBottom: 8 }}>
                 {tabs.map(([v, label, n]) => (
-                  <button key={v} onClick={() => setTaskView(v)}
+                  <button key={v} onClick={() => setTaskView(v)} aria-pressed={taskView === v}
                     style={{ padding: "3px 12px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontFamily: "inherit",
                       background: taskView === v ? "var(--bg, #fff)" : "transparent",
                       color: taskView === v ? "var(--text, #1a1a1a)" : "var(--text-muted)",

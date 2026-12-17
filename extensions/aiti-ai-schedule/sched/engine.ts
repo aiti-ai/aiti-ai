@@ -179,13 +179,19 @@ export class Engine {
     const sameShape = prev && prev.enabled === enabled && prev.specs.length === specs.length
       && specs.every((s, i) => JSON.stringify(s) === JSON.stringify(prev.specs[i]));
     const specAt = sameShape ? prev!.specAt : (specs.length ? this.initialSpecAt(specs, wm, p.name, p) : []);
+    const nextRunAt = specs.length ? Math.min(...specAt) : Number.MAX_SAFE_INTEGER;
+    // Re-enabling an exhausted plan (once already ran / cron has no future slot) cannot make it fire:
+    // keep it disabled so it stays in the processed view instead of becoming an enabled zombie.
+    // Trigger-only plans (no specs) intentionally sit on MAX_SAFE_INTEGER while enabled.
+    const exhausted = specs.length > 0 && nextRunAt === Number.MAX_SAFE_INTEGER;
+    if (enabled && exhausted) { p.enabled = false; this.store.savePlans(); }
     this.entries.set(key, {
       key, kind: "ai", name: p.name,
-      enabled,
+      enabled: enabled && !exhausted,
       spec: specs[0] as ScheduleSpec,
       specs,
       specAt,
-      nextRunAt: specs.length ? Math.min(...specAt) : Number.MAX_SAFE_INTEGER,
+      nextRunAt,
       lastRunAt: wm.lastRunAt,
       runCount: p.runCount || 0,
       running: false,
@@ -528,7 +534,8 @@ export class Engine {
       }
       if (e.kind === "ai" && e.plan) {
         e.plan.enabled = e.enabled;
-        if (e.plan.maxRuns && e.runCount >= e.plan.maxRuns) e.plan.enabled = false;
+        // Run cap reached → really stop the entry too (plan.enabled alone gets overwritten below)
+        if (e.plan.maxRuns && e.runCount >= e.plan.maxRuns) { e.enabled = false; e.plan.enabled = false; }
         this.store.savePlans();
       }
     }
