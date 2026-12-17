@@ -18,6 +18,7 @@ import {
   type Page,
   type ProviderConfig,
   type WorkItemCreateInput,
+  type WorkItemFieldSpec,
   type WorkItemFilter,
   type WorkItemPatch,
 } from "../../server/contract.ts";
@@ -320,6 +321,25 @@ function mergedChecklist(existing: readonly BacklogChecklistItem[], values: read
     const prior = existing.find((item) => item.text === text);
     return { text, done: prior?.done ?? false };
   });
+}
+
+/** The store's own create form: statuses, types, priorities and milestones are its config. */
+export function createFields(cfg: ProviderConfig, scope: ForgeWorkItemScope): WorkItemFieldSpec[] {
+  const store = storeForScope(cfg, scope);
+  const milestones = [...readMilestones(store)].map(([id, title]) => ({ value: id, label: title }));
+  return [
+    { key: "title", label: "Title", kind: "text", required: true },
+    { key: "description", label: "Description", kind: "textarea" },
+    { key: "status", label: "Status", kind: "select", options: store.config.statuses.map((value) => ({ value, label: value })), default: store.config.defaultStatus },
+    { key: "type", label: "Type", kind: "select", options: store.config.types.map((value) => ({ value, label: value })) },
+    { key: "priority", label: "Priority", kind: "select", options: store.config.priorities.map((value) => ({ value: value.toLowerCase(), label: value })) },
+    ...(milestones.length ? [{ key: "milestone", label: "Milestone", kind: "select" as const, options: milestones }] : []),
+    { key: "assignees", label: "Assignees", kind: "text", placeholder: "comma separated" },
+    { key: "labels", label: "Labels", kind: "text", placeholder: "comma separated" },
+    { key: "acceptanceCriteria", label: "Acceptance criteria", kind: "textarea", placeholder: "one per line" },
+    { key: "parentId", label: "Parent task", kind: "text" },
+    { key: "dependencies", label: "Depends on", kind: "text", placeholder: "comma separated task ids" },
+  ];
 }
 
 export async function createWorkItem(
