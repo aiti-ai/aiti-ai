@@ -14,7 +14,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, watch, writeFileSync, copyFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { agentDir } from "@aiti-ai/ext-shared/paths";
@@ -255,7 +255,7 @@ export default {
         const lenHeader = Number(req.headers.get("content-length") || 0);
         if (lenHeader > 40 * 1024 * 1024) return json({ ok: false, error: "request too large (40MB limit)" }, 413);
         const body = (await req.json().catch(() => null)) as null | {
-          html?: unknown; mode?: unknown; selector?: unknown; width?: unknown; height?: unknown;
+          html?: unknown; mode?: unknown; selector?: unknown; width?: unknown; height?: unknown; deckPath?: unknown;
           template?: { name?: unknown; base64?: unknown }; baseLayout?: unknown; lang?: unknown;
         };
         const html = typeof body?.html === "string" ? body.html : "";
@@ -298,7 +298,27 @@ export default {
         const id = path.basename(workDir);
         const name = `deck-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.pptx`;
         artifacts.set(id, { file: outPath, name, createdAt: Date.now() });
-        return json({ ok: true, id, name, size: statSync(outPath).size, summary, skill: skill.source });
+        // Keep a project copy next to the deck so the AI (and the user) can open it later.
+        let savedPath: string | null = null;
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (isPptHtml(deckPath) && existsSync(path.dirname(deckPath))) {
+          savedPath = deckPath.replace(/\.ppt\.html$/i, ".pptx");
+          try { copyFileSync(outPath, savedPath); } catch { savedPath = null; }
+        }
+        return json({ ok: true, id, name, size: statSync(outPath).size, summary, skill: skill.source, savedPath });
+      }
+
+      // POST /source { deckPath, name?, base64 } -> keep the original PPTX next to the imported deck
+      if (p[0] === "source" && p.length === 1 && req.method === "POST") {
+        const body = (await req.json().catch(() => null)) as null | { deckPath?: unknown; name?: unknown; base64?: unknown };
+        const deckPath = typeof body?.deckPath === "string" ? body.deckPath : "";
+        if (!isPptHtml(deckPath) || !existsSync(deckPath)) return json({ ok: false, error: "valid deckPath is required" }, 400);
+        const buf = typeof body?.base64 === "string" ? Buffer.from(body.base64, "base64") : Buffer.alloc(0);
+        if (!buf.length) return json({ ok: false, error: "base64 PPTX is required" }, 400);
+        if (buf.length > 40 * 1024 * 1024) return json({ ok: false, error: "PPTX must be under 40MB" }, 400);
+        const target = deckPath.replace(/\.ppt\.html$/i, ".source.pptx");
+        writeFileSync(target, buf);
+        return json({ ok: true, path: target });
       }
 
       // POST /import { base64, name? } -> PPTX -> editable HTML deck
