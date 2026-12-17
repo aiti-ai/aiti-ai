@@ -113,6 +113,13 @@ const CSS = `
 .ppt-dock-body { padding: 8px 12px 10px; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; overflow: auto; min-height: 0; }
 .ppt-dock-body .ppt-aiinput { flex: 1; }
 .ppt-dock .ppt-narr-head, .ppt-dock .ppt-narr-actions { width: 100%; }
+.ppt-fixmask { position: fixed; inset: 0; z-index: 2147483500; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; }
+.ppt-fixbox { width: min(580px, calc(100vw - 24px)); background: #fff; color: #1a1a1a; border-radius: 12px; box-shadow: 0 16px 64px rgba(0,0,0,.3); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.ppt-fixhead { display: flex; align-items: center; gap: 8px; }
+.ppt-fixhead b { font-size: 14px; }
+.ppt-fixhead .ppt-x { margin-left: auto; }
+.ppt-fixopt { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+.ppt-fixactions { display: flex; justify-content: flex-end; gap: 8px; }
 .ppt-narr-ta { flex: 1 1 100%; width: 100%; box-sizing: border-box; min-height: 70px; resize: vertical; padding: 7px 9px; border: 1px solid #d8d8d8; border-radius: 7px; font: 12px/1.6 inherit; color: #1a1a1a; background: #fff; }
 @media (max-width: 860px) { .ppt-main { flex-direction: column; } .ppt-left { border-right: none; border-bottom: 1px solid #e0e0e0; flex-basis: 45%; } }
 `;
@@ -266,6 +273,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
   const [pubBusy, setPubBusy] = useState(false);
   const [pubMsg, setPubMsg] = useState("");
   const [pubConfirm, setPubConfirm] = useState(false);
+  const [fixDialog, setFixDialog] = useState<null | { kind: "import" | "export"; sourcePath?: string; sourceBase64?: string; sourceName?: string; outputPath: string; useAi?: boolean }>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [wsDir, setWsDir] = useState("");
   const [decks, setDecks] = useState<any[]>([]);
@@ -464,18 +472,21 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     setResult(null);
     try {
       const dataUrl = await readFile(file, "data");
+      const base64 = dataUrl.split(",")[1] || "";
       const r = await fetch(apiUrl(API + "/import"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ base64: dataUrl.split(",")[1] || "", name: file.name }),
+        body: JSON.stringify({ base64, name: file.name }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `import failed (HTTP ${r.status})`);
       setHtml(d.html);
       setSlideIndex(0);
+      let createdPath = "";
       if (wsDir || cwd) {
-        try { await createDeckFromHtml(d.html, file.name.replace(/\.pptx$/i, "") + ".ppt.html"); } catch { /* keep the editor content */ }
+        try { createdPath = (await createDeckFromHtml(d.html, file.name.replace(/\.pptx$/i, "") + ".ppt.html")) || ""; } catch { /* keep the editor content */ }
       }
+      if (createdPath) setFixDialog({ kind: "import", sourceBase64: base64, sourceName: file.name, outputPath: createdPath, useAi: false });
     } catch (e) {
       setError("导入失败：" + ((e as Error).message || e));
     } finally {
@@ -632,6 +643,7 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
     if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
     await loadDeck(d.path);
     await refreshLibrary();
+    return String(d.path);
   }
 
   async function exportAll() {
@@ -855,15 +867,47 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
       const r = await fetch(apiUrl(API + "/export"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ html, mode, template: template ? { name: template.name, base64: template.base64 } : undefined }),
+        body: JSON.stringify({ html, mode, deckPath: deckPath || undefined, template: template ? { name: template.name, base64: template.base64 } : undefined }),
       });
       const d = await r.json().catch(() => null);
       if (!d || !d.ok) throw new Error((d && d.error) || `export failed (HTTP ${r.status})`);
       setResult(d);
+      if (d.savedPath && deckPath) setFixDialog({ kind: "export", sourcePath: deckPath, outputPath: String(d.savedPath), useAi: false });
     } catch (e) {
       setError((e as Error).message || String(e));
     } finally {
       setExporting(false);
+    }
+  }
+
+  /** Optional post-import/export repair: @ both files to the chat agent. */
+  async function runFixAi() {
+    if (!fixDialog) return;
+    setError("");
+    try {
+      let sourcePath = fixDialog.sourcePath || "";
+      if (!sourcePath && fixDialog.sourceBase64) {
+        const r = await fetch(apiUrl(API + "/source"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ deckPath: fixDialog.outputPath, name: fixDialog.sourceName, base64: fixDialog.sourceBase64 }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!d || !d.ok) throw new Error((d && d.error) || `HTTP ${r.status}`);
+        sourcePath = String(d.path);
+      }
+      if (!sourcePath) throw new Error("缺少源文件路径");
+      const skill = status?.skill?.dir || "";
+      const refs = skill
+        ? `@${skill}/SKILL.md @${skill}/references/conversion-whitelist.md`
+        : "skills/ppt-deck/SKILL.md（转换白名单见 references/conversion-whitelist.md）";
+      const message = fixDialog.kind === "import"
+        ? `[aiti-ppt] 导入后修复\n源文件（原始 PPTX）：@${sourcePath}\n结果文件（由该 PPTX 导入生成的 HTML，可编辑）：@${fixDialog.outputPath}\n请对比两者，修复 HTML 中丢失/错位的格式（字体、行距、表格填充与边框、颜色、位置、图片）。规范与转换白名单：${refs}\n只修改 HTML，不要改 PPTX；改完保存 HTML 并回复 done。`
+        : `[aiti-ppt] 导出后修复\n源文件（HTML 演示，可编辑）：@${sourcePath}\n结果文件（由该 HTML 导出的 PPTX）：@${fixDialog.outputPath}\n请对比两者，找出导出丢失/错位的格式，并修改 HTML 源文件使其导出更接近原设计。规范与转换白名单：${refs}\n只修改 HTML；改完保存并回复 done。`;
+      sendChatMessage(message, "followUp");
+      setFixDialog(null);
+    } catch (e) {
+      setError("AI 修复发送失败：" + ((e as Error).message || e));
     }
   }
 
@@ -1112,6 +1156,31 @@ export function PptPanel({ onClose, cwd, filePath, embedded }: { onClose?: () =>
         </div>
       </div>
     </div>
+
+    {fixDialog ? (
+      <div className="ppt-fixmask" onClick={() => setFixDialog(null)}>
+        <div className="ppt-fixbox" onClick={(e: any) => e.stopPropagation()}>
+          <div className="ppt-fixhead">
+            <b>{fixDialog.kind === "import" ? "导入完成" : "导出完成"}</b>
+            <button className="ppt-x" aria-label="关闭" title="关闭" onClick={() => setFixDialog(null)}>✕</button>
+          </div>
+          <div className="ppt-muted" style={{ wordBreak: "break-all" }}>
+            {fixDialog.kind === "import" ? `结果：${fixDialog.outputPath}` : `源：${fixDialog.sourcePath || ""}`}
+            <br />
+            {fixDialog.kind === "import" ? `源：原始 PPTX（${fixDialog.sourceName || "上传文件"}）` : `结果：${fixDialog.outputPath}`}
+          </div>
+          <label className="ppt-fixopt">
+            <input type="checkbox" checked={!!fixDialog.useAi} onChange={(e: any) => setFixDialog({ ...fixDialog, useAi: (e.target as HTMLInputElement).checked })} />
+            让 AI 进一步修复 / 优化（默认关闭）
+          </label>
+          <div className="ppt-muted">勾选后会把源文件和结果文件一起 @ 给 AI，并让它参考 ppt-deck 的规范与转换白名单。</div>
+          <div className="ppt-fixactions">
+            <button className="ppt-btn" onClick={() => setFixDialog(null)}>完成</button>
+            <button className="ppt-btn primary" disabled={!fixDialog.useAi} onClick={runFixAi}>发给 AI</button>
+          </div>
+        </div>
+      </div>
+    ) : null}
 
     {presenting ? (
       <div className="ppt-present">
