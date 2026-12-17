@@ -31,12 +31,7 @@ function cleanup(id: string): void {
   for (const el of [document.getElementById(id), document.getElementById("d" + id)]) el?.remove();
 }
 
-async function pngBytes(svg: string): Promise<Uint8Array | null> {
-  const png = await svgToPng(svg, 2);
-  return png ? png.data : null;
-}
-
-/** Render one mermaid diagram to a vector (SVG) image with a PNG fallback. */
+/** Render one mermaid diagram (SVG source + high-resolution PNG for Word). */
 export async function renderMermaidForDocx(code: string, dark = false): Promise<DocxVectorImage | null> {
   let mermaid: any;
   try {
@@ -68,8 +63,10 @@ export async function renderMermaidForDocx(code: string, dark = false): Promise<
     const { svg } = await mermaid.render(id, code);
     cleanup(id);
     const sized = normalizeSvgSize(await inlineSvgStyles(svg));
-    const png = await pngBytes(sized.svg);
-    return png ? { svg: sized.svg, png, width: sized.width, height: sized.height, alt: "mermaid", fit: "up" } : null;
+    // Word's SVG renderer drops edges that reference <marker> arrowheads; a 4x PNG
+    // rendered from the same SVG keeps every line and still looks like the preview.
+    const png = await svgToPng(sized.svg, 4);
+    return png ? { svg: sized.svg, png: png.data, width: sized.width, height: sized.height, alt: "mermaid", fit: "up", preferRaster: true } : null;
   } catch {
     cleanup(id);
     return null;

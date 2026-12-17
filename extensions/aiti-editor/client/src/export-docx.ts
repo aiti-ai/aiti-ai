@@ -544,6 +544,8 @@ export interface DocxVectorImage {
   alt?: string;
   /** "up" may scale small diagrams up to the page width; "down" never upscales. */
   fit?: "up" | "down";
+  /** Prefer the PNG face over SVG (Word's SVG renderer drops marker-based edges). */
+  preferRaster?: boolean;
 }
 
 /** Character ranges of fenced code blocks (images inside them stay literal). */
@@ -849,16 +851,14 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
         if (text.includes(token)) { img = candidate; break; }
       }
       if (!img) continue;
-      const k = img.fit === "up" ? Math.min(600 / img.width, 760 / img.height, 2) : Math.min(1, 600 / img.width, 760 / img.height);
+      const k = img.fit === "up" ? Math.min(600 / img.width, 760 / img.height, 4) : Math.min(1, 600 / img.width, 760 / img.height);
+      const transformation = { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) };
+      const altText = { title: img.alt || "mermaid", description: img.alt || "mermaid diagram", name: img.alt || "mermaid" };
       bodyRoot[i] = new Paragraph({
         alignment: AlignmentType.CENTER,
-        children: [new ImageRun({
-          type: "svg",
-          data: new TextEncoder().encode(img.svg),
-          fallback: { type: "png", data: img.png },
-          transformation: { width: Math.max(1, Math.round(img.width * k)), height: Math.max(1, Math.round(img.height * k)) },
-          altText: { title: img.alt || "mermaid", description: img.alt || "mermaid diagram", name: img.alt || "mermaid" },
-        })],
+        children: [img.preferRaster
+          ? new ImageRun({ type: "png", data: img.png, transformation, altText })
+          : new ImageRun({ type: "svg", data: new TextEncoder().encode(img.svg), fallback: { type: "png", data: img.png }, transformation, altText })],
       });
     }
   }
