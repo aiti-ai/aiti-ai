@@ -636,8 +636,11 @@ export default {
         if (req.method === "GET") return json({ ok: true, config: engine.loadConfig(), envEnabled: !!process.env.AITI_AI_SCHEDULE_ENABLED?.match(/^(1|true|yes|on)$/i), active: engine.triggerEnabled() });
         if (req.method === "POST") {
           const body = await req.json().catch(() => null);
-          const set = body?.set && typeof body.set === "object" ? body.set : {};
-          engine.saveConfig({ ...engine.loadConfig(), ...set });
+          const cur = engine.loadConfig();
+          // Bare POST (dock header ‖ button, dialog status text) toggles the runtime switch;
+          // an explicit { set: {...} } applies exactly those keys.
+          const set = body?.set && typeof body.set === "object" ? body.set : { enabled: cur.enabled === false };
+          engine.saveConfig({ ...cur, ...set });
           return json({ ok: true, config: engine.loadConfig(), active: engine.triggerEnabled() });
         }
       }
