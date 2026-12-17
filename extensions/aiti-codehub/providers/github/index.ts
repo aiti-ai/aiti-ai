@@ -7,9 +7,11 @@ import {
   DEFAULT_BASE_URL,
   addDiscussionComment,
   addPullRequestComment,
+  addWorkItemComment,
   counts,
   createDiscussion,
   createPullRequest,
+  createWorkItem,
   discussionCategories,
   discussionComments,
   getDiscussion,
@@ -37,6 +39,7 @@ import {
   searchGlobal,
   searchRepos,
   setPullRequestState,
+  updateWorkItem,
 } from "./api.ts";
 import { githubOAuth } from "./oauth.ts";
 
@@ -55,6 +58,9 @@ export const githubProvider: ForgeProvider = {
       scope: "repo",
       comments: true,
       activities: true,
+      create: true,
+      update: true,
+      comment: true,
       filters: [
         { key: "keyword", kind: "text", label: "关键词" },
         {
@@ -117,6 +123,9 @@ export const githubProvider: ForgeProvider = {
     timelineIncludesComments: true,
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
     searchGlobal: (cfg, http, q) => searchGlobal(cfg, q, http),
+    create: (cfg, http, scope, input) => createWorkItem(cfg, scope, input, http),
+    update: (cfg, http, item, patch) => updateWorkItem(cfg, item, patch, http),
+    addComment: (cfg, http, item, body) => addWorkItemComment(cfg, item, body, http),
   },
 
   code: {

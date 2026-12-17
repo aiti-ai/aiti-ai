@@ -20,6 +20,11 @@ outputs:
 | `aiti_codehub_workitems` | 列表/搜索（provider + scope + 筛选 + 分页） |
 | `aiti_codehub_workitem` | 详情 + 描述 + 图片 + 评论（`comments: true`） |
 | `aiti_codehub_workitem_activity` | 沟通/操作记录时间线（评论 + 状态/标签/指派等系统事件；`kind` 过滤、`limit` 取尾部） |
+| `aiti_codehub_workitem_create` | 创建工作项（平台声明写能力时；需 `confirm: true`） |
+| `aiti_codehub_workitem_update` | 更新工作项字段：标题 / 描述 / 状态 / 优先级 / 指派 / 标签 / 验收标准（平台支持的部分；需 `confirm: true`） |
+| `aiti_codehub_workitem_comment` | 给工作项加评论（需 `confirm: true`） |
+| `aiti_codehub_workitem_archive` | 归档（仅平台原生支持，如 Linear；默认关闭） |
+| `aiti_codehub_workitem_delete` | 删除（仅平台支持时；不可逆，默认关闭） |
 | `aiti_codehub_branch_create` | 按模板在当前 cwd 建分支（需 `confirm: true`，默认 feature 关闭） |
 | `aiti_codehub_mr_create` | 创建合并请求（云效 / CODING；需 `confirm: true`，默认 feature 关闭） |
 | `aiti_codehub_prs` / `aiti_codehub_pr` | 列/读 Pull Request（GitHub / Gitee / GitLab / Gitea；只读） |
@@ -68,8 +73,20 @@ outputs:
    UI 的「写提交框」会打开 aiti-folder 的提交弹窗并预填。
 5. **填入会话**：UI 按钮负责（当前会话 / 新会话），只填输入框不发送；长内容落盘为 `@.codehub/...md` 引用。你在会话里直接拿到工作项内容即可，不必再调发送接口。
 
+## 写操作（增 / 改 / 评论 / 归档 / 删）
+
+写能力按 provider 声明，不是所有平台都支持全部操作。调 `aiti_codehub_providers` 时看各平台 `capabilities.workItems`：
+`create` / `update` / `comment` / `archive` / `delete`。未声明的操作会报错，不要换一个平台重试。
+
+- **默认开关**：`create` / `update` / `comment` 默认开启；`archive` / `delete` 默认关闭（需用户在扩展管理里开启）。
+- **必须 `confirm: true`**，且只在用户明确同意后才传。
+- **状态用显示名**：`status` 传平台显示名（state 型平台只接受 open / closed；工作流型平台按状态名解析，失败会返回可用状态列表）。
+- **指派人**：部分平台（如云效）需要 userId 而不是显示名；无把握时先改标题/描述，指派人交给用户。
+- **删除不可逆**：先 `aiti_codehub_workitem` 确认是目标项，并得到用户明确同意。
+- **归档 ≠ 关闭**：归档只在平台原生支持时可用；关闭状态用 `update` 的 `status`。
+
 ## 安全
 
-- `branch_create` / `mr_create` 是写操作：必须用户明确同意后才传 `confirm: true`；工具默认关闭，
-  如果调用时报“工具不可用”，提示用户在扩展管理里开启对应 feature。
-- 不修改工作项/Issue，不评论，不关闭状态。
+- 写操作是真实的远程修改（会通知平台上的其他人和关注者）：必须用户明确同意后才传 `confirm: true`。
+- 如果调用时报“工具不可用”，提示用户在扩展管理里开启对应 feature。
+- 不改用户没要求的工作项；一次只改目标项。

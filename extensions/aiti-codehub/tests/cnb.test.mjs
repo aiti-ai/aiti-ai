@@ -177,3 +177,25 @@ test("cnb: forked_from_repo marks a repository as a fork", async () => {
   const page = await cnb.listForks({ token: "t" }, {}, http);
   assert.deepEqual(page.items.map((r) => r.path), ["me/r"]);
 });
+
+test("cnb: issue writes use POST / PATCH / comments and map the response", async () => {
+  const http = fakeHttp({
+    "/o/r/-/issues": { number: 4, title: "New", state: "open", body: "b" },
+    "/o/r/-/issues/4": { number: 4, title: "Renamed", state: "closed", body: "b" },
+    "/o/r/-/issues/4/comments": { id: "c1", body: "hi", author: { username: "alice" } },
+  });
+  const cfg = { token: "t" };
+  const scope = { kind: "repo", id: "o/r", label: "o/r" };
+  const created = await cnb.createWorkItem(cfg, scope, { title: "New", description: "b" }, http);
+  assert.equal(created.key, "4");
+  assert.equal(http.calls[0].opts.method, "POST");
+  assert.equal(http.calls[0].opts.body.title, "New");
+
+  const item = { ...created, scope };
+  const updated = await cnb.updateWorkItem(cfg, item, { status: "closed" }, http);
+  assert.equal(updated.state, "closed");
+  assert.equal(http.calls[1].opts.body.state, "closed");
+
+  const c = await cnb.addWorkItemComment(cfg, item, "hi", http);
+  assert.equal(c.body, "hi");
+});

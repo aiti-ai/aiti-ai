@@ -1,8 +1,8 @@
 /** Linear provider entry (GraphQL, team-scoped work items, no code hosting). */
 import { DEFAULT_TEMPLATES, type ForgeProvider } from "../../server/contract.ts";
 import {
-  ALLOWED_HOSTS, DEFAULT_BASE_URL, counts, getWorkItem, getUser, httpFor,
-  listActivities, listComments, listScopes, listWorkItems, validateBase,
+  ALLOWED_HOSTS, DEFAULT_BASE_URL, addWorkItemComment, archiveWorkItem, counts, createWorkItem, getWorkItem, getUser, httpFor,
+  listActivities, listComments, listScopes, listWorkItems, updateWorkItem, validateBase,
 } from "./api.ts";
 
 export const linearProvider: ForgeProvider = {
@@ -18,6 +18,10 @@ export const linearProvider: ForgeProvider = {
       scope: "project",
       comments: true,
       activities: true,
+      create: true,
+      update: true,
+      comment: true,
+      archive: true,
       filters: [
         { key: "keyword", kind: "text", label: "Keyword" },
         { key: "state", kind: "multi", label: "State", options: [
@@ -47,6 +51,10 @@ export const linearProvider: ForgeProvider = {
     comments: (cfg, http, item) => listComments(cfg, item, http),
     activities: (cfg, http, item) => listActivities(cfg, item, http),
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
+    create: (cfg, http, scope, input) => createWorkItem(cfg, scope, input, http),
+    update: (cfg, http, item, patch) => updateWorkItem(cfg, item, patch, http),
+    addComment: (cfg, http, item, body) => addWorkItemComment(cfg, item, body, http),
+    archive: (cfg, http, item) => archiveWorkItem(cfg, item, http),
   },
 
   web: { workItem: (item) => item.webUrl || null },

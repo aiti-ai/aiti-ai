@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as gh from "../providers/github/api.ts";
 import * as gitee from "../providers/gitee/api.ts";
 import * as gl from "../providers/gitlab/api.ts";
+import * as linear from "../providers/linear/api.ts";
 import { BUILTIN_PROVIDERS } from "../providers/index.ts";
 import { describeProvider } from "../server/contract.ts";
 
@@ -366,4 +367,126 @@ test("builtin providers expose a consistent contract", () => {
     if (p.auth.oauth?.mode === "client-credentials") assert.ok(d.auth.oauth.clientFields.length >= 2);
     if (p.auth.oauth?.mode === "device-code") assert.ok(d.auth.oauth.clientFields.length >= 1);
   }
+});
+
+/* ───────── work-item writes ───────── */
+
+test("github: issue writes use POST/PATCH/comments and resolve milestones", async () => {
+  const http = fakeHttp({
+    "/repos/o/r/milestones": [{ number: 4, title: "v1" }],
+    "/repos/o/r/issues": { ...ghIssue, number: 12, title: "New" },
+    "/repos/o/r/issues/12": { ...ghIssue, number: 12, state: "closed" },
+    "/repos/o/r/issues/12/comments": { id: 99, body: "hi", user: { login: "alice" } },
+  });
+  const cfg = { token: "t" };
+  const scope = { kind: "repo", id: "o/r", label: "o/r" };
+  const created = await gh.createWorkItem(cfg, scope, { title: "New", labels: ["bug"], assignees: ["alice"], milestone: "v1" }, http);
+  assert.equal(created.key, "12");
+  const post = http.calls.find((c) => c.path === "/repos/o/r/issues" && c.opts?.method === "POST");
+  assert.equal(post.opts.body.milestone, 4);
+  assert.deepEqual(post.opts.body.labels, ["bug"]);
+
+  const item = { ...created, scope };
+  const updated = await gh.updateWorkItem(cfg, item, { status: "closed" }, http);
+  assert.equal(updated.state, "closed");
+  const patch = http.calls.find((c) => c.path === "/repos/o/r/issues/12" && c.opts?.method === "PATCH");
+  assert.equal(patch.opts.body.state, "closed");
+
+  const c = await gh.addWorkItemComment(cfg, item, "hi", http);
+  assert.equal(c.body, "hi");
+});
+
+test("github: an unknown status is rejected instead of guessed", async () => {
+  const item = { id: "1", key: "1", scope: { kind: "repo", id: "o/r", label: "o/r" } };
+  await assert.rejects(() => gh.updateWorkItem({ token: "t" }, item, { status: "weird" }, fakeHttp({})), /unsupported status/);
+});
+
+test("gitlab: issue writes resolve assignee/milestone ids and use state_event", async () => {
+  const proj = encodeURIComponent("o/r");
+  const http = fakeHttp({
+    "/users": [{ id: 5, username: "alice" }],
+    [`/projects/${proj}/milestones`]: [{ id: 2, title: "v1" }],
+    [`/projects/${proj}/issues`]: { iid: 9, title: "New", state: "opened", labels: [], author: { username: "bob" } },
+    [`/projects/${proj}/issues/9`]: { iid: 9, title: "New", state: "closed", labels: [], author: { username: "bob" } },
+    [`/projects/${proj}/issues/9/notes`]: { id: 1, body: "hi", author: { username: "alice" } },
+  });
+  const cfg = { token: "t" };
+  const scope = { kind: "repo", id: "o/r", label: "o/r" };
+  const created = await gl.createWorkItem(cfg, scope, { title: "New", labels: ["bug"], assignees: ["alice"], milestone: "v1" }, http);
+  assert.equal(created.key, "9");
+  const post = http.calls.find((c) => c.path === `/projects/${proj}/issues` && c.opts?.method === "POST");
+  assert.deepEqual(post.opts.body.assignee_ids, [5]);
+  assert.equal(post.opts.body.milestone_id, 2);
+  assert.equal(post.opts.body.labels, "bug");
+
+  const item = { ...created, scope };
+  const updated = await gl.updateWorkItem(cfg, item, { status: "closed" }, http);
+  assert.equal(updated.state, "closed");
+  const put = http.calls.find((c) => c.path === `/projects/${proj}/issues/9` && c.opts?.method === "PUT");
+  assert.equal(put.opts.body.state_event, "close");
+
+  const c = await gl.addWorkItemComment(cfg, item, "hi", http);
+  assert.equal(c.body, "hi");
+  await gl.deleteWorkItem(cfg, item, http);
+  assert.ok(http.calls.some((c) => c.path === `/projects/${proj}/issues/9` && c.opts?.method === "DELETE"));
+});
+
+/* ───────── Linear (GraphQL writes) ───────── */
+
+function gqlHttp(responses) {
+  const calls = [];
+  return {
+    calls,
+    baseUrl: "https://api.linear.app",
+    async req() { throw new Error("Linear has no REST surface"); },
+    async json(path, opts) {
+      calls.push({ path, opts });
+      const q = String(opts?.body?.query || "");
+      for (const [needle, value] of responses) if (q.includes(needle)) return value;
+      throw new Error("unexpected GraphQL: " + q.slice(0, 100));
+    },
+  };
+}
+
+const linearIssue = {
+  id: "i1", identifier: "ABC-1", title: "New", description: "d", url: "https://linear.app/x",
+  state: { name: "Todo", type: "unstarted" }, labels: { nodes: [] }, team: { id: "t1", name: "T", key: "ABC" },
+};
+const linearIssueDone = { ...linearIssue, state: { name: "Done", type: "completed" } };
+
+test("linear: create resolves state/user/label ids and maps the mutation result", async () => {
+  const http = gqlHttp([
+    ["team(id: $id) { states", { data: { team: { states: { nodes: [{ id: "s1", name: "Todo" }] } } } }],
+    ["query Users", { data: { users: { nodes: [{ id: "u1", name: "Alice" }] } } }],
+    ["team(id: $id) { labels", { data: { team: { labels: { nodes: [{ id: "l1", name: "bug" }] } } } }],
+    ["issueCreate", { data: { issueCreate: { success: true, issue: linearIssue } } }],
+  ]);
+  const created = await linear.createWorkItem({ token: "t" }, { kind: "project", id: "t1", label: "T" },
+    { title: "New", status: "Todo", assignees: ["Alice"], labels: ["bug"], priority: "High" }, http);
+  assert.equal(created.key, "ABC-1");
+  const mutation = http.calls.find((c) => String(c.opts?.body?.query).includes("issueCreate"));
+  assert.deepEqual(mutation.opts.body.variables.input, { teamId: "t1", title: "New", stateId: "s1", assigneeId: "u1", labelIds: ["l1"], priority: 2 });
+});
+
+test("linear: update sends only the present patch fields", async () => {
+  const http = gqlHttp([
+    ["team(id: $id) { states", { data: { team: { states: { nodes: [{ id: "s2", name: "Done" }] } } } }],
+    ["issueUpdate", { data: { issueUpdate: { success: true, issue: linearIssueDone } } }],
+  ]);
+  const item = { ...linear.mapWorkItem(linearIssue, { kind: "project", id: "t1", label: "T" }) };
+  const updated = await linear.updateWorkItem({ token: "t" }, item, { status: "Done" }, http);
+  assert.equal(updated.state, "closed");
+  const mutation = http.calls.find((c) => String(c.opts?.body?.query).includes("issueUpdate"));
+  assert.deepEqual(mutation.opts.body.variables, { id: "i1", input: { stateId: "s2" } });
+});
+
+test("linear: comment and archive call their mutations", async () => {
+  const http = gqlHttp([
+    ["commentCreate", { data: { commentCreate: { success: true, comment: { id: "c1", body: "hi", createdAt: "2026-01-01T00:00:00Z" } } } }],
+    ["issueArchive", { data: { issueArchive: { success: true } } }],
+  ]);
+  const item = linear.mapWorkItem(linearIssue, { kind: "project", id: "t1", label: "T" });
+  const c = await linear.addWorkItemComment({ token: "t" }, item, "hi", http);
+  assert.equal(c.body, "hi");
+  await linear.archiveWorkItem({ token: "t" }, item, http);
 });

@@ -32,7 +32,7 @@
 - **代码面**：命名空间/代码组 → 仓库 → 分支，收藏、克隆地址、合并请求（云效），以及合并请求 / PR（GitHub / Gitee / GitLab / Gitea：列表、详情、评论、创建、合并、关闭重开）；GitHub Discussions 单独一个仓库页签（列表/详情/评论/创建）。
 - **两个独立功能面**：默认停靠右栏，可浮窗或移到左栏；「最近」属于工作项面，「设置」两面共享。
 - **多账号**：同一平台可配多个账号（个人 / 公司 / 机器人）。默认账号 id 就是平台 id（`github`），其余为 `github~work`；别名可改，凭据、收藏、最近、缓存按账号隔离。
-- **AI 工具**：`aiti_codehub_*` 查工作项、仓库、分支，按模板建分支，创建合并请求（需显式开启）。
+- **AI 工具**：`aiti_codehub_*` 查工作项、仓库、分支，按模板建分支，创建合并请求（需显式开启）；并可增/改/评论工作项（归档与删除需显式开启，删除仅在平台支持时可用）。
 - **富文本**：RICHTEXT（净化 HTML）与 Markdown 描述都按格式渲染；云效工作项里的图片/附件经扩展代理读取（PAT 不下发浏览器）。
 - **工作区集成**：克隆复用 aiti-quickstart 的克隆引擎，在「获取工作区」里以「代码托管」来源出现。
 
@@ -66,6 +66,11 @@
 >
 > **工作项列表里的 PR**：GitHub / Gitea 保留 issues 端点返回的 PR；Gitee / GitLab 将 issues 与 PR 两源归并。
 > 归并列表跨页是近似（`hasMore` = 任一源还有更多），PR 也会出现在工作项选择器里（提交模板引用 PR 编号）。
+>
+> **工作项写能力**：所有 provider 经通用工具/路由支持创建、更新、评论；原生归档仅 Linear；删除只在平台支持时声明
+> （Gitee / GitLab / Gitea / Bitbucket / 云效 / Jira / Azure Boards / YouTrack / CODING）。AtomGit | GitCode 与 CNB 只声明创建/更新/评论，
+> 飞书项目在更新 API 核实前只支持创建/评论。状态更新传平台显示名（state 型平台只接受 open / closed）；平台不支持的字段会被忽略，
+> 不会写到别的字段上。
 >
 > **SourceForge** 没有公开的 issues / 代码浏览 API（只有项目元数据），故不做 provider —— 需要时用
 > 「获取工作区」直接 clone SourceForge 仓库。

@@ -2,7 +2,7 @@
  * GitLab adapter (read-only: repos / branches / issues / comments + clone URLs).
  * Supports self-hosted instances via baseUrl (API under /api/v4).
  */
-import { createHttp, intHeader, parseLinkNext } from "../../server/http.ts";
+import { createHttp, ForgeHttpError, intHeader, parseLinkNext } from "../../server/http.ts";
 import {
   type ForgeAccount,
   type ForgeActivity,
@@ -18,7 +18,9 @@ import {
   type ProviderConfig,
   type ForgePullRequestListQuery,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://gitlab.com";
@@ -387,6 +389,101 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
 }
 
 /* ───────────────────────────── work-item activity ───────────────────────────── */
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+function issueStateEvent(status: string): "close" | "reopen" {
+  const v = status.trim().toLowerCase();
+  if (["open", "opened", "reopen", "reopened"].includes(v)) return "reopen";
+  if (["closed", "close", "done", "resolved", "completed"].includes(v)) return "close";
+  throw new ForgeHttpError(`unsupported status "${status}": GitLab accepts open / closed`, { status: 400, code: "bad_request" });
+}
+
+async function assigneeIds(cfg: ProviderConfig, projectId: string, usernames: string[], http: Http): Promise<number[]> {
+  const ids: number[] = [];
+  for (const name of usernames) {
+    const rows = await http.json<Array<Record<string, unknown>>>(`/users`, { query: { username: name } });
+    const hit = (Array.isArray(rows) ? rows : []).find((u) => String(u.username || "").toLowerCase() === name.toLowerCase());
+    if (!hit) throw new ForgeHttpError(`unknown GitLab user: ${name}`, { status: 400, code: "bad_request" });
+    ids.push(Number(hit.id));
+  }
+  return ids;
+}
+
+async function milestoneIdOf(cfg: ProviderConfig, projectId: string, title: string, http: Http): Promise<number> {
+  const rows = await http.json<Array<Record<string, unknown>>>(`/projects/${encodeURIComponent(projectId)}/milestones`, {
+    query: { title, per_page: 100 },
+  });
+  const hit = (Array.isArray(rows) ? rows : []).find((m) => String(m.title || "").toLowerCase() === title.toLowerCase());
+  if (!hit) throw new ForgeHttpError(`unknown milestone: ${title}`, { status: 400, code: "bad_request" });
+  return Number(hit.id);
+}
+
+async function issueWriteBody(
+  cfg: ProviderConfig,
+  projectId: string,
+  patch: { title?: string; description?: string; status?: string; labels?: string[]; assignees?: string[]; milestone?: string | null; forUpdate?: boolean },
+  http: Http,
+): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = {};
+  if (patch.title !== undefined) body.title = patch.title;
+  if (patch.description !== undefined) body.description = patch.description;
+  if (patch.status !== undefined) {
+    if (patch.forUpdate) body.state_event = issueStateEvent(patch.status);
+    else if (issueStateEvent(patch.status) === "close") body.state_event = "close";
+  }
+  if (patch.labels !== undefined) body.labels = patch.labels.join(",");
+  if (patch.assignees !== undefined) body.assignee_ids = await assigneeIds(cfg, projectId, patch.assignees, http);
+  if (patch.milestone !== undefined) body.milestone_id = patch.milestone === null ? 0 : await milestoneIdOf(cfg, projectId, patch.milestone, http);
+  return body;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const body = await issueWriteBody(cfg, scope.id, {
+    title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.labels !== undefined ? { labels: input.labels } : {}),
+    ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+    ...(input.milestone !== undefined ? { milestone: input.milestone } : {}),
+  }, http);
+  const raw = await http.json<Record<string, unknown>>(`/projects/${encodeURIComponent(scope.id)}/issues`, { method: "POST", body });
+  return mapIssue(raw, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const body = await issueWriteBody(cfg, item.scope.id, { ...patch, forUpdate: true }, http);
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const raw = await http.json<Record<string, unknown>>(`/projects/${encodeURIComponent(item.scope.id)}/issues/${encodeURIComponent(item.key)}`, { method: "PUT", body });
+  return mapIssue(raw, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Record<string, unknown>>(`/projects/${encodeURIComponent(item.scope.id)}/issues/${encodeURIComponent(item.key)}/notes`, {
+    method: "POST",
+    body: { body: text },
+  });
+  const author = (raw.author || {}) as Record<string, unknown>;
+  return { id: String(raw.id || ""), author: author.username ? String(author.username) : undefined, body: String(raw.body || text), createdAt: ts(raw.created_at) };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await http.json<unknown>(`/projects/${encodeURIComponent(item.scope.id)}/issues/${encodeURIComponent(item.key)}`, { method: "DELETE" });
+}
 
 function plainText(value: unknown): string {
   return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1000);

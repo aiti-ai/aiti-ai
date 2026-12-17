@@ -10,7 +10,9 @@ import {
   ALLOWED_HOSTS,
   CLONE_HOSTS,
   DEFAULT_BASE_URL,
+  addWorkItemComment,
   counts,
+  createWorkItem,
   getRepo,
   httpFor,
   getWorkItem,
@@ -28,6 +30,7 @@ import {
   listStarred,
   listWorkItems,
   searchRepos,
+  updateWorkItem,
 } from "./api.ts";
 
 export const atomgitProvider: ForgeProvider = {
@@ -44,6 +47,9 @@ export const atomgitProvider: ForgeProvider = {
       scope: "repo",
       comments: true,
       activities: true,
+      create: true,
+      update: true,
+      comment: true,
       filters: [
         { key: "keyword", kind: "text", label: "Keyword / ID" },
         {
@@ -94,6 +100,9 @@ export const atomgitProvider: ForgeProvider = {
     comments: (cfg, http, item) => listComments(cfg, item, http),
     activities: (cfg, http, item) => listActivities(cfg, item, http),
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
+    create: (cfg, http, scope, input) => createWorkItem(cfg, scope, input, http),
+    update: (cfg, http, item, patch) => updateWorkItem(cfg, item, patch, http),
+    addComment: (cfg, http, item, body) => addWorkItemComment(cfg, item, body, http),
   },
 
   code: {

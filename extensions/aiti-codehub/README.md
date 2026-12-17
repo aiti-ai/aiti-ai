@@ -50,7 +50,8 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
   The default account keeps the platform id (`github`), extra ones are `github~work`;
   each has an editable alias and its own credentials, favorites, recents and cache.
 - **Agent tools** — `aiti_codehub_*` lets the AI query work items, read repos/branches,
-  create a branch from a template, and (opt-in) create merge requests.
+  create / update / comment on work items (archive and delete are opt-in, delete only
+  where the platform allows it), create a branch from a template, and (opt-in) create merge requests.
 - **Workspace integration** — clones run through the `aiti-quickstart` clone engine and
   appear as a "代码托管" source tab in the *Get a workspace* dialog.
 
@@ -74,6 +75,14 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 runtime through the server service `aiti-codehub.provider` (same `ForgeProvider` shape, see
 `providers/_template/README.md`). [`aiti-codehub-joplin`](../aiti-codehub-joplin/) is the reference
 implementation: Joplin notebooks/notes/todos as read-only work items via the Web Clipper API.
+
+> **Work-item writes**: every provider supports create / update / comment through the generic
+> tools and routes; native archive is Linear only; delete is declared where the platform allows it
+> (Gitee / GitLab / Gitea / Bitbucket / Yunxiao / Jira / Azure Boards / YouTrack / CODING).
+> AtomGit | GitCode and CNB declare create/update/comment only, and Feishu Project is
+> create/comment-only until its update API is verified. Status updates take the platform's
+> display name (state-style platforms accept open / closed); unsupported fields are ignored
+> by the provider instead of being written somewhere else.
 
 > **CODING is sunsetting**: the standard plan was retired on 2025-09-01, sales stopped
 > on 2025-09-30 and the service ends on **2028-09-30**. Tencent points customers at

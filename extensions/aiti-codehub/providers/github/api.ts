@@ -1,7 +1,7 @@
 /**
  * GitHub adapter (read-only: repos / branches / issues / comments + clone URLs).
  */
-import { createHttp, intHeader, parseLinkLastPage, parseLinkNext } from "../../server/http.ts";
+import { createHttp, ForgeHttpError, intHeader, parseLinkLastPage, parseLinkNext } from "../../server/http.ts";
 import {
   emptyPage,
   type ForgeAccount,
@@ -21,7 +21,9 @@ import {
   type Page,
   type ProviderConfig,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
   DEFAULT_TEMPLATES,
 } from "../../server/contract.ts";
 
@@ -431,6 +433,85 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
     query: { per_page: 100 },
   });
   return (Array.isArray(raw) ? raw : []).map(mapComment);
+}
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+function issueState(status: string): "open" | "closed" {
+  const v = status.trim().toLowerCase();
+  if (["open", "opened", "reopen", "reopened"].includes(v)) return "open";
+  if (["closed", "close", "done", "resolved", "completed"].includes(v)) return "closed";
+  throw new ForgeHttpError(`unsupported status "${status}": GitHub accepts open / closed`, { status: 400, code: "bad_request" });
+}
+
+async function milestoneNumber(owner: string, repo: string, title: string, http: Http): Promise<number> {
+  const rows = await http.json<Array<Record<string, unknown>>>(`/repos/${owner}/${repo}/milestones`, {
+    query: { state: "all", per_page: 100 },
+  });
+  const hit = (Array.isArray(rows) ? rows : []).find((m) => String(m.title || "").toLowerCase() === title.toLowerCase());
+  if (!hit) throw new ForgeHttpError(`unknown milestone: ${title}`, { status: 400, code: "bad_request" });
+  return Number(hit.number);
+}
+
+async function issueWriteBody(
+  owner: string,
+  repo: string,
+  patch: { title?: string; description?: string; status?: string; labels?: string[]; assignees?: string[]; milestone?: string | null },
+  http: Http,
+): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = {};
+  if (patch.title !== undefined) body.title = patch.title;
+  if (patch.description !== undefined) body.body = patch.description;
+  if (patch.status !== undefined) body.state = issueState(patch.status);
+  if (patch.labels !== undefined) body.labels = patch.labels;
+  if (patch.assignees !== undefined) body.assignees = patch.assignees;
+  if (patch.milestone !== undefined) body.milestone = patch.milestone === null ? null : await milestoneNumber(owner, repo, patch.milestone, http);
+  return body;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const { owner, repo } = splitRepo(scope.id);
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const body = await issueWriteBody(owner, repo, {
+    title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.labels !== undefined ? { labels: input.labels } : {}),
+    ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+    ...(input.milestone !== undefined ? { milestone: input.milestone } : {}),
+  }, http);
+  const raw = await http.json<Record<string, unknown>>(`/repos/${owner}/${repo}/issues`, { method: "POST", body });
+  return mapIssue(raw, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const { owner, repo } = splitRepo(item.scope.id);
+  const body = await issueWriteBody(owner, repo, patch, http);
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const raw = await http.json<Record<string, unknown>>(`/repos/${owner}/${repo}/issues/${encodeURIComponent(item.key)}`, { method: "PATCH", body });
+  return mapIssue(raw, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const { owner, repo } = splitRepo(item.scope.id);
+  const raw = await http.json<unknown>(`/repos/${owner}/${repo}/issues/${encodeURIComponent(item.key)}/comments`, {
+    method: "POST",
+    body: { body: text },
+  });
+  return mapComment(raw);
 }
 
 /* ───────────────────────────── work-item activity ───────────────────────────── */

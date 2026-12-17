@@ -360,6 +360,8 @@ export function WorkItemsPanel() {
       caps: {
         comment: workItemsCap?.comment === true,
         update: workItemsCap?.update === true,
+        archive: workItemsCap?.archive === true,
+        delete: workItemsCap?.delete === true,
       },
     };
     if (isPickMode()) { openPickDetail(tgt); return; }

@@ -8,7 +8,7 @@
  * differ. Everything platform-specific lives in a `V5Dialect` — this file must never
  * branch on the dialect id.
  */
-import { createHttp, intHeader, parseLinkNext } from "../../server/http.ts";
+import { createHttp, ForgeHttpError, intHeader, parseLinkNext } from "../../server/http.ts";
 import {
   type ForgeAccount,
   type ForgeActivity,
@@ -29,7 +29,9 @@ import {
   type ProviderConfig,
   type ForgePullRequestListQuery,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 
 export interface V5Dialect {
@@ -72,6 +74,10 @@ export interface V5Dialect {
   repoListQuery?: Record<string, string>;
   /** Repo-list endpoints support a server-side `q` filter. */
   repoListQ?: boolean;
+  /** The platform exposes DELETE /issues/{id} (Gitee does; AtomGit/GitCode is unverified). */
+  supportsIssueDelete?: boolean;
+  /** Issue-state write values: open/closed (Gitee) or close/reopen (AtomGit maps them to state_event). */
+  issueStateValues?: "open-closed" | "close-reopen";
 }
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -502,6 +508,100 @@ export function createV5Api(dialect: V5Dialect) {
     return rows;
   }
 
+  /* ───────────────────────────── issue writes ───────────────────────────── */
+
+  /** Normalize a user-supplied status to the v5 issue state (open / closed). */
+  function issueStateFrom(status: string): "open" | "closed" {
+    const v = status.trim().toLowerCase();
+    if (["open", "opened", "reopen", "reopened", "progress", "in progress"].includes(v)) return "open";
+    if (["closed", "close", "done", "resolved", "rejected", "completed"].includes(v)) return "closed";
+    throw new ForgeHttpError(`unsupported status "${status}": this platform accepts open / closed`, { status: 400, code: "bad_request" });
+  }
+
+  function issueWriteBody(patch: { title?: string; description?: string; status?: string; labels?: string[]; assignees?: string[] }): Record<string, unknown> {
+    const body: Record<string, unknown> = {};
+    if (patch.title !== undefined) body.title = patch.title;
+    if (patch.description !== undefined) body.body = patch.description;
+    if (patch.status !== undefined) {
+      const state = issueStateFrom(patch.status);
+      body.state = dialect.issueStateValues === "close-reopen" ? (state === "closed" ? "close" : "reopen") : state;
+    }
+    if (patch.labels !== undefined) body.labels = patch.labels.join(",");
+    if (patch.assignees !== undefined) {
+      if (patch.assignees.length > 1) throw new ForgeHttpError("this platform accepts only one assignee", { status: 400, code: "bad_request" });
+      body.assignee = patch.assignees[0] || "";
+    }
+    return body;
+  }
+
+  async function createWorkItem(
+    cfg: ProviderConfig,
+    scope: ForgeWorkItemScope,
+    input: WorkItemCreateInput,
+    http = httpFor(cfg),
+  ): Promise<ForgeWorkItem> {
+    const title = input.title?.trim();
+    if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+    const body = issueWriteBody({
+      title,
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.labels !== undefined ? { labels: input.labels } : {}),
+      ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+    });
+    const raw = await http.json<Record<string, unknown>>(dialect.paths.issues(scope.id), {
+      method: "POST",
+      query: tokenQuery(cfg),
+      body,
+    });
+    return mapIssue(raw, scope);
+  }
+
+  async function updateWorkItem(
+    cfg: ProviderConfig,
+    item: ForgeWorkItem,
+    patch: WorkItemPatch,
+    http = httpFor(cfg),
+  ): Promise<ForgeWorkItem> {
+    const body = issueWriteBody({
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.labels !== undefined ? { labels: patch.labels } : {}),
+      ...(patch.assignees !== undefined ? { assignees: patch.assignees } : {}),
+    });
+    if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+    const raw = await http.json<Record<string, unknown>>(dialect.paths.issue(item.scope.id, item.key), {
+      method: "PATCH",
+      query: tokenQuery(cfg),
+      body,
+    });
+    return mapIssue(raw, item.scope);
+  }
+
+  async function addWorkItemComment(
+    cfg: ProviderConfig,
+    item: ForgeWorkItem,
+    body: string,
+    http = httpFor(cfg),
+  ): Promise<ForgeComment> {
+    const text = body?.trim();
+    if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+    const raw = await http.json<unknown>(dialect.paths.issueComments(item.scope.id, item.key), {
+      method: "POST",
+      query: tokenQuery(cfg),
+      body: { body: text },
+    });
+    return mapV5Comment(raw);
+  }
+
+  async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+    if (!dialect.supportsIssueDelete) {
+      throw new ForgeHttpError("this platform does not support deleting issues", { status: 400, code: "bad_request" });
+    }
+    await http.json<unknown>(dialect.paths.issue(item.scope.id, item.key), { method: "DELETE", query: tokenQuery(cfg) });
+  }
+
   async function listTree(
     cfg: ProviderConfig,
     repo: ForgeRepo,
@@ -748,6 +848,10 @@ export function createV5Api(dialect: V5Dialect) {
     setPullRequestState,
     mergePullRequest,
     createPullRequest,
+    createWorkItem,
+    updateWorkItem,
+    addWorkItemComment,
+    deleteWorkItem,
     counts,
     listComments,
     listActivities,

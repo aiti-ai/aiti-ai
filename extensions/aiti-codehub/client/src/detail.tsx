@@ -20,7 +20,7 @@ export interface DetailTarget {
   /** List row or a stub from recents; the full item is fetched on open. */
   item: WorkItem;
   /** What the provider allows for this item; absent in surfaces that do not know it. */
-  caps?: { comment?: boolean; update?: boolean };
+  caps?: { comment?: boolean; update?: boolean; archive?: boolean; delete?: boolean };
 }
 
 let target: DetailTarget | null = null;
@@ -84,6 +84,8 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
   const repoOfScope = (): Repo => ({ id: scope.id, name: scope.id.split("/").pop() || scope.id, path: scope.id });
   const canComment = (!!itemKind && scope.kind === "repo") || (!itemKind && p.target.caps?.comment === true);
   const canUpdate = !itemKind && p.target.caps?.update === true;
+  const canArchive = !itemKind && p.target.caps?.archive === true;
+  const canDelete = !itemKind && p.target.caps?.delete === true;
 
   async function load(refresh = false): Promise<void> {
     setLoading(true);
@@ -438,8 +440,8 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         <Btn small onClick={openWeb} title={t("ch.detail.openWebTip")}><Ic paths={ICONS.external} /> {t("ch.common.open")}</Btn>
         <Btn small onClick={() => void load(true)} disabled={loading} title={t("ch.activity.refresh")}><Ic paths={ICONS.refresh} /></Btn>
         {canUpdate ? <Btn small onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? t("ch.common.cancel") : t("ch.wi.edit")}</Btn> : null}
-        {canUpdate ? <Btn small primary onClick={() => void archiveItem()} disabled={busy === "archive"}>{busy === "archive" ? t("ch.common.loading") : t("ch.wi.archive")}</Btn> : null}
-        {canUpdate ? <Btn small onClick={() => void removeItem()} disabled={busy === "delete"}>{busy === "delete" ? t("ch.common.loading") : t("ch.wi.delete")}</Btn> : null}
+        {canArchive ? <Btn small primary onClick={() => void archiveItem()} disabled={busy === "archive"}>{busy === "archive" ? t("ch.common.loading") : t("ch.wi.archive")}</Btn> : null}
+        {canDelete ? <Btn small onClick={() => void removeItem()} disabled={busy === "delete"}>{busy === "delete" ? t("ch.common.loading") : t("ch.wi.delete")}</Btn> : null}
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 16px 18px" }}>

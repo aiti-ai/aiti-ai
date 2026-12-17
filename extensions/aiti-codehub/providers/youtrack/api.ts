@@ -9,7 +9,7 @@ import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import { htmlToText } from "../../server/format.ts";
 import type {
   ForgeAccount, ForgeActivity, ForgeComment, ForgeWorkItem, ForgeWorkItemScope,
-  Http, Page, ProviderConfig, WorkItemFilter,
+  Http, Page, ProviderConfig, WorkItemCreateInput, WorkItemFilter, WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://example.youtrack.cloud";
@@ -172,6 +172,73 @@ export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, h
       ...(fields.length === 0 && target.text ? { body: String(target.text) } : {}),
     };
   });
+}
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+/** A custom-field write needs the field's own $type (State / SingleUser / Enum ...). */
+async function customFieldValue(item: ForgeWorkItem, name: string, value: Obj, http: Http): Promise<Obj> {
+  const raw = await http.json<Obj>(`/api/issues/${encodeURIComponent(item.id)}`, { query: { fields: "id,customFields(name,$type)" } });
+  const rows = Array.isArray(raw.customFields) ? (raw.customFields as Obj[]) : [];
+  const field = rows.find((f) => String(f.name || "").toLowerCase() === name.toLowerCase());
+  if (!field) throw new ForgeHttpError(`this YouTrack project has no "${name}" field`, { status: 400, code: "bad_request" });
+  return { name: String(field.name), $type: String(field.$type || ""), value };
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>("/api/issues", {
+    method: "POST",
+    query: { fields: "id,idReadable" },
+    body: { project: { id: scope.id }, summary: title, ...(input.description !== undefined ? { description: input.description } : {}) },
+  });
+  const id = String(raw.id || "");
+  if (!id) throw new ForgeHttpError("YouTrack did not return the created issue id", { code: "server" });
+  const created = await getWorkItem(cfg, scope, id, http);
+  if (input.status !== undefined || input.assignees?.length) {
+    return updateWorkItem(cfg, created, { ...(input.status !== undefined ? { status: input.status } : {}), ...(input.assignees?.length ? { assignees: input.assignees } : {}) }, http);
+  }
+  return created;
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const body: Obj = {};
+  if (patch.title !== undefined) body.summary = patch.title;
+  if (patch.description !== undefined) body.description = patch.description;
+  const customFields: Obj[] = [];
+  if (patch.status !== undefined) customFields.push(await customFieldValue(item, "State", { name: patch.status }, http));
+  if (patch.assignees !== undefined) {
+    customFields.push(await customFieldValue(item, "Assignee", patch.assignees.length ? { login: patch.assignees[0] } : null as unknown as Obj, http));
+  }
+  if (patch.priority !== undefined && patch.priority !== null) customFields.push(await customFieldValue(item, "Priority", { name: patch.priority }, http));
+  if (customFields.length) body.customFields = customFields;
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  await http.json<Obj>(`/api/issues/${encodeURIComponent(item.id)}`, { method: "POST", query: { fields: "id" }, body });
+  return getWorkItem(cfg, item.scope, item.id, http);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/api/issues/${encodeURIComponent(item.id)}/comments`, {
+    method: "POST", query: { fields: "id,text,created,author(login,name)" }, body: { text },
+  });
+  return { id: String(raw.id || ""), author: str(raw.author), body: text, bodyFormat: "text", createdAt: ts(raw.created) };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await http.json<unknown>(`/api/issues/${encodeURIComponent(item.id)}`, { method: "DELETE" });
 }
 
 export async function validateBase(cfg: ProviderConfig, http = httpFor(cfg)): Promise<void> {

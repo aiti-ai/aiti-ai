@@ -10,7 +10,7 @@ import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import { htmlToText } from "../../server/format.ts";
 import type {
   ForgeAccount, ForgeActivity, ForgeComment, ForgeWorkItem, ForgeWorkItemScope,
-  Http, Page, ProviderConfig, WICounts, WorkItemFilter,
+  Http, Page, ProviderConfig, WICounts, WorkItemCreateInput, WorkItemFilter,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://project.feishu.cn";
@@ -207,6 +207,49 @@ export async function counts(cfg: ProviderConfig, scope: ForgeWorkItemScope, _se
   const pagination = (data?.pagination || {}) as Obj;
   const open = typeof pagination.total === "number" ? pagination.total : 0;
   return { open, changed: open };
+}
+
+/* ───────────────────────────── work item writes ───────────────────────────── */
+
+/**
+ * Create + comment only: the community API reference documents the create and
+ * comment endpoints, while the update/delete shapes are tenant-specific and not
+ * verified yet. capabilities stays honest instead of guessing.
+ */
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const type = input.type?.trim() || "story";
+  const data = await http.json<Obj>(`/open_api/${encodeURIComponent(scope.id)}/work_item/create`, {
+    method: "POST",
+    body: {
+      work_item_type_key: type,
+      name: title,
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.assignees?.length ? { fields: [{ field_key: "role_owners", field_value: input.assignees }] } : {}),
+    },
+  });
+  const payload = (data?.data && typeof data.data === "object" ? data.data : {}) as Obj;
+  const id = String(payload.id || payload.work_item_id || "");
+  if (!id) throw new ForgeHttpError("Feishu Project did not return the created work item id", { code: "server" });
+  return getWorkItem(cfg, scope, `${type}:${id}`, http);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const { type, id } = typeOf(item);
+  const data = await http.json<Obj>(`/open_api/${encodeURIComponent(item.scope.id)}/work_item/${encodeURIComponent(type)}/${encodeURIComponent(id)}/comments`, {
+    method: "POST",
+    body: { content: text },
+  });
+  const payload = (data?.data && typeof data.data === "object" ? data.data : {}) as Obj;
+  return { id: String(payload.id || ""), author: str(payload.operator || payload.creator), body: text, bodyFormat: "text", createdAt: ts(payload.created_at) };
 }
 
 export async function validateBase(cfg: ProviderConfig, http = httpFor(cfg)): Promise<void> {

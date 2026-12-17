@@ -6,8 +6,11 @@ import {
   ALLOWED_HOSTS,
   DEFAULT_BASE_URL,
   addPullRequestComment,
+  addWorkItemComment,
   counts,
   createPullRequest,
+  createWorkItem,
+  deleteWorkItem,
   getPullRequest,
   getRepo,
   httpFor,
@@ -30,6 +33,7 @@ import {
   pullRequestComments,
   searchRepos,
   setPullRequestState,
+  updateWorkItem,
 } from "./api.ts";
 import { gitlabOAuth } from "./oauth.ts";
 
@@ -48,6 +52,10 @@ export const gitlabProvider: ForgeProvider = {
       scope: "repo",
       comments: true,
       activities: true,
+      create: true,
+      update: true,
+      comment: true,
+      delete: true,
       filters: [
         { key: "keyword", kind: "text", label: "关键词" },
         {
@@ -100,6 +108,10 @@ export const gitlabProvider: ForgeProvider = {
     activities: (cfg, http, item) => listActivities(cfg, item, http),
     timelineIncludesComments: true,
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
+    create: (cfg, http, scope, input) => createWorkItem(cfg, scope, input, http),
+    update: (cfg, http, item, patch) => updateWorkItem(cfg, item, patch, http),
+    addComment: (cfg, http, item, body) => addWorkItemComment(cfg, item, body, http),
+    delete: (cfg, http, item) => deleteWorkItem(cfg, item, http),
   },
 
   code: {

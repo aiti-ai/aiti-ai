@@ -5,7 +5,7 @@
  * `Authorization: token <PAT>`; paging uses `page`/`limit` with `X-Total-Count` /
  * `X-HasMore` headers. Instances are self-hosted, so `baseUrl` is mandatory.
  */
-import { createHttp, intHeader } from "../../server/http.ts";
+import { createHttp, ForgeHttpError, intHeader } from "../../server/http.ts";
 import {
   type ForgeAccount,
   type ForgeActivity,
@@ -26,7 +26,9 @@ import {
   type ProviderConfig,
   type ForgePullRequestListQuery,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "";
@@ -453,6 +455,96 @@ export async function listComments(
     query: { limit: 100 },
   });
   return (Array.isArray(raw) ? raw : []).map(mapComment);
+}
+
+/* ───────────────────────────── issue writes ───────────────────────────── */
+
+function issueState(status: string): "open" | "closed" {
+  const v = status.trim().toLowerCase();
+  if (["open", "opened", "reopen", "reopened"].includes(v)) return "open";
+  if (["closed", "close", "done", "resolved", "completed"].includes(v)) return "closed";
+  throw new ForgeHttpError(`unsupported status "${status}": this platform accepts open / closed`, { status: 400, code: "bad_request" });
+}
+
+/** Gitea labels and milestones are written as ids; resolve names first. */
+async function labelIds(cfg: ProviderConfig, repoId: string, names: string[], http: Http): Promise<number[]> {
+  if (!names.length) return [];
+  const raw = await http.json<Obj[]>(`/repos/${repoId}/labels`, { query: { limit: 100 } });
+  const byName = new Map((Array.isArray(raw) ? raw : []).map((l) => [String(str(l.name) || "").toLowerCase(), Number(l.id)]));
+  const ids: number[] = [];
+  const missing: string[] = [];
+  for (const name of names) {
+    const id = byName.get(name.toLowerCase());
+    if (id === undefined) missing.push(name);
+    else ids.push(id);
+  }
+  if (missing.length) throw new ForgeHttpError(`unknown label(s): ${missing.join(", ")}`, { status: 400, code: "bad_request" });
+  return ids;
+}
+
+async function milestoneId(cfg: ProviderConfig, repoId: string, name: string, http: Http): Promise<number> {
+  const raw = await http.json<Obj[]>(`/repos/${repoId}/milestones`, { query: { limit: 100 } });
+  const hit = (Array.isArray(raw) ? raw : []).find((m) => String(str(m.title) || "").toLowerCase() === name.toLowerCase());
+  if (!hit) throw new ForgeHttpError(`unknown milestone: ${name}`, { status: 400, code: "bad_request" });
+  return Number(hit.id);
+}
+
+async function writeBody(cfg: ProviderConfig, repoId: string, patch: {
+  title?: string; description?: string; status?: string; labels?: string[]; assignees?: string[]; milestone?: string | null; dueAt?: number | null;
+}, http: Http): Promise<Obj> {
+  const body: Obj = {};
+  if (patch.title !== undefined) body.title = patch.title;
+  if (patch.description !== undefined) body.body = patch.description;
+  if (patch.status !== undefined) body.state = issueState(patch.status);
+  if (patch.labels !== undefined) body.labels = await labelIds(cfg, repoId, patch.labels, http);
+  if (patch.assignees !== undefined) body.assignees = patch.assignees;
+  if (patch.milestone !== undefined) body.milestone = patch.milestone === null ? 0 : await milestoneId(cfg, repoId, patch.milestone, http);
+  if (patch.dueAt !== undefined) body.due_date = patch.dueAt === null ? null : new Date(patch.dueAt).toISOString();
+  return body;
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const body = await writeBody(cfg, scope.id, {
+    title,
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.labels !== undefined ? { labels: input.labels } : {}),
+    ...(input.assignees !== undefined ? { assignees: input.assignees } : {}),
+    ...(input.milestone !== undefined ? { milestone: input.milestone } : {}),
+    ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
+  }, http);
+  const raw = await http.json<Obj>(`/repos/${scope.id}/issues`, { method: "POST", body });
+  return mapIssue(raw, scope);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const body = await writeBody(cfg, item.scope.id, patch, http);
+  if (!Object.keys(body).length) throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/repos/${item.scope.id}/issues/${encodeURIComponent(item.key)}`, { method: "PATCH", body });
+  return mapIssue(raw, item.scope);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const raw = await http.json<Obj>(`/repos/${item.scope.id}/issues/${encodeURIComponent(item.key)}/comments`, { method: "POST", body: { body: text } });
+  return mapComment(raw);
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await http.json<unknown>(`/repos/${item.scope.id}/issues/${encodeURIComponent(item.key)}`, { method: "DELETE" });
 }
 
 function mapComment(c: Obj): ForgeComment {

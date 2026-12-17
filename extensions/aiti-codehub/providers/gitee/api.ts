@@ -9,6 +9,7 @@ import { createV5Api, v5Paths, type V5Dialect } from "../gitee-family/factory.ts
 
 export const GITEE_DIALECT: V5Dialect = {
   id: "gitee",
+  supportsIssueDelete: true,
   defaultBaseUrl: "https://gitee.com/api/v5",
   webHost: "gitee.com",
   allowedHosts: ["gitee.com"],
@@ -41,6 +42,10 @@ export const searchRepos = api.searchRepos;
 export const listBranches = api.listBranches;
 export const listWorkItems = api.listWorkItems;
 export const getWorkItem = api.getWorkItem;
+export const createWorkItem = api.createWorkItem;
+export const updateWorkItem = api.updateWorkItem;
+export const addWorkItemComment = api.addWorkItemComment;
+export const deleteWorkItem = api.deleteWorkItem;
 export const counts = api.counts;
 export const listComments = api.listComments;
 export const listActivities = api.listActivities;

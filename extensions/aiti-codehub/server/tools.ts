@@ -821,7 +821,7 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
       name: "aiti_codehub_workitem_create",
       label: "aiti_codehub_workitem_create",
       description:
-        "Create a work item on a provider that supports writes (Backlog.md today). Requires confirm=true and the tool feature enabled.",
+        "Create a work item on any provider that declares write support (project or repo scoped). Requires confirm=true and the tool feature enabled.",
       parameters: {
         type: "object",
         required: ["provider", "scopeId", "title"],
@@ -928,7 +928,7 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
     {
       name: "aiti_codehub_workitem_archive",
       label: "aiti_codehub_workitem_archive",
-      description: "Archive a work item (off the board, id kept, reversible). Requires confirm=true and the tool feature enabled.",
+      description: "Archive a work item where the platform supports it (off the board, id kept, reversible). Requires confirm=true and the tool feature enabled.",
       parameters: {
         type: "object",
         required: ["provider", "scopeId", "id"],
@@ -963,7 +963,7 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
     {
       name: "aiti_codehub_workitem_delete",
       label: "aiti_codehub_workitem_delete",
-      description: "Delete a work item (the store keeps a trash copy). Requires confirm=true and the tool feature enabled.",
+      description: "Delete a work item where the platform supports it (irreversible on remote platforms; the local store keeps a trash copy). Requires confirm=true and the tool feature enabled.",
       parameters: {
         type: "object",
         required: ["provider", "scopeId", "id"],

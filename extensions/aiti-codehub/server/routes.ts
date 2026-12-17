@@ -1299,7 +1299,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
     if (head === "project-settings" && req.method === "POST") {
       const body = await bodyJson(req);
       if (body.confirmPending && Array.isArray(body.confirmPending)) {
-        return json({ ok: true, ...projectSettingsSvc.confirmPending(body.confirmPending.map(String)) });
+        return json(projectSettingsSvc.confirmPending(body.confirmPending.map(String)));
       }
       // Aggregate read: POST so local paths travel in the body, never the URL
       // (url-filepath gate).

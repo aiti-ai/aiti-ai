@@ -34,7 +34,9 @@ import {
   type Page,
   type ProviderConfig,
   type WICounts,
+  type WorkItemCreateInput,
   type WorkItemFilter,
+  type WorkItemPatch,
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://e.coding.net/open-api";
@@ -790,6 +792,108 @@ export async function counts(
     changed: seenAt !== undefined ? changed : open,
     openCapped: capped,
   };
+}
+
+/* ───────────────────────────── work item writes ───────────────────────────── */
+
+const TYPE_OF_LABEL: Record<string, string> = {
+  requirement: "REQUIREMENT", defect: "DEFECT", task: "MISSION", mission: "MISSION", epic: "EPIC", "sub-task": "SUB_TASK", subtask: "SUB_TASK",
+};
+
+function codingType(type: string | undefined): string {
+  const t = String(type || "").trim().toUpperCase();
+  if (["REQUIREMENT", "DEFECT", "MISSION", "EPIC", "SUB_TASK"].includes(t)) return t;
+  return TYPE_OF_LABEL[String(type || "").toLowerCase()] || "MISSION";
+}
+
+/** The raw CODING issue type for an existing item (the mapped type is a display label). */
+function codingIssueType(item: { type?: string }): string {
+  return codingType(item.type);
+}
+
+/** Status display name (or id) → StatusId from the project's per-type status list. */
+async function resolveStatusId(cfg: ProviderConfig, projectName: string, issueType: string, status: string, http: Http): Promise<number> {
+  const d = await call<{ ProjectIssueStatusList?: Obj[] }>(http, "DescribeProjectIssueStatusList", { ProjectName: projectName, IssueType: issueType });
+  const rows = Array.isArray(d.ProjectIssueStatusList) ? d.ProjectIssueStatusList : [];
+  const want = status.trim().toLowerCase();
+  for (const r of rows) {
+    const st = (r.IssueStatus || {}) as Obj;
+    const id = Number(r.IssueStatusId ?? st.Id);
+    if ([st.Name, r.IssueStatusName, String(id)].some((v) => String(v || "").toLowerCase() === want)) return id;
+  }
+  const available = rows.map((r) => String(((r.IssueStatus || {}) as Obj).Name || "")).filter(Boolean).join(", ");
+  throw new ForgeHttpError(`unknown status "${status}"${available ? `; available: ${available}` : ""}`, { status: 400, code: "bad_request" });
+}
+
+/** Team member name / email / global key → AssigneeId (one page of 100 is enough in practice). */
+async function resolveAssigneeId(cfg: ProviderConfig, name: string, http: Http): Promise<number> {
+  const d = await call<{ Data?: Obj }>(http, "DescribeTeamMembers", { PageNumber: 1, PageSize: 100 });
+  const data = (d.Data || {}) as Obj;
+  const rows = Array.isArray(data.TeamMembers) ? (data.TeamMembers as Obj[]) : [];
+  const want = name.trim().toLowerCase();
+  const hit = rows.find((m) => [m.Name, m.Email, m.GlobalKey].some((v) => String(v || "").toLowerCase() === want));
+  if (!hit) throw new ForgeHttpError(`unknown team member "${name}"`, { status: 400, code: "bad_request" });
+  return Number(hit.Id);
+}
+
+export async function createWorkItem(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  input: WorkItemCreateInput,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const title = input.title?.trim();
+  if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
+  const d = await call<{ Issue?: Obj }>(http, "CreateIssue", {
+    ProjectName: scope.id,
+    Type: codingType(input.type),
+    Name: title,
+    ...(input.description !== undefined ? { Description: input.description } : {}),
+    ...(input.priority !== undefined ? { Priority: Number(input.priority) || input.priority } : {}),
+    ...(input.status !== undefined ? { StatusId: await resolveStatusId(cfg, scope.id, codingType(input.type), input.status, http) } : {}),
+    ...(input.assignees?.length ? { AssigneeId: await resolveAssigneeId(cfg, input.assignees[0], http) } : {}),
+  });
+  const code = str((d.Issue || {}).Code);
+  if (!code) throw new ForgeHttpError("CODING did not return the created work item code", { code: "server" });
+  return getWorkItem(cfg, scope, code, http);
+}
+
+export async function updateWorkItem(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  patch: WorkItemPatch,
+  http = httpFor(cfg),
+): Promise<ForgeWorkItem> {
+  const body: Obj = { ProjectName: item.scope.id, IssueCode: Number(item.key) || item.key };
+  if (patch.title !== undefined) body.Name = patch.title;
+  if (patch.description !== undefined) body.Description = patch.description;
+  if (patch.priority !== undefined && patch.priority !== null) body.Priority = Number(patch.priority) || patch.priority;
+  if (patch.status !== undefined) body.StatusId = await resolveStatusId(cfg, item.scope.id, codingIssueType(item), patch.status, http);
+  if (patch.assignees !== undefined) {
+    if (!patch.assignees.length) throw new ForgeHttpError("CODING cannot clear the assignee; pass one member name", { status: 400, code: "bad_request" });
+    body.AssigneeId = await resolveAssigneeId(cfg, patch.assignees[0], http);
+  }
+  if (Object.keys(body).length <= 2) {
+    throw new ForgeHttpError("nothing to update", { status: 400, code: "bad_request" });
+  }
+  await call<Obj>(http, "ModifyIssue", body);
+  return getWorkItem(cfg, item.scope, item.id, http);
+}
+
+export async function addWorkItemComment(cfg: ProviderConfig, item: ForgeWorkItem, body: string, http = httpFor(cfg)): Promise<ForgeComment> {
+  const text = body?.trim();
+  if (!text) throw new ForgeHttpError("comment body is required", { status: 400, code: "bad_request" });
+  const d = await call<{ Comment?: Obj }>(http, "CreateIssueComment", {
+    ProjectName: item.scope.id,
+    IssueCode: Number(item.key) || item.key,
+    Content: text,
+  });
+  const c = (d.Comment || {}) as Obj;
+  return { id: String(str(c.CommentId) ?? ""), author: nameOf(c.Creator) || str(c.CreatorName), body: text, bodyFormat: "markdown", createdAt: ts(c.CreatedAt) };
+}
+
+export async function deleteWorkItem(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<void> {
+  await call<Obj>(http, "DeleteIssue", { ProjectName: item.scope.id, IssueCode: Number(item.key) || item.key });
 }
 
 export async function listComments(
