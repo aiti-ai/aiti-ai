@@ -10,6 +10,9 @@ export default defineConfig({
   esbuild: { jsx: "automatic", jsxImportSource: "react" },
   resolve: {
     alias: [
+      // commit-policy is isomorphic except scopeSuffix() (node:crypto); the client
+      // only renders examples/presets, so the hash import resolves to a loud stub.
+      { find: /^node:crypto$/, replacement: fileURLToPath(new URL("client/src/node-crypto-shim.ts", import.meta.url)) },
       { find: /^react\/jsx-dev-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
       { find: /^react\/jsx-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
       { find: /^react$/, replacement: fileURLToPath(new URL("client/src/host-shim.ts", import.meta.url)) },

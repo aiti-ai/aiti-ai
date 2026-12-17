@@ -15,6 +15,7 @@ import { apiUrl, t, getLocale } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock";
 import { Btn, Input, Select, Section, S, FloatShell, toast } from "./ui";
 import { currentSession, getBinding, unbindItems, bindPicked, resolveRule, saveRule, previewCommit, hookInstall, hookUninstall, hookInstallMany, hookUninstallMany, loadProjectSettings, type SessionBinding, type CommitRule, type ResolvedRuleInfo } from "./session-binding";
+import { commitTemplateVars, expandCommitTemplate, exampleCommitMessage, SAMPLE_POLICY_ITEM, type PolicyItem } from "../../../_shared/commit-policy";
 import { openWorkItem } from "./detail";
 import { pickWorkItems } from "./workitem-picker";
 import { RULE_KEY, BINDING_KEY } from "./keys";
@@ -226,6 +227,17 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
   }
   const patternHit = testPattern();
   const ruleEnabled = rule.enabled === true;
+  // Examples follow the session's real bound items; the #123 placeholder keeps the
+  // preset row meaningful when nothing is bound yet.
+  const boundItems: PolicyItem[] = (resolved?.items || []).filter((i) => i && i.ref);
+  const sampleItems: PolicyItem[] = boundItems.length ? boundItems : [SAMPLE_POLICY_ITEM];
+
+  /** Fill the test input + preview from the CURRENT (possibly unsaved) rule and the bound items. */
+  const generateExample = (): void => {
+    const msg = exampleCommitMessage(rule, sampleItems);
+    setTestLine(msg.split("\n")[0]);
+    setPreview(msg);
+  };
 
   return (
     <div>
@@ -283,15 +295,18 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "2px 0 4px 84px" }}>
           <span style={{ ...S.dim, fontSize: 10 }}>{t("ch.rule.presets")}</span>
-          {TEMPLATE_PRESETS.map((p) => (
-            <button
-              key={p.template}
-              type="button"
-              title={p.desc ? t(p.desc) : p.template}
-              onClick={() => patch({ template: p.template })}
-              style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 8, fontSize: 10, fontFamily: "var(--font-mono)", cursor: "pointer", padding: "1px 7px" }}
-            >{p.label}</button>
-          ))}
+          {TEMPLATE_PRESETS.map((p) => {
+            const example = expandCommitTemplate(p.template, commitTemplateVars(sampleItems[0])).trim();
+            return (
+              <button
+                key={p.template}
+                type="button"
+                title={`${p.template}${p.desc ? " · " + t(p.desc) : ""}`}
+                onClick={() => patch({ template: p.template })}
+                style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 8, fontSize: 10, fontFamily: "var(--font-mono)", cursor: "pointer", padding: "1px 7px", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}
+              >{example || p.label}</button>
+            );
+          })}
         </div>
         <div style={rowStyle()}>
           <span style={{ width: 76, ...S.label }}>{t("ch.rule.layout")}</span>
@@ -343,7 +358,13 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6, marginLeft: 84 }}>
           <Btn small primary onClick={() => void save()} disabled={busy}>{t("ch.rule.save")}</Btn>
           <Btn small onClick={load}>{t("ch.common.retry")}</Btn>
+          <Btn small onClick={generateExample} title={t("ch.rule.generateTitle")}>{t("ch.rule.generate")}</Btn>
           {saveErr ? <span style={{ color: "var(--text)", fontSize: 11 }}>⚠ {saveErr}</span> : null}
+        </div>
+        <div style={{ ...S.dim, fontSize: 10, margin: "2px 0 0 84px" }}>
+          {boundItems.length
+            ? t("ch.rule.exampleUsing", { items: sampleItems.slice(0, 3).map((i) => i.ref).join(" ") + (sampleItems.length > 3 ? " …" : "") })
+            : t("ch.rule.examplePlaceholder", { ref: SAMPLE_POLICY_ITEM.ref })}
         </div>
       </Section>
 

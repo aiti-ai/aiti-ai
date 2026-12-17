@@ -16,6 +16,9 @@ import {
   renderHeader,
   renderLines,
   renderTrailerLine,
+  exampleLines,
+  exampleCommitMessage,
+  SAMPLE_POLICY_ITEM,
   isSatisfied,
   applyCommitPolicy,
   mergeTrailer,
@@ -351,4 +354,31 @@ test("yunxiao push-rule regex example matches the shapes we exempt/produce (§2.
   assert.ok(yunxiao.test("Revert \"abc\""));
   assert.ok(yunxiao.test("release-1.2.3 bump"));
   assert.ok(!yunxiao.test("random commit"));
+});
+
+/* ── rule-editor examples (generate example: rule + work item) ── */
+
+test("exampleLines follows the layout: template lines, bare refs, trailer line", () => {
+  const r = rule({ template: "[{ref}] {title}" });
+  assert.deepEqual(exampleLines(r, [item("#123")]), ["[#123] title #123"]);
+  assert.deepEqual(exampleLines(r, [item("#123"), item("#456")]), ["[#123] title #123", "[#456] title #456"]);
+  assert.deepEqual(exampleLines(rule({ layout: "refs" }), [item("#123"), item("#456")]), ["#123", "#456"]);
+  assert.deepEqual(exampleLines(rule({ layout: "trailer" }), [item("#123"), item("#456")]), ["Refs: #123 #456"]);
+  assert.deepEqual(exampleLines(r, []), []);
+});
+
+test("exampleCommitMessage mirrors the injection per layout", () => {
+  const r = rule({ template: "[{ref}] {title}" });
+  // auto with one item = inline: header + subject on one line
+  assert.equal(exampleCommitMessage(r, [item("#123")], "fix login"), "[#123] title #123 fix login");
+  // multiple items = lines: each header line, blank line, then the subject
+  assert.equal(exampleCommitMessage(r, [item("#123"), item("#456")], "fix login"), "[#123] title #123\n[#456] title #456\n\nfix login");
+  // refs layout: bare refs at the front
+  assert.equal(exampleCommitMessage(rule({ layout: "refs" }), [item("#123"), item("#456")], "fix login"), "#123\n#456\n\nfix login");
+  // trailer layout: refs at the bottom
+  assert.equal(exampleCommitMessage(rule({ layout: "trailer" }), [item("#123"), item("#456")], "fix login"), "fix login\n\nRefs: #123 #456");
+  // no items: the subject alone
+  assert.equal(exampleCommitMessage(r, [], "fix login"), "fix login");
+  // the placeholder produces the documented #123 example
+  assert.equal(exampleCommitMessage(r, [SAMPLE_POLICY_ITEM], "fix login"), "[#123] Sample title fix login");
 });

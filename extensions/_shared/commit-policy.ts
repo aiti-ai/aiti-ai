@@ -234,17 +234,27 @@ export function bareRefs(items: PolicyItem[], refStyle?: string): string[] {
 }
 
 /**
+ * Minimal rule shape the message renderers read. Drafts from the editor may
+ * still carry a raw layout string, so `resolveLayout` accepts both.
+ */
+export type RenderRule = {
+  template: string;
+  layout?: CommitLayout | string;
+  trailerKey?: string;
+};
+
+/**
  * Per-item rendered lines for the `lines` layout: each item on its own line,
  * template decides what a line contains.
  */
-export function renderLines(items: PolicyItem[], rule: CommitRule, refStyle?: string): string[] {
+export function renderLines(items: PolicyItem[], rule: RenderRule, refStyle?: string): string[] {
   return items
     .map((item) => expandCommitTemplate(rule.template, commitTemplateVars(item, refStyle)).trim())
     .filter(Boolean);
 }
 
 /** The leading block for inline/lines/refs layouts ("" for trailer). */
-export function renderHeader(items: PolicyItem[], rule: CommitRule, refStyle?: string): string {
+export function renderHeader(items: PolicyItem[], rule: RenderRule, refStyle?: string): string {
   const layout = resolveLayout(rule.layout, items.length);
   if (layout === "trailer" || items.length === 0) return "";
   if (layout === "inline") {
@@ -257,9 +267,54 @@ export function renderHeader(items: PolicyItem[], rule: CommitRule, refStyle?: s
 }
 
 /** The trailer line (`Refs: #123 #456`) without merging — used for previews. */
-export function renderTrailerLine(items: PolicyItem[], rule: CommitRule, refStyle?: string): string {
+export function renderTrailerLine(items: PolicyItem[], rule: RenderRule, refStyle?: string): string {
   const key = (rule.trailerKey || "Refs").trim();
   return `${key}: ${bareRefs(items, refStyle).join(" ")}`.trimEnd();
+}
+
+/** Placeholder item for the rule editor's examples when nothing is bound. */
+export const SAMPLE_POLICY_ITEM: PolicyItem = {
+  ref: "#123",
+  key: "123",
+  number: 123,
+  title: "Sample title",
+  type: "Bug",
+  status: "Open",
+  provider: "sample",
+};
+
+/**
+ * Example lines for the rule editor: one per item (template expanded), the bare
+ * refs for the `refs` layout, or the trailer line for `trailer`. Empty when no
+ * item is given (the caller supplies the placeholder).
+ */
+export function exampleLines(rule: RenderRule, items: PolicyItem[], refStyle?: string): string[] {
+  const clean = (items || []).filter((i) => i && String(i.ref || "").trim());
+  if (!clean.length) return [];
+  const layout = resolveLayout(rule.layout, clean.length);
+  if (layout === "trailer") return [renderTrailerLine(clean, rule, refStyle)];
+  if (layout === "refs") return bareRefs(clean, refStyle);
+  return renderLines(clean, rule, refStyle);
+}
+
+/**
+ * Full sample commit message for the rule editor: exactly what the rule would
+ * inject for a `fix: sample subject` commit, given the real bound items (or the
+ * placeholder). Trailer layout puts the refs at the bottom, other layouts at
+ * the front. Used by the "generate example" button so the sample follows both
+ * the edited rule and the session's work items.
+ */
+export function exampleCommitMessage(rule: RenderRule, items: PolicyItem[], subject = "fix: sample subject", refStyle?: string): string {
+  const clean = (items || []).filter((i) => i && String(i.ref || "").trim());
+  const layout = resolveLayout(rule.layout, clean.length);
+  const subj = firstSubjectLine(subject) || "fix: sample subject";
+  if (layout === "trailer") {
+    const trailer = clean.length ? renderTrailerLine(clean, rule, refStyle) : "";
+    return trailer ? `${subj}\n\n${trailer}` : subj;
+  }
+  const header = renderHeader(clean, rule, refStyle);
+  if (!header) return subj;
+  return layout === "inline" ? `${header} ${subj}` : `${header}\n\n${subj}`;
 }
 
 /* ───────────────────────────── trailer merge (R34) ───────────────────────────── */
