@@ -926,6 +926,41 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
     },
 
     {
+      name: "aiti_codehub_workitem_archive",
+      label: "aiti_codehub_workitem_archive",
+      description: "Archive a work item (off the board, id kept, reversible). Requires confirm=true and the tool feature enabled.",
+      parameters: {
+        type: "object",
+        required: ["provider", "scopeId", "id"],
+        properties: {
+          provider: { type: "string" },
+          account: { type: "string" },
+          scopeKind: { type: "string" },
+          scopeId: { type: "string" },
+          scopeLabel: { type: "string" },
+          id: { type: "string" },
+          confirm: { type: "boolean" },
+        },
+      },
+      async execute(_id, params) {
+        if (params?.confirm !== true) return fail({ ok: false, error: "confirm=true is required for work item writes" });
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.workItems?.archive) return fail({ ok: false, error: "provider does not support archiving work items" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const scope = scopeOf(params);
+          const item = await p.workItems.get(cfg, http, scope, String(params?.id || ""));
+          await p.workItems.archive(cfg, http, item);
+          return ok({ ok: true, id: item.id });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
       name: "aiti_codehub_workitem_delete",
       label: "aiti_codehub_workitem_delete",
       description: "Delete a work item (the store keeps a trash copy). Requires confirm=true and the tool feature enabled.",

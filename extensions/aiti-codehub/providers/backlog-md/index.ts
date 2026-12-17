@@ -7,6 +7,7 @@
 import { DEFAULT_TEMPLATES, type ForgeProvider, type Http } from "../../server/contract.ts";
 import {
   addComment,
+  archiveWorkItem,
   counts,
   createWorkItem,
   deleteWorkItem,
@@ -39,6 +40,7 @@ export const backlogMdProvider: ForgeProvider = {
       create: true,
       update: true,
       comment: true,
+      archive: true,
       delete: true,
       filters: [
         { key: "keyword", kind: "text", label: "Keyword" },
@@ -77,6 +79,7 @@ export const backlogMdProvider: ForgeProvider = {
     create: (cfg, _http, scope, input) => createWorkItem(cfg, scope, input),
     update: (cfg, _http, item, patch) => updateWorkItem(cfg, item, patch),
     addComment: (cfg, _http, item, body) => addComment(cfg, item, body),
+    archive: (cfg, _http, item) => archiveWorkItem(cfg, item),
     delete: (cfg, _http, item) => deleteWorkItem(cfg, item),
   },
 

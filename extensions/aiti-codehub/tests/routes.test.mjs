@@ -410,6 +410,12 @@ test("local backlog: scopes and work-item writes through the routes", async () =
     assert.equal(detail.status, 200);
     assert.equal(detail.data.item.status, "Done");
 
+    const archived = await call("POST", ["workitems", id, "archive"], {}, { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });
+    assert.equal(archived.status, 200);
+    const afterArchive = await call("GET", ["workitems"], { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });
+    assert.equal(afterArchive.data.items.length, 0);
+    assert.equal((await call("GET", ["workitems", id], { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" })).status, 200);
+
     const removed = await call("DELETE", ["workitems", id], {}, { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });
     assert.equal(removed.status, 200);
     const gone = await call("GET", ["workitems", id], { provider: "backlog", scopeKind: "project", scopeId: project, scopeLabel: "Local" });

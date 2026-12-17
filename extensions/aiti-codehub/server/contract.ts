@@ -481,6 +481,7 @@ export interface ProviderCapabilities {
     create?: boolean;
     update?: boolean;
     comment?: boolean;
+    archive?: boolean;
     delete?: boolean;
   };
   code?: {
@@ -561,6 +562,8 @@ export interface ProviderWorkItems {
   create?(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, input: WorkItemCreateInput): Promise<ForgeWorkItem>;
   update?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem, patch: WorkItemPatch): Promise<ForgeWorkItem>;
   addComment?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem, body: string): Promise<ForgeComment>;
+  /** Moves the item off the board but keeps it (and its id) recoverable. */
+  archive?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem): Promise<void>;
   /** Takes the item off the store. Providers that cannot delete simply omit it. */
   delete?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem): Promise<void>;
 }

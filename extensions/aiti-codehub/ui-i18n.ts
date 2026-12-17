@@ -13,9 +13,13 @@
 export const UI_I18N: Record<string, Record<string, string>> = {
   en: {
     "ch.wi.delete": "Delete",
+    "ch.wi.archive": "Archive",
+    "ch.wi.archived": "Work item archived",
+    "ch.wi.archiveConfirmTitle": "Archive work item",
+    "ch.wi.archiveConfirm": "Archive #{key}? It leaves the board but keeps its id and can be restored.",
     "ch.wi.deleted": "Work item deleted",
     "ch.wi.deleteConfirmTitle": "Delete work item",
-    "ch.wi.deleteConfirm": "Delete #{key}? It goes to the system trash.",
+    "ch.wi.deleteConfirm": "Permanently delete #{key}? It goes to the system trash.",
     "ch.common.save": "Save",
     "ch.wi.newItem": "New work item",
     "ch.wi.newTitle": "Title",
@@ -672,9 +676,13 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
   "zh-CN": {
     "ch.wi.delete": "删除",
+    "ch.wi.archive": "归档",
+    "ch.wi.archived": "工作项已归档",
+    "ch.wi.archiveConfirmTitle": "归档工作项",
+    "ch.wi.archiveConfirm": "确定归档 #{key}？它会离开看板，但保留 ID，可以恢复。",
     "ch.wi.deleted": "工作项已删除",
     "ch.wi.deleteConfirmTitle": "删除工作项",
-    "ch.wi.deleteConfirm": "确定删除 #{key}？文件会进入系统回收站。",
+    "ch.wi.deleteConfirm": "永久删除 #{key}？文件会进入系统回收站。",
     "ch.common.save": "保存",
     "ch.wi.newItem": "新建工作项",
     "ch.wi.newTitle": "标题",
@@ -1330,9 +1338,13 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
   "zh-TW": {
     "ch.wi.delete": "刪除",
+    "ch.wi.archive": "歸檔",
+    "ch.wi.archived": "工作項已歸檔",
+    "ch.wi.archiveConfirmTitle": "歸檔工作項",
+    "ch.wi.archiveConfirm": "確定歸檔 #{key}？它會離開看板，但保留 ID，可以恢復。",
     "ch.wi.deleted": "工作項已刪除",
     "ch.wi.deleteConfirmTitle": "刪除工作項",
-    "ch.wi.deleteConfirm": "確定刪除 #{key}？檔案會進入系統回收桶。",
+    "ch.wi.deleteConfirm": "永久刪除 #{key}？檔案會進入系統回收桶。",
     "ch.common.save": "儲存",
     "ch.wi.newItem": "新建工作項",
     "ch.wi.newTitle": "標題",
