@@ -114,7 +114,7 @@ export function createHttp(
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       throw new ForgeHttpError(
-        `cannot reach Joplin (${sanitizeErrorText(msg)}) - is the Web Clipper service enabled?`,
+        `cannot reach Joplin (${sanitizeErrorText(msg)}) - is Joplin running (or still starting up) and the Web Clipper service enabled?`,
         { code: "network" },
       );
     }
