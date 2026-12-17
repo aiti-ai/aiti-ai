@@ -8,7 +8,7 @@ import test from "node:test";
 
 const {
   splitFrontmatter, frontmatterToYamlFence, sniffImageType, resolveImageHref,
-  normalizeHtmlForDocx, normalizeSvgSize, isSvgPayload, decodeEntities, planTableOfContents, fencedCodeRanges, extractLeadingTitle,
+  normalizeHtmlForDocx, normalizeSvgSize, isSvgPayload, decodeEntities, planTableOfContents, fencedCodeRanges, extractLeadingTitle, normalizeCssColor,
 } = await import("./export-docx.ts");
 
 test("splitFrontmatter keeps metadata, body and the raw block", () => {
@@ -177,4 +177,11 @@ test("planTableOfContents ignores markers and headings inside fences", () => {
   assert.equal(p.headings, 1);
   assert.equal(p.toc, false);
   assert.match(p.markdown, /\[TOC\]/);
+});
+
+test("normalizeCssColor converts rgb/rgba to hex and keeps other values", () => {
+  assert.deepEqual(normalizeCssColor("rgb(51, 51, 51)"), { value: "#333333", alpha: undefined });
+  assert.deepEqual(normalizeCssColor("rgba(255, 0, 16, 0.5)"), { value: "#ff0010", alpha: "0.5" });
+  assert.deepEqual(normalizeCssColor("#abcdef"), { value: "#abcdef" });
+  assert.deepEqual(normalizeCssColor("none"), { value: "none" });
 });

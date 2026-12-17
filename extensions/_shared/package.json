@@ -101,6 +101,7 @@
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "devDependencies": {
+    "@types/turndown": "^5.0.6",
     "jszip": "^3.10.1",
     "mammoth": "^1.13.1",
     "turndown": "^7.2.5",
