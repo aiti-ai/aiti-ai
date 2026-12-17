@@ -10,7 +10,7 @@ import { runInNewContext } from "node:vm";
 
 const {
   markdownPreviewHtml, hasMermaidFence, hasFenceOf, isFenceLang, activeFenceRenderers,
-  fenceShellCss, fenceShellScript, frontmatterToFence,
+  fenceShellCss, fenceShellScript, frontmatterToFence, waitForDocImages, preparePrintDocument,
 } = await import("./markdown.ts");
 const { mermaidFenceCss } = await import("./md-mermaid.ts");
 const { makeEl, makeDoc } = await import("./mini-dom.mjs");
@@ -422,4 +422,61 @@ test("预览：feature 关（smart=false）→ 不发点击消息；主题变量
   assert.match(markdownPreviewHtml(MD, true), /--bg:#0d1117;--border:#30363d/);
   // 卡片容器点击穿透（同 msg-smart 顶层注入规则）
   assert.match(on, /\[data-msg-smart-card\]\{pointer-events:none\}/);
+});
+
+// ── PDF print preparation (images survive HTML/PDF export) ──
+
+test("waitForDocImages：无图立即完成；未完成的图等 load/error 落定", async () => {
+  const doc = makeDoc();
+  await waitForDocImages(doc, 50); // no images → immediate
+
+  const img = makeEl("img", doc);
+  doc.documentElement.appendChild(img);
+  let done = false;
+  const p = waitForDocImages(doc, 500).then(() => { done = true; });
+  await Promise.resolve();
+  assert.equal(done, false); // still loading
+  img.complete = true; // a real image reports complete once settled
+  img.fire("load");
+  await p;
+  assert.equal(done, true);
+
+  const bad = makeEl("img", doc);
+  doc.documentElement.appendChild(bad);
+  const p2 = waitForDocImages(doc, 500); // error also settles
+  bad.complete = true;
+  bad.fire("error");
+  await p2;
+});
+
+test("waitForDocImages：超时兜底（打印不因坏图挂起）", async () => {
+  const doc = makeDoc();
+  doc.documentElement.appendChild(makeEl("img", doc));
+  await waitForDocImages(doc, 10); // never fires load/error → resolves by timeout
+});
+
+test("preparePrintDocument：相对引用走预览命名空间，外链不动；无命名空间保持原样", async () => {
+  const doc = makeDoc();
+  const rel = makeEl("img", doc);
+  rel.setAttribute("src", "sub/a.png"); rel.complete = true;
+  const ext = makeEl("img", doc);
+  ext.setAttribute("src", "https://cdn.example/x.png"); ext.complete = true;
+  doc.documentElement.appendChild(rel);
+  doc.documentElement.appendChild(ext);
+
+  const base = "http://h/dev/api/extensions/aiti-editor/preview/tk/";
+  await preparePrintDocument(doc, { base, docDir: "docs" }, 50);
+  assert.equal(rel.getAttribute("src"), base + "docs/sub/a.png");
+  assert.equal(ext.getAttribute("src"), "https://cdn.example/x.png");
+  // Base is injected once for references the walker cannot see (SVG <image href> etc.).
+  const baseEl = doc.head.querySelector("base");
+  assert.equal(baseEl.getAttribute("href"), base + "docs/");
+  await preparePrintDocument(doc, { base, docDir: "docs" }, 50);
+  assert.equal(doc.head.querySelectorAll("base").length, 1);
+
+  const plain = makeEl("img", doc);
+  plain.setAttribute("src", "a.png"); plain.complete = true;
+  doc.documentElement.appendChild(plain);
+  await preparePrintDocument(doc, null, 50);
+  assert.equal(plain.getAttribute("src"), "a.png");
 });
