@@ -23,6 +23,7 @@ import {
   type ProviderConfig,
   type WICounts,
   type WorkItemCreateInput,
+  type WorkItemFieldSpec,
   type WorkItemFilter,
   type WorkItemPatch,
 } from "../../server/contract.ts";
@@ -444,6 +445,61 @@ async function resolveLabelIds(cfg: ProviderConfig, projectId: string, names: st
   return ids;
 }
 
+/** The platform's create form: real types, the priority candidates and the required fields. */
+export async function createFields(
+  cfg: ProviderConfig,
+  scope: ForgeWorkItemScope,
+  http = httpFor(cfg),
+): Promise<WorkItemFieldSpec[]> {
+  const typesRaw = await http.json<unknown>(`${yxBase(cfg)}/projects/${encodeURIComponent(scope.id)}/workitemTypes`);
+  const types = asArray<Record<string, unknown>>(typesRaw);
+  const typeOptions = types
+    .filter((row) => row.id)
+    .map((row) => ({ value: String(row.id), label: String(row.name || row.nameEn || row.id) }));
+  const defaultType = types.find((row) => row.defaultType === true) || types[0];
+  const typeId = String(defaultType?.id || "");
+  const priorityOptions: Array<{ value: string; label: string }> = [];
+  const requiredFields: WorkItemFieldSpec[] = [];
+  if (typeId) {
+    const fields = await fieldConfigOf(cfg, scope.id, typeId, http);
+    const isPriority = (field: Record<string, unknown>): boolean =>
+      /priority|优先级/i.test(String(field.name || "")) || String(field.id || "") === "priority";
+    const priority = fields.find(isPriority);
+    for (const option of Array.isArray(priority?.options) ? (priority!.options as Array<Record<string, unknown>>) : []) {
+      const value = String(option.displayValue || option.value || option.id || "");
+      if (value) priorityOptions.push({ value, label: value });
+    }
+    // Required fields the create call can actually carry (priority has its own key).
+    for (const field of fields) {
+      if (String(field.required) !== "true" || isPriority(field) || !field.id) continue;
+      const name = String(field.name || field.id);
+      if (/assigned|指派|负责人/i.test(name)) continue;
+      const options = Array.isArray(field.options)
+        ? (field.options as Array<Record<string, unknown>>)
+            .map((option) => ({ value: String(option.displayValue || option.value || option.id || ""), label: String(option.displayValue || option.value || option.id || "") }))
+            .filter((option) => option.value)
+        : undefined;
+      requiredFields.push({
+        key: `field:${String(field.id)}`,
+        label: name,
+        kind: options?.length ? "select" : "text",
+        required: true,
+        ...(options?.length ? { options } : {}),
+      });
+    }
+  }
+  return [
+    { key: "title", label: "Title", kind: "text", required: true },
+    { key: "description", label: "Description", kind: "textarea" },
+    ...(typeOptions.length ? [{ key: "type", label: "Type", kind: "select" as const, options: typeOptions }] : []),
+    ...(priorityOptions.length ? [{ key: "priority", label: "Priority", kind: "select" as const, options: priorityOptions }] : []),
+    { key: "assignees", label: "Assignee", kind: "user" },
+    { key: "labels", label: "Labels", kind: "text" },
+    { key: "parentId", label: "Parent", kind: "text" },
+    ...requiredFields,
+  ];
+}
+
 export async function createWorkItem(
   cfg: ProviderConfig,
   scope: ForgeWorkItemScope,
@@ -452,8 +508,17 @@ export async function createWorkItem(
 ): Promise<ForgeWorkItem> {
   const title = input.title?.trim();
   if (!title) throw new ForgeHttpError("title is required", { status: 400, code: "bad_request" });
-  const category = input.type?.trim() || "Req";
-  const typeId = await resolveWorkitemTypeId(cfg, scope.id, category, http);
+  const requestedType = input.type?.trim() || "Req";
+  // The create form lists real type ids; a bare category ("Req") is still accepted.
+  const typeId = YX_ID.test(requestedType)
+    ? requestedType
+    : await resolveWorkitemTypeId(cfg, scope.id, requestedType, http);
+  const customFieldValues: Record<string, unknown> = {};
+  if (input.priority !== undefined) customFieldValues.priority = await resolvePriorityId(cfg, scope.id, typeId, input.priority, http);
+  // Extra required fields the create form rendered carry their own ids ("field:<id>").
+  for (const [key, value] of Object.entries(input.fields || {})) {
+    if (key.startsWith("field:") && value !== "") customFieldValues[key.slice("field:".length)] = value;
+  }
   const me = await getUser(cfg, http);
   const assignedTo = input.assignees?.length ? await resolveUserId(cfg, input.assignees[0], http) : me.id;
   if (!assignedTo) throw new ForgeHttpError("cannot resolve an assignee (userId) for this account", { status: 400, code: "bad_request" });
@@ -467,7 +532,7 @@ export async function createWorkItem(
       ...(input.description !== undefined ? { description: input.description, formatType: "MARKDOWN" } : {}),
       ...(input.parentId ? { parentId: input.parentId } : {}),
       ...(input.labels?.length ? { labels: await resolveLabelIds(cfg, scope.id, input.labels, http) } : {}),
-      ...(input.priority !== undefined ? { customFieldValues: { priority: await resolvePriorityId(cfg, scope.id, typeId, input.priority, http) } } : {}),
+      ...(Object.keys(customFieldValues).length ? { customFieldValues } : {}),
     },
   });
   const id = String(created.id || "");
