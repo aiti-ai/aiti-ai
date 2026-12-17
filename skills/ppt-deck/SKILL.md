@@ -1,0 +1,164 @@
+---
+name: ppt-deck
+title: Build an HTML presentation deck and export it to PPTX / 用 HTML 做演示并导出 PPTX
+description: Author a 16:9 HTML slide deck (1920x1080 .slide sections) and convert it to PowerPoint. Use when the user asks for a PPT/PPTX/slides/deck/keynote. The toolkit validates structure, renders preview PNGs, and exports either an editable PPTX (native text/shapes/tables via dom-to-pptx) or a pixel-perfect image PPTX. 当用户要 PPT / 幻灯片 / 演示文稿时使用：先写 HTML 演示，再导出可编辑或图片版 PPTX。
+---
+
+# ppt-deck · HTML slides → PPTX
+
+Write the deck as **plain HTML/CSS**, then convert. The converter measures the
+rendered DOM, so the browser layout is the source of truth.
+
+## When to use
+
+- The user asks for a PPT / PPTX / slide deck / presentation / keynote.
+- The user wants an existing HTML page or report turned into slides.
+- The user wants to edit a generated deck later (editable mode) or only present
+  it (image mode).
+
+## Output contract
+
+One self-contained HTML file:
+
+```html
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif; }
+    .slide {
+      width: 1920px; height: 1080px;       /* fixed px, 16:9 */
+      position: relative;                  /* required */
+      overflow: hidden;                    /* required */
+      background: #fff;
+      padding: 100px 120px;
+    }
+  </style>
+</head>
+<body>
+  <section class="slide" data-pptx-notes="Presenter notes for slide 1">
+    ...
+  </section>
+  <section class="slide">...</section>
+</body>
+</html>
+```
+
+Rules:
+
+1. Every slide is one `.slide` element, exactly `1920x1080` px (or the size the
+   caller asked for). No shared wrapper that transforms the slides.
+2. `position: relative; overflow: hidden;` on every `.slide`.
+3. Put text in real text elements (`h1`–`h6`, `p`, `li`, `td`, `span` inside them).
+4. Use fixed px for layout. Avoid `vw/vh/vmin/vmax` and `transform: translate/scale/skew`.
+5. Keep one idea per slide; 15 words per text block is a good ceiling.
+6. Use `data-pptx-notes="..."` on `.slide` for speaker notes.
+7. Every custom `font-family` needs a web-safe fallback (`Arial, sans-serif`).
+8. Images: `https://...` (CORS-enabled) or `data:image/...;base64,...` for
+   portability. The CLI can also read local relative paths (verified), but the
+   pi-web extension receives HTML text only, so local files do not resolve there.
+9. Prefer `flex`/`grid` for layout; the converter only cares about final rects.
+10. No `position: fixed/sticky`, no `backdrop-filter`, `clip-path`, `mix-blend-mode`,
+    `conic-gradient`, inset shadows, or inline `animation`/`transition`.
+
+Full supported/degraded/blocked list: `references/conversion-whitelist.md`.
+Layout recipes: `references/design-guide.md`.
+
+## Project file
+
+A deck project is one visible `*.ppt.html` file in the workspace (the same
+marker-file idea Video Studio uses for `scene.json`). In pi-web, opening a
+`*.ppt.html` file goes straight to the aiti-ppt preview/editor, which saves back
+to the same file and follows external edits over `fs.watch` + SSE. Nothing is
+written to hidden `.pi/...` directories.
+
+The AI hand-off uses that file too: the extension saves the current deck as
+`<name>.ppt.html` in the CWD and tells the chat agent to edit it.
+
+## Commands (run from this skill directory)
+
+```bash
+# 0. import an existing PPTX back into editable HTML (round trip)
+node scripts/import.mjs deck.pptx -o deck.html
+
+# 0b. narration embedded in the deck (generate / inspect / set a slide duration)
+node scripts/narration.mjs deck.html --generate --write
+node scripts/narration.mjs deck.html --json
+node scripts/narration.mjs deck.html --set-duration 2=12s
+
+# 1. structural lint (overflow / out-of-bounds / tiny text / unsupported tags)
+node scripts/validate.mjs deck.html
+
+# 2. preview every slide as PNG
+node scripts/preview.mjs deck.html --out /tmp/deck-preview
+
+# 3. editable PPTX (default) - native text, shapes, tables
+node scripts/export.mjs deck.html -o deck.pptx
+
+# 4. high-fidelity image PPTX - one screenshot per slide, not editable
+node scripts/export.mjs deck.html --image -o deck-image.pptx
+
+# 5. apply an existing PowerPoint template (editable mode)
+node scripts/export.mjs deck.html -o deck.pptx --template corp.pptx --base-layout "Title Slide"
+
+# 6. full self-test on the bundled demo
+node scripts/smoke.mjs
+
+# 7. render an MP4 through Video Studio (the only video backend)
+node scripts/video.mjs deck.html --out deck.mp4 --vs-cli <video-studio>/cli/aiti-video-studio.mjs
+
+# 8. publish an interactive static site (GitHub Pages / EdgeOne adapters)
+node scripts/publish.mjs deck.html --out publish-demo --target local
+node scripts/publish.mjs deck.html --target github-pages          # prints git commands
+node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>   # explicit consent
+node scripts/publish.mjs deck.html --target edgeone --deploy        # needs edgeone login
+```
+
+`import.mjs` uses the existing `@jvmr/pptx-to-html` renderer (no OOXML parsing
+of our own) and writes a deck at the PPTX native size (usually 960x540).
+`export.mjs` and `validate.mjs` measure the first `.slide`, so they adapt to that
+size automatically and a PPTX -> HTML -> PPTX round trip keeps the original
+10 x 5.625in slide size.
+
+`export.mjs` prints a summary (`slides / text runs / pictures / tables / media
+size / duration`) and exits non-zero when the output is empty or has no editable
+text. Dimensions are inches: `--width 10 --height 5.625` = 16:9.
+
+## Choosing the mode
+
+| Need | Mode |
+|---|---|
+| User will edit, restyle, or reuse the content in PowerPoint | editable (default) |
+| Pixel-perfect visuals, complex CSS, gradients, charts-as-CSS | `--image` |
+| Corporate master/logo/footer | editable + `--template` |
+
+Editable mode is a best-effort reconstruction: full-slide gradient backgrounds
+may be rasterized, local fonts are not embedded, and one list usually becomes one
+text box. Run `preview.mjs` and compare before delivering.
+
+## Narration (embedded, invisible while presenting)
+
+Narration lives in the deck itself, after the slides:
+
+```html
+<script type="application/json" id="aiti-ppt-narration">
+{ "version": 1, "voice": "zh-CN-XiaoxiaoNeural", "rate": 1,
+  "slides": [ { "text": "大家好。[[pause 1.5]]今天讲三件事。", "durationMs": 12000,
+                "audio": "deck.ppt.assets/narration-1.mp3", "subtitle": "ASR text" } ] }
+</script>
+```
+
+- break points: `[[pause 1.5]]` (seconds), `[[pause 800ms]]`, bare `[[pause]]` = 1s;
+- `durationMs`: total on-screen time for that slide (0 = fit to speech);
+- `audio`: optional recorded voice, `subtitle`: optional subtitle text;
+- never rendered into the slide - presentation and published pages do not show it.
+
+## Quality loop
+
+1. Draft HTML.
+2. `validate.mjs` → fix overflow / out-of-bounds / small text.
+3. `preview.mjs` → look at every PNG.
+4. `export.mjs` → check the summary; open the PPTX once if possible.
+5. Deliver the HTML **and** the PPTX; mention which mode was used.

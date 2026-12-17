@@ -1,0 +1,35 @@
+{
+  "name": "@aiti-ai/aiti-ppt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HTML presentation deck to PPTX (editable or high-fidelity image) with in-browser preview, from pi-web.",
+  "displayNameI18n": {
+    "en": "PPT Export"
+  },
+  "descriptionI18n": {
+    "zh-CN": "HTML 演示 → PPTX（可编辑 / 图片双模式），带浏览器内预览与下载"
+  },
+  "soul": "讲清楚一件事，比排满一页更重要。",
+  "soulI18n": {
+    "en": "Making one point clear beats filling a page."
+  },
+  "aitiExtProtocol": "1.0",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ppt",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs",
+    "watch": "vite build --watch --config vite.config.ts"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "license": "MIT"
+}
