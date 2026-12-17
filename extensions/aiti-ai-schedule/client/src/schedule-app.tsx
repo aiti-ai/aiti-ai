@@ -1204,48 +1204,38 @@ function RunsPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-// ---------- Sent sessions (task → session; click opens it in the host) ----------
-function SessionsPanel({ taskKey, taskName, onClose }: { taskKey?: string; taskName?: string; onClose: () => void }) {
+// ---------- Sent sessions (task → session; inline expansion under the task card) ----------
+function SessionsPanel({ taskKey, onClose }: { taskKey?: string; onClose: () => void }) {
   const [sessions, setSessions] = useState<any[] | null>(null);
   useEffect(() => {
     fetch(API("/sessions?limit=300" + (taskKey ? "&taskId=" + encodeURIComponent(taskKey) : "")))
       .then((r) => r.json()).then((d) => setSessions(d.sessions || [])).catch(() => setSessions([]));
   }, [taskKey]);
   return (
-    <div style={{ position: "absolute", inset: 0, background: "var(--bg,#fff)", zIndex: 20, overflowY: "auto", padding: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <Ic size={13} paths={ICONS.chat} />
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("ses.title")}{taskName ? " · " + taskName : ""}</span>
-        </div>
+    <div style={{ marginTop: 8, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+        <Ic size={12} paths={ICONS.chat} />
+        <span style={{ fontSize: 12, fontWeight: 600 }}>{t("ses.title")}</span>
+        <span style={{ flex: 1 }} />
         <button onClick={onClose} aria-label={t("ui.close")} title={t("ui.close")}
-          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "2px 6px", flexShrink: 0 }}>✕</button>
+          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 13, lineHeight: 1, padding: "0 4px" }}>✕</button>
       </div>
       {sessions === null && <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("ui.loading")}</div>}
-      {sessions !== null && sessions.length === 0 && <div style={{ padding: "24px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>{t("ses.empty")}</div>}
+      {sessions !== null && sessions.length === 0 && <div style={{ padding: "8px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>{t("ses.empty")}</div>}
       {sessions !== null && sessions.length > 0 && (
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
-          <thead>
-            <tr>{[t("ses.th.time"), ...(taskKey ? [] : [t("ses.th.task")]), t("ses.th.status"), t("ses.th.session")].map((th) => (
-              <th key={th} style={{ textAlign: "left", padding: "4px 8px", borderBottom: "1px solid var(--border)", color: "var(--text-muted)" }}>{th}</th>
-            ))}</tr>
-          </thead>
-          <tbody>
-            {sessions.map((s) => (
-              <tr key={s.sessionId}>
-                <td style={tdStyle} title={s.at}>{new Date(s.at).toLocaleString()}</td>
-                {!taskKey && <td style={tdStyle}>{taskDisplayName(s.targetId, s.name)}</td>}
-                <td style={tdStyle}>{s.status || ""}</td>
-                <td style={tdStyle}>
-                  <button onClick={() => openSessionById(s.sessionId)} title={t("ses.open")}
-                    style={{ ...btnStyle("var(--bg-hover)", "var(--text)"), fontFamily: "monospace" }}>
-                    💬 {String(s.sessionId).slice(0, 14)}…
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div style={{ maxHeight: 260, overflowY: "auto" }}>
+          {sessions.map((s) => (
+            <div key={s.sessionId} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 8px", padding: "3px 0", borderBottom: "1px solid var(--border)", fontSize: 11.5 }}>
+              <span style={{ color: "var(--text-muted)", whiteSpace: "nowrap" }} title={new Date(s.at).toLocaleString()}>{fmtTime(new Date(s.at).getTime())}</span>
+              {!taskKey && <span style={{ whiteSpace: "nowrap" }}>{taskDisplayName(s.targetId, s.name)}</span>}
+              <span style={{ whiteSpace: "nowrap" }}>{s.status || ""}</span>
+              <button onClick={() => openSessionById(s.sessionId)} title={t("ses.open") + " · " + s.sessionId}
+                style={{ ...btnStyle("var(--bg-hover)", "var(--text)"), fontFamily: "monospace", flex: "1 1 auto", minWidth: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                💬 {String(s.sessionId).slice(0, 8)}…
+              </button>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -1264,7 +1254,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
   }, []);
   const [editing, setEditing] = useState<any | undefined>(initialEditing); // undefined=关 | null=新建 | object=预填/编辑
   const [showRuns, setShowRuns] = useState(false);
-  const [sessionsFor, setSessionsFor] = useState<null | { taskKey: string; taskName: string }>(null);
+  const [sessionsFor, setSessionsFor] = useState<string | null>(null);
   const [taskView, setTaskView] = useState<"active" | "paused" | "done">("active"); // list filter (active by default)
   const [config, setConfig] = useState<any>(null);
   const [refreshDone, setRefreshDone] = useState(false);
@@ -1465,7 +1455,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                         disabled={task.running}>{task.running ? "…" : t("dlg.run")}</button>
                       {/* no pause/enable on processed tasks: an exhausted plan has no future slot to resume */}
                       {isAi && !task.done && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
-                      {isAi && task.lastRunAt && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setSessionsFor({ taskKey: task.key, taskName: taskDisplayName(task.key, task.name) })}>{t("dlg.sessions")}</button>}
+                      {isAi && task.lastRunAt && <button style={sessionsFor === task.key ? btnStyle("var(--bg-hover)", "var(--text)") : btnStyle("transparent", "var(--text-muted)")} onClick={() => setSessionsFor((cur) => (cur === task.key ? null : task.key))}>{t("dlg.sessions")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing(task)}>{t("dlg.edit")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--danger, #ef4444)")} onClick={async () => { if (await uiConfirm({ message: t("dlg.delConfirm", { name: task.name }), danger: true })) act("/plans/" + task.id, "DELETE"); }}>{t("dlg.delete")}</button>}
                     </div>
@@ -1488,6 +1478,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                     {task.model && <span>{task.model}</span>}
                     {task.cwd && <span title={task.cwd}>📂 {task.cwd.split("/").slice(-1)[0] || task.cwd}</span>}
                   </div>
+                  {sessionsFor === task.key && <SessionsPanel taskKey={task.key} onClose={() => setSessionsFor(null)} />}
                 </div>
               );
                 })}
@@ -1496,7 +1487,6 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
           );
         })()}
         {showRuns && <RunsPanel onClose={() => setShowRuns(false)} />}
-        {sessionsFor && <SessionsPanel taskKey={sessionsFor.taskKey} taskName={sessionsFor.taskName} onClose={() => setSessionsFor(null)} />}
       </div>
 
       {/* 新建/编辑浮层（盖过弹窗本体） */}
