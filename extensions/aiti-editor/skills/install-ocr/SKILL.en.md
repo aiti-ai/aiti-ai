@@ -4,6 +4,24 @@ The user cannot see the text-recognition (OCR) button in the image viewer, or cl
 garbled Chinese — that means **the machine hosting the pi-web service has no usable OCR engine**. Your session shell
 runs on the same machine as the pi-web service, so just install it locally.
 
+## Fastest path: one-click auto-install (new)
+
+The extract-text button in the image viewer is now **always visible**: when OCR is missing, clicking it opens
+an install card; "Auto-install" runs the server-side installer, and on failure the UI automatically opens this skill
+in aiti-helper and sends you the error summary.
+
+You can call the same endpoint yourself (NDJSON progress stream; the last line is `{"type":"done","ok":...}`):
+
+```bash
+curl -N -X POST "{basePath}/api/extensions/aiti-editor/ocr/install" \
+  -H 'content-type: application/json' -d '{"confirm":true}'
+```
+
+It runs a fixed command table per platform (Linux: apt/dnf/yum/pacman/apk/zypper, escalating only through passwordless
+`sudo -n`; macOS: brew; Windows: winget), and when the Chinese language data is missing it downloads
+`chi_sim.traineddata` into a writable tessdata directory and sets `ocr.json.tessdataDir` (no root needed).
+If the endpoint still reports unavailable, fall back to the manual steps below.
+
 ## Steps
 
 1. **Probe the current state first** (`refresh=1` bypasses the 10-minute language-pack cache):

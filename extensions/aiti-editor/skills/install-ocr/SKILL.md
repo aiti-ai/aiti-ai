@@ -14,6 +14,21 @@ outputs:
 
 用户在图片预览里看不到「文」（识别文字）按钮，或点了识别结果为空 / 中文乱码 —— 说明 **pi-web 服务所在机器没有可用的 OCR 引擎**。你的会话 shell 与 pi-web 服务在同一台机器上，直接在本机装即可。
 
+## 最快路径：一键自动安装（本轮新增）
+
+图片预览工具条的「文」按钮现在**始终显示**：缺 OCR 时点击会弹出安装卡，点「自动安装」即走服务端一键安装；失败时界面会自动唤起本 skill 并把错误摘要发给你。
+
+也可手动调同一端点（NDJSON 进度流，最后一行是 `{"type":"done","ok":...}`）：
+
+```bash
+curl -N -X POST "{basePath}/api/extensions/aiti-editor/ocr/install" \
+  -H 'content-type: application/json' -d '{"confirm":true}'
+```
+
+它按平台执行固定命令表（Linux：apt/dnf/yum/pacman/apk/zypper，仅 `sudo -n` 免密可用时提权；macOS：brew；Windows：winget），
+并在缺中文语言包时把 `chi_sim.traineddata` 下到可写的 tessdata 目录、写 `ocr.json` 的 `tessdataDir`（不需要 root）。
+端点跑完仍不可用时，再按下面的步骤手动兜底。
+
 ## 步骤
 
 1. **先探测现状**（`refresh=1` 绕过 10 分钟语言包缓存）：
@@ -99,4 +114,5 @@ outputs:
 - 结果按图片内容哈希缓存在 `<cacheDir>/ocr/`，同一张图第二次是秒开；面板上的 ↻ 可忽略缓存重识别。
 - 剪贴板文本质量取决于引擎：中文词不加空格、拉丁词加空格、每行换行由扩展重建，**不需要**额外后处理。
 - 只装引擎不改代码：这是纯执行任务，结果用 text 报告，无需表单回填。
+- 验证口径统一为 `ocr/status?refresh=1`：`available: true` 且 `langs` 含 `chi_sim`（或 `provider: "mcp"`）。
 - 失败（网络/权限/磁盘）如实报告错误摘要与手动命令，不要声称成功；不要重启 pi-web 生产实例（需用户明确同意）。

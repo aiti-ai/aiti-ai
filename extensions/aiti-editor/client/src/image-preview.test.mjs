@@ -105,6 +105,21 @@ test("统一查看器：OCR 结果卡可收起（复制全文 / 退出选字都�
   assert.match(imageViewerSrc, /const ocrPanelTimerRef = useRef<any>\(null\)/);
 });
 
+test("统一查看器：OCR 按钮常显，缺失时自动安装 → 失败交给 AI", () => {
+  // The button is no longer gated by availability: a missing engine opens the install card.
+  assert.doesNotMatch(imageViewerSrc, /\{ocrAvailable \? tbtn\(/);
+  assert.match(imageViewerSrc, /!ocrAvailable \? t\(/);
+  assert.match(imageViewerSrc, /const \[ocrSetup, setOcrSetup\] = useState<OcrSetup>/);
+  assert.match(imageViewerSrc, /const done = await installOcr\(/);
+  assert.match(imageViewerSrc, /const st = await ocrStatus\(true\)/);
+  assert.match(imageViewerSrc, /void runOcr\(\);/); // install success finishes the user's intent
+  // Failure hands over to aiti-helper with the install-ocr skill, materializing it first.
+  assert.match(imageViewerSrc, /helperId: "install-ocr"/);
+  assert.match(imageViewerSrc, /await ensureMaterialized\("aiti-helper"\)/);
+  assert.match(imageViewerSrc, /autoSend: true/);
+  assert.match(imageViewerSrc, /helperAskedRef\.current = true/);
+});
+
 test("图片浮层：单例 + data-ext-float 契约（拖拽/小屏全屏/遮罩豁免/ESC）+ 统一查看器", () => {
   assert.match(messageViewerSrc, /import \{ ImageViewer \} from "\.\/image-viewer"/);
   assert.match(messageViewerSrc, /<ImageViewer\b/);

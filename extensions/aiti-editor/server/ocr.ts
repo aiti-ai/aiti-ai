@@ -112,13 +112,19 @@ export function tesseractBin(configDir?: string): string | null {
 }
 
 let langsCache: { at: number; langs: string[] } | null = null;
+/** Drop engine/language probes after an install changed the machine (PATH string unchanged). */
+export function invalidateOcrCaches(): void {
+  binCache = null;
+  langsCache = null;
+}
 /** Installed tessdata languages (cached; `refresh` re-probes). */
 export async function tesseractLangs(configDir?: string, refresh = false): Promise<string[]> {
   if (!refresh && langsCache && Date.now() - langsCache.at < LANGS_TTL_MS) return langsCache.langs;
   const bin = tesseractBin(configDir);
   if (!bin) return [];
+  const tessdataDir = readOcrConfig(configDir)?.tessdataDir;
   try {
-    const out = await execFileAsync(bin, ["--list-langs"], { timeoutMs: 15_000 });
+    const out = await execFileAsync(bin, tessdataDir ? ["--tessdata-dir", tessdataDir, "--list-langs"] : ["--list-langs"], { timeoutMs: 15_000 });
     const langs = out.split(/\r?\n/).map((s) => s.trim())
       .filter((s) => s && !/^list of available/i.test(s) && !s.includes(":"));
     langsCache = { at: Date.now(), langs };
@@ -230,8 +236,15 @@ async function writeCache(cacheDir: string, key: string, result: OcrResult): Pro
 
 // ── tesseract ───────────────────────────────────────────────────────────────
 
-async function runTesseract(bin: string, file: string, langs: string[]): Promise<{ width: number; height: number; words: OcrWord[] }> {
-  const out = await execFileAsync(bin, [file, "stdout", "-l", langs.join("+"), "--psm", "3", "tsv"], {
+async function runTesseract(bin: string, file: string, langs: string[], tessdataDir?: string): Promise<{ width: number; height: number; words: OcrWord[] }> {
+  const args = [file, "stdout", "-l", langs.join("+"), "--psm", "3"];
+  // A user-writable tessdata (auto-install fallback when the system dir is not writable)
+  // carries the language data; without the flag tesseract only sees its compiled default.
+  if (tessdataDir) args.push("--tessdata-dir", tessdataDir);
+  // Ask for TSV via -c instead of the `tsv` config file: config files live inside
+  // tessdata/configs, which the fallback directory does not carry.
+  args.push("-c", "tessedit_create_tsv=1");
+  const out = await execFileAsync(bin, args, {
     timeoutMs: OCR_TIMEOUT_MS,
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -380,7 +393,7 @@ export async function ocrImageBuffer(
   try {
     mkdirSync(tmpDir, { recursive: true });
     await writeFile(tmpFile, buf);
-    const { width, height, words } = await withSlot(() => runTesseract(bin, tmpFile, langs));
+    const { width, height, words } = await withSlot(() => runTesseract(bin, tmpFile, langs, cfg?.tessdataDir));
     const result: OcrResult = { ok: true, provider: "tesseract", width, height, words, langs, ms: Date.now() - started };
     await writeCache(cacheDir, key, result);
     return result;
@@ -413,7 +426,7 @@ export async function ocrImageFile(
   return ocrImageBuffer(cacheDir, configDir, await readFile(filePath), opts);
 }
 
-interface OcrConfig { provider?: string; langs?: string; bin?: string; mcp?: McpConfig }
+interface OcrConfig { provider?: string; langs?: string; bin?: string; tessdataDir?: string; mcp?: McpConfig }
 
 /** Optional per-install config; absent or malformed → tesseract defaults. */
 export function readOcrConfig(configDir: string): OcrConfig | null {
