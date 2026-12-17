@@ -48,6 +48,7 @@
     "./host-tools-allow": "./host-tools-allow.ts",
     "./ignore-semantics": "./ignore-semantics.ts",
     "./lazy-loading-metrics": "./lazy-loading-metrics.mjs",
+    "./list-nav": "./list-nav.ts",
     "./media-notes": "./media-notes.ts",
     "./new-session-cwd": "./new-session-cwd.ts",
     "./open-viewer-window": "./open-viewer-window.ts",
@@ -102,6 +103,7 @@
   },
   "devDependencies": {
     "@types/turndown": "^5.0.6",
+    "@xmldom/xmldom": "^0.9.12",
     "jszip": "^3.10.1",
     "mammoth": "^1.13.1",
     "turndown": "^7.2.5",
