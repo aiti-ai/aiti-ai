@@ -19,7 +19,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { dismissOnBack, type OverlayBackService } from "./overlay-back-client";
 import { DIRECTORY_PICKER_ATTR } from "./directory-picker-dom";
-import { PathBreadcrumb } from "./path-breadcrumb";
+import { PathBreadcrumb, type PathBreadcrumbHandle } from "./path-breadcrumb";
+import { draftPathNeedle, isAbsolutePath, isPathUnder } from "./path-crumbs";
+import { filterByNeedle, isListNavKey, nextListIndex } from "./list-nav";
 
 export interface DirectoryPickerHost {
   /** Base-path aware URL builder from the consuming extension's host-shim. */
@@ -134,6 +136,11 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderBusy, setNewFolderBusy] = useState(false);
   const [newFolderError, setNewFolderError] = useState<string | null>(null);
+  // Path bar edit mode: the draft filters the listing and the keyboard walks it.
+  const [draft, setDraft] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const pathHandleRef = useRef<PathBreadcrumbHandle | null>(null);
 
   const navigateTo = useCallback(async (directory?: string) => {
     setLoading(true);
@@ -160,6 +167,70 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
     setPortalTarget(document.body);
     void navigateTo(initialPath || undefined);
   }, [initialPath, navigateTo]);
+
+  // Every navigation leaves edit mode first: a stale draft over a new listing is a lie.
+  const goTo = useCallback((directory?: string) => {
+    pathHandleRef.current?.endEdit();
+    void navigateTo(directory);
+  }, [navigateTo]);
+
+  // Filter-as-you-type: the text after the current path narrows the listing below.
+  const needle = pathEditing ? draftPathNeedle(draft, currentPath) : "";
+  const visibleDrives = drives !== null ? filterByNeedle(drives, needle, (entry) => entry.name) : null;
+  const visibleDirectories = filterByNeedle(directories, needle, (entry) => entry.name);
+  const rows = visibleDrives !== null ? visibleDrives : visibleDirectories;
+  const activeRow = activeIndex >= 0 && activeIndex < rows.length ? rows[activeIndex] : null;
+
+  // A new needle re-arms the first match; an emptied filter drops the selection.
+  useEffect(() => {
+    if (!pathEditing) {
+      setActiveIndex(-1);
+      return;
+    }
+    setActiveIndex(needle && rows.length > 0 ? 0 : -1);
+  }, [needle, pathEditing, rows.length]);
+
+  // Keep the active row in view while ↑/↓ walk a long listing.
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    const active = listRef.current?.querySelector<HTMLElement>('[data-row-active="1"]');
+    active?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
+  /** Rows that fit the list viewport, for PageUp/PageDown (row height ~32px). */
+  const pageSize = () => Math.max(1, Math.floor((listRef.current?.clientHeight ?? 320) / 32));
+
+  const handlePathKey = (key: string): boolean => {
+    if (!isListNavKey(key) || rows.length === 0) return false;
+    setActiveIndex((index) => nextListIndex(index, rows.length, key, pageSize()));
+    return true;
+  };
+
+  /** Enter in the path bar: open the active row when the draft is a filter, otherwise
+   *  let the bar commit the typed path. A bare filter with no match stays put. */
+  const submitPathEdit = (text: string): boolean => {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    const jump = isAbsolutePath(trimmed) && !isPathUnder(trimmed, currentPath);
+    if (activeRow && !jump) {
+      goTo(activeRow.path);
+      return true;
+    }
+    return !isAbsolutePath(trimmed);
+  };
+
+  /** Blur/Enter may only commit something that can be a path, not a filter fragment. */
+  const canCommitPath = (text: string): boolean => {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    return isAbsolutePath(trimmed) || isPathUnder(trimmed, currentPath);
+  };
+
+  /** Cancel/close must not commit the draft on blur first. */
+  const cancelAndClose = () => {
+    pathHandleRef.current?.endEdit();
+    onCancel();
+  };
 
   const canSelect = Boolean(currentPath) && !busy && !loading && !pathEditing;
   const canNavigateUp = Boolean(parentDirectory) || isWindowsDriveRoot(currentPath);
@@ -223,7 +294,8 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
           </div>
           <button
             type="button"
-            onClick={onCancel}
+            onClick={cancelAndClose}
+            onMouseDown={(event) => event.preventDefault()}
             disabled={busy}
             title={t("i18n.close")}
             aria-label={t("i18n.close")}
@@ -234,7 +306,7 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, padding: "10px 14px", borderBottom: "1px solid var(--border)" }}>
-          <button className="directory-picker-back" type="button" onClick={() => void navigateTo(parentDirectory ?? undefined)} disabled={loading || !canNavigateUp} title={t("directoryPicker.goToParent")} aria-label={t("directoryPicker.goToParent")} style={{ width: 36, height: 36, padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-hover)", color: "var(--text-muted)", cursor: canNavigateUp ? "pointer" : "default", opacity: canNavigateUp ? 1 : 0.45 }}>
+          <button className="directory-picker-back" type="button" onClick={() => goTo(parentDirectory ?? undefined)} disabled={loading || !canNavigateUp} title={t("directoryPicker.goToParent")} aria-label={t("directoryPicker.goToParent")} style={{ width: 36, height: 36, padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-hover)", color: "var(--text-muted)", cursor: canNavigateUp ? "pointer" : "default", opacity: canNavigateUp ? 1 : 0.45 }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="m18 15-6-6-6 6" />
             </svg>
@@ -249,52 +321,61 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
             placeholder={t("directoryPicker.pathPlaceholder")}
             disabled={loading || busy}
             autoFocus
-            onNavigate={(path) => void navigateTo(path)}
+            onNavigate={goTo}
             onEditingChange={setPathEditing}
+            onDraftChange={setDraft}
+            onEditKeyDown={handlePathKey}
+            onEditSubmit={submitPathEdit}
+            canCommit={canCommitPath}
+            handleRef={pathHandleRef}
             style={{ flex: 1 }}
           />
         </div>
 
-        <div className="directory-picker-list" style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "8px 10px" }}>
+        <div ref={listRef} className="directory-picker-list" style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "8px 10px" }}>
           {loading ? (
             <div style={{ padding: 8, color: "var(--text-dim)", fontSize: 11 }}>{t("directoryPicker.loadingDirectories")}</div>
-          ) : drives !== null ? (
-            <>
-              {drives.length > 0 ? (
-                drives.map((drive) => (
-                  <button
-                    key={drive.path}
-                    className="directory-picker-entry"
-                    type="button"
-                    onClick={() => void navigateTo(drive.path)}
-                    title={drive.path}
-                    style={{ width: "100%", minHeight: 34, display: "flex", alignItems: "center", gap: 7, padding: "6px 8px", border: 0, borderRadius: 5, background: "none", color: "var(--text-muted)", cursor: "pointer", textAlign: "left", fontFamily: "var(--font-mono)", fontSize: 11 }}
-                  >
-                    <DriveIcon />
-                    <span>{drive.name}</span>
-                  </button>
-                ))
-              ) : (
-                <div style={{ padding: 8, color: "var(--text-dim)", fontSize: 11 }}>{t("directoryPicker.noDrives")}</div>
-              )}
-            </>
-          ) : directories.length > 0 ? (
-            directories.map((entry) => (
+          ) : visibleDrives !== null ? (
+            visibleDrives.length > 0 ? (
+              visibleDrives.map((drive, index) => (
+                <button
+                  key={drive.path}
+                  className="directory-picker-entry"
+                  type="button"
+                  data-row-active={index === activeIndex ? "1" : undefined}
+                  aria-current={index === activeIndex ? "true" : undefined}
+                  onMouseDown={pathEditing ? (event) => event.preventDefault() : undefined}
+                  onClick={() => goTo(drive.path)}
+                  title={drive.path}
+                  style={{ width: "100%", minHeight: 34, display: "flex", alignItems: "center", gap: 7, padding: "6px 8px", border: 0, borderRadius: 5, background: index === activeIndex ? "var(--bg-selected, rgba(79,142,247,0.14))" : "none", color: "var(--text-muted)", cursor: "pointer", textAlign: "left", fontFamily: "var(--font-mono)", fontSize: 11 }}
+                >
+                  <DriveIcon />
+                  <span>{drive.name}</span>
+                </button>
+              ))
+            ) : drives && drives.length === 0 ? (
+              <div style={{ padding: 8, color: "var(--text-dim)", fontSize: 11 }}>{t("directoryPicker.noDrives")}</div>
+            ) : null
+          ) : visibleDirectories.length > 0 ? (
+            visibleDirectories.map((entry, index) => (
               <button
                 key={entry.path}
                 className="directory-picker-entry"
                 type="button"
-                onClick={() => void navigateTo(entry.path)}
+                data-row-active={index === activeIndex ? "1" : undefined}
+                  aria-current={index === activeIndex ? "true" : undefined}
+                  onMouseDown={pathEditing ? (event) => event.preventDefault() : undefined}
+                onClick={() => goTo(entry.path)}
                 title={entry.path}
-                style={{ width: "100%", minHeight: 30, display: "flex", alignItems: "center", gap: 7, padding: "5px 8px", border: 0, borderRadius: 5, background: "none", color: "var(--text-muted)", cursor: "pointer", textAlign: "left", fontFamily: "var(--font-mono)", fontSize: 11 }}
+                style={{ width: "100%", minHeight: 30, display: "flex", alignItems: "center", gap: 7, padding: "5px 8px", border: 0, borderRadius: 5, background: index === activeIndex ? "var(--bg-selected, rgba(79,142,247,0.14))" : "none", color: "var(--text-muted)", cursor: "pointer", textAlign: "left", fontFamily: "var(--font-mono)", fontSize: 11 }}
               >
                 <FolderIcon />
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.name}</span>
               </button>
             ))
-          ) : (
+          ) : directories.length === 0 ? (
             <div style={{ padding: 8, color: "var(--text-dim)", fontSize: 11 }}>{t("directoryPicker.noSubdirectories")}</div>
-          )}
+          ) : null}
           {(loadError || error) && <div style={{ padding: "8px", color: "var(--danger, #dc2626)", fontSize: 11 }}>{loadError ?? error}</div>}
         </div>
 
@@ -355,7 +436,7 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
             {t("directoryPicker.newFolder")}
           </button>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginLeft: "auto" }}>
-            <button className="directory-picker-action" type="button" onClick={onCancel} disabled={busy} style={{ padding: "6px 14px", border: "1px solid var(--border)", borderRadius: 6, background: "none", color: "var(--text-muted)", cursor: busy ? "default" : "pointer", fontSize: 13 }}>{t("i18n.cancel")}</button>
+            <button className="directory-picker-action" type="button" onClick={cancelAndClose} onMouseDown={(event) => event.preventDefault()} disabled={busy} style={{ padding: "6px 14px", border: "1px solid var(--border)", borderRadius: 6, background: "none", color: "var(--text-muted)", cursor: busy ? "default" : "pointer", fontSize: 13 }}>{t("i18n.cancel")}</button>
             <button
               className="directory-picker-action"
               type="button"

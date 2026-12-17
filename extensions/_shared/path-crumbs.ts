@@ -100,3 +100,57 @@ export function parentOfPath(input: string): string | null {
   if (segments.length === 1) return root ? root.path : null;
   return segments[segments.length - 2].path;
 }
+
+/** Separators differ by platform; comparisons normalize them to "/". */
+function normalizeSlashes(value: string): string {
+  return value.replace(/\\/g, "/");
+}
+
+/** True when the text names a location (absolute, UNC, drive or shell "~" path)
+ *  rather than a bare filter fragment typed into the path bar. */
+export function isAbsolutePath(value: string): boolean {
+  const v = value.trim();
+  // "~" is shell notation, not absolute, but the picker's server expands it.
+  return v.startsWith("/") || v.startsWith("\\") || v.startsWith("~") || /^[a-zA-Z]:/.test(v);
+}
+
+/** True when `value` is `base` or lives below it (case-insensitive, separator-agnostic). */
+export function isPathUnder(value: string, base: string): boolean {
+  const v = normalizeSlashes(value).replace(/\/+$/, "").toLowerCase();
+  if (!v) return false;
+  const rawBase = normalizeSlashes(base);
+  const b = rawBase.replace(/\/+$/, "").toLowerCase();
+  // POSIX root normalizes to an empty string: everything absolute is under it.
+  if (!b) return rawBase.startsWith("/") ? v.startsWith("/") : false;
+  if (v === b) return true;
+  return v.startsWith(`${b}/`);
+}
+
+/**
+ * The needle the directory listing is filtered by while the path bar is edited.
+ *
+ * The draft is usually the current path with more text after it, so the text after
+ * the current path is the interesting part: "/a/work" in "/a" filters by "work",
+ * and so does "/awork" (typing appended without a separator, the touch flow).
+ * A draft that continues below the current path drills one level at a time
+ * ("/a/b/c" filters by "b"). Relative drafts drill from the listing the same way
+ * ("sub/dir" filters by "sub"); an absolute path elsewhere only lends its last
+ * segment, matching what a jump to it would land on.
+ */
+export function draftPathNeedle(draft: string, currentPath: string): string {
+  const d = normalizeSlashes(draft).replace(/\/+$/, "");
+  if (!d) return "";
+  const rawBase = normalizeSlashes(currentPath);
+  const trimmedBase = rawBase.replace(/\/+$/, "");
+  // POSIX root normalizes to "": keep it as "/" so "/home" still reads as a drill-down.
+  const base = trimmedBase === "" && rawBase.startsWith("/") ? "/" : trimmedBase;
+  if (base && d.toLowerCase().startsWith(base.toLowerCase())) {
+    const tail = d.slice(base.length).replace(/^\/+/, "");
+    if (!tail) return "";
+    return tail.split("/")[0] ?? "";
+  }
+  // Relative drafts drill down from the listing; absolute paths elsewhere lend their last segment.
+  if (!isAbsolutePath(d)) return d.split("/")[0] ?? "";
+  const parts = d.split("/");
+  return parts[parts.length - 1] ?? "";
+}

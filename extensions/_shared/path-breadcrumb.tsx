@@ -3,10 +3,16 @@
  *
  * - Display mode: every folder segment is a button (click = navigate to that level),
  *   the free space to their right is an "edit" hot area, and a copy button sits at the end.
- * - Edit mode: the same field becomes a text input, selected as a whole (copy/paste as
- *   usual). Enter commits, Escape reverts (and only reverts: it never bubbles out to close
- *   the dialog), blur commits as Explorer does. Alt+D / Ctrl+L / F2 / Enter or typing any
- *   printable character enters edit mode, so "open the picker and type a path" still works.
+ * - Edit mode: the same field becomes a text input. Enter commits, Escape reverts
+ *   (and only reverts: it never bubbles out to close the dialog), blur commits as
+ *   Explorer does. Alt+D / Ctrl+L / F2 / Enter or typing any printable character
+ *   enters edit mode, so "open the picker and type a path" still works.
+ *   On a pointer-less (touch) screen a tap puts the caret at the end instead of
+ *   selecting everything, and a seeded edit (type-to-edit) always keeps the caret
+ *   after the seed so the next keystroke appends rather than replaces.
+ * - Edit hooks: consumers may watch the draft (to filter a listing), claim keys
+ *   (list navigation), decide Enter (open the active suggestion), and gate what
+ *   blur/Enter is allowed to commit (a filter fragment is not a path).
  *
  * Pure split logic lives in ./path-crumbs.ts (unit tested); this file is presentation plus
  * focus/commit plumbing. Consumers: directory pickers that want the bar (directory-picker).
@@ -36,7 +42,25 @@ export interface PathBreadcrumbProps {
   onNavigate: (path: string) => void;
   /** Lets the dialog disable its own actions while the field is being edited. */
   onEditingChange?: (editing: boolean) => void;
+  /** Edit-mode draft updates: the text when editing starts or changes, "" when it ends. */
+  onDraftChange?: (draft: string) => void;
+  /** Edit-mode keys the consumer may claim first (list navigation). Return true when consumed. */
+  onEditKeyDown?: (key: string, event: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => boolean;
+  /** Edit-mode Enter: return true when the consumer handled it (the bar then leaves edit
+   *  mode without navigating). Otherwise the draft is committed as a path. */
+  onEditSubmit?: (draft: string) => boolean;
+  /** Gate for navigating on Enter/blur: false keeps a filter fragment from becoming a path. */
+  canCommit?: (draft: string) => boolean;
+  /** Filled with an imperative handle. A plain ref object (not `ref`) because the extension
+   *  hook shim does not export useImperativeHandle. */
+  handleRef?: { current: PathBreadcrumbHandle | null };
   style?: CSSProperties;
+}
+
+/** What a consumer can ask the bar to do from outside (suggestion rows, dialogs). */
+export interface PathBreadcrumbHandle {
+  /** Leave edit mode without navigating. */
+  endEdit: () => void;
 }
 
 const BOX: CSSProperties = {
@@ -131,6 +155,15 @@ async function writeClipboard(text: string): Promise<boolean> {
   }
 }
 
+/** Touch (or pen-only) screens: a tap should place a caret, not select everything. */
+function prefersCaretAtEnd(): boolean {
+  try {
+    return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
+}
+
 export function PathBreadcrumb(props: PathBreadcrumbProps) {
   const { value, disabled = false, onNavigate } = props;
   const [editing, setEditingState] = useState(false);
@@ -140,6 +173,7 @@ export function PathBreadcrumb(props: PathBreadcrumbProps) {
   const hotRef = useRef<HTMLButtonElement | null>(null);
   const editingRef = useRef(false);
   const draftRef = useRef("");
+  const caretAtEndRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const propsRef = useRef(props);
@@ -153,34 +187,60 @@ export function PathBreadcrumb(props: PathBreadcrumbProps) {
 
   const enterEdit = useCallback((seed?: string) => {
     if (propsRef.current.disabled) return;
-    // A printable character replaces the whole path (the field's content is selected, as in
-    // Explorer's address bar); Enter/Alt+D/Ctrl+L/first click just select it all.
+    // A printable character starts the edit with that character; the caret must sit
+    // after it, or the next keystroke replaces it (select-all keeps one char).
+    // A touch tap also wants a caret, not a select-all that a tap cannot undo.
     const next = seed !== undefined ? seed : propsRef.current.value;
     draftRef.current = next;
     setDraft(next);
+    caretAtEndRef.current = seed !== undefined || prefersCaretAtEnd();
     setEditing(true);
+    propsRef.current.onDraftChange?.(next);
+  }, [setEditing]);
+
+  const leaveEdit = useCallback(() => {
+    if (!editingRef.current) return;
+    setEditing(false);
+    draftRef.current = "";
+    propsRef.current.onDraftChange?.("");
   }, [setEditing]);
 
   const commitEdit = useCallback(() => {
     if (!editingRef.current) return;
     const next = draftRef.current.trim();
-    setEditing(false);
-    if (next && next !== propsRef.current.value) propsRef.current.onNavigate(next);
-  }, [setEditing]);
+    const mayCommit = propsRef.current.canCommit ? propsRef.current.canCommit(next) : true;
+    leaveEdit();
+    if (next && mayCommit && next !== propsRef.current.value) propsRef.current.onNavigate(next);
+  }, [leaveEdit]);
 
   const cancelEdit = useCallback(() => {
     if (!editingRef.current) return;
-    setEditing(false);
-  }, [setEditing]);
+    leaveEdit();
+  }, [leaveEdit]);
 
-  // Focus and select the whole path once the input exists (Explorer: the address bar
-  // content is selected, so typing replaces it and Ctrl+C copies it).
+  // Imperative handle as a plain ref object: the extension hook shim has no
+  // useImperativeHandle, and consumers only need "leave edit mode".
+  useEffect(() => {
+    const target = props.handleRef;
+    if (!target) return;
+    target.current = { endEdit: leaveEdit };
+    return () => { target.current = null; };
+  }, [props.handleRef, leaveEdit]);
+
+  // Focus once the input exists. Desktop explorer behavior selects the whole path;
+  // touch and seeded edits place the caret at the end instead.
   useEffect(() => {
     if (!editing) return;
     const field = inputRef.current;
     if (!field) return;
     field.focus();
-    field.select();
+    if (caretAtEndRef.current) {
+      const end = field.value.length;
+      try { field.setSelectionRange(end, end); } catch { /* input types without a selection */ }
+      field.scrollLeft = field.scrollWidth;
+    } else {
+      field.select();
+    }
   }, [editing]);
 
   useEffect(() => {
@@ -269,12 +329,29 @@ export function PathBreadcrumb(props: PathBreadcrumbProps) {
           onChange={(event) => {
             draftRef.current = event.target.value;
             setDraft(event.target.value);
+            propsRef.current.onDraftChange?.(event.target.value);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            // Consumer first: list navigation (arrows / page / home / end) claims its keys.
+            const claimed = propsRef.current.onEditKeyDown?.(event.key, {
+              shiftKey: event.shiftKey,
+              altKey: event.altKey,
+              ctrlKey: event.ctrlKey,
+              metaKey: event.metaKey,
+            });
+            if (claimed) {
+              event.preventDefault();
+              return;
+            }
             if (event.key === "Enter") {
               event.preventDefault();
               event.stopPropagation();
+              // A consumer that opened the active suggestion has already navigated.
+              if (propsRef.current.onEditSubmit?.(draftRef.current) === true) {
+                leaveEdit();
+                return;
+              }
               commitEdit();
               return;
             }

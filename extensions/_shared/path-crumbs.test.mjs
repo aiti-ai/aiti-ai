@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parentOfPath, splitPathSegments } from "./path-crumbs.ts";
+import { draftPathNeedle, isAbsolutePath, isPathUnder, parentOfPath, splitPathSegments } from "./path-crumbs.ts";
 
 test("POSIX absolute path: root plus cumulative segments", () => {
   assert.deepEqual(splitPathSegments("/home/alice/projects"), {
@@ -88,4 +88,44 @@ test("parentOfPath: one level up, never above a filesystem root", () => {
   assert.equal(parentOfPath("\\\\server\\share\\a"), "\\\\server\\share");
   assert.equal(parentOfPath("\\\\server\\share"), null);
   assert.equal(parentOfPath(""), null);
+});
+
+test("draftPathNeedle: text after the current path filters the listing", () => {
+  assert.equal(draftPathNeedle("", "/home/demo"), "");
+  assert.equal(draftPathNeedle("/home/demo", "/home/demo"), "");
+  assert.equal(draftPathNeedle("/home/demo/work", "/home/demo"), "work");
+  assert.equal(draftPathNeedle("/home/demo/work/x", "/home/demo"), "work");
+  // Touch flow: typing at the end of the current path without a separator.
+  assert.equal(draftPathNeedle("/home/demoait", "/home/demo"), "ait");
+  // Relative drafts drill from the listing; absolute paths elsewhere lend their last segment.
+  assert.equal(draftPathNeedle("ait", "/home/demo"), "ait");
+  assert.equal(draftPathNeedle("sub/dir", "/home/demo"), "sub");
+  assert.equal(draftPathNeedle("/tmp/foo", "/home/demo"), "foo");
+  // POSIX root and Windows drive root still count as the base.
+  assert.equal(draftPathNeedle("/home/demo", "/"), "home");
+  assert.equal(draftPathNeedle("C:\\Users\\me", "C:\\"), "Users");
+  assert.equal(draftPathNeedle("C:/Users/me/x", "C:\\Users"), "me");
+  // Trailing separators mean "no needle yet".
+  assert.equal(draftPathNeedle("/home/demo/", "/home/demo"), "");
+});
+
+test("isAbsolutePath: locations vs bare filter fragments", () => {
+  assert.equal(isAbsolutePath("/tmp"), true);
+  assert.equal(isAbsolutePath("~/.pi"), true);
+  assert.equal(isAbsolutePath("C:\\Users"), true);
+  assert.equal(isAbsolutePath("\\\\server\\share"), true);
+  assert.equal(isAbsolutePath("ait"), false);
+  assert.equal(isAbsolutePath("sub/dir"), false);
+  assert.equal(isAbsolutePath(""), false);
+});
+
+test("isPathUnder: base itself or below it, never a lexical sibling", () => {
+  assert.equal(isPathUnder("/home/demo/a", "/home/demo"), true);
+  assert.equal(isPathUnder("/home/demo", "/home/demo"), true);
+  assert.equal(isPathUnder("/home/demoy", "/home/demo"), false);
+  assert.equal(isPathUnder("/home/demo", "/"), true);
+  assert.equal(isPathUnder("C:\\Users\\me", "C:"), true);
+  assert.equal(isPathUnder("D:\\x", "C:"), false);
+  assert.equal(isPathUnder("/HOME/Demo", "/home/demo"), true);
+  assert.equal(isPathUnder("", "/home"), false);
 });
