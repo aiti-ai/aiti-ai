@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiUrl, t, getLocale } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock";
-import { Btn, Input, Select, Section, S, FloatShell, toast } from "./ui";
+import { Btn, Input, Select, Section, S, FloatShell, TextArea, toast } from "./ui";
 import { currentSession, getBinding, unbindItems, bindPicked, resolveRule, saveRule, previewCommit, hookInstall, hookUninstall, hookInstallMany, hookUninstallMany, loadProjectSettings, type SessionBinding, type CommitRule, type ResolvedRuleInfo } from "./session-binding";
 import { commitTemplateVars, expandCommitTemplate, exampleCommitMessage, SAMPLE_POLICY_ITEM, type PolicyItem } from "../../../_shared/commit-policy";
 import { openWorkItem } from "./detail";
@@ -196,6 +196,11 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
 
   const save = async (): Promise<void> => {
     if (!rule) return;
+    if (!scopeKey) {
+      // Without a scope the server can only answer 400 "scope is required"; say it here.
+      setSaveErr(t("ch.rule.noScope"));
+      return;
+    }
     setBusy(true);
     setSaveErr("");
     try {
@@ -232,10 +237,12 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
   const boundItems: PolicyItem[] = (resolved?.items || []).filter((i) => i && i.ref);
   const sampleItems: PolicyItem[] = boundItems.length ? boundItems : [SAMPLE_POLICY_ITEM];
 
-  /** Fill the test input + preview from the CURRENT (possibly unsaved) rule and the bound items. */
+  /** Fill the test input + preview from the CURRENT (possibly unsaved) rule and the bound items.
+   *  The full message goes in (the test box wraps), so layouts that put refs on their own
+   *  lines are visible; `inline` stays one line because the layout asks for it. */
   const generateExample = (): void => {
     const msg = exampleCommitMessage(rule, sampleItems);
-    setTestLine(msg.split("\n")[0]);
+    setTestLine(msg);
     setPreview(msg);
   };
 
@@ -260,7 +267,7 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
               { value: "workspace", label: t("ch.rule.scopeWorkspace") },
             ]}
           />
-          <span style={{ ...S.dim, fontSize: 10.5, fontFamily: "var(--font-mono)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{scopeKey}</span>
+          <span style={{ ...S.dim, fontSize: 10.5, fontFamily: "var(--font-mono)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{scopeKey || t("ch.rule.noScope")}</span>
         </div>
       </Section>
 
@@ -310,7 +317,7 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
         </div>
         <div style={rowStyle()}>
           <span style={{ width: 76, ...S.label }}>{t("ch.rule.layout")}</span>
-          <Select value={rule.layout} onChange={(v) => patch({ layout: v })} options={LAYOUTS.map((l) => ({ value: l, label: l }))} style={{ width: 110 }} />
+          <Select value={rule.layout} onChange={(v) => patch({ layout: v })} options={LAYOUTS.map((l) => ({ value: l, label: t(`ch.rule.layout.${l}`) }))} style={{ width: 130 }} />
           <span style={{ flex: 1 }} />
           {rule.layout === "trailer" ? (
             <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -323,8 +330,8 @@ export function RulePanel(p: { scopeCwd?: string; compact?: boolean }) {
           <span style={{ width: 76, ...S.label }}>{t("ch.rule.pattern")}</span>
           <Input value={rule.pattern} onChange={(v) => patch({ pattern: v })} style={{ flex: 1 }} placeholder={t("ch.rule.patternAuto")} />
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "2px 0 2px 84px" }}>
-          <Input value={testLine} onChange={setTestLine} placeholder={t("ch.rule.testPlaceholder")} style={{ flex: 1 }} />
+        <div style={{ display: "flex", gap: 6, alignItems: "flex-start", padding: "2px 0 2px 84px" }}>
+          <TextArea value={testLine} onChange={setTestLine} rows={2} placeholder={t("ch.rule.testPlaceholder")} style={{ flex: 1 }} />
           <span style={{ fontSize: 12, width: 16, textAlign: "center" }}>{patternHit === null ? "" : patternHit ? "✓" : "✗"}</span>
           <Btn small onClick={() => void runPreview()}>{t("ch.rule.previewBtn")}</Btn>
           <Btn small onClick={() => patch({ pattern: YUNXIAO_PATTERN })} title={t("ch.rule.yunxiaoFillTitle")}>{t("ch.rule.yunxiaoFill")}</Btn>

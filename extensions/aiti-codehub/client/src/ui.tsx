@@ -124,6 +124,26 @@ export function Input(p: {
   );
 }
 
+export function TextArea(p: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  rows?: number;
+  disabled?: boolean;
+  style?: Record<string, unknown>;
+}) {
+  return (
+    <textarea
+      value={p.value}
+      rows={p.rows ?? 2}
+      disabled={p.disabled}
+      placeholder={p.placeholder}
+      onChange={(e: any) => p.onChange(e.target.value)}
+      style={{ ...S.input, resize: "vertical", fontFamily: "var(--font-mono)", whiteSpace: "pre-wrap", ...(p.style || {}) }}
+    />
+  );
+}
+
 export function Select(p: {
   value: string;
   onChange: (v: string) => void;

@@ -99,6 +99,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
     /* ── commit rule + session binding (ch.rule.*) ── */
     "ch.rule.panelTitle": "Commit rule (work items)",
+    "ch.rule.noScope": "Open a session or pick a project first",
     "ch.rule.bindingTitle": "Work items of this session",
     "ch.rule.buttonTitle": "Bound work items ({count}) — click to manage",
     "ch.rule.buttonTitleStatic": "Bound work items",
@@ -135,6 +136,11 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.rule.preset.type": "Type prefix, e.g. Bug #42: Fix login timeout",
     "ch.rule.preset.paren": "Trailing-issue style, e.g. (#42) Fix login timeout",
     "ch.rule.layout": "Layout",
+    "ch.rule.layout.auto": "auto (by item count)",
+    "ch.rule.layout.inline": "inline (one line)",
+    "ch.rule.layout.lines": "lines (one per item)",
+    "ch.rule.layout.refs": "refs only",
+    "ch.rule.layout.trailer": "trailer (Refs:)",
     "ch.rule.trailerKey": "Trailer key",
     "ch.rule.pattern": "Pattern",
     "ch.rule.patternAuto": "Empty = platform-derived default",
@@ -776,6 +782,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
     /* ── commit rule + session binding (ch.rule.*) ── */
     "ch.rule.panelTitle": "提交规则（工作项）",
+    "ch.rule.noScope": "请先打开会话或选择项目",
     "ch.rule.bindingTitle": "本会话的工作项",
     "ch.rule.buttonTitle": "已绑定工作项（{count}）——点击管理",
     "ch.rule.buttonTitleStatic": "已绑定工作项",
@@ -812,6 +819,11 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.rule.preset.type": "类型前缀，例：Bug #42: 修复登录超时",
     "ch.rule.preset.paren": "尾部带 issue 风格，例：(#42) 修复登录超时",
     "ch.rule.layout": "布局",
+    "ch.rule.layout.auto": "自动（按工单数）",
+    "ch.rule.layout.inline": "内联（一行）",
+    "ch.rule.layout.lines": "每项一行",
+    "ch.rule.layout.refs": "仅引用",
+    "ch.rule.layout.trailer": "尾注（Refs:）",
     "ch.rule.trailerKey": "尾注键",
     "ch.rule.pattern": "首行正则",
     "ch.rule.patternAuto": "留空 = 按平台推导的默认正则",
@@ -1452,6 +1464,7 @@ export const UI_I18N: Record<string, Record<string, string>> = {
 
     /* ── commit rule + session binding (ch.rule.*, zh-TW) ── */
     "ch.rule.panelTitle": "提交規則（工作項）",
+    "ch.rule.noScope": "請先開啟會話或選擇項目",
     "ch.rule.bindingTitle": "本會話的工作項",
     "ch.rule.buttonTitle": "已綁定工作項（{count}）——點擊管理",
     "ch.rule.buttonTitleStatic": "已綁定工作項",
@@ -1488,6 +1501,11 @@ export const UI_I18N: Record<string, Record<string, string>> = {
     "ch.rule.preset.type": "類型前綴，例：Bug #42: 修復登入逾時",
     "ch.rule.preset.paren": "尾部帶 issue 風格，例：(#42) 修復登入逾時",
     "ch.rule.layout": "佈局",
+    "ch.rule.layout.auto": "自動（按工單數）",
+    "ch.rule.layout.inline": "內聯（一行）",
+    "ch.rule.layout.lines": "每項一行",
+    "ch.rule.layout.refs": "僅引用",
+    "ch.rule.layout.trailer": "尾註（Refs:）",
     "ch.rule.trailerKey": "尾註鍵",
     "ch.rule.pattern": "首行正則",
     "ch.rule.patternAuto": "留空 = 按平台推導的默認正則",

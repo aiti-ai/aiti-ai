@@ -4,7 +4,7 @@
  * current-session lookup (pi-web.session service → sessionId + cwd).
  * The binding snapshot is the offline source of truth for commits (§4.2).
  */
-import { apiUrl, extSvc } from "./host-shim";
+import { apiUrl, currentCwd, extSvc } from "./host-shim";
 import { notifyBindingChanged } from "./binding-events";
 import type { PickResult } from "./workitem-picker";
 
@@ -35,13 +35,16 @@ export interface CurrentSession {
   cwd: string;
 }
 
-/** The active session (empty strings when no session / old host). */
+/** The active session (empty sessionId when no session / old host).
+ *  cwd goes through currentCwd(): with no open session it still resolves the
+ *  staged new-session workspace (pi-web.newSession) or the page cwd, so the
+ *  commit-rule panel never posts an empty scope. */
 export function currentSession(): CurrentSession {
   try {
     const snap = extSvc<{ get?(): { sessionId?: string | null; session?: { cwd?: string } | null } }>("pi-web.session")?.get?.();
     return {
       sessionId: snap?.sessionId ? String(snap.sessionId) : "",
-      cwd: String(snap?.session?.cwd || ""),
+      cwd: currentCwd(),
     };
   } catch {
     return { sessionId: "", cwd: "" };
