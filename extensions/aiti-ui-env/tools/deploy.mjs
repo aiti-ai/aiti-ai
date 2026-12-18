@@ -55,7 +55,6 @@ for (const extDir of targets) {
 for (const [srcName, dstName] of [
   ["vnc-bridge.mjs", "vnc-bridge.mjs"],
   ["rdp-bridge.mjs", "rdp-bridge.mjs"],
-  ["win-vnc.mjs", "win-vnc.mjs"],
 ]) {
   const bridgeSrc = resolve(root, "lib", srcName);
   if (!existsSync(bridgeSrc)) { console.log("[deploy] skip " + srcName + "（不存在）"); continue; }
