@@ -1,0 +1,190 @@
+// Desktop app identity and update evaluation for the update center.
+//
+// The pi-web-desktop launcher starts the server with a few PI_WEB_DESKTOP_*
+// variables (its version, the shell's, the install form, the channel and the
+// pi-web floor it declares). A server not started that way has no desktop
+// identity and the update center simply does not show the desktop section.
+// Everything here is pure so the compat gates can be unit-tested.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isNewerStableVersion } from "@/lib/app-update";
+
+export type DesktopInstallMode = "repo" | "npm-global" | "bun-global" | "deb" | "appimage" | "nsis" | "dmg" | "unknown";
+
+export const DESKTOP_INSTALL_MODES: DesktopInstallMode[] = ["repo", "npm-global", "bun-global", "deb", "appimage", "nsis", "dmg", "unknown"];
+
+export interface DesktopIdentity {
+  /** The server was started by the pi-web-desktop launcher. */
+  present: boolean;
+  launcherVersion: string | null;
+  shellVersion: string | null;
+  installMode: DesktopInstallMode;
+  channel: string;
+  /** pi-web floor the launcher declares (`desktopCompat.piWeb` in its package.json). */
+  minPiWeb: string | null;
+}
+
+/** Read the identity the launcher injected into the server environment. */
+export function readDesktopIdentity(env: NodeJS.ProcessEnv = process.env): DesktopIdentity {
+  const text = (name: string) => (env[name] ?? "").trim();
+  const version = text("PI_WEB_DESKTOP_VERSION");
+  const installMode = text("PI_WEB_DESKTOP_INSTALL") as DesktopInstallMode;
+  return {
+    present: version !== "",
+    launcherVersion: version || null,
+    shellVersion: text("PI_WEB_DESKTOP_SHELL") || null,
+    installMode: DESKTOP_INSTALL_MODES.includes(installMode) ? installMode : "unknown",
+    channel: text("PI_WEB_DESKTOP_CHANNEL") || "stable",
+    minPiWeb: text("PI_WEB_DESKTOP_MIN_PIWEB") || null,
+  };
+}
+
+/** The desktop launcher floor this pi-web build declares, if any:
+ *  `desktopCompat.launcher` in the running package.json. */
+export function readPiWebMinDesktop(pkgDir = process.env.PI_WEB_PKG_DIR || process.cwd()): string | null {
+  try {
+    if (!existsSync(join(pkgDir, "package.json"))) return null;
+    const parsed = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as { desktopCompat?: { launcher?: string } };
+    return typeof parsed.desktopCompat?.launcher === "string" ? parsed.desktopCompat.launcher.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface DesktopManifestAsset { url?: string; sha256?: string }
+
+export interface DesktopManifestChannel {
+  launcher?: string;
+  shell?: string;
+  /** pi-web this desktop build needs. */
+  minPiWeb?: string;
+  assets?: Record<string, DesktopManifestAsset>;
+}
+
+export interface DesktopManifest {
+  channels?: Record<string, DesktopManifestChannel>;
+  notesUrl?: string;
+}
+
+/** aiti.pw/desktop.json, defensively. Null when it is not a manifest. */
+export function parseDesktopManifest(raw: unknown): DesktopManifest | null {
+  if (!raw || typeof raw !== "object") return null;
+  const source = raw as { channels?: unknown; notesUrl?: unknown };
+  const channels: Record<string, DesktopManifestChannel> = {};
+  if (source.channels && typeof source.channels === "object") {
+    for (const [name, value] of Object.entries(source.channels as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue;
+      const channel = value as Record<string, unknown>;
+      channels[name] = {
+        ...(typeof channel.launcher === "string" ? { launcher: channel.launcher } : {}),
+        ...(typeof channel.shell === "string" ? { shell: channel.shell } : {}),
+        ...(typeof channel.minPiWeb === "string" ? { minPiWeb: channel.minPiWeb } : {}),
+        ...(channel.assets && typeof channel.assets === "object" ? { assets: channel.assets as Record<string, DesktopManifestAsset> } : {}),
+      };
+    }
+  }
+  return { channels, ...(typeof source.notesUrl === "string" ? { notesUrl: source.notesUrl } : {}) };
+}
+
+export interface DesktopCompat {
+  /** This pi-web meets the floor the running desktop declares. */
+  piWebMeetsDesktopMin: boolean;
+  /** The running desktop meets the floor this pi-web build declares. */
+  desktopMeetsPiWebMin: boolean;
+  requiredDesktop: string | null;
+  requiredPiWeb: string | null;
+}
+
+export interface DesktopUpdateResponse {
+  supported: boolean;
+  reason?: string;
+  current: string | null;
+  latest: string | null;
+  updateAvailable: boolean;
+  shell: { current: string | null; latest: string | null; updateAvailable: boolean };
+  installMode: DesktopInstallMode | null;
+  channel: string;
+  /** Fixed verbs the UI may offer; never a free-form command. */
+  actions: string[];
+  notesUrl: string | null;
+  source: "manifest" | "unavailable" | "skipped";
+  compat: DesktopCompat | null;
+}
+
+export const DESKTOP_NOT_STARTED_REASON = "not-started-by-desktop";
+
+/** The version inside a floor like `>=0.22.0` / `^0.3.1` / `0.22.0`. */
+export function floorOf(range: string | null): string | null {
+  const match = /\d[\w.-]*/.exec(String(range ?? ""));
+  return match ? match[0] : null;
+}
+
+export function desktopNotStarted(): DesktopUpdateResponse {
+  return {
+    supported: false,
+    reason: DESKTOP_NOT_STARTED_REASON,
+    current: null,
+    latest: null,
+    updateAvailable: false,
+    shell: { current: null, latest: null, updateAvailable: false },
+    installMode: null,
+    channel: "stable",
+    actions: [],
+    notesUrl: null,
+    source: "skipped",
+    compat: null,
+  };
+}
+
+/**
+ * Decide what the update center should say about the desktop app.
+ *  - launcher/shell updates come from the channel the launcher runs (stable by default);
+ *  - two compat gates: the desktop's declared pi-web floor vs the running pi-web,
+ *    and this pi-web build's declared desktop floor vs the running launcher;
+ *  - a gate that fails orders the updates ("desktop first" / "pi-web first") and
+ *    the only verb offered in this iteration is `guide` (open the notes); staging
+ *    and applying desktop updates is a later step.
+ */
+export function evaluateDesktopUpdate({
+  identity,
+  manifest,
+  currentPiWeb,
+  piWebMinDesktop,
+  source,
+}: {
+  identity: DesktopIdentity;
+  manifest: DesktopManifest | null;
+  currentPiWeb: string;
+  piWebMinDesktop: string | null;
+  source: DesktopUpdateResponse["source"];
+}): DesktopUpdateResponse {
+  if (!identity.present) return desktopNotStarted();
+  const channel = manifest?.channels?.[identity.channel] ?? null;
+  const latestLauncher = channel?.launcher ?? null;
+  const latestShell = channel?.shell ?? null;
+  const updateAvailable = Boolean(identity.launcherVersion && latestLauncher && isNewerStableVersion(latestLauncher, identity.launcherVersion));
+  const shellUpdateAvailable = Boolean(identity.shellVersion && latestShell && isNewerStableVersion(latestShell, identity.shellVersion));
+
+  const piWebFloor = floorOf(identity.minPiWeb);
+  const desktopFloor = floorOf(piWebMinDesktop);
+  const piWebMeetsDesktopMin = !piWebFloor || !currentPiWeb || !isNewerStableVersion(piWebFloor, currentPiWeb);
+  const desktopMeetsPiWebMin = !desktopFloor || !identity.launcherVersion || !isNewerStableVersion(desktopFloor, identity.launcherVersion);
+  const compat: DesktopCompat = { piWebMeetsDesktopMin, desktopMeetsPiWebMin, requiredDesktop: piWebMinDesktop, requiredPiWeb: identity.minPiWeb };
+  // A desktop that must be updated first blocks its own update only when the
+  // gate is about pi-web; a pi-web that is too old for the desktop comes first.
+  const actions = updateAvailable || !piWebMeetsDesktopMin || !desktopMeetsPiWebMin ? ["guide"] : [];
+  return {
+    supported: true,
+    current: identity.launcherVersion,
+    latest: latestLauncher,
+    updateAvailable,
+    shell: { current: identity.shellVersion, latest: latestShell, updateAvailable: shellUpdateAvailable },
+    installMode: identity.installMode,
+    channel: identity.channel,
+    actions,
+    notesUrl: manifest?.notesUrl ?? null,
+    source,
+    compat,
+  };
+}

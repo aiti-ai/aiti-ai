@@ -43,6 +43,7 @@ import {
 } from "./install.mjs";
 import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus } from "./server.mjs";
 import { serverEnvironment } from "./server-env.mjs";
+import { desktopIdentity } from "./desktop-identity.mjs";
 import { openStatusWindow } from "./status-window.mjs";
 import { acquireInstance } from "./single-instance.mjs";
 import { autostartPath, autostartContent, installAutostart, uninstallAutostart, autostartStatus } from "./autostart.mjs";
@@ -393,7 +394,12 @@ async function startLocalServer(options, { port, stateFile, signal, abort = () =
   // Under Bun, pi-web still needs a real Node for its npm/npx lookups; look for
   // it where the runtime was found, not only on the session's PATH.
   const nodeBin = findOnPath("node", { env: withPathDirs(process.env, dirs) });
-  const env = serverEnvironment(process.env, { runtime, nodeBin, pathDirs: dirs });
+  const env = serverEnvironment(process.env, {
+    runtime,
+    nodeBin,
+    pathDirs: dirs,
+    desktop: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
+  });
   const logFile = options.log ?? logFileIn(dirname(stateFile), port);
   const waitMs = (needNumber(options, "wait") ?? 60) * 1000;
   return ensureServer({
