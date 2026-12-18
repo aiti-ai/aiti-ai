@@ -228,6 +228,9 @@ const CAPABILITY_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title
   });
   await call("menuNew", async () => typeof (await api.menu.Menu.new({ items: [] })));
   await call("trayNew", async () => typeof (await api.tray.TrayIcon.new({ id: "capability-probe" })));
+  await call("trayGet", async () => typeof (await api.tray.TrayIcon.getById("capability-probe")));
+  await call("osHostname", () => api.core.invoke("plugin:os|hostname"));
+  await call("osPlatform", () => (window.__TAURI_OS_PLUGIN_INTERNALS__ || {}).platform);
   report.modules.dialog = typeof (api.dialog && api.dialog.open);
   await fetch("/report?payload=" + encodeURIComponent(JSON.stringify(report))).catch(() => {});
 })();
@@ -413,10 +416,30 @@ test("loopback pages get the full page-control capability", { skip: guiSkip }, a
     assert.equal(report.calls.imagePng, "1x1");
     assert.equal(report.calls.menuNew, "object");
     assert.equal(report.calls.trayNew, "object");
+    assert.equal(report.calls.trayGet, "object");
+    assert.match(report.calls.osHostname, /\S/);
+    assert.match(report.calls.osPlatform, /\S/);
     assert.equal(report.modules.dialog, "function");
   } finally {
     await widget.close();
     await page.close();
+  }
+});
+
+test("close-to-tray hides the window and keeps the process alive", { skip: guiSkip }, async () => {
+  const widget = startWidget([
+    "--html", join(fixture, "index.html"),
+    "--tray", "true", "--close-to-tray", "true",
+    "--title", "WIDGET-HIDE",
+  ]);
+  try {
+    await widget.wait((event) => event.t === "ready", "ready");
+    widget.child.stdin.write('{"cmd":"close"}\n');
+    await widget.wait((event) => event.t === "hidden", "hidden");
+    assert.equal(widget.child.exitCode, null, "process must stay alive while hidden");
+  } finally {
+    widget.child.kill("SIGKILL");
+    await widget.closed;
   }
 });
 

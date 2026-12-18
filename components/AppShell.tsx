@@ -11,6 +11,7 @@ import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
 import { fmtMoney, fmtMoneySmall, fxNote, useMoneySynced } from "@/lib/money";
 import { homeDirService } from "@/lib/home-dir";
 import { initWidgetTray } from "@/lib/widget-tray";
+import { initDesktopHost } from "@/lib/desktop-host";
 
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { PiWebTitle } from "./PiWebTitle.tsx";
@@ -512,6 +513,7 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
   // ordinary browsers). Idempotent, never throws into React.
   useEffect(() => {
     void initWidgetTray();
+    void initDesktopHost();
   }, []);
   const router = useRouter();
   const searchParams = useSearchParams();

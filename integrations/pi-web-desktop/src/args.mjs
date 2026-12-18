@@ -47,7 +47,13 @@ export function buildWidgetArgs({ target, options = {}, iconPath }) {
   } else {
     args.push("--icon", options.icon ?? iconPath ?? defaultIconPath());
   }
-  args.push(...trayFlag(options.tray ?? "auto", target));
+  if (options.closeToTray) {
+    // Hiding on close only makes sense with a tray to come back from. Force the
+    // shell tray; the pi-web page tray yields when it sees the shell's.
+    args.push("--tray", "true", "--close-to-tray", "true");
+  } else {
+    args.push(...trayFlag(options.tray ?? "auto", target));
+  }
   if (options.persistGeometry !== false) args.push("--persist-geometry", "true");
   for (const key of ["stateFile", "x", "y", "display", "zoom"]) {
     if (options[key] !== undefined) {
