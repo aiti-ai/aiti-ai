@@ -14,9 +14,7 @@
 // ask the shell to close once it is up. Nothing here polls after readiness.
 
 import { spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -28,25 +26,16 @@ import {
   DEFAULT_PROD_URL,
 } from "./profiles.mjs";import { buildWidgetArgs, defaultIconPath } from "./args.mjs";
 import { resolveWidgetBinary } from "./widget-bin.mjs";
-import { findOnPath, resolveRuntime, effectiveRuntime, withPathDirs } from "./runtime.mjs";
-import {
-  resolvePiWebCli,
-  installManager,
-  installPiWeb,
-  installPlan,
-  npmGlobalPrefix,
-  openExternal,
-  parseRetries,
-  userLocalBin,
-  bunGlobalBin,
-  bunInstallRoot,
-} from "./install.mjs";
+import { findOnPath, resolveRuntime, withPathDirs } from "./runtime.mjs";
+import { openExternal } from "./install.mjs";
+import { abortableWait, ensureLocalServer, resolveCli, resolveRuntimeFor } from "./toolchain.mjs";
 import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus } from "./server.mjs";
 import { serverEnvironment } from "./server-env.mjs";
 import { desktopIdentity } from "./desktop-identity.mjs";
 import { openStatusWindow } from "./status-window.mjs";
 import { acquireInstance } from "./single-instance.mjs";
 import { autostartPath, autostartContent, installAutostart, uninstallAutostart, autostartStatus } from "./autostart.mjs";
+import { runHome } from "./home.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
@@ -74,6 +63,11 @@ Window:
   --display <i|name|primary> [--x X --y Y] [--center]   explicit placement
                            (explicit placement disables geometry restore for this run)
   --zoom <f>               page zoom 0.1..5.0
+
+Home (the shell starts this and shows it):
+  --home                   serve the instance list / management UI on a random
+                           loopback port and print {"t":"launcher","url":…}
+                           (entering an instance prints {"t":"navigate","url":…})
 
 Tray & state:
   --tray <mode>            auto (default: loopback -> pi-web page tray, remote ->
@@ -134,6 +128,7 @@ const BOOLEAN_KEYS = new Set([
   "install-autostart",
   "uninstall-autostart",
   "autostart-status",
+  "home",
 ]);
 
 const VALUE_KEYS = new Set([
@@ -217,6 +212,9 @@ export function parseArgs(argv) {
       case "autostart-status":
         options.autostartStatus = true;
         break;
+      case "home":
+        options.home = true;
+        break;
       default:
         break;
     }
@@ -260,67 +258,6 @@ function spawnSyncAsync(cmd, args) {
   });
 }
 
-/** Beyond PATH and the repo checkout, where a pi-web entry or a runtime may
- * live: the launcher's own user prefix (`npm install -g --prefix ~/.local`),
- * npm's and Bun's global bin dirs. Desktop and login sessions often have none
- * of them on PATH, so every lookup (entry, bun, node) searches them first. */
-async function globalDirs() {
-  const npmPrefix = await npmGlobalPrefix().catch(() => null);
-  const dirs = [userLocalBin()];
-  if (npmPrefix) dirs.push(process.platform === "win32" ? npmPrefix : join(npmPrefix, "bin"));
-  dirs.push(bunGlobalBin());
-  return { dirs: dirs.filter(Boolean), npmPrefix };
-}
-
-/** Resolve the pi-web entry (no runtime yet: a missing one may still be installed). */
-async function resolveCli(options) {
-  const { dirs, npmPrefix } = await globalDirs();
-  const cli = resolvePiWebCli({
-    explicit: options.piWebCli,
-    repoRoot: REPO_ROOT,
-    extraDirs: dirs,
-    npmPrefix,
-    bunRoot: bunInstallRoot(),
-  });
-  return { cli, pathDirs: dirs };
-}
-
-function resolveRuntimeFor(cli, options, pathDirs = []) {
-  const runtime = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
-  return cli ? effectiveRuntime(runtime, cli) : runtime;
-}
-
-function writable(dir) {
-  try {
-    accessSync(dir, constants.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** npm's global prefix is not writable by a plain user on Debian/nodesource
- * Node (/usr/lib/node_modules); `npm install -g` would then fail forever.
- * Redirect such installs to ~/.local, whose bin dir the launcher searches. */
-async function installPrefix(manager) {
-  if (manager !== "npm" || process.platform === "win32") return null;
-  const prefix = await npmGlobalPrefix().catch(() => null);
-  if (!prefix || writable(prefix)) return null;
-  return join(homedir(), ".local");
-}
-
-/** A readiness wait whose sleeps are cancelled by SIGINT/SIGTERM and whose
- * probes are identity-aware (used when waiting for someone else's instance). */
-function abortableWait(signal) {
-  return (candidates, { waitMs, log }) =>
-    waitUntilReachable(candidates, {
-      waitMs,
-      log,
-      probe: answersLikePiWeb,
-      sleep: (ms) => (signal ? sleep(ms, undefined, { signal }) : sleep(ms)),
-    });
-}
-
 /** The first-run install gets a small window with progress and a Cancel button
  * (unless --no-window or no shell binary is available). */
 async function openInstallStatus(options, { abort, log }) {
@@ -343,76 +280,33 @@ async function openInstallStatus(options, { abort, log }) {
   }
 }
 
-/** Start (or attach to) the local server, installing pi-web first if needed. */
+/** Start (or attach to) the local server, installing pi-web first if needed.
+ * The install gets a small window with progress and a Cancel button (unless
+ * --no-window or no shell binary is available). */
 async function startLocalServer(options, { port, stateFile, signal, abort = () => {}, log = console.log }) {
-  const installMode = String(options.install ?? "auto").toLowerCase();
-  if (!["auto", "never", "force"].includes(installMode)) throw new Error(`--install expects auto, never or force (got ${options.install})`);
-  let { cli, pathDirs } = await resolveCli(options);
-  const plan = installPlan({ hasPiWeb: !!cli, installMode, manager: installManager() });
-  if (plan.action === "error") throw new Error(plan.error);
-  if (plan.action === "guide") {
-    const opened = openExternal(plan.url);
-    throw new Error(
-      `pi-web is not installed and neither bun nor npm was found.${opened ? ` Opened ${plan.url}.` : ""}\n${plan.hints.join("\n")}`,
-    );
-  }
-  if (plan.action === "install") {
-    log(`[install] pi-web not found; installing with ${plan.manager}`);
-    const view = options.noWindow ? null : await openInstallStatus(options, { abort, log });
-    try {
-      await installPiWeb({
-        manager: plan.manager,
-        registry: options.installRegistry,
-        prefix: await installPrefix(plan.manager),
-        retries: parseRetries(options.installRetry),
-        log,
-        signal,
-        onProgress: view ? (patch) => view.update(patch) : undefined,
-      });
-      if (view) await view.close();
-    } catch (error) {
-      if (view) {
-        view.update({ phase: /cancelled/.test(error.message) ? "cancelled" : "failed", tail: String(error.message) });
-        await sleep(1500);
-        await view.close();
-      }
-      throw error;
-    }
-    ({ cli, pathDirs } = await resolveCli(options));
-    if (!cli) throw new Error("installation finished but pi-web is still not resolvable (check the install log and PATH)");
-  }
-  // The real runtime's directory leads PATH even when the entry is a shim: the
-  // shim's own `#!/usr/bin/env node` must find a Node pi-web can run on.
-  const base = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
-  const runtime = cli ? effectiveRuntime(base, cli) : base;
-  const dirs = [
-    dirname(base.bin),
-    ...(runtime !== base ? [dirname(runtime.bin)] : []),
-    ...(cli.kind === "shim" ? [dirname(cli.cli)] : []),
-    ...pathDirs,
-  ];
-  // Under Bun, pi-web still needs a real Node for its npm/npx lookups; look for
-  // it where the runtime was found, not only on the session's PATH.
-  const nodeBin = findOnPath("node", { env: withPathDirs(process.env, dirs) });
-  const env = serverEnvironment(process.env, {
-    runtime,
-    nodeBin,
-    pathDirs: dirs,
-    desktop: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
-  });
   const logFile = options.log ?? logFileIn(dirname(stateFile), port);
   const waitMs = (needNumber(options, "wait") ?? 60) * 1000;
-  return ensureServer({
+  return ensureLocalServer({
     port,
-    runtime,
-    cli: cli.cli,
-    cliKind: cli.kind,
     stateFile,
     logFile,
-    env,
+    piWebCli: options.piWebCli,
+    runtime: options.runtime,
+    install: options.install,
+    installRegistry: options.installRegistry,
+    installRetry: options.installRetry,
     waitMs,
+    signal,
+    abort,
+    openGuide: (url) => openExternal(url),
     log,
-    wait: abortableWait(signal),
+    identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
+    installHooks: {
+      begin: async ({ abort: cancel, log: say }) => {
+        if (options.noWindow) return null;
+        return openInstallStatus(options, { abort: cancel, log: say });
+      },
+    },
   });
 }
 
@@ -485,7 +379,7 @@ function writeControl(child, payload) {
   }
 }
 
-export async function run(argv) {
+export async function run(argv, { log = console.log } = {}) {
   const options = parseArgs(argv);
   if (options.version) {
     const { createRequire } = await import("node:module");
@@ -538,6 +432,17 @@ export async function run(argv) {
     return 0;
   }
 
+  if (options.home) {
+    log(`[home] ${process.pid}`);
+    return runHome(options, {
+      stateDir,
+      stateFile,
+      lifecycle,
+      log,
+      identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
+    });
+  }
+
   const serveMode = String(options.serve ?? "auto").toLowerCase();
   if (!["auto", "attach", "start", "stop", "restart", "status", "off"].includes(serveMode)) {
     throw new Error(`--serve expects auto, attach, start, stop, restart, status or off (got ${options.serve})`);
@@ -583,8 +488,8 @@ export async function run(argv) {
   } else if (!finalTarget) {
     // Waiting for an instance we did not start: a foreign listener must not count.
     finalTarget = target.profile === "auto"
-      ? await abortableWait(lifecycle.signal)(candidates, { waitMs: waitSeconds * 1000 })
-      : await abortableWait(lifecycle.signal)([target], { waitMs: waitSeconds * 1000 });
+      ? await abortableWait(lifecycle.signal, { probe: answersLikePiWeb })(candidates, { waitMs: waitSeconds * 1000 })
+      : await abortableWait(lifecycle.signal, { probe: answersLikePiWeb })([target], { waitMs: waitSeconds * 1000 });
   }
 
   if (options.noWindow) {
