@@ -254,6 +254,8 @@ export async function stopServer({
       log(`[serve] stopped ${port} via pi-web stop`);
       return { stopped: true, via: "cli" };
     }
+    const tail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" | ");
+    log(`[serve] pi-web stop exited ${result.code}${tail ? `: ${tail}` : ""}; falling back to the recorded pid`);
   }
 
   if (running) {
