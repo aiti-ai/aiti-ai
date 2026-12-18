@@ -35,8 +35,10 @@ export function findOnPath(name, { env = process.env, platform = process.platfor
 /** Resolve `--runtime auto|bun|node` — or an absolute binary path, as the
  * autostart entry pins it — to `{ kind, bin }`. auto = bun when present,
  * otherwise node. An explicit kind that is missing is an error (never silently
- * falls back to the other runtime). The kind of a pinned path comes from its
- * file name (bun*, else node). */
+ * falls back to the other runtime). `pathDirs` are searched before PATH: a
+ * desktop or login session often lacks ~/.bun/bin, ~/.local/bin and the npm
+ * global prefix on PATH, and bun being installed must not depend on that. The
+ * kind of a pinned path comes from its file name (bun*, else node). */
 export function resolveRuntime({
   explicit = "auto",
   env = process.env,
@@ -44,7 +46,9 @@ export function resolveRuntime({
   find = findOnPath,
   exists = defaultExists,
   stat = (path) => statSync(path),
+  pathDirs = [],
 } = {}) {
+  const searchEnv = withPathDirs(env, pathDirs);
   const mode = String(explicit || "auto").toLowerCase();
   if (!RUNTIME_KINDS.includes(mode)) {
     if (!/[\\/]/.test(mode)) throw new Error(`unknown runtime ${explicit} (expected auto, bun, node or a binary path)`);
@@ -60,13 +64,21 @@ export function resolveRuntime({
     return { kind: /^bun/i.test(name) ? "bun" : "node", bin };
   }
   if (mode === "bun" || mode === "auto") {
-    const bun = find("bun", { env, platform });
+    const bun = find("bun", { env: searchEnv, platform });
     if (bun) return { kind: "bun", bin: bun };
     if (mode === "bun") throw new Error("--runtime bun but bun is not on PATH");
   }
-  const node = find("node", { env, platform });
+  const node = find("node", { env: searchEnv, platform });
   if (node) return { kind: "node", bin: node };
   throw new Error("no JavaScript runtime found: install bun (https://bun.sh) or Node.js 22.19+ (https://nodejs.org)");
+}
+
+/** PATH with `dirs` prepended (Windows spells the key `Path`; keep it). */
+export function withPathDirs(env, dirs = []) {
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH") || "PATH";
+  const current = String(env[key] || "").split(delimiter).filter(Boolean);
+  const merged = [...dirs, ...current].filter((dir, index, all) => dir && all.indexOf(dir) === index);
+  return { ...env, [key]: merged.join(delimiter) };
 }
 
 /** A shim (npm/bun launcher script) is executed directly; a JS entry runs under
