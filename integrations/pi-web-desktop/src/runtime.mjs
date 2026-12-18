@@ -97,7 +97,8 @@ export function realBinaryBehindShim(bin, { exists = defaultExists } = {}) {
 }
 
 /** Spawnable command for a runtime binary. `.cmd`/`.bat` shims (left only when no
- * `.exe` sits behind them) need cmd.exe; arguments are quoted the cmd way. */
+ * `.exe` sits behind them) need cmd.exe with a verbatim command line: Node's
+ * default argument quoting would escape the quotes cmd needs. */
 export function runtimeCommand(bin, args = []) {
   if (!/\.(cmd|bat)$/i.test(bin)) return { cmd: bin, args };
   const quote = (value) => {
@@ -107,7 +108,17 @@ export function runtimeCommand(bin, args = []) {
   // `cmd /d /s /c "<whole command line>"`: with /s cmd strips the outer quotes
   // and keeps the inner quoting intact.
   const line = [bin, ...args].map(quote).join(" ");
-  return { cmd: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`] };
+  return { cmd: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true };
+}
+
+/** A bare command name resolved to a binary spawn() can execute. On Windows that
+ * means the `.exe` behind a package-manager `.cmd` (never the extensionless
+ * script npm drops next to it, which CreateProcess cannot run); paths and
+ * anything already carrying an extension are returned as given. */
+export function spawnableCommand(cmd, { platform = process.platform, env = process.env, exists = defaultExists } = {}) {
+  if (platform !== "win32" || !cmd || /[\\/]/.test(cmd) || /\.[a-z0-9]+$/i.test(cmd)) return cmd;
+  const found = findOnPath(cmd, { env, platform, exists });
+  return found ? realBinaryBehindShim(found, { exists }) : cmd;
 }
 
 /** PATH with `dirs` prepended (Windows spells the key `Path`; keep it). */

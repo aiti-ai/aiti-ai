@@ -32,7 +32,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { probePiWeb, waitUntilReachable } from "./profiles.mjs";
-import { serverStartArgv, serverStopArgv } from "./runtime.mjs";
+import { runtimeCommand, serverStartArgv, serverStopArgv, spawnableCommand } from "./runtime.mjs";
 import { runCommand } from "./exec.mjs";
 
 const STATE_VERSION = 1;
@@ -102,6 +102,7 @@ export function spawnDetached(cmd, args, {
   cwd = process.cwd(),
   env = process.env,
   platform = process.platform,
+  windowsVerbatimArguments = false,
   spawnFn = spawn,
   open = openSync,
   close = closeSync,
@@ -113,11 +114,12 @@ export function spawnDetached(cmd, args, {
   const fd = open(logFile, "a", 0o600);
   try {
     write(fd, `\n[${new Date().toISOString()}] ${cmd} ${args.join(" ")}\n`);
-    const child = spawnFn(cmd, args, {
+    const child = spawnFn(spawnableCommand(cmd, { env }), args, {
       cwd,
       env: { ...env, PI_WEB_NO_OPEN: "1" },
       detached: true,
       windowsHide: true,
+      windowsVerbatimArguments,
       stdio: ["ignore", fd, fd],
     });
     // A failed spawn is emitted asynchronously; without a listener it would
@@ -197,7 +199,7 @@ export async function ensureServer({
   }
 
   const argv = serverStartArgv(runtime, { cli, kind: cliKind }, { port, host });
-  const child = spawnServer(argv.cmd, argv.args, { logFile, env });
+  const child = spawnServer(argv.cmd, argv.args, { logFile, env, windowsVerbatimArguments: argv.windowsVerbatimArguments === true });
   setServerEntry(stateFile, port, {
     pid: child.pid,
     port,
@@ -248,7 +250,8 @@ export async function stopServer({
 
   if (cli && runtime) {
     const argv = serverStopArgv(runtime, { cli, kind: cliKind }, { port });
-    const result = await run(argv.cmd, argv.args);
+  // `pi-web stop` through cmd.exe needs the verbatim command line too.
+    const result = await run(argv.cmd, argv.args, { windowsVerbatimArguments: argv.windowsVerbatimArguments === true });
     if (result.code === 0) {
       setServerEntry(stateFile, port, null);
       log(`[serve] stopped ${port} via pi-web stop`);

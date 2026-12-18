@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { delimiter, join } from "node:path";
-import { findOnPath, realBinaryBehindShim, resolveRuntime, runtimeCommand, serverStartArgv, serverStopArgv, withPathDirs } from "../src/runtime.mjs";
+import { findOnPath, realBinaryBehindShim, resolveRuntime, runtimeCommand, serverStartArgv, serverStopArgv, spawnableCommand, withPathDirs } from "../src/runtime.mjs";
 
 const files = new Set(["/home/u/.bun/bin/bun", "/usr/local/bin/node", "C:\\Users\\u\\bun.exe"]);
 
@@ -76,4 +76,17 @@ test("Windows: a leftover .cmd shim is spawned through cmd.exe with cmd quoting"
   const shim = { kind: "shim", bin: "C:\\n\\pi-web.cmd" };
   assert.equal(serverStartArgv(shim, { cli: shim.bin, kind: "shim" }, { port: 1 }).cmd.toLowerCase(), (process.env.ComSpec || "cmd.exe").toLowerCase());
   assert.equal(serverStopArgv(shim, { cli: shim.bin, kind: "shim" }, { port: 1 }).args[3], '"C:\\n\\pi-web.cmd stop --port 1"');
+  // the wrapper only works with a verbatim command line (Node would escape the quotes)
+  assert.equal(serverStartArgv(shim, { cli: shim.bin, kind: "shim" }, { port: 1 }).windowsVerbatimArguments, true);
+  assert.equal(serverStartArgv({ kind: "node", bin: "/n/node" }, { cli: "/x/pi-web.js", kind: "js" }, { port: 1 }).windowsVerbatimArguments, undefined);
+});
+
+test("Windows: a bare command name resolves to the .exe behind a .cmd shim; paths pass through", () => {
+  const dir = join("/npm", "bin");
+  const exe = join(dir, "node_modules", "bun", "bin", "bun.exe");
+  const exists = (path) => [join(dir, "bun.cmd"), exe].includes(path);
+  assert.equal(spawnableCommand("bun", { platform: "win32", env: { Path: dir }, exists }), exe);
+  assert.equal(spawnableCommand("bun", { platform: "linux", env: {}, exists }), "bun");
+  assert.equal(spawnableCommand("C:\\x\\bun.exe", { platform: "win32", env: {}, exists }), "C:\\x\\bun.exe");
+  assert.equal(spawnableCommand("missing", { platform: "win32", env: { Path: dir }, exists: () => false }), "missing", "unresolved names are left for spawn to report");
 });
