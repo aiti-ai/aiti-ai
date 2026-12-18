@@ -13,9 +13,15 @@
  * statically (template expression, or an identifier the same file assigns a string) is
  * reported as `dynamic`, never treated as missing. A tree an extension was not deployed
  * to is skipped - dev-only and prod-only deploy scripts are legitimate.
+ *
+ * Client paths are resolved against the ENTRY's directory, matching the host
+ * (`registry.ts`: `join(dir, ext.client)` where `dir = dirname(entry)`). A package may
+ * declare several extensions whose entries live in subdirectories (e.g. demo +
+ * demo-lazy with `lazy/index.ts`); resolving against the package root would falsely
+ * report their bundles missing.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { devExtensionsRepo, prodExtensionsRepo } from "./deploy-target.mjs";
 
@@ -59,11 +65,13 @@ export function scanDeployedTrees({ ids, roots, home, env } = {}) {
         const extId = String(declared?.id || id);
         const entryRel = typeof declared?.entry === "string" && declared.entry ? declared.entry : "./index.ts";
         let text;
+        const entryFile = resolve(extDir, entryRel);
         try {
-          text = readFileSync(join(extDir, entryRel), "utf8");
+          text = readFileSync(entryFile, "utf8");
         } catch {
           continue; // entry itself missing - a different failure, reported by the deploy
         }
+        const entryDir = dirname(entryFile);
         const clients = [];
         for (const m of text.matchAll(CLIENT_LITERAL_RE)) {
           const value = m[2].trim();
@@ -83,7 +91,7 @@ export function scanDeployedTrees({ ids, roots, home, env } = {}) {
         }
         checked.push({ root, id: extId, clients });
         for (const rel of clients) {
-          if (!existsSync(join(extDir, rel.replace(/\\/g, "/")))) missing.push({ root, id: extId, path: rel });
+          if (!existsSync(join(entryDir, rel.replace(/\\/g, "/")))) missing.push({ root, id: extId, path: rel });
         }
       }
     }
