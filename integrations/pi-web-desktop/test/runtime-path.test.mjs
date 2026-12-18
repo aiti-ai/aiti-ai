@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { delimiter, join } from "node:path";
-import { findOnPath, realBinaryBehindShim, resolveRuntime, runtimeCommand, serverStartArgv, serverStopArgv, spawnableCommand, withPathDirs } from "../src/runtime.mjs";
+import { findOnPath, probeBun, realBinaryBehindShim, resolveRuntime, runtimeCommand, serverStartArgv, serverStopArgv, spawnableCommand, withPathDirs } from "../src/runtime.mjs";
 
 const files = new Set(["/home/u/.bun/bin/bun", "/usr/local/bin/node", "C:\\Users\\u\\bun.exe"]);
 
@@ -30,6 +30,19 @@ test("a bare word that is not a kind stays an error", () => {
   assert.throws(() => resolveRuntime({ explicit: "deno", find: () => null }), /unknown runtime/);
 });
 
+test("a bun that cannot run is never chosen: auto falls back to node, an explicit bun is an error", () => {
+  const env = { PATH: "/usr/bin" };
+  const find = (name) => (name === "bun" ? "/b/bun" : "/n/node");
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, find, usable: () => null }), { kind: "node", bin: "/n/node" });
+  assert.throws(() => resolveRuntime({ explicit: "bun", env, find, usable: () => null }), /cannot run/);
+  assert.equal(resolveRuntime({ explicit: "auto", env, find, usable: () => "1.4.4" }).kind, "bun");
+  const calls = [];
+  probeBun("/x/bun", { run: () => { calls.push(1); return { status: 0, stdout: "1.4.4\n" }; } });
+  probeBun("/x/bun", { run: () => { calls.push(2); return { status: 0, stdout: "9.9.9\n" }; } });
+  assert.equal(calls.length, 1, "the probe is cached per binary");
+  assert.equal(probeBun("/x/bun"), "1.4.4");
+});
+
 test("bun installed in ~/.bun/bin but not on PATH is still found through pathDirs (desktop sessions)", () => {
   const bunBin = join("/home/u/.bun/bin", "bun");
   const nodeBin = join("/usr/bin", "node");
@@ -40,9 +53,9 @@ test("bun installed in ~/.bun/bin but not on PATH is still found through pathDir
   // PATH alone: node wins because bun is invisible.
   assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "node", bin: exe(nodeBin) });
   // with the dir on the search path: bun is preferred, as on a machine that has it.
-  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: exe(bunBin) });
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, usable: () => "1.4.4", pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: exe(bunBin), version: "1.4.4" });
   // an explicit --runtime bun also looks there.
-  assert.deepEqual(resolveRuntime({ explicit: "bun", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: exe(bunBin) });
+  assert.deepEqual(resolveRuntime({ explicit: "bun", env, exists, usable: () => "1.4.4", pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: exe(bunBin), version: "1.4.4" });
   assert.deepEqual(withPathDirs({ PATH: "/b" }, ["/a", "/b"]), { PATH: ["/a", "/b"].join(delimiter) });
 });
 

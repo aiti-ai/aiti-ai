@@ -5,6 +5,7 @@
 // Node is the fallback. Every lookup is injectable so tests need neither.
 
 import { accessSync, constants, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { basename, delimiter, dirname, join } from "node:path";
 
 export const RUNTIME_KINDS = ["auto", "bun", "node"];
@@ -39,6 +40,21 @@ export function findOnPath(name, { env = process.env, platform = process.platfor
   return null;
 }
 
+const usableCache = new Map();
+
+/** Does this Bun actually run? A Bun built for a newer OS (macOS 11 with a
+ * Bun that needs 13+) or a broken symlink must never be chosen: the server
+ * would die with a dyld error after the launcher had already reported a
+ * start. One probe per binary, cached for the process. */
+export function probeBun(bin, { run = spawnSync } = {}) {
+  if (!usableCache.has(bin)) {
+    const result = run(bin, ["--version"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+    const version = result.status === 0 ? String(result.stdout || "").trim() : "";
+    usableCache.set(bin, version || null);
+  }
+  return usableCache.get(bin);
+}
+
 /** Resolve `--runtime auto|bun|node` — or an absolute binary path, as the
  * autostart entry pins it — to `{ kind, bin }`. auto = bun when present,
  * otherwise node. An explicit kind that is missing is an error (never silently
@@ -54,6 +70,7 @@ export function resolveRuntime({
   exists = defaultExists,
   stat = (path) => statSync(path),
   pathDirs = [],
+  usable = probeBun,
 } = {}) {
   const searchEnv = withPathDirs(env, pathDirs);
   const mode = String(explicit || "auto").toLowerCase();
@@ -71,9 +88,15 @@ export function resolveRuntime({
     return { kind: /^bun/i.test(name) ? "bun" : "node", bin };
   }
   if (mode === "bun" || mode === "auto") {
-    const bun = find("bun", { env: searchEnv, platform });
-    if (bun) return { kind: "bun", bin: realBinaryBehindShim(bun, { exists }) };
-    if (mode === "bun") throw new Error("--runtime bun but bun is not on PATH");
+    const found = find("bun", { env: searchEnv, platform });
+    if (found) {
+      const bun = realBinaryBehindShim(found, { exists });
+      const version = usable(bun);
+      if (version) return { kind: "bun", bin: bun, version };
+      if (mode === "bun") throw new Error(`--runtime bun but ${bun} cannot run on this machine`);
+    } else if (mode === "bun") {
+      throw new Error("--runtime bun but bun is not on PATH");
+    }
   }
   const node = find("node", { env: searchEnv, platform });
   if (node) return { kind: "node", bin: realBinaryBehindShim(node, { exists }) };

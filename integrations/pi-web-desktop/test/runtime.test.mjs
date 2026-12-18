@@ -15,7 +15,7 @@ test("findOnPath tries PATH entries in order", () => {
 });
 
 test("auto prefers bun and falls back to node", () => {
-  assert.deepEqual(resolveRuntime({ explicit: "auto", env, find: finder({ bun: "/b/bun", node: "/n/node" }) }), { kind: "bun", bin: "/b/bun" });
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, find: finder({ bun: "/b/bun", node: "/n/node" }), usable: () => "1.4.4" }), { kind: "bun", bin: "/b/bun", version: "1.4.4" });
   assert.deepEqual(resolveRuntime({ explicit: "auto", env, find: finder({ node: "/n/node" }) }), { kind: "node", bin: "/n/node" });
 });
 
