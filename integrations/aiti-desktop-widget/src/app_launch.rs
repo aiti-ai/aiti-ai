@@ -93,6 +93,8 @@ pub fn find_runtime(dirs: &[PathBuf]) -> Option<Runtime> {
 pub enum Nav {
     Url(String),
     Home,
+    /// A second launch asked the existing window to come forward.
+    Show,
     /// The launcher process ended with this exit code.
     Exited(i32),
 }
@@ -263,6 +265,9 @@ fn read_launcher(
                 Ok(value) if value.get("t").and_then(Value::as_str) == Some("home") => {
                     let _ = tx.send(Nav::Home);
                 }
+                Ok(value) if value.get("t").and_then(Value::as_str) == Some("show") => {
+                    let _ = tx.send(Nav::Show);
+                }
                 _ => crate::emit_line(trimmed),
             }
         }
@@ -420,6 +425,10 @@ impl AppWindow {
                                 }
                             }
                         }
+                    }
+                    Ok(Nav::Show) => {
+                        let _ = window.show();
+                        let _ = window.set_focus();
                     }
                     Ok(Nav::Home) => {
                         let home = launcher_url.lock().unwrap().clone();
