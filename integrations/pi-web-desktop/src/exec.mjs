@@ -9,12 +9,14 @@ import { runtimeCommand, spawnableCommand } from "./runtime.mjs";
  * shell): a failure is reported as `{ code: -1 }` so callers can treat it like
  * any other failed attempt. A bare command name is resolved to a spawnable
  * binary first, and a leftover `.cmd` shim goes through cmd.exe. */
-export function runCommand(cmd, args, { cwd, env = process.env, windowsHide = true } = {}) {
+export function runCommand(cmd, args, { cwd, env = process.env, windowsHide = true, windowsVerbatimArguments, spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
-    const { cmd: command, args: argv, windowsVerbatimArguments = false } = runtimeCommand(spawnableCommand(cmd, { env }), args);
+    const wrapped = runtimeCommand(spawnableCommand(cmd, { env }), args);
+    // An explicit flag wins (a caller may hand us a cmd.exe wrapper it built itself).
+    const verbatim = windowsVerbatimArguments ?? wrapped.windowsVerbatimArguments ?? false;
     let child;
     try {
-      child = spawn(command, argv, { cwd, env, windowsHide, windowsVerbatimArguments, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawnFn(wrapped.cmd, wrapped.args, { cwd, env, windowsHide, windowsVerbatimArguments: verbatim, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       resolve({ code: -1, stdout: "", stderr: String(error?.message || error) });
       return;

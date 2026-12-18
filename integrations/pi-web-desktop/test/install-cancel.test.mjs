@@ -97,3 +97,24 @@ test("runCommand never rejects, even for a spawn that throws synchronously", asy
   assert.equal(missing.code, -1);
   assert.match(String(missing.stderr), /ENOENT|not recognized|EINVAL/);
 });
+
+test("runCommand forwards an explicit verbatim flag and wraps a .cmd shim in cmd.exe", async () => {
+  const seen = [];
+  const fake = (cmd, args, options) => {
+    seen.push({ cmd, args, options });
+    const { EventEmitter } = require("node:events");
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    setImmediate(() => child.emit("exit", 0));
+    return child;
+  };
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  await runCommand("C:\\n\\pi-web.cmd", ["stop"], { spawnFn: fake, windowsVerbatimArguments: true });
+  assert.equal(seen[0].options.windowsVerbatimArguments, true);
+  assert.ok(seen[0].cmd.toLowerCase().endsWith("cmd.exe"), seen[0].cmd);
+  assert.equal(seen[0].args[3], '"C:\\n\\pi-web.cmd stop"');
+  await runCommand("/bin/true", [], { spawnFn: fake });
+  assert.equal(seen[1].options.windowsVerbatimArguments, false);
+});
