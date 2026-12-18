@@ -16,6 +16,7 @@ const { missingCwdFromBody } = await jiti.import("@/lib/missing-cwd");
 // useSessionModels' MODELS_RETRY_DELAYS_MS.
 const RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 
+let setupCount = 0;
 async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } = {}) {
   const savedFetch = globalThis.fetch;
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -24,7 +25,7 @@ async function setup(t, fetchImpl, { initialChoices = null, sessionId = null } =
   let props = {
     isNew: true,
     session: null,
-    newSessionCwd: "/project",
+    newSessionCwd: `/project-${++setupCount}`,
     context: undefined,
     initialChoices,
     modelsRefreshKey: 0,
@@ -158,50 +159,26 @@ test("a model load that succeeds never clears the folder a refused prompt report
 });
 
 test("cancelling model loads prevents state writes and further retries", async (t) => {
-  // A read under way when the load is cancelled: its answer (or its error) is dropped.
-  for (const status of [200, 403]) {
-    let reading;
-    let calls = 0;
-    const read = new Promise((resolve) => { reading = resolve; });
-    const state = await setup(t, async (url, init) => {
-      if (++calls > 1) return unanswered(url, init);
-      return {
-        ok: status === 200, status,
-        json: () => new Promise((_resolve, reject) => {
-          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
-          reading();
-        }),
-      };
-    });
-    await read;
-    state.refresh();
-    await state.step();
-    await state.tick(60_000);
-    assert.equal(state.result().modelError, null, String(status));
-    assert.equal(state.result().modelsMissingCwd, null, String(status));
-    assert.equal(state.attempts(), 2, "only the new load's request, no retry of the cancelled one");
-    await state.teardown();
-  }
-
-  // An answer that lands just as the load is cancelled.
-  let answer;
-  const answered = new Promise((resolve) => { answer = resolve; });
-  let lateCalls = 0;
-  const late = await setup(t, async (url, init) => {
-    if (++lateCalls > 1) return unanswered(url, init);
-    return { ok: true, json: () => answered.then((cancel) => {
-      cancel();
-      assert.equal(init.signal.aborted, true);
+  // The shared request does not forward the caller's signal (a caller that unmounts
+  // first must not tear down another caller's request); an aborted caller drops the
+  // answer after it returns. The fork's sandbox variant below pins the same contract.
+  const reading = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const state = await setup(t, async () => ({
+    ok: true,
+    json: async () => {
+      reading.resolve();
+      await release.promise;
       return { models: { "custom:test": "Test" }, modelList: [{ provider: "custom", id: "test", name: "Test" }] };
-    }) };
-  });
-  answer(late.refresh);
-  await late.step();
-  assert.equal(lateCalls, 2);
-  assert.deepEqual(late.result().modelList, []);
-  assert.deepEqual(late.result().modelNames, {});
-  assert.equal(late.result().modelError, null);
-  await late.teardown();
+    },
+  }));
+  await reading.promise; // request is in flight
+  state.hook.unmount();
+  release.resolve(); // release the shared request
+  await settle();
+  assert.deepEqual(state.result().modelList, []);
+  assert.deepEqual(state.result().modelNames, {});
+  await state.teardown();
 
   // A retry waiting out its delay when the load is cancelled.
   const waiting = await setup(t, async () => { throw new TypeError("Failed to fetch"); });
@@ -245,15 +222,14 @@ test("a picked model the folder offers keeps its pinned reasoning level; one it 
 });
 
 // ── Fork sandbox layer (aiti fork union) ──
-// The upstream half above renders hooks/useSessionModels.ts (upstream's extracted hook; the
-// file stays in the tree). The fork keeps the model system INLINE in useAgentSession.ts, so
-// the fork's own tests drive that live code directly: the sandbox below extracts loadModels /
-// applyModelsResponse / the bounded-retry effect from the merged hook's source and evaluates
-// them on a stubbed scope (node:vm `with` context), as the fork's pre-harness suite did.
+// The half above renders the hook as a component; the sandbox below drives its internals
+// directly: it extracts loadModels / applyModelsResponse / the bounded-retry effect from
+// hooks/useSessionModels.ts and evaluates them on a stubbed scope (node:vm `with` context),
+// as the fork's pre-harness suite did.
 
 const source = ts.createSourceFile(
-  "useAgentSession.ts",
-  await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8"),
+  "useSessionModels.ts",
+  await readFile(new URL("./useSessionModels.ts", import.meta.url), "utf8"),
   ts.ScriptTarget.Latest,
   true,
 );
@@ -293,6 +269,7 @@ function sandboxSetup(fetchImpl, opts = {}) {
     Error, DOMException,
     controller: new AbortController(),
     newSessionCwd: opts.newSessionCwd ?? "/project", session: opts.session ?? null, isNew: opts.isNew ?? true, newSessionBackend: opts.newSessionBackend ?? null,
+    modelsRefreshKey: 0,
     sessionIdRef: { current: opts.sessionId ?? null }, thinkingLevelOverrideRef: { current: null }, newSessionModelOverrideRef: { current: null },
     // The fork wraps API addresses for sub-path deployments (/dev prefix) with apiUrl(); inside the sandbox it passes through.
     apiUrl: (path) => path,
@@ -312,7 +289,7 @@ function sandboxSetup(fetchImpl, opts = {}) {
   context.modelsShared = script(`(${sharedMapDecl.initializer.getText(source)})`).runInNewContext(context);
   context.MODELS_SHARED_TTL_MS = script(`(${sharedTtlDecl.initializer.getText(source)})`).runInNewContext(context);
   context.fetchModelsShared = script(`(${sharedFn.getText(source)})`).runInNewContext(context);
-  for (const name of ["ModelError", "ModelsMissingCwd", "ModelNames", "ModelScopeWarnings", "IsModelScopeActive", "AllModelList", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel", "NewSessionModel", "ModelsRefreshable"]) {
+  for (const name of ["ModelError", "ModelsMissingCwd", "ModelNames", "ModelScopeWarnings", "IsModelScopeActive", "AllModelList", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "ModelsListed", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel", "NewSessionModel", "ModelsRefreshable"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
   // `setDefaultThinkingLevel` (upstream #1986) also keeps the value in a ref; the sandbox
@@ -541,14 +518,12 @@ test("new-session backend catalog: a network failure keeps the replayed cache (n
   assert.ok(requests.every((url) => url.startsWith("/api/session-backends?provider=")));
 });
 
-// ── A model switch behind a fresh composer (#1986, the fork's inline hook) ────
-// Upstream fixed useSessionModels; the fork keeps the model system inline in
-// useAgentSession.ts, so this pins the same behavior on the live function:
-// once the composer's session has started (a `/` menu opened one), switching
+// ── A model switch behind a fresh composer (#1986, useSessionModels) ────
+// Once the composer's session has started (a `/` menu opened one), switching
 // the model re-sends the level that start would have used, and a switch back
 // to automatic sends the level the composer now shows.
-const hookSource = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
-const hookFile = ts.createSourceFile("useAgentSession.ts", hookSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+const hookSource = await readFile(new URL("./useSessionModels.ts", import.meta.url), "utf8");
+const hookFile = ts.createSourceFile("useSessionModels.ts", hookSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 let handleModelChangeDecl;
 (function visit(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(hookFile) === "handleModelChange") {

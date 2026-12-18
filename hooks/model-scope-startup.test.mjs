@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
+// The model system lives in useSessionModels: its pins follow it there.
+const modelsSource = await readFile(new URL("./useSessionModels.ts", import.meta.url), "utf8");
 
 test("new-session startup sends only explicit browser overrides", () => {
   // Upstream 0.17 extracts the new-session model/thinking adoption into
   // applyNewSessionStartState (called by ensureNewSession); the slice covers the helper.
   const ensureSource = source.slice(
-    source.indexOf("const applyNewSessionStartState"),
+    source.indexOf("const ensureNewSession = useCallback"),
     source.indexOf("const loadSlashCommands"),
   );
 
@@ -20,9 +22,9 @@ test("new-session startup sends only explicit browser overrides", () => {
 
 test("new-session startup adopts server state only while explicit overrides are unchanged", () => {
   // Upstream 0.17 extracts the adoption logic into applyNewSessionStartState; slice covers it.
-  const ensureSource = source.slice(
-    source.indexOf("const applyNewSessionStartState"),
-    source.indexOf("const loadSlashCommands"),
+  const ensureSource = modelsSource.slice(
+    modelsSource.indexOf("const applyNewSessionStartState"),
+    modelsSource.indexOf("const handleModelChange"),
   );
 
   assert.match(
@@ -44,9 +46,9 @@ test("new-session startup adopts server state only while explicit overrides are 
 test("model-list refresh does not overwrite a live session or explicit thinking override", () => {
   // Applying the pinned thinking level has been extracted into applyModelsResponse (cache replay and
   // network results share the same mapping); the contract assertions cover the whole applyModelsResponse → loadModels span.
-  const loadModelsSource = source.slice(
-    source.indexOf("const applyModelsResponse = useCallback"),
-    source.indexOf("const handleBuiltinSlashCommand"),
+  const loadModelsSource = modelsSource.slice(
+    modelsSource.indexOf("const applyModelsResponse = useCallback"),
+    modelsSource.indexOf("const refreshModels = useCallback"),
   );
 
   assert.match(loadModelsSource, /if \(isNew && !sessionIdRef\.current\)/);
