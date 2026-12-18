@@ -437,9 +437,35 @@ test("close-to-tray hides the window and keeps the process alive", { skip: guiSk
     widget.child.stdin.write('{"cmd":"close"}\n');
     await widget.wait((event) => event.t === "hidden", "hidden");
     assert.equal(widget.child.exitCode, null, "process must stay alive while hidden");
+    // The control channel must survive the hide: a later launch brings the
+    // window back with `show` (the launcher's single-instance hand-off).
+    widget.child.stdin.write('{"cmd":"show"}\n');
+    await widget.wait((event) => event.t === "shown", "shown");
+    widget.child.stdin.write('{"cmd":"displays"}\n');
+    await widget.wait((event) => event.t === "displays", "displays after close-to-tray");
+    assert.equal(widget.child.exitCode, null);
   } finally {
     widget.child.kill("SIGKILL");
     await widget.closed;
+  }
+});
+
+test("stdin hide/show toggle visibility while the process stays alive", { skip: guiSkip }, async () => {
+  const widget = startWidget([
+    "--html", join(fixture, "index.html"),
+    "--width", "400", "--height", "160",
+    "--title", "WIDGET-SHOW",
+  ]);
+  try {
+    await widget.wait((event) => event.t === "ready", "ready");
+    widget.child.stdin.write('{"cmd":"hide"}\n');
+    await widget.wait((event) => event.t === "hidden", "hidden");
+    assert.equal(widget.child.exitCode, null);
+    widget.child.stdin.write('{"cmd":"show"}\n');
+    await widget.wait((event) => event.t === "shown", "shown");
+    assert.equal(widget.child.exitCode, null);
+  } finally {
+    await widget.close();
   }
 });
 
@@ -487,6 +513,16 @@ test("unknown display and url/html conflicts exit with code 2", { skip: !BIN ? "
   conflict.stderr.on("data", (data) => {
     conflictErr += data.toString();
   });
+  // The launcher treats `[::1]` as loopback; the shell must not reject it as a
+  // remote host (host_str() keeps the brackets on IPv6 literals).
+  const ipv6 = spawn(BIN, ["--url", "http://[::1]:1/x", "--display", "99"], {
+    env: { ...process.env, DISPLAY },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let ipv6Err = "";
+  ipv6.stderr.on("data", (data) => {
+    ipv6Err += data.toString();
+  });
   return Promise.all([
     new Promise((resolveClose) => unknown.once("close", resolveClose)).then((code) => {
       assert.equal(code, 2, stderr);
@@ -495,6 +531,11 @@ test("unknown display and url/html conflicts exit with code 2", { skip: !BIN ? "
     new Promise((resolveClose) => conflict.once("close", resolveClose)).then((code) => {
       assert.equal(code, 2, conflictErr);
       assert.match(conflictErr, /mutually exclusive/);
+    }),
+    new Promise((resolveClose) => ipv6.once("close", resolveClose)).then((code) => {
+      assert.equal(code, 2, ipv6Err);
+      assert.match(ipv6Err, /out of range/);
+      assert.doesNotMatch(ipv6Err, /not localhost/);
     }),
   ]);
 });

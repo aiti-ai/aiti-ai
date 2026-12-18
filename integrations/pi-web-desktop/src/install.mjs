@@ -20,10 +20,26 @@ import { runCommand } from "./exec.mjs";
 
 export const PI_WEB_PACKAGE = "@aiti-ai/pi-web@latest";
 export const INSTALL_PAGE = "https://aiti.pw/guide/install.html";
-export const INSTALL_HINTS = [
-  "curl -fsSL https://aiti.pw/install.sh | sh        # macOS / Linux",
-  "irm https://aiti.pw/install.ps1 | iex             # Windows (PowerShell)",
-];
+/** What to tell the user when neither bun nor npm exists. Package-manager
+ * commands per platform; no curl one-liners. */
+export function installHints(platform = process.platform) {
+  if (platform === "win32") {
+    return [
+      "Install bun:  winget install Oven-sh.Bun        (https://bun.sh)",
+      "Install Node: winget install OpenJS.NodeJS.LTS  (https://nodejs.org)",
+    ];
+  }
+  if (platform === "darwin") {
+    return [
+      "Install bun:  brew install bun    (https://bun.sh)",
+      "Install Node: brew install node   (https://nodejs.org)",
+    ];
+  }
+  return [
+    "Install bun:  https://bun.sh  (or your distro package / brew)",
+    "Install Node: sudo apt install nodejs npm  (https://nodejs.org)",
+  ];
+}
 
 /** The pi-web entry point, if any: explicit flag > env > repo checkout >
  * PATH > global install prefixes. */
@@ -69,11 +85,23 @@ export function bunGlobalBin({ env = process.env, home = homedir() } = {}) {
 
 /** Where `npm install -g` writes shims (Windows keeps them at the prefix root). */
 export async function npmGlobalBin({ platform = process.platform, run = runCommand } = {}) {
-  const result = await run("npm", ["prefix", "-g"]);
-  if (result.code !== 0) return null;
-  const prefix = String(result.stdout || "").trim();
+  const prefix = await npmGlobalPrefix({ run });
   if (!prefix) return null;
   return platform === "win32" ? prefix : join(prefix, "bin");
+}
+
+/** npm's global prefix (`npm prefix -g`), or null when npm cannot answer. */
+export async function npmGlobalPrefix({ run = runCommand } = {}) {
+  const result = await run("npm", ["prefix", "-g"]);
+  if (result.code !== 0) return null;
+  const prefix = String(result.stdout || "").trim().split("\n").pop() || "";
+  return prefix || null;
+}
+
+/** The launcher's own user prefix (`npm install -g --prefix ~/.local`): its bin
+ * dir is searched alongside PATH and the tool's global dirs. */
+export function userLocalBin({ env = process.env, home = homedir() } = {}) {
+  return join(env.XDG_DATA_HOME || join(home, ".local"), "bin");
 }
 
 /** Install tool to use: Bun first, then npm, else null (open the install page). */
@@ -85,26 +113,28 @@ export function installManager({ env = process.env, platform = process.platform,
 
 /** Decide what to do when the launcher needs pi-web. Pure so every branch is
  * testable without touching the machine's package managers. */
-export function installPlan({ hasPiWeb, installMode = "auto", manager } = {}) {
+export function installPlan({ hasPiWeb, installMode = "auto", manager, platform = process.platform } = {}) {
   if (hasPiWeb && installMode !== "force") return { action: "use" };
   if (installMode === "never") {
     return { action: "error", error: "pi-web is not installed and --install never was given" };
   }
-  if (!manager) return { action: "guide", url: INSTALL_PAGE, hints: INSTALL_HINTS };
+  if (!manager) return { action: "guide", url: INSTALL_PAGE, hints: installHints(platform) };
   return { action: "install", manager };
 }
 
-/** The exact install invocation. The package's own postinstall is trusted
- * explicitly: Bun blocks dependency lifecycle scripts by default and npm 11+
- * gates them behind --allow-scripts. */
-export function installCommand(manager, { registry } = {}) {
+/** The exact install invocation. Bun blocks dependency lifecycle scripts by
+ * default, so the install is trusted explicitly (node-pty's native build).
+ * `prefix` redirects the install when npm's global prefix is not writable. */
+export function installCommand(manager, { registry, prefix = null } = {}) {
   if (manager === "bun") {
     const args = ["install", "-g", "--trust", PI_WEB_PACKAGE];
     if (registry) args.push("--registry", registry);
     return { cmd: "bun", args };
   }
   if (manager === "npm") {
-    const args = ["install", "-g", PI_WEB_PACKAGE, "--allow-scripts=@aiti-ai/pi-web"];
+    const args = ["install", "-g"];
+    if (prefix) args.push("--prefix", prefix);
+    args.push(PI_WEB_PACKAGE);
     if (registry) args.push("--registry", registry);
     return { cmd: "npm", args };
   }
@@ -138,10 +168,12 @@ export function openExternal(url, { platform = process.platform, spawnFn = spawn
 }
 
 /** Run the installer until it succeeds, the retry budget is spent, or the
- * caller cancels. `run` defaults to a real child process; tests inject it. */
+ * caller cancels (the backoff sleeps reject on `signal`). `run` defaults to a
+ * real child process; tests inject it. */
 export async function installPiWeb({
   manager,
   registry,
+  prefix = null,
   retries = Infinity,
   run = (cmd, args) => runCommand(cmd, args),
   sleepFn = sleep,
@@ -149,7 +181,7 @@ export async function installPiWeb({
   signal,
   backoffMs = (attempt) => Math.min(60_000, 1_000 * 2 ** Math.min(attempt - 1, 6)),
 } = {}) {
-  const { cmd, args } = installCommand(manager, { registry });
+  const { cmd, args } = installCommand(manager, { registry, prefix });
   for (let attempt = 1; ; attempt += 1) {
     if (signal?.aborted) throw new Error("pi-web install cancelled");
 
@@ -164,6 +196,11 @@ export async function installPiWeb({
     if (attempt >= retries) throw new Error(`pi-web install failed after ${attempt} attempt(s) (exit ${result.code})`);
     const delay = backoffMs(attempt);
     log(`[install] failed (exit ${result.code}); retrying in ${Math.round(delay / 1000)}s`);
-    await sleepFn(delay);
+    try {
+      await sleepFn(delay, undefined, { signal });
+    } catch (error) {
+      if (signal?.aborted) throw new Error("pi-web install cancelled");
+      throw error;
+    }
   }
 }

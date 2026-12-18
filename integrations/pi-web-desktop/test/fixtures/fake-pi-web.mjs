@@ -14,7 +14,14 @@ const dir = process.env.FAKE_PI_WEB_DIR;
 const pidFile = join(dir, `server-${port}.pid`);
 
 if (command === "start") {
-  const server = createServer((_req, res) => res.end("fake pi-web"));
+  const server = createServer((req, res) => {
+    // The launcher identifies pi-web by its dependency-free ping route.
+    if (new URL(req.url || "/", "http://127.0.0.1").pathname.replace(/\/+$/, "") === "/api/ping") {
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true }));
+      return;
+    }
+    res.end("fake pi-web");
+  });
   server.listen(port, "127.0.0.1", () => {
     writeFileSync(pidFile, String(process.pid));
     console.log("Ready");

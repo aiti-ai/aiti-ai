@@ -53,7 +53,7 @@ npx @aiti-ai/pi-web@latest
 Чтобы установить команду `pi-web` глобально:
 
 ```bash
-npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web
+npm install -g @aiti-ai/pi-web@latest
 pi-web
 ```
 
@@ -159,8 +159,11 @@ npx @aiti-ai/pi-web@latest
 
 ```bash
 npm install
+npm run setup   # применяет patches/ и связывает репозиторный @aiti-ai/ext-shared
 npm run dev
 ```
+
+Запускайте `npm run setup` заново при любой пересборке node_modules (свежий `npm install`, удаление с переустановкой или checkout, где ссылка ещё не создана). Ссылка `node_modules/@aiti-ai/ext-shared -> extensions/_shared` — локальный артефакт машины, игнорируемый git: при переустановке npm пересоздаёт пустой `node_modules/@aiti-ai/`, и без ссылки каждый импорт `@aiti-ai/ext-shared/*` падает при сборке с `Module not found`, даже хотя subpath-экспорт существует в `extensions/_shared/package.json`.
 
 Сервер разработки доступен по адресу [http://127.0.0.1:30141](http://127.0.0.1:30141). Основные проверки запускаются командами:
 

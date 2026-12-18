@@ -9,6 +9,10 @@ Your job: **look up authoritative data online → write it into the runtime auth
 > Tip: before searching the web, check `~/.pi/agent/models.json` on this machine for a **sibling provider** (same baseUrl or same upstream)
 > that already has this model id with full parameters — copying it is the most accurate local truth. Then align with the vendor's `/models`
 > endpoint (some gateways such as opencode zen return rich fields; cross-check them against the catalog data).
+> Note: a **cross-gateway** sibling's `maxTokens` / `compat` are only reference values (every gateway has its own
+> output cap and dialect) — when the same provider's builtin catalog states them, the builtin wins; only when it
+> has nothing is the sibling value used, and the wizard then queues it for verification and probes it first (the probe
+> sends the field pi really uses, `max_tokens` or `max_completion_tokens`, decided from the provider id / baseUrl).
 
 ## 1. Where to write (where authoritative data lives)
 

@@ -1,7 +1,8 @@
 import { SessionManager, type SessionInfo } from "@earendil-works/pi-coding-agent";
+import { buildPushPayload } from "@block65/webcrypto-web-push";
+import { generateKeyPairSync } from "crypto";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
-import webpush from "web-push";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { runOutcomeNotifies, truncateRunError, type SessionLastRun } from "./run-outcome.ts";
 import { getLocalePlugin } from "./i18n/registry.ts";
@@ -71,22 +72,38 @@ export function vapidSubject(): string {
 // devices (especially iOS) defer delivery to an arbitrary later window.
 export const PUSH_OPTIONS = { TTL: 2419200, urgency: "high" as const };
 
+/**
+ * VAPID keys: a P-256 key pair as base64url raw values (public key = the
+ * uncompressed EC point, private key = the 32-byte scalar) — the same shape
+ * web-push's generateVAPIDKeys returned.
+ */
+export function generateVapidKeys(): PushStateFile["vapidKeys"] {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const pub = publicKey.export({ format: "jwk" });
+  const priv = privateKey.export({ format: "jwk" });
+  const point = Buffer.concat([
+    Buffer.from([0x04]),
+    Buffer.from(pub.x!, "base64url"),
+    Buffer.from(pub.y!, "base64url"),
+  ]);
+  return { publicKey: point.toString("base64url"), privateKey: priv.d! };
+}
+
 function getDefaultEnvironment(): WebPushEnvironment {
   return {
     async send(subscription, payload, vapidKeys) {
-      await webpush.sendNotification(
-        { endpoint: subscription.endpoint, keys: subscription.keys },
-        payload,
-        {
-          vapidDetails: {
-            subject: vapidSubject(),
-            publicKey: vapidKeys.publicKey,
-            privateKey: vapidKeys.privateKey,
-          },
-          TTL: PUSH_OPTIONS.TTL,
-          urgency: PUSH_OPTIONS.urgency,
-        },
+      const request = await buildPushPayload(
+        { data: payload, options: { ttl: PUSH_OPTIONS.TTL, urgency: PUSH_OPTIONS.urgency } },
+        { endpoint: subscription.endpoint, expirationTime: null, keys: subscription.keys },
+        { subject: vapidSubject(), publicKey: vapidKeys.publicKey, privateKey: vapidKeys.privateKey },
       );
+      const response = await fetch(subscription.endpoint, request);
+      if (!response.ok) {
+        // Same shape web-push used: the caller prunes 404/410 subscriptions by statusCode.
+        const error = new Error(`push service responded ${response.status}`) as Error & { statusCode?: number };
+        error.statusCode = response.status;
+        throw error;
+      }
     },
     loadState() {
       const path = stateFilePath();
@@ -102,7 +119,7 @@ function getDefaultEnvironment(): WebPushEnvironment {
       mkdirSync(dirname(path), { recursive: true });
       writePrivateFileAtomicSync(path, JSON.stringify(state));
     },
-    generateVapidKeys: () => webpush.generateVAPIDKeys(),
+    generateVapidKeys,
     async listSessions() {
       try {
         return await SessionManager.listAll();

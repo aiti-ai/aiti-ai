@@ -4,6 +4,7 @@ import {
   PI_WEB_PACKAGE,
   bunGlobalBin,
   installCommand,
+  installHints,
   installManager,
   installPiWeb,
   installPlan,
@@ -47,15 +48,17 @@ test("install plan: use, force, refuse, guide or install", () => {
   assert.equal(installPlan({ hasPiWeb: false, installMode: "never" }).action, "error");
   assert.equal(installPlan({ hasPiWeb: false, manager: null }).action, "guide");
   assert.match(installPlan({ hasPiWeb: false, manager: null }).url, /aiti\.pw/);
+  const hints = (platform) => installHints(platform).join("\n");
+  assert.match(hints("linux"), /apt install nodejs npm/);
+  assert.match(hints("darwin"), /brew install bun/);
+  assert.match(hints("win32"), /winget install Oven-sh\.Bun/);
+  for (const platform of ["linux", "darwin", "win32"]) assert.doesNotMatch(hints(platform), /curl|irm /);
   assert.deepEqual(installPlan({ hasPiWeb: false, manager: "npm" }), { action: "install", manager: "npm" });
 });
 
-test("install commands trust the package's own lifecycle scripts", () => {
+test("install commands pass the package spec without lifecycle-script flags", () => {
   assert.deepEqual(installCommand("bun"), { cmd: "bun", args: ["install", "-g", "--trust", PI_WEB_PACKAGE] });
-  assert.deepEqual(installCommand("npm"), {
-    cmd: "npm",
-    args: ["install", "-g", PI_WEB_PACKAGE, "--allow-scripts=@aiti-ai/pi-web"],
-  });
+  assert.deepEqual(installCommand("npm"), { cmd: "npm", args: ["install", "-g", PI_WEB_PACKAGE] });
   assert.deepEqual(installCommand("bun", { registry: "https://registry.npmjs.org" }).args.slice(-2), [
     "--registry",
     "https://registry.npmjs.org",

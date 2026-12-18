@@ -150,10 +150,9 @@ async function verifySavedCaps(
   const data0: any = (await io.read()) || { providers: {} };
   const prov0 = data0.providers && data0.providers[provider];
   const baseUrl = String((prov0 && prov0.baseUrl) || "").replace(/\/+$/, "");
-  if (!prov0 || !baseUrl) return [];
-  const api = prov0.api || "openai-completions";
+  const models0: any[] = Array.isArray(prov0 && prov0.models) ? prov0.models : [];
+  if (!prov0 || (!baseUrl && !models0.some((m) => m && typeof m === "object" && m.baseUrl))) return [];
   const apiKey = String(prov0.apiKey || (prov0.apiKeyEnv ? process.env[prov0.apiKeyEnv] : "") || "").trim();
-  const models0 = Array.isArray(prov0.models) ? prov0.models : [];
   const limit = Math.max(1, Number(opts.limit) || 3);
   const corrections: Array<{ model: string; from: number; to: number }> = [];
   for (const id of wanted.slice(0, limit)) {
@@ -161,7 +160,7 @@ async function verifySavedCaps(
     const maxTokens = entry && Number(entry.maxTokens);
     if (!Number.isFinite(maxTokens) || maxTokens <= 16384) continue;
     const pr = await core.probeModelCap(
-      { provider, baseUrl, api, apiKey, model: id, maxTokens, compat: entry.compat },
+      { provider, ...core.probeTarget(prov0, entry), apiKey, model: id, maxTokens, compat: entry.compat },
       { timeoutMs: 12000 },
     ).catch(() => null);
     if (pr && pr.ok && pr.corrected && Number.isFinite(pr.confirmedMaxTokens) && pr.confirmedMaxTokens < maxTokens) {
@@ -252,6 +251,8 @@ async function runSaveTask(ctx: any, task: any, c: any): Promise<void> {
         models: needIds.map((id: string) => ({ id })), store,
         mdModels: md.mdModels, extras: md.extras, listExtras: [],
       });
+      // Caps this phase just backfilled from another gateway / an aggregator are verified in phase 2 as well.
+      for (const id of (Array.isArray(r.verifyCaps) ? r.verifyCaps : [])) if (!task.verifyCaps.includes(String(id))) task.verifyCaps.push(String(id));
       const fresh: any = (await ctx.core.readModelsConfig()) || { providers: {} };
       const fprov: any = fresh.providers && fresh.providers[provider];
       let wrote = false;
@@ -274,8 +275,10 @@ async function runSaveTask(ctx: any, task: any, c: any): Promise<void> {
 
     // ── 2) probe maxTokens for every saved model (bounded, sequential, cancellable)
     const limit = Math.max(1, Number(c.save && c.save.maxProbeModels) || 6);
-    const probeIds = task.models.slice(0, limit);
-    if (task.models.length > limit) stat.probeLimited = task.models.length - limit;
+    // Unverified caps first: a model appended at the end of a long list (the usual position of a newly
+    // added one) must not lose its slot to models whose cap is already authoritative.
+    const probeIds = core.saveTaskProbeOrder(task, limit);
+    if (task.models.length > probeIds.length) stat.probeLimited = task.models.length - probeIds.length;
     for (const id of probeIds) {
       if (!core.isSaveTaskAlive(task)) break;
       data = (await ctx.core.readModelsConfig()) || { providers: {} };
@@ -290,7 +293,7 @@ async function runSaveTask(ctx: any, task: any, c: any): Promise<void> {
       emit({ stage: "probe-start", model: id, maxTokens });
       const apiKey = String(prov.apiKey || (prov.apiKeyEnv ? process.env[prov.apiKeyEnv] : "") || "").trim();
       const pr = await core.probeModelCap(
-        { provider, baseUrl: String(prov.baseUrl || "").replace(/\/+$/, ""), api: prov.api || "openai-completions", apiKey, model: id, maxTokens, compat: entry.compat },
+        { provider, ...core.probeTarget(prov, entry), apiKey, model: id, maxTokens, compat: entry.compat },
         { timeoutMs: (c.probe && c.probe.timeoutMs) || 12000, signal: ac.signal },
       ).catch(() => null);
       if (!core.isSaveTaskAlive(task)) break;
@@ -3846,7 +3849,7 @@ export default {
           if (b.renameFrom && b.renameFrom !== one.r.provider) core.bumpSaveTaskEpoch(String(b.renameFrom));
           let task: any = null;
           if (fastMode && !(c.save && c.save.details === false) && one.models.length) {
-            task = core.createSaveTask({ provider: one.r.provider, models: one.models.map((m: any) => String(m.id || m.model)), epoch });
+            task = core.createSaveTask({ provider: one.r.provider, models: one.models.map((m: any) => String(m.id || m.model)), epoch, verifyCaps: one.r.verifyCaps || [] });
             void runSaveTask(ctx, task, c);
           }
           // Confirm estimated caps while the save is still in flight (thorough mode only).
@@ -4029,16 +4032,17 @@ export default {
           const meta = entry && typeof entry === "object" ? entry : null;
           const maxTokens = meta && Number(meta.maxTokens);
           if (!Number.isFinite(maxTokens) || maxTokens <= 0) return json({ ok: true, skipped: true, corrected: false, detail: imsgRaw("mw.s.skipNoMaxTokens") });
-          // baseUrl/api 缺失时跟随内置目录补全（同 providerScanParams 规则）
-          let baseUrl = String(prov.baseUrl || "").replace(/\/+$/, "");
-          let api = prov.api || "openai-completions";
-          if (!baseUrl || !prov.api) {
+          // baseUrl/api: model-level override first (what pi sends for this entry), then the provider's; when
+          // those are missing follow the builtin catalog (same rule as providerScanParams)
+          const explicitApi = String((meta && meta.api) || prov.api || "");
+          let { baseUrl, api } = core.probeTarget(prov, meta);
+          if (!baseUrl || !explicitApi) {
             const storeData = core.loadModelsStore(configDir, c).data;
             const sp = storeData && storeData[provider];
             if (sp && Array.isArray(sp.models) && sp.models.length) {
               const first = typeof sp.models[0] === "object" ? sp.models[0] : null;
               if (!baseUrl && first && first.baseUrl) baseUrl = String(first.baseUrl).replace(/\/+$/, "");
-              if (!prov.api && first && first.api) api = first.api;
+              if (!explicitApi && first && first.api) api = first.api;
             }
           }
           if (!baseUrl) return json({ ok: true, skipped: true, corrected: false, detail: imsgRaw("mw.s.skipNoBaseurl") });

@@ -49,3 +49,18 @@ test("unknown elements are reported, their text kept", () => {
 test("special characters are escaped for LaTeX", () => {
   assert.equal(ommlToLatex(`<m:oMath>${r("a_b^c")}</m:oMath>`).latex, "a\\_b\\^{}c");
 });
+
+test("malformed input never throws: a failed parse is reported instead", () => {
+  // which defects are fatal depends on the xmldom version (0.9 throws on any of them, 0.8 recovers and keeps
+  // what parsed); the contract is only that the caller always gets a result, never an exception
+  for (const omml of [
+    `<m:oMath><m:sSup>${e(r("c"))}<m:sup>${r("2")}</m:sup></m:oMath>`, // unclosed element
+    `<m:oMath>${r("x")}<m:r><m:t>&bogus;</m:t></m:r></m:oMath>`, // undeclared entity
+    `<m:oMath></m:sSup></m:oMath>`, // stray end tag
+  ]) {
+    const res = ommlToLatex(omml);
+    assert.equal(typeof res.latex, "string");
+    assert.ok(Array.isArray(res.unsupported), JSON.stringify(res));
+    if (res.unsupported.includes("parse")) assert.equal(res.latex, "", JSON.stringify(res));
+  }
+});

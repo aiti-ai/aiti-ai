@@ -35,23 +35,47 @@ See `--help`. Highlights:
   attaches to dev/prod when one is up, otherwise starts a local server on
   `--serve-port` (default 30141) and keeps it running after the window closes;
   `attach`/`off` never start anything; `--stop-on-exit` stops the server this run
-  started.
-- `--runtime auto|bun|node` (default `auto`: Bun when present, else Node) and
-  `--pi-web-cli <path>` / `PI_WEB_CLI` choose the server runtime and entry.
+  started. `stop` exits 1 when there was nothing to stop or it refused.
+- Attaching is identity-aware: a port only counts when `api/ping` answers
+  `{ ok: true }` (or gives no verdict — cold compile, busy loop, auth); another
+  service on the port is refused with an error instead of being loaded into the
+  shell (which would hand it the loopback capabilities). The readiness wait for a
+  server this launcher started stays TCP-level.
+- A desktop-started server gets a filtered environment: the launching shell's
+  `PI_WEB_BASE_PATH / PI_WEB_BUILD_BASEPATH / PI_WEB_DEV_DIST / PI_WEB_DIST_DIR /
+  TURBOPACK / PORT / PI_WEB_HOSTNAME` are dropped, `NODE_ENV=production`, PATH is
+  prefixed with the resolved bun/node, npm/bun global and `~/.local/bin` dirs, and
+  under Bun `PI_WEB_NODE_BIN` names a real Node. It always serves the bare root.
+- `--runtime auto|bun|node|<binary path>` (default `auto`: Bun when present, else
+  Node; a path is what the autostart entry pins) and `--pi-web-cli <path>` /
+  `PI_WEB_CLI` choose the server runtime and entry. The entry is searched in
+  `PI_WEB_CLI`, the repo checkout, PATH, `~/.local/bin`, npm's and Bun's global dirs.
 - `--install auto|never|force` (default `auto`) — when pi-web is missing, install it
   in the background with Bun (`bun install -g --trust @aiti-ai/pi-web@latest`) or
-  npm (`npm install -g … --allow-scripts=@aiti-ai/pi-web`); with neither, open
+  npm (`npm install -g @aiti-ai/pi-web@latest`, redirected to `--prefix ~/.local`
+  when npm's global prefix is not writable); with neither, open
   <https://aiti.pw/guide/install.html>. Failed installs retry with exponential
-  backoff (`--install-retry <n|forever>`, default forever; cancel by closing the app).
-  `--install-registry <url>` overrides the registry.
+  backoff (`--install-retry <n|forever>`, default forever); Ctrl-C / SIGTERM
+  cancels the loop and the readiness wait. `--install-registry <url>` overrides the
+  registry.
 - `--close-to-tray` — hide the window on close instead of exiting (forces the shell
-  tray; the page tray yields when it sees it).
+  tray; the page tray yields when it sees it). Tray Quit still exits the launcher
+  (and with `--stop-on-exit` stops the server it started).
+- `--single-instance <bool>` (default `true`) — one window per `--title`: a second
+  launch hands its action to the open window (`show`, or `navigate` to a server it
+  just started) through a control socket under the state dir and exits 0. The shell
+  itself keeps no single-instance policy (widgets run side by side); `false` opens
+  another window.
 - `--install-autostart` / `--uninstall-autostart` / `--autostart-status` — user-level
   login autostart of the background server (XDG autostart / LaunchAgent / Startup
-  script; no admin rights).
+  script; no admin rights). The entry pins the resolved pi-web entry, runtime binary
+  and port and passes `--install never`: a desktop session's PATH is not the
+  installing shell's, and a login must never install packages or open a browser tab.
+- Launch records are verified before use: a recorded pid counts only while it is
+  alive and still runs pi-web/Next; a recycled pid is dropped (start) or left alone
+  together with its port (stop), so a stale `servers.json` never blocks a start.
 - `--wait <sec>` (default 10 attach / 60 start, `0` = probe once) — bounded startup
-  readiness wait (TCP probe: a listening port counts as up even while a cold dev
-  compile is still building the first page).
+  readiness wait.
 - `--start` — `systemctl start` the matching service first (Linux; needs an explicit
   `--profile`).
 - `--tray auto|true|false` — tray ownership (see table above).
@@ -61,18 +85,35 @@ See `--help`. Highlights:
   order: flag > env > repo-local build (`../aiti-desktop-widget/target/release/`) >
   npm launcher (`@aiti-ai/aiti-desktop-widget`, downloads the release asset).
 
+## Packaging (Linux deb)
+
+```bash
+cargo build --release --manifest-path ../aiti-desktop-widget/Cargo.toml   # shell binary first
+node packaging/build-desktop.mjs                                          # dist-desktop/pi-web-desktop_<ver>_<arch>.deb
+```
+
+The deb is the thin installer: `/usr/lib/pi-web-desktop/` holds the shell binary,
+this launcher (`bin/`, `src/`, `package.json`) and the icon; `/usr/bin/pi-web-desktop`
+symlinks to the launcher; the menu entry runs it with `--close-to-tray
+--stop-on-exit --single-instance true` (close hides to the tray, tray Quit stops a
+server this app started, a second click shows the open window). `Depends:` asks for
+`libwebkit2gtk-4.1-0, libgtk-3-0, nodejs (>= 18)` — Node/Bun and pi-web itself are
+never bundled; the launcher attaches to, starts or first installs pi-web.
+
 ## Tests
 
 ```bash
 cd integrations/pi-web-desktop
-node --test test/*.test.mjs
+node --test test/*.test.mjs      # also run by gates/check-desktop-launcher.mjs in gate-all
 ```
 
-No GUI needed. The shell's own tests live in `../aiti-desktop-widget`.
+No GUI needed (the detached-process test uses a fake pi-web fixture). The shell's own
+tests live in `../aiti-desktop-widget` (Xvfb).
 
 ## Status
 
 `private: true` for now — not part of the npm release train. Installers are only a
-form: they carry the shell + this launcher + config, never Node/Bun or the pi-web
-server (the machine's runtime and pi-web install are used). See
-`docs/pi-web-desktop-strategy-plan.md` in the workspace repo for scope and status.
+form: the deb carries the shell + this launcher, never Node/Bun or the pi-web server
+(the distro's nodejs is a dependency; the machine's pi-web install is used or
+installed on first run). See `docs/pi-web-desktop-strategy-plan.md` in the workspace
+repo for scope and status.

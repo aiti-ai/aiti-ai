@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ALLOW_SCRIPTS,
   MANUAL_COMMAND,
   acquirePrefetchLock,
   buildCommand,
@@ -81,20 +80,11 @@ test("npmChildEnv prefers USERPROFILE over the process homedir", () => {
   assert.equal(derived.APPDATA, path.join("\\users\\someone", "AppData", "Roaming"));
 });
 
-test("npmInstallArgs passes an explicit allow-scripts list after the package spec", () => {
+test("npmInstallArgs passes the package spec without lifecycle-script flags", () => {
   const args = npmInstallArgs("@aiti-ai/pi-web@0.18.0-aiti.1");
-  assert.deepEqual(args, [
-    "install",
-    "-g",
-    "@aiti-ai/pi-web@0.18.0-aiti.1",
-    `--allow-scripts=${ALLOW_SCRIPTS}`,
-  ]);
-  // A bare flag would consume the spec (or the next flag) on npm >=11.16.
-  assert.ok(!args.includes("--allow-scripts"));
-  assert.ok(args[3].startsWith("--allow-scripts="));
-  assert.equal(ALLOW_SCRIPTS, "@aiti-ai/pi-web");
-  assert.ok(ALLOW_SCRIPTS.split(",").includes("@aiti-ai/pi-web"));
-  assert.ok(MANUAL_COMMAND.includes(`--allow-scripts=${ALLOW_SCRIPTS}`));
+  assert.deepEqual(args, ["install", "-g", "@aiti-ai/pi-web@0.18.0-aiti.1"]);
+  assert.ok(!args.some((arg) => arg.startsWith("--allow-scripts")));
+  assert.ok(!MANUAL_COMMAND.includes("--allow-scripts"));
 });
 
 // ---- staged release channels (aiti.pw/releases.json) ----

@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const APP_ID = "pi-web-desktop";
+const HEADLESS_START = ["--serve", "start", "--no-window"];
 
 export function autostartPath({ platform = process.platform, env = process.env, home = homedir() } = {}) {
   if (platform === "win32") {
@@ -26,8 +27,14 @@ export function desktopExecArg(value) {
   return `"${text.replace(/(["`$\\])/g, "\\$1")}"`;
 }
 
-function commandLine({ runtimeBin, launcherPath }) {
-  return [runtimeBin, launcherPath, "--serve", "start", "--no-window"].map(desktopExecArg).join(" ");
+function commandLine({ runtimeBin, launcherPath, extraArgs = [] }) {
+  return [runtimeBin, launcherPath, ...HEADLESS_START, ...extraArgs].map(desktopExecArg).join(" ");
+}
+
+/** Quote a Windows command argument only when Run()'s parser needs it. */
+function cmdArg(value) {
+  const text = String(value);
+  return /[\s"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 function xmlEscape(value) {
@@ -39,9 +46,10 @@ export function autostartContent({
   runtimeBin,
   launcherPath,
   logPath,
+  extraArgs = [],
 } = {}) {
   if (platform === "win32") {
-    const command = `"${runtimeBin}" "${launcherPath}" --serve start --no-window`;
+    const command = [`"${runtimeBin}"`, `"${launcherPath}"`, ...HEADLESS_START, ...extraArgs.map(cmdArg)].join(" ");
     const literal = command.replace(/"/g, '""');
     return [
       "' Start the local pi-web server at login, with no console window.",
@@ -51,7 +59,7 @@ export function autostartContent({
     ].join("\r\n");
   }
   if (platform === "darwin") {
-    const args = [runtimeBin, launcherPath, "--serve", "start", "--no-window"]
+    const args = [runtimeBin, launcherPath, ...HEADLESS_START, ...extraArgs]
       .map((arg) => `    <string>${xmlEscape(arg)}</string>`)
       .join("\n");
     return `<?xml version="1.0" encoding="UTF-8"?>
@@ -74,7 +82,7 @@ ${args}
     "[Desktop Entry]",
     "Type=Application",
     "Name=pi-web desktop server",
-    `Exec=${commandLine({ runtimeBin, launcherPath })}`,
+    `Exec=${commandLine({ runtimeBin, launcherPath, extraArgs })}`,
     "Terminal=false",
     "NoDisplay=true",
     "X-GNOME-Autostart-enabled=true",

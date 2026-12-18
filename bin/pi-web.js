@@ -127,8 +127,25 @@ function windowsUserEnvBaseline(env = process.env) {
   };
 }
 
+// node-pty ships macOS spawn-helper binaries without executable bits. Repair them
+// before any pty is spawned (best-effort; this used to run from a postinstall step).
+function repairMacPtyHelpers() {
+  if (process.platform !== "darwin") return;
+  try {
+    const root = path.dirname(require.resolve("node-pty/package.json"));
+    for (const directory of ["build/Release", "build/Debug", `prebuilds/darwin-${process.arch}`]) {
+      const helper = path.join(root, directory, "spawn-helper");
+      const stat = fs.statSync(helper, { throwIfNoEntry: false });
+      if (stat?.isFile() && (stat.mode & 0o111) !== 0o111) fs.chmodSync(helper, stat.mode | 0o111);
+    }
+  } catch {
+    // The terminal panel reports a missing/unloadable native module with repair instructions.
+  }
+}
+
 async function startServer({ port, hostname, openBrowser }) {
   ignoreClosedOutput();
+  repairMacPtyHelpers();
 
   const pkgDir = path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");

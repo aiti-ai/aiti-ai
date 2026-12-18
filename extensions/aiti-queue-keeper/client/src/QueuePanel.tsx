@@ -238,6 +238,15 @@ export function QueuePanel(props: QueuePanelProps) {
 
   const hasAny = queueCount > 0 || (trash?.length ?? 0) > 0;
 
+  // The panel sits directly above the composer, so clicking its empty space
+  // reads as "start typing here". Route those clicks back to the real input
+  // (buttons/links/inputs keep their own behavior).
+  const handlePanelClick = useCallback((e: { target: EventTarget | null }) => {
+    const target = e.target as Element | null;
+    if (target?.closest("button, a, input, textarea, select, [role='button'], [contenteditable='true'], [data-queue-overlay]")) return;
+    document.querySelector<HTMLTextAreaElement>("textarea.chat-input-textarea")?.focus();
+  }, []);
+
   // 空队列：QueuePanel 不渲染（返回 null）——导入入口回归 composerTools 底部控制行
   // （扩展注册的 QueueImportButton，与压缩/导入同排），不再孤零零浮在输入框上方。
   if (!hasAny) return null;
@@ -247,7 +256,19 @@ export function QueuePanel(props: QueuePanelProps) {
   const headerIconSize = isMobile ? 12 : 13;
 
   return (
-    <div style={{ position: "relative", marginBottom: 8, border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", padding: "5px 0" }}>
+    <div
+      onClick={handlePanelClick}
+      style={{
+        position: "relative",
+        marginBottom: 8,
+        // A bordered card only when there are rows to show. With nothing queued
+        // (trash only) the box collapses to a slim toolbar: an empty bordered
+        // field right above the composer reads as the input itself.
+        ...(queueCount > 0
+          ? { border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)", padding: "5px 0" }
+          : { padding: "0 2px" }),
+      }}
+    >
       <input
         ref={queueImportFileRef}
         type="file"
@@ -265,7 +286,7 @@ export function QueuePanel(props: QueuePanelProps) {
         alignItems: "center",
         justifyContent: "space-between",
         gap: 8,
-        padding: isMobile ? "4px 8px" : "2px 10px 2px",
+        padding: queueCount > 0 ? (isMobile ? "4px 8px" : "2px 10px 2px") : (isMobile ? "0 8px" : "0"),
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden", minHeight: queueCount > 0 ? 24 : undefined }}>
           {queueCount > 0 && (
@@ -289,6 +310,9 @@ export function QueuePanel(props: QueuePanelProps) {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "nowrap", justifyContent: "flex-end", marginLeft: "auto", minWidth: 0 }}>
           {/* 小屏纯图标按钮（文字走 title/aria-label，防折行保单行）；编辑=铅笔（square-pen）*/}
+          {/* Edit (recall all) and Export act on the live queue only: with nothing
+              queued they are dead buttons (Trash keeps its own restore/export). */}
+          {queueCount > 0 && (<>
           <button
             onClick={actions.recallAll}
             title={t("chat.recallTitle")}
@@ -332,6 +356,7 @@ export function QueuePanel(props: QueuePanelProps) {
             </svg>
             {!isMobile && t("chat.queueExport")}
           </button>
+          </>)}
           <button
             title={t("chat.queueImport")}
             aria-label={t("chat.queueImport")}
@@ -479,6 +504,7 @@ export function QueuePanel(props: QueuePanelProps) {
               onTouchMoveTo={props.steerReadonly === true ? undefined : (to) => void actions.move("steer", entry.index, to)}
               dragging={dragOverIndex?.kind === "steer" && dragOverIndex.index === entry.index}
               isCoarsePointer={props.isCoarsePointer}
+              divider={entry.index > 0}
             />
           ))}
           {followUp.map((entry) => (
@@ -499,12 +525,13 @@ export function QueuePanel(props: QueuePanelProps) {
               onTouchMoveTo={(to) => void actions.move("followUp", entry.index, to)}
               dragging={dragOverIndex?.kind === "followUp" && dragOverIndex.index === entry.index}
               isCoarsePointer={props.isCoarsePointer}
+              divider={steering.length > 0 || entry.index > 0}
             />
           ))}
         </>
       )}
       {lastDeleted && !trashOpen && (
-        <div style={{
+        <div data-queue-overlay="1" style={{
           position: "absolute", bottom: "calc(100% + 6px)", right: 8, zIndex: 55,
           display: "flex", alignItems: "center", gap: 8, maxWidth: "calc(100% - 16px)",
           padding: "5px 8px 5px 10px", background: "var(--bg-panel)",
@@ -530,7 +557,7 @@ export function QueuePanel(props: QueuePanelProps) {
         </div>
       )}
       {trashOpen && (
-        <div ref={trashPanelRef} style={{
+        <div ref={trashPanelRef} data-queue-overlay="1" style={{
           position: "absolute", bottom: "calc(100% + 6px)", right: 8, width: "min(430px, calc(100% - 16px))",
           zIndex: 50, background: "var(--bg-panel)", border: "1px solid var(--border)",
           borderRadius: 8, boxShadow: "0 10px 30px rgba(0,0,0,0.35)", padding: 8,
