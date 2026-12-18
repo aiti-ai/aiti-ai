@@ -54,6 +54,14 @@ test("tray ownership is forceable in both directions", () => {
   assert.deepEqual(trayFlag("auto", loopback), []);
 });
 
+test("close-to-tray forces the shell tray and passes the flag", () => {
+  const target = resolveTarget({ profile: "dev" });
+  const args = buildWidgetArgs({ target, options: { closeToTray: true } });
+  const value = (flag) => args[args.indexOf(flag) + 1];
+  assert.equal(value("--tray"), "true");
+  assert.equal(value("--close-to-tray"), "true");
+});
+
 test("--no-icon drops the icon flag entirely (shell default applies)", () => {
   const target = resolveTarget({ profile: "dev" });
   const args = buildWidgetArgs({ target, options: { icon: false } });

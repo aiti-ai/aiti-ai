@@ -25,7 +25,12 @@ pub struct Geometry {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { width: 0.0, height: 0.0, x: 0.0, y: 0.0 }
+        Self {
+            width: 0.0,
+            height: 0.0,
+            x: 0.0,
+            y: 0.0,
+        }
     }
 }
 
@@ -73,7 +78,9 @@ pub fn load_entry(path: &Path, title: &str) -> Option<Geometry> {
 /// Atomically upsert one entry: read map, insert, write temp file, rename over.
 pub fn save_entry(path: &Path, title: &str, geometry: &Geometry) -> std::io::Result<()> {
     let mut map = load_map(path);
-    let Value::Object(ref mut slots) = map else { unreachable!() };
+    let Value::Object(ref mut slots) = map else {
+        unreachable!()
+    };
     slots.insert(
         title.to_string(),
         json!({ "width": geometry.width, "height": geometry.height, "x": geometry.x, "y": geometry.y }),
@@ -147,7 +154,15 @@ mod tests {
     use crate::display::DisplayInfo;
     use std::time::Instant;
 
-    fn display(index: usize, x: i32, y: i32, w: u32, h: u32, scale: f64, primary: bool) -> DisplayInfo {
+    fn display(
+        index: usize,
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+        scale: f64,
+        primary: bool,
+    ) -> DisplayInfo {
         DisplayInfo {
             index,
             name: Some(format!("MON-{index}")),
@@ -161,12 +176,18 @@ mod tests {
     }
 
     fn geometry(width: f64, height: f64, x: f64, y: f64) -> Geometry {
-        Geometry { width, height, x, y }
+        Geometry {
+            width,
+            height,
+            x,
+            y,
+        }
     }
 
     #[test]
     fn entry_round_trips_through_the_state_file() {
-        let dir = std::env::temp_dir().join(format!("aiti-widget-geometry-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("aiti-widget-geometry-test-{}", std::process::id()));
         let path = dir.join("geometry.json");
         std::fs::create_dir_all(&dir).unwrap();
         assert!(load_entry(&path, "pi-web").is_none());
@@ -209,7 +230,10 @@ mod tests {
 
     #[test]
     fn writer_flushes_the_last_geometry_after_the_quiet_window() {
-        let dir = std::env::temp_dir().join(format!("aiti-widget-geometry-writer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "aiti-widget-geometry-writer-{}",
+            std::process::id()
+        ));
         let path = dir.join("geometry.json");
         std::fs::create_dir_all(&dir).unwrap();
         let writer = GeometryWriter::spawn(path.clone());

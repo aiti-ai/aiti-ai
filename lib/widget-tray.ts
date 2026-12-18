@@ -30,12 +30,15 @@ interface TauriGlobal {
     Menu: new (options: { items?: Array<{ id: string; text: string }> }) => Promise<TauriMenuLike>;
   };
   tray: {
-    TrayIcon: new (options: {
-      id?: string;
-      icon?: unknown;
-      menu?: unknown;
-      tooltip?: string;
-    }) => Promise<TauriTrayLike>;
+    TrayIcon: {
+      new (options: {
+        id?: string;
+        icon?: unknown;
+        menu?: unknown;
+        tooltip?: string;
+      }): Promise<TauriTrayLike>;
+      getById?(id: string): Promise<unknown>;
+    };
   };
 }
 
@@ -128,6 +131,15 @@ async function setupWidgetTray(): Promise<void> {
   // ACL sanity: the cheapest core command. If the capability is absent the tray
   // would silently do nothing, so bail out here instead.
   await tauri.app.getVersion();
+  // The shell tray (pi-web-desktop) owns the tray when it exists; creating a
+  // second one would show two icons for the same window.
+  if (typeof tauri.tray.TrayIcon.getById === "function") {
+    try {
+      if (await tauri.tray.TrayIcon.getById("main-tray")) return;
+    } catch {
+      /* no shell tray: build ours */
+    }
+  }
   const windowApi = tauri.window.getCurrentWindow();
   const menu = await new tauri.menu.Menu({ items: buildTrayMenuSpec() });
   await menu.on("click", (event) => {

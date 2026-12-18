@@ -86,7 +86,7 @@ aiti-desktop-widget --help
 All core options are CLI flags (`--url/--html/--root/--width/--height/--x/--y/--display/
 --center/--title/--decorations/--transparent/--always-on-top/--skip-taskbar/--focusable/
 --shadow/--resizable/--click-through/--draggable/--drag-region/--all-workspaces/--zoom/
---allow-remote/--icon/--tray/--persist-geometry/--state-file`). A config file is optional;
+--allow-remote/--icon/--tray/--close-to-tray/--persist-geometry/--state-file`). A config file is optional;
 if both a positional URL and `--url` are given, or `--url` and `--html` are given, the
 process exits with code 2.
 
@@ -145,6 +145,9 @@ aiti-desktop-widget http://127.0.0.1:8000/ \
 - `--tray true` creates a system tray icon (same image as `--icon`, else the default)
   with a Show/Hide/Quit menu; left click toggles the window. Menu actions are also
   reported on stdout (`{"t":"tray","id":"main-tray","action":"show|hide|quit"}`).
+- `--close-to-tray true` hides the window on close instead of exiting (a `hidden`
+  event on stdout). Pair it with `--tray true`; Quit from the tray uses `app.exit`
+  and still exits. Default false keeps the stateless widget contract.
 - `--persist-geometry true` remembers window size/position per window title across runs
   (state file: `--state-file` or `<app config dir>/geometry.json`). The shell stays
   stateless unless this flag is on. Restores are validated against the current monitors;

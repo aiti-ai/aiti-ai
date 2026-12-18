@@ -31,6 +31,8 @@ const srcRoot = repoRoots
 const repo = repoRoots.find((r) => existsSync(join(r, "packages", "aiti-devtools-pi"))) || repoRoots[0];
 const tuiSrc = srcRoot ? join(srcRoot, "pi-tui", "pi-web-bridge.ts") : "";
 const queueSrc = srcRoot ? join(srcRoot, "pi-tui", "pi-queue.ts") : "";
+const panelSrc = srcRoot ? join(srcRoot, "pi-tui", "pi-web-panel.ts") : "";
+const prefsSrc = srcRoot ? join(srcRoot, "pi-tui", "pi-web-prefs.ts") : "";
 const registrySrc = srcRoot ? join(srcRoot, "bridge-registry.ts") : "";
 const guardSrc = srcRoot ? join(srcRoot, "registration-guard.mjs") : "";
 const guardTypes = srcRoot ? join(srcRoot, "registration-guard.d.mts") : "";
@@ -49,7 +51,7 @@ if (!srcRoot || !existsSync(tuiSrc)) {
   process.exit(1);
 }
 
-for (const f of [tuiSrc, queueSrc, registrySrc, guardSrc, rpcUiSrc]) {
+for (const f of [tuiSrc, queueSrc, panelSrc, prefsSrc, registrySrc, guardSrc, rpcUiSrc]) {
   if (!existsSync(f)) {
     console.error(`[pi-web-bridge] missing source: ${f}`);
     process.exit(1);
@@ -66,6 +68,8 @@ const rewritten = bridge
   .replace(/from "\.\.\/bridge-registry"/g, 'from "./bridge-registry"')
   .replace(/from "\.\.\/registration-guard\.mjs"/g, 'from "./registration-guard.mjs"')
   .replace(/from "\.\/pi-queue"/g, 'from "./pi-queue.ts"')
+  .replace(/from "\.\/pi-web-panel"/g, 'from "./pi-web-panel.ts"')
+  .replace(/from "\.\/pi-web-prefs"/g, 'from "./pi-web-prefs.ts"')
   .replace(
     /from "\.\.\/\.\.\/\.\.\/pi-plugins\/pi-rpc-ui-bridge\/src\/rpc-ui-bridge\.ts"/g,
     'from "./rpc-ui-bridge.ts"',
@@ -74,10 +78,12 @@ if (
   !/from "\.\/bridge-registry"/.test(rewritten) ||
   !/from "\.\/registration-guard\.mjs"/.test(rewritten) ||
   !/from "\.\/pi-queue\.ts"/.test(rewritten) ||
+  !/from "\.\/pi-web-panel\.ts"/.test(rewritten) ||
+  !/from "\.\/pi-web-prefs\.ts"/.test(rewritten) ||
   !/from "\.\/rpc-ui-bridge\.ts"/.test(rewritten)
 ) {
   console.error(
-    '[pi-web-bridge] expected to rewrite `../bridge-registry`, `../registration-guard.mjs`, `./pi-queue` and `../../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts` — import shape changed? Check pi-tui/pi-web-bridge.ts',
+    '[pi-web-bridge] expected to rewrite `../bridge-registry`, `../registration-guard.mjs`, `./pi-queue`, `./pi-web-panel`, `./pi-web-prefs` and `../../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts` — import shape changed? Check pi-tui/pi-web-bridge.ts',
   );
   process.exit(1);
 }
@@ -86,6 +92,8 @@ writeFileSync(join(pkg, "src", "pi-web-bridge.ts"), rewritten);
 // pi-queue.ts is a sibling module of the bridge entry in the monorepo; the package
 // flattens both into src/, so only the import specifier above needed rewriting.
 copyFileSync(queueSrc, join(pkg, "src", "pi-queue.ts"));
+copyFileSync(panelSrc, join(pkg, "src", "pi-web-panel.ts"));
+copyFileSync(prefsSrc, join(pkg, "src", "pi-web-prefs.ts"));
 
 copyFileSync(registrySrc, join(pkg, "src", "bridge-registry.ts"));
 copyFileSync(guardSrc, join(pkg, "src", "registration-guard.mjs"));

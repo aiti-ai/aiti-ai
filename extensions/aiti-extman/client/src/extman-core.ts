@@ -273,6 +273,10 @@ export const SELF_ID = "aiti-extman";
 
 export const AITI_DOCS_BASE = "https://aiti.pw";
 export const AITI_REGISTRY_PAGE = AITI_DOCS_BASE + "/extensions/";
+/** Changelog page (docs site: Chinese at the root, English under /en). */
+export function aitiChangelogPage(): string {
+  return AITI_DOCS_BASE + (currentLocaleKey().startsWith("zh") ? "/changelogs/" : "/en/changelogs/");
+}
 
 export const SOURCE_LABELS: Record<string, string> = { user: "user", extra: "extra", dev: "dev", "pi-plugin": "pi plugin", bundled: "bundled" };
 export const SOURCE_COLORS: Record<string, string> = {

@@ -14,6 +14,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { getExtClientService, onExtClientServiceChange, reloadExtensions } from "./ExtSlots.tsx";
 import { UpdateGuideDialog } from "./UpdateGuideDialog.tsx";
+import { ChangelogLink } from "./ChangelogLink.tsx";
 
 // Unified update center for the new-session page (design:
 // aiti-dev/docs/pi-web-unified-update-center-plan.md). Three categories, each
@@ -245,6 +246,7 @@ export function UpdateStatusPill({ cwd }: { cwd: string }) {
         )}
         {label && <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>}
       </button>
+      {!isMobile && <ChangelogLink compact />}
       {open && (
         <UpdateCenterDialog
           cwd={cwd}
@@ -849,6 +851,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
           >
             {t("updateCenter.updateAll", { count: total })}
           </button>
+          <ChangelogLink />
           <button
             type="button"
             onClick={onClose}

@@ -46,12 +46,21 @@ export function isNewerStableVersion(candidate: string, current: string): boolea
   return candidateParts.fork > currentParts.fork;
 }
 
-// Update-notice links point at the public update guide (version scheme +
-// per-install-shape steps) on the docs site. The version argument is still
-// validated so callers can keep using a null return as a format check; the
-// page itself covers every version. Changelogs remain on GitHub Releases and
-// are linked from the guide.
+// Update-notice links point at the public docs site: the update guide for
+// per-install-shape steps, the changelog page for what changed between
+// versions. The version argument is still validated so callers can keep using
+// a null return as a format check; the page itself covers every version.
 export const PI_WEB_UPDATE_GUIDE_URL = "https://aiti.pw/guide/update.html";
+
+// The docs site is localized (Chinese at the root, English under /en), so the
+// changelog URL follows the UI locale: any Chinese variant reads the root
+// page, everything else the English one.
+export const PI_WEB_CHANGELOG_URL = "https://aiti.pw/changelogs/";
+export const PI_WEB_CHANGELOG_URL_EN = "https://aiti.pw/en/changelogs/";
+
+export function getPiWebChangelogUrl(locale?: string | null): string {
+  return String(locale ?? "").toLowerCase().startsWith("zh") ? PI_WEB_CHANGELOG_URL : PI_WEB_CHANGELOG_URL_EN;
+}
 
 export function getPiWebUpdateGuideUrl(version: string): string | null {
   if (!parseAppVersion(version)) return null;

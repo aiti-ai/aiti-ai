@@ -65,6 +65,7 @@
       status: '当前状态', onlineS: '在线', offlineS: '离线', sinceAgoP: '（', sinceAgoS: ' 起）',
       conn: '连接', lastActive: '最后活跃', sysBrowser: '系统与浏览器', browser: '浏览器',
       os: '操作系统', deviceType: '设备形态', hw: '硬件', screen: '屏幕', viewport: '视口',
+      desktopGroup: '桌面', hostname: '主机名', platform: '平台', desktopShell: '桌面壳',
       cpu: 'CPU / 内存', touch: '触摸点', langTz: '语言 / 时区', pageSec: '页面',
       agentSec: 'Agent', cwd: '工作目录', src: '接入方式', transport: '传输通道',
       ident: '标识', deviceId: '设备 ID', copyBtn: '复制', webdriver: 'webdriver=true（自动化控制中）',
@@ -105,6 +106,7 @@
       status: 'Status', onlineS: 'Online', offlineS: 'Offline', sinceAgoP: ' (since ', sinceAgoS: ')',
       conn: 'Connection', lastActive: 'Last active', sysBrowser: 'System & browser', browser: 'Browser',
       os: 'OS', deviceType: 'Form factor', hw: 'Hardware', screen: 'Screen', viewport: 'Viewport',
+      desktopGroup: 'Desktop', hostname: 'Hostname', platform: 'Platform', desktopShell: 'Desktop shell',
       cpu: 'CPU / RAM', touch: 'Touch points', langTz: 'Language / TZ', pageSec: 'Page',
       agentSec: 'Agent', cwd: 'Workdir', src: 'Source', transport: 'Transport',
       ident: 'Identity', deviceId: 'Device ID', copyBtn: 'Copy', webdriver: 'webdriver=true (automated)',
@@ -255,7 +257,7 @@
     var refreshQueued = false;// a trigger landed while a refresh was in flight → run once more
     function devicesSignature(list) {
       var rows = (list || []).map(function (d) {
-        return [d.kind, d.id, d.online === false ? 0 : 1, d.name || '', d.cwd || '', d.deviceLabel || '', (d.device && d.device.deviceType) || ''].join('\u0001');
+        return [d.kind, d.id, d.online === false ? 0 : 1, d.name || '', d.cwd || '', d.deviceLabel || '', (d.device && d.device.deviceType) || '', (d.device && d.device.host && d.device.host.hostname) || ''].join('\u0001');
       });
       rows.sort(); // order-insensitive: a bridge-side reorder is not a device change
       return rows.join('\u0002');
@@ -1020,6 +1022,12 @@
         if (dev.touch) kv(T.touch, String(dev.touch));
         kv(T.langTz, dev.lang && dev.tz ? dev.lang + ' · ' + dev.tz : (dev.lang || dev.tz || null));
       }
+      if (dev && dev.host && (dev.host.hostname || dev.host.platform || dev.host.arch)) {
+        grp(T.desktopGroup);
+        kv(T.hostname, dev.host.hostname || null);
+        kv(T.platform, [dev.host.platform, dev.host.arch, dev.host.osVersion].filter(Boolean).join(' · ') || null);
+        if (dev.host.shell) kv(T.desktopShell, dev.host.shell + (dev.host.shellVersion ? ' ' + dev.host.shellVersion : ''));
+      }
       kv('UA', d.ua || null);
       if (d.url || d.title) {
         grp(T.pageSec);
@@ -1072,6 +1080,7 @@
           var parts = [];
           if (dev.browser) parts.push(dev.browser + (dev.version ? ' ' + dev.version : ''));
           if (dev.os) parts.push(dev.os + (dev.osVer ? ' ' + dev.osVer : ''));
+          if (dev.host && dev.host.hostname) parts.push(dev.host.hostname);
           if (dev.screen) parts.push(String(dev.screen));
           if (dev.deviceType && dev.deviceType !== 'desktop') parts.push(String(dev.deviceType));
           parts.push('ID: ' + String(d.id || ''));

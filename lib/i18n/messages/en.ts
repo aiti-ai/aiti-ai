@@ -299,6 +299,7 @@ export const enMessages = {
   "appUpdate.releaseNotesLink": "Release notes",
   "updateCenter.title": "Updates",
   "updateCenter.checkAgain": "Check again",
+  "updateCenter.changelog": "Changelog",
   "updateCenter.checking": "Checking…",
   "updateCenter.close": "Close",
   "updateCenter.upToDate": "Up to date",

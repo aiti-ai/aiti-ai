@@ -916,6 +916,25 @@
     var aiInstanceId = null;      // AI 窗连桥自标识（role=ai；桥用它关联 aiPageReg 注册表）
     var lastReportedPage = null;  // 幂等去重；失败重置 → 适配端周期重试（refreshSessions 时调 reportAiPage）
     var lastReportedSelf = null;  // AI 主窗口自注册（xxx/ai）幂等去重；失败重置 → onReady/周期重试
+    var lastReportedBase = null;  // last bridge base used by report*Page, for the host-info re-report
+    // The desktop shell answers hostname/platform/arch asynchronously. If the
+    // first registration went out before that, re-register once it lands:
+    // the bridge updates the existing device rows instead of adding new ones.
+    // Watch the same-origin ancestors too: an AI window iframe does not receive
+    // events dispatched on the main window.
+    var hostReadyWatched = [];
+    function onDesktopHostReady() {
+      resetAiPageReport(); resetSelfPageReport();
+      if (lastReportedBase) { reportAiPage(lastReportedBase); reportSelfPage(lastReportedBase); }
+    }
+    function watchDesktopHostReady(target) {
+      if (!target || !target.addEventListener || hostReadyWatched.indexOf(target) >= 0) return;
+      hostReadyWatched.push(target);
+      target.addEventListener('aiti-desktop-host-ready', onDesktopHostReady);
+    }
+    watchDesktopHostReady(global);
+    try { watchDesktopHostReady(global.parent); } catch (e) {}
+    try { watchDesktopHostReady(global.top); } catch (e) {}
     // 打开 URL 参数身份（pageId/targetUrl/title——launcher 拼 AI 窗地址携带）兑底无宿主 boot 场景
     var urlIdent = { pageId: null, url: null, title: null };
     // Next.js rewrites the address bar to its canonical route shortly after hydration, dropping the
@@ -979,6 +998,7 @@
       }).then(function (r) { return r.json().catch(function () { return null; }); }).catch(function () { return null; });
     }
     function reportAiPage(base) {
+      lastReportedBase = base;
       var BC = global.BridgeClient;
       if (!BC || !BC.isConnected || !BC.isConnected() || !aiInstanceId) return;
       var t = hostIdentity();
@@ -994,6 +1014,7 @@
     var activeListenerSet = false;
     /** AI 主窗口自注册（POST /bridge/self/page → 桥 aiSelfReg 表）——无宿主也能被 CDP 管理（xxx/ai） */
     function reportSelfPage(base) {
+      lastReportedBase = base;
       var BC = global.BridgeClient;
       if (!BC || !BC.isConnected || !BC.isConnected()) return;
       if (lastReportedSelf === 'ok') return; // 已注册成功（幂等）
@@ -1075,11 +1096,33 @@
       var deviceId = '';
       try { deviceId = global.localStorage.getItem('__aiti_device_id') || ''; } catch (e) {}
       if (!deviceId) { deviceId = 'dev-' + Math.random().toString(36).slice(2, 10); try { global.localStorage.setItem('__aiti_device_id', deviceId); } catch (e) {} }
-      return {
+      // Native host identity, only when the desktop shell published it (loopback
+      // pages). Plain browsers never have it: the page sandbox cannot know the
+      // machine's hostname. Read defensively so a broken global never breaks
+      // device registration.
+      var host = null;
+      try {
+        // The AI window is often an iframe under the pi-web host page, and the
+        // shell publishes the global on the main window. Same-origin parent/top
+        // are the same desktop; cross-origin access throws and is ignored.
+        var dh = global.__AITI_DESKTOP_HOST__ || null;
+        if (!dh && global.parent && global.parent !== global) dh = global.parent.__AITI_DESKTOP_HOST__ || null;
+        if (!dh && global.top && global.top !== global) dh = global.top.__AITI_DESKTOP_HOST__ || null;
+        if (dh && typeof dh === 'object') {
+          host = {};
+          ['hostname', 'platform', 'arch', 'osVersion', 'shell', 'shellVersion'].forEach(function (k) {
+            if (dh[k]) host[k] = String(dh[k]);
+          });
+          if (!host.hostname && !host.platform && !host.arch) host = null;
+        }
+      } catch (e) { host = null; }
+      var out = {
         deviceId: deviceId, browser: browser, version: bver, os: os, osVer: osv,
         deviceType: deviceType, screen: (w && h) ? (w + 'x' + h) : '', viewport: (vw && vh) ? (vw + 'x' + vh) : '', dpr: dpr,
         touch: touch, online: online, cores: cores, mem: mem, lang: lang, tz: tz, webdriver: wd,
       };
+      if (host) out.host = host;
+      return out;
     }
     /** 紧凑设备摘要（bridge_status/cockpit 快速识别用） */
     function deviceLabel(d) {

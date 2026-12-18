@@ -1,0 +1,78 @@
+// JavaScript runtime selection for the local pi-web server.
+//
+// The desktop launcher never bundles a runtime: it uses what the machine has.
+// Bun is preferred (the production instance runs on it and starts faster),
+// Node is the fallback. Every lookup is injectable so tests need neither.
+
+import { accessSync, constants } from "node:fs";
+import { delimiter, join } from "node:path";
+
+export const RUNTIME_KINDS = ["auto", "bun", "node"];
+
+function defaultExists(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Find an executable on PATH. Windows shims carry an extension, so try the
+ * common ones in order instead of assuming `name` is directly executable. */
+export function findOnPath(name, { env = process.env, platform = process.platform, exists = defaultExists } = {}) {
+  const dirs = String(env.PATH || "").split(delimiter).filter(Boolean);
+  const names = platform === "win32" ? [name, `${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name];
+  for (const dir of dirs) {
+    for (const candidate of names) {
+      const full = join(dir, candidate);
+      if (exists(full)) return full;
+    }
+  }
+  return null;
+}
+
+/** Resolve `--runtime auto|bun|node` to `{ kind, bin }`.
+ * auto = bun when present, otherwise node. An explicit kind that is missing
+ * is an error (never silently falls back to the other runtime). */
+export function resolveRuntime({
+  explicit = "auto",
+  env = process.env,
+  platform = process.platform,
+  find = findOnPath,
+} = {}) {
+  const mode = String(explicit || "auto").toLowerCase();
+  if (!RUNTIME_KINDS.includes(mode)) throw new Error(`unknown runtime ${explicit} (expected auto, bun or node)`);
+  if (mode === "bun" || mode === "auto") {
+    const bun = find("bun", { env, platform });
+    if (bun) return { kind: "bun", bin: bun };
+    if (mode === "bun") throw new Error("--runtime bun but bun is not on PATH");
+  }
+  const node = find("node", { env, platform });
+  if (node) return { kind: "node", bin: node };
+  throw new Error("no JavaScript runtime found: install bun (https://bun.sh) or Node.js 22.19+ (https://nodejs.org)");
+}
+
+/** A shim (npm/bun launcher script) is executed directly; a JS entry runs under
+ * the selected runtime. Keeps Windows `.cmd` shims out of `bun --bun`. */
+export function effectiveRuntime(runtime, cli) {
+  return cli.kind === "shim" ? { kind: "shim", bin: cli.cli } : runtime;
+}
+
+/** Fixed argv for a background pi-web server. `bun --bun` forces the Bun
+ * runtime for the launcher (its shebang is node). */
+export function serverStartArgv(runtime, cli, { port, host = "127.0.0.1" }) {
+  const tail = ["start", "-p", String(port), "-H", host, "--no-open"];
+  if (runtime.kind === "shim") return { cmd: runtime.bin, args: tail };
+  const head = runtime.kind === "bun" ? ["--bun", cli.cli] : [cli.cli];
+  return { cmd: runtime.bin, args: [...head, ...tail] };
+}
+
+/** Argv for stopping through pi-web's own run records (handles an orphaned
+ * Next.js server after the launcher was killed). */
+export function serverStopArgv(runtime, cli, { port }) {
+  const tail = ["stop", "--port", String(port)];
+  if (runtime.kind === "shim") return { cmd: runtime.bin, args: tail };
+  const head = runtime.kind === "bun" ? ["--bun", cli.cli] : [cli.cli];
+  return { cmd: runtime.bin, args: [...head, ...tail] };
+}
