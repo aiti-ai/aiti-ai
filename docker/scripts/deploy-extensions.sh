@@ -36,8 +36,9 @@ mkdir -p "$BUILD_HOME" "$DEST"
 } > "$BUILD_HOME/.npmrc"
 
 # Allow-list exclusions (design §8.1): dev samples / isolation-only / infrastructure stay out of the production image;
-# aiti-word-superdoc bundles SuperDoc (AGPL-3.0) and is excluded from every distribution channel (npm files, images, archives)
-EXCLUDE="^(_shared|shared|templates|ai-configs|sm-demo-source|demo|demo-lazy|aiti-crash-fatal|aiti-word-superdoc)$"
+# aiti-word-superdoc bundles SuperDoc (AGPL-3.0) and is excluded from every distribution channel (npm files, images, archives);
+# aiti-testagent / aiti-testagent-native are test tooling and are not shipped either (npm files, images, archives)
+EXCLUDE="^(_shared|shared|templates|ai-configs|sm-demo-source|demo|demo-lazy|aiti-crash-fatal|aiti-word-superdoc|aiti-testagent|aiti-testagent-native)$"
 
 for d in */; do
   ext="${d%/}"
