@@ -227,6 +227,7 @@ const UI_ENV_SNAPSHOT_KEYS = [
 	"XDG_SESSION_TYPE", "GDK_BACKEND", "WAYLAND_DISPLAY",
 	"GTK_MODULES", "QT_ACCESSIBILITY", "NO_AT_BRIDGE",
 	"UI_ENV_VNC_PORT", "UI_ENV_VNC_WEB_PORT",
+	"UI_ENV_MONITOR", "UI_ENV_MONITOR_ID", "UI_ENV_MONITOR_RECT", "UI_ENV_MONITOR_RESOLUTION",
 ] as const;
 
 /** Extension data root (<webRoot>/data with the same dev/prod isolation as lib/ext/data-dir.ts) */
@@ -243,15 +244,19 @@ const SESSION_DISPLAY_KEYS = [
 	"DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
 	"XDG_SESSION_TYPE", "GDK_BACKEND", "WAYLAND_DISPLAY",
 	"GTK_MODULES", "QT_ACCESSIBILITY", "NO_AT_BRIDGE", "UI_ENV_DISPLAY_NUM",
+	// Windows monitor binding (no DISPLAY exists there)
+	"UI_ENV_MONITOR", "UI_ENV_MONITOR_ID", "UI_ENV_MONITOR_RECT",
+	"UI_ENV_MONITOR_RESOLUTION", "UI_ENV_VIRTUAL_DISPLAY",
 ] as const;
 
 /** Read a session's display binding (selected in the composer picker).
- *  Linux only; a missing/corrupt file or "default" yields no keys. */
+ *  Linux (`:N`/sys) and Windows (`win:<monitor>`); a missing/corrupt file or
+ *  "default" yields no keys. */
 export function readSessionDisplayEnv(
 	sessionId: string | undefined,
 	processEnv: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
-	if (!sessionId || process.platform !== "linux") return {};
+	if (!sessionId || (process.platform !== "linux" && process.platform !== "win32")) return {};
 	try {
 		const file = join(agentDir(processEnv), "pi-web-session-display.json");
 		const parsed = JSON.parse(readFileSync(file, "utf8")) as {
@@ -269,6 +274,17 @@ export function readSessionDisplayEnv(
 			if (!out.DISPLAY && !out.WAYLAND_DISPLAY) return {};
 			if (!out.WAYLAND_DISPLAY) out.WAYLAND_DISPLAY = "";
 			out.XDG_SESSION_TYPE = out.WAYLAND_DISPLAY ? "wayland" : "x11";
+			return out;
+		}
+		if (typeof value === "string" && value.startsWith("win:")) {
+			if (process.platform !== "win32") return {};
+			const raw = entry?.env && typeof entry.env === "object" ? entry.env as Record<string, unknown> : {};
+			const out: Record<string, string> = {};
+			for (const key of SESSION_DISPLAY_KEYS) {
+				const v = raw[key];
+				if (typeof v === "string") out[key] = v;
+			}
+			if (!out.UI_ENV_MONITOR) out.UI_ENV_MONITOR = value.slice(4);
 			return out;
 		}
 		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 65535) return {};
