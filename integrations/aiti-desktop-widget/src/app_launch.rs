@@ -205,6 +205,42 @@ pub fn home_button_script(launcher_url: &str) -> String {
     )
 }
 
+/// Forensic self-dump: per-thread comm/wchan/syscall/kernel-stack so a post-mortem
+/// can see which thread the event loop lost and what it is blocked on. A process
+/// may always read its own procfs, so this works without gdb or root.
+fn dump_thread_states() {
+    eprintln!("aiti-desktop-widget: dump: the event loop did not exit; dumping thread states");
+    for line in std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+    {
+        if line.starts_with("State") || line.starts_with("Threads") || line.starts_with("Name") {
+            eprintln!("aiti-desktop-widget: dump {line}");
+        }
+    }
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return;
+    };
+    for entry in tasks.flatten() {
+        let tid = entry.file_name().to_string_lossy().to_string();
+        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        let wchan = std::fs::read_to_string(entry.path().join("wchan")).unwrap_or_default();
+        let syscall = std::fs::read_to_string(entry.path().join("syscall")).unwrap_or_default();
+        let stack = std::fs::read_to_string(entry.path().join("stack")).unwrap_or_default();
+        eprintln!(
+            "aiti-desktop-widget: dump task {tid} comm={} wchan={} syscall={} stack={}",
+            comm.trim(),
+            wchan.trim(),
+            syscall.trim(),
+            if stack.is_empty() {
+                "(unavailable)".to_string()
+            } else {
+                stack.lines().take(14).collect::<Vec<_>>().join(" | ")
+            }
+        );
+    }
+}
+
 fn urlencode(value: &str) -> String {
     value
         .bytes()
@@ -455,6 +491,10 @@ impl AppWindow {
                             window.app_handle().exit(0);
                             std::thread::spawn(|| {
                                 std::thread::sleep(Duration::from_secs(2));
+                                // Evidence before the hard exit: keep the forensic dump
+                                // (which thread the event loop lost and its blocked
+                                // syscall) so the rare non-exit finally leaves a trace.
+                                dump_thread_states();
                                 std::process::exit(0);
                             });
                             break;
