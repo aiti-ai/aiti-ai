@@ -55,7 +55,7 @@ npx @aiti-ai/pi-web@latest
 如需全局安装 `pi-web` 命令：
 
 ```bash
-npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web
+npm install -g @aiti-ai/pi-web@latest
 pi-web
 ```
 
@@ -208,8 +208,11 @@ const release = liveness?.version === 1
 
 ```bash
 npm install
+npm run setup   # 应用 patches/ 并链接仓内 @aiti-ai/ext-shared
 npm run dev
 ```
+
+任何时候重建了 node_modules（全新 `npm install`、删除重装、或检出后从未链接过），都要重跑 `npm run setup`。`node_modules/@aiti-ai/ext-shared -> extensions/_shared` 这条链接是 git-ignore 的机器本地产物：npm 重装时会把 `node_modules/@aiti-ai/` 清空重建，缺了这条链接，即使子路径导出确实存在于 `extensions/_shared/package.json`，所有 `@aiti-ai/ext-shared/*` 导入也会在构建期报 `Module not found`。
 
 开发服务器运行在 [http://127.0.0.1:30141](http://127.0.0.1:30141)。常用检查命令：
 

@@ -88,7 +88,10 @@ All core options are CLI flags (`--url/--html/--root/--width/--height/--x/--y/--
 --shadow/--resizable/--click-through/--draggable/--drag-region/--all-workspaces/--zoom/
 --allow-remote/--icon/--tray/--close-to-tray/--persist-geometry/--state-file`). A config file is optional;
 if both a positional URL and `--url` are given, or `--url` and `--html` are given, the
-process exits with code 2.
+process exits with code 2. Loopback hosts (`localhost`, `127.0.0.1`, `[::1]` — brackets
+stripped) pass without `--allow-remote`; the loopback capability's URL patterns list
+IPv4/localhost only, so an IPv6 loopback page gets no core permissions (pages degrade
+to a no-op instead of failing).
 
 Run-time config file (`CLI > --config > defaults`):
 
@@ -147,7 +150,13 @@ aiti-desktop-widget http://127.0.0.1:8000/ \
   reported on stdout (`{"t":"tray","id":"main-tray","action":"show|hide|quit"}`).
 - `--close-to-tray true` hides the window on close instead of exiting (a `hidden`
   event on stdout). Pair it with `--tray true`; Quit from the tray uses `app.exit`
-  and still exits. Default false keeps the stateless widget contract.
+  and still exits. Default false keeps the stateless widget contract. After a
+  close-to-tray hide the stdin channel stays open, so a later `{"cmd":"show"}`
+  brings the window back.
+- stdin `show` / `hide` (`{"t":"shown"}` / `{"t":"hidden"}` on stdout) let a
+  parent process toggle visibility — the pi-web-desktop launcher uses them for its
+  one-window-per-title policy. The shell itself has **no** single-instance notion:
+  captions, floating icons and pets are meant to run side by side.
 - `--persist-geometry true` remembers window size/position per window title across runs
   (state file: `--state-file` or `<app config dir>/geometry.json`). The shell stays
   stateless unless this flag is on. Restores are validated against the current monitors;

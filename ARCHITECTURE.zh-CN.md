@@ -40,7 +40,7 @@ extensions/_shared/ → published as @aiti-ai/ext-shared; runtime copy installed
 | `lib/` | 服务端+客户端核心：agent client/event wire、会话 reader 与 family（JSONL）、扩展 loader/registry/store（`lib/ext/`）、MCP host、模型缓存、i18n（en/zh-CN/zh-TW/ko）、base-path、安全/allowed-roots。 |
 | `bin/` | `pi-web` CLI：start/stop/status/update/open；`bundled-extensions-reconcile.js`（首启依赖 reconcile，见 §4）。 |
 | `extensions/` | **内置扩展层**——随 npm 包分发的 70+ 个扩展包（见 §3 与 [docs/extensions.md](./docs/extensions.md)）。 |
-| `patches/` | `patch-package` 补丁（next + pi-agent race fix），安装时应用。 |
+| `patches/` | `patch-package` 补丁（next + pi-agent race fix），开发时由 `npm run setup` 应用。 |
 | `pi-plugins/` | 通过 agent `settings.json` 的 `packages` 列表接线的第一方 pi 插件：`pi-git-trace`、`pi-models-combo`、`pi-rpc-ui-bridge`、`pi-secret-vault`、`pi-session-search`、`pi-web-bridge`。 |
 | `integrations/` | 仓外前端：`vscode-ext`、`browser-ext`、`openclaw-web-ext`、`opencode-ext`、`dsh-secret-mask` / `dsh-web-ext` / `dsh-market`、`pi-web-desktop`、`aiti-desktop-widget`、`relay-worker`。 |
 | `packages/` | aiti-devtools 注入包（bridge、core、inject、vite/nuxt/pi/webpack 适配器、agent connector）与共享库（`secret-mask-core`、`secret-vault-core`、`tts-polyphone`、`aiti-widget-interaction`）。 |

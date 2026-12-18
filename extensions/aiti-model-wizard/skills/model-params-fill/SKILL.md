@@ -43,6 +43,8 @@ action:
 
 > 提示：查权威数据前先看本机 `~/.pi/agent/models.json` 里**兄弟 provider**（同 baseUrl 或同上游）是否已有同 id 模型的完整参数——
 > 有则直接复制（这是最贴近本机实际的真值）；再对齐厂商 `/models` 接口（部分网关如 opencode zen 返回富字段，与目录数据互证）。
+> 注意：**跨网关**兄弟的 `maxTokens` / `compat` 只是参考值（每个网关的输出上限与方言不同）——同 provider 内置目录有值时以内置为准；
+> 内置也没有时才沿用兄弟值，且向导会把它列为「待实测」并优先探针核实（探针发送的是 pi 实际使用的字段，按 provider/baseUrl 判定 `max_tokens` 或 `max_completion_tokens`）。
 
 ## 一、修改的位置（权威数据存在哪）
 

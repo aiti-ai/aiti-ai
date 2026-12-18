@@ -93,15 +93,15 @@ RUN cd /opt/aiti/app \
     && npm config set registry "${NPM_MIRROR}" \
     # npm 11 dies with "Exit handler never called!" (npm/cli#7434) on this tree when a
     # lifecycle script or a stalled fetch keeps its handlers from running: the root
-    # Dockerfile's ci (which succeeds) skips scripts for the same reason. Patches are
-    # build-time only here; the agent runtime applies its own on first use.
+    # Dockerfile's ci (which succeeds) skips scripts for the same reason. The
+    # patch-package patches are development-only (the next patch touches next dev).
     && npm config set fetch-retries 5 fetch-retry-maxtimeout 60000 fetch-timeout 300000 \
     && if [ "${NPM_LOCK_REWRITE}" = "1" ]; then \
          sed -i "s#https://registry\.npmjs\.org/#${NPM_MIRROR%/}/#g" package-lock.json; \
          echo "[core] lock resolved URLs -> ${NPM_MIRROR}"; \
        fi \
     && npm ci --ignore-scripts --no-audit --no-fund \
-    # The npm tarball excludes extensions/_shared, so postinstall's link is dead and the
+    # The npm tarball excludes extensions/_shared and ships no install-time link, so the
     # new aiti-editor subpath imports (file-name, file-type-icons) cannot resolve. Unpack
     # the published package over that link — one tarball, no tree reconcile (a second
     # `npm install --no-save` here died with npm's "Exit handler never called"). Prefer

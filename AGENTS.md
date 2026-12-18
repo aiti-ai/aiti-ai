@@ -8,6 +8,8 @@ npm run dev   # port 30141
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint` · Tests: `npm test`
 
+**After any `npm install` or node_modules rebuild, run `npm run setup`** (= `patch-package` + `node scripts/link-shared-deps.mjs`). The `node_modules/@aiti-ai/ext-shared -> extensions/_shared` link is a git-ignored machine-local artifact: npm recreates `node_modules/@aiti-ai/` empty on reinstall, and then every `@aiti-ai/ext-shared/*` import fails with a Turbopack `Module not found` even though the subpath export exists in `extensions/_shared/package.json`. The same script also materializes per-extension links so the npm-managed `extensions/node_modules` shared build root (which may hold a stale registry copy of ext-shared) cannot shadow the in-repo source.
+
 **Never run `next build` during dev**: it pollutes `.next/` and breaks `npm run dev`. A build that fails mid-flight leaves `.next/` unusable (a leftover `dev/` tree and no `BUILD_ID`), after which every rebuild fails the same way and a running server starts answering 500 for `/_next/static/*`: `rm -rf .next` before rebuilding. To tell a product defect from a poisoned build directory, build a clean `git worktree` of the same commit — if that succeeds, the working directory is the problem, not the code.
 
 ### Dev server troubleshooting

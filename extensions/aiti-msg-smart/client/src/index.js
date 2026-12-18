@@ -434,11 +434,27 @@ export default function register(ctx) {
   //    fixed 钉在锚点下方（scroll/resize 时跟随，对齐剥离前 core 的 floatPos 逻辑）。
   const floatState = { info: null, view: null };
   let floatListener = null;
+  let floatResizeObserver = null;
   function removeFloatListener() {
+    if (floatResizeObserver) { floatResizeObserver.disconnect(); floatResizeObserver = null; }
     if (!floatListener) return;
     (rcx.win || window).removeEventListener("scroll", floatListener, true);
     (rcx.win || window).removeEventListener("resize", floatListener);
     floatListener = null;
+  }
+  /** Re-fit the float card when its own size changes: async sections (the URL expose
+   *  form) mount after the first placement and can grow the card past the viewport. */
+  function observeFloatCard(cardEl, anchorEl, rowIndex) {
+    if (typeof ResizeObserver === "undefined") return;
+    if (floatResizeObserver) { floatResizeObserver.disconnect(); floatResizeObserver = null; }
+    floatResizeObserver = new ResizeObserver(() => {
+      if (!cardEl.isConnected) {
+        if (floatResizeObserver) { floatResizeObserver.disconnect(); floatResizeObserver = null; }
+        return;
+      }
+      placeFixedCard(cardEl, anchorRect(anchorEl, rowIndex));
+    });
+    floatResizeObserver.observe(cardEl);
   }
   function ensureFloatListener() {
     if (floatListener) return;
@@ -460,7 +476,7 @@ export default function register(ctx) {
       // 滚动只挪卡片位置 + 重绘 overlay（不整卡重建——同 paintOverlay 注释的点击竞态）
       const cardEl = (rcx.doc || document).querySelector("[data-msg-smart-card]");
       if (cardEl && cardEl.style.position === "fixed") {
-        placeFixedCard(cardEl, r, floatState.info);
+        placeFixedCard(cardEl, r);
       } else {
         const left = Math.max(8, Math.min(r.left, (rcx.win || window).innerWidth - 240));
         setInlineSafe(floatState.info, buildCardNode(floatState.info, floatState.view, { position: "fixed", top: r.bottom + 4, left, zIndex: 300 }));
@@ -473,11 +489,11 @@ export default function register(ctx) {
   }
 
   // 浮层卡片就位：先落锚点下方，再按实测尺寸做视口内钳制。水平钳制对 framed/聊天路径都生效
-  // （按钮预算随视口放宽后，fixed 卡片可远超初始定位用的 240px 估宽——右侧锚点不按实测钳制
-  // 会右溢出视口）；垂直翻转（放不下翻到锚点上方）仅 framed 启用（iframe 内余量小），
-  // 聊天路径保持原行为不变。
-  function placeFixedCard(cardEl, r, info) {
-    const framed = !!(info && info.doc && info.doc !== document);
+  // （按钮预算随视口放宽后，fixed 卡片可远超初始定位用的 240px 估宽——右侧锚点不按实测钳制 cjk-ok
+  // 会右溢出视口）；垂直同样按实测高度钳制（放不下翻到锚点上方，再不行钳进视口，卡片内部 cjk-ok
+  // 自滚）——URL 弹层的 expose 表单高达数百像素，锚点靠近视口底部时旧逻辑会让大半卡片挂在 cjk-ok
+  // 视口外。framed 与聊天路径同一规则。 cjk-ok
+  function placeFixedCard(cardEl, r) {
     const vw = (rcx.win || window).innerWidth;
     const vh = (rcx.win || window).innerHeight;
     let left = Math.max(8, Math.min(r.left, vw - 240));
@@ -485,16 +501,18 @@ export default function register(ctx) {
     if (cardEl) {
       const cw = cardEl.offsetWidth || 0;
       if (cw) left = Math.max(8, Math.min(left, vw - 8 - cw));
-      if (framed) {
-        const ch = cardEl.offsetHeight || 0;
-        if (ch && top + ch > vh - 8) {
-          const up = r.top - ch - 8;
-          top = up >= 8 ? up : Math.max(8, vh - 8 - ch);
-        }
+      const ch = cardEl.offsetHeight || 0;
+      if (ch && top + ch > vh - 8) {
+        const up = r.top - ch - 8;
+        top = up >= 8 ? up : Math.max(8, vh - 8 - ch);
       }
     }
     cardEl.style.top = top + "px";
     cardEl.style.left = left + "px";
+    // cardStyle carries marginTop:4 for the in-flow sibling; a fixed card is already
+    // offset from the anchor by r.bottom + 4, and the margin would push it 4px past the
+    // clamped fit (bottom > viewport by exactly the margin).
+    cardEl.style.marginTop = "0px";
   }
 
   // ── 高亮 overlay 独立层：点击行持久高亮（lineHighlight）+ hover 子句高亮（hoverRects）。
@@ -803,7 +821,11 @@ export default function register(ctx) {
     const f = ex.form;
     if (!f) return [];
     const nodes = [];
-    nodes.push(h("div", { key: "ex-title", style: { fontSize: 10, fontWeight: 600, color: "var(--text-dim)" } }, T.exposeTitle));
+    nodes.push(h("div", { key: "ex-title", style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+      h("span", { style: { fontSize: 10, fontWeight: 600, color: "var(--text-dim)" } }, T.exposeTitle),
+      // Quick jump: open the service-tunnels panel directly and expand that port (the deep link is handled by openDialog({port}))
+      h("button", { type: "button", style: { ...urlBtnStyle, padding: "2px 8px", fontSize: 10 }, title: `${T.exposeOpenPanel}: ${f.port}`,
+        onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
     nodes.push(h("div", { key: "ex-risk", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.exposeRiskHint));
     const caps = (ex.status && ex.status.exposeModes) || [];
     const modeOpts = ["tunnel", "proxy", "both", "portmap", "ipv6"].map((m2) => ({ value: m2, label: m2 }));
@@ -914,7 +936,9 @@ export default function register(ctx) {
             h("button", { type: "button", style: urlBtnStyle, onClick: (ev) => { ev.stopPropagation(); copyUrlTarget(view, u); } }, T.copy)))));
       }
     }
-    return [h("div", { key: "expose-panel", style: { display: "flex", flexDirection: "column", gap: 5, padding: "6px 7px", border: "1px solid var(--border)", borderRadius: 6, background: "color-mix(in srgb, var(--bg-hover) 55%, transparent)", maxHeight: "min(58vh, 430px)", overflow: "auto" } }, ...nodes)];
+    // data-msg-smart-interactive: the card container is globally pointer-events:none (click-through); this block
+    // needs normal interaction (form controls, wheel scrolling) — the marker lets the injected stylesheet restore pointer-events:auto.
+    return [h("div", { key: "expose-panel", "data-msg-smart-interactive": "1", style: { display: "flex", flexDirection: "column", gap: 5, padding: "6px 7px", border: "1px solid var(--border)", borderRadius: 6, background: "color-mix(in srgb, var(--bg-hover) 55%, transparent)", maxHeight: "min(58vh, 430px)", overflow: "auto" } }, ...nodes)];
   }
 
   function urlPanelSection(view) {
@@ -1109,7 +1133,7 @@ export default function register(ctx) {
         // Keep the source selection for button clicks, but never swallow the
         // default for form controls or selectable text (focus/caret/selection).
         const target = e.target;
-        if (target && target.closest && target.closest("input,textarea,select,option,[data-msg-smart-selectable]")) return;
+        if (target && target.closest && target.closest("input,textarea,select,option,label,a,[data-msg-smart-selectable],[data-msg-smart-interactive]")) return;
         e.preventDefault();
       },
       onClick: (e) => e.stopPropagation(),
@@ -1181,9 +1205,9 @@ export default function register(ctx) {
         view.lineHighlight = { left: r.left, top: r.top, width: r.width, height: Math.max(1, r.bottom - r.top) };
       }
       setInlineSafe(info, buildCardNode(info, view, { position: "fixed", top: r.bottom + 4, left, zIndex: 300 }));
-      // 挂载后按实测尺寸二次就位（framed 模式钳进 iframe 视口，见 placeFixedCard）
+      // 挂载后按实测尺寸二次就位（钳进视口，见 placeFixedCard） cjk-ok
       const cardEl = (rcx.doc || document).querySelector("[data-msg-smart-card]");
-      if (cardEl) placeFixedCard(cardEl, r, info);
+      if (cardEl) { placeFixedCard(cardEl, r); observeFloatCard(cardEl, el, info.rowIndex); }
       paintOverlay(view);
       return;
     }
@@ -1434,9 +1458,12 @@ export default function register(ctx) {
     }, true);
     // pre 可点击视觉契约（core 无 cursor 挂载，扩展注入）；弹层卡片容器点击穿透：
     //    fixed 卡片悬浮会遮挡锚点行下方 1-2 行（实测反馈「有的行可以点有的行不行」）——
-    //    容器 pointer-events:none 仅按钮可点，点被遮挡的行能穿透触发切段开新弹层
+    //    Container pointer-events:none: clicks on covered lines pass through and still open a new popover.
+    //    But form controls / selectable text / blocks marked interactive must remain clickable: otherwise the expose form's
+    //    select/input/checkbox are all click-through and the click lands below the card (the outside-click listener then closes the popover).
     const styleEl = document.createElement("style");
-    styleEl.textContent = "pre { cursor: pointer; } [data-diff-line] { cursor: pointer; } [data-thinking-content] { cursor: pointer; } [data-msg-smart-card] { pointer-events: none; } [data-msg-smart-card] button { pointer-events: auto; }";
+    styleEl.textContent = "pre { cursor: pointer; } [data-diff-line] { cursor: pointer; } [data-thinking-content] { cursor: pointer; } [data-msg-smart-card] { pointer-events: none; } "
+      + "[data-msg-smart-card] button, [data-msg-smart-card] input, [data-msg-smart-card] select, [data-msg-smart-card] textarea, [data-msg-smart-card] option, [data-msg-smart-card] label, [data-msg-smart-card] a, [data-msg-smart-card] [data-msg-smart-selectable], [data-msg-smart-card] [data-msg-smart-interactive] { pointer-events: auto; }";
     document.head.appendChild(styleEl);
   } catch (e) {}
 
@@ -1923,10 +1950,20 @@ export default function register(ctx) {
     // 卡宽按实测（预算放宽后可远超旧估宽 260）；首挂载未入 DOM 时 firstChild 为空 → 兑底 260
     const card = layer.firstChild;
     const cardW = (card && card.offsetWidth) || 260;
+    const cardH = (card && card.offsetHeight) || 0;
     // 中心对齐选区中心；右溢出按实测卡宽钳进视口
     const left = Math.max(8, Math.min(rect.left + rect.width / 2 - cardW / 2, vw - 8 - cardW));
+    // Vertical fit uses the measured card height: the expose form is tall (hundreds of px), and
+    // the old 130px check let most of it hang below the viewport. Prefer below the anchor, then
+    // above it, then clamp into the viewport (the card itself scrolls internally).
+    const vh = w.innerHeight;
     let top = rect.bottom + 8;
-    if (top > w.innerHeight - 130) top = Math.max(8, rect.top - 118); // 底部放不下 → 选区上方
+    if (cardH) {
+      if (top + cardH > vh - 8) {
+        const up = rect.top - cardH - 8;
+        top = up >= 8 ? up : Math.max(8, vh - 8 - cardH);
+      }
+    } else if (top > vh - 130) top = Math.max(8, rect.top - 118); // didn't fit below → above the selection
     layer.style.top = `${top}px`;
     layer.style.left = `${left}px`;
   }

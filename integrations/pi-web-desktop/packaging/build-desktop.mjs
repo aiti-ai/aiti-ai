@@ -1,32 +1,41 @@
 #!/usr/bin/env node
-// Build the pi-web-desktop Linux deb package from the aiti-desktop-widget release
-// build. The deb is assembled by hand (dpkg-deb) instead of via the Tauri bundler so
-// the .desktop Exec line can carry `--config` (the shell requires a URL; the bundled
-// default config points at the local prod instance and users can edit that one file).
+// Build the pi-web-desktop Linux deb package.
+//
+// The package is the thin installer of the desktop plan: the Tauri shell binary,
+// the Node launcher and the menu entry — never Node/Bun or the pi-web server
+// (Depends asks for the distro's nodejs; the launcher attaches to, starts or
+// first installs pi-web itself). Assembled by hand with dpkg-deb so the Exec
+// line stays fully under our control.
 //
 // Layout produced:
-//   /usr/bin/pi-web-desktop                          the shell binary
-//   /usr/share/pi-web-desktop/default.json           bundled default config (editable)
-//   /usr/share/pi-web-desktop/icon-512.png           window/taskbar icon (config references it)
-//   /usr/share/applications/pi-web-desktop.desktop   menu entry (StartupWMClass matches)
+//   /usr/bin/pi-web-desktop                          symlink → the launcher (node shebang)
+//   /usr/lib/pi-web-desktop/bin/ + src/ + package.json + README.md   the launcher
+//   /usr/lib/pi-web-desktop/assets/icon-512.png      default window icon
+//   /usr/lib/pi-web-desktop/aiti-desktop-widget      the shell binary
+//   /usr/share/applications/pi-web-desktop.desktop   menu entry (StartupWMClass = binary name)
 //   /usr/share/icons/hicolor/{256x256,512x512}/apps/pi-web-desktop.png
+//
+// Menu entry semantics: close hides to the tray, tray Quit stops a server this
+// app started (an autostart entry, if installed, keeps one across logins), and
+// a second click shows the open window instead of opening another.
 //
 // Usage: node integrations/pi-web-desktop/packaging/build-desktop.mjs [--out <dir>]
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PKG = dirname(fileURLToPath(import.meta.url)); // integrations/pi-web-desktop/packaging
-const INTEGRATIONS = dirname(dirname(PKG)); // integrations/
+const LAUNCHER = dirname(PKG); // integrations/pi-web-desktop/
+const INTEGRATIONS = dirname(LAUNCHER);
 const ROOT = join(INTEGRATIONS, "..");
 const SHELL_BINARY = join(INTEGRATIONS, "aiti-desktop-widget", "target", "release", "aiti-desktop-widget");
-const ICON = join(PKG, "..", "assets", "icon-512.png");
+const ICON = join(LAUNCHER, "assets", "icon-512.png");
 const ICON_256 = join(ROOT, "public", "icons", "icon-192.png"); // 192px serves the 256 slot
-const DEFAULT_CONFIG = join(PKG, "pi-web-default.json");
-const VERSION = createRequire(import.meta.url)(join(PKG, "..", "package.json")).version;
+const VERSION = createRequire(import.meta.url)(join(LAUNCHER, "package.json")).version;
+const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md"];
 
 const outDir = process.argv.includes("--out")
   ? process.argv[process.argv.indexOf("--out") + 1]
@@ -34,6 +43,20 @@ const outDir = process.argv.includes("--out")
 
 function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
+}
+
+/** dpkg's name for this machine's CPU (the shell binary is built here too). */
+function packageArchitecture() {
+  try {
+    const arch = execFileSync("dpkg", ["--print-architecture"], { encoding: "utf8" }).trim();
+    if (arch) return arch;
+  } catch {
+    /* no dpkg: fall through to the uname mapping */
+  }
+  const map = { x86_64: "amd64", aarch64: "arm64" };
+  const machine = execFileSync("uname", ["-m"], { encoding: "utf8" }).trim();
+  if (!map[machine]) throw new Error(`cannot map uname -m "${machine}" to a Debian architecture; pass it in DEBIAN/control manually`);
+  return map[machine];
 }
 
 if (!existsSync(SHELL_BINARY)) {
@@ -45,59 +68,74 @@ if (!existsSync(SHELL_BINARY)) {
 
 const staging = join(outDir, "staging");
 rmSync(outDir, { recursive: true, force: true });
+const LIB = join(staging, "usr", "lib", "pi-web-desktop");
 for (const dir of [
-  join(staging, "usr/bin"),
-  join(staging, "usr/share/pi-web-desktop"),
-  join(staging, "usr/share/applications"),
-  join(staging, "usr/share/icons/hicolor/512x512/apps"),
-  join(staging, "usr/share/icons/hicolor/256x256/apps"),
+  join(staging, "usr", "bin"),
+  LIB,
+  join(LIB, "assets"),
+  join(staging, "usr", "share", "applications"),
+  join(staging, "usr", "share", "icons", "hicolor", "512x512", "apps"),
+  join(staging, "usr", "share", "icons", "hicolor", "256x256", "apps"),
   join(staging, "DEBIAN"),
 ]) {
   mkdirSync(dir, { recursive: true });
 }
 
-cpSync(SHELL_BINARY, join(staging, "usr/bin/pi-web-desktop"));
+// The launcher (a Node ESM package: bin + src + package.json for --version).
+for (const name of LAUNCHER_FILES) {
+  cpSync(join(LAUNCHER, name), join(LIB, name), { recursive: true });
+}
+execFileSync("chmod", ["755", join(LIB, "bin", "pi-web-desktop.mjs")]);
+symlinkSync("../lib/pi-web-desktop/bin/pi-web-desktop.mjs", join(staging, "usr", "bin", "pi-web-desktop"));
+cpSync(ICON, join(LIB, "assets", "icon-512.png"));
+
+// The shell binary keeps its own name so the window's WM_CLASS matches the
+// menu entry's StartupWMClass.
+cpSync(SHELL_BINARY, join(LIB, "aiti-desktop-widget"));
 const binaryMode = statSync(SHELL_BINARY).mode & 0o777;
-execFileSync("chmod", ["755", join(staging, "usr/bin/pi-web-desktop")]);
-cpSync(DEFAULT_CONFIG, join(staging, "usr/share/pi-web-desktop/default.json"));
-cpSync(ICON, join(staging, "usr/share/pi-web-desktop/icon-512.png"));
-cpSync(ICON, join(staging, "usr/share/icons/hicolor/512x512/apps/pi-web-desktop.png"));
-cpSync(ICON_256, join(staging, "usr/share/icons/hicolor/256x256/apps/pi-web-desktop.png"));
+execFileSync("chmod", ["755", join(LIB, "aiti-desktop-widget")]);
+cpSync(ICON, join(staging, "usr", "share", "icons", "hicolor", "512x512", "apps", "pi-web-desktop.png"));
+cpSync(ICON_256, join(staging, "usr", "share", "icons", "hicolor", "256x256", "apps", "pi-web-desktop.png"));
 
 writeFileSync(
-  join(staging, "usr/share/applications/pi-web-desktop.desktop"),
+  join(staging, "usr", "share", "applications", "pi-web-desktop.desktop"),
   [
     "[Desktop Entry]",
     "Type=Application",
     "Version=1.0",
     "Name=pi-web-desktop",
     "Comment=pi-web as a desktop app",
-    "Exec=/usr/bin/pi-web-desktop --config /usr/share/pi-web-desktop/default.json",
+    "Exec=/usr/bin/pi-web-desktop --widget-bin /usr/lib/pi-web-desktop/aiti-desktop-widget" +
+      " --icon /usr/share/icons/hicolor/512x512/apps/pi-web-desktop.png" +
+      " --close-to-tray --stop-on-exit --single-instance true",
     "Icon=pi-web-desktop",
     "Terminal=false",
     "Categories=Development;",
-    "StartupWMClass=pi-web-desktop",
+    "StartupWMClass=aiti-desktop-widget",
     "",
   ].join("\n"),
 );
 
+const arch = packageArchitecture();
 writeFileSync(
-  join(staging, "DEBIAN/control"),
+  join(staging, "DEBIAN", "control"),
   [
     "Package: pi-web-desktop",
     `Version: ${VERSION}`,
     "Section: devel",
     "Priority: optional",
-    "Architecture: amd64",
+    `Architecture: ${arch}`,
     "Maintainer: aiti <dev@aiti.pw>",
-    "Depends: libwebkit2gtk-4.1-0, libgtk-3-0",
+    "Depends: libwebkit2gtk-4.1-0, libgtk-3-0, nodejs (>= 18)",
     "Description: pi-web as a desktop app",
     " Desktop window for the pi-web workbench, built on the aiti-desktop-widget",
-    " shell (Tauri 2). Loads the local pi-web instance with a brand icon, tray",
-    " and persistent window geometry.",
+    " shell (Tauri 2). The launcher starts or attaches to the local pi-web",
+    " server (installing it on first run), keeps it after the window closes,",
+    " and offers a tray, login autostart and persistent window geometry.",
     "",
   ].join("\n"),
 );
 
-run("dpkg-deb", ["--build", "--root-owner-group", staging, join(outDir, `pi-web-desktop_${VERSION}_amd64.deb`)]);
-console.log(`desktop package: ${join(outDir, `pi-web-desktop_${VERSION}_amd64.deb`)} (binary mode ${binaryMode.toString(8)})`);
+const deb = join(outDir, `pi-web-desktop_${VERSION}_${arch}.deb`);
+run("dpkg-deb", ["--build", "--root-owner-group", staging, deb]);
+console.log(`desktop package: ${deb} (shell binary mode ${binaryMode.toString(8)})`);

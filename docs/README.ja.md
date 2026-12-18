@@ -53,7 +53,7 @@ npx @aiti-ai/pi-web@latest
 `pi-web` コマンドをグローバルにインストールする場合：
 
 ```bash
-npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web
+npm install -g @aiti-ai/pi-web@latest
 pi-web
 ```
 
@@ -159,8 +159,11 @@ npx @aiti-ai/pi-web@latest
 
 ```bash
 npm install
+npm run setup   # patches/ の適用とリポジトリ内 @aiti-ai/ext-shared のリンクを行う
 npm run dev
 ```
+
+node_modules を再構築したら（新規 `npm install`、削除しての再インストール、未リンクのチェックアウトなど）、必ず `npm run setup` を再実行してください。`node_modules/@aiti-ai/ext-shared -> extensions/_shared` のリンクは git に無視されるマシンローカルの成果物です。再インストールすると npm が `node_modules/@aiti-ai/` を空で作り直すため、リンクがないと subpath export が `extensions/_shared/package.json` に存在していても、すべての `@aiti-ai/ext-shared/*` のインポートがビルド時に `Module not found` で失敗します。
 
 開発サーバーは [http://127.0.0.1:30141](http://127.0.0.1:30141) で動作します。一般的なチェックは次のコマンドで実行します：
 

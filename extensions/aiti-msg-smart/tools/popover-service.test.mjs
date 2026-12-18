@@ -44,6 +44,37 @@ test("扩展点：float（非行级也浮层）/ decorateQuote（引用加前缀
   }
 });
 
-test("framed 钳位：仅 info.doc 指向另一文档时启用（聊天定位行为不变）", () => {
-  assert.match(clientSrc, /const framed = !!\((?:info|[^)]*)info\.doc && info\.doc !== document\)/);
+test("float card clamping: measured size fits the viewport on every path (chat and framed)", () => {
+  // The old framed-only gate let a tall card (URL expose form) hang below the viewport in chat.
+  assert.match(clientSrc, /function placeFixedCard\(cardEl, r\)/);
+  assert.match(clientSrc, /const ch = cardEl\.offsetHeight \|\| 0;/);
+  assert.match(clientSrc, /top = up >= 8 \? up : Math\.max\(8, vh - 8 - ch\);/);
+  // cardStyle's in-flow marginTop must not push the fixed card past the clamped fit
+  assert.match(clientSrc, /cardEl\.style\.marginTop = "0px";/);
+  assert.doesNotMatch(clientSrc, /const framed = !!\x28/);
+});
+
+test("卡片点击穿透只针对非交互区：表单控件 / 可选择文本 / interactive 区块保持可点", () => {
+  // The card container is pointer-events:none (clicks pass through to the covered source line), but interactive elements must restore auto,
+  // otherwise the expose form's select/input/checkbox cannot be clicked and the click lands below the card → the outside-click listener closes the popover.
+  for (const sel of ["button", "input", "select", "textarea", "option", "label", "a", "[data-msg-smart-selectable]", "[data-msg-smart-interactive]"]) {
+    assert.ok(clientSrc.includes(`[data-msg-smart-card] ${sel}`), `pointer-events 白名单缺: ${sel}`);
+  }
+  // The expose form root is marked interactive (scroll container + controls are interactive as a whole)
+  assert.match(clientSrc, /key: "expose-panel", "data-msg-smart-interactive": "1"/);
+  // mousedown does not swallow the default behavior of form controls / labels / interactive blocks (focus, checking, scrollbar drag)
+  assert.match(clientSrc, /target\.closest\("input,textarea,select,option,label,a,\[data-msg-smart-selectable\],\[data-msg-smart-interactive\]"\)/);
+});
+
+test("selection card vertical fit: measured card height decides below → above → clamp", () => {
+  // A tall card (the expose form) used to hang below the viewport under a 130px check.
+  assert.match(clientSrc, /const cardH = \(card && card\.offsetHeight\) \|\| 0;/);
+  assert.match(clientSrc, /if \(top \+ cardH > vh - 8\)/);
+  assert.match(clientSrc, /top = up >= 8 \? up : Math\.max\(8, vh - 8 - cardH\);/);
+});
+
+test("float card refits when its own size changes (async expose form)", () => {
+  assert.match(clientSrc, /new ResizeObserver\(/);
+  assert.match(clientSrc, /observeFloatCard\(cardEl, el, info\.rowIndex\)/);
+  assert.match(clientSrc, /floatResizeObserver\.disconnect\(\)/);
 });
