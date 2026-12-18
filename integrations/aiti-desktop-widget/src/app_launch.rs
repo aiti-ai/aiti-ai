@@ -1,0 +1,418 @@
+//! `--app` support: start the launcher on the machine's Node or Bun and turn
+//! its stdout protocol into window navigations.
+//!
+//! The shell has no JavaScript engine to run the launcher itself, so it finds
+//! one on the system (the same places the launcher searches), starts the fixed
+//! entry from app.json, and reads one JSON object per line:
+//!   {"t":"launcher","url":…}  the home UI is up → navigate there
+//!   {"t":"navigate","url":…}  entering an instance → navigate the same window
+//!   {"t":"home"}            back to the launcher
+//! Everything else is forwarded to the shell's own stdout. When no runtime
+//! exists, the entry cannot start, or nothing arrives in time, the window shows
+//! the fallback page served over loopback HTTP (never `file://`).
+
+use crate::app_manifest::ResolvedApp;
+use crate::local_server;
+use serde_json::Value;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{Url, WebviewWindow};
+
+/// How long the window may wait for the launcher's first URL.
+const FIRST_URL_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeKind {
+    Node,
+    Bun,
+}
+
+impl RuntimeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            RuntimeKind::Node => "node",
+            RuntimeKind::Bun => "bun",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Runtime {
+    pub kind: RuntimeKind,
+    pub bin: PathBuf,
+}
+
+/// The directories a desktop session may have a runtime in, beyond PATH:
+/// Bun's install dir and the user's local bin (where an npm --prefix install goes).
+pub fn runtime_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    match std::env::var_os("BUN_INSTALL") {
+        Some(bun) => dirs.push(PathBuf::from(bun).join("bin")),
+        None => {
+            if let Some(home) = &home {
+                dirs.push(PathBuf::from(home).join(".bun").join("bin"));
+            }
+        }
+    }
+    if let Some(home) = &home {
+        dirs.push(PathBuf::from(home).join(".local").join("bin"));
+    }
+    dirs
+}
+
+/// Node first (the launcher is a Node ESM app that also runs on Bun), then Bun.
+/// Windows only trusts real executables: a `.cmd` shim cannot be a runtime.
+pub fn find_runtime(dirs: &[PathBuf]) -> Option<Runtime> {
+    let names: &[(&str, RuntimeKind)] = &[("node", RuntimeKind::Node), ("bun", RuntimeKind::Bun)];
+    for (name, kind) in names {
+        for dir in dirs {
+            let candidate = if cfg!(windows) {
+                dir.join(format!("{name}.exe"))
+            } else {
+                dir.join(name)
+            };
+            if candidate.is_file() {
+                return Some(Runtime {
+                    kind: *kind,
+                    bin: candidate,
+                });
+            }
+        }
+    }
+    None
+}
+
+pub enum Nav {
+    Url(String),
+    Home,
+    /// The launcher process ended with this exit code.
+    Exited(i32),
+}
+
+/// The launcher child plus the channels the window side listens on.
+pub struct AppWindow {
+    pub initial_url: String,
+    pub launcher_url: Arc<Mutex<Option<String>>>,
+    pub child: Arc<Mutex<Option<Child>>>,
+    rx: Receiver<Nav>,
+    pub app: Arc<ResolvedApp>,
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The page shown while the launcher starts.
+fn starting_page(app: &ResolvedApp) -> String {
+    let name = if app.manifest.name.is_empty() {
+        "pi-web"
+    } else {
+        &app.manifest.name
+    };
+    format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>{name}</title>
+<style>html,body{{height:100%;margin:0}}body{{display:grid;place-items:center;font:15px system-ui,"Noto Sans CJK SC",sans-serif;background:#14181d;color:#e6e8eb}}
+.m{{text-align:center}}.s{{width:22px;height:22px;border-radius:50%;border:2px solid #2c333b;border-top-color:#60a5fa;animation:r 1s linear infinite;margin:0 auto 14px}}@keyframes r{{to{{transform:rotate(360deg)}}}}
+.d{{color:#9aa3ad;font-size:12px;margin-top:6px}}</style></head>
+<body><div class="m"><div class="s"></div><div>Starting {name}…</div><div class="d">{entry}</div></div></body></html>"#,
+        name = escape_html(name),
+        entry = escape_html(&app.entry.display().to_string()),
+    )
+}
+
+/// The fallback page: app.json's own, or a built-in explanation when it has none.
+pub fn fallback_url(app: &ResolvedApp, reason: &str, detail: &str) -> String {
+    let url = fallback_page(app, reason, detail);
+    crate::emit_value(serde_json::json!({ "t": "fallback", "url": url, "reason": reason }));
+    url
+}
+
+fn fallback_page(app: &ResolvedApp, reason: &str, detail: &str) -> String {
+    if let Some(path) = &app.fallback {
+        if let Ok(page) = local_server::start_page(
+            path.to_str().unwrap_or_default(),
+            Some(app.dir.to_str().unwrap_or_default()),
+        ) {
+            let sep = if page.url.contains('?') { '&' } else { '?' };
+            return format!(
+                "{}{sep}reason={}&error={}",
+                page.url,
+                urlencode(reason),
+                urlencode(detail)
+            );
+        }
+    }
+    let html = format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>pi-web</title>
+<style>html,body{{height:100%;margin:0}}body{{display:grid;place-items:center;font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;background:#14181d;color:#e6e8eb}}
+.m{{max-width:620px;padding:24px}}h1{{font-size:18px;margin:0 0 10px}}code{{background:#1d2228;border:1px solid #2c333b;border-radius:6px;padding:1px 6px}}
+.d{{color:#9aa3ad;font-size:12px}}.p{{margin-top:14px}}li{{margin:4px 0}}</style></head>
+<body><div class="m"><h1>pi-web cannot start its launcher</h1>
+<p class="p">Reason: <code>{reason}</code> {detail}</p>
+<p class="p">The desktop app needs <b>Node.js</b> or <b>Bun</b> on this machine:</p>
+<ul>
+<li>Linux: <code>sudo apt install nodejs npm</code> or <code>curl -fsSL https://bun.sh/install | bash</code></li>
+<li>macOS: <code>brew install node</code> or <code>brew install bun</code></li>
+<li>Windows: <code>winget install OpenJS.NodeJS.LTS</code> or <code>winget install Oven-sh.Bun</code></li>
+</ul>
+<p class="p">Then close this window and open the app again. app.json: <code>{path}</code></p>
+<p class="d">pi-web desktop shell</p></div></body></html>"#,
+        reason = escape_html(reason),
+        detail = escape_html(detail),
+        path = escape_html(&app.path.display().to_string()),
+    );
+    local_server::start_text(&html)
+        .map(|page| page.url)
+        .unwrap_or_else(|_| "about:blank".to_string())
+}
+
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
+    let mut cmd = Command::new(&runtime.bin);
+    if runtime.kind == RuntimeKind::Bun {
+        cmd.arg("--bun");
+    }
+    cmd.arg(&app.entry);
+    cmd.args(&app.manifest.launcher.args);
+    for (key, value) in &app.manifest.launcher.env {
+        cmd.env(key, value);
+    }
+    cmd.current_dir(&app.dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    cmd
+}
+
+fn read_launcher(
+    child: &mut Child,
+    tx: std::sync::mpsc::Sender<Nav>,
+    launcher_url: Arc<Mutex<Option<String>>>,
+    child_slot: Arc<Mutex<Option<Child>>>,
+) {
+    let Some(stdout) = child.stdout.take() else {
+        let _ = tx.send(Nav::Exited(1));
+        return;
+    };
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(trimmed) {
+                Ok(value) if value.get("t").and_then(Value::as_str) == Some("launcher") => {
+                    if let Some(url) = value.get("url").and_then(Value::as_str) {
+                        *launcher_url.lock().unwrap() = Some(url.to_string());
+                        let _ = tx.send(Nav::Url(url.to_string()));
+                    }
+                }
+                Ok(value) if value.get("t").and_then(Value::as_str) == Some("navigate") => {
+                    if let Some(url) = value.get("url").and_then(Value::as_str) {
+                        let _ = tx.send(Nav::Url(url.to_string()));
+                    }
+                }
+                Ok(value) if value.get("t").and_then(Value::as_str) == Some("home") => {
+                    let _ = tx.send(Nav::Home);
+                }
+                _ => crate::emit_line(trimmed),
+            }
+        }
+        // Reap it here: the exit code decides whether the window closes
+        // (single-instance hand-off, exit 0) or shows the fallback page.
+        let code = child_slot
+            .lock()
+            .unwrap()
+            .take()
+            .and_then(|mut child| child.wait().ok())
+            .map(|status| status.code().unwrap_or(1))
+            .unwrap_or(1);
+        let _ = tx.send(Nav::Exited(code));
+    });
+}
+
+/// Resolve app.json, pick a runtime, start the launcher and return what the
+/// window needs. Never fails: a problem becomes a fallback page.
+pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
+    let launcher_url = Arc::new(Mutex::new(None));
+    let child_slot = Arc::new(Mutex::new(None));
+    let (tx, rx) = channel();
+    let app = match crate::app_manifest::load(app_path) {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("aiti-desktop-widget: {error}");
+            let placeholder = ResolvedApp {
+                manifest: crate::app_manifest::AppManifest {
+                    schema: 1,
+                    name: "pi-web".into(),
+                    icon: String::new(),
+                    launcher: crate::app_manifest::Launcher {
+                        entry: String::new(),
+                        args: vec![],
+                        env: Default::default(),
+                    },
+                    fallback: String::new(),
+                    window: None,
+                },
+                entry: PathBuf::new(),
+                fallback: None,
+                dir: PathBuf::from("."),
+                path: PathBuf::from(app_path),
+            };
+            let url = fallback_url(&placeholder, "invalid-app-json", &error);
+            return AppWindow {
+                initial_url: url,
+                launcher_url,
+                child: child_slot,
+                rx,
+                app: Arc::new(placeholder),
+            };
+        }
+    };
+    let app = Arc::new(app);
+    let runtime = find_runtime(dirs);
+    let Some(runtime) = runtime else {
+        let url = fallback_url(&app, "no-runtime", "No Node.js or Bun was found.");
+        return AppWindow {
+            initial_url: url,
+            launcher_url,
+            child: child_slot,
+            rx,
+            app,
+        };
+    };
+    let mut command = launcher_command(&app, &runtime);
+    match command.spawn() {
+        Ok(mut child) => {
+            eprintln!(
+                "aiti-desktop-widget: launcher {} ({}) pid {}",
+                app.entry.display(),
+                runtime.kind.label(),
+                child.id()
+            );
+            read_launcher(&mut child, tx, launcher_url.clone(), child_slot.clone());
+            *child_slot.lock().unwrap() = Some(child);
+            let url = local_server::start_text(&starting_page(&app))
+                .map(|page| page.url)
+                .unwrap_or_else(|_| "about:blank".to_string());
+            AppWindow {
+                initial_url: url,
+                launcher_url,
+                child: child_slot,
+                rx,
+                app,
+            }
+        }
+        Err(error) => {
+            let url = fallback_url(&app, "launcher-failed", &error.to_string());
+            AppWindow {
+                initial_url: url,
+                launcher_url,
+                child: child_slot,
+                rx,
+                app,
+            }
+        }
+    }
+}
+
+impl AppWindow {
+    /// Start acting on the launcher's output once the window exists.
+    /// Consumes the receiver: a window attaches once.
+    pub fn attach(self, window: WebviewWindow) {
+        let rx_owner = self.rx;
+        let launcher_url = self.launcher_url.clone();
+        let app = self.app.clone();
+        std::thread::spawn(move || {
+            let mut shown = false;
+            let deadline = Instant::now() + FIRST_URL_TIMEOUT;
+            loop {
+                let timeout = if shown {
+                    Duration::from_secs(3600)
+                } else {
+                    deadline.saturating_duration_since(Instant::now())
+                };
+                match rx_owner.recv_timeout(timeout) {
+                    Ok(Nav::Url(url)) => {
+                        shown = true;
+                        if let Ok(parsed) = Url::parse(&url) {
+                            let _ = window.navigate(parsed.clone());
+                            crate::emit_value(serde_json::json!({ "t": "navigated", "url": url }));
+                        }
+                    }
+                    Ok(Nav::Home) => {
+                        let home = launcher_url.lock().unwrap().clone();
+                        if let Some(home) = home.and_then(|h| Url::parse(&h).ok()) {
+                            let _ = window.navigate(home);
+                        }
+                    }
+                    Ok(Nav::Exited(code)) => {
+                        if !shown && code == 0 {
+                            // The launcher found the app already open (single
+                            // instance) and handed off to that window: this one
+                            // has nothing to show.
+                            let _ = window.close();
+                            break;
+                        }
+                        if !shown {
+                            let url = fallback_url(
+                                &app,
+                                "launcher-exited",
+                                "The launcher exited before it was ready.",
+                            );
+                            if let Ok(parsed) = Url::parse(&url) {
+                                let _ = window.navigate(parsed);
+                            }
+                        }
+                        break;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if shown {
+                            continue;
+                        }
+                        let url = fallback_url(
+                            &app,
+                            "launcher-timeout",
+                            "The launcher did not answer in time.",
+                        );
+                        crate::emit_value(serde_json::json!({ "t": "fallback", "url": url }));
+                        if let Ok(parsed) = Url::parse(&url) {
+                            let _ = window.navigate(parsed);
+                        }
+                        shown = true;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+    }
+}
+
+/// Stop the launcher child (the servers it started are detached and stay).
+pub fn kill_launcher(child: &Arc<Mutex<Option<Child>>>) {
+    if let Some(mut child) = child.lock().unwrap().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}

@@ -2,10 +2,12 @@
 // Build the pi-web-desktop Linux deb package.
 //
 // The package is the thin installer of the desktop plan: the Tauri shell binary,
-// the Node launcher and the menu entry — never Node/Bun or the pi-web server
-// (Depends asks for the distro's nodejs; the launcher attaches to, starts or
-// first installs pi-web itself). Assembled by hand with dpkg-deb so the Exec
-// line stays fully under our control.
+// the Node launcher, app.json and the menu entry — never Node/Bun or the pi-web
+// server. The menu entry runs the SHELL with app.json (the entry-point model);
+// the launcher is what app.json starts, and what autostart/CLI use directly.
+// Node is a Recommends, not a Depends: without it the shell still opens and
+// shows fallback.html with install instructions. Assembled by hand with
+// dpkg-deb so the Exec line stays fully under our control.
 //
 // Layout produced:
 //   /usr/bin/pi-web-desktop                          symlink → the launcher (node shebang)
@@ -39,7 +41,7 @@ const SHELL_BINARY = join(INTEGRATIONS, "aiti-desktop-widget", "target", "releas
 const ICON = join(LAUNCHER, "assets", "icon-512.png");
 const ICON_256 = join(ROOT, "public", "icons", "icon-192.png"); // 192px serves the 256 slot
 const VERSION = createRequire(import.meta.url)(join(LAUNCHER, "package.json")).version;
-const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md"];
+const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "app.json", "fallback.html"];
 
 const outDir = process.argv.includes("--out")
   ? process.argv[process.argv.indexOf("--out") + 1]
@@ -110,9 +112,8 @@ writeFileSync(
     "Version=1.0",
     "Name=pi-web-desktop",
     "Comment=pi-web as a desktop app",
-    "Exec=/usr/bin/pi-web-desktop --widget-bin /usr/lib/pi-web-desktop/aiti-desktop-widget" +
-      " --icon /usr/share/icons/hicolor/512x512/apps/pi-web-desktop.png" +
-      " --close-to-tray --stop-on-exit --single-instance true",
+    // The icon is the shell: it shows the launcher UI app.json defines.
+    "Exec=/usr/lib/pi-web-desktop/aiti-desktop-widget --app /usr/lib/pi-web-desktop/app.json --close-to-tray",
     "Icon=pi-web-desktop",
     "Terminal=false",
     "Categories=Development;",
@@ -131,7 +132,9 @@ writeFileSync(
     "Priority: optional",
     `Architecture: ${arch}`,
     "Maintainer: aiti <dev@aiti.pw>",
-    "Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1, nodejs (>= 18)",
+    "Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1",
+    // The shell opens without it (fallback page); the launcher and pi-web need a runtime.
+    "Recommends: nodejs (>= 18)",
     "Description: pi-web as a desktop app",
     " Desktop window for the pi-web workbench, built on the aiti-desktop-widget",
     " shell (Tauri 2). The launcher starts or attaches to the local pi-web",

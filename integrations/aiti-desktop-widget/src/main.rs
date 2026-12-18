@@ -9,12 +9,16 @@
 //! CLI / runtime config: see `docs/aiti-desktop-widget-overlay-shell-plan.md`.
 //! Build: `cargo build --release` (or `npx tauri build` when bundling).
 
+mod app_launch;
+mod app_manifest;
 mod display;
 mod geometry;
 mod local_server;
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -100,6 +104,8 @@ struct Config {
     persist_geometry: bool,
     /// Geometry state file (default: the app config dir's geometry.json).
     state_file: String,
+    /// app.json: run the launcher it names and show its UI (entry-point mode).
+    app: String,
     window: WindowCfg,
 }
 
@@ -116,6 +122,7 @@ impl Default for Config {
             close_to_tray: false,
             persist_geometry: false,
             state_file: String::new(),
+            app: String::new(),
             window: WindowCfg::default(),
         }
     }
@@ -128,6 +135,18 @@ fn die(msg: &str) -> ! {
 
 fn emit(value: Value) {
     let line = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+/// Emit for other modules (app launcher navigation events).
+pub(crate) fn emit_value(value: Value) {
+    emit(value);
+}
+
+/// Forward a line of a child process's output to the shell's own stdout.
+pub(crate) fn emit_line(line: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
@@ -219,7 +238,38 @@ fn apply_cli(cfg: &mut Config, key: &str, value: &str) {
         "close-to-tray" => cfg.close_to_tray = need_bool(key, value),
         "persist-geometry" => cfg.persist_geometry = need_bool(key, value),
         "state-file" => cfg.state_file = value.to_string(),
+        "app" => cfg.app = value.to_string(),
         other => die(&format!("unknown option --{other}")),
+    }
+}
+
+/// The window preset of the entry-point mode (`--app`): a normal application
+/// window. Overlay widget defaults are kept for every other invocation.
+fn app_window_defaults(cfg: &mut Config, explicit: &dyn Fn(&str) -> bool) {
+    let win = &mut cfg.window;
+    if !explicit("decorations") {
+        win.decorations = true;
+    }
+    if !explicit("transparent") {
+        win.transparent = false;
+    }
+    if !explicit("always-on-top") {
+        win.always_on_top = false;
+    }
+    if !explicit("skip-taskbar") {
+        win.skip_taskbar = false;
+    }
+    if !explicit("focusable") {
+        win.focusable = true;
+    }
+    if !explicit("shadow") {
+        win.shadow = true;
+    }
+    if !explicit("resizable") {
+        win.resizable = true;
+    }
+    if !explicit("all-workspaces") {
+        win.all_workspaces = false;
     }
 }
 
@@ -371,10 +421,29 @@ fn main() {
         merge(&mut merged, value);
     }
 
+    // app.json's window defaults are the lowest file layer: CLI and --config win.
+    let explicit_size = cli.iter().any(|(key, _)| key == "width" || key == "height")
+        || merged.get("window").and_then(|w| w.get("width")).is_some()
+        || merged.get("window").and_then(|w| w.get("height")).is_some();
+    let explicit_title = cli.iter().any(|(key, _)| key == "title")
+        || merged.get("window").and_then(|w| w.get("title")).is_some();
+    let config_window_keys: std::collections::HashSet<String> = merged
+        .get("window")
+        .and_then(|window| window.as_object())
+        .map(|object| object.keys().cloned().collect())
+        .unwrap_or_default();
     let mut cfg: Config =
         serde_json::from_value(merged).unwrap_or_else(|e| die(&format!("invalid config: {e}")));
     for (key, value) in &cli {
         apply_cli(&mut cfg, key, value);
+    }
+    if !cfg.app.trim().is_empty() {
+        // Entry-point mode is a normal application window; the shell's widget
+        // defaults (frameless, transparent, always on top, unfocusable) are for
+        // overlays. Anything given explicitly still wins.
+        let explicit =
+            |key: &str| config_window_keys.contains(key) || cli.iter().any(|(k, _)| k == key);
+        app_window_defaults(&mut cfg, &explicit);
     }
     if let Some(url) = positional_url {
         if cli.iter().any(|(key, _)| key == "url") {
@@ -398,13 +467,42 @@ fn main() {
             cfg.schema
         );
     }
+    let has_app = !cfg.app.trim().is_empty();
     let has_url = !cfg.url.trim().is_empty();
     let has_html = !cfg.html.trim().is_empty();
-    if has_url && has_html {
+    if has_app && (has_url || has_html) {
+        die("--app is exclusive with --url and --html");
+    }
+    if !has_app && has_url && has_html {
         die("--url and --html are mutually exclusive");
     }
-    if !has_url && !has_html {
-        die("--url or --html is required");
+    if !has_app && !has_url && !has_html {
+        die("--url, --html or --app is required");
+    }
+    // Entry-point mode: the shell starts the launcher app.json names and shows
+    // its UI. The shell tray is always on there: it is how the user gets back to
+    // the launcher once the window has navigated to an instance.
+    let mut app_window: Option<app_launch::AppWindow> = None;
+    if has_app {
+        let prepared = app_launch::prepare(cfg.app.trim(), &app_launch::runtime_dirs());
+        if let Some(win) = &prepared.app.manifest.window {
+            if !explicit_size {
+                if let Some(width) = win.width {
+                    cfg.window.width = width;
+                }
+                if let Some(height) = win.height {
+                    cfg.window.height = height;
+                }
+            }
+            if !explicit_title {
+                if let Some(title) = &win.title {
+                    cfg.window.title = title.clone();
+                }
+            }
+        }
+        cfg.url = prepared.initial_url.clone();
+        cfg.tray = true;
+        app_window = Some(prepared);
     }
     if has_html {
         let root = cfg.root.trim();
@@ -472,7 +570,7 @@ fn main() {
             Err(e) => die(&e),
         })
     };
-    run(cfg, state_path, restore_geometry, icon);
+    run(cfg, state_path, restore_geometry, icon, app_window);
 }
 
 fn print_help() {
@@ -539,6 +637,7 @@ fn run(
     state_path: Option<PathBuf>,
     restore_geometry: bool,
     icon: Option<tauri::image::Image<'static>>,
+    app_window: Option<app_launch::AppWindow>,
 ) {
     let init_script = if cfg.window.draggable {
         Some(drag_script(&cfg.window.drag_region))
@@ -658,7 +757,8 @@ fn run(
                 let _ = window.set_ignore_cursor_events(true);
             }
             if cfg.tray {
-                if let Err(e) = build_tray(app.handle(), icon.as_ref()) {
+                let home = app_window.as_ref().map(|app| app.launcher_url.clone());
+                if let Err(e) = build_tray(app.handle(), icon.as_ref(), home) {
                     eprintln!("aiti-desktop-widget: tray unavailable: {e}");
                 }
             }
@@ -680,12 +780,18 @@ fn run(
                 ready["height"] = json!(g.height);
             }
             emit(ready);
+            let launcher_child = app_window.as_ref().map(|app| app.child.clone());
+            if let Some(app_win) = app_window {
+                // Starts navigating the window from the launcher's stdout.
+                app_win.attach(window.clone());
+            }
             watch_events(
                 window.clone(),
                 writer,
                 state_path,
                 win.title.clone(),
                 cfg.close_to_tray,
+                launcher_child,
             );
             start_stdin(window, allow_remote, !win.resizable, win.width, win.height);
             Ok(())
@@ -783,6 +889,7 @@ fn watch_events(
     state_path: Option<PathBuf>,
     title: String,
     close_to_tray: bool,
+    launcher_child: Option<Arc<Mutex<Option<Child>>>>,
 ) {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
@@ -827,6 +934,11 @@ fn watch_events(
                 let _ = handle.hide();
                 emit(json!({ "t": "hidden" }));
             } else {
+                // The launcher UI process dies with its window; the pi-web
+                // servers it started are detached and stay.
+                if let Some(child) = &launcher_child {
+                    app_launch::kill_launcher(child);
+                }
                 emit(json!({ "t": "closed" }));
             }
         }
@@ -1068,16 +1180,20 @@ fn load_icon(path: &str) -> Result<tauri::image::Image<'static>, String> {
 fn build_tray(
     app: &tauri::AppHandle,
     icon: Option<&tauri::image::Image<'static>>,
+    home_url: Option<Arc<Mutex<Option<String>>>>,
 ) -> Result<(), String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_tray_inner(app, icon)))
-        .unwrap_or_else(|_| {
-            Err("tray backend unavailable: libayatana-appindicator3 is not installed".to_string())
-        })
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        build_tray_inner(app, icon, home_url)
+    }))
+    .unwrap_or_else(|_| {
+        Err("tray backend unavailable: libayatana-appindicator3 is not installed".to_string())
+    })
 }
 
 fn build_tray_inner(
     app: &tauri::AppHandle,
     icon: Option<&tauri::image::Image<'static>>,
+    home_url: Option<Arc<Mutex<Option<String>>>>,
 ) -> Result<(), String> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -1089,12 +1205,25 @@ fn build_tray_inner(
         .map_err(|e| e.to_string())?;
     let quit = MenuItem::with_id(app, "widget-tray-quit", "Quit", true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let menu = Menu::with_items(app, &[&show, &hide, &quit]).map_err(|e| e.to_string())?;
+    // In app mode the window turns into the chosen instance: the tray is the way
+    // back to the launcher's list.
+    let home = match &home_url {
+        Some(_) => Some(
+            MenuItem::with_id(app, "widget-tray-home", "Launcher", true, None::<&str>)
+                .map_err(|e| e.to_string())?,
+        ),
+        None => None,
+    };
+    let items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = match &home {
+        Some(home) => vec![&show, &hide, home, &quit],
+        None => vec![&show, &hide, &quit],
+    };
+    let menu = Menu::with_items(app, &items).map_err(|e| e.to_string())?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
+        .on_menu_event(move |app, event| {
             let id = event.id().as_ref();
             let Some(window) = app.get_webview_window("main") else {
                 return;
@@ -1108,6 +1237,16 @@ fn build_tray_inner(
                 "widget-tray-hide" => {
                     let _ = window.hide();
                     emit(json!({ "t": "tray", "id": "main-tray", "action": "hide" }));
+                }
+                "widget-tray-home" => {
+                    let home = home_url
+                        .as_ref()
+                        .and_then(|url| url.lock().unwrap().clone());
+                    if let Some(home) = home.and_then(|u| Url::parse(u.as_str()).ok()) {
+                        let _ = window.navigate(home);
+                    }
+                    let _ = window.show();
+                    let _ = window.set_focus();
                 }
                 "widget-tray-quit" => {
                     emit(json!({ "t": "tray", "id": "main-tray", "action": "quit" }));
