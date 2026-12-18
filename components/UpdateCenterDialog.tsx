@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { createPortal } from "react-dom";
 import type {
   AppUpdateResponse,
+  DesktopUpdateResponse,
   PiPluginUpdateResponse,
   PiUpdateStatusResponse,
   PluginUpdateResult,
@@ -52,6 +53,8 @@ export interface UpdateSummarySource {
   appLatestVersion?: string | null;
   extensions: number;
   plugins: number;
+  /** The desktop app (launcher) has an update or a compat gate to clear. */
+  desktopUpdateAvailable?: boolean;
   /** Any source failed: the count is a floor, the dialog explains. */
   partial: boolean;
 }
@@ -64,7 +67,7 @@ export interface UpdateSummaryState extends UpdateSummarySource {
 export function summarizeUpdateSources(source: UpdateSummarySource): UpdateSummaryState {
   return {
     ...source,
-    count: (source.appUpdateAvailable ? 1 : 0) + Math.max(0, source.extensions) + Math.max(0, source.plugins),
+    count: (source.appUpdateAvailable ? 1 : 0) + (source.desktopUpdateAvailable ? 1 : 0) + Math.max(0, source.extensions) + Math.max(0, source.plugins),
   };
 }
 
@@ -119,6 +122,29 @@ async function fetchExtensionUpdates(force: boolean): Promise<ExtResult> {
   }
 }
 
+async function fetchDesktopUpdate(): Promise<DesktopUpdateResponse> {
+  return readJson<DesktopUpdateResponse>(await fetch(apiUrl("/api/desktop-update"), { cache: "no-store" }));
+}
+
+/** Whether the desktop row asks for action (an update, or a compat gate to clear). */
+export function desktopUpdatePending(value: DesktopUpdateResponse | null): boolean {
+  return Boolean(value?.supported && (value.updateAvailable || value.shell.updateAvailable
+    || value.compat?.piWebMeetsDesktopMin === false || value.compat?.desktopMeetsPiWebMin === false));
+}
+
+/** One line under the desktop row: the compat gate that orders the updates, or "up to date". */
+export function desktopNote(value: DesktopUpdateResponse, t: Translate): string | undefined {
+  if (value.compat?.piWebMeetsDesktopMin === false && value.compat.requiredPiWeb) {
+    return t("updateCenter.desktopNeedsPiWeb", { version: value.compat.requiredPiWeb });
+  }
+  if (value.compat?.desktopMeetsPiWebMin === false && value.compat.requiredDesktop) {
+    return t("updateCenter.piWebNeedsDesktop", { version: value.compat.requiredDesktop });
+  }
+  if (value.source === "unavailable" || value.source === "skipped") return t("updateCenter.desktopSourceUnavailable");
+  if (!value.updateAvailable && !value.shell.updateAvailable) return t("updateCenter.upToDate");
+  return undefined;
+}
+
 async function fetchPiStatus(cwd: string, force: boolean): Promise<PiUpdateStatusResponse> {
   const query = `cwd=${encodeURIComponent(cwd)}${force ? "&force=1" : ""}`;
   return readJson<PiUpdateStatusResponse>(await fetch(apiUrl(`/api/pi-update?${query}`), { cache: "no-store" }));
@@ -130,17 +156,20 @@ let summaryCheck: Promise<UpdateSummaryState> | null = null;
 let summaryValue: UpdateSummaryState | null = null;
 
 async function checkUpdateSummary(cwd: string): Promise<UpdateSummaryState> {
-  const [app, extensions, pi] = await Promise.allSettled([
+  const [app, extensions, pi, desktop] = await Promise.allSettled([
     fetchAppUpdate(),
     fetchExtensionUpdates(false),
     fetchPiStatus(cwd, false),
+    fetchDesktopUpdate(),
   ]);
   const appValue = app.status === "fulfilled" ? app.value : null;
   const extValue = extensions.status === "fulfilled" ? extensions.value : null;
   const piValue = pi.status === "fulfilled" ? pi.value : null;
+  const desktopValue = desktop.status === "fulfilled" ? desktop.value : null;
   return summarizeUpdateSources({
     appUpdateAvailable: appValue?.updateAvailable === true,
     appLatestVersion: appValue?.latestVersion ?? null,
+    desktopUpdateAvailable: desktopUpdatePending(desktopValue),
     extensions: extValue?.entries.length ?? 0,
     plugins: piValue?.plugins.updatable ?? 0,
     partial: app.status !== "fulfilled" || extensions.status !== "fulfilled" || pi.status !== "fulfilled"
@@ -390,6 +419,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   const [app, setApp] = useState<SectionState<AppUpdateResponse>>({ status: "loading" });
   const [ext, setExt] = useState<SectionState<ExtResult>>({ status: "loading" });
   const [pi, setPi] = useState<SectionState<PiUpdateStatusResponse>>({ status: "loading" });
+  const [desktop, setDesktop] = useState<SectionState<DesktopUpdateResponse>>({ status: "loading" });
   const [busy, setBusy] = useState<string | null>(null);
   const summarySink = useRef(onSummary);
   summarySink.current = onSummary;
@@ -401,11 +431,14 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
     setApp({ status: "loading" });
     setExt({ status: "loading" });
     setPi({ status: "loading" });
-    const [appState, extState, piState] = await Promise.allSettled([
+    setDesktop({ status: "loading" });
+    const [appState, extState, piState, desktopState] = await Promise.allSettled([
       fetchAppUpdate(),
       fetchExtensionUpdates(true),
       fetchPiStatus(cwd, true),
+      fetchDesktopUpdate(),
     ]);
+    setDesktop(desktopState.status === "fulfilled" ? { status: "ready", data: desktopState.value } : { status: "error", error: errorText(desktopState.reason) });
     setApp(appState.status === "fulfilled" ? { status: "ready", data: appState.value } : { status: "error", error: errorText(appState.reason) });
     setExt(extState.status === "fulfilled" ? { status: "ready", data: extState.value } : { status: "error", error: errorText(extState.reason) });
     setPi(piState.status === "fulfilled" ? { status: "ready", data: piState.value } : { status: "error", error: errorText(piState.reason) });
@@ -432,15 +465,16 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   const total = (appAvailable ? 1 : 0) + extEntries.length + pluginUpdates.length;
 
   useEffect(() => {
-    if (app.status === "loading" || ext.status === "loading" || pi.status === "loading") return;
+    if (app.status === "loading" || ext.status === "loading" || pi.status === "loading" || desktop.status === "loading") return;
     summarySink.current?.(summarizeUpdateSources({
       appUpdateAvailable: appAvailable,
       appLatestVersion: app.status === "ready" ? app.data.latestVersion : null,
+      desktopUpdateAvailable: desktop.status === "ready" && desktopUpdatePending(desktop.data),
       extensions: extEntries.length,
       plugins: pluginUpdates.length,
       partial: ext.status === "error" || pi.status === "error" || app.status === "error",
     }));
-  }, [app, ext, pi, appAvailable, extEntries.length, pluginUpdates.length]);
+  }, [app, ext, pi, desktop, appAvailable, extEntries.length, pluginUpdates.length]);
 
   const setRowResult = (key: string, ok: boolean, text: string) => {
     setResults((current) => ({ ...current, [key]: { ok, text } }));
@@ -828,6 +862,33 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
               </>
             )}
           </UpdateSection>
+
+          {/* 4 — desktop app (only when the server was started by the pi-web-desktop launcher) */}
+          {desktop.status === "ready" && desktop.data.supported && (
+            <UpdateSection title={t("updateCenter.desktopSection")}>
+              <UpdateRow
+                name={t("updateCenter.desktopLauncher")}
+                versions={`${desktop.data.current ? `v${desktop.data.current}` : "—"}${desktop.data.updateAvailable && desktop.data.latest ? ` → v${desktop.data.latest}` : ""}`}
+                badges={[desktop.data.installMode ?? "unknown", desktop.data.channel]}
+                note={desktopNote(desktop.data, t)}
+                actionLabel={desktop.data.actions.includes("guide") && desktop.data.notesUrl ? t("updateCenter.updateGuide") : undefined}
+                onAction={desktop.data.notesUrl ? () => window.open(desktop.data.notesUrl ?? "", "_blank", "noopener") : undefined}
+                disabled={busyAny}
+              />
+              <UpdateRow
+                name={t("updateCenter.desktopShell")}
+                versions={`${desktop.data.shell.current ?? "—"}${desktop.data.shell.updateAvailable && desktop.data.shell.latest ? ` → ${desktop.data.shell.latest}` : ""}`}
+                badges={[]}
+                note={desktop.data.shell.latest === null && desktop.data.source === "manifest" ? t("updateCenter.upToDate") : undefined}
+                disabled={busyAny}
+              />
+            </UpdateSection>
+          )}
+          {desktop.status === "error" && (
+            <UpdateSection title={t("updateCenter.desktopSection")}>
+              <span style={{ ...META_STYLE, color: "var(--danger)" }}>{t("updateCenter.checkFailed", { message: desktop.error })}</span>
+            </UpdateSection>
+          )}
 
           {progress && !busyAny && <span style={{ ...META_STYLE, color: "var(--accent)" }}>{progress}</span>}
         </div>

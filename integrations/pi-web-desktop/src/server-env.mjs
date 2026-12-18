@@ -27,7 +27,7 @@ function pathKeyOf(env) {
   return Object.keys(env).find((key) => key.toUpperCase() === "PATH") || "PATH";
 }
 
-export function serverEnvironment(base = process.env, { runtime = null, nodeBin = null, pathDirs = [] } = {}) {
+export function serverEnvironment(base = process.env, { runtime = null, nodeBin = null, pathDirs = [], desktop = null } = {}) {
   const env = { ...base };
   for (const name of SCRUBBED_VARS) delete env[name];
   const pathKey = pathKeyOf(env);
@@ -39,5 +39,13 @@ export function serverEnvironment(base = process.env, { runtime = null, nodeBin 
   // Under Bun, pi-web still needs a real Node for its npm/npx lookups and the
   // pty host; name the one the launcher can see.
   if (runtime?.kind === "bun" && nodeBin && !env.PI_WEB_NODE_BIN) env.PI_WEB_NODE_BIN = nodeBin;
+  // Identity for the update center's "Desktop app" section and its compat gates.
+  if (desktop) {
+    env.PI_WEB_DESKTOP_VERSION = desktop.version;
+    if (desktop.shellVersion) env.PI_WEB_DESKTOP_SHELL = desktop.shellVersion;
+    env.PI_WEB_DESKTOP_INSTALL = desktop.installMode;
+    env.PI_WEB_DESKTOP_CHANNEL = desktop.channel;
+    if (desktop.minPiWeb) env.PI_WEB_DESKTOP_MIN_PIWEB = desktop.minPiWeb;
+  }
   return env;
 }

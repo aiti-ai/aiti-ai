@@ -8,7 +8,7 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { enMessages } = await jiti.import("@/lib/i18n/messages/en.ts");
-const { UpdateRow, UpdateSection, describeUpdatePill, summarizeUpdateSources } = await jiti.import("./UpdateCenterDialog.tsx");
+const { UpdateRow, UpdateSection, describeUpdatePill, desktopNote, desktopUpdatePending, summarizeUpdateSources } = await jiti.import("./UpdateCenterDialog.tsx");
 const source = await readFile(new URL("./UpdateCenterDialog.tsx", import.meta.url), "utf8");
 
 const h = React.createElement;
@@ -153,4 +153,22 @@ test("the update check runs once per page, in the pill that owns the update cent
   assert.match(source, /apiUrl\(`\/api\/pi-update\?\$\{query\}`\)/);
   // No polling: one check per page, one forced re-check when the dialog opens.
   assert.doesNotMatch(source, /setInterval|setTimeout\(\s*\(\)\s*=>\s*void loadAll/);
+});
+
+test("the desktop app counts as an update source only when it asks for action", async () => {
+  const { DESKTOP_NOT_STARTED_REASON } = await jiti.import("../lib/desktop-update.ts");
+  const base = { supported: true, current: "0.1.0", latest: "0.1.0", updateAvailable: false, shell: { current: "0.3.1", latest: "0.3.1", updateAvailable: false }, installMode: "deb", channel: "stable", actions: [], notesUrl: null, source: "manifest", compat: { piWebMeetsDesktopMin: true, desktopMeetsPiWebMin: true, requiredDesktop: null, requiredPiWeb: ">=0.22.0" } };
+  assert.equal(desktopUpdatePending(null), false);
+  assert.equal(desktopUpdatePending(base), false);
+  assert.equal(desktopUpdatePending({ ...base, updateAvailable: true }), true);
+  assert.equal(desktopUpdatePending({ ...base, compat: { ...base.compat, piWebMeetsDesktopMin: false } }), true, "a compat gate asks for action too");
+  assert.equal(desktopUpdatePending({ ...base, supported: false, reason: DESKTOP_NOT_STARTED_REASON }), false);
+  const count = summarizeUpdateSources({ appUpdateAvailable: false, extensions: 0, plugins: 0, desktopUpdateAvailable: true, partial: false });
+  assert.equal(count.count, 1);
+  const t = (key, params) => `${key}${params ? ` ${JSON.stringify(params)}` : ""}`;
+  assert.equal(desktopNote(base, t), "updateCenter.upToDate");
+  assert.equal(desktopNote({ ...base, compat: { ...base.compat, piWebMeetsDesktopMin: false } }, t), 'updateCenter.desktopNeedsPiWeb {"version":">=0.22.0"}');
+  assert.equal(desktopNote({ ...base, compat: { ...base.compat, desktopMeetsPiWebMin: false, requiredDesktop: "0.1.0" } }, t), 'updateCenter.piWebNeedsDesktop {"version":"0.1.0"}');
+  assert.equal(desktopNote({ ...base, source: "unavailable" }, t), "updateCenter.desktopSourceUnavailable");
+  assert.equal(desktopNote({ ...base, updateAvailable: true }, t), undefined, "an update has the arrow in the versions column");
 });

@@ -844,6 +844,27 @@ export interface AppUpdateResponse {
   install?: AppInstallInfo;
 }
 
+export interface DesktopUpdateResponse {
+  supported: boolean;
+  reason?: string;
+  current: string | null;
+  latest: string | null;
+  updateAvailable: boolean;
+  shell: { current: string | null; latest: string | null; updateAvailable: boolean };
+  installMode: string | null;
+  channel: string;
+  actions: string[];
+  notesUrl: string | null;
+  source: "manifest" | "unavailable" | "skipped";
+  compat: {
+    piWebMeetsDesktopMin: boolean;
+    desktopMeetsPiWebMin: boolean;
+    requiredDesktop: string | null;
+    requiredPiWeb: string | null;
+  } | null;
+  error?: string;
+}
+
 export interface PushConfigResponse {
   publicKey: string;
 }

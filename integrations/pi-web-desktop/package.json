@@ -7,6 +7,10 @@
     "pi-web-desktop": "bin/pi-web-desktop.mjs"
   },
   "private": true,
+  "desktopCompat": {
+    "shell": ">=0.3.1",
+    "piWeb": ">=0.22.0"
+  },
   "engines": {
     "node": ">=18"
   },
