@@ -434,11 +434,27 @@ export default function register(ctx) {
   //    fixed 钉在锚点下方（scroll/resize 时跟随，对齐剥离前 core 的 floatPos 逻辑）。
   const floatState = { info: null, view: null };
   let floatListener = null;
+  let floatResizeObserver = null;
   function removeFloatListener() {
+    if (floatResizeObserver) { floatResizeObserver.disconnect(); floatResizeObserver = null; }
     if (!floatListener) return;
     (rcx.win || window).removeEventListener("scroll", floatListener, true);
     (rcx.win || window).removeEventListener("resize", floatListener);
     floatListener = null;
+  }
+  /** Re-fit the float card when its own size changes: async sections (the URL expose
+   *  form) mount after the first placement and can grow the card past the viewport. */
+  function observeFloatCard(cardEl, anchorEl, rowIndex) {
+    if (typeof ResizeObserver === "undefined") return;
+    if (floatResizeObserver) { floatResizeObserver.disconnect(); floatResizeObserver = null; }
+    floatResizeObserver = new ResizeObserver(() => {
+      if (!cardEl.isConnected) {
+        if (floatResizeObserver) { floatResizeObserver.disconnect(); floatResizeObserver = null; }
+        return;
+      }
+      placeFixedCard(cardEl, anchorRect(anchorEl, rowIndex));
+    });
+    floatResizeObserver.observe(cardEl);
   }
   function ensureFloatListener() {
     if (floatListener) return;
@@ -460,7 +476,7 @@ export default function register(ctx) {
       // 滚动只挪卡片位置 + 重绘 overlay（不整卡重建——同 paintOverlay 注释的点击竞态）
       const cardEl = (rcx.doc || document).querySelector("[data-msg-smart-card]");
       if (cardEl && cardEl.style.position === "fixed") {
-        placeFixedCard(cardEl, r, floatState.info);
+        placeFixedCard(cardEl, r);
       } else {
         const left = Math.max(8, Math.min(r.left, (rcx.win || window).innerWidth - 240));
         setInlineSafe(floatState.info, buildCardNode(floatState.info, floatState.view, { position: "fixed", top: r.bottom + 4, left, zIndex: 300 }));
@@ -473,11 +489,11 @@ export default function register(ctx) {
   }
 
   // 浮层卡片就位：先落锚点下方，再按实测尺寸做视口内钳制。水平钳制对 framed/聊天路径都生效
-  // （按钮预算随视口放宽后，fixed 卡片可远超初始定位用的 240px 估宽——右侧锚点不按实测钳制
-  // 会右溢出视口）；垂直翻转（放不下翻到锚点上方）仅 framed 启用（iframe 内余量小），
-  // 聊天路径保持原行为不变。
-  function placeFixedCard(cardEl, r, info) {
-    const framed = !!(info && info.doc && info.doc !== document);
+  // （按钮预算随视口放宽后，fixed 卡片可远超初始定位用的 240px 估宽——右侧锚点不按实测钳制 cjk-ok
+  // 会右溢出视口）；垂直同样按实测高度钳制（放不下翻到锚点上方，再不行钳进视口，卡片内部 cjk-ok
+  // 自滚）——URL 弹层的 expose 表单高达数百像素，锚点靠近视口底部时旧逻辑会让大半卡片挂在 cjk-ok
+  // 视口外。framed 与聊天路径同一规则。 cjk-ok
+  function placeFixedCard(cardEl, r) {
     const vw = (rcx.win || window).innerWidth;
     const vh = (rcx.win || window).innerHeight;
     let left = Math.max(8, Math.min(r.left, vw - 240));
@@ -485,16 +501,18 @@ export default function register(ctx) {
     if (cardEl) {
       const cw = cardEl.offsetWidth || 0;
       if (cw) left = Math.max(8, Math.min(left, vw - 8 - cw));
-      if (framed) {
-        const ch = cardEl.offsetHeight || 0;
-        if (ch && top + ch > vh - 8) {
-          const up = r.top - ch - 8;
-          top = up >= 8 ? up : Math.max(8, vh - 8 - ch);
-        }
+      const ch = cardEl.offsetHeight || 0;
+      if (ch && top + ch > vh - 8) {
+        const up = r.top - ch - 8;
+        top = up >= 8 ? up : Math.max(8, vh - 8 - ch);
       }
     }
     cardEl.style.top = top + "px";
     cardEl.style.left = left + "px";
+    // cardStyle carries marginTop:4 for the in-flow sibling; a fixed card is already
+    // offset from the anchor by r.bottom + 4, and the margin would push it 4px past the
+    // clamped fit (bottom > viewport by exactly the margin).
+    cardEl.style.marginTop = "0px";
   }
 
   // ── 高亮 overlay 独立层：点击行持久高亮（lineHighlight）+ hover 子句高亮（hoverRects）。
@@ -1187,9 +1205,9 @@ export default function register(ctx) {
         view.lineHighlight = { left: r.left, top: r.top, width: r.width, height: Math.max(1, r.bottom - r.top) };
       }
       setInlineSafe(info, buildCardNode(info, view, { position: "fixed", top: r.bottom + 4, left, zIndex: 300 }));
-      // 挂载后按实测尺寸二次就位（framed 模式钳进 iframe 视口，见 placeFixedCard）
+      // 挂载后按实测尺寸二次就位（钳进视口，见 placeFixedCard） cjk-ok
       const cardEl = (rcx.doc || document).querySelector("[data-msg-smart-card]");
-      if (cardEl) placeFixedCard(cardEl, r, info);
+      if (cardEl) { placeFixedCard(cardEl, r); observeFloatCard(cardEl, el, info.rowIndex); }
       paintOverlay(view);
       return;
     }
