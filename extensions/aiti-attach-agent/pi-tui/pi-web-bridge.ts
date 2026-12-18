@@ -47,7 +47,7 @@
  * both copies are already present.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { readFile } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -148,6 +148,7 @@ const ZH_M = {
   installHint: (entry: string, err: string) => `无法启动 pi-web（${entry}）：${err}\n安装说明：https://aiti.pw`,
   installOpen: "打开安装页面（https://aiti.pw）",
   installContinue: "继续（桥已可用）",
+  portBusy: (port: string) => `端口 ${port} 已被占用：新 pi-web 可能起不来；可改用「复用」或换端口。`,
   helpText: [
     "pi-web bridge",
     "",
@@ -201,6 +202,7 @@ const EN_M: typeof ZH_M = {
   installHint: (entry: string, err: string) => `could not start pi-web (${entry}): ${err}\nInstall: https://aiti.pw`,
   installOpen: "Open the install page (https://aiti.pw)",
   installContinue: "Continue (the bridge is up)",
+  portBusy: (port: string) => `port ${port} is already in use: the new pi-web may fail to bind. Reuse the running one or change the port.`,
   helpText: [
     "pi-web bridge",
     "",
@@ -433,6 +435,26 @@ export async function probePiWeb(
   }));
   const hit = results.find((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled");
   return { ...(hit ? { reachable: hit.value } : {}), checked };
+}
+
+/**
+ * One-shot TCP probe: resolves true when something already listens on host:port.
+ * A single connect attempt with one timeout — no retries, no polling.
+ */
+export function portInUse(port: number, host = "127.0.0.1", timeoutMs = 500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ port, host });
+    let settled = false;
+    const done = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
 }
 
 /**
@@ -1379,7 +1401,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   // ── /web interaction: setup form, running panel, remembered choices ─────────────────
-  const notifyBridge = (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext, msg: string, level: "info" | "error"): void => {
+  const notifyBridge = (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext, msg: string, level: "info" | "warning" | "error"): void => {
     if (AUTO_BRIDGE) {
       // Auto-bridge runs unattended: keep the terminal quiet (errors stay visible,
       // everything else requires PI_WEB_BRIDGE_DEBUG=1).
@@ -1619,7 +1641,7 @@ export default function (pi: ExtensionAPI) {
   // console to keep the UI noise-free — callers guarantee direct args + base ready
   // (env PI_WEB_BRIDGE_BASE); the interactive branch guards itself.
   const runWeb = async (rawArgs: string, ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<void> => {
-    const notifySafe = (msg: string, level: "info" | "error") => notifyBridge(ctx, msg, level);
+    const notifySafe = (msg: string, level: "info" | "warning" | "error") => notifyBridge(ctx, msg, level);
       // /web off: stop the bridge (server + clients + registry; event listeners can't be
       // unsubscribed since pi.on is one-way, but broadcast short-circuits on empty
       // clients → zero cost; the next /web restores forwarding)
@@ -1860,6 +1882,13 @@ export default function (pi: ExtensionAPI) {
       // 2. Detached-spawn pi-web (socket injected via env; survives pi exiting)
       //    Skipped in attach-only mode (doSpawn=false) — the user already has a pi-web
       if (doSpawn) {
+        // One-shot port check (no polling): a listener already there means the new
+        // pi-web may fail to bind. Warn only, never block: it may be the very instance
+        // the user wants to reuse, and the bridge itself is already up.
+        const portNum = Number(port);
+        if (Number.isInteger(portNum) && portNum > 0 && await portInUse(portNum)) {
+          notifySafe(S.portBusy(port), "warning");
+        }
         const entry = process.env.PI_WEB_BRIDGE_ENTRY || "pi-web";
         const childEnv: Record<string, string> = {
           ...process.env,

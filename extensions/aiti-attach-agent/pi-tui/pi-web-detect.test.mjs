@@ -9,6 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 
@@ -19,6 +20,12 @@ const end = src.indexOf("\n}\n", start) + 3;
 assert.ok(end > start, "probePiWeb must close at module top level");
 const body = stripTypeScriptTypes(src.slice(start, end).replace("export ", ""), { mode: "strip" });
 const probePiWeb = new Function(`${body}; return probePiWeb;`)();
+
+const portStart = src.indexOf("export function portInUse(");
+assert.ok(portStart >= 0, "portInUse must be exported from pi-web-bridge.ts");
+const portEnd = src.indexOf("\n}\n", portStart) + 3;
+const portBody = stripTypeScriptTypes(src.slice(portStart, portEnd).replace("export ", ""), { mode: "strip" });
+const portInUse = new Function("createConnection", `${portBody}; return portInUse;`)(createConnection);
 
 /** fetch stub: records every URL, answers ok only for the given prefixes. */
 function stubFetch(reachable = []) {
@@ -73,4 +80,13 @@ test("empty candidates: no fetch at all", async () => {
   const out = await probePiWeb(["", "  "], { fetchImpl: impl });
   assert.deepEqual(out, { checked: [] });
   assert.equal(calls.length, 0);
+});
+
+test("portInUse: true while a listener holds the port, false after it closes", async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  assert.equal(await portInUse(port), true);
+  await new Promise((resolve) => server.close(resolve));
+  assert.equal(await portInUse(port), false);
 });
