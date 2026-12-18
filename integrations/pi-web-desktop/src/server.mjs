@@ -167,6 +167,8 @@ async function waitOrHint(wait, candidates, { waitMs, log, logFile }) {
 export async function ensureServer({
   port,
   host = "127.0.0.1",
+  /** URL path of the instance (a dev instance serves under /dev). */
+  basePath = "",
   runtime,
   cli,
   cliKind = "js",
@@ -182,7 +184,7 @@ export async function ensureServer({
   alive = isProcessAlive,
   commandOf = processCommand,
 } = {}) {
-  const url = `http://${host}:${port}/`;
+  const url = `http://${host}:${port}${basePath}/`;
   const identity = await probe(url);
   if (identity === "pi-web" || identity === "unknown") return { url, attached: true, pid: null, identity };
   if (identity !== "down") {
@@ -310,8 +312,8 @@ async function settlesDown(probe, url, settleMs) {
   }
 }
 
-export async function serverStatus({ port, stateFile, probe = probePiWeb } = {}) {
-  const url = `http://127.0.0.1:${port}/`;
+export async function serverStatus({ port, basePath = "", stateFile, probe = probePiWeb } = {}) {
+  const url = `http://127.0.0.1:${port}${basePath}/`;
   const identity = await probe(url);
   return {
     port,

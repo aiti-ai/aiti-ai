@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-web</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1b1f24; --muted:#5b6470; --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --accent:#2563eb; --ok:#1a7f37; --warn:#b45309; --danger:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6e8eb; --muted:#9aa3ad; --bg:#14181d; --card:#1d2228; --line:#2c333b; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --danger:#f87171; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; color: var(--fg); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; }
+  header h1 { font-size: 16px; margin: 0; }
+  .pill { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .spacer { flex: 1; }
+  main { padding: 18px 20px 40px; max-width: 980px; margin: 0 auto; }
+  section { margin-bottom: 22px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .item { display: flex; align-items: center; gap: 12px; }
+  .item .name { font-weight: 600; }
+  .item .meta { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: none; }
+  .dot.up { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.down { background: var(--danger); }
+  .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input, select { font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  .row-buttons { display: flex; gap: 8px; align-items: center; }
+  #progress { display: none; gap: 10px; align-items: center; }
+  #progress.on { display: flex; }
+  #ptext { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70ch; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.15); display: none; max-width: 80vw; }
+  #toast.on { display: block; }
+  .empty { color: var(--muted); }
+  .badge { font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>pi-web</h1>
+  <span class="pill" id="engine">…</span>
+  <span class="pill" id="piweb">…</span>
+  <span class="spacer"></span>
+  <button id="install" type="button">Install pi-web</button>
+</header>
+<main>
+  <section>
+    <div class="card" id="progress-card">
+      <div id="progress">
+        <div class="spin dot warn"></div>
+        <span id="ptext"></span>
+        <span class="spacer"></span>
+        <button id="cancel" class="danger" type="button">Cancel</button>
+      </div>
+      <div id="idle" class="empty">No installation running.</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Instances</h2>
+    <div class="list card" id="list"><span class="empty">Loading…</span></div>
+  </section>
+
+  <section>
+    <h2 id="form-title">Add an instance</h2>
+    <form class="card" id="form">
+      <input type="hidden" name="id">
+      <label>Name <input name="name" required maxlength="80" placeholder="Dev instance"></label>
+      <label>Kind
+        <select name="kind"><option value="local">local</option><option value="remote">remote</option></select>
+      </label>
+      <label data-kind="remote">Address <input name="url" placeholder="https://pi.example.com/"></label>
+      <label data-kind="local">Port <input name="port" type="number" min="1" max="65535" placeholder="30141"></label>
+      <label data-kind="local">Working directory <input name="cwd" placeholder="(home)"></label>
+      <label data-kind="local">Runtime
+        <select name="runtime"><option value="auto">auto (bun, else node)</option><option value="bun">bun</option><option value="node">node</option></select>
+      </label>
+      <label data-kind="local">Base path <input name="basePath" placeholder="/dev (optional)"></label>
+      <div class="row-buttons">
+        <button class="primary" type="submit">Save</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+    </form>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+(function () {
+  var zh = (navigator.language || "").toLowerCase().indexOf("zh") === 0;
+  var L = zh ? {
+    enter: "进入", stop: "停止", edit: "编辑", remove: "删除", up: "运行中", down: "未运行", foreign: "端口被占用", unknown: "未知",
+    local: "本地", remote: "远程", empty: "还没有实例，先加一个。", saved: "已保存", removed: "已删除", entered: "正在进入…",
+    install: "安装 pi-web", cancel: "取消", cancelled: "已取消安装", confirm_remove: "删除这个实例？（不会停止正在运行的服务）",
+    form_add: "添加实例", form_edit: "编辑实例", no_piweb: "pi-web 未安装", installing: "安装中", retry_in: function (n, s) { return "第 " + n + " 次失败，" + s + " 秒后重试"; }
+  } : {
+    enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
+    local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
+    install: "Install pi-web", cancel: "Cancel", cancelled: "Install cancelled", confirm_remove: "Remove this instance? (A running server is not stopped)",
+    form_add: "Add an instance", form_edit: "Edit instance", no_piweb: "pi-web is not installed", installing: "Installing", retry_in: function (n, s) { return "Attempt " + n + " failed, retrying in " + s + " s"; }
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var list = $("list"), form = $("form"), toast = $("toast");
+  var instances = [];
+  function say(text, ms) { toast.textContent = text; toast.className = "on"; clearTimeout(say.t); say.t = setTimeout(function () { toast.className = ""; }, ms || 2500); }
+  function api(path, options) {
+    return fetch(path.replace(/^\//, ""), options).then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || r.status); return b; }); });
+  }
+  function kindFields() {
+    var kind = form.kind.value;
+    document.querySelectorAll("[data-kind]").forEach(function (el) { el.style.display = el.getAttribute("data-kind") === kind ? "" : "none"; });
+  }
+  form.kind.addEventListener("change", kindFields);
+
+  function dotClass(status) {
+    if (!status) return "";
+    if (status.kind === "remote") return "warn";
+    if (!status.up) return "down";
+    return status.identity === "pi-web" ? "up" : status.identity === "foreign" ? "down" : "warn";
+  }
+  function statusText(status) {
+    if (!status) return "…";
+    if (status.kind === "remote") return L.remote;
+    if (!status.up) return L.down;
+    return status.identity === "pi-web" ? L.up : status.identity === "foreign" ? L.foreign : L.unknown;
+  }
+  function render() {
+    list.innerHTML = "";
+    if (!instances.length) { list.innerHTML = '<span class="empty">' + L.empty + "</span>"; return; }
+    instances.forEach(function (entry) {
+      var row = document.createElement("div");
+      row.className = "item";
+      var dot = document.createElement("span"); dot.className = "dot"; dot.title = "…";
+      var grow = document.createElement("div"); grow.className = "grow";
+      var name = document.createElement("span"); name.className = "name"; name.textContent = entry.name;
+      var badge = document.createElement("span"); badge.className = "badge"; badge.textContent = entry.kind === "remote" ? L.remote : L.local;
+      var meta = document.createElement("span"); meta.className = "meta";
+      meta.textContent = entry.kind === "remote" ? entry.url : ("127.0.0.1:" + entry.port + (entry.basePath || "") + "  ·  " + entry.cwd + "  ·  " + entry.runtime);
+      var head = document.createElement("div"); head.style.display = "flex"; head.style.gap = "8px"; head.style.alignItems = "baseline";
+      head.appendChild(name); head.appendChild(badge);
+      grow.appendChild(head); grow.appendChild(meta);
+      var enter = document.createElement("button"); enter.className = "primary"; enter.textContent = L.enter;
+      enter.onclick = function () { enter.disabled = true; say(L.entered, 1200); api("api/instances/" + entry.id + "/open", { method: "POST" }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { enter.disabled = false; }); };
+      var stop = document.createElement("button"); stop.textContent = L.stop;
+      stop.onclick = function () { stop.disabled = true; api("api/instances/" + entry.id + "/stop", { method: "POST" }).then(function (r) { say(r.stopped ? L.down : (r.reason || L.down), 4000); }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { stop.disabled = false; }); };
+      var edit = document.createElement("button"); edit.textContent = L.edit;
+      edit.onclick = function () { fill(entry); };
+      var remove = document.createElement("button"); remove.className = "danger"; remove.textContent = L.remove;
+      remove.onclick = function () { if (!confirm(L.confirm_remove)) return; api("api/instances/" + entry.id, { method: "DELETE" }).then(function () { say(L.removed); load(); }); };
+      row.appendChild(dot); row.appendChild(grow); row.appendChild(enter); row.appendChild(stop); row.appendChild(edit); row.appendChild(remove);
+      if (entry.kind === "local") {
+        api("api/instances/" + entry.id + "/status").then(function (status) {
+          dot.className = "dot " + dotClass(status); dot.title = statusText(status);
+        }).catch(function () { dot.title = L.unknown; });
+      }
+      list.appendChild(row);
+    });
+  }
+  function fill(entry) {
+    form.id.value = entry.id; form.name.value = entry.name; form.kind.value = entry.kind;
+    form.url.value = entry.url || ""; form.port.value = entry.port || ""; form.cwd.value = entry.cwd || "";
+    form.runtime.value = entry.runtime || "auto"; form.basePath.value = entry.basePath || "";
+    $("form-title").textContent = L.form_edit; kindFields();
+  }
+  function reset() { form.reset(); form.id.value = ""; $("form-title").textContent = L.form_add; kindFields(); }
+  $("reset").onclick = reset;
+  form.onsubmit = function (event) {
+    event.preventDefault();
+    var body = { name: form.name.value, kind: form.kind.value };
+    if (body.kind === "remote") body.url = form.url.value;
+    else { body.port = Number(form.port.value); body.cwd = form.cwd.value; body.runtime = form.runtime.value; body.basePath = form.basePath.value; }
+    var id = form.id.value;
+    api(id ? "api/instances/" + id : "api/instances", { method: id ? "PUT" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(function () { say(L.saved); reset(); load(); })
+      .catch(function (e) { say(String(e.message), 5000); });
+  };
+
+  // install progress over SSE
+  var source = new EventSource("api/install/events");
+  source.onmessage = function (event) {
+    var s = JSON.parse(event.data);
+    var busy = s.phase === "installing" || s.phase === "retrying";
+    $("progress").className = busy ? "on" : "";
+    $("idle").style.display = busy ? "none" : "";
+    var text = s.phase === "retrying" ? L.retry_in(s.attempt, Math.round((s.delayMs || 0) / 1000))
+      : s.phase === "installing" ? (s.message || L.installing) + (s.attempt > 1 ? "  ·  #" + s.attempt : "")
+      : s.phase === "done" ? "✓ " + L.up : s.phase === "cancelled" ? L.cancelled : (s.tail || "");
+    $("ptext").textContent = text;
+    if (s.phase === "done") load();
+  };
+  $("cancel").onclick = function () { api("api/install/cancel", { method: "POST" }).then(function () { say(L.cancelled); }); };
+  $("install").onclick = function () { $("install").disabled = true; api("api/install", { method: "POST" }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { $("install").disabled = false; }); };
+
+  function load() {
+    api("api/state").then(function (state) {
+      instances = state.instances;
+      $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  no bun");
+      $("piweb").textContent = state.piWeb.resolved ? ("pi-web " + (state.piWeb.version || "?") + "  ·  " + state.piWeb.resolved) : L.no_piweb;
+      render();
+    }).catch(function (e) { list.innerHTML = '<span class="empty">' + String(e.message) + "</span>"; });
+  }
+  kindFields();
+  load();
+})();
+</script>
+</body>
+</html>
