@@ -94,9 +94,8 @@ export function installPlan({ hasPiWeb, installMode = "auto", manager } = {}) {
   return { action: "install", manager };
 }
 
-/** The exact install invocation. The package's own postinstall is trusted
- * explicitly: Bun blocks dependency lifecycle scripts by default and npm 11+
- * gates them behind --allow-scripts. */
+/** The exact install invocation. Bun blocks dependency lifecycle scripts by
+ * default, so the install is trusted explicitly (node-pty's native build). */
 export function installCommand(manager, { registry } = {}) {
   if (manager === "bun") {
     const args = ["install", "-g", "--trust", PI_WEB_PACKAGE];
@@ -104,7 +103,7 @@ export function installCommand(manager, { registry } = {}) {
     return { cmd: "bun", args };
   }
   if (manager === "npm") {
-    const args = ["install", "-g", PI_WEB_PACKAGE, "--allow-scripts=@aiti-ai/pi-web"];
+    const args = ["install", "-g", PI_WEB_PACKAGE];
     if (registry) args.push("--registry", registry);
     return { cmd: "npm", args };
   }

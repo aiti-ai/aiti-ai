@@ -269,7 +269,7 @@ const checks = {
     }
     return bad.length ? { state: "fail", detail: bad.join("; ") } : { state: "pass" };
   },
-  // D14 postinstall 副作用（信息项；patch-package 白名单）
+  // D14 install-script side effects (informational: any hit is reported, so nothing runs arbitrary code at install time)
   D14_postinstall(p) {
     const scripts = p.scripts || {};
     const side = ["postinstall", "prepublish", "prepare"].filter((k) => scripts[k]);

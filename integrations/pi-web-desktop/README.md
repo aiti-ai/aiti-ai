@@ -40,7 +40,7 @@ See `--help`. Highlights:
   `--pi-web-cli <path>` / `PI_WEB_CLI` choose the server runtime and entry.
 - `--install auto|never|force` (default `auto`) — when pi-web is missing, install it
   in the background with Bun (`bun install -g --trust @aiti-ai/pi-web@latest`) or
-  npm (`npm install -g … --allow-scripts=@aiti-ai/pi-web`); with neither, open
+  npm (`npm install -g @aiti-ai/pi-web@latest`); with neither, open
   <https://aiti.pw/guide/install.html>. Failed installs retry with exponential
   backoff (`--install-retry <n|forever>`, default forever; cancel by closing the app).
   `--install-registry <url>` overrides the registry.

@@ -66,7 +66,6 @@ API throughput. `bun --bun` is what puts the app on the Bun runtime; without it 
 
 ```bash
 bun install -g --registry https://registry.npmjs.org @aiti-ai/pi-web
-bun pm -g trust --all            # Bun blocks dependency lifecycle scripts by default
 bun --bun "$(command -v pi-web)" # same flags as `pi-web`
 ```
 
@@ -105,7 +104,7 @@ If no model provider is configured yet, open the **Models** panel to sign in or 
 To install the `pi-web` command globally:
 
 ```bash
-npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web
+npm install -g @aiti-ai/pi-web@latest
 pi-web
 ```
 
@@ -292,6 +291,7 @@ still take precedence.
 
 ```bash
 npm install
+npm run setup   # apply patches/ and link the in-repo @aiti-ai/ext-shared
 npm run dev
 ```
 

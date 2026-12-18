@@ -50,12 +50,9 @@ test("install plan: use, force, refuse, guide or install", () => {
   assert.deepEqual(installPlan({ hasPiWeb: false, manager: "npm" }), { action: "install", manager: "npm" });
 });
 
-test("install commands trust the package's own lifecycle scripts", () => {
+test("install commands pass the package spec without lifecycle-script flags", () => {
   assert.deepEqual(installCommand("bun"), { cmd: "bun", args: ["install", "-g", "--trust", PI_WEB_PACKAGE] });
-  assert.deepEqual(installCommand("npm"), {
-    cmd: "npm",
-    args: ["install", "-g", PI_WEB_PACKAGE, "--allow-scripts=@aiti-ai/pi-web"],
-  });
+  assert.deepEqual(installCommand("npm"), { cmd: "npm", args: ["install", "-g", PI_WEB_PACKAGE] });
   assert.deepEqual(installCommand("bun", { registry: "https://registry.npmjs.org" }).args.slice(-2), [
     "--registry",
     "https://registry.npmjs.org",

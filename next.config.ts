@@ -148,7 +148,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "node-pty",
     "undici",
-    "web-push",
+    "@block65/webcrypto-web-push",
     "@earendil-works/pi-coding-agent",
     "@earendil-works/pi-agent-core",
     "@earendil-works/pi-ai",
