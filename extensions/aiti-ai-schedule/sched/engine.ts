@@ -8,11 +8,14 @@
  *   - 执行：hook → 直接调用；ai → 三模式（session 注入活会话 / 一次性会话 / invokeAI）
  *   - 安全网：并发上限、单次超时、失败重试 1 次、once 自停、maxRuns 到量停
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join as pathJoin, dirname as pathDirname, basename as pathBasename } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Store, type Plan, type RunRecord } from "./store.ts";
 import { parseSchedule, parseSchedules, nextRunAt, type ScheduleSpec } from "./cron.ts";
 import { sendOnMatch, type OutboundFn, type OutboundResult } from "./outbound.ts";
+import { buildRunContext, describeSchedule, listWorkspace } from "./context.ts";
 
 // ---- 配置 ----
 
@@ -75,6 +78,22 @@ export interface EngineEvents {
   emit(type: string, payload: any): void;
 }
 
+/** Self-management token lifetime: covers the 10min run timeout, the 60s retry and session wrap-up. */
+export const SELF_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
+/** Max self-management writes per run. */
+export const SELF_TOKEN_MAX_USES = 3;
+
+export interface SelfTokenView { ok: true; planId: string; runId: string; remaining: number }
+/** Single flat shape: the repo compiles with strictNullChecks off, where literal-union narrowing is unreliable. */
+export interface SelfTokenResult {
+  ok: boolean;
+  planId?: string;
+  runId?: string;
+  remaining?: number;
+  error?: string;
+  status?: number;
+}
+
 export class Engine {
   store: Store;
   private entries = new Map<string, Entry>();
@@ -94,6 +113,8 @@ export class Engine {
   outbound: OutboundFn | null;
   /** missed 告警节流（A29 后续）：plan.id → 上次告警 ms；1h 窗口防重启风暴连发 */
   private missedAlertAt = new Map<string, number>();
+  /** Self-management tokens: token → binding. In-memory only (restart invalidates them). */
+  private selfTokens = new Map<string, { planId: string; runId: string; expiresAt: number; remaining: number }>();
 
   constructor(configDir: string, events: EngineEvents, outbound?: OutboundFn) {
     // 数据分层：计划/水位/运行历史（不可再生）→ state/；config 仅 aiti-ai-schedule.json
@@ -261,6 +282,102 @@ export class Engine {
     } catch { /* 送达失败不影响调度 */ }
   }
 
+  // ---- Self-management (task evolves itself: narrow token, narrow fields) ----
+
+  /** Per-task workspace: reusable scripts and notes, outside plans.json. */
+  workspaceDir(planId: string): string {
+    return pathJoin(this.store.dir, "tasks", planId);
+  }
+
+  ensureWorkspace(planId: string): string {
+    const dir = this.workspaceDir(planId);
+    mkdirSync(pathJoin(dir, "scripts"), { recursive: true });
+    mkdirSync(pathJoin(dir, "notes"), { recursive: true });
+    return dir;
+  }
+
+  /** Hand the run its token/base through the workspace (0600; read by tools/task-self.mjs). */
+  private writeSelfState(file: string, data: Record<string, unknown>) {
+    try {
+      writeFileSync(file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+      chmodSync(file, 0o600);
+    } catch { /* workspace may be read-only in exotic setups; the run just loses self-management */ }
+  }
+
+  /** Issue a fresh token for a run; any previous token of the same plan is revoked. */
+  issueSelfToken(planId: string, runId: string): string {
+    const now = Date.now();
+    for (const [tok, v] of this.selfTokens) {
+      if (v.planId === planId || v.expiresAt <= now) this.selfTokens.delete(tok);
+    }
+    const token = randomBytes(24).toString("base64url");
+    this.selfTokens.set(token, { planId, runId, expiresAt: now + SELF_TOKEN_TTL_MS, remaining: SELF_TOKEN_MAX_USES });
+    return token;
+  }
+
+  /** Validate a token without consuming a use (GET /self). */
+  resolveSelfToken(token: string): SelfTokenResult {
+    const v = token ? this.selfTokens.get(token) : undefined;
+    if (!v) return { ok: false, error: "token 无效或已过期（仅本次运行有效）", status: 403 };
+    if (v.expiresAt <= Date.now()) {
+      this.selfTokens.delete(token);
+      return { ok: false, error: "token 已过期", status: 403 };
+    }
+    if (v.remaining <= 0) return { ok: false, error: "本次运行的自管理次数已用尽（最多 " + SELF_TOKEN_MAX_USES + " 次）", status: 429 };
+    return { ok: true, planId: v.planId, runId: v.runId, remaining: v.remaining };
+  }
+
+  /** Consume one use (POST /self) right before applying a validated patch. */
+  consumeSelfToken(token: string): SelfTokenResult {
+    const r = this.resolveSelfToken(token);
+    if (!r.ok) return r;
+    const v = this.selfTokens.get(token)!;
+    v.remaining--;
+    return { ...r, remaining: v.remaining };
+  }
+
+  /**
+   * The prompt for one plan run: task identity + memory + workspace + optional
+   * self-management block, followed by the user's task prompt. All three
+   * execution modes go through here.
+   */
+  buildRunPrompt(e: Entry, runId: string, opts: { manual?: boolean; triggerSource?: string } = {}): string {
+    const p = e.plan!;
+    const recent = this.store.recentRuns(500, e.key);
+    const daily = ((this.store.state as any)[DAILY_KEY]?.counts || {}) as Record<string, number>;
+    const globalCount = Object.values(daily).reduce((a, b) => a + (Number(b) || 0), 0);
+    const globalCap = Number(this.loadConfig().dailyCap) || undefined;
+    const toolMode = p.mode !== "invokeAI";
+    let workspace: ReturnType<typeof listWorkspace> | null = null;
+    let self: { extDir: string; stateFile: string } | null = null;
+    if (toolMode) {
+      const dir = this.ensureWorkspace(p.id);
+      workspace = listWorkspace(dir);
+      if (p.selfEvolve !== false && process.env.AITI_AI_SCHEDULE_SELF_MANAGE !== "0") {
+        const token = this.issueSelfToken(p.id, runId);
+        const stateFile = pathJoin(dir, "self.json");
+        const base = (process.env.AITI_AI_SCHEDULE_API_ORIGIN || "http://127.0.0.1:" + (process.env.PORT || "3000"))
+          + (process.env.PI_WEB_BASE_PATH || "");
+        this.writeSelfState(stateFile, { base, token, planId: p.id, runId, expiresAt: Date.now() + SELF_TOKEN_TTL_MS });
+        self = { extDir: fileURLToPath(new URL("..", import.meta.url)), stateFile };
+      }
+    }
+    return buildRunContext({
+      plan: p,
+      specs: e.specs,
+      runCount: e.runCount,
+      todayCount: daily[e.key] || 0,
+      dailyCap: p.dailyCap,
+      globalCount,
+      globalCap,
+      recentRuns: recent.slice(0, 5),
+      statsRuns: recent,
+      workspace,
+      self,
+      source: opts.triggerSource ? "事件触发(" + opts.triggerSource + ")" : opts.manual ? "手动" : "定时",
+    });
+  }
+
   // ---- tick ----
 
   start() {
@@ -373,7 +490,7 @@ export class Engine {
       .map((e) => ({
         key: e.key, kind: e.kind, id: e.kind === "hook" ? e.hook!.id : e.plan!.id,
         name: e.name, enabled: e.enabled,
-        schedule: e.specs.map((sp) => sp.type === "cron" ? sp.expr : sp.type === "interval" ? "每 " + sp.everySec + "s" : new Date(sp.at).toISOString()).join(" · "),
+        schedule: describeSchedule(e.specs),
         mode: e.kind === "ai" ? e.plan!.mode : "hook",
         rawSchedule: e.kind === "ai" ? e.plan!.schedule : undefined,
         createdBy: e.kind === "ai" ? e.plan!.createdBy : undefined,
@@ -383,6 +500,10 @@ export class Engine {
         timezone: e.kind === "ai" ? e.plan!.timezone : undefined,
         todayCount: e.kind === "ai" ? ((this.store.state as any)[DAILY_KEY]?.counts?.[e.key] || 0) : undefined,
         notify: e.kind === "ai" ? e.plan!.notify : undefined,
+        memory: e.kind === "ai" ? (e.plan!.memory ?? "") : undefined,
+        selfEvolve: e.kind === "ai" ? e.plan!.selfEvolve !== false : undefined,
+        lastSelfEditAt: e.kind === "ai" ? e.plan!.lastSelfEditAt : undefined,
+        lastSelfEditNote: e.kind === "ai" ? e.plan!.lastSelfEditNote : undefined,
         prompt: e.kind === "ai" ? e.plan!.prompt : undefined,
         cwd: e.kind === "ai" ? e.plan!.cwd : undefined,
         model: e.kind === "ai" ? e.plan!.model : undefined,
@@ -509,7 +630,7 @@ export class Engine {
         });
       } else {
         const p = e.plan!;
-        const r = await this.executePlan(p);
+        const r = await this.executePlan(p, this.buildRunPrompt(e, base.id, { manual, triggerSource }));
         text = r.text; error = r.error; sessionId = r.sessionId; model = r.model;
         if (r.error) {
           // A session that exited on timeout may still be running: record its sessionId and check before retrying (see the retry pre-check below)
@@ -622,7 +743,7 @@ export class Engine {
           let retryText: string | undefined;
           if (e.kind === "hook") await e.hook!.run({ configDir: e.hook!.extConfigDir || this.store.dir, extId: e.hook!.extId, scheduleId: e.hook!.id, manual: false });
           else {
-            const r = await this.executePlan(e.plan!);
+            const r = await this.executePlan(e.plan!, this.buildRunPrompt(e, retryId, { manual: false, triggerSource }));
             retryText = r.text;
             if (r.error) throw new Error(r.error);
           }
@@ -656,9 +777,9 @@ export class Engine {
   }
 
   /** AI 计划三模式执行（方案 §5）。返回文本/错误；throw 由上层兜底。 */
-  private async executePlan(p: Plan): Promise<{ text?: string; error?: string; sessionId?: string | null; model?: string | null }> {
+  private async executePlan(p: Plan, prompt: string): Promise<{ text?: string; error?: string; sessionId?: string | null; model?: string | null }> {
     const timeoutMs = DEFAULT_TIMEOUT_MS;
-    if (p.mode === "invokeAI") return this.execInvokeAI(p, timeoutMs);
+    if (p.mode === "invokeAI") return this.execInvokeAI(p, timeoutMs, prompt);
     if (p.mode === "session" || p.mode === "auto") {
       // auto：优先注入同 cwd 的活会话；无则降级一次性会话
       if (p.mode === "auto") {
@@ -666,14 +787,14 @@ export class Engine {
         if (live) {
           try {
             await Promise.race([
-              live.steer("[定时任务 " + p.name + "] " + p.prompt),
+              live.steer(prompt),
               new Promise((_, rej) => setTimeout(() => rej(new Error("steer 超时")), 30_000)),
             ]);
             return { text: "(已注入活会话 " + live.sessionId.slice(0, 12) + "…，结果随会话产生)", sessionId: live.sessionId };
           } catch { /* 注入失败降级一次性会话 */ }
         }
       }
-      return this.execNewSession(p, timeoutMs);
+      return this.execNewSession(p, timeoutMs, prompt);
     }
     return { error: "未知执行模式：" + p.mode };
   }
@@ -687,13 +808,13 @@ export class Engine {
     return best;
   }
 
-  private async execInvokeAI(p: Plan, timeoutMs: number): Promise<{ text?: string; error?: string; model?: string | null }> {
+  private async execInvokeAI(p: Plan, timeoutMs: number, prompt: string): Promise<{ text?: string; error?: string; model?: string | null }> {
     const fn = (globalThis as Record<string, any>).__aitiAiScheduleInvokeAI;
     if (typeof fn !== "function") return { error: "ctx.invokeAI 不可用（框架未提供）" };
     const res = await Promise.race([
       fn({
         system: "你是定时任务执行器。完成用户给出的任务并直接输出结果正文。",
-        messages: [{ role: "user", content: p.prompt }],
+        messages: [{ role: "user", content: prompt }],
         ...(p.model ? (() => { const [provider, modelId] = splitModel(p.model); return provider && modelId ? { provider, modelId } : { modelId: p.model }; })() : {}),
         caller: "aiti-ai-schedule/" + p.id,
       }),
@@ -703,7 +824,7 @@ export class Engine {
   }
 
   /** One-shot full-feature session (reuses the /api/agent/new + onAgentSettled pattern). */
-  private async execNewSession(p: Plan, timeoutMs: number): Promise<{ text?: string; error?: string; sessionId?: string | null; model?: string | null }> {
+  private async execNewSession(p: Plan, timeoutMs: number, prompt: string): Promise<{ text?: string; error?: string; sessionId?: string | null; model?: string | null }> {
     const apiOrigin = process.env.AITI_AI_SCHEDULE_API_ORIGIN || "http://127.0.0.1:" + (process.env.PORT || "3000");
     const basePath = process.env.PI_WEB_BASE_PATH || "";
     const apiBase = apiOrigin + basePath;
@@ -732,7 +853,7 @@ export class Engine {
           ...(typeof p.detach === "boolean" ? { detach: p.detach } : {}),
           ...modelBody,
         }
-      : { cwd, type: "prompt", message: p.prompt, ...(images ? { images } : {}), ...modelBody };
+      : { cwd, type: "prompt", message: prompt, ...(images ? { images } : {}), ...modelBody };
     let resp: Response;
     try {
       resp = await fetch(apiBase + "/api/agent/new", {
@@ -752,7 +873,7 @@ export class Engine {
         const promptResp = await fetch(apiBase + "/api/agent/" + encodeURIComponent(sessionId), {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            type: "prompt", message: p.prompt,
+            type: "prompt", message: prompt,
             ...(images ? { images } : {}),
             ...(files ? { files } : {}),
           }),

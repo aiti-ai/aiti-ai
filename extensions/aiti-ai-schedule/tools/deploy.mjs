@@ -22,10 +22,9 @@ import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-targ
 }
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-ai-schedule
-const targets = [
-  ...deployTrees("aiti-ai-schedule").map((t) => t.dir),
-];
-const extRepo = prodExtensionsRepo();
+const trees = deployTrees("aiti-ai-schedule");
+const targets = trees.map((t) => t.dir);
+const extRepo = trees[0]?.repo || prodExtensionsRepo(); // commit the tree we actually deployed to (--dev/--prod aware)
 
 // client bundle 构建（每次 deploy 都构建——源码有变更即出新产物）
 console.log("[deploy] 构建 client bundle…");
@@ -56,6 +55,11 @@ for (const extDir of targets) {
   copyDir(resolve(root, "dist"), resolve(extDir, "dist"));
   // AI 技能（M3 机制：ai-helper 聚合）
   if (existsSync(resolve(root, "skills"))) copyDir(resolve(root, "skills"), resolve(extDir, "skills"));
+  // Self-management CLI referenced by the run prompt (only this tool, not the build/test scripts)
+  if (existsSync(resolve(root, "tools", "task-self.mjs"))) {
+    mkdirSync(resolve(extDir, "tools"), { recursive: true });
+    copyFileSync(resolve(root, "tools", "task-self.mjs"), resolve(extDir, "tools", "task-self.mjs"));
+  }
   console.log("[deploy] 源码 → " + extDir);
 }
 console.log("[deploy] 完成。生效：POST /api/extensions/reload（或重启 pi-web）");
