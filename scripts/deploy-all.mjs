@@ -5,6 +5,9 @@
  * 覆盖范围：
  *   A. extensions/ 全部扩展（动态扫描有 tools/deploy.mjs 的目录，66+，含 demo）
  *      → 逐个跑 `node extensions/<dir>/tools/deploy.mjs`（各脚本自带构建/拷贝/deploy commit/双实例热重载）
+ *      → post-deploy pass: every web-ext entry's deployed tree must hold the client bundle its
+ *        entry declares (missing = that entry failed, exit 1). Centralized for the same reason as
+ *        syncDeclaredIcons — per-extension scripts are uneven. Mechanism: _shared/check-client-bundle.mjs
  *   B. 自家 pi 插件 / 服务（本次新增）：
  *      - combo          pi-models-combo → ~/.pi/agent/pi-plugins/（install-plugin.mjs）
  *      - bridge         bridge 全家桶（extensions/aiti-attach-agent/tools/deploy.mjs）：
@@ -52,6 +55,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { syncExtIcons } from "../extensions/_shared/sync-ext-icons.mjs";
+import { scanDeployedTrees } from "../extensions/_shared/check-client-bundle.mjs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -329,6 +333,28 @@ function syncDeclaredIcons(extName) {
   if (result.copied.length) console.log(`[icons] ${extName}: ${result.copied.length} icon file(s) synced`);
 }
 
+// ---------- post-deploy client-bundle verification ----------
+/**
+ * Compare every web-ext target this run deployed with its own `client:` declaration.
+ *
+ * Same reason syncDeclaredIcons lives here: per-extension deploy scripts are uneven. One copied
+ * dist/ only "if exists" (aiti-video-studio, 2026-12-18) and shipped a half extension — server
+ * up, client file missing, the UI silently falling back to the built-in one while the deploy
+ * printed "done". The host only notices at load time (registry.ts "client file missing"); this
+ * pass fails the deploy instead. Both trees are scanned; a tree the entry was not deployed to
+ * is skipped (dev-only and prod-only scripts are legitimate).
+ */
+function verifyDeployedClients(targets, failed) {
+  const names = targets.filter((t) => t.group === "web-ext" && !failed.includes(t.name)).map((t) => t.name);
+  if (!names.length) return [];
+  const res = scanDeployedTrees({ ids: names });
+  for (const m of res.missing) {
+    console.error(`✋ [client] [${m.root}] ${m.id}: entry declares client "${m.path}" but the deployed tree has no such file — its deploy script skipped the client build/copy (build first, then copy dist/ unconditionally; cf. aiti-plan-review / aiti-git-trace)`);
+  }
+  console.log(`[client] 部署后校验 client bundle：${res.checked.length} 棵树已核对，缺失 ${res.missing.length}${res.dynamic.length ? `，非字面量声明 ${res.dynamic.length} 处无法静态核对（${res.dynamic.map((d) => d.id).join(", ")}）` : ""}`);
+  return [...new Set(res.missing.map((m) => m.id))];
+}
+
 // ---------- 执行 ----------
 /**
  * Report entries whose deploy script does not parse --prod/--dev.
@@ -472,6 +498,9 @@ async function mainAsync() {
       saveState(state); // 逐条目即时持久化——中断不丢进度，重跑自动续
     } else failed.push(e.name);
   }
+
+  // Post-deploy verification: a declared client bundle must be in the tree that now ships it.
+  for (const id of verifyDeployedClients(targets, failed)) failed.push(id);
 
   // 直连条目提示（只打一次）
   if (!LIST && !DRY) for (const e of directEntries) console.log(`[直连] ${e.name}：${e.title}`);

@@ -9,7 +9,7 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { apiUrl, currentLocale, t } from "./host-shim";
-import { getPendingDisplay, setPendingDisplay } from "./new-session-display";
+import { getPendingDisplay, setPendingDisplay, type PendingDisplay } from "./new-session-display";
 
 // ── 模块级开关：toolbar 按钮与 dialog 共享（Esc 关闭 / 遮罩点击关闭都走这里） ──
 // dock v3（P3 批）：显隐收口展示状态机（P3 保守：无 default，浮窗照旧；⇱ 菜单可手动右栏）
@@ -1374,7 +1374,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     void load();
   }, [sessionId]);
 
-  async function choose(value: "default" | "sys" | number | string) {
+  async function choose(value: PendingDisplay) {
     if (!sessionId) {
       // Staged for the session about to be created (see new-session-display.ts).
       setPendingDisplay(value);
@@ -1405,7 +1405,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         body: JSON.stringify({ action: "acquire", fresh: true, label: "session" }),
       }).then((r) => r.json()).catch(() => null);
       if (!a?.ok || !a.num) throw new Error(a?.hint || a?.error || "no free display");
-      await choose(winMode ? "win:" + a.num : a.num);
+      await choose(winMode ? (`win:${a.num}` as const) : a.num);
       await load();
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
@@ -1478,7 +1478,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
                     {current === "sys" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                   </button>
                   {displays.map((d: any) => {
-                    const value = winMode ? "win:" + d.num : Number(d.num);
+                    const value = winMode ? (`win:${d.num}` as const) : Number(d.num);
                     const selected = current === value;
                     return (
                       <button key={d.num} onClick={() => void choose(value)} disabled={busy || !d.running}
