@@ -44,11 +44,20 @@ const voice = String(args.voice || "");
 const projectName = String(args["project-name"] || `ppt-${path.basename(deck).replace(/\.ppt\.html$/i, "")}-${Date.now()}`);
 
 function findVsCli() {
+  const home = os.homedir();
+  const legacyWorkspaces = (() => {
+    try {
+      return readdirSync(join(home, "workspace"), { withFileTypes: false })
+        .map((d) => path.join(home, "workspace", d, "pi-web-ext", "aiti-video-studio", "cli", "aiti-video-studio.mjs"));
+    } catch {
+      return [];
+    }
+  })();
   const candidates = [
     process.env.AITI_VIDEO_STUDIO_CLI,
     path.join(process.cwd(), "pi-web-ext/aiti-video-studio/cli/aiti-video-studio.mjs"),
-    path.join(os.homedir(), "workspace/aiti-dev/pi-web-ext/aiti-video-studio/cli/aiti-video-studio.mjs"),
-    path.join(os.homedir(), "workspace/aiti-ai/extensions/aiti-video-studio/cli/aiti-video-studio.mjs"),
+    ...legacyWorkspaces,
+    path.join(home, "workspace/aiti-ai/extensions/aiti-video-studio/cli/aiti-video-studio.mjs"),
   ].filter(Boolean);
   for (const c of candidates) if (existsSync(c)) return c;
   return null;

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 // Source pin for the composer primary-button variant menu
-// (aiti-dev docs/aiti-input-primary-variant-menu-plan.md).
+// (aiti-input primary-variant menu plan, internal doc).
 // The host owns the gesture; extensions only register menu entries.
 
 const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");

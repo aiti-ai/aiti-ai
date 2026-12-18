@@ -19,7 +19,7 @@
  *   node scripts/check-own-source-types.mjs [--root <dir>] [--only <dir,dir>] [--update-baseline]
  *   node scripts/check-own-source-types.mjs --list
  *
- * This is the authoritative implementation; the aiti-dev gate wraps it so the
+ * This is the authoritative implementation; the release gate wraps it so the
  * check that blocks a release is exactly the one developers run locally.
  *
  * Exit: 0 = no new errors; 1 = new type error(s); 2 = environment/setup error.

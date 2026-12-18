@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 // next `pi --mode rpc` spawn would use, plus the configured pi packages.
 //
 // The runtime follows pi-web releases (design decision D1 in
-// aiti-dev/docs/pi-web-unified-update-center-plan.md): this route reports it,
+// the unified update-center plan): this route reports it,
 // it never replaces it. Plugin updates go through the official
 // DefaultPackageManager (the same path `pi update --extensions` and
 // Settings → Plugins take).

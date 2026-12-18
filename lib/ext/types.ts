@@ -650,7 +650,7 @@ export type ExtSlotName =
                     //   from "empty/non-empty" — see the mobile WeChat-style input plan §3.2)
   | "composerPrimaryVariants" // Registration-only slot for the primary send/continue button's long-press/hover variant menu
                     //   (no render point: the core owns the gesture and menu chrome, items provide meta label/text/onSelect).
-                    //   See aiti-dev docs/aiti-input-primary-variant-menu-plan.md
+                    //   See the aiti-input primary-variant menu plan (internal doc)
   | "modelInfoLead" // Mobile model-info leading position (the context-meter extension's context ratio bar): rendered in two
                     //   places — before the ModelSelector in the expanded input row and before the ModelSelector in the ⓘ
                     //   InfoSheet model row; not rendered in the desktop ModelSelector.

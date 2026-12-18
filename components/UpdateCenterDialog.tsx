@@ -18,7 +18,7 @@ import { UpdateGuideDialog } from "./UpdateGuideDialog.tsx";
 import { ChangelogLink } from "./ChangelogLink.tsx";
 
 // Unified update center for the new-session page (design:
-// aiti-dev/docs/pi-web-unified-update-center-plan.md). Three categories, each
+// the unified update-center plan). Three categories, each
 // read from its own source and executed by its own mechanism:
 //
 //   1. pi-web         /api/app-update                     → aiti-updater (two-phase) / update guide

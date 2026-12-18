@@ -8,7 +8,7 @@
  * callback. A plain click on the primary send/continue button keeps its existing
  * behavior: the menu is an additional, explicit gesture.
  *
- * Plan: aiti-dev docs/aiti-input-primary-variant-menu-plan.md
+ * Plan: aiti-input primary-variant menu plan (internal doc)
  */
 
 import {

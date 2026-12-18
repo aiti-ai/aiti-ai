@@ -23,7 +23,7 @@
  *   node scripts/check-ext-client-types.mjs --list
  *
  * This is the authoritative implementation: `tools/publish-all.mjs` runs it per package before an
- * official publish (FAIL refuses the package) and the aiti-dev gate calls it too, so the check that
+ * official publish (FAIL refuses the package) and the release gate calls it too, so the check that
  * blocks a release is exactly the one developers run locally.
  *
  * Exit: 0 = no new errors; 1 = new type error(s) in client sources.
