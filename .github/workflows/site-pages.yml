@@ -32,6 +32,9 @@ concurrency:
 
 jobs:
   build:
+    # This fork publishes its own desktop apps and home page; the upstream
+    # workflows stay for tree parity. Upstream repo only.
+    if: github.repository == 'agegr/pi-web'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
