@@ -18,6 +18,7 @@ import { tmpdir, homedir } from "node:os";
 const ROOT = mkdtempSync(join(tmpdir(), "kimi-adapter-test-"));
 // adapter BASES() = $HOME/.kimi{,-code}/sessions —— 先改 HOME 再 import
 process.env.HOME = ROOT;
+process.env.USERPROFILE = ROOT; // os.homedir() reads USERPROFILE first on Windows
 const { createKimiAdapter } = await import("./kimi.ts");
 
 const BASE = () => join(homedir(), ".kimi-code", "sessions");

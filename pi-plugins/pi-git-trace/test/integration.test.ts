@@ -908,7 +908,9 @@ test("$HOME 即使有 .git 也不追踪（home guard）", async (t) => {
   fs.mkdirSync(fakeHome, { recursive: true });
   git(["init", "-q", "-b", "main", fakeHome], fx.root);
   const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
   process.env.HOME = fakeHome; // os.homedir() on POSIX reads $HOME at call time
+  process.env.USERPROFILE = fakeHome; // …and USERPROFILE first on Windows
   try {
     const e = new TraceEngine({ cwd: fakeHome, sessionId: "s-home", dataDir: fx.dataDir });
     await e.init();
@@ -919,5 +921,7 @@ test("$HOME 即使有 .git 也不追踪（home guard）", async (t) => {
     assert.equal(fs.existsSync(path.join(fakeHome, ".aiti-trace")), false);
   } finally {
     process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
   }
 });

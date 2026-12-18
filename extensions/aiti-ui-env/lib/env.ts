@@ -1648,7 +1648,9 @@ async function ensureHeadlessNum(num: number, resolution?: string): Promise<bool
       // monitor on the single interactive desktop, so there is nothing else to
       // start when it is already enumerated.
       const mon = await winDisplay.winMonitorByIndex(cachePath(), num, true);
-      if (!mon || !mon.virtual) {
+      if (!mon) {
+        // Only a missing screen needs a driver change; an existing physical
+        // monitor is already a usable target (no UAC, no driver restart).
         const vr = await winDisplay.winEnsureVirtualMonitor(cachePath(), num, { resolution, elevate: false });
         winHeadlessLastError = vr.ok ? null : { error: vr.error, needPassword: false };
         if (!vr.ok) return false;
@@ -1806,8 +1808,9 @@ export async function startHeadless(locale?: string | null, opts: { num?: number
   if (opts.num !== undefined && !displayCapabilities().monitorBinding) {
     return { ok: false, available: false, error: "multi-display-unsupported", num: opts.num };
   }
-  // An explicit user action may show a UAC prompt; automatic arbitration never does.
-  if (IS_WIN && opts.num !== undefined) {
+  // An explicit user action may show a UAC prompt for a MISSING screen;
+  // automatic arbitration never does, and an existing screen needs none.
+  if (IS_WIN && opts.num !== undefined && !(await winDisplay.winMonitorByIndex(cachePath(), opts.num))) {
     const vr = await winDisplay.winEnsureVirtualMonitor(cachePath(), opts.num, { resolution: opts.resolution, elevate: true });
     if (!vr.ok) return { ok: false, available: false, error: vr.error, num: opts.num, hint: vr.needsAdmin ? "needs administrator rights (UAC)" : undefined };
   }
