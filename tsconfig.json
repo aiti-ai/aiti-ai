@@ -107,7 +107,9 @@
     ".next-prod-build/types/**/*.ts",
     ".next-prod-build/dev/types/**/*.ts",
     ".next-prod-next/types/**/*.ts",
-    ".next-prod-next/dev/types/**/*.ts"
+    ".next-prod-next/dev/types/**/*.ts",
+    ".next-smoke/types/**/*.ts",
+    ".next-smoke/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
