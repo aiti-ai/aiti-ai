@@ -4,7 +4,7 @@
 // Bun is preferred (the production instance runs on it and starts faster),
 // Node is the fallback. Every lookup is injectable so tests need neither.
 
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
 export const RUNTIME_KINDS = ["auto", "bun", "node"];
@@ -32,17 +32,33 @@ export function findOnPath(name, { env = process.env, platform = process.platfor
   return null;
 }
 
-/** Resolve `--runtime auto|bun|node` to `{ kind, bin }`.
- * auto = bun when present, otherwise node. An explicit kind that is missing
- * is an error (never silently falls back to the other runtime). */
+/** Resolve `--runtime auto|bun|node` — or an absolute binary path, as the
+ * autostart entry pins it — to `{ kind, bin }`. auto = bun when present,
+ * otherwise node. An explicit kind that is missing is an error (never silently
+ * falls back to the other runtime). The kind of a pinned path comes from its
+ * file name (bun*, else node). */
 export function resolveRuntime({
   explicit = "auto",
   env = process.env,
   platform = process.platform,
   find = findOnPath,
+  exists = defaultExists,
+  stat = (path) => statSync(path),
 } = {}) {
   const mode = String(explicit || "auto").toLowerCase();
-  if (!RUNTIME_KINDS.includes(mode)) throw new Error(`unknown runtime ${explicit} (expected auto, bun or node)`);
+  if (!RUNTIME_KINDS.includes(mode)) {
+    if (!/[\\/]/.test(mode)) throw new Error(`unknown runtime ${explicit} (expected auto, bun, node or a binary path)`);
+    const bin = String(explicit).replace(/[\\/]+$/, "");
+    let isFile = false;
+    try {
+      isFile = exists(bin) && stat(bin).isFile();
+    } catch {
+      isFile = false;
+    }
+    if (!isFile) throw new Error(`runtime binary not found or not executable: ${explicit}`);
+    const name = bin.split(/[\\/]/).pop();
+    return { kind: /^bun/i.test(name) ? "bun" : "node", bin };
+  }
   if (mode === "bun" || mode === "auto") {
     const bun = find("bun", { env, platform });
     if (bun) return { kind: "bun", bin: bun };

@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { installCommand, installPiWeb, npmGlobalPrefix, userLocalBin } from "../src/install.mjs";
+
+/** A backoff sleep that only ever ends through the abort signal. */
+function abortableSleep(sleeps) {
+  return (ms, _value, { signal }) =>
+    new Promise((_resolve, reject) => {
+      sleeps.push(ms);
+      const stop = () => reject(Object.assign(new Error("AbortError"), { name: "AbortError" }));
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
+    });
+}
+
+test("Ctrl-C during the backoff cancels the install loop instead of retrying forever", async () => {
+  const controller = new AbortController();
+  const sleeps = [];
+  let attempts = 0;
+  const run = installPiWeb({
+    manager: "npm",
+    retries: Infinity,
+    run: async () => {
+      attempts += 1;
+      return { code: 1, stderr: "npm ERR! network unreachable" };
+    },
+    sleepFn: abortableSleep(sleeps),
+    log: () => {},
+    signal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(run, /cancelled/);
+  assert.equal(attempts, 1);
+  assert.deepEqual(sleeps, [1000]);
+});
+
+test("an already-cancelled signal stops before the first attempt", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    installPiWeb({
+      manager: "bun",
+      run: async () => {
+        throw new Error("must not run");
+      },
+      sleepFn: async () => {},
+      log: () => {},
+      signal: controller.signal,
+    }),
+    /cancelled/,
+  );
+});
+
+test("without a signal the loop still honours the retry budget", async () => {
+  const sleeps = [];
+  let attempts = 0;
+  await assert.rejects(
+    installPiWeb({
+      manager: "npm",
+      retries: 3,
+      run: async () => {
+        attempts += 1;
+        return { code: 1 };
+      },
+      sleepFn: async (ms) => {
+        sleeps.push(ms);
+      },
+      log: () => {},
+    }),
+    /failed after 3 attempt/,
+  );
+  assert.equal(attempts, 3);
+  assert.deepEqual(sleeps, [1000, 2000]);
+});
+
+test("npm installs redirect to a user prefix when the global one is not writable", () => {
+  assert.deepEqual(installCommand("npm", { prefix: "/home/u/.local", registry: "https://r.example" }), {
+    cmd: "npm",
+    args: ["install", "-g", "--prefix", "/home/u/.local", "@aiti-ai/pi-web@latest", "--registry", "https://r.example"],
+  });
+  assert.deepEqual(installCommand("npm"), { cmd: "npm", args: ["install", "-g", "@aiti-ai/pi-web@latest"] });
+  const bun = installCommand("bun", { prefix: "/home/u/.local" });
+  assert.ok(!bun.args.includes("--prefix"), "bun's global dir is per-user already");
+});
+
+test("npmGlobalPrefix reads the last line of `npm prefix -g`; userLocalBin follows XDG", async () => {
+  assert.equal(await npmGlobalPrefix({ run: async () => ({ code: 0, stdout: "\n/usr\n" }) }), "/usr");
+  assert.equal(await npmGlobalPrefix({ run: async () => ({ code: 1, stdout: "" }) }), null);
+  assert.equal(userLocalBin({ env: {}, home: "/home/u" }), "/home/u/.local/bin");
+  assert.equal(userLocalBin({ env: { XDG_DATA_HOME: "/d" }, home: "/home/u" }), "/d/bin");
+});
