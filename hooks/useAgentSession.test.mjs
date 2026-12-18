@@ -8,6 +8,8 @@ const source = await jitiSource(new URL("./useAgentSession.ts", import.meta.url)
 const streamSource = await jitiSource(new URL("./useSessionEventStream.ts", import.meta.url));
 // Extension dialogs/custom panels and web cards live in useExtensionUi: their pins follow it there.
 const extensionUiSource = await jitiSource(new URL("./useExtensionUi.ts", import.meta.url));
+// The model system lives in useSessionModels: its pins follow it there.
+const modelsSource = await jitiSource(new URL("./useSessionModels.ts", import.meta.url));
 const chatWindowSource = await jitiSource(new URL("../components/ChatWindow.tsx", import.meta.url));
 const phaseLabelSource = await jitiSource(new URL("../lib/chat-phase-label.ts", import.meta.url));
 const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", import.meta.url));
@@ -191,12 +193,12 @@ test("fresh sessions use the preference while persisted and live sessions restor
 
 test("a fresh composer starts from carried model picks and reports its own", () => {
   assert.match(source, /const initialChoices = isNew \? opts\.initialNewSessionChoices \?\? null : null;/);
-  assert.match(source, /useState<SelectedModel \| null>\(\(\) => initialChoices\?\.model \?\? null\)/);
-  assert.match(source, /useState<ConcreteThinkingLevel \| null>\(\(\) => initialChoices\?\.thinkingLevel \?\? null\)/);
+  assert.match(modelsSource, /useState<SelectedModel \| null>\(\(\) => initialChoices\?\.model \?\? null\)/);
+  assert.match(modelsSource, /useState<ConcreteThinkingLevel \| null>\(\(\) => initialChoices\?\.thinkingLevel \?\? null\)/);
   // What ensureNewSession sends is the same carried pick, not just what the selector shows.
-  assert.match(source, /const newSessionModelOverrideRef = useRef<SelectedModel \| null>\(initialChoices\?\.model \?\? null\);/);
-  assert.match(source, /const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel \| null>\(initialChoices\?\.thinkingLevel \?\? null\);/);
-  assert.match(source, /useEffect\(\(\) => \{\s*if \(isNew\) onNewSessionChoicesChange\?\.\(\{ model: newSessionModel, thinkingLevel: newSessionThinkingLevel \}\);\s*\}, \[isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange\]\);/);
+  assert.match(modelsSource, /const newSessionModelOverrideRef = useRef<SelectedModel \| null>\(initialChoices\?\.model \?\? null\);/);
+  assert.match(modelsSource, /const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel \| null>\(initialChoices\?\.thinkingLevel \?\? null\);/);
+  assert.match(modelsSource, /useEffect\(\(\) => \{\s*if \(isNew\) onNewSessionChoicesChange\?\.\(\{ model: newSessionModel, thinkingLevel: newSessionThinkingLevel \}\);\s*\}, \[isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange\]\);/);
   assert.match(chatWindowSource, /newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd,/);
   // The tool preset needs no carrying: every fresh composer starts from the stored pick.
   assert.match(source, /setToolPresetState\(getPreferredToolPreset\(\)\)/);
@@ -327,15 +329,15 @@ test("history edits move the branch only when sent, so cancel or reload keeps it
 
 test("an empty persisted session displays the model it will use on first send", () => {
   assert.match(
-    source,
-    /currentModel \?\? \(data\?\.context\.messages\.length === 0 \? newSessionDefaultModel : null\)/,
+    modelsSource,
+    /currentModel \?\? \(context\?\.messageCount === 0 \? newSessionDefaultModel : null\)/,
   );
-  assert.match(source, /setNewSessionDefaultModel\(displayDefaultModel/);
+  assert.match(modelsSource, /setNewSessionDefaultModel\(displayDefaultModel/);
 });
 
 test("the selector prefers the live wrapper model over persisted response metadata", () => {
-  assert.match(source, /model\?: \{ provider: string; id: string \}/);
-  assert.match(source, /const currentModel = currentModelOverride \?\? liveModel \?\? data\?\.context\.model \?\? pendingModel \?\? null/);
+  assert.match(modelsSource, /model\?: \{ provider: string; id: string \}/);
+  assert.match(modelsSource, /const currentModel = currentModelOverride \?\? liveModel \?\? context\?\.model \?\? pendingModel \?\? null/);
   assert.match(source, /syncLiveModel\(liveState\)/);
   assert.match(source, /syncLiveModel\(state\);[\s\S]*?const busy = data\.running/);
 });
@@ -1543,8 +1545,9 @@ test("running reconciliation covers the idle→busy direction: frame-driven adop
 
 test("dormant-session preference picks are held until a real start (no toolbar click spawns an agent)", () => {
   const slice = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-  const modelSource = slice("const handleModelChange = useCallback", "const runCompactNow = useCallback");
-  const thinkingSource = slice("const handleThinkingLevelChange = useCallback", "const handleSetDefaultThinkingLevel = useCallback");
+  const modelsSlice = (start, end) => modelsSource.slice(modelsSource.indexOf(start), modelsSource.indexOf(end));
+  const modelSource = modelsSlice("const handleModelChange = useCallback", "const applyModelsResponse = useCallback");
+  const thinkingSource = modelsSlice("const handleThinkingLevelChange = useCallback", "const handleSetDefaultThinkingLevel = useCallback");
   const toolsSource = slice("const handleToolPresetChange = useCallback", "const scrollToMessage = useCallback");
   const permissionSource = slice("const switchPermissionMode = useCallback", "switchPermissionModeRef.current = switchPermissionMode");
   const sendSource = slice("  const handleSend = useCallback", "  const executeBash = useCallback");

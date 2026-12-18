@@ -3,13 +3,15 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
+// The model system lives in useSessionModels: its pins follow it there.
+const modelsSource = await readFile(new URL("./useSessionModels.ts", import.meta.url), "utf8");
 const loadSessionSource = source.slice(
   source.indexOf("const loadSession = useCallback"),
   source.indexOf("const loadContext = useCallback"),
 );
-const switchSource = source.slice(
-  source.indexOf("const handleModelChange = useCallback"),
-  source.indexOf("const handleCompact = useCallback"),
+const switchSource = modelsSource.slice(
+  modelsSource.indexOf("const handleModelChange = useCallback"),
+  modelsSource.indexOf("const applyModelsResponse = useCallback"),
 );
 
 test("existing-session model changes are optimistic and serialized", () => {
@@ -24,8 +26,10 @@ test("existing-session model changes are optimistic and serialized", () => {
 });
 
 test("session reloads cannot clear an in-flight optimistic model", () => {
+  // The read hands its reasoning level to the model hook, which keeps an in-flight switch's model.
+  assert.match(loadSessionSource, /applySessionRead\(includeState \? undefined : d\.context\.thinkingLevel\)/);
   assert.match(
-    loadSessionSource,
+    modelsSource,
     /setCurrentModelOverride\(\(current\) => modelSwitchPendingRef\.current \? current : null\)/,
   );
 });
