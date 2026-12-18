@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{Url, WebviewWindow};
+use tauri::{Manager, Url, WebviewWindow};
 
 /// How long the window may wait for the launcher's first URL.
 const FIRST_URL_TIMEOUT: Duration = Duration::from_secs(120);
@@ -441,7 +441,10 @@ impl AppWindow {
                             // The launcher found the app already open (single
                             // instance) and handed off to that window: this one
                             // has nothing to show.
-                            let _ = window.close();
+                            // app.exit, not window.close(): close-to-tray would
+                            // only hide this second window and the process would
+                            // stay alive with nothing to show.
+                            window.app_handle().exit(0);
                             break;
                         }
                         if !shown {
