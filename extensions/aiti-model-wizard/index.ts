@@ -160,7 +160,7 @@ async function verifySavedCaps(
     const maxTokens = entry && Number(entry.maxTokens);
     if (!Number.isFinite(maxTokens) || maxTokens <= 16384) continue;
     const pr = await core.probeModelCap(
-      { provider, ...probeTarget(prov0, entry), apiKey, model: id, maxTokens, compat: entry.compat },
+      { provider, ...core.probeTarget(prov0, entry), apiKey, model: id, maxTokens, compat: entry.compat },
       { timeoutMs: 12000 },
     ).catch(() => null);
     if (pr && pr.ok && pr.corrected && Number.isFinite(pr.confirmedMaxTokens) && pr.confirmedMaxTokens < maxTokens) {
@@ -187,15 +187,6 @@ async function verifySavedCaps(
 function findModelEntry(prov: any, id: string): any {
   if (!prov || !Array.isArray(prov.models)) return null;
   return prov.models.find((m: any) => m && (typeof m === "string" ? m : (m.id || m.model)) === id) || null;
-}
-
-/** The endpoint pi uses for a model entry: a model-level baseUrl/api override wins over the provider's. The cap
- *  probe must target that same endpoint — pi-ai picks the output-cap request field from the model's provider id
- *  and baseUrl (detectCompat), so probing the provider URL for a model that overrides it sends the wrong field. */
-function probeTarget(prov: any, entry: any): { baseUrl: string; api: string } {
-  const baseUrl = String((entry && entry.baseUrl) || (prov && prov.baseUrl) || "").replace(/\/+$/, "");
-  const api = String((entry && entry.api) || (prov && prov.api) || "openai-completions");
-  return { baseUrl, api };
 }
 
 /** Phase 2 of a fast save: resolve missing params, then probe every saved model's output cap.
@@ -302,7 +293,7 @@ async function runSaveTask(ctx: any, task: any, c: any): Promise<void> {
       emit({ stage: "probe-start", model: id, maxTokens });
       const apiKey = String(prov.apiKey || (prov.apiKeyEnv ? process.env[prov.apiKeyEnv] : "") || "").trim();
       const pr = await core.probeModelCap(
-        { provider, ...probeTarget(prov, entry), apiKey, model: id, maxTokens, compat: entry.compat },
+        { provider, ...core.probeTarget(prov, entry), apiKey, model: id, maxTokens, compat: entry.compat },
         { timeoutMs: (c.probe && c.probe.timeoutMs) || 12000, signal: ac.signal },
       ).catch(() => null);
       if (!core.isSaveTaskAlive(task)) break;
@@ -4044,7 +4035,7 @@ export default {
           // baseUrl/api: model-level override first (what pi sends for this entry), then the provider's; when
           // those are missing follow the builtin catalog (same rule as providerScanParams)
           const explicitApi = String((meta && meta.api) || prov.api || "");
-          let { baseUrl, api } = probeTarget(prov, meta);
+          let { baseUrl, api } = core.probeTarget(prov, meta);
           if (!baseUrl || !explicitApi) {
             const storeData = core.loadModelsStore(configDir, c).data;
             const sp = storeData && storeData[provider];

@@ -143,7 +143,7 @@ const mkCapUpstream = (cap) => {
   } catch { /* not installed */ }
   if (detectCompat) {
     const providers = ["zai", "zai-coding-cn", "together", "moonshotai", "moonshotai-cn", "deepseek", "cloudflare-ai-gateway", "nvidia", "ant-ling", "openai", "ali-token-plan", "custom-gw", ""];
-    const urls = ["", "https://api.z.ai/api/paas/v4", "https://open.bigmodel.cn/api/coding/paas/v4", "https://api.together.xyz/v1", "https://api.moonshot.cn/v1", "https://api.deepseek.com/v1", "https://gateway.ai.cloudflare.com/v1", "https://integrate.api.nvidia.com/v1", "https://api.ant-ling.com/v1", "https://chutes.ai/v1", "https://api.openai.com/v1", "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", "https://opencode.ai/zen/go/v1", "https://openrouter.ai/api/v1"];
+    const urls = ["", "https://api.z.ai/api/paas/v4", "https://open.bigmodel.cn/api/coding/paas/v4", "https://OPEN.BIGMODEL.CN/api/coding/paas/v4", "https://API.Z.AI/api/paas/v4", "https://api.together.xyz/v1", "https://api.moonshot.cn/v1", "https://api.deepseek.com/v1", "https://gateway.ai.cloudflare.com/v1", "https://integrate.api.nvidia.com/v1", "https://api.ant-ling.com/v1", "https://chutes.ai/v1", "https://api.openai.com/v1", "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", "https://opencode.ai/zen/go/v1", "https://openrouter.ai/api/v1"];
     const mismatches = [];
     for (const provider of providers) for (const baseUrl of urls) {
       const expected = detectCompat({ provider, baseUrl }).maxTokensField;
@@ -155,6 +155,16 @@ const mkCapUpstream = (cap) => {
   } else {
     console.log("  ⏭ (7) pi-ai detectCompat source not found — host-table cross-check skipped");
   }
+}
+
+// -- (8) probeTarget: the probe targets the endpoint pi uses for the entry (model-level override first) --
+{
+  const t1 = wz.probeTarget({ baseUrl: "https://p.example/v1/", api: "openai-completions" }, { baseUrl: "https://m.example/v1/", api: "anthropic-messages" });
+  ok("(8) model-level baseUrl/api override wins, trailing slash stripped", JSON.stringify(t1) === JSON.stringify({ baseUrl: "https://m.example/v1", api: "anthropic-messages" }), JSON.stringify(t1));
+  const t2 = wz.probeTarget({ baseUrl: "https://p.example/v1/", api: "" }, null);
+  ok("(8) provider fallback + neutral api default", JSON.stringify(t2) === JSON.stringify({ baseUrl: "https://p.example/v1", api: "openai-completions" }), JSON.stringify(t2));
+  const t3 = wz.probeTarget({}, {});
+  ok("(8) nothing configured → empty baseUrl", JSON.stringify(t3) === JSON.stringify({ baseUrl: "", api: "openai-completions" }), JSON.stringify(t3));
 }
 
 finish("wizard probe-cap field");
