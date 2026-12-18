@@ -25,6 +25,7 @@ test("the dev shape of the launching shell never reaches the server; the resolve
   assert.equal(env.NODE_ENV, "production");
   assert.equal(env.PI_WEB_NO_OPEN, "1");
   assert.equal(env.PI_WEB_NODE_BIN, "/usr/local/bin/node", "bun runs need a real Node for npm/npx lookups");
+  assert.equal(env.PI_WEB_RUNTIME, "bun", "the launcher's runtime decision is handed to pi-web instead of being re-made there");
   assert.equal(env.HOME, "/home/u");
   assert.equal(env.PI_WEB_DATA_DIR, "/keep", "unrelated settings are passed through");
   assert.equal(SCRUBBED_VARS.length, 7);
@@ -33,6 +34,7 @@ test("the dev shape of the launching shell never reaches the server; the resolve
 test("node runs set no PI_WEB_NODE_BIN, and an existing one is kept", () => {
   const node = serverEnvironment({ PATH: "/usr/bin" }, { runtime: { kind: "node" }, nodeBin: "/usr/bin/node", pathDirs: [] });
   assert.equal(node.PI_WEB_NODE_BIN, undefined);
+  assert.equal(node.PI_WEB_RUNTIME, "node", "an explicit Node choice survives, so pi-web does not move itself to bun");
   const kept = serverEnvironment({ PATH: "/usr/bin", PI_WEB_NODE_BIN: "/opt/node" }, { runtime: { kind: "bun" }, nodeBin: "/usr/bin/node" });
   assert.equal(kept.PI_WEB_NODE_BIN, "/opt/node");
 });

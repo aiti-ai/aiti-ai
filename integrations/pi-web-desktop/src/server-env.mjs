@@ -36,6 +36,9 @@ export function serverEnvironment(base = process.env, { runtime = null, nodeBin 
   env[pathKey] = dirs.join(delimiter);
   env.NODE_ENV = "production";
   env.PI_WEB_NO_OPEN = "1";
+  // The launcher already decided the runtime; pi-web must not re-decide
+  // (its own auto would move a deliberately-Node server onto Bun).
+  if (runtime?.kind === "bun" || runtime?.kind === "node") env.PI_WEB_RUNTIME = runtime.kind;
   // Under Bun, pi-web still needs a real Node for its npm/npx lookups and the
   // pty host; name the one the launcher can see.
   if (runtime?.kind === "bun" && nodeBin && !env.PI_WEB_NODE_BIN) env.PI_WEB_NODE_BIN = nodeBin;

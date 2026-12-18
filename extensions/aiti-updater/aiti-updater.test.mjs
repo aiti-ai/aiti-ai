@@ -49,7 +49,7 @@ async function withPlatform(p, fn) {
 }
 
 const mod = await import("./index.ts");
-const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, setHostAppUpdateFn, stCliAutoCandidates, ownPortFromLaunchArgs, resolveOwnPort, buildWinServiceProbeScript, default: ext } = mod;
+const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, setHostAppUpdateFn, stCliAutoCandidates, ownPortFromLaunchArgs, resolveOwnPort, buildWinServiceProbeScript, serviceLaunchCommand, default: ext } = mod;
 // Unit tests exercise THIS extension's own npm query; the host query is what production prefers.
 setHostAppUpdateFn(async () => null);
 
@@ -1275,11 +1275,19 @@ test("POST register：生成 register-service config（argv/cwd/env 采样 + bod
   const gen = JSON.parse(fs.readFileSync(j.configPath, "utf8"));
   assert.equal(gen.plan, "register-service");
   assert.equal(gen.parent.port, j.port);
-  assert.equal(gen.parent.start.cmd, process.execPath, "rollback capital samples the real argv");
+  // The service starts pi-web on Bun when it is installed (settings.runtime=auto),
+  // on the running Node otherwise; the argv always names the pi-web JS entry.
+  assert.match(String(gen.parent.start.cmd), /(node|bun)(\.exe)?$/, "a JS runtime, not a shell");
+  if (String(gen.parent.start.cmd).includes("bun")) {
+    assert.equal(gen.parent.start.args[0], "--bun");
+    assert.match(String(gen.parent.start.args[1] || gen.parent.start.args[0]), /pi-web\.(js|mjs)$/);
+  } else {
+    assert.equal(gen.parent.start.cmd, process.execPath);
+  }
   assert.ok(Array.isArray(gen.parent.start.args), "args sampled from process.argv");
   assert.ok(path.isAbsolute(gen.parent.start.cwd), "cwd absolute (resolver requires it)");
   assert.equal(gen.service.name, "my-piweb");
-  assert.equal(gen.service.install.cmd, process.execPath);
+  assert.equal(gen.service.install.cmd, gen.parent.start.cmd);
   assert.equal(gen.envMissing === undefined, true);
   assert.ok(gen.upgrade.verify.url.includes(String(j.port)), "verify probes the real port");
   assert.equal(gen.assistant.autoStart, false, "autoStart=false: the confirm gate lives in the assistant window");
@@ -2468,4 +2476,15 @@ test("stCli 自动发现：共享扩展根 <webRoot>/node_modules（扩展自身
   fs.writeFileSync(shared, "");
   const s = resolveSettings({ configDir: path.join(updaterDir, "config"), dir: updaterDir });
   assert.equal(s.stCli, shared, "the shared webRoot node_modules is a valid discovery location");
+});
+
+test("service launch: bun when installed or chosen, node when refused", () => {
+  const script = ["/pkg/bin/pi-web.js"];
+  const bun = "/home/u/.bun/bin/bun";
+  const auto = serviceLaunchCommand(script, { choice: "auto", versions: {}, execPath: "/n/node", findBun: () => bun });
+  assert.deepEqual({ cmd: auto.cmd, args: auto.args, runtime: auto.runtime }, { cmd: bun, args: ["--bun", "/pkg/bin/pi-web.js"], runtime: "bun" });
+  assert.equal(serviceLaunchCommand(script, { choice: "node", versions: {}, execPath: "/n/node", findBun: () => bun }).cmd, "/n/node", "an explicit node never picks bun");
+  assert.equal(serviceLaunchCommand(script, { choice: "auto", versions: {}, execPath: "/n/node", findBun: () => null }).cmd, "/n/node", "no bun: node");
+  const already = serviceLaunchCommand(script, { choice: "auto", versions: { bun: "1.4.4" }, execPath: "/b/bun", findBun: () => { throw new Error("no lookup needed"); } });
+  assert.deepEqual(already, { cmd: "/b/bun", args: ["--bun", "/pkg/bin/pi-web.js"], runtime: "bun" }, "already on bun: no PATH lookup");
 });
