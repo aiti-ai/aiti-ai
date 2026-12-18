@@ -169,7 +169,7 @@ const sendPrompt = async (text: string, mode: any, id?: string) => {
   if (id) fetch(api("/prompts/" + id + "/touch"), { method: "POST" }).catch(() => {});
   refresh();
 };
-// 定时执行：委托 ⏰调度 页预填新建（aiti-ai-schedule 未加载则直接创建待确认计划）
+// Scheduled run: delegate to the ⏰ Tasks page's prefilled create (create a pending plan directly when aiti-ai-schedule is not loaded)
 const schedulePrompt = (p: any) => {
   const prefill = { name: p.name || briefOf(p.text), prompt: String(p.text || "") };
   try {
