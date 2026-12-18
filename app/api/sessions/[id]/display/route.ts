@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+  monitorBindingSupported,
   multiDisplaySupported,
   sessionDisplay,
   setSessionDisplay,
@@ -33,7 +34,7 @@ export async function GET(
 ) {
   const { id } = await params;
   const agentDir = getAgentDir();
-  const supported = multiDisplaySupported();
+  const supported = monitorBindingSupported();
   return NextResponse.json({
     ok: true,
     sessionId: id,
