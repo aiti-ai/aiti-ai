@@ -6,33 +6,50 @@
 // parent's stdin (shell JSONL control) and the child's stdout (JSONL events) so
 // scripts can drive both sides exactly as with the bare shell binary. The
 // server is deliberately independent: closing the window leaves it running
-// (--stop-on-exit opts out), and the next launch attaches to it.
+// (--stop-on-exit opts out), and the next launch attaches to it. One window per
+// --title (default): a second launch hands its control message to the window
+// that is already open instead of stacking hidden windows and tray icons.
+//
+// Interrupts: SIGINT/SIGTERM abort the install loop and the readiness wait, and
+// ask the shell to close once it is up. Nothing here polls after readiness.
 
 import { spawn } from "node:child_process";
+import { accessSync, constants } from "node:fs";
 import { createInterface } from "node:readline";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { resolveTarget, waitUntilReachable, probePort, DEFAULT_DEV_URL, DEFAULT_PROD_URL } from "./profiles.mjs";
-import { buildWidgetArgs, defaultIconPath } from "./args.mjs";
+import {
+  probePiWeb,
+  resolveTarget,
+  waitUntilReachable,
+  DEFAULT_DEV_URL,
+  DEFAULT_PROD_URL,
+} from "./profiles.mjs";import { buildWidgetArgs, defaultIconPath } from "./args.mjs";
 import { resolveWidgetBinary } from "./widget-bin.mjs";
-import { resolveRuntime, effectiveRuntime } from "./runtime.mjs";
+import { findOnPath, resolveRuntime, effectiveRuntime } from "./runtime.mjs";
 import {
   resolvePiWebCli,
   installManager,
   installPiWeb,
   installPlan,
-  parseRetries,
+  npmGlobalPrefix,
   openExternal,
+  parseRetries,
+  userLocalBin,
   bunGlobalBin,
-  npmGlobalBin,
 } from "./install.mjs";
 import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus } from "./server.mjs";
+import { serverEnvironment } from "./server-env.mjs";
+import { acquireInstance } from "./single-instance.mjs";
 import { autostartPath, autostartContent, installAutostart, uninstallAutostart, autostartStatus } from "./autostart.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
 const LAUNCHER_PATH = join(HERE, "..", "bin", "pi-web-desktop.mjs");
 const DEFAULT_SERVE_PORT = 30141;
+const DEFAULT_TITLE = "pi-web";
 
 export const HELP = `pi-web-desktop — pi-web as a desktop app (aiti-desktop-widget shell)
 
@@ -47,7 +64,8 @@ Target:
 
 Window:
   --width <px> --height <px>   initial size (default 1280x800; later restores win)
-  --title <t>              window title (default pi-web; also the geometry state key)
+  --title <t>              window title (default pi-web; also the geometry and
+                           single-instance key)
   --icon <path>            window/taskbar icon (default the bundled pi-web icon)
   --no-icon                keep the shell's embedded default icon
   --display <i|name|primary> [--x X --y Y] [--center]   explicit placement
@@ -58,27 +76,36 @@ Tray & state:
   --tray <mode>            auto (default: loopback -> pi-web page tray, remote ->
                            shell tray) | true | false
   --close-to-tray          hide on close instead of exiting (forces the shell tray)
+  --single-instance <bool> one window per --title (default true): a second launch
+                           shows (or navigates) the open window instead of opening
+                           another; false allows several windows
   --persist-geometry <bool>  remember/restore window size & position (default true)
   --state-file <path>      geometry state file (default the shell's app config dir)
 
 Service (local pi-web):
   --serve <mode>           auto (default: attach dev/prod, else start) | attach |
                            start | stop | restart | status | off
+                           (stop exits 1 when there was nothing to stop)
   --serve-port <p>         port for a desktop-started server (default ${DEFAULT_SERVE_PORT})
-  --runtime <r>            auto (default: bun, else node) | bun | node
+  --runtime <r>            auto (default: bun, else node) | bun | node | <binary path>
   --pi-web-cli <path>      pi-web JS entry (default: env PI_WEB_CLI > repo >
                            PATH > global install)
   --install <mode>         auto (default) | never | force   install pi-web when missing
   --install-registry <u>   registry for that install (default: npm/bun config)
-  --install-retry <n|forever>  retry a failed install (default forever; cancellable)
+  --install-retry <n|forever>  retry a failed install (default forever; Ctrl-C cancels)
   --log <path>             server log (default <state dir>/logs/pi-web-<port>.log)
   --stop-on-exit           stop the server this run started when the window exits
   --no-window              service action only, do not open the window
   --wait <sec>             readiness wait (default 10 attach / 60 start; 0 = once)
   --start                  legacy: systemd start the matching dev/prod service
+  A desktop-started server serves the bare root of a production build: the dev
+  shape variables of the launching shell (PI_WEB_BASE_PATH, PI_WEB_DEV_DIST,
+  PI_WEB_DIST_DIR, TURBOPACK) are not passed to it.
 
 Desktop integration:
-  --install-autostart      start the server at login (user-level, no admin)
+  --install-autostart      start the server at login (user-level, no admin); pins
+                           the resolved pi-web entry, runtime and port, and never
+                           installs at login
   --uninstall-autostart    remove that entry
   --autostart-status       print whether it is installed
 
@@ -131,6 +158,7 @@ const VALUE_KEYS = new Set([
   "install",
   "install-registry",
   "install-retry",
+  "single-instance",
 ]);
 
 export function parseArgs(argv) {
@@ -228,21 +256,71 @@ function spawnSyncAsync(cmd, args) {
   });
 }
 
-/** Resolve the pi-web entry plus the runtime used for a JS entry. */
-async function resolveCliAndRuntime(options) {
-  const extraDirs = [bunGlobalBin()];
+/** Beyond PATH and the repo checkout, where a pi-web entry may live: the
+ * launcher's own user prefix (`npm install -g --prefix ~/.local`), npm's and
+ * Bun's global bin dirs. */
+async function globalBinDirs() {
+  const dirs = [userLocalBin()];
   const npmBin = await npmGlobalBin().catch(() => null);
-  if (npmBin) extraDirs.push(npmBin);
-  const cli = resolvePiWebCli({ explicit: options.piWebCli, repoRoot: REPO_ROOT, extraDirs });
+  if (npmBin) dirs.push(npmBin);
+  dirs.push(bunGlobalBin());
+  return dirs.filter(Boolean);
+}
+
+async function npmGlobalBin() {
+  const prefix = await npmGlobalPrefix();
+  if (!prefix) return null;
+  return process.platform === "win32" ? prefix : join(prefix, "bin");
+}
+
+/** Resolve the pi-web entry (no runtime yet: a missing one may still be installed). */
+async function resolveCli(options) {
+  const pathDirs = await globalBinDirs();
+  const cli = resolvePiWebCli({ explicit: options.piWebCli, repoRoot: REPO_ROOT, extraDirs: pathDirs });
+  return { cli, pathDirs };
+}
+
+function resolveRuntimeFor(cli, options) {
   const runtime = resolveRuntime({ explicit: options.runtime ?? "auto" });
-  return { cli, runtime: cli ? effectiveRuntime(runtime, cli) : runtime };
+  return cli ? effectiveRuntime(runtime, cli) : runtime;
+}
+
+function writable(dir) {
+  try {
+    accessSync(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** npm's global prefix is not writable by a plain user on Debian/nodesource
+ * Node (/usr/lib/node_modules); `npm install -g` would then fail forever.
+ * Redirect such installs to ~/.local, whose bin dir the launcher searches. */
+async function installPrefix(manager) {
+  if (manager !== "npm" || process.platform === "win32") return null;
+  const prefix = await npmGlobalPrefix().catch(() => null);
+  if (!prefix || writable(prefix)) return null;
+  return join(homedir(), ".local");
+}
+
+/** A readiness wait whose sleeps are cancelled by SIGINT/SIGTERM and whose
+ * probes are identity-aware (used when waiting for someone else's instance). */
+function abortableWait(signal) {
+  return (candidates, { waitMs, log }) =>
+    waitUntilReachable(candidates, {
+      waitMs,
+      log,
+      probe: answersLikePiWeb,
+      sleep: (ms) => (signal ? sleep(ms, undefined, { signal }) : sleep(ms)),
+    });
 }
 
 /** Start (or attach to) the local server, installing pi-web first if needed. */
-async function startLocalServer(options, { port, stateFile, log = console.log }) {
-  let { cli } = await resolveCliAndRuntime(options);
+async function startLocalServer(options, { port, stateFile, signal, log = console.log }) {
   const installMode = String(options.install ?? "auto").toLowerCase();
   if (!["auto", "never", "force"].includes(installMode)) throw new Error(`--install expects auto, never or force (got ${options.install})`);
+  let { cli, pathDirs } = await resolveCli(options);
   const plan = installPlan({ hasPiWeb: !!cli, installMode, manager: installManager() });
   if (plan.action === "error") throw new Error(plan.error);
   if (plan.action === "guide") {
@@ -256,25 +334,30 @@ async function startLocalServer(options, { port, stateFile, log = console.log })
     await installPiWeb({
       manager: plan.manager,
       registry: options.installRegistry,
+      prefix: await installPrefix(plan.manager),
       retries: parseRetries(options.installRetry),
       log,
+      signal,
     });
-    ({ cli } = await resolveCliAndRuntime(options));
+    ({ cli, pathDirs } = await resolveCli(options));
     if (!cli) throw new Error("installation finished but pi-web is still not resolvable (check the install log and PATH)");
   }
-  const runtime = resolveRuntime({ explicit: options.runtime ?? "auto" });
-  const effective = effectiveRuntime(runtime, cli);
+  const runtime = resolveRuntimeFor(cli, options);
+  const dirs = [dirname(runtime.bin), ...(cli.kind === "shim" ? [dirname(cli.cli)] : []), ...pathDirs];
+  const env = serverEnvironment(process.env, { runtime, nodeBin: findOnPath("node"), pathDirs: dirs });
   const logFile = options.log ?? logFileIn(dirname(stateFile), port);
   const waitMs = (needNumber(options, "wait") ?? 60) * 1000;
   return ensureServer({
     port,
-    runtime: effective,
+    runtime,
     cli: cli.cli,
     cliKind: cli.kind,
     stateFile,
     logFile,
+    env,
     waitMs,
     log,
+    wait: abortableWait(signal),
   });
 }
 
@@ -282,7 +365,8 @@ async function stopLocalServer(options, { port, stateFile, log = console.log }) 
   let cli = null;
   let runtime = null;
   try {
-    ({ cli, runtime } = await resolveCliAndRuntime(options));
+    ({ cli } = await resolveCli(options));
+    runtime = resolveRuntimeFor(cli, options);
   } catch {
     /* no runtime/CLI: the pid fallback still works */
   }
@@ -298,11 +382,49 @@ async function stopLocalServer(options, { port, stateFile, log = console.log }) 
   return result;
 }
 
-async function firstReachable(candidates) {
+/** A target is attachable when it answers like pi-web or gives no verdict
+ * (cold compile, busy, auth-gated). Another service on the port is not. */
+async function answersLikePiWeb(url) {
+  const identity = await probePiWeb(url);
+  return identity === "pi-web" || identity === "unknown";
+}
+
+async function attachable(target) {
+  const identity = await probePiWeb(target.url);
+  return identity === "pi-web" || identity === "unknown" ? { ...target, identity } : null;
+}
+
+async function firstAttachable(candidates) {
   for (const candidate of candidates) {
-    if (await probePort(candidate.url)) return candidate;
+    const hit = await attachable(candidate);
+    if (hit) return hit;
   }
   return null;
+}
+
+/** SIGINT/SIGTERM: abort long waits, then run the registered teardown. */
+function createLifecycle() {
+  const controller = new AbortController();
+  const hooks = [];
+  return {
+    signal: controller.signal,
+    onShutdown: (hook) => hooks.push(hook),
+    shutdown: () => {
+      controller.abort();
+      for (const hook of hooks) hook();
+    },
+  };
+}
+
+/** One line to the shell's stdin control channel; a dead pipe is not an error. */
+function writeControl(child, payload) {
+  if (!child || !child.stdin || child.stdin.writable === false) return;
+  const line = typeof payload === "string" ? payload : JSON.stringify(payload);
+  try {
+    child.stdin.write(line.endsWith("\n") ? line : `${line}\n`);
+  } catch {
+    /* shell already gone */
+  }
 }
 
 export async function run(argv) {
@@ -317,6 +439,10 @@ export async function run(argv) {
     console.log(HELP);
     return 0;
   }
+
+  const lifecycle = createLifecycle();
+  process.once("SIGINT", lifecycle.shutdown);
+  process.once("SIGTERM", lifecycle.shutdown);
 
   const stateDir = desktopStateDir();
   const stateFile = stateFileIn(stateDir);
@@ -334,11 +460,17 @@ export async function run(argv) {
       console.log(`removed ${path}`);
       return 0;
     }
-    const runtime = resolveRuntime({ explicit: options.runtime ?? "auto" });
+    // Pin what login needs: the resolved pi-web entry and runtime binary and the
+    // port, and "never install". A desktop session's PATH is not this shell's
+    // PATH, and a login must never start a package install or open a browser tab.
+    const { cli } = await resolveCli(options);
+    const runtime = resolveRuntimeFor(cli, options);
+    if (!cli) throw new Error("--install-autostart needs a resolvable pi-web; install it first or pass --pi-web-cli <path>");
     const content = autostartContent({
       runtimeBin: runtime.bin,
       launcherPath: LAUNCHER_PATH,
       logPath: logFileIn(stateDir, port),
+      extraArgs: ["--pi-web-cli", cli.cli, "--runtime", runtime.bin, "--serve-port", String(port), "--install", "never"],
     });
     installAutostart({ path, content });
     console.log(`installed ${path}`);
@@ -354,8 +486,8 @@ export async function run(argv) {
     return 0;
   }
   if (serveMode === "stop") {
-    await stopLocalServer(options, { port, stateFile });
-    return 0;
+    const result = await stopLocalServer(options, { port, stateFile });
+    return result.stopped ? 0 : 1;
   }
   if (serveMode === "restart") await stopLocalServer(options, { port, stateFile });
 
@@ -380,17 +512,18 @@ export async function run(argv) {
   const waitSeconds = needNumber(options, "wait") ?? 10;
   if (options.start) await startService(candidates[0].profile);
 
-  const reached = target.profile === "auto" ? await firstReachable(candidates) : (await probePort(target.url) ? target : null);
+  const reached = target.profile === "auto" ? await firstAttachable(candidates) : await attachable(target);
   const canStart = serveMode === "start" || serveMode === "restart" || (serveMode === "auto" && target.profile === "auto");
   let finalTarget = reached;
   let started = null;
   if (!finalTarget && canStart) {
-    started = await startLocalServer(options, { port, stateFile });
+    started = await startLocalServer(options, { port, stateFile, signal: lifecycle.signal });
     finalTarget = { profile: "desktop", url: started.url, allowRemote: false };
   } else if (!finalTarget) {
+    // Waiting for an instance we did not start: a foreign listener must not count.
     finalTarget = target.profile === "auto"
-      ? await waitUntilReachable(candidates, { waitMs: waitSeconds * 1000 })
-      : await waitUntilReachable([target], { waitMs: waitSeconds * 1000 });
+      ? await abortableWait(lifecycle.signal)(candidates, { waitMs: waitSeconds * 1000 })
+      : await abortableWait(lifecycle.signal)([target], { waitMs: waitSeconds * 1000 });
   }
 
   if (options.noWindow) {
@@ -406,12 +539,36 @@ export async function run(argv) {
     );
   }
 
+  // One window per title: the first launch owns the slot; a later one hands its
+  // action to the open window (show it, or navigate it to a server it just
+  // started) and exits. The shell itself stays multi-instance for widgets.
+  const title = options.title ?? DEFAULT_TITLE;
+  const control = { child: null };
+  let instance = null;
+  if (bool(options, "singleInstance", true)) {
+    instance = await acquireInstance({
+      key: title,
+      stateDir,
+      onCommand: (message) => writeControl(control.child, message),
+      log: (line) => console.error(`pi-web-desktop: ${line}`),
+    });
+    if (!instance.owned) {
+      const action = started && !started.attached ? { cmd: "navigate", url: finalTarget.url } : { cmd: "show" };
+      const reply = await instance.handOff(action);
+      console.error(
+        `pi-web-desktop: window "${title}" is already open (pid ${reply?.pid ?? "?"}); ` +
+          `${action.cmd === "navigate" ? `navigating it to ${action.url}` : "showing it"} — pass --single-instance false for another window`,
+      );
+      return 0;
+    }
+  }
+
   const args = buildWidgetArgs({
     target: finalTarget,
     options: {
       width: needNumber(options, "width"),
       height: needNumber(options, "height"),
-      title: options.title,
+      title,
       icon: options.icon,
       tray: options.tray,
       closeToTray: options.closeToTray === true,
@@ -433,27 +590,22 @@ export async function run(argv) {
     stdio: ["pipe", "inherit", "inherit"],
     windowsHide: true,
   });
-  // Bridge the parent's stdin into the shell's JSONL control channel.
-  if (process.stdin.isTTY || !process.stdin.readable) {
-    child.stdin.end();
-  } else {
+  control.child = child;
+  // Bridge the parent's stdin into the shell's JSONL control channel. The
+  // child's stdin stays open for the launcher's own control messages (show /
+  // navigate from a later launch, close on shutdown) even when the parent has
+  // no stdin to forward.
+  if (!process.stdin.isTTY && process.stdin.readable) {
     const stdin = createInterface({ input: process.stdin, terminal: false });
-    stdin.on("line", (line) => child.stdin.write(`${line}\n`));
-    stdin.on("close", () => child.stdin.end());
+    stdin.on("line", (line) => writeControl(child, line));
   }
   // Graceful teardown: ask the shell to close (fires CloseRequested so the final
   // geometry lands on disk), then force-kill if it stalls.
-  const shutdown = () => {
-    try {
-      child.stdin.write('{"cmd":"close"}\n');
-    } catch {
-      // stdin already ended; fall through to the hard kill below.
-    }
+  lifecycle.onShutdown(() => {
+    writeControl(child, { cmd: "close" });
     const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
     timer.unref();
-  };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  });
 
   const code = await new Promise((resolve) => {
     child.on("error", (error) => {
@@ -462,6 +614,8 @@ export async function run(argv) {
     });
     child.on("exit", (exitCode) => resolve(exitCode ?? 1));
   });
+  control.child = null;
+  if (instance) await instance.release();
   if (options.stopOnExit && started && !started.attached) {
     await stopLocalServer(options, { port, stateFile });
   }

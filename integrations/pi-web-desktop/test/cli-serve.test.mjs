@@ -57,4 +57,7 @@ test("--serve start -> status -> stop through the CLI", async (t) => {
   assert.match(lines.join("\n"), new RegExp(`127\\.0\\.0\\.1:${port}.*up`));
 
   assert.equal(await run(["--serve", "stop", ...common]), 0);
+  // Nothing is left to stop: the second stop must say so with its exit code.
+  assert.equal(await run(["--serve", "stop", ...common]), 1);
+  assert.equal(readFileSync(join(dir, "servers.json"), "utf8").includes(String(port)), false);
 });

@@ -152,10 +152,11 @@ fn need_bool(key: &str, value: &str) -> bool {
 }
 
 fn is_local_host(url: &Url) -> bool {
-    matches!(
-        url.host_str(),
-        Some("localhost") | Some("127.0.0.1") | Some("::1")
-    )
+    // `host_str()` keeps the brackets on an IPv6 literal (`[::1]`).
+    let host = url
+        .host_str()
+        .map(|host| host.trim_start_matches('[').trim_end_matches(']'));
+    matches!(host, Some("localhost") | Some("127.0.0.1") | Some("::1"))
 }
 
 fn allowed_url(raw: &str, allow_remote: bool) -> Result<Url, String> {
@@ -527,9 +528,9 @@ fn print_help() {
     println!("  -V, --version            show version");
     println!();
     println!("Precedence: CLI > --config / --config-json > defaults.");
-    println!("stdin JSONL: {{\"cmd\":\"move\",\"x\":..,\"y\":..}} / move+display / center / resize / navigate / set / displays / close");
+    println!("stdin JSONL: {{\"cmd\":\"move\",\"x\":..,\"y\":..}} / move+display / center / resize / navigate / set / displays / show / hide / close");
     println!(
-        "stdout JSONL: ready (url, display, monitors, x, y, width, height) / displays / moved / resized / tray / closed"
+        "stdout JSONL: ready (url, display, monitors, x, y, width, height) / displays / moved / resized / tray / hidden / shown / closed"
     );
 }
 
@@ -949,9 +950,21 @@ fn start_stdin(
                         let _ = window.set_zoom(zoom);
                     }
                 }
+                "show" => {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                    emit(json!({ "t": "shown" }));
+                }
+                "hide" => {
+                    let _ = window.hide();
+                    emit(json!({ "t": "hidden" }));
+                }
                 "close" => {
                     let _ = window.close();
-                    break;
+                    // Keep reading: with --close-to-tray the window is only hidden
+                    // and a later `show` must still reach it. A real close ends the
+                    // process, and this thread with it.
                 }
                 other => eprintln!("aiti-desktop-widget: unknown stdin cmd {other:?}"),
             }
