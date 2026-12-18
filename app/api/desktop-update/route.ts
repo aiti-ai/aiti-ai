@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { DesktopUpdateResponse } from "@/lib/api-types";
-import { DESKTOP_NOT_STARTED_REASON, evaluateDesktopUpdate, parseDesktopManifest, readDesktopIdentity, readPiWebMinDesktop } from "@/lib/desktop-update";
+import { evaluateDesktopUpdate, parseDesktopManifest, readDesktopIdentity, readPiWebMinDesktop } from "@/lib/desktop-update";
 import { createRefreshingCache } from "@/lib/refreshing-cache";
 import { isPiOffline } from "@/lib/pi-offline";
 
@@ -59,4 +59,3 @@ export async function GET() {
   }
 }
 
-export { DESKTOP_NOT_STARTED_REASON };
