@@ -29,16 +29,16 @@ const OURS = "bun --bun /x/bin/pi-web.js start -p 30141 -H 127.0.0.1 --no-open";
 const quiet = { log: () => {} };
 
 test("state dir follows each platform's user convention", () => {
-  assert.equal(desktopStateDir({ env: { XDG_STATE_HOME: "/s" }, platform: "linux", home: "/h" }), "/s/pi-web-desktop");
-  assert.equal(desktopStateDir({ env: {}, platform: "linux", home: "/h" }), "/h/.local/state/pi-web-desktop");
-  assert.equal(desktopStateDir({ env: {}, platform: "darwin", home: "/h" }), "/h/Library/Application Support/pi-web-desktop");
-  assert.match(desktopStateDir({ env: { LOCALAPPDATA: "C:\\L" }, platform: "win32", home: "C:\\U" }), /^C:\\L[\\/]pi-web-desktop$/);
+  assert.equal(desktopStateDir({ env: { XDG_STATE_HOME: "/s" }, platform: "linux", home: "/h" }), join("/s", "pi-web-desktop"));
+  assert.equal(desktopStateDir({ env: {}, platform: "linux", home: "/h" }), join("/h", ".local", "state", "pi-web-desktop"));
+  assert.equal(desktopStateDir({ env: {}, platform: "darwin", home: "/h" }), join("/h", "Library", "Application Support", "pi-web-desktop"));
+  assert.equal(desktopStateDir({ env: { LOCALAPPDATA: "C:\\L" }, platform: "win32", home: "C:\\U" }), join("C:\\L", "pi-web-desktop"));
   assert.equal(desktopStateDir({ env: { PI_WEB_DESKTOP_STATE_DIR: "/x" }, platform: "linux", home: "/h" }), "/x");
 });
 
 test("state file and log paths share the state root", () => {
-  assert.equal(stateFileIn("/s"), "/s/servers.json");
-  assert.equal(logFileIn("/s", 30141), "/s/logs/pi-web-30141.log");
+  assert.equal(stateFileIn("/s"), join("/s", "servers.json"));
+  assert.equal(logFileIn("/s", 30141), join("/s", "logs", "pi-web-30141.log"));
 });
 
 test("a missing or corrupt state file reads as empty", () => {

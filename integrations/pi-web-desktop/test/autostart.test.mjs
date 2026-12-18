@@ -15,12 +15,12 @@ import {
 const HOME = "/home/u";
 
 test("autostart path follows each platform's user mechanism", () => {
-  assert.equal(autostartPath({ platform: "linux", env: {}, home: HOME }), "/home/u/.config/autostart/pi-web-desktop.desktop");
-  assert.equal(autostartPath({ platform: "linux", env: { XDG_CONFIG_HOME: "/c" }, home: HOME }), "/c/autostart/pi-web-desktop.desktop");
-  assert.equal(autostartPath({ platform: "darwin", env: {}, home: HOME }), "/home/u/Library/LaunchAgents/ai.aiti.pi-web-desktop.plist");
+  assert.equal(autostartPath({ platform: "linux", env: {}, home: HOME }), join(HOME, ".config", "autostart", "pi-web-desktop.desktop"));
+  assert.equal(autostartPath({ platform: "linux", env: { XDG_CONFIG_HOME: "/c" }, home: HOME }), join("/c", "autostart", "pi-web-desktop.desktop"));
+  assert.equal(autostartPath({ platform: "darwin", env: {}, home: HOME }), join(HOME, "Library", "LaunchAgents", "ai.aiti.pi-web-desktop.plist"));
   assert.equal(
     autostartPath({ platform: "win32", env: { APPDATA: "C:\\R" }, home: HOME }),
-    "C:\\R/Microsoft/Windows/Start Menu/Programs/Startup/pi-web-desktop.vbs",
+    join("C:\\R", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "pi-web-desktop.vbs"),
   );
 });
 

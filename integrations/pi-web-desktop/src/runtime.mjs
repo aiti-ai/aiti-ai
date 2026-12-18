@@ -18,10 +18,16 @@ function defaultExists(path) {
   }
 }
 
+/** The PATH key as spelled in `env` (Windows: `Path`); a plain object copied
+ * from process.env loses Node's case-insensitive lookup, so never assume `PATH`. */
+export function pathKeyOf(env) {
+  return Object.keys(env).find((name) => name.toUpperCase() === "PATH") || "PATH";
+}
+
 /** Find an executable on PATH. Windows shims carry an extension, so try the
  * common ones in order instead of assuming `name` is directly executable. */
 export function findOnPath(name, { env = process.env, platform = process.platform, exists = defaultExists } = {}) {
-  const dirs = String(env.PATH || "").split(delimiter).filter(Boolean);
+  const dirs = String(env[pathKeyOf(env)] || "").split(delimiter).filter(Boolean);
   const names = platform === "win32" ? [name, `${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name];
   for (const dir of dirs) {
     for (const candidate of names) {
@@ -75,7 +81,7 @@ export function resolveRuntime({
 
 /** PATH with `dirs` prepended (Windows spells the key `Path`; keep it). */
 export function withPathDirs(env, dirs = []) {
-  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH") || "PATH";
+  const key = pathKeyOf(env);
   const current = String(env[key] || "").split(delimiter).filter(Boolean);
   const merged = [...dirs, ...current].filter((dir, index, all) => dir && all.indexOf(dir) === index);
   return { ...env, [key]: merged.join(delimiter) };

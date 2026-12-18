@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { delimiter } from "node:path";
 import { SCRUBBED_VARS, serverEnvironment } from "../src/server-env.mjs";
 
 test("the dev shape of the launching shell never reaches the server; the resolved toolchain leads PATH", () => {
   const env = serverEnvironment(
     {
-      PATH: "/usr/bin:/bin",
+      PATH: ["/usr/bin", "/bin"].join(delimiter),
       HOME: "/home/u",
       NODE_ENV: "development",
       PI_WEB_BASE_PATH: "/dev",
@@ -20,7 +21,7 @@ test("the dev shape of the launching shell never reaches the server; the resolve
     { runtime: { kind: "bun" }, nodeBin: "/usr/local/bin/node", pathDirs: ["/home/u/.bun/bin", "/home/u/.local/bin"] },
   );
   for (const name of SCRUBBED_VARS) assert.equal(env[name], undefined, name);
-  assert.equal(env.PATH, "/home/u/.bun/bin:/home/u/.local/bin:/usr/bin:/bin");
+  assert.equal(env.PATH, ["/home/u/.bun/bin", "/home/u/.local/bin", "/usr/bin", "/bin"].join(delimiter));
   assert.equal(env.NODE_ENV, "production");
   assert.equal(env.PI_WEB_NO_OPEN, "1");
   assert.equal(env.PI_WEB_NODE_BIN, "/usr/local/bin/node", "bun runs need a real Node for npm/npx lookups");
@@ -38,7 +39,7 @@ test("node runs set no PI_WEB_NODE_BIN, and an existing one is kept", () => {
 
 test("PATH entries are de-duplicated in order and a Windows-style `Path` key is kept as is", () => {
   // The separator is the host's; the case-insensitive key handling is what matters here.
-  const env = serverEnvironment({ Path: "/usr/bin:/bin" }, { pathDirs: ["/home/u/.bun/bin", "/usr/bin"] });
-  assert.equal(env.Path, "/home/u/.bun/bin:/usr/bin:/bin");
+  const env = serverEnvironment({ Path: ["/usr/bin", "/bin"].join(delimiter) }, { pathDirs: ["/home/u/.bun/bin", "/usr/bin"] });
+  assert.equal(env.Path, ["/home/u/.bun/bin", "/usr/bin", "/bin"].join(delimiter));
   assert.equal(env.PATH, undefined);
 });
