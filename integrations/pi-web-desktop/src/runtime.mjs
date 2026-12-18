@@ -5,7 +5,7 @@
 // Node is the fallback. Every lookup is injectable so tests need neither.
 
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 
 export const RUNTIME_KINDS = ["auto", "bun", "node"];
 
@@ -24,11 +24,12 @@ export function pathKeyOf(env) {
   return Object.keys(env).find((name) => name.toUpperCase() === "PATH") || "PATH";
 }
 
-/** Find an executable on PATH. Windows shims carry an extension, so try the
- * common ones in order instead of assuming `name` is directly executable. */
+/** Find an executable on PATH. Windows package-manager shims carry an
+ * extension (`.exe`, `.cmd`, `.bat`); the extensionless POSIX script npm also
+ * drops next to them is not executable there, so it is never a candidate. */
 export function findOnPath(name, { env = process.env, platform = process.platform, exists = defaultExists } = {}) {
   const dirs = String(env[pathKeyOf(env)] || "").split(delimiter).filter(Boolean);
-  const names = platform === "win32" ? [name, `${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name];
+  const names = platform === "win32" ? [`${name}.exe`, `${name}.cmd`, `${name}.bat`] : [name];
   for (const dir of dirs) {
     for (const candidate of names) {
       const full = join(dir, candidate);
@@ -71,12 +72,42 @@ export function resolveRuntime({
   }
   if (mode === "bun" || mode === "auto") {
     const bun = find("bun", { env: searchEnv, platform });
-    if (bun) return { kind: "bun", bin: bun };
+    if (bun) return { kind: "bun", bin: realBinaryBehindShim(bun, { exists }) };
     if (mode === "bun") throw new Error("--runtime bun but bun is not on PATH");
   }
   const node = find("node", { env: searchEnv, platform });
-  if (node) return { kind: "node", bin: node };
+  if (node) return { kind: "node", bin: realBinaryBehindShim(node, { exists }) };
   throw new Error("no JavaScript runtime found: install bun (https://bun.sh) or Node.js 22.19+ (https://nodejs.org)");
+}
+
+/** A Windows `.cmd`/`.bat` shim cannot be spawned directly (and wraps the real
+ * process in cmd.exe); the binary behind it is what we want. The `bun` npm package
+ * keeps `bun.exe` under `<prefix>/node_modules/bun/bin`; nvm-windows and the
+ * official installers only ever produce `.exe`. Returns the input when it is
+ * already a plain binary or nothing known sits behind it. */
+export function realBinaryBehindShim(bin, { exists = defaultExists } = {}) {
+  if (!/\.(cmd|bat)$/i.test(bin)) return bin;
+  const base = basename(bin).replace(/\.(cmd|bat)$/i, "");
+  const dir = dirname(bin);
+  const candidates = [
+    join(dir, "node_modules", base, "bin", `${base}.exe`),
+    join(dir, "..", "node_modules", base, "bin", `${base}.exe`),
+  ];
+  return candidates.find((candidate) => exists(candidate)) || bin;
+}
+
+/** Spawnable command for a runtime binary. `.cmd`/`.bat` shims (left only when no
+ * `.exe` sits behind them) need cmd.exe; arguments are quoted the cmd way. */
+export function runtimeCommand(bin, args = []) {
+  if (!/\.(cmd|bat)$/i.test(bin)) return { cmd: bin, args };
+  const quote = (value) => {
+    const text = String(value);
+    return /[\s"^&|<>()]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  // `cmd /d /s /c "<whole command line>"`: with /s cmd strips the outer quotes
+  // and keeps the inner quoting intact.
+  const line = [bin, ...args].map(quote).join(" ");
+  return { cmd: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`] };
 }
 
 /** PATH with `dirs` prepended (Windows spells the key `Path`; keep it). */
@@ -97,16 +128,16 @@ export function effectiveRuntime(runtime, cli) {
  * runtime for the launcher (its shebang is node). */
 export function serverStartArgv(runtime, cli, { port, host = "127.0.0.1" }) {
   const tail = ["start", "-p", String(port), "-H", host, "--no-open"];
-  if (runtime.kind === "shim") return { cmd: runtime.bin, args: tail };
+  if (runtime.kind === "shim") return runtimeCommand(runtime.bin, tail);
   const head = runtime.kind === "bun" ? ["--bun", cli.cli] : [cli.cli];
-  return { cmd: runtime.bin, args: [...head, ...tail] };
+  return runtimeCommand(runtime.bin, [...head, ...tail]);
 }
 
 /** Argv for stopping through pi-web's own run records (handles an orphaned
  * Next.js server after the launcher was killed). */
 export function serverStopArgv(runtime, cli, { port }) {
   const tail = ["stop", "--port", String(port)];
-  if (runtime.kind === "shim") return { cmd: runtime.bin, args: tail };
+  if (runtime.kind === "shim") return runtimeCommand(runtime.bin, tail);
   const head = runtime.kind === "bun" ? ["--bun", cli.cli] : [cli.cli];
-  return { cmd: runtime.bin, args: [...head, ...tail] };
+  return runtimeCommand(runtime.bin, [...head, ...tail]);
 }
