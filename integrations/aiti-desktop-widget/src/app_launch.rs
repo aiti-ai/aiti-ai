@@ -235,15 +235,11 @@ fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
 }
 
 fn read_launcher(
-    child: &mut Child,
+    stdout: std::process::ChildStdout,
     tx: std::sync::mpsc::Sender<Nav>,
     launcher_url: Arc<Mutex<Option<String>>>,
     child_slot: Arc<Mutex<Option<Child>>>,
 ) {
-    let Some(stdout) = child.stdout.take() else {
-        let _ = tx.send(Nav::Exited(1));
-        return;
-    };
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let trimmed = line.trim();
@@ -345,8 +341,17 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
                 runtime.kind.label(),
                 child.id()
             );
-            read_launcher(&mut child, tx, launcher_url.clone(), child_slot.clone());
+            // The child goes into the slot before its output is read: the reader
+            // reaps it on EOF and must never find an empty slot (that would read as
+            // a failed exit and leave the window on the fallback page).
+            let stdout = child.stdout.take();
             *child_slot.lock().unwrap() = Some(child);
+            match stdout {
+                Some(stdout) => read_launcher(stdout, tx, launcher_url.clone(), child_slot.clone()),
+                None => {
+                    let _ = tx.send(Nav::Exited(1));
+                }
+            }
             let url = local_server::start_text(&starting_page(&app))
                 .map(|page| page.url)
                 .unwrap_or_else(|_| "about:blank".to_string());
