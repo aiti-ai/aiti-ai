@@ -3,19 +3,20 @@ import test from "node:test";
 import { join } from "node:path";
 import { entryBehindShim, resolvePiWebCli } from "../src/install.mjs";
 
-const BUN_JS = "/home/u/.bun/install/global/node_modules/@aiti-ai/pi-web/bin/pi-web.js";
+const BUN_JS = join("/home/u/.bun", "install", "global", "node_modules", "@aiti-ai", "pi-web", "bin", "pi-web.js");
 const NPM_WIN_JS = join("C:\\Users\\u\\AppData\\Roaming\\npm", "node_modules", "@aiti-ai", "pi-web", "bin", "pi-web.js");
 const BUN_WIN_JS = join("C:\\Users\\u\\.bun", "install", "global", "node_modules", "@aiti-ai", "pi-web", "bin", "pi-web.js");
 
 test("a shim that is not a symlink is mapped to its package root (npm prefix / bun install root)", () => {
   const posixNpm = join("/usr/local", "lib", "node_modules", "@aiti-ai", "pi-web", "bin", "pi-web.js");
   const exists = (path) => [posixNpm, NPM_WIN_JS, BUN_JS, BUN_WIN_JS].includes(path);
+  const bunShim = join("/home/u/.bun/bin", "pi-web");
   // npm on POSIX: shim in <prefix>/bin, package under <prefix>/lib/node_modules.
   assert.equal(entryBehindShim("/usr/local/bin/pi-web", { exists, npmPrefix: "/usr/local", bunRoot: null }), posixNpm);
   // npm on Windows: shim at the prefix root, package under <prefix>/node_modules.
   assert.equal(entryBehindShim("C:\\Users\\u\\AppData\\Roaming\\npm\\pi-web.cmd", { exists, npmPrefix: "C:\\Users\\u\\AppData\\Roaming\\npm", bunRoot: null }), NPM_WIN_JS);
   // bun: a plain-file shim in ~/.bun/bin (POSIX) or an .exe stub (Windows), package under the install root.
-  assert.equal(entryBehindShim("/home/u/.bun/bin/pi-web", { exists, npmPrefix: null, bunRoot: "/home/u/.bun" }), BUN_JS);
+  assert.equal(entryBehindShim(bunShim, { exists, npmPrefix: null, bunRoot: "/home/u/.bun" }), BUN_JS);
   assert.equal(entryBehindShim("C:\\Users\\u\\.bun\\bin\\pi-web.exe", { exists, npmPrefix: null, bunRoot: "C:\\Users\\u\\.bun" }), BUN_WIN_JS);
   // nothing known -> null (the caller keeps the shim).
   assert.equal(entryBehindShim("/opt/whatever/pi-web", { exists, npmPrefix: null, bunRoot: null }), null);
@@ -39,7 +40,7 @@ test("a Windows .cmd shim resolves to the package's JS entry, so the server can 
 });
 
 test("a POSIX shim that symlinks to the JS entry is followed: the server runs under the chosen runtime", () => {
-  const links = { "/home/u/.bun/bin/pi-web": BUN_JS };
+  const links = { [join("/home/u/.bun/bin", "pi-web")]: BUN_JS };
   const found = resolvePiWebCli({
     repoRoot: null,
     platform: "linux",

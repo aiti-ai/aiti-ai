@@ -3,6 +3,10 @@ import test from "node:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
+// Unix-socket-file semantics (stale files, dropped hand-offs on a filesystem
+// endpoint) do not exist for Windows named pipes.
+const unixOnly = process.platform === "win32" ? "Unix socket file semantics" : false;
 import { setTimeout as sleep } from "node:timers/promises";
 import { acquireInstance, endpointFor, instanceKey } from "../src/single-instance.mjs";
 
@@ -12,7 +16,7 @@ const nextTick = () => new Promise((resolve) => setImmediate(resolve));
 test("the key is socket-safe and the endpoint lives under the state dir", () => {
   assert.equal(instanceKey("pi-web"), "pi-web");
   assert.equal(instanceKey("dev / prod: main"), "dev_prod_main");
-  assert.equal(endpointFor({ stateDir: "/s", key: "pi-web", platform: "linux" }), "/s/instances/pi-web.sock");
+  assert.equal(endpointFor({ stateDir: "/s", key: "pi-web", platform: "linux" }), join("/s", "instances", "pi-web.sock"));
   assert.equal(endpointFor({ stateDir: "C:\\s", key: "pi-web", platform: "win32" }), "\\\\.\\pipe\\pi-web-desktop-pi-web");
   const long = "/" + "x".repeat(120);
   const short = endpointFor({ stateDir: long, key: "pi-web", platform: "linux", uid: 1000 });
@@ -58,7 +62,7 @@ test("releasing the slot lets the next launch own it", async () => {
   await second.release();
 });
 
-test("a socket file left by a killed launcher is replaced, not obeyed", async (t) => {
+test("a socket file left by a killed launcher is replaced, not obeyed", { skip: unixOnly }, async (t) => {
   const dir = stateDir();
   const stale = endpointFor({ stateDir: dir, key: "pi-web", platform: "linux" });
   mkdirSync(dirname(stale), { recursive: true });
@@ -95,7 +99,7 @@ test("garbage on the control connection is refused without killing the owner", a
   assert.equal(still.owned, false, "the owner kept its slot");
 });
 
-test("an owner that accepts and then drops the connection makes the hand-off reject, not hang", async (t) => {
+test("an owner that accepts and then drops the connection makes the hand-off reject, not hang", { skip: unixOnly }, async (t) => {
   const dir = stateDir();
   const net = await import("node:net");
   const endpoint = endpointFor({ stateDir: dir, key: "pi-web", platform: "linux" });

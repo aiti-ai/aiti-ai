@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { join } from "node:path";
 import {
   PI_WEB_PACKAGE,
   bunGlobalBin,
@@ -23,14 +24,14 @@ test("pi-web entry priority: explicit > env > repo > PATH > global prefixes", ()
   assert.throws(() => resolvePiWebCli({ explicit: "/e/missing.js", exists: () => false }), /not found/);
   assert.equal(resolvePiWebCli({ env: { PI_WEB_CLI: "/v/pi.js" }, repoRoot: "/r", find, exists }).source, "env");
   assert.equal(resolvePiWebCli({ env: {}, repoRoot: "/r", find, exists }).source, "repo");
-  assert.equal(resolvePiWebCli({ env: {}, repoRoot: "/none", find, exists: (p) => p !== "/none/bin/pi-web.js" }).source, "path");
+  assert.equal(resolvePiWebCli({ env: {}, repoRoot: "/none", find, exists: (p) => p !== join("/none", "bin", "pi-web.js") }).source, "path");
   assert.equal(resolvePiWebCli({ env: {}, find: () => null, exists, extraDirs: ["/g/bin"] }).source, "global");
   assert.equal(resolvePiWebCli({ env: {}, find: () => null, exists: () => false }), null);
 });
 
 test("global bin locations follow the package managers", async () => {
-  assert.equal(bunGlobalBin({ env: { BUN_INSTALL: "/opt/bun" } }), "/opt/bun/bin");
-  assert.equal(await npmGlobalBin({ platform: "linux", run: async () => ({ code: 0, stdout: "/usr/local\n" }) }), "/usr/local/bin");
+  assert.equal(bunGlobalBin({ env: { BUN_INSTALL: "/opt/bun" } }), join("/opt/bun", "bin"));
+  assert.equal(await npmGlobalBin({ platform: "linux", run: async () => ({ code: 0, stdout: "/usr/local\n" }) }), join("/usr/local", "bin"));
   assert.equal(await npmGlobalBin({ platform: "win32", run: async () => ({ code: 0, stdout: "C:\\npm\n" }) }), "C:\\npm");
   assert.equal(await npmGlobalBin({ run: async () => ({ code: 1 }) }), null);
 });

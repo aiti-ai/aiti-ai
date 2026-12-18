@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { join } from "node:path";
 import { findOnPath, resolveRuntime, serverStartArgv, serverStopArgv, effectiveRuntime } from "../src/runtime.mjs";
 
 const env = { PATH: ["/usr/local/bin", "/usr/bin"].join(process.platform === "win32" ? ";" : ":") };
@@ -9,8 +10,8 @@ function finder(found) {
 }
 
 test("findOnPath tries PATH entries in order", () => {
-  const hit = findOnPath("bun", { env, platform: "linux", exists: (p) => p === "/usr/bin/bun" });
-  assert.equal(hit, "/usr/bin/bun");
+  const hit = findOnPath("bun", { env, platform: "linux", exists: (p) => p === join("/usr/bin", "bun") });
+  assert.equal(hit, join("/usr/bin", "bun"));
 });
 
 test("auto prefers bun and falls back to node", () => {
