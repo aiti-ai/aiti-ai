@@ -1325,7 +1325,13 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         // the creation request, so the host applies it before the first spawn.
         const status = await fetch(api("/api/extensions/aiti-ui-env/status"), { cache: "no-store" })
           .then((r) => r.json()).catch(() => null);
-        const ok = status?.multiDisplay?.supported === true;
+        // Same capability check as the in-session branch: Windows lists
+        // monitors and stages `win:<n>`, Linux lists X11 screens.
+        const winMode = status?.multiDisplay?.capabilities?.monitors === true;
+        setWinMode(winMode);
+        const ok = winMode
+          ? status?.multiDisplay?.capabilities?.monitorBinding === true
+          : status?.multiDisplay?.supported === true;
         setSupported(ok);
         if (!ok) return;
         setDisplays(Array.isArray(status?.displays) ? status.displays : []);
@@ -1471,12 +1477,12 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
                     <span>{t("跟随默认")}</span>
                     {current === "default" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                   </button>
-                  <button onClick={() => void choose("sys")} disabled={busy || !desktopAvailable}
+                  {!winMode ? <button onClick={() => void choose("sys")} disabled={busy || !desktopAvailable}
                     title={desktopAvailable ? "" : t("系统桌面不可用")}
                     style={{ ...row(current === "sys"), opacity: desktopAvailable ? 1 : 0.45 }}>
                     <span>{t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "")}</span>
                     {current === "sys" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
-                  </button>
+                  </button> : null}
                   {displays.map((d: any) => {
                     const value = winMode ? (`win:${d.num}` as const) : Number(d.num);
                     const selected = current === value;
