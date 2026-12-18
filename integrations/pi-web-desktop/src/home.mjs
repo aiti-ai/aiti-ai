@@ -76,6 +76,7 @@ export async function runHome(options, {
     closing = resolve;
   });
   lifecycle?.onShutdown?.(() => closing());
+  lifecycle?.onShutdown?.(() => emit({ t: "closing" }));
 
   const openInstance = async (entry) => {
     let url = instanceUrl(entry);

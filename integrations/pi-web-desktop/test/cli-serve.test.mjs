@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "../src/cli.mjs";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -63,4 +65,36 @@ test("--serve start -> status -> stop through the CLI", async (t) => {
   // Nothing is left to stop: the second stop must say so with its exit code.
   assert.equal(await run(["--serve", "stop", ...common]), 1);
   assert.equal(readFileSync(join(dir, "servers.json"), "utf8").includes(String(port)), false);
+});
+
+test("--home is one window per title: a second run hands off and exits 0", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-web-home-"));
+  const previous = process.env.PI_WEB_DESKTOP_STATE_DIR;
+  process.env.PI_WEB_DESKTOP_STATE_DIR = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_WEB_DESKTOP_STATE_DIR;
+    else process.env.PI_WEB_DESKTOP_STATE_DIR = previous;
+  });
+  const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "pi-web-desktop.mjs");
+  const first = spawn(process.execPath, [bin, "--home"], { stdio: ["ignore", "pipe", "pipe"] });
+  const lines = [];
+  const seen = new Promise((resolve) => {
+    createInterface({ input: first.stdout }).on("line", (line) => {
+      lines.push(line);
+      if (/"t":"launcher"/.test(line)) resolve();
+    });
+  });
+  t.after(() => first.kill("SIGKILL"));
+  await seen;
+  assert.match(lines.join("\n"), /"t":"launcher"/);
+  // The second run finds the slot taken: it hands "show" over and returns 0.
+  const errors = [];
+  const original = console.error;
+  console.error = (line) => errors.push(String(line));
+  try {
+    assert.equal(await run(["--home"]), 0);
+  } finally {
+    console.error = original;
+  }
+  assert.match(errors.join("\n"), /already open/);
 });

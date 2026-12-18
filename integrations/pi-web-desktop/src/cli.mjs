@@ -434,13 +434,38 @@ export async function run(argv, { log = console.log } = {}) {
 
   if (options.home) {
     log(`[home] ${process.pid}`);
-    return runHome(options, {
-      stateDir,
-      stateFile,
-      lifecycle,
-      log,
-      identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
-    });
+    // The home window is also one window per title: a second icon click hands
+    // "show" to the open one (the shell shows its window) and exits; the shell
+    // that started this launcher closes itself when the launcher exits 0
+    // without a URL.
+    const title = options.title ?? DEFAULT_TITLE;
+    let instance = null;
+    if (bool(options, "singleInstance", true)) {
+      instance = await acquireInstance({
+        key: title,
+        stateDir,
+        onCommand: (message) => {
+          if (message && message.cmd === "show") process.stdout.write(`${JSON.stringify({ t: "show" })}\n`);
+        },
+        log: (line) => console.error(`pi-web-desktop: ${line}`),
+      });
+      if (!instance.owned) {
+        await instance.handOff({ cmd: "show" });
+        console.error(`pi-web-desktop: launcher window "${title}" is already open; showing it`);
+        return 0;
+      }
+    }
+    try {
+      return await runHome(options, {
+        stateDir,
+        stateFile,
+        lifecycle,
+        log,
+        identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
+      });
+    } finally {
+      if (instance) await instance.release();
+    }
   }
 
   const serveMode = String(options.serve ?? "auto").toLowerCase();
