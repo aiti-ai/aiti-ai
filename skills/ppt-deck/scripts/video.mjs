@@ -18,7 +18,7 @@
  *        [--project-name N] [--voice zh-CN-XiaoxiaoNeural] [--json]
  *
  * --vs-api defaults to http://127.0.0.1:30142/dev/api/extensions/aiti-video-studio
- * --vs-cli is auto-detected from AITI_VIDEO_STUDIO_CLI or common checkout paths.
+ * --vs-cli is auto-detected from AITI_VIDEO_STUDIO_CLI or the running extension's /cli-info endpoint.
  */
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -43,28 +43,21 @@ const vsApi = String(args["vs-api"] || "http://127.0.0.1:30142/dev/api/extension
 const voice = String(args.voice || "");
 const projectName = String(args["project-name"] || `ppt-${path.basename(deck).replace(/\.ppt\.html$/i, "")}-${Date.now()}`);
 
-function findVsCli() {
-  const home = os.homedir();
-  const legacyWorkspaces = (() => {
-    try {
-      return readdirSync(join(home, "workspace"), { withFileTypes: false })
-        .map((d) => path.join(home, "workspace", d, "pi-web-ext", "aiti-video-studio", "cli", "aiti-video-studio.mjs"));
-    } catch {
-      return [];
-    }
-  })();
-  const candidates = [
-    process.env.AITI_VIDEO_STUDIO_CLI,
-    path.join(process.cwd(), "pi-web-ext/aiti-video-studio/cli/aiti-video-studio.mjs"),
-    ...legacyWorkspaces,
-    path.join(home, "workspace/aiti-ai/extensions/aiti-video-studio/cli/aiti-video-studio.mjs"),
-  ].filter(Boolean);
-  for (const c of candidates) if (existsSync(c)) return c;
-  return null;
+async function resolveVsCli(vsApi) {
+  if (process.env.AITI_VIDEO_STUDIO_CLI) return process.env.AITI_VIDEO_STUDIO_CLI;
+  // The running Video Studio extension self-describes its CLI (works wherever it is deployed).
+  try {
+    const res = await fetch(vsApi.replace(/\/+$/, "") + "/cli-info", { cache: "no-store" });
+    const data = await res.json().catch(() => null);
+    if (data && data.ok && data.cli && existsSync(data.cli)) return data.cli;
+  } catch {
+    // api unreachable → reported by the caller
+  }
+  return "";
 }
-const vsCli = String(args["vs-cli"] || findVsCli() || "");
+const vsCli = String(args["vs-cli"] || await resolveVsCli(vsApi) || "");
 if (!vsCli || !existsSync(vsCli)) {
-  console.error("Video Studio CLI not found. Set AITI_VIDEO_STUDIO_CLI or --vs-cli <cli/aiti-video-studio.mjs>.");
+  console.error("Video Studio CLI not found. Start the aiti-video-studio extension (its /cli-info endpoint locates the CLI), or set AITI_VIDEO_STUDIO_CLI / --vs-cli <aiti-video-studio.mjs>.");
   process.exit(2);
 }
 
