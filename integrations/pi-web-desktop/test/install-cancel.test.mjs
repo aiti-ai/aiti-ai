@@ -118,3 +118,22 @@ test("runCommand forwards an explicit verbatim flag and wraps a .cmd shim in cmd
   await runCommand("/bin/true", [], { spawnFn: fake });
   assert.equal(seen[1].options.windowsVerbatimArguments, false);
 });
+
+test("install progress mirrors each attempt for the status window", async () => {
+  const phases = [];
+  await assert.rejects(
+    installPiWeb({
+      manager: "npm",
+      retries: 2,
+      run: async () => ({ code: 1, stderr: "boom" }),
+      sleepFn: async () => {},
+      log: () => {},
+      onProgress: (patch) => phases.push(patch.phase),
+    }),
+    /failed after 2 attempt/,
+  );
+  assert.deepEqual(phases, ["installing", "retrying", "installing", "failed"]);
+  const ok = [];
+  await installPiWeb({ manager: "npm", run: async () => ({ code: 0 }), sleepFn: async () => {}, log: () => {}, onProgress: (patch) => ok.push(patch.phase) });
+  assert.deepEqual(ok, ["installing", "done"]);
+});

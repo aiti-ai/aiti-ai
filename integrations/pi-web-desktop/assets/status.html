@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-web</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1b1f24; --muted: #5b6470; --bg: #f6f7f9; --card: #ffffff; --line: #e3e6ea; --accent: #2563eb; --danger: #b42318; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e6e8eb; --muted: #9aa3ad; --bg: #14181d; --card: #1d2228; --line: #2c333b; --accent: #60a5fa; --danger: #f87171; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; color: var(--fg); background: var(--bg); display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  main { width: min(560px, 92vw); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 28px 28px 22px; box-shadow: 0 10px 30px rgba(0,0,0,.08); }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p { margin: 0 0 14px; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 1s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .done .spin, .cancelled .spin, .failed .spin { animation: none; border-color: var(--accent); border-top-color: var(--accent); }
+  pre { margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; background: rgba(127,127,127,.08); border: 1px solid var(--line); font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 150px; overflow: auto; color: var(--muted); }
+  pre:empty { display: none; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.danger { color: var(--danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="card">
+  <div class="row">
+    <div class="spin" aria-hidden="true"></div>
+    <div>
+      <h1 id="title">正在安装 pi-web</h1>
+      <p id="message">第一次启动需要安装 pi-web，通常一两分钟。</p>
+    </div>
+  </div>
+  <pre id="tail" aria-live="polite"></pre>
+  <div class="actions">
+    <button id="cancel" class="danger" type="button">取消</button>
+    <button id="close" class="primary" type="button" hidden>关闭</button>
+  </div>
+</main>
+<script>
+(function () {
+  var zh = (navigator.language || "").toLowerCase().indexOf("zh") === 0;
+  var t = zh ? {
+    title: "正在安装 pi-web", message: "第一次启动需要安装 pi-web，通常一两分钟。",
+    retry: function (n, s) { return "第 " + n + " 次尝试失败，" + s + " 秒后重试。"; },
+    done: "安装完成，正在启动…", doneMsg: "马上打开 pi-web。", cancelled: "已取消", cancelledMsg: "安装已取消，窗口即将关闭。",
+    cancel: "取消", close: "关闭", offline: "与安装器的连接中断，窗口即将关闭。"
+  } : {
+    title: "Installing pi-web", message: "The first start installs pi-web; this usually takes a minute or two.",
+    retry: function (n, s) { return "Attempt " + n + " failed; retrying in " + s + " s."; },
+    done: "Installed, starting…", doneMsg: "pi-web is about to open.", cancelled: "Cancelled", cancelledMsg: "The install was cancelled; this window closes shortly.",
+    cancel: "Cancel", close: "Close", offline: "Lost the connection to the installer; this window closes shortly."
+  };
+  var card = document.getElementById("card"), title = document.getElementById("title"), message = document.getElementById("message");
+  var tail = document.getElementById("tail"), cancel = document.getElementById("cancel"), close = document.getElementById("close");
+  var finished = false;
+  cancel.textContent = t.cancel; close.textContent = t.close;
+  function render(s) {
+    card.className = s.phase || "";
+    if (s.phase === "done") { title.textContent = t.done; message.textContent = t.doneMsg; }
+    else if (s.phase === "cancelled") { title.textContent = t.cancelled; message.textContent = t.cancelledMsg; }
+    else if (s.phase === "retrying") { title.textContent = t.title; message.textContent = t.retry(s.attempt, Math.round((s.delayMs || 0) / 1000)); }
+    else if (s.phase === "installing") { title.textContent = t.title; message.textContent = t.attempt > 1 ? t.retry(s.attempt - 1, 0).replace(/, 0 秒后重试。|; retrying in 0 s\./, "") : s.message || t.message; }
+    else if (s.message) { message.textContent = s.message; }
+    if (s.tail) tail.textContent = s.tail;
+    var busy = s.phase !== "done" && s.phase !== "cancelled";
+    cancel.hidden = !busy; close.hidden = busy;
+  }
+  cancel.addEventListener("click", function () {
+    cancel.disabled = true;
+    fetch("cancel", { method: "POST" }).catch(function () {});
+  });
+  close.addEventListener("click", function () { window.close(); });
+  var source = new EventSource("events");
+  source.onmessage = function (event) {
+    try { render(JSON.parse(event.data)); } catch (e) {}
+  };
+  source.onerror = function () {
+    if (finished) return;
+    finished = true;
+    title.textContent = t.title; message.textContent = t.offline; card.className = "cancelled";
+    cancel.hidden = true; close.hidden = false;
+  };
+})();
+</script>
+</body>
+</html>

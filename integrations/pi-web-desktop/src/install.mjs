@@ -226,27 +226,42 @@ export async function installPiWeb({
   sleepFn = sleep,
   log = console.log,
   signal,
+  onProgress = () => {},
   backoffMs = (attempt) => Math.min(60_000, 1_000 * 2 ** Math.min(attempt - 1, 6)),
 } = {}) {
   const { cmd, args } = installCommand(manager, { registry, prefix });
   for (let attempt = 1; ; attempt += 1) {
-    if (signal?.aborted) throw new Error("pi-web install cancelled");
+    if (signal?.aborted) {
+      onProgress({ phase: "cancelled", attempt: attempt - 1 });
+      throw new Error("pi-web install cancelled");
+    }
+    // The status window mirrors each attempt: installing → retrying (with the
+    // next delay) → done | failed | cancelled.
+    onProgress({ phase: "installing", attempt, delayMs: 0, tail: "", message: `${cmd} ${args.join(" ")}` });
 
     log(`[install] attempt ${attempt}: ${cmd} ${args.join(" ")}`);
     const result = await run(cmd, args);
     if (result.code === 0) {
       log("[install] pi-web installed");
+      onProgress({ phase: "done", attempt, delayMs: 0, tail: "" });
       return { attempts: attempt };
     }
     const tail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-3).join("\n");
     if (tail) log(`[install] output: ${tail}`);
-    if (attempt >= retries) throw new Error(`pi-web install failed after ${attempt} attempt(s) (exit ${result.code})`);
+    if (attempt >= retries) {
+      onProgress({ phase: "failed", attempt, delayMs: 0, tail });
+      throw new Error(`pi-web install failed after ${attempt} attempt(s) (exit ${result.code})`);
+    }
     const delay = backoffMs(attempt);
     log(`[install] failed (exit ${result.code}); retrying in ${Math.round(delay / 1000)}s`);
+    onProgress({ phase: "retrying", attempt, delayMs: delay, tail });
     try {
       await sleepFn(delay, undefined, { signal });
     } catch (error) {
-      if (signal?.aborted) throw new Error("pi-web install cancelled");
+      if (signal?.aborted) {
+        onProgress({ phase: "cancelled", attempt });
+        throw new Error("pi-web install cancelled");
+      }
       throw error;
     }
   }

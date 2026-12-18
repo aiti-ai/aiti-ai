@@ -43,6 +43,7 @@ import {
 } from "./install.mjs";
 import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus } from "./server.mjs";
 import { serverEnvironment } from "./server-env.mjs";
+import { openStatusWindow } from "./status-window.mjs";
 import { acquireInstance } from "./single-instance.mjs";
 import { autostartPath, autostartContent, installAutostart, uninstallAutostart, autostartStatus } from "./autostart.mjs";
 
@@ -93,7 +94,8 @@ Service (local pi-web):
                            PATH > global install)
   --install <mode>         auto (default) | never | force   install pi-web when missing
   --install-registry <u>   registry for that install (default: npm/bun config)
-  --install-retry <n|forever>  retry a failed install (default forever; Ctrl-C cancels)
+  --install-retry <n|forever>  retry a failed install (default forever; cancel from the
+                           status window or with Ctrl-C)
   --log <path>             server log (default <state dir>/logs/pi-web-<port>.log)
   --stop-on-exit           stop the server this run started when the window exits
   --no-window              service action only, do not open the window
@@ -318,8 +320,30 @@ function abortableWait(signal) {
     });
 }
 
+/** The first-run install gets a small window with progress and a Cancel button
+ * (unless --no-window or no shell binary is available). */
+async function openInstallStatus(options, { abort, log }) {
+  const binary = await resolveWidgetBinary({ explicit: options.widgetBin, verbose: options.verbose });
+  if (!binary) return null;
+  try {
+    return await openStatusWindow({
+      binary,
+      icon: defaultIconPath(),
+      title: "pi-web-desktop-setup",
+      log,
+      onCancel: (how) => {
+        log(`[install] cancelled (${how})`);
+        abort();
+      },
+    });
+  } catch (error) {
+    log(`[install] status window unavailable: ${error.message}`);
+    return null;
+  }
+}
+
 /** Start (or attach to) the local server, installing pi-web first if needed. */
-async function startLocalServer(options, { port, stateFile, signal, log = console.log }) {
+async function startLocalServer(options, { port, stateFile, signal, abort = () => {}, log = console.log }) {
   const installMode = String(options.install ?? "auto").toLowerCase();
   if (!["auto", "never", "force"].includes(installMode)) throw new Error(`--install expects auto, never or force (got ${options.install})`);
   let { cli, pathDirs } = await resolveCli(options);
@@ -333,14 +357,26 @@ async function startLocalServer(options, { port, stateFile, signal, log = consol
   }
   if (plan.action === "install") {
     log(`[install] pi-web not found; installing with ${plan.manager}`);
-    await installPiWeb({
-      manager: plan.manager,
-      registry: options.installRegistry,
-      prefix: await installPrefix(plan.manager),
-      retries: parseRetries(options.installRetry),
-      log,
-      signal,
-    });
+    const view = options.noWindow ? null : await openInstallStatus(options, { abort, log });
+    try {
+      await installPiWeb({
+        manager: plan.manager,
+        registry: options.installRegistry,
+        prefix: await installPrefix(plan.manager),
+        retries: parseRetries(options.installRetry),
+        log,
+        signal,
+        onProgress: view ? (patch) => view.update(patch) : undefined,
+      });
+      if (view) await view.close();
+    } catch (error) {
+      if (view) {
+        view.update({ phase: /cancelled/.test(error.message) ? "cancelled" : "failed", tail: String(error.message) });
+        await sleep(1500);
+        await view.close();
+      }
+      throw error;
+    }
     ({ cli, pathDirs } = await resolveCli(options));
     if (!cli) throw new Error("installation finished but pi-web is still not resolvable (check the install log and PATH)");
   }
@@ -423,6 +459,7 @@ function createLifecycle() {
   const hooks = [];
   return {
     signal: controller.signal,
+    abort: (reason) => controller.abort(reason),
     onShutdown: (hook) => hooks.push(hook),
     shutdown: () => {
       controller.abort();
@@ -535,7 +572,7 @@ export async function run(argv) {
   let finalTarget = reached;
   let started = null;
   if (!finalTarget && canStart) {
-    started = await startLocalServer(options, { port, stateFile, signal: lifecycle.signal });
+    started = await startLocalServer(options, { port, stateFile, signal: lifecycle.signal, abort: lifecycle.abort });
     finalTarget = { profile: "desktop", url: started.url, allowRemote: false };
   } else if (!finalTarget) {
     // Waiting for an instance we did not start: a foreign listener must not count.
