@@ -91,7 +91,8 @@ for (const name of LAUNCHER_FILES) {
 }
 execFileSync("chmod", ["755", join(LIB, "bin", "pi-web-desktop.mjs")]);
 symlinkSync("../lib/pi-web-desktop/bin/pi-web-desktop.mjs", join(staging, "usr", "bin", "pi-web-desktop"));
-cpSync(ICON, join(LIB, "assets", "icon-512.png"));
+// The whole assets dir: the window icon and the first-run install status page.
+cpSync(join(LAUNCHER, "assets"), join(LIB, "assets"), { recursive: true });
 
 // The shell binary keeps its own name so the window's WM_CLASS matches the
 // menu entry's StartupWMClass.
