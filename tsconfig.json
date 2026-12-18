@@ -114,6 +114,7 @@
     "extensions",
     "packages",
     "pi-plugins",
-    "integrations"
+    "integrations",
+    "aiti-ai-worktrees"
   ]
 }
