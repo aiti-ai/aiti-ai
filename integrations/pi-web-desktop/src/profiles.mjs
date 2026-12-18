@@ -110,7 +110,7 @@ function requestOnce(target, timeoutMs) {
  * Attach decisions use it so the shell never hands its loopback capabilities to
  * an unrelated process that squats on a port. The startup wait stays TCP-level
  * because a cold dev server accepts connections long before its first response. */
-export async function probePiWeb(url, { timeoutMs = 1500, tcp = probePort, request = requestOnce } = {}) {
+export async function probePiWeb(url, { timeoutMs = 2500, tcp = probePort, request = requestOnce } = {}) {
   if (!(await tcp(url))) return "down";
   let ping;
   try {
