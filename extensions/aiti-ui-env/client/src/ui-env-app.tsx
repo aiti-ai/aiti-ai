@@ -924,7 +924,7 @@ function renderUiEnvDialog(face?: string) {
                       <span style={{ fontSize: 10.5, color: C.muted }}>{item.label || item.display}</span>
                       {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
                       <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
-                        <button style={btn()} disabled={busy} onClick={() => void shareVnc({ mode: "monitor", monitor: Number(item.num) })}>{t("只看此屏")}</button>
+                        <button style={btn()} disabled={busy} onClick={() => void openPoolVnc(Number(item.num))}>{t("打开 VNC")}</button>
                         {item.virtual ? <button style={{ ...btn(), color: C.bad }} disabled={busy} onClick={() => void stopPoolDisplay(Number(item.num), true)}>{t("停用")}</button> : null}
                       </span>
                     </div>

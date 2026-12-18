@@ -2638,10 +2638,22 @@ export async function vncCreate(id: string | undefined, displayNum = envDisplayN
     let rfbPort = isSys ? opts.sysPort! : 0;
     let webPort = 0;
     let noVncDir: string;
+    let winRfbPid: number | null = null;
     if (!isSys) {
       if (IS_WIN) {
-        rfbPort = envNumber("UI_ENV_VNC_PORT", 5900);
-        await win.winVncEnsure(configDir); // 幂等：杀旧写 ini（随机密码）起新，pid 文件记录
+        // One RFB server per monitor on its own random port (the Windows
+        // equivalent of one x11vnc per Xvfb screen): ffmpeg captures the
+        // monitor rectangle and lib/win-vnc.mjs speaks RFB; the bridge below
+        // serves noVNC on the matching web port.
+        const mon = await winDisplay.winMonitorByIndex(cachePath(), displayNum, true);
+        if (!mon) throw new Error(`monitor ${displayNum} not found`);
+        rfbPort = await pickFreePort(5901, 5999);
+        const serverScript = cachePath("win-vnc.mjs"); // deploy copies it next to vnc-bridge.mjs
+        winRfbPid = await safeSpawnBin("node", [
+          serverScript, "--port", String(rfbPort),
+          "--x", String(mon.rect.x), "--y", String(mon.rect.y), "--w", String(mon.rect.w), "--h", String(mon.rect.h),
+          "--name", `Monitor #${mon.index} ${mon.resolution}`,
+        ]);
       } else {
         if (!findSocket(displayNum)) await ensureHeadless({ num: displayNum });
         // 随机 RFB 端口（5901-5999，避开 5900 gdm/桌面 x11vnc；portListening 防撞车）。
@@ -2674,9 +2686,8 @@ export async function vncCreate(id: string | undefined, displayNum = envDisplayN
       }
     }
     if (!isSys && IS_WIN) {
-      // 自管 winvnc 的 pid 进实例（复用 x11vncPid 字段）；起失败留给 probeHeadless 报告
-      const selfPid = win.winVncSelfPid(configDir);
-      if (selfPid) inst.x11vncPid = selfPid;
+      // Per-monitor RFB server pid (reuses the x11vncPid field so stop paths work).
+      if (winRfbPid) inst.x11vncPid = winRfbPid;
     }
     // vnc-bridge（认证固化协议：cookie 会话；token 经 env 不落 URL/命令行）。
     // Windows/自管 winvnc：密码写在 ultravnc.ini 里由 VNC server 自己认证；桥**不做任何
