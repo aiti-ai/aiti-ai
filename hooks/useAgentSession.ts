@@ -5,8 +5,9 @@
 // lib/agent-session-wrapper.ts 先例：上游抽出的文件留在树里、无 import 方、无害），
 // 上游语义变更逐处内联移植。#1965 typing：AgentWireEvent（lib/agent-events.ts，
 // SDK 派生）在下方以本地联合类型扩展 fork 服务端自有事件（lib/rpc-manager.ts）。
-// Since 2026-12-18 useNoticeQueue is adopted (hooks/useNoticeQueue.ts); the other three
-// stay inline for now.
+// Since 2026-12-18 useNoticeQueue is adopted (hooks/useNoticeQueue.ts); useSessionEventStream
+// followed the same day, and useExtensionUi (hooks/useExtensionUi.ts) is adopted with its
+// web-card surface (ADR 0008). useSessionModels stays inline for now.
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useReducer } from "react";
 import { useNoticeQueue } from "@/hooks/useNoticeQueue";
 import { apiUrl } from "@/lib/base-path";
@@ -16,7 +17,6 @@ import type {
   AgentMessage,
   BlockingExtensionUiRequest,
   ExtensionStatusItem,
-  ExtensionUiRequest,
   ExtensionWidgetItem,
   SessionInfo,
   SessionTreeNode,
@@ -45,6 +45,7 @@ import { getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restor
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
+import { useExtensionUi, type ExtensionUiCustomRequest, type ExtensionUiDialogRequest } from "@/hooks/useExtensionUi";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
@@ -68,21 +69,13 @@ import { isNestedToolExecutionEvent, isSystemMessageEvent, toolResultFromExecuti
 import { runStatePhase, type RunningToolInfo } from "@/lib/chat-phase-label";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
-import { createShownNotices, extensionErrorMessage } from "@/lib/startup-issues";
-import { updateExtensionWidgets } from "@/lib/extension-widgets";
+import { extensionErrorMessage } from "@/lib/startup-issues";
 import { bareMcpOpensSettings } from "@/lib/mcp-command";
 import { copyText } from "@/lib/clipboard";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import { withTranscriptNotices } from "@/lib/transcript-notices";
 import { applyToolClockEvent, endedToolClocks, NO_TOOL_CLOCKS, withoutToolClock, type ToolClocks } from "@/lib/tool-clock";
 import { restartStuckSession } from "@/lib/session-restart";
-import {
-  enqueueExtensionUiRequest,
-  isPanelWebCardRequest,
-  removeExtensionUiRequest,
-  retainExtensionUiRequests,
-  upsertExtensionUiRequest,
-} from "@/lib/extension-ui-queue";
 import {
   shouldShowScrollToLatest,
   STEP_FOLLOW_TOP_OFFSET,
@@ -252,11 +245,6 @@ type AgentStateResponse = {
   runningTools?: RunningToolInfo[];
 };
 
-/** A footer's or header's lines as received: anything but a list of strings is no component. */
-function frameLines(value: unknown): string[] | null {
-  return Array.isArray(value) && value.every((line) => typeof line === "string") ? value : null;
-}
-
 /** Session "busy" decision (server-authoritative criteria first): used uniformly by open-session adoption / reconciliation / the guard poll.
  *  isRunning covers busy states beyond isStreaming (manual compaction, promptRunning, etc.);
  *  falls back to the original three flags when older servers lack the field — never misreads idle because a field is missing. */
@@ -325,8 +313,6 @@ function countUserMessages(messages: readonly AgentMessage[], key: string): numb
   ), 0);
 }
 
-type ExtensionUiDialogRequest = Extract<ExtensionUiRequest, { method: "select" | "confirm" | "input" | "editor" }>;
-type ExtensionUiCustomRequest = Extract<ExtensionUiRequest, { method: "custom" }>;
 import type { NoticeItem, NoticeType } from "@/lib/notice-queue";
 export type { NoticeItem, NoticeType };
 
@@ -558,9 +544,6 @@ const SESSION_LOAD_RETRY_DELAY_MS = 3_000;
 export { peekPageId };
 // Retry temporary model-list failures without requiring a page refresh.
 const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
-// A session's startup issues come with every stream it opens (lib/rpc-manager.ts): this page
-// shows each once, through reconnects and returns to the session.
-const isFirstNoticeShowing = createShownNotices();
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -932,12 +915,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [slashCommandsLoading, setSlashCommandsLoading] = useState(false);
   const { notices: noticeItems, addNotice, dismissNotice, setNoticePaused } = useNoticeQueue();
   const [sessionStatsOverride, setSessionStatsOverride] = useState<SessionStatsInfo | null>(null);
-  // Queued extension dialogs/custom panels by request id (upstream): the head
-  // of each queue renders; the derived singles keep the fork's return contract.
-  // Backend-session interaction primitives (permission / interaction /
-  // provider-headers) stay last-write-wins — a backend surfaces one at a time.
-  const [extensionDialogs, setExtensionDialogs] = useState<ExtensionUiDialogRequest[]>([]);
-  const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
+  // Dialogs/custom panels, web cards and the statuses/widgets around the composer are
+  // owned by useExtensionUi (called after sessionIdRef below). Backend-session interaction
+  // primitives (permission / interaction / provider-headers) stay last-write-wins here —
+  // a backend surfaces one at a time.
   /** Backend session interaction-primitive request (interaction_request event;
    * one at a time, later arrivals overwrite earlier ones).
    * plan_approval = plan-approval card (zcode ExitPlanMode); ask_user =
@@ -974,14 +955,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     reason: "model-request" | "captcha-retry";
     captchaConfig: { sceneId: string; prefix: string; region: string };
   } | null>(null);
-  const [extensionStatuses, setExtensionStatuses] = useState<ExtensionStatusItem[]>([]);
-  const [extensionWidgets, setExtensionWidgets] = useState<ExtensionWidgetItem[]>([]);
-  const [extensionFooter, setExtensionFooter] = useState<string[] | null>(null);
-  const [extensionHeader, setExtensionHeader] = useState<string[] | null>(null);
-  // Claimed custom requests whose web card gave up (ADR 0008): the extension's panel shows them.
-  const [webCardFallbacks, setWebCardFallbacks] = useState<ReadonlySet<string>>(() => new Set());
-  // Bumped when the event stream (re)connects: the session's runtime, and so its cards, may be new.
-  const [webCardsRevision, setWebCardsRevision] = useState(0);
   // The id commands go to, as state: a fresh composer's session has one before the page's
   // `session` does (its first prompt may still be out, held by a command's custom UI) (#1678).
   const [commandSessionId, setCommandSessionId] = useState<string | null>(session?.id ?? null);
@@ -1075,11 +1048,52 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const isCompactingRef = useRef(false);
   const extensionUiCountRef = useRef(0);
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
-  // [merge 2026-12] Upstream's useExtensionUi hook call is not adopted (inline implementation
-  // kept, see header note); its web-card surface (ADR 0008) is ported inline below:
-  // handleExtensionUiRequest / removeExtensionDialog / extensionUiConnected /
-  // dropExtensionUiRequests / applyExtensionDisplays / answerWebCard / messageWebCard /
-  // fallBackWebCard and the panel/waiting/longLived memos.
+  // A closed custom panel leaves the running-tools phase: a state snapshot may have added it
+  // there (get_state.runningTools counts pending cards), and only the close event takes it out.
+  const onCustomUiClosed = useCallback((id: string) => {
+    setAgentPhase((prev) => {
+      if (prev?.kind !== "running_tools") return prev;
+      const tools = prev.tools.filter((tool) => tool.id !== id);
+      if (tools.length === prev.tools.length) return prev;
+      return tools.length > 0 ? { kind: "running_tools", tools } : { kind: "waiting_model" };
+    });
+  }, []);
+  // What the page's extensions show and how their requests are answered (upstream 0.21.0
+  // split, adopted): dialogs/custom panels by request id, web cards (ADR 0008), statuses,
+  // widgets, footer/header. Fork extras ride along as options/returns (see the hook).
+  const {
+    openExtensionUiCount,
+    extensionDialog,
+    waitingExtensionDialogCount,
+    extensionCustomUi,
+    waitingExtensionCustomUiCount,
+    waitingCustomUis,
+    longLivedCustomUis,
+    extensionStatuses,
+    extensionWidgets,
+    extensionFooter,
+    extensionHeader,
+    webCardWaits,
+    webCardSources,
+    webCardFallbacks,
+    webCardsRevision,
+    handleExtensionUiRequest,
+    removeExtensionDialog,
+    extensionUiConnected,
+    dropExtensionUiRequests,
+    applyExtensionDisplays,
+    sendExtensionCustomInput,
+    resizeExtensionCustomUi,
+    answerWebCard,
+    messageWebCard,
+    fallBackWebCard,
+  } = useExtensionUi({
+    sessionIdRef,
+    addNotice,
+    onAttentionNeeded,
+    chatInputRef: opts.chatInputRef,
+    onCustomUiClosed,
+  });
   const endedSessionRef = useRef<string | null>(null);
 
   // Manual backend-usage re-fetch (§4-A7): clears the asked marker so the
@@ -1286,7 +1300,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   hasEarlierMessagesRef.current = hasEarlierMessages;
   earlierTurnCountRef.current = earlierTurnCount;
   isCompactingRef.current = isCompacting;
-  extensionUiCountRef.current = extensionDialogs.length + extensionCustomUis.length;
+  extensionUiCountRef.current = openExtensionUiCount;
 
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
   const existingSessionId = session?.id;
@@ -1810,10 +1824,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             }
           }
           if (liveState.systemPrompt !== undefined) setSystemPrompt(liveState.systemPrompt ?? null);
-          if (liveState.extensionStatuses !== undefined) setExtensionStatuses(liveState.extensionStatuses ?? []);
-          if (liveState.extensionWidgets !== undefined) setExtensionWidgets(liveState.extensionWidgets ?? []);
-          if (liveState.extensionFooter !== undefined) setExtensionFooter(frameLines(liveState.extensionFooter));
-          if (liveState.extensionHeader !== undefined) setExtensionHeader(frameLines(liveState.extensionHeader));
+          applyExtensionDisplays(liveState);
           // Rev-guarded snapshot (fork): a late/stale snapshot must never roll
           // the live queue back — applyQueuedSnapshot only moves rev forward.
           if (liveState.queuedMessages !== undefined) applyQueuedSnapshot(liveState.queuedMessages);
@@ -1854,7 +1865,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return flight;
-  }, [applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, setToolPresetState, syncLiveModel]);
+  }, [applyExtensionDisplays, applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, setToolPresetState, syncLiveModel]);
 
   /** User-initiated refresh of the current session (2026-09-15): re-fetch the full messages + state (includeState)
    *  from the server. For scenarios where "a stopped session may have advanced externally" (the zcode desktop/CLI
@@ -2165,8 +2176,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // release permanently, reinstating the very connection-pool exhaustion #1283
   // fixes. Nothing is lost by letting go: on reattach the server replays its
   // pending UI requests and the client re-syncs via pendingExtensionUiIds.
+  // extensionDialog is the dialogs queue's head: null exactly when none waits.
   const eventStreamIdle = !agentRunning && !bashRunning && !isCompacting
-    && extensionDialogs.length === 0;
+    && extensionDialog === null;
   const {
     ensureEventsConnected,
     maintainEventsConnected,
@@ -2321,92 +2333,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return loaded ?? (known.length > 0 ? known : null);
   }, [requestSlashCommands]);
 
-  const sendExtensionCustomInput = useCallback(async (request: ExtensionUiCustomRequest, data: string) => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    try {
-      await sendAgentCommand(sid, {
-        type: "extension_ui_input",
-        id: request.id,
-        data,
-      });
-    } catch (e) {
-      console.error("Failed to send extension custom UI input:", e);
-    }
-  }, []);
-
-  /** The panel holds this many terminal columns: the component renders again to fit them. */
-  const resizeExtensionCustomUi = useCallback(async (requestId: string, columns: number) => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    try {
-      await sendAgentCommand(sid, {
-        type: "extension_ui_resize",
-        id: requestId,
-        columns,
-      });
-    } catch (e) {
-      console.error("Failed to resize extension custom UI:", e);
-    }
-  }, []);
-
-  // [merge 2026-12] Inline equivalents of upstream's useExtensionUi hook methods (the hook
-  // is not adopted; its web-card surface, ADR 0008, is ported inline onto the fork's state).
-  /** A dialog answered here, or closed by its extension (`extension_ui_closed`). */
-  const removeExtensionDialog = useCallback((id: string) => {
-    setExtensionDialogs((queue) => removeExtensionUiRequest(queue, id));
-  }, []);
-  /** The event stream (re)connected; `pendingIds` are the requests the server still holds. */
-  const extensionUiConnected = useCallback((pendingIds: readonly string[] | undefined) => {
-    setWebCardsRevision((revision) => revision + 1);
-    if (pendingIds) {
-      // The server replays what it still holds right after this event.
-      const pending = new Set(pendingIds);
-      setExtensionDialogs((queue) => retainExtensionUiRequests(queue, pending));
-      setExtensionCustomUis((queue) => retainExtensionUiRequests(queue, pending));
-    }
-  }, []);
-  /** The session's runtime was replaced: its requests will never close here. */
-  const dropExtensionUiRequests = useCallback(() => {
-    setExtensionDialogs([]);
-    setExtensionCustomUis([]);
-    setWebCardFallbacks(new Set());
-  }, []);
-  /** Shows the statuses, widgets, footer and header a session state carries (`[]` and `null` clear them). */
-  const applyExtensionDisplays = useCallback((state: {
-    extensionStatuses?: ExtensionStatusItem[] | null;
-    extensionWidgets?: ExtensionWidgetItem[] | null;
-    extensionFooter?: string[] | null;
-    extensionHeader?: string[] | null;
-  } | null | undefined) => {
-    if (state?.extensionStatuses !== undefined) setExtensionStatuses(state.extensionStatuses ?? []);
-    if (state?.extensionWidgets !== undefined) setExtensionWidgets(state.extensionWidgets ?? []);
-    if (state?.extensionFooter !== undefined) setExtensionFooter(frameLines(state.extensionFooter));
-    if (state?.extensionHeader !== undefined) setExtensionHeader(frameLines(state.extensionHeader));
-  }, []);
-  // A web card's `done(value)` or `cancel()` (ADR 0008): the server settles the claimed request.
-  const answerWebCard = useCallback(async (requestId: string, value: unknown) => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    try {
-      await sendAgentCommand(sid, { type: "custom_ui_result", id: requestId, value });
-    } catch (e) {
-      console.error("Failed to send web card answer:", e);
-    }
-  }, [sessionIdRef]);
-  // A command card's `send(message)`: the server hands it to the extension's `onMessage`.
-  const messageWebCard = useCallback(async (requestId: string, message: unknown) => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
-    try {
-      await sendAgentCommand(sid, { type: "custom_ui_message", id: requestId, message });
-    } catch (e) {
-      console.error("Failed to send web card message:", e);
-    }
-  }, [sessionIdRef]);
-  const fallBackWebCard = useCallback((requestId: string) => {
-    setWebCardFallbacks((previous) => previous.has(requestId) ? previous : new Set(previous).add(requestId));
-  }, []);
   const respondToExtensionUi = useCallback(async (
     request: ExtensionUiDialogRequest,
     response: { value: string } | { confirmed: boolean } | { cancelled: true },
@@ -2517,67 +2443,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   releaseUnconfirmedSendRef.current = releaseUnconfirmedSend;
 
 
-  const handleExtensionUiRequest = useCallback((request: ExtensionUiRequest) => {
-    if (isBlockingExtensionUiRequest(request)) onAttentionNeeded?.(request);
-
-    switch (request.method) {
-      case "select":
-      case "confirm":
-      case "input":
-      case "editor":
-        setExtensionDialogs((queue) => enqueueExtensionUiRequest(queue, request));
-        break;
-      case "notify": {
-        if (request.id && !isFirstNoticeShowing(request.id)) break;
-        // Upstream's notice shelf: a floating card over the chat that scrolls when the
-        // text is long, not a line in the transcript. Multi-line output (a command's
-        // list, a help text) becomes a floating window instead of a 5s toast.
-        const message = stripAnsi(request.message);
-        addNotice({
-          id: request.id,
-          message,
-          type: request.notifyType ?? "info",
-          sticky: message.includes("\n"),
-        });
-        break;
-      }
-      case "setStatus":
-        setExtensionStatuses((prev) => {
-          const rest = prev.filter((item) => item.key !== request.statusKey);
-          return request.statusText !== undefined
-            ? [...rest, { key: request.statusKey, text: request.statusText }]
-            : rest;
-        });
-        break;
-      case "setWidget":
-        setExtensionWidgets((prev) => updateExtensionWidgets(
-          prev,
-          request.widgetKey,
-          request.widgetLines,
-          request.widgetPlacement,
-        ));
-        break;
-      case "set_editor_text":
-        // pi's editor setText(): the draft is replaced (an empty text clears it).
-        opts.chatInputRef?.current?.setText(stripAnsi(request.text));
-        break;
-      case "custom":
-                setExtensionCustomUis((queue) => request.closed
-          ? removeExtensionUiRequest(queue, request.id)
-          : upsertExtensionUiRequest(queue, request));
-        if (request.closed) {
-          // A closed card is not running anymore: drop the phase entry a state snapshot may
-          // have added under this request id (get_state.runningTools counts pending cards).
-          setAgentPhase((prev) => {
-            if (prev?.kind !== "running_tools") return prev;
-            const tools = prev.tools.filter((tool) => tool.id !== request.id);
-            if (tools.length === prev.tools.length) return prev;
-            return tools.length > 0 ? { kind: "running_tools", tools } : { kind: "waiting_model" };
-          });
-        }
-        break;
-    }
-  }, [addNotice, onAttentionNeeded, opts.chatInputRef]);
 
   const settleUiStage = useCallback(() => {
     const wasRunning = agentRunningRef.current;
@@ -6011,15 +5876,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (agentState.state.compactQueued === true) setCompactQueued(true);
       else if (!compactPostingRef.current) setCompactQueued(false);
       if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
-      if (agentState.state.extensionStatuses !== undefined) setExtensionStatuses(agentState.state.extensionStatuses ?? []);
-      if (agentState.state.extensionWidgets !== undefined) setExtensionWidgets(agentState.state.extensionWidgets ?? []);
-      if (agentState.state.extensionFooter !== undefined) setExtensionFooter(frameLines(agentState.state.extensionFooter));
-      if (agentState.state.extensionHeader !== undefined) setExtensionHeader(frameLines(agentState.state.extensionHeader));
+      applyExtensionDisplays(agentState.state);
       if (agentState.state.queuedMessages !== undefined) applyQueuedSnapshot(agentState.state.queuedMessages);
       if (agentState.state.pendingRecovery !== undefined) setPendingRecovery(agentState.state.pendingRecovery ?? []);
       if (agentState.state.queueTrash !== undefined) setQueueTrash(agentState.state.queueTrash ?? []);
     }
-  }, [adoptRunStartedAt, applyQueuedSnapshot, dispatchStream, maintainEventsConnected, waitForBashSettlement, waitForPromptSettlement]);
+  }, [adoptRunStartedAt, applyExtensionDisplays, applyQueuedSnapshot, dispatchStream, maintainEventsConnected, waitForBashSettlement, waitForPromptSettlement]);
 
   // A cached view is restored before the first paint. In a layout effect: a
   // passive one runs after the browser painted the "Loading session..." frame
@@ -6364,37 +6226,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setSessionStatsOverride(null);
   }, [messages.length, contextUsage?.tokens, contextUsage?.percent, contextUsage?.contextWindow]);
   const thinkingLevel: ThinkingLevelOption = displayThinkingLevel ?? "auto";
-  // The head of each queue is on screen; the rest wait behind it.
-  const extensionDialog = extensionDialogs[0] ?? null;
-  const waitingExtensionDialogCount = Math.max(0, extensionDialogs.length - 1);
-  const extensionCustomUi = extensionCustomUis[0] ?? null;
-  const waitingExtensionCustomUiCount = Math.max(0, extensionCustomUis.length - 1);
-  // Web cards (ADR 0008, ported inline from upstream's useExtensionUi): a request a tool
-  // call's web card answers stays off the panel queue unless its card gave up; a long-lived
-  // one opens as a right-panel tab.
-  const panelCustomUis = useMemo(
-    () => extensionCustomUis.filter((request) => !request.webCard || !("toolCallId" in request.webCard) || webCardFallbacks.has(request.id)),
-    [extensionCustomUis, webCardFallbacks],
-  );
-  const webCardSources = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of extensionCustomUis) {
-      const src = (r as { webCard?: { source?: unknown } }).webCard?.source;
-      if (typeof src === "string" && src) map.set(r.id, src);
-    }
-    return map;
-  }, [extensionCustomUis]);
-  const webCardWaits = useMemo(() => {
-    const waits = new Map<string, string>();
-    for (const request of extensionCustomUis) {
-      if (request.webCard && "toolCallId" in request.webCard && !webCardFallbacks.has(request.id)) {
-        waits.set(request.webCard.toolCallId, request.id);
-      }
-    }
-    return waits;
-  }, [extensionCustomUis, webCardFallbacks]);
-  const waitingCustomUis = useMemo(() => panelCustomUis.filter((request) => !isPanelWebCardRequest(request)), [panelCustomUis]);
-  const longLivedCustomUis = useMemo(() => panelCustomUis.filter(isPanelWebCardRequest), [panelCustomUis]);
   const messageKeys = useMemo(
     () => messageRenderKeys(entryIds, messages.length, messageKeyAliases),
     [entryIds, messages.length, messageKeyAliases],

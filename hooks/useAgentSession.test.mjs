@@ -6,6 +6,8 @@ const jitiSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g,
 const source = await jitiSource(new URL("./useAgentSession.ts", import.meta.url));
 // The event-stream/lease/grace orchestration lives in useSessionEventStream: its pins follow it there.
 const streamSource = await jitiSource(new URL("./useSessionEventStream.ts", import.meta.url));
+// Extension dialogs/custom panels and web cards live in useExtensionUi: their pins follow it there.
+const extensionUiSource = await jitiSource(new URL("./useExtensionUi.ts", import.meta.url));
 const chatWindowSource = await jitiSource(new URL("../components/ChatWindow.tsx", import.meta.url));
 const phaseLabelSource = await jitiSource(new URL("../lib/chat-phase-label.ts", import.meta.url));
 const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", import.meta.url));
@@ -724,29 +726,30 @@ test("plays the enabled sound once when an extension dialog appears over an empt
 });
 
 test("queues extension dialogs and custom panels by request id instead of sharing one slot", () => {
-  const extensionRequestSource = source.slice(
-    source.indexOf("  const handleExtensionUiRequest = useCallback"),
-    source.indexOf("  const settleUiStage = useCallback"),
+  const extensionRequestSource = extensionUiSource.slice(
+    extensionUiSource.indexOf("  const handleExtensionUiRequest = useCallback"),
+    extensionUiSource.indexOf("  const removeExtensionDialog = useCallback"),
   );
   const respondSource = source.slice(
     source.indexOf("  const respondToExtensionUi = useCallback"),
-    // 合并适配（上游 v0.21.0）：helper 块（sendExtensionCustomInput 等）移到 respondToExtensionUi 之前
-    // （deps 引用顺序），respond 段的后界改为下一个 handler。
-    source.indexOf("  const handleExtensionUiRequest = useCallback"),
+    // Merge adaptation (upstream v0.21.0): the helper block (sendExtensionCustomInput and
+    // friends) moved into useExtensionUi; the respond slice ends at the next local declaration.
+    source.indexOf("  const translateRef = useRef"),
   );
   const closedSource = source.slice(
     source.indexOf('      case "extension_ui_closed":'),
     source.indexOf("  handleAgentEventRef.current = handleAgentEvent;"),
   );
-  // 合并适配（上游 v0.21.0）：web cards（ADR 0008）内联移植后，isPanelWebCardRequest 也从同一
-  // 模块导入（队列 helper 块位于 removeExtensionDialog…applyExtensionDisplays）。
-  const uiQueueHelpersSource = source.slice(
-    source.indexOf("const removeExtensionDialog = useCallback"),
-    source.indexOf("const applyExtensionDisplays = useCallback"),
+  // Merge adaptation (upstream v0.21.0): web cards (ADR 0008) are adopted inside useExtensionUi,
+  // and isPanelWebCardRequest comes from the same module (the queue helpers sit between
+  // removeExtensionDialog and applyExtensionDisplays).
+  const uiQueueHelpersSource = extensionUiSource.slice(
+    extensionUiSource.indexOf("const removeExtensionDialog = useCallback"),
+    extensionUiSource.indexOf("const applyExtensionDisplays = useCallback"),
   );
 
   assert.match(
-    source,
+    extensionUiSource,
     /import \{\s+enqueueExtensionUiRequest,\s+(?:isPanelWebCardRequest,\s+)?removeExtensionUiRequest,\s+retainExtensionUiRequests,\s+upsertExtensionUiRequest,\s+\} from "@\/lib\/extension-ui-queue"/,
   );
   // A (re)connect drops what the server no longer holds; its replay follows.
@@ -757,9 +760,9 @@ test("queues extension dialogs and custom panels by request id instead of sharin
   assert.match(uiQueueHelpersSource, /const pending = new Set\(pendingIds\);/);
   assert.match(uiQueueHelpersSource, /setExtensionDialogs\(\(queue\) => retainExtensionUiRequests\(queue, pending\)\);/);
   assert.match(uiQueueHelpersSource, /setExtensionCustomUis\(\(queue\) => retainExtensionUiRequests\(queue, pending\)\);/);
-  assert.match(source, /const \[extensionDialogs, setExtensionDialogs\] = useState<ExtensionUiDialogRequest\[\]>\(\[\]\)/);
-  assert.match(source, /const \[extensionCustomUis, setExtensionCustomUis\] = useState<ExtensionUiCustomRequest\[\]>\(\[\]\)/);
-  assert.doesNotMatch(source, /setExtensionDialog\(|setExtensionCustomUi\(/);
+  assert.match(extensionUiSource, /const \[extensionDialogs, setExtensionDialogs\] = useState<ExtensionUiDialogRequest\[\]>\(\[\]\)/);
+  assert.match(extensionUiSource, /const \[extensionCustomUis, setExtensionCustomUis\] = useState<ExtensionUiCustomRequest\[\]>\(\[\]\)/);
+  assert.doesNotMatch(extensionUiSource, /setExtensionDialog\(|setExtensionCustomUi\(/);
   assert.match(
     extensionRequestSource,
     /case "editor":\s+setExtensionDialogs\(\(queue\) => enqueueExtensionUiRequest\(queue, request\)\)/,
@@ -771,19 +774,22 @@ test("queues extension dialogs and custom panels by request id instead of sharin
   );
   // A closed card also leaves the running-tools phase: a state snapshot may have added it there
   // (get_state.runningTools counts pending cards), and only the close event can take it back out.
+  // Merge adaptation (upstream v0.21.0): the phase cleanup is a fork extra. The handler lives in
+  // useExtensionUi and the cleanup stays in the session hook (the onCustomUiClosed option).
+  assert.match(extensionRequestSource, /if \(request\.closed\) onCustomUiClosed\?\.\(request\.id\);/);
   assert.match(
-    extensionRequestSource,
-    /if \(request\.closed\) \{[\s\S]*?setAgentPhase\(\(prev\) => \{[\s\S]*?prev\.tools\.filter\(\(tool\) => tool\.id !== request\.id\)/,
+    source,
+    /const onCustomUiClosed = useCallback\(\(id: string\) => \{[\s\S]*?prev\.tools\.filter\(\(tool\) => tool\.id !== id\)/,
   );
   // 合并适配：respond 路径与 extension_ui_closed 都收敛到 removeExtensionDialog（队列 helper）。
   assert.match(respondSource, /removeExtensionDialog\(request\.id\)/);
   assert.match(uiQueueHelpersSource, /setExtensionDialogs\(\(queue\) => removeExtensionUiRequest\(queue, id\)\)/);
   assert.match(closedSource, /removeExtensionDialog\(event\.id\)/);
   // The hook keeps exposing what is on screen under the old names, plus how many wait behind it.
-  assert.match(source, /const extensionDialog = extensionDialogs\[0\] \?\? null;/);
-  assert.match(source, /const waitingExtensionDialogCount = Math\.max\(0, extensionDialogs\.length - 1\);/);
-  assert.match(source, /const extensionCustomUi = extensionCustomUis\[0\] \?\? null;/);
-  assert.match(source, /const waitingExtensionCustomUiCount = Math\.max\(0, extensionCustomUis\.length - 1\);/);
+  assert.match(extensionUiSource, /const extensionDialog = extensionDialogs\[0\] \?\? null;/);
+  assert.match(extensionUiSource, /const waitingExtensionDialogCount = Math\.max\(0, extensionDialogs\.length - 1\);/);
+  assert.match(extensionUiSource, /const extensionCustomUi = extensionCustomUis\[0\] \?\? null;/);
+  assert.match(extensionUiSource, /const waitingExtensionCustomUiCount = Math\.max\(0, extensionCustomUis\.length - 1\);/);
   // The notice shelf's state comes from the shared useNoticeQueue hook (adopted 2026-12-18).
   assert.match(source, /notices: noticeItems, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
   // 合并适配（上游 v0.21.0）：panel 页签场景下自定义面板并入 floatingCustomUis（waiting +
@@ -837,9 +843,9 @@ test("routes blocking extension requests through deduplicated browser attention 
     appShellSource.indexOf("  const handleAgentEnd = useCallback"),
     appShellSource.indexOf("  const handleAttentionNeeded = useCallback"),
   );
-  const extensionRequestSource = source.slice(
-    source.indexOf("  const handleExtensionUiRequest = useCallback"),
-    source.indexOf("  const settleUiStage = useCallback"),
+  const extensionRequestSource = extensionUiSource.slice(
+    extensionUiSource.indexOf("  const handleExtensionUiRequest = useCallback"),
+    extensionUiSource.indexOf("  const removeExtensionDialog = useCallback"),
   );
   const attentionSource = appShellSource.slice(
     appShellSource.indexOf("  const handleAttentionNeeded = useCallback"),
