@@ -17,6 +17,7 @@ import {
   refreshTrusted, refreshStatus, sortedLocalIds, loadRegistry, loadUpdates, runOp, runInstallZip, updateAll,
   installAnywayHostCompat,
   localMatches, onlineMatches, registryDocUrl, registryInstallSource, onlinePublisher, syncLoader, semverGt,
+  aitiChangelogPage,
   extDisplayName, subscribeAll, dependentsOf, execOp, depEdges, hardDependents, clientDependents,
   invokeHelper, extUi18nExact, extSoulText, extDescriptionText, onlineName, featureGroupText,
   resolveExtItemText,
@@ -1173,6 +1174,10 @@ function ExtManContent(): any {
                     style={{ ...btnStyle, background: "var(--accent)", color: "white", borderColor: "var(--accent)", flexShrink: 0 } as React.CSSProperties}>
                     {updatingAll ? "…" : t("ext.updateAllNow")}
                   </button>
+                  <a href={aitiChangelogPage()} target="_blank" rel="noopener noreferrer"
+                    style={{ fontSize: 11, color: "var(--accent)", textDecoration: "none", whiteSpace: "nowrap", flexShrink: 0 }}>
+                    {t("ext.changelog")} ↗
+                  </a>
                   <button type="button" onClick={() => setState({ updateFilter: false })}
                     title={t("ext.showAllExts")}
                     style={{ ...btnStyle, flexShrink: 0 } as React.CSSProperties}>

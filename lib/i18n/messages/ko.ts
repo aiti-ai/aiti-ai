@@ -297,6 +297,7 @@ export const koLocale: LocalePlugin = {
     "appUpdate.releaseNotesLink": "Release notes",
     "updateCenter.title": "업데이트",
     "updateCenter.checkAgain": "다시 확인",
+    "updateCenter.changelog": "변경 로그",
     "updateCenter.checking": "확인 중…",
     "updateCenter.close": "닫기",
     "updateCenter.upToDate": "최신 상태",

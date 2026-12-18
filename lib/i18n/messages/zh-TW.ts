@@ -240,6 +240,7 @@ export const zhTWLocale: LocalePlugin = {
     "appUpdate.releaseNotesLink": "查看版本資訊",
     "updateCenter.title": "更新",
     "updateCenter.checkAgain": "重新檢查",
+    "updateCenter.changelog": "更新日誌",
     "updateCenter.checking": "檢查中…",
     "updateCenter.close": "關閉",
     "updateCenter.upToDate": "已是最新",
