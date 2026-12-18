@@ -26,9 +26,9 @@
     },
     {
       "pkg": "@aiti-ai/pi-cmd-log",
-      "version": "0.1.14",
+      "version": "0.1.17",
       "auto": false,
-      "note": "Full bash output logging (tee-captures the stream behind | tail/head, persists truncation temp files, cmd_log_list tool). Not auto-provisioned: installing the aiti-cmd-log pi-web extension provisions it automatically; manual install: pi install npm:@aiti-ai/pi-cmd-log@0.1.14"
+      "note": "Full bash output logging (tee-captures the stream behind | tail/head, persists truncation temp files, cmd_log_list tool). Not auto-provisioned: installing the aiti-cmd-log pi-web extension provisions it automatically; manual install: pi install npm:@aiti-ai/pi-cmd-log@0.1.17"
     }
   ]
 }
