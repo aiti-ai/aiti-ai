@@ -253,6 +253,7 @@ test("stopServer prefers pi-web's own stop and clears the record", async () => {
       calls.push([cmd, args]);
       return { code: 0 };
     },
+    probe: async () => "down",
     ...quiet,
   });
   assert.deepEqual(result, { stopped: true, via: "cli" });
@@ -277,10 +278,35 @@ test("stopServer still delegates to pi-web stop when the recorded launcher is go
       calls.push([cmd, args]);
       return { code: 0 };
     },
+    probe: async () => "down",
     ...quiet,
   });
   assert.deepEqual(result, { stopped: true, via: "cli" });
   assert.equal(calls.length, 1);
+});
+
+test("a pi-web stop that reports success while the port still answers is not trusted", async () => {
+  const file = join(DIR, "stop-lie.json");
+  setServerEntry(file, 30141, { pid: 4242, runtime: "bun" });
+  const killed = [];
+  const lines = [];
+  const result = await stopServer({
+    port: 30141,
+    stateFile: file,
+    runtime: RUNTIME,
+    cli: CLI.cli,
+    alive: () => true,
+    commandOf: () => OURS,
+    run: async () => ({ code: 0 }), // what an older pi-web answers for a Bun-started server
+    probe: async () => "pi-web", // ... while the server keeps serving
+    settleMs: 10,
+    kill: (pid) => killed.push(pid),
+    log: (line) => lines.push(line),
+  });
+  assert.deepEqual(result, { stopped: true, via: "pid" });
+  assert.deepEqual(killed, [4242]);
+  assert.match(lines.join("\n"), /still answers/);
+  assert.deepEqual(readState(file).servers, {});
 });
 
 test("stopServer falls back to a verified pid kill when the CLI fails", async () => {

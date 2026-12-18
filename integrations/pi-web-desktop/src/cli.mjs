@@ -377,6 +377,7 @@ async function startLocalServer(options, { port, stateFile, signal, log = consol
 async function stopLocalServer(options, { port, stateFile, log = console.log }) {
   let cli = null;
   let runtime = null;
+  let pathDirs = [];
   try {
     ({ cli, pathDirs } = await resolveCli(options));
     runtime = resolveRuntimeFor(cli, options, pathDirs);
