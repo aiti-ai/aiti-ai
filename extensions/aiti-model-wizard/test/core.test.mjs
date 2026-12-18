@@ -389,7 +389,34 @@ wz.upsertProviderData(dPri, { provider: "newp", baseUrl: "https://z.io/v1", api:
 ok("⑪l 已配置 > 兄弟 > 内置目录", dPri.providers.newp.models[0].contextWindow === 111, JSON.stringify(dPri.providers.newp.models[0]));
 const dPri2 = { providers: { sib: { baseUrl: "https://z.io/v1", models: [{ id: "mm", contextWindow: 222 }] } } };
 wz.upsertProviderData(dPri2, { provider: "newp", baseUrl: "https://z.io/v1", api: "openai-completions", models: [{ id: "mm" }], store: { newp: { models: [{ id: "mm", contextWindow: 333 }] } } });
-ok("⑪l 兄弟源优先于内置目录", dPri2.providers.newp.models[0].contextWindow === 222, JSON.stringify(dPri2.providers.newp.models[0]));
+ok("⑪l sibling source beats the builtin catalog", dPri2.providers.newp.models[0].contextWindow === 222, JSON.stringify(dPri2.providers.newp.models[0]));
+// ⑪m cross-gateway sibling vs the same provider's builtin entry for maxTokens: gateways enforce their own output
+// cap, so the builtin value wins; with no builtin value the sibling cap is still used but queued for live verification
+// (measured 2026-12: opencode-go-anthropic/glm-5.4 carried 524288, the Zhipu coding endpoint rejects anything above 131072)
+const mkSibData = () => ({ providers: { "opencode-go-anthropic": { baseUrl: "https://opencode.ai/zen/go", api: "anthropic-messages", models: [{ id: "glm-5.4", name: "glm-5.4", reasoning: true, input: ["text", "image"], contextWindow: 1048576, maxTokens: 524288, compat: { requiresReasoningContentOnAssistantMessages: true } }] } } });
+const zaiStore = { "zai-coding-cn": { models: [{ id: "glm-5.4", contextWindow: 1000000, maxTokens: 131072, compat: { maxTokensField: "max_tokens", thinkingFormat: "zai" } }] } };
+const dCap = mkSibData();
+const rCap = wz.upsertProviderData(dCap, { provider: "zai-coding-cn", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", keepKey: true, models: [{ id: "glm-5.4", name: "glm-5.4", reasoning: true }], store: zaiStore });
+const capM = dCap.providers["zai-coding-cn"].models.find((m) => m.id === "glm-5.4");
+const capFills = (rCap.fills || []).find((f) => f.id === "glm-5.4").fills;
+ok("⑪m builtin cap 131072 beats the cross-gateway sibling 524288", rCap.ok && capM.maxTokens === 131072 && capFills.maxTokens === "builtin", JSON.stringify({ maxTokens: capM.maxTokens, fills: capFills }));
+ok("⑪m gateway compat comes from the builtin entry too (max_tokens / zai dialect)", capFills.compat === "builtin" && capM.compat.maxTokensField === "max_tokens" && capM.compat.thinkingFormat === "zai", JSON.stringify(capM.compat));
+ok("⑪m model-intrinsic fields still copied from the sibling (contextWindow/input/thinking map)", capM.contextWindow === 1048576 && Array.isArray(capM.input) && capFills.contextWindow === "cross-provider" && capM.reasoning === true, JSON.stringify({ contextWindow: capM.contextWindow, input: capM.input }));
+ok("⑪m authoritative cap → nothing to verify", Array.isArray(rCap.verifyCaps) && rCap.verifyCaps.length === 0, JSON.stringify(rCap.verifyCaps));
+const dCap2 = mkSibData();
+const rCap2 = wz.upsertProviderData(dCap2, { provider: "zai-coding-cn", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", keepKey: true, models: [{ id: "glm-5.4", name: "glm-5.4", reasoning: true }], store: {} });
+const capM2 = dCap2.providers["zai-coding-cn"].models[0];
+ok("⑪m without a builtin value the sibling cap is used", rCap2.ok && capM2.maxTokens === 524288 && capM2.compat && capM2.compat.requiresReasoningContentOnAssistantMessages === true, JSON.stringify({ maxTokens: capM2.maxTokens, compat: capM2.compat }));
+ok("⑪m …and flagged for live verification (context/2 escapes the policy clamp)", rCap2.verifyCaps.includes("glm-5.4"), JSON.stringify(rCap2.verifyCaps));
+const dCap3 = mkSibData();
+dCap3.providers["zai-coding-cn"] = { baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", models: [{ id: "glm-5.4", maxTokens: 65536 }] };
+const rCap3 = wz.upsertProviderData(dCap3, { provider: "zai-coding-cn", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", keepKey: true, models: [{ id: "glm-5.4" }], store: zaiStore });
+ok("⑪m configured entry still beats builtin and sibling", rCap3.ok && dCap3.providers["zai-coding-cn"].models[0].maxTokens === 65536 && rCap3.verifyCaps.length === 0, JSON.stringify(dCap3.providers["zai-coding-cn"].models[0]));
+const dCap4 = mkSibData();
+dCap4.providers["zai-coding-cn"] = { baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", models: ["glm-4.7", { id: "glm-5.4", contextWindow: 900000 }] };
+const rCap4 = wz.upsertProviderData(dCap4, { provider: "zai-coding-cn", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", keepKey: true, models: [{ id: "glm-5.4" }, { id: "glm-4.7" }], store: zaiStore });
+const capM4 = dCap4.providers["zai-coding-cn"].models.find((m) => m.id === "glm-5.4");
+ok("⑪m existing entry keeps its explicit contextWindow, missing cap/compat come from builtin (not the sibling)", rCap4.ok && capM4.contextWindow === 900000 && capM4.maxTokens === 131072 && capM4.compat.maxTokensField === "max_tokens", JSON.stringify(capM4));
 // ⑪j 审核修复项：
 // (1) listExtras 字段白名单——任意杂键被剥掉
 const d6 = { providers: {} };

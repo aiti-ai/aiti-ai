@@ -31,7 +31,7 @@ action:
    - 单 key：`apiKey` 字段即可。
    - **多 key（防 429 限流）**：传 `keys: [{name, key, rpm?}]`。`name` 唯一（如 `key-1`/`key-2`，同名自动补序号）；`rpm` = 该 key 每分钟请求上限（可选）。多个 key 会被轮转使用：一个 429 自动换下一个，全部限流才返回 429。
    - 多 key 存于 models.json 的 `provider.apiKeys`（`apiKey` 恒 = 第一个 key，pi 直连也可用）；对 pi 和上游都是隐藏字段，不上行。
-   - **模型元数据自动反填**：只需传 `{id}`/`{id,name}`，contextWindow/maxTokens/reasoning/input/cost/thinkingLevelMap/compat 自动从 models.json 已有条目 → 内置目录 → 厂商 /models 富字段 → models.dev → OpenRouter/LiteLLM 五源补全（未知/stealth 新模型查不到时强制刷新一次目录）；不传参数也不会把模型落成 128k 上下文的裸条目。
+   - **模型元数据自动反填**：只需传 `{id}`/`{id,name}`，contextWindow/maxTokens/reasoning/input/cost/thinkingLevelMap/compat 自动从 models.json 已有条目 → 内置目录 → 厂商 /models 富字段 → models.dev → OpenRouter/LiteLLM 五源补全（未知/stealth 新模型查不到时强制刷新一次目录）；不传参数也不会把模型落成 128k 上下文的裸条目。跨网关兄弟条目的 `maxTokens`/`compat` 仅在同 provider 内置目录无值时采用，且会被列入「待实测」优先探针核实。
 5. 成功后刷新页面即出现模型。
    - **⚠️ 若有模型在所有源都查不到参数（被落成裸条目，缺 contextWindow/maxTokens）**：保存接口会返回 `missingParams` 列表；用 `model-params-fill` skill 处理——上网查权威数据 → 写入 `~/.pi/agent/models-store.json`（运行时权威模型库）→ 回填参数面板（浮窗或右侧详情）让用户点保存。
 
