@@ -112,7 +112,7 @@ Desktop integration:
 
 Shell:
   --widget-bin <path>      aiti-desktop-widget binary (default: env > repo build > npm launcher)
-  --verbose                print the composed command line
+  --verbose                print the composed command line and the stop/start decisions
   -h, --help               this help
   --version                print the wrapper version
 `;
@@ -390,6 +390,7 @@ async function stopLocalServer(options, { port, stateFile, log = console.log }) 
     cli: cli ? cli.cli : null,
     cliKind: cli ? cli.kind : "js",
     log,
+    debug: options.verbose ? (line) => log(`[verbose] ${line}`) : () => {},
   });
   if (!result.stopped && result.reason) log(`[serve] ${result.reason}`);
   return result;

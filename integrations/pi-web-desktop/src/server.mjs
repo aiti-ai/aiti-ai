@@ -227,6 +227,7 @@ export async function stopServer({
   cli,
   cliKind = "js",
   log = console.log,
+  debug = () => {},
   run = runCommand,
   kill = killTree,
   commandOf = processCommand,
@@ -238,6 +239,7 @@ export async function stopServer({
   const pid = Number(entry.pid);
   const running = Number.isSafeInteger(pid) && pid > 0 && alive(pid);
   const command = running ? commandOf(pid) : "";
+  debug(`stop: entry pid ${pid} running=${running} command=${command.slice(0, 80) || "-"} cli=${cli || "-"} runtime=${runtime ? `${runtime.kind}:${runtime.bin}` : "-"}`);
   if (command && !looksLikePiWeb(command)) {
     // The number was recycled by another process: the record is void. `pi-web
     // stop --port` would act on whatever serves there now, so leave it alone.
@@ -252,6 +254,7 @@ export async function stopServer({
     const argv = serverStopArgv(runtime, { cli, kind: cliKind }, { port });
   // `pi-web stop` through cmd.exe needs the verbatim command line too.
     const result = await run(argv.cmd, argv.args, { windowsVerbatimArguments: argv.windowsVerbatimArguments === true });
+    debug(`stop: ${argv.cmd} ${argv.args.join(" ")} -> exit ${result.code}${result.stdout ? ` out=${String(result.stdout).trim().slice(-120)}` : ""}${result.stderr ? ` err=${String(result.stderr).trim().slice(-120)}` : ""}`);
     if (result.code === 0) {
       setServerEntry(stateFile, port, null);
       log(`[serve] stopped ${port} via pi-web stop`);
