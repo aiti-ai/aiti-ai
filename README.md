@@ -209,7 +209,7 @@ npx @aiti-ai/pi-web@latest
 
 ### Bundled pi plugins
 
-On first startup, Pi Web registers three first-party pi plugins in your pi settings
+On first startup, Pi Web registers four first-party pi plugins in your pi settings
 (`~/.pi/agent/settings.json` → `packages`, pinned versions from `pi-plugins.manifest.json`)
 and installs them into pi's managed npm directory (`~/.pi/agent/npm`) via pi's own package
 manager:
@@ -217,6 +217,7 @@ manager:
 - `@aiti-ai/pi-models-combo` — model aggregation and multi-key rotation
 - `@aiti-ai/pi-git-trace` — AI change tracing in git
 - `@aiti-ai/pi-web-bridge` — pi ↔ aiti-bridge connectivity
+- `@aiti-ai/pi-subagents` — sub-agent delegation engine (the aiti fork)
 
 Because the declarations live in your pi settings, the same install is loaded by the pi
 TUI, Pi Web sessions and spawned pi CLI sessions alike — one install, every surface.
