@@ -4,6 +4,8 @@ import test from "node:test";
 
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const hookSource = await readFile(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
+// Extension UI requests (and the multi-line notice decision) live in useExtensionUi.
+const extensionUiSource = await readFile(new URL("../hooks/useExtensionUi.ts", import.meta.url), "utf8");
 // The shelf's state moved to the shared hook and its reducer (upstream 0.21.0 split,
 // adopted 2026-12-18): pins follow the implementation.
 const queueSource = await readFile(new URL("../hooks/useNoticeQueue.ts", import.meta.url), "utf8");
@@ -113,7 +115,7 @@ test("Ask AI prefills the composer without sending, quoting the notice verbatim"
 
 test("a multi-line notice opens as a floating window, not a toast", () => {
   // The hook decides: a line break means a command's list or help text.
-  assert.match(hookSource, /sticky: message\.includes\("\\n"\)/);
+  assert.match(extensionUiSource, /sticky: message\.includes\("\\n"\)/);
   // The window is aiti-float's: title bar as the drag handle, remembered geometry,
   // full screen on small screens, and a body that scrolls inside the panel.
   assert.match(source, /data-ext-float="1"\s+data-ext-float-pos="asis"\s+data-ext-float-full="1"\s+data-ext-float-key="pi-web-notice"/);
