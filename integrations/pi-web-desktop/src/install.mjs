@@ -10,7 +10,7 @@
 // loop is driven by installer child-process exits (not a state poll), backs off
 // exponentially, and is cancelled when the launcher goes away.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -42,7 +42,10 @@ export function installHints(platform = process.platform) {
 }
 
 /** The pi-web entry point, if any: explicit flag > env > repo checkout >
- * PATH > global install prefixes. */
+ * PATH > global install prefixes. A POSIX package-manager shim that is a
+ * symlink to the package's JS entry is followed, so the server runs under the
+ * chosen runtime (`bun --bun` / node) instead of the shim's `#!/usr/bin/env node`,
+ * which may resolve to a Node too old for pi-web on a login-session PATH. */
 export function resolvePiWebCli({
   explicit,
   env = process.env,
@@ -50,10 +53,22 @@ export function resolvePiWebCli({
   platform = process.platform,
   exists = existsSync,
   find = findOnPath,
+  realpath = realpathSync,
   extraDirs = [],
 } = {}) {
   const shimNames = platform === "win32" ? ["pi-web.cmd", "pi-web.exe", "pi-web"] : ["pi-web"];
   const jsEntry = (path, source) => ({ cli: path, kind: /\.(?:mjs|cjs|js)$/i.test(path) ? "js" : "shim", source });
+  const discovered = (path, source) => {
+    let entry = path;
+    if (platform !== "win32") {
+      try {
+        entry = realpath(path);
+      } catch {
+        entry = path;
+      }
+    }
+    return jsEntry(entry, source);
+  };
   if (explicit) {
     if (!exists(explicit)) throw new Error(`--pi-web-cli not found: ${explicit}`);
     return jsEntry(explicit, "explicit");
@@ -67,12 +82,12 @@ export function resolvePiWebCli({
     if (exists(local)) return jsEntry(local, "repo");
   }
   const onPath = find("pi-web", { env, platform });
-  if (onPath) return jsEntry(onPath, "path");
+  if (onPath) return discovered(onPath, "path");
   for (const dir of extraDirs) {
     if (!dir) continue;
     for (const name of shimNames) {
       const candidate = join(dir, name);
-      if (exists(candidate)) return jsEntry(candidate, "global");
+      if (exists(candidate)) return discovered(candidate, "global");
     }
   }
   return null;

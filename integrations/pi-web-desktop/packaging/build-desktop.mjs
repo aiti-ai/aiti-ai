@@ -19,6 +19,10 @@
 // app started (an autostart entry, if installed, keeps one across logins), and
 // a second click shows the open window instead of opening another.
 //
+// libayatana-appindicator3 is what the shell's Linux tray backend loads at run
+// time (without it the tray cannot be built; a clean-machine recording caught the
+// menu entry forcing --tray on a desktop that lacked the library).
+//
 // Usage: node integrations/pi-web-desktop/packaging/build-desktop.mjs [--out <dir>]
 
 import { execFileSync } from "node:child_process";
@@ -126,7 +130,7 @@ writeFileSync(
     "Priority: optional",
     `Architecture: ${arch}`,
     "Maintainer: aiti <dev@aiti.pw>",
-    "Depends: libwebkit2gtk-4.1-0, libgtk-3-0, nodejs (>= 18)",
+    "Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1, nodejs (>= 18)",
     "Description: pi-web as a desktop app",
     " Desktop window for the pi-web workbench, built on the aiti-desktop-widget",
     " shell (Tauri 2). The launcher starts or attaches to the local pi-web",

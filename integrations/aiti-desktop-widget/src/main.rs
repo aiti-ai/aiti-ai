@@ -1060,7 +1060,22 @@ fn load_icon(path: &str) -> Result<tauri::image::Image<'static>, String> {
 /// Shell-side tray (opt-in `--tray true`): a generic Show/Hide/Quit menu so any page
 /// gets tray controls even when it cannot build its own (remote URLs get no core
 /// permissions). Menu actions are also reported on stdout for scripting.
+///
+/// The Linux backend loads libayatana-appindicator at run time, and its sys crate
+/// panics when the library is missing. A tray that cannot be built must degrade to
+/// "no tray", never take the window down with it, so the build runs under
+/// catch_unwind (the deb declares the library; minimal window managers may not).
 fn build_tray(
+    app: &tauri::AppHandle,
+    icon: Option<&tauri::image::Image<'static>>,
+) -> Result<(), String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_tray_inner(app, icon)))
+        .unwrap_or_else(|_| {
+            Err("tray backend unavailable: libayatana-appindicator3 is not installed".to_string())
+        })
+}
+
+fn build_tray_inner(
     app: &tauri::AppHandle,
     icon: Option<&tauri::image::Image<'static>>,
 ) -> Result<(), String> {

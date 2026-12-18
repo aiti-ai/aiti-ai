@@ -342,8 +342,16 @@ async function startLocalServer(options, { port, stateFile, signal, log = consol
     ({ cli, pathDirs } = await resolveCli(options));
     if (!cli) throw new Error("installation finished but pi-web is still not resolvable (check the install log and PATH)");
   }
-  const runtime = resolveRuntimeFor(cli, options);
-  const dirs = [dirname(runtime.bin), ...(cli.kind === "shim" ? [dirname(cli.cli)] : []), ...pathDirs];
+  // The real runtime's directory leads PATH even when the entry is a shim: the
+  // shim's own `#!/usr/bin/env node` must find a Node pi-web can run on.
+  const base = resolveRuntime({ explicit: options.runtime ?? "auto" });
+  const runtime = cli ? effectiveRuntime(base, cli) : base;
+  const dirs = [
+    dirname(base.bin),
+    ...(runtime !== base ? [dirname(runtime.bin)] : []),
+    ...(cli.kind === "shim" ? [dirname(cli.cli)] : []),
+    ...pathDirs,
+  ];
   const env = serverEnvironment(process.env, { runtime, nodeBin: findOnPath("node"), pathDirs: dirs });
   const logFile = options.log ?? logFileIn(dirname(stateFile), port);
   const waitMs = (needNumber(options, "wait") ?? 60) * 1000;
@@ -463,11 +471,14 @@ export async function run(argv) {
     // Pin what login needs: the resolved pi-web entry and runtime binary and the
     // port, and "never install". A desktop session's PATH is not this shell's
     // PATH, and a login must never start a package install or open a browser tab.
+    // The server runs on the resolved runtime; the launcher itself is a Node
+    // script and runs on node whenever there is one, whatever the server uses.
     const { cli } = await resolveCli(options);
-    const runtime = resolveRuntimeFor(cli, options);
     if (!cli) throw new Error("--install-autostart needs a resolvable pi-web; install it first or pass --pi-web-cli <path>");
+    const runtime = resolveRuntime({ explicit: options.runtime ?? "auto" });
+    const launcherBin = findOnPath("node") ?? runtime.bin;
     const content = autostartContent({
-      runtimeBin: runtime.bin,
+      runtimeBin: launcherBin,
       launcherPath: LAUNCHER_PATH,
       logPath: logFileIn(stateDir, port),
       extraArgs: ["--pi-web-cli", cli.cli, "--runtime", runtime.bin, "--serve-port", String(port), "--install", "never"],
