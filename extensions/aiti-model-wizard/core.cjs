@@ -6,7 +6,7 @@
  *     TTL 过期启动后台刷新；保存/查询未知模型查不到参数时强制刷新一次
  *   - Model metadata backfill (multi-source): models.json existing entries → local sibling-provider same-id
  *     entries (same gateway: all fields / cross gateway: intrinsic only, except the gateway-enforced
- *     maxTokens and compat where the same provider's builtin entry wins) → builtin catalog models-store →
+ *     maxTokens and compat where every same-provider source wins) → builtin catalog models-store →
  *     china-catalog embedded params → vendor /models rich fields (incl. models.dev-style nested format)
  *     → models.dev (full spec mapping) → OpenRouter/LiteLLM fallback;
  *     unknown models (stealth like ox-alpha-free) no longer land bare {id} with pi's 128k/16k hard defaults
@@ -1620,14 +1620,14 @@ function parseMaxTokensFromError(text, requested) {
 }
 /** Hosts pi-ai auto-detects as `max_tokens` only (mirror of pi-ai openai-completions detectCompat():
  *  the effective field is `compat.maxTokensField ?? detected.maxTokensField`). pi decides from the provider id
- *  and the baseUrl, so a probe that only reads the stored compat sends the other field — which some vendors
- *  never validate — and reports a false "accepted". Measured 2026-12 on the Zhipu coding endpoint:
- *  `max_completion_tokens: 524288` → 200 (silently ignored) while `max_tokens: 524288` → 400 code 1210
- *  ("max_tokens" out of range, allowed [1,131072]), and pi — which detects max_tokens there — failed on
- *  every prompt while the probe reported the cap as accepted. */
+ *  and the baseUrl — matched case-sensitively, byte for byte as below — so a probe that only reads the stored
+ *  compat sends the other field, which some vendors never validate, and reports a false "accepted". Measured
+ *  2026-12 on the Zhipu coding endpoint: `max_completion_tokens: 524288` → 200 (silently ignored) while
+ *  `max_tokens: 524288` → 400 code 1210 ("max_tokens" out of range, allowed [1,131072]), and pi — which detects
+ *  max_tokens there — failed on every prompt while the probe reported the cap as accepted. */
 function detectedMaxTokensField(provider, baseUrl) {
   const p = String(provider || "");
-  const u = String(baseUrl || "").toLowerCase();
+  const u = String(baseUrl || "");
   const isZai = p === "zai" || p === "zai-coding-cn" || u.includes("api.z.ai") || u.includes("open.bigmodel.cn");
   const isTogether = p === "together" || u.includes("api.together.ai") || u.includes("api.together.xyz");
   const isMoonshot = p === "moonshotai" || p === "moonshotai-cn" || u.includes("api.moonshot.");
@@ -1647,6 +1647,15 @@ function openAiMaxTokensField(compat, ctx) {
   const explicit = compat && compat.maxTokensField;
   if (explicit) return explicit === "max_tokens" ? "max_tokens" : "max_completion_tokens";
   return detectedMaxTokensField(ctx && ctx.provider, ctx && ctx.baseUrl);
+}
+/** The endpoint pi uses for a model entry: a model-level baseUrl/api override wins over the provider's. A cap
+ *  probe must target that same endpoint — pi-ai picks the output-cap request field from the model's own
+ *  provider id and baseUrl (detectCompat), so probing the provider URL for a model that overrides it sends
+ *  the wrong field. Returns { baseUrl } without a trailing slash and { api } defaulting to openai-completions. */
+function probeTarget(prov, entry) {
+  const baseUrl = String((entry && entry.baseUrl) || (prov && prov.baseUrl) || "").replace(/\/+$/, "");
+  const api = String((entry && entry.api) || (prov && prov.api) || "openai-completions");
+  return { baseUrl, api };
 }
 /** 对单模型发一条最小探针请求验证 maxTokens 上限是否真被接受；被拒则从 API 报错解析真实上限。
  *  compat picks max_tokens vs max_completion_tokens, the same field pi actually sends.
@@ -2154,18 +2163,21 @@ function backfillModelMeta(model, existing, siblings, storeModels, mdModels, ext
     ...(siblings && Array.isArray(siblings.sameBase) ? siblings.sameBase.map((s) => [s, "sibling", MODEL_META_FIELDS]) : []),
     ...(siblings && Array.isArray(siblings.others) ? siblings.others.map((s) => [s, "cross-provider", SIBLING_INTRINSIC_FIELDS]) : []),
     ...(Array.isArray(storeModels) ? storeModels.map((s) => [s, "builtin", MODEL_META_FIELDS]) : [])].filter(Boolean);
-  // A cross-gateway sibling's output cap and compat are only hints: every gateway enforces its own limit
-  // and speaks its own dialect, so when the same provider's builtin entry states them, those values win.
-  // Measured 2026-12: a sibling opencode-go-anthropic/glm-5.4 entry carried maxTokens 524288 and a bare
-  // compat, copied ahead of the builtin zai-coding-cn 131072 / zai compat (max_tokens, zaiToolStream), and
-  // every prompt on the Zhipu coding endpoint failed with 400 code 1210 (max_tokens range [1,131072]).
-  const builtinSameId = (Array.isArray(storeModels) ? storeModels : []).find((s) => s && (s.id || s.model) === out.id);
+  // A cross-gateway sibling's output cap and compat are only hints: every gateway enforces its own limit and
+  // speaks its own dialect. The same-provider sources further down the chain (builtin catalog, china-catalog,
+  // the vendor's own /models fields, the models.dev provider table) know this gateway, so for those two fields
+  // the sibling is deferred until all of them had nothing to say. Measured 2026-12: a sibling
+  // opencode-go-anthropic/glm-5.4 entry carried maxTokens 524288 and a bare compat, copied ahead of the builtin
+  // zai-coding-cn 131072 / zai compat (max_tokens, zaiToolStream), and every prompt on the Zhipu coding endpoint
+  // failed with 400 code 1210 (max_tokens range [1,131072]).
+  const deferredForeign = [];
   for (const [src, label, fields] of sources) {
     if ((src.id || src.model) !== out.id) continue;
     if (out.name === undefined && src.name !== undefined) { out.name = src.name; if (report) report.name = label; }
     for (const f of fields) {
-      if (label === "cross-provider" && GATEWAY_ENFORCED_FIELDS.has(f) && builtinSameId && builtinSameId[f] !== undefined) continue;
-      if (out[f] === undefined && src[f] !== undefined) { out[f] = src[f]; if (report) report[f] = label; }
+      if (out[f] !== undefined || src[f] === undefined) continue;
+      if (label === "cross-provider" && GATEWAY_ENFORCED_FIELDS.has(f)) { deferredForeign.push([f, src[f], label]); continue; }
+      out[f] = src[f]; if (report) report[f] = label;
     }
   }
   // china-catalog 内嵌参数（provider.modelMeta[id]）：stealth 模型在扩展自维护目录内嵌权威参数——
@@ -2196,6 +2208,12 @@ function backfillModelMeta(model, existing, siblings, storeModels, mdModels, ext
         if (out[f] === undefined && mapped[f] !== undefined) { out[f] = mapped[f]; if (report) report[f] = "models.dev"; }
       }
     }
+  }
+  // Deferred cross-gateway values: used only when no same-provider source supplied the field; they rank ahead
+  // of the OpenRouter/LiteLLM fallbacks (a sibling entry is at least a gateway this machine really uses).
+  for (const [f, v, label] of deferredForeign) {
+    if (out[f] !== undefined) continue;
+    out[f] = v; if (report) report[f] = label;
   }
   // 第⑤源：OpenRouter/LiteLLM 本地缓存兜底（extras：[{id, meta, source}]，auxBackfillExtras 产出）——
   // 链上最后一源，只填前面各源都没提供的字段（models.dev 未收录的小众模型从这里补 ctx/cost）；
@@ -3449,7 +3467,7 @@ module.exports = {
   loadAux, ensureAuxAll, modelListExtra, findOpenRouterModel, mapOpenRouterModel, findLiteLlmEntry, mapLiteLlmModel, isOpenRouterBase, updateAuxFromScan, auxBackfillWithRetry,
   loadChinaCatalog, buildIndex, searchProviders,
   normalizeBaseUrl, reverseMatch, reverseDetect, extractUrls, detectBrands, probeOpenApi, brandFromText, brandFromModels,
-  detectApi, endpointApiHint, normalizeBaseForApi, testConnection, discoverModels, enrichFromOllama, ollamaApiRoot, matchNoListEndpoint, NO_LIST_ENDPOINTS, probeModelCap, knownMaxTokensCap, MODEL_MAX_OUTPUT_TOKEN_CORRECTIONS, resolveSecretValue, parseMaxTokensFromError, stripEndpointPath,
+  detectApi, endpointApiHint, normalizeBaseForApi, testConnection, discoverModels, enrichFromOllama, ollamaApiRoot, matchNoListEndpoint, NO_LIST_ENDPOINTS, probeModelCap, probeTarget, knownMaxTokensCap, MODEL_MAX_OUTPUT_TOKEN_CORRECTIONS, resolveSecretValue, parseMaxTokensFromError, stripEndpointPath,
   loadModelsJson, saveModelsJson, loadModelsStore, modelsStorePath, providersStatus, modelParams, providerScanParams, upsertProvider, deleteProvider, upsertProviderData, deleteProviderData, setModelOverrideData, getModelOverrides, comboPageData, comboSaveProviderData, modelsJsonPath, initPiRuntime, piReady, piError, runtimeEntries, openAiMaxTokensField,
   detectFreeProviders, buildAutoFreeComboInput, autoFreeMarker, isAutoFreeCombo, syncAutoFreeComboData, autoFreeNote, autoFreeVmNote, AUTO_FREE_MAX_MEMBERS,
   extractDomain, buildDomainIndex, domainProviderGuess, resetDomainIndex, probeServerHeaders,

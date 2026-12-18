@@ -417,6 +417,17 @@ dCap4.providers["zai-coding-cn"] = { baseUrl: "https://open.bigmodel.cn/api/codi
 const rCap4 = wz.upsertProviderData(dCap4, { provider: "zai-coding-cn", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", keepKey: true, models: [{ id: "glm-5.4" }, { id: "glm-4.7" }], store: zaiStore });
 const capM4 = dCap4.providers["zai-coding-cn"].models.find((m) => m.id === "glm-5.4");
 ok("⑪m existing entry keeps its explicit contextWindow, missing cap/compat come from builtin (not the sibling)", rCap4.ok && capM4.contextWindow === 900000 && capM4.maxTokens === 131072 && capM4.compat.maxTokensField === "max_tokens", JSON.stringify(capM4));
+// ⑪n …and every other same-provider source outranks the cross-gateway sibling for those two fields: the models.dev
+// provider table and the vendor's own /models fields are consulted before the deferred sibling value is used
+const upsertZai = (data, extra) => wz.upsertProviderData(data, { provider: "zai-coding-cn", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", api: "openai-completions", keepKey: true, models: [{ id: "glm-5.4" }], store: {}, ...extra });
+const rMd = upsertZai(mkSibData(), { mdModels: [{ id: "glm-5.4", limit: { context: 1000000, output: 131072 } }] });
+const fMd = rMd.fills.find((f) => f.id === "glm-5.4").fills;
+ok("⑪n models.dev provider table beats the cross-gateway sibling cap (131072 ← models.dev)", rMd.ok && rMd.data.providers["zai-coding-cn"].models[0].maxTokens === 131072 && fMd.maxTokens === "models.dev", JSON.stringify({ maxTokens: rMd.data.providers["zai-coding-cn"].models[0].maxTokens, fills: fMd }));
+const rLe = upsertZai(mkSibData(), { listExtras: [{ id: "glm-5.4", contextWindow: 1000000, maxTokens: 96000 }] });
+const fLe = rLe.fills.find((f) => f.id === "glm-5.4").fills;
+ok("⑪n the vendor's own /models cap beats the cross-gateway sibling cap (96000 ← vendor-models, nothing to verify)", rLe.ok && rLe.data.providers["zai-coding-cn"].models[0].maxTokens === 96000 && fLe.maxTokens === "vendor-models" && rLe.verifyCaps.length === 0, JSON.stringify({ maxTokens: rLe.data.providers["zai-coding-cn"].models[0].maxTokens, fills: fLe, verifyCaps: rLe.verifyCaps }));
+const rEx = upsertZai(mkSibData(), { extras: [{ id: "glm-5.4", meta: { maxTokens: 943718 }, source: "openrouter" }] });
+ok("⑪n deferred sibling value still ranks ahead of the OpenRouter fallback (and stays flagged)", rEx.ok && rEx.data.providers["zai-coding-cn"].models[0].maxTokens === 524288 && rEx.fills.find((f) => f.id === "glm-5.4").fills.maxTokens === "cross-provider" && rEx.verifyCaps.includes("glm-5.4"), JSON.stringify({ maxTokens: rEx.data.providers["zai-coding-cn"].models[0].maxTokens, verifyCaps: rEx.verifyCaps }));
 // ⑪j 审核修复项：
 // (1) listExtras 字段白名单——任意杂键被剥掉
 const d6 = { providers: {} };
