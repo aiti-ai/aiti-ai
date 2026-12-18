@@ -4700,11 +4700,12 @@ function ExtensionCustomPanel({
   }, [panelElement, card, collapsed]);
   const requestId = request.id;
   useEffect(() => {
-    if (columns === null) return;
+    // A card draws the request instead of its TUI lines, so there is no panel width to report.
+    if (columns === null || card) return;
     // A window dragged narrower reports once it settles, not on every column it passes.
     const timer = setTimeout(() => onResize(requestId, columns), 120);
     return () => clearTimeout(timer);
-  }, [columns, onResize, requestId]);
+  }, [columns, card, onResize, requestId]);
 
   useEffect(() => {
     if (collapsed || card) return;
