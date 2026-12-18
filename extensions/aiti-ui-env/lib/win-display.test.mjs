@@ -72,3 +72,22 @@ test("vddSettingsPath honours UI_ENV_VDD_SETTINGS", () => {
     else process.env.UI_ENV_VDD_SETTINGS = previous;
   }
 });
+
+test("vnc extra-port mapping uses TightVNC's port:geometry format", () => {
+  const entries = [
+    { port: 5901, index: 1, id: "\\\\.\\DISPLAY1", rect: { x: 0, y: 0, w: 2160, h: 1440 } },
+    { port: 5902, index: 36, id: "\\\\.\\DISPLAY36", rect: { x: 2160, y: 0, w: 1920, h: 1080 } },
+  ];
+  assert.equal(wd.vncExtraPortsString(entries), "5901:2160x1440+0+0,5902:1920x1080+2160+0");
+});
+
+test("the VNC port map round-trips through the cache file", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "vnc-portmap-"));
+  const entries = [{ port: 5901, index: 36, id: "\\\\.\\DISPLAY36", rect: { x: 2160, y: 0, w: 1920, h: 1080 } }];
+  wd.saveVncPortMap(dir, entries);
+  assert.deepEqual(wd.loadVncPortMap(dir), entries);
+  assert.deepEqual(wd.loadVncPortMap(join(dir, "missing")), []);
+});
