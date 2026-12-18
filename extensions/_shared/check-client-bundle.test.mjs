@@ -87,6 +87,30 @@ test("non-literal client declarations are dynamic, never missing", () => {
   }
 });
 
+test("client paths resolve against the entry's directory (multi-extension package)", () => {
+  const { home, roots } = fixture();
+  try {
+    const dir = join(roots.dev, "multi");
+    mkdirSync(join(dir, "lazy", "dist"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({
+      piWeb: { extensions: [{ id: "multi", entry: "./index.ts" }, { id: "multi-lazy", entry: "./lazy/index.ts" }] },
+    }));
+    writeFileSync(join(dir, "index.ts"), 'export default { id: "multi" };\n');
+    writeFileSync(join(dir, "lazy", "index.ts"), 'export default { id: "multi-lazy", client: "dist/lazy-client.mjs" };\n');
+    writeFileSync(join(dir, "lazy", "dist", "lazy-client.mjs"), "// bundle\n");
+    const res = scanDeployedTrees({ ids: ["multi"], roots: [roots.dev], home });
+    assert.deepEqual(res.missing, []);
+    // A copy at the package root is NOT the declared location: the host resolves from the entry dir.
+    rmSync(join(dir, "lazy", "dist", "lazy-client.mjs"));
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    writeFileSync(join(dir, "dist", "lazy-client.mjs"), "// bundle\n");
+    const res2 = scanDeployedTrees({ ids: ["multi"], roots: [roots.dev], home });
+    assert.deepEqual(res2.missing, [{ root: roots.dev, id: "multi-lazy", path: "dist/lazy-client.mjs" }]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("an extension with no client declaration is checked with an empty bundle list", () => {
   const { home, roots, ext } = fixture();
   try {
