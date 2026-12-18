@@ -448,8 +448,15 @@ impl AppWindow {
                             // has nothing to show.
                             // app.exit, not window.close(): close-to-tray would
                             // only hide this second window and the process would
-                            // stay alive with nothing to show.
+                            // stay alive with nothing to show. A watchdog makes
+                            // the exit unconditional: the launcher is gone and the
+                            // pi-web servers are detached, so there is nothing left
+                            // to tear down if the event loop does not act in time.
                             window.app_handle().exit(0);
+                            std::thread::spawn(|| {
+                                std::thread::sleep(Duration::from_secs(2));
+                                std::process::exit(0);
+                            });
                             break;
                         }
                         if !shown {
