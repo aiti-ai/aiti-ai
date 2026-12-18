@@ -52,4 +52,13 @@ ok("⑤ cap correction only from the verified value", wz.applyCapCorrection(entr
 ok("⑤ cap correction refuses a moved value", wz.applyCapCorrection(entry, 8192, 2048) === false && entry.maxTokens === 4096);
 ok("⑤ cap correction never raises", wz.applyCapCorrection(entry, 4096, 8192) === false);
 
+// ⑥ probe order: ids with an unverified output cap go first (in task order), the rest keep the save payload
+// order, and the limit never cuts an unverified cap in favour of an authoritative one
+const t6 = wz.createSaveTask({ provider, models: ["glm-4.7", "glm-5.3", "glm-5.4"], epoch: wz.bumpSaveTaskEpoch(provider), verifyCaps: ["glm-5.4", "glm-5.4"] });
+ok("⑥ verifyCaps stored + deduped", JSON.stringify(t6.verifyCaps) === JSON.stringify(["glm-5.4"]), JSON.stringify(t6.verifyCaps));
+ok("⑥ unverified cap first within the limit", JSON.stringify(wz.saveTaskProbeOrder(t6, 2)) === JSON.stringify(["glm-5.4", "glm-4.7"]), JSON.stringify(wz.saveTaskProbeOrder(t6, 2)));
+ok("⑥ limit keeps payload order for the rest", JSON.stringify(wz.saveTaskProbeOrder(t6, 3)) === JSON.stringify(["glm-5.4", "glm-4.7", "glm-5.3"]), JSON.stringify(wz.saveTaskProbeOrder(t6, 3)));
+ok("⑥ ids outside the task are ignored", JSON.stringify(wz.saveTaskProbeOrder({ models: ["x"], verifyCaps: ["nope"] }, 6)) === JSON.stringify(["x"]));
+ok("⑥ no verifyCaps → payload order unchanged", JSON.stringify(wz.saveTaskProbeOrder({ models: ["b", "a"] }, 6)) === JSON.stringify(["b", "a"]));
+
 finish();

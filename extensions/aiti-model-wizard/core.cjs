@@ -5,7 +5,8 @@
  *   - 目录：models.dev（justget 多源下载 + Gitee 镜像缓存）+ 内嵌国内 AI 目录（中文名/注册/领 token）；
  *     TTL 过期启动后台刷新；保存/查询未知模型查不到参数时强制刷新一次
  *   - Model metadata backfill (multi-source): models.json existing entries → local sibling-provider same-id
- *     entries (same gateway: all fields / cross gateway: intrinsic only) → builtin catalog models-store →
+ *     entries (same gateway: all fields / cross gateway: intrinsic only, except the gateway-enforced
+ *     maxTokens and compat where the same provider's builtin entry wins) → builtin catalog models-store →
  *     china-catalog embedded params → vendor /models rich fields (incl. models.dev-style nested format)
  *     → models.dev (full spec mapping) → OpenRouter/LiteLLM fallback;
  *     unknown models (stealth like ox-alpha-free) no longer land bare {id} with pi's 128k/16k hard defaults
@@ -1617,12 +1618,35 @@ function parseMaxTokensFromError(text, requested) {
   }
   return best;
 }
+/** Hosts pi-ai auto-detects as `max_tokens` only (mirror of pi-ai openai-completions detectCompat():
+ *  the effective field is `compat.maxTokensField ?? detected.maxTokensField`). pi decides from the provider id
+ *  and the baseUrl, so a probe that only reads the stored compat sends the other field — which some vendors
+ *  never validate — and reports a false "accepted". Measured 2026-12 on the Zhipu coding endpoint:
+ *  `max_completion_tokens: 524288` → 200 (silently ignored) while `max_tokens: 524288` → 400 code 1210
+ *  ("max_tokens" out of range, allowed [1,131072]), and pi — which detects max_tokens there — failed on
+ *  every prompt while the probe reported the cap as accepted. */
+function detectedMaxTokensField(provider, baseUrl) {
+  const p = String(provider || "");
+  const u = String(baseUrl || "").toLowerCase();
+  const isZai = p === "zai" || p === "zai-coding-cn" || u.includes("api.z.ai") || u.includes("open.bigmodel.cn");
+  const isTogether = p === "together" || u.includes("api.together.ai") || u.includes("api.together.xyz");
+  const isMoonshot = p === "moonshotai" || p === "moonshotai-cn" || u.includes("api.moonshot.");
+  const isDeepSeek = p === "deepseek" || u.includes("deepseek.com");
+  const isCloudflareAiGateway = p === "cloudflare-ai-gateway" || u.includes("gateway.ai.cloudflare.com");
+  const isNvidia = p === "nvidia" || u.includes("integrate.api.nvidia.com");
+  const isAntLing = p === "ant-ling" || u.includes("api.ant-ling.com");
+  const useMaxTokens = u.includes("chutes.ai") || isDeepSeek || isMoonshot || isCloudflareAiGateway || isTogether || isNvidia || isAntLing || isZai;
+  return useMaxTokens ? "max_tokens" : "max_completion_tokens";
+}
 /** The request field pi uses for the output cap (mirrors pi-ai openai-completions): `compat.maxTokensField`
- *  wins, otherwise pi sends `max_completion_tokens`. A probe must send the same field, otherwise a vendor
- *  that validates only one of them reports a false "accepted" — measured 2026-12 on the QwenAI Token Plan
- *  endpoint: `max_completion_tokens` is capped at 393216 (400 above it) while `max_tokens` accepts 900000. */
-function openAiMaxTokensField(compat) {
-  return compat && compat.maxTokensField === "max_tokens" ? "max_tokens" : "max_completion_tokens";
+ *  wins, otherwise pi-ai's host detection decides (`ctx` = { provider, baseUrl }; without it the neutral
+ *  default is `max_completion_tokens`). A probe must send the same field, otherwise a vendor that validates
+ *  only one of them reports a false "accepted" — measured 2026-12 on the QwenAI Token Plan endpoint:
+ *  `max_completion_tokens` is capped at 393216 (400 above it) while `max_tokens` accepts 900000. */
+function openAiMaxTokensField(compat, ctx) {
+  const explicit = compat && compat.maxTokensField;
+  if (explicit) return explicit === "max_tokens" ? "max_tokens" : "max_completion_tokens";
+  return detectedMaxTokensField(ctx && ctx.provider, ctx && ctx.baseUrl);
 }
 /** 对单模型发一条最小探针请求验证 maxTokens 上限是否真被接受；被拒则从 API 报错解析真实上限。
  *  compat picks max_tokens vs max_completion_tokens, the same field pi actually sends.
@@ -1645,7 +1669,7 @@ async function probeModelCap({ provider, baseUrl, api = "openai-completions", ap
   } else if (api === "google-generative-ai") {
     r = await httpPostJson(base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { contents: [{ role: "user", parts: [{ text: PROBE_USER }] }], generationConfig: { maxOutputTokens: cap } }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
   } else {
-    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], [openAiMaxTokensField(compat)]: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
+    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], [openAiMaxTokensField(compat, { provider, baseUrl })]: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh, signal });
   }
   if (r.status >= 200 && r.status < 300) return { ok: true, corrected: false, confirmedMaxTokens: cap, status: r.status, detail: "实测接受 maxTokens=" + cap };
   if (r.status === 429) return { ok: true, skipped: true, corrected: false, status: 429, detail: "限流（429），暂无法验证上限" };
@@ -2089,6 +2113,9 @@ function storeModelsFor(store, provider) {
  *  other-gateway semantics (copying them would misbehave) and cost differs per gateway markup
  *  (same rule as crossProviderModelMeta) — none of them are copied. */
 const SIBLING_INTRINSIC_FIELDS = ["name", "reasoning", "thinkingLevelMap", "input", "contextWindow", "maxTokens", "samplingParams", "compat", "inputLimits"];
+// Of those, the fields a gateway enforces or interprets its own way: a cross-gateway sibling supplies them
+// only when the same provider's builtin catalog has nothing to say (see backfillModelMeta).
+const GATEWAY_ENFORCED_FIELDS = new Set(["maxTokens", "compat"]);
 /** Same-id entries from sibling providers in the local models.json (our own model list, copied directly):
  *  one gateway is often configured as multiple providers (e.g. opencode-go and opencode-go-direct share a baseUrl);
  *  when saving a new provider, same-id models already configured under a sibling provider carry real working
@@ -2127,10 +2154,17 @@ function backfillModelMeta(model, existing, siblings, storeModels, mdModels, ext
     ...(siblings && Array.isArray(siblings.sameBase) ? siblings.sameBase.map((s) => [s, "sibling", MODEL_META_FIELDS]) : []),
     ...(siblings && Array.isArray(siblings.others) ? siblings.others.map((s) => [s, "cross-provider", SIBLING_INTRINSIC_FIELDS]) : []),
     ...(Array.isArray(storeModels) ? storeModels.map((s) => [s, "builtin", MODEL_META_FIELDS]) : [])].filter(Boolean);
+  // A cross-gateway sibling's output cap and compat are only hints: every gateway enforces its own limit
+  // and speaks its own dialect, so when the same provider's builtin entry states them, those values win.
+  // Measured 2026-12: a sibling opencode-go-anthropic/glm-5.4 entry carried maxTokens 524288 and a bare
+  // compat, copied ahead of the builtin zai-coding-cn 131072 / zai compat (max_tokens, zaiToolStream), and
+  // every prompt on the Zhipu coding endpoint failed with 400 code 1210 (max_tokens range [1,131072]).
+  const builtinSameId = (Array.isArray(storeModels) ? storeModels : []).find((s) => s && (s.id || s.model) === out.id);
   for (const [src, label, fields] of sources) {
     if ((src.id || src.model) !== out.id) continue;
     if (out.name === undefined && src.name !== undefined) { out.name = src.name; if (report) report.name = label; }
     for (const f of fields) {
+      if (label === "cross-provider" && GATEWAY_ENFORCED_FIELDS.has(f) && builtinSameId && builtinSameId[f] !== undefined) continue;
       if (out[f] === undefined && src[f] !== undefined) { out[f] = src[f]; if (report) report[f] = label; }
     }
   }
@@ -2330,6 +2364,10 @@ function upsertProviderData(data, input) {
   const verifyCaps = new Set();
   // Sources that advertise a max_completion_tokens of roughly context x 0.9 (aggregator trap).
   const GREEDY_CAP_SOURCES = new Set(["openrouter", "litellm"]);
+  // Sources whose output cap is another gateway's number: the target gateway may enforce a lower limit.
+  // A cross-gateway sibling sits at exactly context/2 (524288 of 1048576, the Zhipu coding cap is 131072)
+  // and therefore never trips the policy clamp below, so it has to be verified on its own.
+  const FOREIGN_CAP_SOURCES = new Set(["cross-provider"]);
   // 已知虚报上限修正（请求时校验会拒的，直接夹到真实值；如 ark-coding glm 报 131072 实收 128000）
   const clampCap = (m, report) => {
     const known = knownMaxTokensCap(provider, m.id);
@@ -2340,12 +2378,13 @@ function upsertProviderData(data, input) {
     // nex-n2.5-pro:free 报 235929/262144），向导五源反填会忠实带进来。这里钳到窗口 50%，
     // 给输入留足预算（与 pi 上游 clamp 的 50% 输出硬上限语义一致）。
     const greedy = !!(report && report.maxTokens && GREEDY_CAP_SOURCES.has(report.maxTokens));
+    const foreign = !!(report && report.maxTokens && FOREIGN_CAP_SOURCES.has(report.maxTokens));
     if (typeof m.contextWindow === "number" && m.contextWindow > 0 &&
         typeof m.maxTokens === "number" && m.maxTokens > m.contextWindow * 0.5) {
       if (providerCapCeiling > 0 && m.maxTokens > providerCapCeiling) m.maxTokens = providerCapCeiling;
       if (m.maxTokens > m.contextWindow * 0.5) m.maxTokens = Math.floor(m.contextWindow * 0.5);
       verifyCaps.add(String(m.id));
-    } else if (greedy && typeof m.maxTokens === "number" && m.maxTokens > 16384) {
+    } else if ((greedy || foreign) && typeof m.maxTokens === "number" && m.maxTokens > 16384) {
       verifyCaps.add(String(m.id));
     }
     return m;
@@ -3243,8 +3282,10 @@ function bumpSaveTaskEpoch(provider) {
   return next;
 }
 
-/** Create a task (supersedes a running task for the same provider) and return it. */
-function createSaveTask({ provider, models, epoch }) {
+/** Create a task (supersedes a running task for the same provider) and return it.
+ *  verifyCaps: ids whose output cap is another gateway's / an aggregator's number (upsertProviderData
+ *  verifyCaps); the background phase probes them before the models whose cap is authoritative. */
+function createSaveTask({ provider, models, epoch, verifyCaps }) {
   const s = saveTaskStore();
   const prev = s.byProvider.get(String(provider));
   if (prev && prev.status === "running") {
@@ -3256,6 +3297,7 @@ function createSaveTask({ provider, models, epoch }) {
     id: String(provider) + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
     provider: String(provider),
     models: [...new Set((Array.isArray(models) ? models : []).map((m) => String(m || "")).filter(Boolean))],
+    verifyCaps: [...new Set((Array.isArray(verifyCaps) ? verifyCaps : []).map((m) => String(m || "")).filter(Boolean))],
     epoch: Number(epoch) || 0,
     status: "running",
     cancelled: false,
@@ -3276,6 +3318,18 @@ function createSaveTask({ provider, models, epoch }) {
     s.tasks.delete(drop);
   }
   return task;
+}
+
+/** Which of the task's models the background phase may probe (bounded by limit): the ids with an
+ *  unverified output cap go first (in task order), the rest keep the save payload order. A model appended
+ *  at the end of a long list — the usual position of a newly added one — must not be cut by the limit
+ *  while models with an authoritative cap use up the slots. */
+function saveTaskProbeOrder(task, limit) {
+  const models = Array.isArray(task && task.models) ? task.models : [];
+  const n = Math.max(1, Number(limit) || 1);
+  const unverified = new Set(Array.isArray(task && task.verifyCaps) ? task.verifyCaps : []);
+  const first = models.filter((id) => unverified.has(id));
+  return [...first, ...models.filter((id) => !unverified.has(id))].slice(0, n);
 }
 
 function getSaveTask(id) { return saveTaskStore().tasks.get(String(id)) || null; }
@@ -3400,7 +3454,7 @@ module.exports = {
   detectFreeProviders, buildAutoFreeComboInput, autoFreeMarker, isAutoFreeCombo, syncAutoFreeComboData, autoFreeNote, autoFreeVmNote, AUTO_FREE_MAX_MEMBERS,
   extractDomain, buildDomainIndex, domainProviderGuess, resetDomainIndex, probeServerHeaders,
   stashUndo, loadUndo, restoreUndoData, undoPath,
-  saveTaskStore, saveTaskEpoch, bumpSaveTaskEpoch, createSaveTask, getSaveTask, latestSaveTask, appendSaveTaskEvent, finishSaveTask, cancelSaveTask, isSaveTaskAlive, saveTaskSummary, saveTaskEvents, saveTaskSseResponse, applyEmptyFieldPatch, applyCapCorrection,
+  saveTaskStore, saveTaskEpoch, bumpSaveTaskEpoch, createSaveTask, saveTaskProbeOrder, getSaveTask, latestSaveTask, appendSaveTaskEvent, finishSaveTask, cancelSaveTask, isSaveTaskAlive, saveTaskSummary, saveTaskEvents, saveTaskSseResponse, applyEmptyFieldPatch, applyCapCorrection,
   maskKey, maskHeaderValue, SENSITIVE_HEADER_RE, httpGet, httpPostJson, expandPath, fmtTime, fmtDur,
   loadReminder, saveReminder, rollReminder, snapshotProvider, removeReminderProvider, computeNewModels, newModelsForProvider, toastDecision, markToastShown, normModelIds, ackNewModels,
   lastTestPath, loadLastTest, recordLastTest, pickProviderCredential, runCheckup,
