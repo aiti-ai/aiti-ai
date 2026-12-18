@@ -983,8 +983,9 @@ export interface NewSessionWidgetMeta {
 
 /** prepare return value of the newSessionPreparers registration surface: {cwd} rewrites the target directory (chained —
  *  later preparers see earlier results); {abort} aborts creation (the text goes verbatim into the existing throw→notice
- *  error channel; drafts are kept by the draft-keeper). */
-export type NewSessionPrepareResult = { cwd?: string; abort?: string } | void;
+ *  error channel; drafts are kept by the draft-keeper); {request} adds fields to the POST /api/agent/new body
+ *  (reserved keys cwd/type are dropped; later preparers override earlier ones). */
+export type NewSessionPrepareResult = { cwd?: string; abort?: string; request?: Record<string, unknown> } | void;
 
 /** composerPrimaryVariants item meta (registration-only slot; no render function).
  *  The host attaches the long-press / hover gesture to the primary send/continue button and

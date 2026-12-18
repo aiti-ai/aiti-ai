@@ -1966,6 +1966,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         body: JSON.stringify({
           cwd: prepared.cwd,
           type: "ensure_session",
+          // Extension contributions (e.g. the display picked before the session
+          // existed); cwd/type are reserved and already filtered out.
+          ...(prepared.request ?? {}),
           ...(toolNames !== undefined ? { toolNames } : {}),
           ...(backend ? { providerType: backend } : {}),
           // Only meaningful with a provider; the host decides whether it applies.

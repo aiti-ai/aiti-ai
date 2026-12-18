@@ -9,6 +9,7 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { apiUrl, currentLocale, t } from "./host-shim";
+import { getPendingDisplay, setPendingDisplay } from "./new-session-display";
 
 // ── 模块级开关：toolbar 按钮与 dialog 共享（Esc 关闭 / 遮罩点击关闭都走这里） ──
 // dock v3（P3 批）：显隐收口展示状态机（P3 保守：无 default，浮窗照旧；⇱ 菜单可手动右栏）
@@ -1218,8 +1219,23 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
 
   async function load() {
-    if (!sessionId) return;
     try {
+      if (!sessionId) {
+        // New-session page: no binding exists yet. The picker stages the choice
+        // (new-session-display.ts) and the newSessionPreparers entry ships it with
+        // the creation request, so the host applies it before the first spawn.
+        const status = await fetch(api("/api/extensions/aiti-ui-env/status"), { cache: "no-store" })
+          .then((r) => r.json()).catch(() => null);
+        const ok = status?.multiDisplay?.supported === true;
+        setSupported(ok);
+        if (!ok) return;
+        setDisplays(Array.isArray(status?.displays) ? status.displays : []);
+        setDesktopDisplay(String(status?.desktop?.display || ""));
+        setDesktopAvailable(status?.desktop?.available !== false);
+        setDelayed(false);
+        setCurrent(getPendingDisplay() ?? "default");
+        return;
+      }
       const [hostRes, statusRes, hostingRes] = await Promise.all([
         fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/display`), { cache: "no-store" }),
         fetch(api("/api/extensions/aiti-ui-env/status?refresh=1"), { cache: "no-store" }),
@@ -1249,10 +1265,22 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     }
   }
 
-  useEffect(() => { if (sessionId) void load(); }, [sessionId]);
+  useEffect(() => {
+    // A session now exists: the staged choice has been handed to creation (or
+    // never will be) — from here on the real binding is authoritative.
+    if (sessionId) setPendingDisplay(null);
+    void load();
+  }, [sessionId]);
 
   async function choose(value: "default" | "sys" | number) {
-    if (!sessionId) return;
+    if (!sessionId) {
+      // Staged for the session about to be created (see new-session-display.ts).
+      setPendingDisplay(value);
+      setCurrent(value);
+      setErr(null);
+      setOpen(false);
+      return;
+    }
     setBusy(true); setErr(null);
     try {
       const r = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/display`), {
@@ -1291,7 +1319,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     if (next) void load();
   }
 
-  if (!sessionId || supported === false) return null;
+  if (supported === false) return null;
   // Probing (supported === null): the status request can take seconds, and a
   // 0-width item that pops in later re-wraps the whole composer action row under
   // the user's thumb. Reserve the final footprint now (same text, padding, border
@@ -1312,10 +1340,12 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const mode: "auto" | "sys" | "virtual" = current === "default" ? "auto" : current === "sys" ? "sys" : "virtual";
   const color = mode === "auto" ? "#94a3b8" : mode === "sys" ? "#22c55e" : "#a5b4fc";
   const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : ":" + current;
+  // Before a session exists the choice is only staged for creation: say so in the title.
+  const pendingHint = !sessionId && current !== "default" ? " · " + t("待应用") : "";
   return (
     <span style={{ position: "relative", display: "inline-flex" }}>
       <button ref={btnRef} type="button" data-session-display="1" data-session-display-mode={mode} onClick={toggle}
-        aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label}
+        aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label + pendingHint}
         style={small
           ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + C.border, background: C.panel, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }
           : { width: 32, height: 32, border: "none", background: "none", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0 }}>
@@ -1363,7 +1393,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
               );
             })()}
             {err ? <div style={{ fontSize: 10, color: C.bad, padding: "4px 8px" }}>{err}</div> : null}
-            <div style={{ fontSize: 9.5, color: C.dim, padding: "4px 8px 2px", lineHeight: 1.45 }}>{t("对之后启动的 bash / MCP 生效；已打开的浏览器不迁移")}</div>
+            <div style={{ fontSize: 9.5, color: C.dim, padding: "4px 8px 2px", lineHeight: 1.45 }}>{!sessionId ? t("新会话创建时生效（首个 bash / pi 子进程）") : t("对之后启动的 bash / MCP 生效；已打开的浏览器不迁移")}</div>
             {delayed ? <div style={{ fontSize: 9.5, color: C.dim, padding: "0 8px 3px", lineHeight: 1.45 }}>{t("子进程/跨重启会话：重启后生效")}</div> : null}
           </div>
         </>

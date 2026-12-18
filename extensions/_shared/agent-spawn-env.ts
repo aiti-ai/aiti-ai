@@ -323,6 +323,11 @@ export function agentSpawnEnv(opts: {
 	extId?: string;
 	envList?: string;
 	sessionId?: string;
+	/** Per-session display env the host resolved before spawn (e.g. a picker choice
+	 *  made on the new-session page). Merged after the display-mode snapshot and
+	 *  the persisted session binding, before the registered defaults and the
+	 *  user's spawn.env list, so those can still override it. */
+	sessionEnv?: Record<string, string>;
 	processEnv?: Record<string, string | undefined>;
 	warn?: (msg: string) => void;
 }): Record<string, string> {
@@ -353,6 +358,14 @@ export function agentSpawnEnv(opts: {
 		if (!(key in sessionDisplay)) continue;
 		if (sessionDisplay[key] === "") delete out[key];
 		else out[key] = sessionDisplay[key];
+	}
+	// Explicit pre-spawn choice (new-session picker): after the snapshot and the
+	// persisted binding, so it wins for the very first process of the session.
+	for (const key of SESSION_DISPLAY_KEYS) {
+		const value = opts.sessionEnv?.[key];
+		if (value === undefined) continue;
+		if (value === "") delete out[key];
+		else out[key] = value;
 	}
 	const onWarning = opts.warn ?? ((m: string) => console.warn(`[spawn.env] ${m}`));
 	const warnings: string[] = [];

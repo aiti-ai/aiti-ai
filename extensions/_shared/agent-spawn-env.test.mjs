@@ -90,6 +90,29 @@ test("a system-desktop binding is merged into an agent spawn env", () => {
 	}
 });
 
+test("an explicit pre-spawn sessionEnv wins over the display snapshot and the binding", () => {
+	const dir = mkdtempSync(join(tmpdir(), "session-display-pre-"));
+	const root = makeSnapshotRoot("headless", { DISPLAY: ":154", XAUTHORITY: "/tmp/ui-env-154/Xauthority" });
+	try {
+		writeFileSync(join(dir, "pi-web-session-display.json"), JSON.stringify({
+			version: 1,
+			sessions: { s3: { display: 203, updatedAt: new Date().toISOString() } },
+		}));
+		const processEnv = { PI_CODING_AGENT_DIR: dir, PI_WEB_DATA_DIR: root, PORT: "3002" };
+		const out = agentSpawnEnv({
+			sessionId: "s3",
+			sessionEnv: { DISPLAY: ":205", XAUTHORITY: "/tmp/ui-env-205/Xauthority", UI_ENV_DISPLAY_NUM: "205" },
+			processEnv,
+		});
+		assert.equal(out.DISPLAY, ":205");
+		assert.equal(out.XAUTHORITY, "/tmp/ui-env-205/Xauthority");
+		assert.equal(out.UI_ENV_DISPLAY_NUM, "205");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("piWebSelfBase: PORT + PI_WEB_BASE_PATH normalized (trailing slash stripped)", () => {
 	assert.equal(piWebSelfBase({ PORT: "3001", PI_WEB_BASE_PATH: "/dev/" }), "http://127.0.0.1:3001/dev");
 	assert.equal(piWebSelfBase({ PORT: "3002", PI_WEB_BASE_PATH: "" }), "http://127.0.0.1:3002");

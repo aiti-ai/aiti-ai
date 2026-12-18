@@ -338,6 +338,8 @@ const en: Record<string, string> = {
   "默认": "default",
   "每块屏独立 Xvfb + WM + AT-SPI；「新建」按池号段取下一个空号。VNC 每屏一个实例。": "Each screen has its own Xvfb + WM + AT-SPI; New takes the next free number from the pool. One VNC instance per screen.",
   "会话显示环境": "Session display",
+  "待应用": "pending",
+  "新会话创建时生效（首个 bash / pi 子进程）": "Applies when the session is created (first bash / pi subprocess)",
   "未启动": "not running",
   "处理中…": "Working…",
   "+ 新建虚拟屏": "+ New virtual display",
