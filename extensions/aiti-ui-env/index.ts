@@ -1115,6 +1115,7 @@ export default {
           // as the virtual-display tree.
           monitors: env.IS_WIN ? await winDisplay.winMonitors(winDisplayCache()).catch(() => []) : [],
           vdd: env.IS_WIN ? await winDisplay.winVddInfo(winDisplayCache()).catch(() => null) : null,
+          vncPorts: env.IS_WIN ? winDisplay.loadVncPortMap(winDisplayCache()) : [],
         });
       }
 
@@ -1223,6 +1224,7 @@ export default {
             monitors: await m.listDisplays().catch(() => []),
             adapters: env.IS_WIN ? await winDisplay.winAdapters(cache, true).catch(() => []) : [],
             vdd: env.IS_WIN ? await winDisplay.winVddInfo(cache).catch(() => null) : null,
+            vncPorts: env.IS_WIN ? winDisplay.loadVncPortMap(cache) : [],
           });
         }
         if (!env.IS_WIN) return json({ ok: false, error: "Windows monitor management is only available on Windows" }, 400);
@@ -1245,6 +1247,10 @@ export default {
           return json(r, r.ok ? 200 : 409);
         }
         if (act === "restart") return json(await winDisplay.winRestartVdd(cache, body.elevate !== false));
+        if (act === "vnc-ports") {
+          const r = await winDisplay.winApplyVncPorts(cache, { elevate: body.elevate === true });
+          return json(r, r.ok ? 200 : r.needsAdmin ? 409 : 400);
+        }
         if (act === "uninstall") return json(await winDisplay.winUninstallVdd(cache, body.elevate !== false));
         if (act === "share") {
           // TightVNC can scope the single console VNC server to one screen.

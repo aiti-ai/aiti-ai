@@ -896,6 +896,7 @@ function renderUiEnvDialog(face?: string) {
           {platform === "windows" && platformKnown ? (() => {
             const vdd: any = (data as any)?.vdd || {};
             const monitors = displayRows;
+            const vncPorts: any[] = Array.isArray((data as any)?.vncPorts) ? (data as any).vncPorts : [];
             const virtualCount = monitors.filter((x: any) => x.virtual).length;
             return (
               <div style={card({})}>
@@ -908,6 +909,7 @@ function renderUiEnvDialog(face?: string) {
                     {!vdd.installed ? <button style={btn()} onClick={() => void installDriver()} disabled={busy}>{t("安装虚拟显示驱动")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "config", count: virtualCount + 1, elevate: true })} disabled={busy}>{t("+ 虚拟显示器")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "restart", elevate: true })} disabled={busy}>{t("重启驱动")}</button> : null}
+                    <button style={btn()} onClick={() => void monitorAction({ action: "vnc-ports", elevate: true })} disabled={busy}>{t("同步 VNC 端口")}</button>
                     <button style={btn()} onClick={() => void shareVnc({ mode: "full" })} disabled={busy}>{t("全部屏")}</button>
                     <button style={btn()} onClick={() => void shareVnc({ mode: "primary" })} disabled={busy}>{t("仅主屏")}</button>
                   </span>
@@ -923,6 +925,7 @@ function renderUiEnvDialog(face?: string) {
                       {item.virtual ? <span style={chip(C.ok)}>{t("虚拟")}</span> : <span style={chip(C.muted)}>{t("物理")}</span>}
                       <span style={{ fontSize: 10.5, color: C.muted }}>{item.label || item.display}</span>
                       {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
+                      {(() => { const pm = vncPorts.find((v: any) => Number(v.index) === Number(item.num)); return pm ? <span style={chip(C.muted)}>{"VNC:" + pm.port}</span> : null; })()}
                       <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
                         <button style={btn()} disabled={busy} onClick={() => void openPoolVnc(Number(item.num))}>{t("打开 VNC")}</button>
                         {item.virtual ? <button style={{ ...btn(), color: C.bad }} disabled={busy} onClick={() => void stopPoolDisplay(Number(item.num), true)}>{t("停用")}</button> : null}

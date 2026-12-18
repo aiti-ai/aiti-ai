@@ -920,3 +920,63 @@ export async function winSetTopology(cacheDir: string, mode: "extend" | "clone" 
   invalidateWinDisplayCache();
   return { ok: data.ok === true, result: data.result };
 }
+
+// ─────────────────────────── TightVNC ExtraPorts (per-monitor ports) ───────────────────────────
+
+/** First RFB port used for per-monitor endpoints (5900 stays the console). */
+export const VNC_EXTRA_PORT_BASE = Number(process.env.UI_ENV_VNC_EXTRA_BASE || 5901);
+
+export interface VncPortMapping { port: number; index: number; id: string; rect: WinRect }
+
+function vncPortFile(cacheDir: string): string { return path.join(cacheDir, "win-vnc-ports.json"); }
+
+/** Last written mapping (the registry itself is admin-only to read). */
+export function loadVncPortMap(cacheDir: string): VncPortMapping[] {
+  try {
+    const raw = JSON.parse(fs.readFileSync(vncPortFile(cacheDir), "utf8")) as { entries?: VncPortMapping[] };
+    return Array.isArray(raw.entries) ? raw.entries.filter((e) => e && Number.isFinite(e.port) && e.rect) : [];
+  } catch { return []; }
+}
+
+export function saveVncPortMap(cacheDir: string, entries: VncPortMapping[]): void {
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const file = vncPortFile(cacheDir);
+    fs.writeFileSync(file + ".tmp", JSON.stringify({ version: 1, entries }, null, 2));
+    fs.renameSync(file + ".tmp", file);
+  } catch { /* best effort: regenerable state */ }
+}
+
+/** One RFB port per monitor, mapped to its rectangle. */
+export async function winBuildVncPortMap(cacheDir: string): Promise<VncPortMapping[]> {
+  const monitors = await winMonitors(cacheDir, true);
+  return monitors.map((m, i) => ({ port: VNC_EXTRA_PORT_BASE + i, index: m.index, id: m.id, rect: m.rect }));
+}
+
+/** TightVNC's ExtraPorts string: `port:WxH+X+Y,...` (PortMapping::toString). */
+export function vncExtraPortsString(entries: VncPortMapping[]): string {
+  return entries.map((e) => `${e.port}:${e.rect.w}x${e.rect.h}+${e.rect.x}+${e.rect.y}`).join(",");
+}
+
+/** Persist the mapping, then (elevated) write HKLM TightVNC ExtraPorts and ask the
+ *  service to reload its extra RFB servers. */
+export async function winApplyVncPorts(
+  cacheDir: string,
+  opts: { elevate?: boolean } = {},
+): Promise<{ ok: boolean; raw: string; entries: VncPortMapping[]; needsAdmin?: boolean; error?: string; log?: string }> {
+  const entries = await winBuildVncPortMap(cacheDir);
+  saveVncPortMap(cacheDir, entries);
+  const raw = vncExtraPortsString(entries);
+  const exe = findTightVnc();
+  if (!exe) return { ok: false, entries, raw, error: "TightVNC server is not installed" };
+  if (!opts.elevate) return { ok: false, entries, raw, needsAdmin: true, log: `would set ExtraPorts=${raw}` };
+  const script = `$ErrorActionPreference = "Stop"
+Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\TightVNC\\Server' -Name 'ExtraPorts' -Value '${raw.replace(/'/g, "''")}' -Type String
+& '${exe.replace(/'/g, "''")}' -controlservice -reload
+Write-Output ("EXTRAPORTS=" + (Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\TightVNC\\Server').ExtraPorts)
+Write-Output "DONE"`;
+  const r = await winRunElevated(script, cacheDir, 150000);
+  if (!r.ok) return { ok: false, entries, raw, error: r.error, log: r.out };
+  const applied = /EXTRAPORTS=(.*)/.exec(r.out)?.[1]?.trim();
+  return { ok: r.out.includes("DONE"), entries, raw: applied || raw, log: r.out.slice(-400) };
+}
