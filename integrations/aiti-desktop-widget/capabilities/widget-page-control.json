@@ -190,6 +190,14 @@
     "dialog:allow-confirm",
     "dialog:allow-message",
     "dialog:allow-open",
-    "dialog:allow-save"
+    "dialog:allow-save",
+    "os:allow-arch",
+    "os:allow-exe-extension",
+    "os:allow-family",
+    "os:allow-hostname",
+    "os:allow-locale",
+    "os:allow-os-type",
+    "os:allow-platform",
+    "os:allow-version"
   ]
 }
