@@ -32,6 +32,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { probePiWeb, waitUntilReachable } from "./profiles.mjs";
+import { setTimeout as delay } from "node:timers/promises";
 import { runtimeCommand, serverStartArgv, serverStopArgv, spawnableCommand } from "./runtime.mjs";
 import { runCommand } from "./exec.mjs";
 
@@ -122,6 +123,9 @@ export function spawnDetached(cmd, args, {
       windowsVerbatimArguments,
       stdio: ["ignore", fd, fd],
     });
+    // (spawnDetached is only ever handed a real binary: serverStartArgv already
+    // wrapped any .cmd shim in cmd.exe, so a synchronous throw here is a
+    // genuine ENOENT and is reported through the error listener below.)
     // A failed spawn is emitted asynchronously; without a listener it would
     // crash the launcher. Keep it in the log the caller already points at.
     child.once?.("error", (error) => {
@@ -230,11 +234,14 @@ export async function stopServer({
   debug = () => {},
   run = runCommand,
   kill = killTree,
-  commandOf = processCommand,
+  probe = probePiWeb,
   alive = isProcessAlive,
+  commandOf = processCommand,
+  settleMs = 2000,
 } = {}) {
   const entry = readState(stateFile).servers[String(port)];
   if (!entry) return { stopped: false, reason: "not started by the desktop launcher" };
+  const url = `http://127.0.0.1:${port}/`;
 
   const pid = Number(entry.pid);
   const running = Number.isSafeInteger(pid) && pid > 0 && alive(pid);
@@ -256,9 +263,16 @@ export async function stopServer({
     const result = await run(argv.cmd, argv.args, { windowsVerbatimArguments: argv.windowsVerbatimArguments === true });
     debug(`stop: ${argv.cmd} ${argv.args.join(" ")} -> exit ${result.code}${result.stdout ? ` out=${String(result.stdout).trim().slice(-120)}` : ""}${result.stderr ? ` err=${String(result.stderr).trim().slice(-120)}` : ""}`);
     if (result.code === 0) {
-      setServerEntry(stateFile, port, null);
-      log(`[serve] stopped ${port} via pi-web stop`);
-      return { stopped: true, via: "cli" };
+      // `pi-web stop` is idempotent and answers 0 for "nothing to stop" — which
+      // is also what an older pi-web says about a server it does not recognise
+      // as its own (one started under Bun). Success is only believable once the
+      // port has actually gone quiet; otherwise the verified pid fallback runs.
+      if (await settlesDown(probe, url, settleMs)) {
+        setServerEntry(stateFile, port, null);
+        log(`[serve] stopped ${port} via pi-web stop`);
+        return { stopped: true, via: "cli" };
+      }
+      log(`[serve] pi-web stop reported success but ${url} still answers; falling back to the recorded pid`);
     }
     const tail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" | ");
     log(`[serve] pi-web stop exited ${result.code}${tail ? `: ${tail}` : ""}; falling back to the recorded pid`);
@@ -281,6 +295,17 @@ export async function stopServer({
   }
   setServerEntry(stateFile, port, null);
   return { stopped: true, via: "pid" };
+}
+
+/** Wait up to `settleMs` for the port to go quiet after a stop. */
+async function settlesDown(probe, url, settleMs) {
+  const deadline = Date.now() + settleMs;
+  for (;;) {
+    const identity = await probe(url);
+    if (identity === "down") return true;
+    if (Date.now() >= deadline) return false;
+    await delay(200);
+  }
 }
 
 export async function serverStatus({ port, stateFile, probe = probePiWeb } = {}) {

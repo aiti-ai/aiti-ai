@@ -2,15 +2,23 @@
 // lifecycle code can be tested with injected fakes instead of real processes.
 
 import { spawn } from "node:child_process";
-import { spawnableCommand } from "./runtime.mjs";
+import { runtimeCommand, spawnableCommand } from "./runtime.mjs";
 
-/** Run a command to completion, collecting output. Never rejects: a spawn
- * error is reported as `{ code: -1 }` so callers can treat it like any other
- * failed attempt. A bare command name is resolved to a spawnable binary first
- * (Windows package-manager shims). */
-export function runCommand(cmd, args, { cwd, env = process.env, windowsHide = true, windowsVerbatimArguments = false } = {}) {
+/** Run a command to completion, collecting output. Never rejects — not even
+ * for a spawn that throws synchronously (Windows refuses `.cmd` without a
+ * shell): a failure is reported as `{ code: -1 }` so callers can treat it like
+ * any other failed attempt. A bare command name is resolved to a spawnable
+ * binary first, and a leftover `.cmd` shim goes through cmd.exe. */
+export function runCommand(cmd, args, { cwd, env = process.env, windowsHide = true } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(spawnableCommand(cmd, { env }), args, { cwd, env, windowsHide, windowsVerbatimArguments, stdio: ["ignore", "pipe", "pipe"] });
+    const { cmd: command, args: argv, windowsVerbatimArguments = false } = runtimeCommand(spawnableCommand(cmd, { env }), args);
+    let child;
+    try {
+      child = spawn(command, argv, { cwd, env, windowsHide, windowsVerbatimArguments, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      resolve({ code: -1, stdout: "", stderr: String(error?.message || error) });
+      return;
+    }
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (chunk) => {

@@ -57,6 +57,9 @@ test("--serve start -> status -> stop through the CLI", async (t) => {
   assert.match(lines.join("\n"), new RegExp(`127\\.0\\.0\\.1:${port}.*up`));
 
   assert.equal(await run(["--serve", "stop", ...common]), 0);
+  // The stop went through pi-web's own `stop` (which removes the fixture's pid
+  // file); a silent fallback to killing the pid would leave the file behind.
+  assert.equal(existsSync(join(dir, `server-${port}.pid`)), false, "pi-web stop must be tried first");
   // Nothing is left to stop: the second stop must say so with its exit code.
   assert.equal(await run(["--serve", "stop", ...common]), 1);
   assert.equal(readFileSync(join(dir, "servers.json"), "utf8").includes(String(port)), false);

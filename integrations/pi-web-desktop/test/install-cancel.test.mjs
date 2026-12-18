@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
+import { runCommand } from "../src/exec.mjs";
 import { installCommand, installPiWeb, npmGlobalPrefix, userLocalBin } from "../src/install.mjs";
 
 /** A backoff sleep that only ever ends through the abort signal. */
@@ -89,4 +90,10 @@ test("npmGlobalPrefix reads the last line of `npm prefix -g`; userLocalBin follo
   assert.equal(await npmGlobalPrefix({ run: async () => ({ code: 1, stdout: "" }) }), null);
   assert.equal(userLocalBin({ env: {}, home: "/home/u" }), join("/home/u", ".local", "bin"));
   assert.equal(userLocalBin({ env: { XDG_DATA_HOME: "/d" }, home: "/home/u" }), join("/d", "bin"));
+});
+
+test("runCommand never rejects, even for a spawn that throws synchronously", async () => {
+  const missing = await runCommand("definitely-not-a-command-xyz", ["--version"]);
+  assert.equal(missing.code, -1);
+  assert.match(String(missing.stderr), /ENOENT|not recognized|EINVAL/);
 });
