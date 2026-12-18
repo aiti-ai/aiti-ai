@@ -35,6 +35,7 @@ const en: Record<string, string> = {
   "停用": "Disable",
   "Windows 无 Xvfb：虚拟显示器是 IddCx 驱动。绑定是窗口放置+捕获区域，不是进程隔离；主屏/驱动改动会影响当前桌面。": "Windows has no Xvfb: virtual monitors come from an IddCx driver. Binding means window placement + capture region, not process isolation; changing the primary screen or the driver affects the current desktop.",
   "安装失败：请点右上角 🤖 用 AI 助手（ai-helper）安装，或查看 ui-env 的 Windows 虚拟显示器 skill": "Install failed: use the 🤖 AI helper (top right) to install it, or see the ui-env Windows virtual display skill",
+  "同步 VNC 端口": "Sync VNC ports",
   "打开 VNC": "Open VNC",
   "全部屏": "All screens",
   "仅主屏": "Primary only",
