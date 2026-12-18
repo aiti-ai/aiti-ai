@@ -12,17 +12,10 @@ const { join } = path;
 
 const NPM_LATEST_URL = "https://registry.npmjs.org/@aiti-ai%2Fpi-web/latest";
 const FETCH_TIMEOUT_MS = 10_000;
-// npm ≥11.16 gates install scripts behind an allowScripts approval; without an
-// explicit allowlist pi-web's own postinstall (terminal prep + patch-package)
-// silently doesn't run. Older npm ignores the flag.
-// `--allow-scripts` is a list-valued option: always use `=...` AFTER the
-// positional spec. A bare flag swallows the spec (npm installs the cwd instead)
-// or the next flag, producing obscure npm errors.
-const ALLOW_SCRIPTS = "@aiti-ai/pi-web";
 // Child-process spawner for streaming runs; named apart from the many injected
 // `spawn` parameters so the defaults stay unambiguous.
 const spawnProcess = spawn;
-const MANUAL_COMMAND = `npm install -g @aiti-ai/pi-web@latest --allow-scripts=${ALLOW_SCRIPTS}`;
+const MANUAL_COMMAND = "npm install -g @aiti-ai/pi-web@latest";
 const MANUAL_BUN_COMMAND = "bun install -g --trust @aiti-ai/pi-web@latest";
 
 function manualCommand(manager = "npm") {
@@ -30,11 +23,12 @@ function manualCommand(manager = "npm") {
 }
 
 function npmInstallArgs(spec) {
-  return ["install", "-g", spec, `--allow-scripts=${ALLOW_SCRIPTS}`];
+  return ["install", "-g", spec];
 }
 
 // `--trust` writes the package into trustedDependencies before installing, so
-// pi-web's own postinstall runs (bun blocks dependency lifecycle scripts).
+// dependency lifecycle scripts (node-pty's native build) can run under bun,
+// which blocks them by default.
 function bunInstallArgs(spec, { registry, trust = true } = {}) {
   const args = ["install", "-g"];
   if (registry) args.push("--registry", registry);
@@ -1550,9 +1544,6 @@ function npmPrefetchArgs({ spec, stagePrefix, cacheDir, registry }) {
   ];
   if (cacheDir) args.push("--cache", cacheDir);
   if (registry) args.push("--registry", registry);
-  // No --allow-scripts here: npm rejects it for project-scoped installs
-  // (EALLOWSCRIPTS, npm 11.6) — the staged install is project-scoped, and its
-  // root package lifecycle scripts (pi-web's postinstall) run by default.
   args.push(spec);
   return args;
 }
@@ -3512,7 +3503,6 @@ async function runNpmUpdate({
 }
 
 module.exports = {
-  ALLOW_SCRIPTS,
   MANUAL_COMMAND,
   MANUAL_BUN_COMMAND,
   manualCommand,

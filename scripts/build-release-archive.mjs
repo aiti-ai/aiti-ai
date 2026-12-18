@@ -4,16 +4,18 @@
 // Output = one universal archive (aiti-web-v<ver>-universal.tar.xz),
 // 一个包通吃全部支持平台（linux/darwin x64+arm64、win32 x64+arm64），解压即用、零 npm。
 //
-// 内容 = npm 包内容（bin/extensions(.next dist)/public/patches/…，npm pack 权威过滤）
-//        + node_modules 生产依赖闭包（npm install --omit=dev；postinstall 的 patch-package
-//        直接生效于闭包）+ universal 后处理（见 postProcessUniversal —— 抹平平台差异、删死重）。
+// Content = npm package contents (bin/extensions(.next dist)/public/…, authoritative filter: npm pack)
+//        + node_modules production dependency closure (npm install --omit=dev)
+//        + universal post-processing (see postProcessUniversal — flatten platform differences, drop dead weight).
 //
-// 平台无关化原理（2026-11-14，v0.15.15-aiti.7 起替代 4 平台矩阵）：
-//   - npm 渠道本就平台无关（optionalDependencies 在用户机安装时选平台二进制）；
-//     release 包把闭包安装提前到构建机，平台才被固化。后处理把三件平台绑定物抹平：
-//     @next/swc-<p> 删除（生产 serve 不用，实测断网全绿）、@img/sharp-<p> 换全平台
-//     wasm32 兜底、@esbuild/<p> 补齐全平台（shim 运行时自选）。
-//   - node-pty / pi-tui / quickjs-wasi 本就全平台 prebuild 自带，无需处理。
+// Platform-independence rationale (2026-11-14, replaces the 4-platform matrix):
+//   - The npm channel is platform-independent already (optionalDependencies pick the
+//     platform binary at install time); the release archive freezes the platform by
+//     installing the closure on the build machine. Post-processing flattens the
+//     platform-bound pieces: @next/swc-<p> deleted (production serve does not use it;
+//     verified offline), sharp/@img deleted entirely (images.unoptimized, Next never
+//     loads it), @esbuild/<p> completed for every platform (shim picks at runtime).
+//   - node-pty / pi-tui / quickjs-wasi ship cross-platform prebuilds; nothing to do.
 //
 // 两种模式：
 //   --from-tgz <path>  复用已打好的 npm tgz（CI：prepare job 的平台无关构建产物）
@@ -150,29 +152,14 @@ function postProcessUniversal(appDir) {
     console.log("[release] swc 平台二进制: AITI_RELEASE_KEEP_SWC=1 → 保留（包将重新平台绑定）");
   }
 
-  // 2) @img/sharp-<p> 平台二进制 → 保留全平台通用的 @img/sharp-wasm32 兜底
-  //    （app 仅两处 next/image：登录 logo + 聊天头像；wasm 优化慢但功能完整）。
-  //    linux 闭包 npm 平台过滤不装 wasm32 变体，这里按 sharp 主包版本补齐。
-  const sharpKeep = new Set(["sharp-wasm32", "colour"]);
-  const imgDir = join(nm, "@img");
-  if (existsSync(imgDir)) {
-    const removed = [];
-    for (const e of readdirSync(imgDir)) {
-      if (!sharpKeep.has(e) && (e.startsWith("sharp-") || e.startsWith("libvips-"))) {
-        rmTree(join("@img", e));
-        removed.push(e);
-      }
+  // 2) Delete sharp/@img entirely: next.config.ts sets images.unoptimized, so Next's
+  //    image optimizer (the only consumer of sharp/libvips) is never loaded on any
+  //    request path. This also drops the LGPL libvips binaries and the wasm fallback.
+  for (const dead of ["sharp", "@img"]) {
+    if (existsSync(join(nm, dead))) {
+      rmTree(dead);
+      console.log(`[release] sharp: removed ${dead}`);
     }
-    console.log(`[release] sharp 平台二进制: removed ${removed.length ? removed.join(", ") : "(none)"}`);
-  }
-  const sharpPkg = JSON.parse(readFileSync(join(nm, "sharp", "package.json"), "utf8"));
-  if (!existsSync(join(nm, "@img", "sharp-wasm32"))) {
-    packIntoNodeModules(appDir, `@img/sharp-wasm32@${sharpPkg.version}`, join("@img", "sharp-wasm32"));
-    console.log(`[release] sharp wasm32 兜底: installed @img/sharp-wasm32@${sharpPkg.version}`);
-  }
-  if (!existsSync(join(nm, "@emnapi", "runtime"))) {
-    packIntoNodeModules(appDir, "@emnapi/runtime@1", join("@emnapi", "runtime"));
-    console.log("[release] sharp wasm32 依赖: installed @emnapi/runtime@1");
   }
 
   // 3) @esbuild/<p> 补齐全平台（运行时真依赖：lib/ext/client-bundle.ts；
@@ -310,7 +297,7 @@ if (!POSTPROCESS_ONLY) {
   if (!existsSync(lockPath)) throw new Error(`package-lock.json 缺失: ${lockPath}`);
   cpSync(lockPath, join(appDir, "package-lock.json"));
 
-  // ---- 3) 生产依赖闭包（postinstall 的 patch-package 在闭包内生效）----
+  // ---- 3) production dependency closure ----
   // npm install 而非 ci：lock 的 resolved 已脱敏指向官方源，@aiti-ai/* 上官方源前
   // 在 ci 严格模式下必 404；install 会在 registry 不可达时按 configured registry 重解析
   run(

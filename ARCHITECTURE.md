@@ -51,7 +51,7 @@ extensions/_shared/ → published as @aiti-ai/ext-shared; runtime copy installed
 | `lib/` | Server+client core: agent client/event wire, session reader & family (JSONL), extension loader/registry/store (`lib/ext/`), MCP host, model cache, i18n (en/zh-CN/zh-TW/ko), base-path, security/allowed-roots. |
 | `bin/` | `pi-web` CLI: start/stop/status/update/open; `bundled-extensions-reconcile.js` (first-boot dependency reconcile, see §4). |
 | `extensions/` | **Bundled extensions tier** — 70+ extension packages shipped inside the npm package (see §3 and [docs/extensions.md](./docs/extensions.md)). |
-| `patches/` | `patch-package` patches (next + pi-agent race fix), applied on install. |
+| `patches/` | `patch-package` patches (next + pi-agent race fix), applied by `npm run setup` in development. |
 | `pi-plugins/` | First-party pi plugins wired through the agent `settings.json` `packages` list: `pi-git-trace`, `pi-models-combo`, `pi-rpc-ui-bridge`, `pi-secret-vault`, `pi-session-search`, `pi-web-bridge`. |
 | `integrations/` | Out-of-tree front ends: `vscode-ext`, `browser-ext`, `openclaw-web-ext`, `opencode-ext`, `dsh-secret-mask` / `dsh-web-ext` / `dsh-market`, `pi-web-desktop`, `aiti-desktop-widget`, `relay-worker`. |
 | `packages/` | aiti-devtools injection packages (bridge, core, inject, vite/nuxt/pi/webpack adapters, agent connector) and shared libraries (`secret-mask-core`, `secret-vault-core`, `tts-polyphone`, `aiti-widget-interaction`). |

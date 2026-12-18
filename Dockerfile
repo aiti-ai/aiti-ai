@@ -11,7 +11,7 @@ WORKDIR /app
 
 COPY package.json package-lock.json ./
 # No dependency runs install scripts. node-pty loads its prebuilt linux-x64 and linux-arm64
-# binaries without them, and the root postinstall only fixes macOS binaries.
+# binaries without them (the package itself has no install scripts).
 RUN npm ci --ignore-scripts
 
 COPY . .
@@ -21,10 +21,10 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # resolves the extension deps against a path that does not exist. The reconcile step below
 # recreates it against this image's HOME.
 RUN rm -rf extensions/node_modules
-# npm ci runs with --ignore-scripts, so the postinstall that links @aiti-ai/ext-shared
-# (extensions/_shared, in-place package source) never fires in the image — extension
-# client sources importing its subpaths (file-name, file-type-icons, …) would fail to
-# resolve. Materialize the repo-root link explicitly before the build.
+# Extension client sources import @aiti-ai/ext-shared subpaths (file-name,
+# file-type-icons, …), which resolve through a link to extensions/_shared (the
+# in-place package source). The link is a local-development artifact (npm run setup),
+# never an install script, so materialize it explicitly before the build.
 RUN node scripts/link-shared-deps.mjs
 
 # Bundled extensions are loaded in place from <pkgDir>/extensions, so two more steps are
@@ -42,7 +42,10 @@ RUN node bin/bundled-extensions-reconcile.js
 
 RUN npm run build
 # What the npm package holds, as `files` in package.json: no build cache, no dev dependencies.
-RUN rm -rf .next/cache && find .next -name '*.js.map' -delete && npm prune --omit=dev
+# sharp/libvips is Next's optional image-optimizer dependency; next.config.ts sets
+# images.unoptimized, so nothing ever loads it. Drop it (LGPL binaries, dead weight).
+RUN rm -rf .next/cache && find .next -name '*.js.map' -delete && npm prune --omit=dev \
+    && rm -rf node_modules/sharp node_modules/@img
 # npm prune drops the ext-shared link (it is not a package.json dependency) — put it back.
 RUN node scripts/link-shared-deps.mjs
 

@@ -486,8 +486,8 @@ async function installSharedDepsDegraded() {
  * publish). Link the repository directory over every resolution level so all
  * builds see the same source:
  *   0. repo root node_modules — host builds (next build / tsc); normally kept
- *      by postinstall (scripts/link-shared-deps.mjs) but an npm install that
- *      regenerates node_modules can leave it missing or stale
+ *      by `npm run setup` (scripts/link-shared-deps.mjs) but an npm install
+ *      that regenerates node_modules can leave it missing or stale
  *   1. the shared build root (~/.pi/web-dev/node_modules) — extensions without
  *      their own node_modules resolve through it
  *   2. per-extension node_modules — copies the retry npm install drops there
@@ -921,7 +921,7 @@ async function start() {
     let build = await runBuild();
     if (build.code !== 0 && outputShowsExtSharedStaleness(build.output)) {
       // Host imports fail when a resolution level still holds an older registry copy
-      // (e.g. node_modules regenerated without postinstall's link). Relink the
+      // (e.g. node_modules regenerated without the shared-deps link). Relink the
       // in-repo source over every level and retry once.
       log("stale @aiti-ai/ext-shared detected in next build — relinking to the in-repo source");
       linkLocalExtShared();
