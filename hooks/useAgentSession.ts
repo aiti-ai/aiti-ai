@@ -5,7 +5,10 @@
 // lib/agent-session-wrapper.ts 先例：上游抽出的文件留在树里、无 import 方、无害），
 // 上游语义变更逐处内联移植。#1965 typing：AgentWireEvent（lib/agent-events.ts，
 // SDK 派生）在下方以本地联合类型扩展 fork 服务端自有事件（lib/rpc-manager.ts）。
+// Since 2026-12-18 useNoticeQueue is adopted (hooks/useNoticeQueue.ts); the other three
+// stay inline for now.
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useReducer } from "react";
+import { useNoticeQueue } from "@/hooks/useNoticeQueue";
 import { apiUrl } from "@/lib/base-path";
 import { stripAnsi } from "@/lib/ansi";
 
@@ -327,31 +330,8 @@ function countUserMessages(messages: readonly AgentMessage[], key: string): numb
 
 type ExtensionUiDialogRequest = Extract<ExtensionUiRequest, { method: "select" | "confirm" | "input" | "editor" }>;
 type ExtensionUiCustomRequest = Extract<ExtensionUiRequest, { method: "custom" }>;
-export type NoticeType = "info" | "success" | "warning" | "error";
-
-export type NoticeItem = {
-  id: string;
-  message: string;
-  type: NoticeType;
-  exiting?: boolean;
-  /** Does not expire on the 5s countdown: it stays until closed. Multi-line notices
-   * (command output such as /vault list) are rendered as a floating window and are
-   * sticky, since a window that vanishes mid-drag or maximized is no window. */
-  sticky?: boolean;
-};
-
-type NoticeState = {
-  visible: NoticeItem[];
-  pending: NoticeItem[];
-};
-
-type NoticeAction =
-  | { type: "add"; notice: NoticeItem }
-  | { type: "mark_oldest_exiting" }
-  // Fork: the notice shelf's manual close (tap / swipe / ✕) — only the touched
-  // notice exits; the rest keep counting down.
-  | { type: "dismiss"; id: string }
-  | { type: "remove"; id: string };
+import type { NoticeItem, NoticeType } from "@/lib/notice-queue";
+export type { NoticeItem, NoticeType };
 
 export type AgentPhase =
   | { kind: "waiting_model" }
@@ -591,84 +571,11 @@ function sessionLeaseUrl(sid: string): string {
 }
 // Retry temporary model-list failures without requiring a page refresh.
 const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
-const MAX_NOTICES = 5;
-const NOTICE_VISIBLE_MS = 5000;
-const NOTICE_EXIT_ANIMATION_MS = 180;
 // A session's startup issues come with every stream it opens (lib/rpc-manager.ts): this page
 // shows each once, through reconnects and returns to the session.
 const isFirstNoticeShowing = createShownNotices();
-function createNoticeId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function markOldestNoticeExiting(notices: NoticeItem[]): NoticeItem[] {
-  const index = notices.findIndex((notice) => !notice.exiting && !notice.sticky);
-  if (index === -1) return notices;
-  return notices.map((notice, i) => (
-    i === index ? { ...notice, exiting: true } : notice
-  ));
-}
-
-function fillPendingNotices(visible: NoticeItem[], pending: NoticeItem[]): NoticeState {
-  let nextVisible = visible;
-  let nextPending = pending;
-  while (nextPending.length > 0 && nextVisible.length < MAX_NOTICES) {
-    const [next, ...rest] = nextPending;
-    nextVisible = [...nextVisible, next];
-    nextPending = rest;
-  }
-  if (nextPending.length > 0 && !nextVisible.some((notice) => notice.exiting)) {
-    nextVisible = markOldestNoticeExiting(nextVisible);
-  }
-  return { visible: nextVisible, pending: nextPending };
-}
-
-function noticeReducer(state: NoticeState, action: NoticeAction): NoticeState {
-  switch (action.type) {
-    case "add": {
-      // A new floating window replaces the previous one, visible or still queued: they
-      // share the geometry aiti-float remembers (data-ext-float-key), so two would sit
-      // on top of each other.
-      const visible = action.notice.sticky
-        ? state.visible.map((notice) => (notice.sticky && !notice.exiting ? { ...notice, exiting: true } : notice))
-        : state.visible;
-      const pending = action.notice.sticky
-        ? state.pending.filter((notice) => !notice.sticky)
-        : state.pending;
-      if (visible.some((notice) => notice.exiting) || visible.length >= MAX_NOTICES) {
-        return {
-          visible: visible.some((notice) => notice.exiting)
-            ? visible
-            : markOldestNoticeExiting(visible),
-          pending: [...pending, action.notice],
-        };
-      }
-      return { visible: [...visible, action.notice], pending };
-    }
-    case "mark_oldest_exiting":
-      return { ...state, visible: markOldestNoticeExiting(state.visible) };
-    case "dismiss":
-      // Manual close (tap / swipe / ✕): exit only the touched notice, keep the rest counting down
-      return {
-        ...state,
-        visible: state.visible.map((notice) => (
-          notice.id === action.id && !notice.exiting ? { ...notice, exiting: true } : notice
-        )),
-      };
-    case "remove": {
-      const visible = state.visible.filter((notice) => notice.id !== action.id);
-      return fillPendingNotices(visible, state.pending);
-    }
-    default:
-      return state;
-  }
 }
 
 function readCompactResult(result: unknown, reason: string): CompactResultInfo | null {
@@ -1036,7 +943,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
   const [slashCommandsLoading, setSlashCommandsLoading] = useState(false);
-  const [noticeState, dispatchNotice] = useReducer(noticeReducer, { visible: [], pending: [] });
+  const { notices: noticeItems, addNotice, dismissNotice, setNoticePaused } = useNoticeQueue();
   const [sessionStatsOverride, setSessionStatsOverride] = useState<SessionStatsInfo | null>(null);
   // Queued extension dialogs/custom panels by request id (upstream): the head
   // of each queue renders; the derived singles keep the fork's return contract.
@@ -2730,22 +2637,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; sticky?: boolean }) => {
-    const message = notice.message.trim();
-    if (!message) return;
-    dispatchNotice({
-      type: "add",
-      notice: {
-        id: notice.id ?? createNoticeId(),
-        message,
-        type: notice.type ?? "info",
-        ...(notice.sticky ? { sticky: true } : {}),
-      },
-    });
-  }, []);
-  const dismissNotice = useCallback((id: string) => {
-    dispatchNotice({ type: "dismiss", id });
-  }, []);
   // [merge 2026-12] Inline equivalents of upstream's useExtensionUi hook methods (the hook
   // is not adopted; its web-card surface, ADR 0008, is ported inline onto the fork's state).
   /** A dialog answered here, or closed by its extension (`extension_ui_closed`). */
@@ -6898,50 +6789,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setSessionStatsOverride(null);
   }, [messages.length, contextUsage?.tokens, contextUsage?.percent, contextUsage?.contextWindow]);
 
-  // Pause notice expiry while hovered or focused.
-  // The remainingMs/startedAt/oldestId refs implement a true pause-and-resume instead of resetting the 5s timer.
-  const [pausedNoticeId, setPausedNoticeId] = useState<string | null>(null);
-  const noticeRemainingMsRef = useRef(NOTICE_VISIBLE_MS);
-  const noticeTimerStartedAtRef = useRef<number | null>(null);
-  const noticeOldestIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (noticeState.visible.length === 0) {
-      noticeOldestIdRef.current = null;
-      return;
-    }
-    const exiting = noticeState.visible.find((notice) => notice.exiting);
-    if (exiting) {
-      const t = setTimeout(() => {
-        dispatchNotice({ type: "remove", id: exiting.id });
-      }, NOTICE_EXIT_ANIMATION_MS);
-      return () => clearTimeout(t);
-    }
-    const oldest = noticeState.visible.find((notice) => !notice.sticky && !notice.exiting);
-    if (!oldest) return;
-    // Oldest visible notice changed; restart the countdown
-    if (noticeOldestIdRef.current !== oldest.id) {
-      noticeOldestIdRef.current = oldest.id;
-      noticeRemainingMsRef.current = NOTICE_VISIBLE_MS;
-    }
-    if (noticeState.visible.some((notice) => notice.id === pausedNoticeId)) return;
-    noticeTimerStartedAtRef.current = Date.now();
-    const t = setTimeout(() => {
-      dispatchNotice({ type: "mark_oldest_exiting" });
-    }, noticeRemainingMsRef.current);
-    return () => {
-      clearTimeout(t);
-      // Accrue the elapsed time so the countdown resumes from the remaining time
-      if (noticeTimerStartedAtRef.current !== null) {
-        noticeRemainingMsRef.current = Math.max(
-          0,
-          noticeRemainingMsRef.current - (Date.now() - noticeTimerStartedAtRef.current),
-        );
-        noticeTimerStartedAtRef.current = null;
-      }
-    };
-  }, [noticeState.visible, pausedNoticeId]);
-
   useEffect(() => {
     setSessionStatsOverride(null);
   }, [messages.length, contextUsage?.tokens, contextUsage?.percent, contextUsage?.contextWindow]);
@@ -6993,7 +6840,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport,
     queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage,
-    notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi,
+    notices: noticeItems, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     
@@ -7027,7 +6874,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEdit: editEntryId ? cancelEdit : undefined,
     addNotice,
     dismissNotice,
-    setNoticePaused: setPausedNoticeId,
+    setNoticePaused,
     refreshSessionStats,
     handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
     reloadCurrentSession,
