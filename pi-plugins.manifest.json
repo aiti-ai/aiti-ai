@@ -13,6 +13,10 @@
       "version": "0.1.3"
     },
     {
+      "pkg": "@aiti-ai/pi-subagents",
+      "version": "0.90.0-aiti.9"
+    },
+    {
       "pkg": "@aiti-ai/pi-plan-sandbox",
       "version": "0.1.7",
       "auto": false,

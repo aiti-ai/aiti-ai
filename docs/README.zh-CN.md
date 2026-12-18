@@ -159,11 +159,12 @@ npx @aiti-ai/pi-web@latest
 
 ### 随包 pi 插件
 
-首启时，Pi Web 会在你的 pi 设置（`~/.pi/agent/settings.json` → `packages`，版本由 `pi-plugins.manifest.json` 锁定）中注册三个第一方 pi 插件，并通过 pi 自己的包管理器装进 pi 管理的 npm 目录（`~/.pi/agent/npm`）：
+首启时，Pi Web 会在你的 pi 设置（`~/.pi/agent/settings.json` → `packages`，版本由 `pi-plugins.manifest.json` 锁定）中注册四个第一方 pi 插件，并通过 pi 自己的包管理器装进 pi 管理的 npm 目录（`~/.pi/agent/npm`）：
 
 - `@aiti-ai/pi-models-combo`——模型聚合与多 key 轮转
 - `@aiti-ai/pi-git-trace`——git 中的 AI 变更追踪
 - `@aiti-ai/pi-web-bridge`——pi ↔ aiti-bridge 连接
+- `@aiti-ai/pi-subagents`——子 agent 委派引擎（aiti fork）
 
 声明写进 pi 设置后，pi TUI、Pi Web 会话与派生的 pi CLI 会话加载的是同一份安装——装一次，处处生效。后续启动完全跳过 npm（指纹台账使其成为 no-op）；只有 Pi Web 升级改变锁定版本时才再跑 npm。安装过程把进度流到终端，且不阻塞启动：失败（离线、registry 不可达）时声明保留，pi 下次启动重试。
 
