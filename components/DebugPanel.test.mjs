@@ -14,6 +14,7 @@ const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { DebugPanelView } = await jiti.import("./DebugPanel.tsx");
 const { EMPTY_DEBUG_SERVER_READING } = await jiti.import("./debug-panel-state.ts");
+const { focusIfLost } = await jiti.import("@/lib/stacked-dialog.ts");
 const { enLocale } = await jiti.import("@/lib/i18n/messages/en.ts");
 const { zhCNLocale } = await jiti.import("@/lib/i18n/messages/zh-CN.ts");
 const { interpolateMessage } = await jiti.import("@/lib/i18n/format.ts");
@@ -740,6 +741,27 @@ test("the sidebar's running poll records its request alone, not the session-list
 
 // 合并适配：上游 0.21.0 的窄屏 actions overlay（data-mobile-toolbar-actions + overflow 滚动）
 // 已按 fork 的单一溢出契约裁退（topbar-dedup pin 钉其缺席），不引入该测试。
+test("Escape with focus in the panel gives it back to the Debug button, after the panel left the page", () => {
+  assert.match(panelSource, /<section ref=\{sectionRef\} className="debug-panel"/);
+  assert.match(panelSource, /createDebugPanelEscapeListener\(\s*document,\s*\(\) => sectionRef\.current,\s*\(restoreFocus\) => onCloseRef\.current\(restoreFocus\),\s*\)/);
+  // Fork shape: the Debug button is a managed top-bar item (renderTopbarItem's
+  // "debug" case), not a standalone renderDebugButton().
+  assert.match(shellSource, /ref=\{!menu && !forMeasure \? debugButtonRef : undefined\}/);
+  const close = between(shellSource, "const closeDebugPanel = useCallback(", "}, []);");
+  assert.match(close, /\(restoreFocus: boolean\) => \{\s*setActiveTopPanel\(\(panel\) => panel === "debug" \? null : panel\);\s*if \(restoreFocus\) requestAnimationFrame\(\(\) => focusIfLost\(document, debugButtonRef\.current\)\);/);
+  assert.match(shellSource, /import \{ focusIfLost \} from "@\/lib\/stacked-dialog";/);
+  assert.match(shellSource, /onClose=\{closeDebugPanel\}/);
+
+  // What that frame does: focus that fell to the page goes to the button; focus put elsewhere stays.
+  const focused = [];
+  const debugButton = { focus: () => focused.push("debug") };
+  const body = { name: "body" };
+  assert.equal(focusIfLost({ activeElement: body, body }, debugButton), true);
+  assert.equal(focusIfLost({ activeElement: { name: "composer" }, body }, debugButton), false);
+  assert.equal(focusIfLost({ activeElement: body, body }, null), false, "no Debug button on screen (narrow phone, more closed)");
+  assert.deepEqual(focused, ["debug"]);
+});
+
 test("AppShell reads the chat's reader through its toolbar feed and keeps the panel open across session switches", () => {
   // 合并适配：reader 走 fork 的 DebugPanelLazy readerRef 直通 ref（无 change 回调），
   // 上游 0.21.0 的 toolbar feed 订阅（onToolbarFeed={handleToolbarFeed}）一并吸收。

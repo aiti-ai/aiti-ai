@@ -63,16 +63,13 @@ import {
   type PathListingResponse,
 } from "@/lib/file-fuzzy";
 import { isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
-
-
-
 import {
   emitComposerChange, emitComposerKeyChange, emitComposerClearToTrash, runComposerSubmit, runComposerGate,
   setComposerWriter, setComposerTrashWriter, subscribeComposerEnhancers, getComposerEnhancersVersion,
 } from "@/lib/composer/bus";
 import type { QueuePanelProps } from "@/lib/composer/queue-api";
 import { getQueuePanelController } from "@/lib/composer/queue-api";
-import { getMarkdownListContinuation } from "@/lib/markdown-list-continuation";
+import { getMarkdownListContinuation, getMarkdownListIndentEdit } from "@/lib/markdown-list-continuation";
 import { quoteSeparator } from "@/lib/quoted-selection";
 import { isBareMcpCommand, isBuiltinMcpCommand } from "@/lib/mcp-command";
 import { FolderIcon, getFileIcon } from "./FileIcons.tsx";
@@ -4285,6 +4282,25 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         e.preventDefault();
         onAbort();
         return;
+      }
+
+      // Tab nests the Markdown list items the selection touches; anywhere else
+      // the key keeps its native focus move. Shift+Tab moves them back out one
+      // level. The menus above have already taken their keys.
+      if (e.key === "Tab" && !isComposing && !extensionUiOpen && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const ta = e.currentTarget;
+        const indentEdit = getMarkdownListIndentEdit(
+          ta.value,
+          ta.selectionStart,
+          ta.selectionEnd,
+          e.shiftKey ? "outdent" : "indent",
+        );
+        if (indentEdit) {
+          e.preventDefault();
+          replaceTextareaRange(ta, indentEdit.start, indentEdit.end, indentEdit.text);
+          ta.setSelectionRange(indentEdit.selectionStart, indentEdit.selectionEnd);
+          scrollTextareaCaretIntoView(ta);
+        }
       }
 
       if (sendShortcut) {

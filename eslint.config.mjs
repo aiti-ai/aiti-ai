@@ -51,7 +51,8 @@ const eslintConfig = [
   // publish-npm's release-audit); integrations/ are separate carriers (vscode/browser/dsh/
   // opencode/openclaw). All carry their own toolchains — excluded from the Next app's lint
   // scope, same policy as extensions/.
-  { ignores: [".claude/**", "extensions/**", "pi-plugins/**", "packages/**", "integrations/**", "bin/**", "tools/**", "vendor/**"] },
+  // site/scene/dist/ is the home page scene's generated bundle.
+  { ignores: [".claude/**", "extensions/**", "pi-plugins/**", "packages/**", "integrations/**", "bin/**", "tools/**", "vendor/**", "site/scene/dist/**"] },
   ...coreWebVitals,
   ...typescript,
   {
