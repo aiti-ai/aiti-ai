@@ -46,6 +46,11 @@ export function RestartRecoveryWizard() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; ok: boolean } | null>(null);
+  // Global "resume on boot" switch (host /api/boot-resume): a restart is exactly
+  // when it matters, so the wizard shows its state and can flip it. undefined =
+  // older host without the route (or not loaded yet) → the banner stays hidden.
+  const [bootResume, setBootResume] = useState<boolean | undefined>(undefined);
+  const [bootResumeBusy, setBootResumeBusy] = useState(false);
   let inFlight: Promise<Response> | null = null;
 
   const refresh = useCallback(async (): Promise<InterruptedReport | null> => {
@@ -65,6 +70,33 @@ export function RestartRecoveryWizard() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(apiUrl("/api/boot-resume"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { globalEnabled?: boolean } | null) => {
+        if (!cancelled && d && typeof d.globalEnabled === "boolean") setBootResume(d.globalEnabled);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const toggleBootResume = useCallback(async () => {
+    if (typeof bootResume !== "boolean" || bootResumeBusy) return;
+    setBootResumeBusy(true);
+    try {
+      const res = await fetch(apiUrl("/api/boot-resume"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !bootResume }),
+      });
+      const data = await res.json().catch(() => null) as { globalEnabled?: boolean } | null;
+      if (res.ok && data && typeof data.globalEnabled === "boolean") setBootResume(data.globalEnabled);
+    } finally {
+      setBootResumeBusy(false);
+    }
+  }, [bootResume, bootResumeBusy]);
 
   const openSession = useCallback(async (item: InterruptedItem) => {
     setBusy(true);
@@ -276,6 +308,31 @@ export function RestartRecoveryWizard() {
 
         {/* Body */}
         <div style={{ flex: 1, overflowY: "auto", padding: isMobile ? 10 : 12, display: "grid", gap: 8, alignContent: "start" }}>
+          {!active && typeof bootResume === "boolean" && (
+            <div style={{
+              display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
+              padding: "8px 11px", borderRadius: 8, fontSize: 12,
+              border: "1px solid var(--border)", background: "var(--bg-panel)",
+            }}>
+              <span aria-hidden="true" style={{
+                width: 8, height: 8, borderRadius: 999, flexShrink: 0,
+                background: bootResume ? "var(--accent)" : "var(--text-dim)",
+              }} />
+              <span style={{ color: "var(--text)", fontWeight: 600 }}>{t("chat.bootResumeGlobal")}</span>
+              <span style={{ color: "var(--text-muted)" }}>{bootResume ? t("chat.bootResumeOn") : t("chat.bootResumeOff")}</span>
+              <button
+                type="button"
+                onClick={() => void toggleBootResume()}
+                disabled={bootResumeBusy}
+                style={{ marginLeft: "auto", ...dim(bootResume ? btnDanger : btnPrimary, bootResumeBusy) }}
+              >
+                {bootResume ? t("chat.bootResumeDisable") : t("chat.bootResumeEnable")}
+              </button>
+              <span style={{ flexBasis: "100%", color: "var(--text-dim)", fontSize: 11, lineHeight: 1.5 }}>
+                {t("chat.bootResumeHint")}
+              </span>
+            </div>
+          )}
           {!active && pendingItems.map((item) => {
             const openable = item.resumable;
             return (

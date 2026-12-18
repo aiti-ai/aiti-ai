@@ -46,6 +46,8 @@ export interface InterruptedSessionInfo {
   queueCount: number;
   /** The interrupted turn didn't finish cleanly (the last assistant message isn't a stop) */
   turnInterrupted: boolean;
+  /** stopReason of the last assistant message ("" when it was truncated): "aborted" = the user stopped it. */
+  lastStopReason?: string;
   resumable: boolean;
   /** Why it can't be resumed: external | subagent | bridge | missing */
   reason?: string;
@@ -67,12 +69,13 @@ interface SessionTail {
   lastPrompt: string;
   lastAssistant: string;
   turnInterrupted: boolean;
+  lastStopReason: string;
   isSubagentByPath: boolean;
 }
 
 /** Parse the entries once and gather all display metadata (few list entries, so a full parse is acceptable). */
 function readSessionTail(filePath: string): SessionTail {
-  const out: SessionTail = { title: "", lastPrompt: "", lastAssistant: "", turnInterrupted: true, isSubagentByPath: false };
+  const out: SessionTail = { title: "", lastPrompt: "", lastAssistant: "", turnInterrupted: true, lastStopReason: "", isSubagentByPath: false };
   // pi-subagents spawn-mode path signature: alongside <parent>.jsonl + /run-N/session.jsonl
   if (/\/run-\d+\/session\.jsonl$/.test(filePath) || /\/run-\d+\/[^/]+\.jsonl$/.test(filePath)) {
     out.isSubagentByPath = true;
@@ -101,6 +104,7 @@ function readSessionTail(filePath: string): SessionTail {
       } else if (msg.role === "assistant") {
         // stop = clean finish; error/aborted/missing stopReason (truncated) all count as unfinished
         lastAssistantStopped = msg.stopReason === "stop";
+        out.lastStopReason = typeof msg.stopReason === "string" ? msg.stopReason : "";
         // a truncated reply (aborted/missing stopReason) is still worth showing — the user can see how far the AI got
         const text = extractText(msg.content);
         if (text) out.lastAssistant = truncate(text);
@@ -187,6 +191,7 @@ function tailInfo(tail: SessionTail, entry: JournalEntry): Partial<InterruptedSe
     lastAssistant: tail.lastAssistant,
     queueCount: loadQueue(entry.sessionFile).length,
     turnInterrupted: tail.turnInterrupted,
+    lastStopReason: tail.lastStopReason || undefined,
   };
 }
 
