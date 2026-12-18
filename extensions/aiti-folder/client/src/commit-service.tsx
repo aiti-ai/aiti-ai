@@ -13,6 +13,8 @@ interface CommitRequest {
   cwd: string;
   message: string;
   dirtyFiles: Array<{ xy: string; path: string }>;
+  /** Branch at open time (header chip); null when detached. */
+  branch: string | null;
 }
 
 let request: CommitRequest | null = null;
@@ -24,7 +26,7 @@ function emit(): void {
   }
 }
 
-async function fetchDirtyFiles(cwd: string): Promise<Array<{ xy: string; path: string }> | null> {
+async function fetchRefs(cwd: string): Promise<Pick<CommitRequest, "dirtyFiles" | "branch"> | null> {
   try {
     const r = await fetch(apiUrl("/api/extensions/aiti-git-ops/git/refs"), {
       method: "POST",
@@ -34,7 +36,10 @@ async function fetchDirtyFiles(cwd: string): Promise<Array<{ xy: string; path: s
     const d = await r.json().catch(() => null);
     if (!r.ok || d?.ok === false) return null;
     const files = Array.isArray(d?.dirtyFiles) ? d.dirtyFiles : [];
-    return files.map((f: any) => ({ xy: String(f.xy || "  "), path: String(f.path || "") })).filter((f: any) => f.path);
+    return {
+      dirtyFiles: files.map((f: any) => ({ xy: String(f.xy || "  "), path: String(f.path || "") })).filter((f: any) => f.path),
+      branch: d?.current ? String(d.current) : null,
+    };
   } catch {
     return null;
   }
@@ -44,9 +49,9 @@ async function fetchDirtyFiles(cwd: string): Promise<Array<{ xy: string; path: s
 export async function openCommit(p: { cwd?: string; message: string }): Promise<boolean> {
   const cwd = String(p.cwd || "").trim();
   if (!cwd || !p.message) return false;
-  const dirtyFiles = await fetchDirtyFiles(cwd);
-  if (!dirtyFiles) return false;
-  request = { cwd, message: p.message, dirtyFiles };
+  const refs = await fetchRefs(cwd);
+  if (!refs) return false;
+  request = { cwd, message: p.message, ...refs };
   emit();
   return true;
 }
@@ -72,6 +77,7 @@ export function CommitHost() {
       root={req.cwd}
       dirtyFiles={req.dirtyFiles}
       initialMessage={req.message}
+      branch={req.branch}
       onClose={() => closeCommit()}
       onDone={() => closeCommit()}
     />

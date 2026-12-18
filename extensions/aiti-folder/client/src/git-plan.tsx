@@ -17,6 +17,8 @@ import type { FolderGit } from "./git-toolbar";
 import { pickWorkItemHeader, prependHeader } from "./wi-pick";
 import { useCommitActions, type CommitActionCtx } from "./commit-actions";
 import { buildPlanFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
+import { RepoSwitcher, useRepoSwitch } from "./commit-repo-switcher";
+import { repoKey } from "./commit-repo-list";
 
 interface PlanGroupEdit { key: string; message: string; files: string[]; note?: string }
 
@@ -30,12 +32,50 @@ const statusOf = (xy: string): string => {
 
 const groupColor = (i: number): string => `color-mix(in srgb, var(--accent) ${[85, 60, 40, 25][i % 4]}%, var(--text))`;
 
-export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () => void }) {
+/**
+ * CommitPlanDialog · shell with the repository switcher (same header chip as the manual commit
+ * dialog). `sw.root` is the repo the plan is built for — the opener's root, or any repo picked
+ * from the chip. The plan body is keyed by that repo, so its open effect re-probes refs /
+ * heuristics / the saved plan for the new repo (plans persist per repo in the state layer).
+ */
+export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () => void; cwd?: string }) {
+  const sw = useRepoSwitch({ root: p.root, files: [], branch: p.git.refs?.current ?? null });
+  const [bodyBusy, setBodyBusy] = useState(false);
+  // The host bar only shows the opener's repo — refreshing it for a switched repo would be a stray probe.
+  const refreshGit = useCallback(() => { if (sw.isOrigin) p.git.refresh(); }, [sw.isOrigin, p.git]);
+  return (
+    <div onClick={(e) => { if (e.target === e.currentTarget && !bodyBusy && !sw.switching) p.onClose(); }}
+      style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: 430, maxWidth: "94vw", maxHeight: "84vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
+        {/* Title row, then the repo chip on its own row: the plan title is too long to share one. */}
+        <div style={{ borderBottom: "1px solid var(--border)" }}>
+          <div style={{ display: "flex", alignItems: "center", padding: "10px 12px 6px", fontWeight: 600, gap: 6 }}>
+            <span style={{ flex: 1, minWidth: 0 }}>{ct("git.planTitle")}</span>
+            <button type="button" onClick={p.onClose} aria-label={ct("i18n.close")} title={ct("i18n.close")}
+              style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12, flexShrink: 0 }}>✕</button>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", padding: "0 12px 8px" }}>
+            <RepoSwitcher current={sw.root} branch={sw.branch} origin={p.root} cwd={p.cwd} busy={sw.switching} error={sw.error}
+              onPick={sw.switchTo} onClearError={sw.clearError} onPickerOpenChange={sw.setPickerOpen} />
+          </div>
+          {sw.error && !sw.pickerOpen ? (
+            <div title={sw.error} style={{ margin: "0 12px 8px", fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "4px 8px", overflowWrap: "anywhere" as const }}>⚠ {sw.error}</div>
+          ) : null}
+        </div>
+        <CommitPlanBody key={repoKey(sw.root)} root={sw.root} refreshGit={refreshGit} onBusyChange={setBodyBusy} onClose={p.onClose} />
+      </div>
+    </div>
+  );
+}
+
+function CommitPlanBody(p: { root: string; refreshGit: () => void; onBusyChange: (busy: boolean) => void; onClose: () => void }) {
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const [groups, setGroups] = useState<PlanGroupEdit[] | null>(null);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [baseHEAD, setBaseHEAD] = useState("");
   const [busy, setBusy] = useState(false);
+  // The shell guards its backdrop click with this (no closing mid-execution).
+  useEffect(() => { p.onBusyChange(busy); }, [busy]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiAvail, setAiAvail] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,14 +264,14 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
         const failedAbs = d.failedGroup != null ? startIdx + d.failedGroup : null;
         setResult({ completed: startIdx + d.completed, failedGroup: failedAbs, shas: d.shas ?? [] });
         if (d.ok) {
-          p.git.refresh();
+          p.refreshGit();
           p.onClose();
         } else {
           setError(d.error ?? "");
         }
       })().finally(() => setBusy(false));
     });
-  }, [groups, busy, api, p.root, p.git, p.onClose, baseHEAD, excluded]);
+  }, [groups, busy, api, p.root, p.refreshGit, p.onClose, baseHEAD, excluded]);
 
   const rollback = useCallback(() => {
     if (!baseHEAD || busy) return;
@@ -241,9 +281,9 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
       if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
       setRolled(true);
       setResult(null);
-      p.git.refresh();
+      p.refreshGit();
     })().finally(() => setBusy(false));
-  }, [baseHEAD, busy, api, p.root, p.git]);
+  }, [baseHEAD, busy, api, p.root, p.refreshGit]);
 
   /** "@ AI": append the plan failure to the composer draft (never sends) and close the dialog. */
   const askAi = useCallback(() => {
@@ -262,16 +302,9 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
   const totalFiles = (groups ?? []).reduce((t, g) => t + g.files.length, 0);
 
   return (
-    <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
-      style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      <div style={{ width: 430, maxWidth: "94vw", maxHeight: "84vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", padding: "10px 12px", borderBottom: "1px solid var(--border)", fontWeight: 600, gap: 6 }}>
-          {ct("git.planTitle")}
-          {groups ? <span style={{ color: "var(--text-dim)", fontSize: 10.5, fontWeight: 400, fontFamily: "var(--font-mono)" }}>{groups.length} / {totalFiles}</span> : null}
-          <span style={{ flex: 1 }} />
-          <button type="button" onClick={p.onClose} style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12 }}>✕</button>
-        </div>
+    <>
         <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "8px 12px" }}>
+          {groups ? <div style={{ color: "var(--text-dim)", fontSize: 10.5, fontFamily: "var(--font-mono)", padding: "0 0 4px" }}>{groups.length} / {totalFiles}</div> : null}
           {!groups ? <div style={{ color: "var(--text-dim)", fontSize: 11, padding: "8px 0" }}>…</div> : (
             <>
               {groups.map((g, gi) => (
@@ -366,8 +399,7 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
             <button type="button" onClick={p.onClose} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
           </div>
         </div>
-      </div>
-    </div>
+    </>
   );
 }
 

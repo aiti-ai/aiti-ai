@@ -24,6 +24,8 @@ import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
 import { CommitPlanDialog } from "./git-plan";
+import { RepoSwitcher, useRepoSwitch, type CommitDirtyFile } from "./commit-repo-switcher";
+import { repoKey } from "./commit-repo-list";
 import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./commit-actions";
 import { prependHeader } from "./wi-pick-core";
@@ -153,6 +155,8 @@ export function GitBar(p: {
    *  offers a guaranteed entry point) */
   changesOpen?: boolean;
   onToggleChanges?: () => void;
+  /** Workspace cwd (session cwd or folder root) — passed through to the commit dialog's repo switcher. */
+  cwd?: string;
 }) {
   const { git, root } = p;
   const [panelOpen, setPanelOpen] = useState(false);
@@ -420,15 +424,13 @@ export function GitBar(p: {
 
       {/* Manual commit dialog (pick files → stage → commit; the folder plan §5.4 manual path) */}
       {commitOpen ? (
-        <CommitDialog
-          root={root}
-          dirtyFiles={git.refs.dirtyFiles}
+        <CommitDialog root={root} dirtyFiles={git.refs.dirtyFiles} branch={git.refs.current} cwd={p.cwd}
           onClose={() => setCommitOpen(false)}
           onDone={() => { setCommitOpen(false); git.refresh(); p.onChanged?.(); }}
         />
       ) : null}
       {planOpen ? (
-        <CommitPlanDialog root={root} git={git} onClose={() => setPlanOpen(false)} />
+        <CommitPlanDialog root={root} git={git} cwd={p.cwd} onClose={() => setPlanOpen(false)} />
       ) : null}
       {syncTarget ? (
         <SyncDialog root={root} remote={syncTarget.remote} branch={syncTarget.branch}
@@ -459,11 +461,81 @@ function MiArrowDownSmall() {
 
 /* ── manual commit dialog ── */
 
-export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: string }[]; onClose: () => void; onDone: () => void; initialMessage?: string }) {
+interface CommitDraft { message: string; auto: string | null }
+
+/**
+ * CommitDialog · manual commit (pick files → stage → commit). The shell owns the repository
+ * switcher in the header (useRepoSwitch): the repo being committed on is the opener's root by
+ * default, or any repo picked from the chip (sub / sibling repos, working directories, a browsed
+ * folder). The body is keyed by that repo, so a switch starts clean (staged pre-check, rule state,
+ * AI probe); only the message draft follows the user back (drafts ref, keyed by repo path).
+ */
+export function CommitDialog(p: {
+  root: string;
+  dirtyFiles: CommitDirtyFile[];
+  onClose: () => void;
+  onDone: () => void;
+  initialMessage?: string;
+  /** Branch of the opener's repo (chip label; a switched repo reads its own from refs). */
+  branch?: string | null;
+  /** Workspace cwd whose direct-child repos join the switcher (falls back to the session cwd). */
+  cwd?: string;
+}) {
+  const sw = useRepoSwitch({ root: p.root, files: p.dirtyFiles, branch: p.branch });
+  const drafts = useRef(new Map<string, CommitDraft>());
+
+  return (
+    <div onClick={(e) => { if (e.target === e.currentTarget && !sw.switching) p.onClose(); }}
+      style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+      {/* data-ext-float: aiti-float owns drag / resize / persistence; full = small screens
+          (≤640px) fill the viewport, large screens keep the floating window — contract
+          docs/aiti-web-ext-float-dialogs.md.
+          No autoh here: the dialog's initial content (file list + message box + buttons) has a
+          stable height, so a fixed initial height with vertical resizing is what users expect —
+          autoh removes the bottom resize handle and never persists the height.
+          Key suffix v2: an instance persisted under the old (autoh) key would carry its small
+          height over the new default, so the bump lets the initial height apply once. */}
+      <div data-ext-float="1" data-ext-float-full="1"
+        data-ext-float-key="aiti-folder.commit.v2" data-ext-float-w={380} data-ext-float-h={560} data-ext-float-min-h={360}
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: 380, height: 560, maxWidth: "92vw", maxHeight: "80vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
+        {/* Header = the float drag handle (first child) and the helper's ✕ anchor — it stays first. */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border)", fontWeight: 600 }}>
+          <span style={{ flexShrink: 0 }}>{ct("git.commitTitle")}</span>
+          <RepoSwitcher current={sw.root} branch={sw.branch} origin={p.root} cwd={p.cwd} busy={sw.switching} error={sw.error}
+            onPick={sw.switchTo} onClearError={sw.clearError} onPickerOpenChange={sw.setPickerOpen} />
+          <span style={{ flex: 1 }} />
+          <button type="button" onClick={p.onClose} aria-label={ct("i18n.close")} title={ct("i18n.close")}
+            style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12, padding: "2px 4px" }}>✕</button>
+        </div>
+        {sw.error && !sw.pickerOpen ? (
+          <div title={sw.error} style={{ margin: "6px 12px 0", fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "4px 8px", overflowWrap: "anywhere" as const }}>⚠ {sw.error}</div>
+        ) : null}
+        <CommitDialogBody key={repoKey(sw.root)} root={sw.root} dirtyFiles={sw.files}
+          initialMessage={sw.isOrigin ? p.initialMessage : undefined}
+          initialDraft={drafts.current.get(repoKey(sw.root))}
+          onDraftChange={(message, auto) => { drafts.current.set(repoKey(sw.root), { message, auto }); }}
+          onClose={p.onClose} onDone={p.onDone} />
+      </div>
+    </div>
+  );
+}
+
+function CommitDialogBody(p: {
+  root: string;
+  dirtyFiles: CommitDirtyFile[];
+  onClose: () => void;
+  onDone: () => void;
+  /** Opener-provided prefill — only applied on the opener's repo. */
+  initialMessage?: string;
+  /** The user's draft from an earlier stay on this repo (restored as typed, auto header included). */
+  initialDraft?: CommitDraft;
+  onDraftChange?: (message: string, auto: string | null) => void;
+}) {
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const staged0 = useMemo(() => new Set(p.dirtyFiles.filter((f) => f.xy[0] !== " " && f.xy[0] !== "?").map((f) => f.path)), [p.dirtyFiles]);
   const [checked, setChecked] = useState<Set<string>>(staged0);
-  const [message, setMessage] = useState(p.initialMessage || "");
+  const [message, setMessage] = useState(p.initialDraft?.message ?? p.initialMessage ?? "");
   const [amend, setAmend] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -479,10 +551,15 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
   // Prefill from the session's bound work items once, when the message is still empty.
   // autoMsg remembers the exact auto-written value: while the message still equals it,
   // syncAutoMessage may re-pull the header (binding changed after the dialog opened).
-  const autoMsg = useRef<string | null>(null);
+  const autoMsg = useRef<string | null>(p.initialDraft?.auto ?? null);
   // Live message value for async callbacks (the sync fetch may outlive the render).
   const messageRef = useRef(message);
   messageRef.current = message;
+  // Draft travel (repo switcher): remember what the user has on this repo, so switching away
+  // and back restores it exactly — a restored auto header keeps following the work-item binding.
+  const onDraftRef = useRef(p.onDraftChange);
+  onDraftRef.current = p.onDraftChange;
+  useEffect(() => { onDraftRef.current?.(message, autoMsg.current); }, [message]);
   useEffect(() => {
     if (message.trim()) return;
     let cancelled = false;
@@ -656,26 +733,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
   }, [busy, message, amend, checked, staged0, api, p.root, p.onDone, sessionId, syncAutoMessage]);
 
   return (
-    <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
-      style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-      {/* data-ext-float: aiti-float owns drag / resize / persistence; full = small screens
-          (≤640px) fill the viewport, large screens keep the floating window — contract
-          docs/aiti-web-ext-float-dialogs.md.
-          No autoh here: the dialog's initial content (file list + message box + buttons) has a
-          stable height, so a fixed initial height with vertical resizing is what users expect —
-          autoh removes the bottom resize handle and never persists the height.
-          Key suffix v2: an instance persisted under the old (autoh) key would carry its small
-          height over the new default, so the bump lets the initial height apply once. */}
-      <div data-ext-float="1" data-ext-float-full="1"
-        data-ext-float-key="aiti-folder.commit.v2" data-ext-float-w={380} data-ext-float-h={560} data-ext-float-min-h={360}
-        onClick={(e) => e.stopPropagation()}
-        style={{ width: 380, height: 560, maxWidth: "92vw", maxHeight: "80vh", display: "flex", flexDirection: "column", borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)", boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", padding: "10px 12px", borderBottom: "1px solid var(--border)", fontWeight: 600 }}>
-          {ct("git.commitTitle")}
-          <span style={{ flex: 1 }} />
-          <button type="button" onClick={p.onClose} aria-label={ct("i18n.close")} title={ct("i18n.close")}
-            style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12, padding: "2px 4px" }}>✕</button>
-        </div>
+    <>
         <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "6px 12px" }}>
           <div style={{ display: "flex", gap: 6, margin: "4px 0" }}>
             <button type="button" onClick={() => setChecked(new Set(p.dirtyFiles.map((f) => f.path)))} style={miniGhost()}>{ct("git.stageAll")}</button>
@@ -743,8 +801,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
             <button type="button" onClick={p.onClose} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", cursor: "pointer" }}>{ct("files.cancel")}</button>
           </div>
         </div>
-      </div>
-    </div>
+    </>
   );
 }
 
