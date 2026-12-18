@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { delimiter, join } from "node:path";
-import { findOnPath, resolveRuntime, withPathDirs } from "../src/runtime.mjs";
+import { findOnPath, realBinaryBehindShim, resolveRuntime, runtimeCommand, serverStartArgv, serverStopArgv, withPathDirs } from "../src/runtime.mjs";
 
 const files = new Set(["/home/u/.bun/bin/bun", "/usr/local/bin/node", "C:\\Users\\u\\bun.exe"]);
 
@@ -42,4 +42,35 @@ test("bun installed in ~/.bun/bin but not on PATH is still found through pathDir
   // an explicit --runtime bun also looks there.
   assert.deepEqual(resolveRuntime({ explicit: "bun", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: bunBin });
   assert.deepEqual(withPathDirs({ PATH: "/b" }, ["/a", "/b"]), { PATH: ["/a", "/b"].join(delimiter) });
+});
+
+test("Windows: the extensionless npm script is never a candidate, .exe wins over .cmd", () => {
+  // A POSIX-shaped dir keeps the PATH split host-neutral; only `platform` is forced.
+  const dir = join("/npm", "bin");
+  const env = { Path: dir };
+  const exists = (path) => [join(dir, "bun"), join(dir, "bun.cmd"), join(dir, "bun.exe")].includes(path);
+  assert.equal(findOnPath("bun", { env, platform: "win32", exists }), join(dir, "bun.exe"));
+  const onlyCmd = (path) => path === join(dir, "bun") || path === join(dir, "bun.cmd");
+  assert.equal(findOnPath("bun", { env, platform: "win32", exists: onlyCmd }), join(dir, "bun.cmd"));
+  // on POSIX the plain name is the candidate and the .cmd files are invisible
+  assert.equal(findOnPath("bun", { env, platform: "linux", exists: onlyCmd }), null);
+});
+
+test("Windows: a bun.cmd shim resolves to the bun.exe the npm package ships behind it", () => {
+  const prefix = join("C:", "Users", "u", "AppData", "Roaming", "npm");
+  const realExe = join(prefix, "node_modules", "bun", "bin", "bun.exe");
+  assert.equal(realBinaryBehindShim(join(prefix, "bun.cmd"), { exists: (path) => path === realExe }), realExe);
+  assert.equal(realBinaryBehindShim(join(prefix, "bun.cmd"), { exists: () => false }), join(prefix, "bun.cmd"), "nothing behind: the shim stays");
+  assert.equal(realBinaryBehindShim(join(prefix, "bun.exe"), { exists: () => false }), join(prefix, "bun.exe"), "a plain binary is untouched");
+});
+
+test("Windows: a leftover .cmd shim is spawned through cmd.exe with cmd quoting", () => {
+  assert.deepEqual(runtimeCommand("C:\\r\\bun.exe", ["--bun", "x.js"]), { cmd: "C:\\r\\bun.exe", args: ["--bun", "x.js"] });
+  const wrapped = runtimeCommand("C:\\Program Files\\npm\\pi-web.cmd", ["stop", "--port", "30141"]);
+  assert.equal(wrapped.cmd.toLowerCase(), (process.env.ComSpec || "cmd.exe").toLowerCase());
+  assert.deepEqual(wrapped.args.slice(0, 3), ["/d", "/s", "/c"]);
+  assert.equal(wrapped.args[3], '""C:\\Program Files\\npm\\pi-web.cmd" stop --port 30141"');
+  const shim = { kind: "shim", bin: "C:\\n\\pi-web.cmd" };
+  assert.equal(serverStartArgv(shim, { cli: shim.bin, kind: "shim" }, { port: 1 }).cmd.toLowerCase(), (process.env.ComSpec || "cmd.exe").toLowerCase());
+  assert.equal(serverStopArgv(shim, { cli: shim.bin, kind: "shim" }, { port: 1 }).args[3], '"C:\\n\\pi-web.cmd stop --port 1"');
 });
