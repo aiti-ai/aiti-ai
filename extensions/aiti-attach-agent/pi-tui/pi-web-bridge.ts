@@ -64,11 +64,21 @@ import { checkDuplicateRegistration } from "../registration-guard.mjs";
 // relays to the attached page (and back again).
 import {
   installRpcUiBridge, activate as activateUiBridge, deactivate as deactivateUiBridge,
-  amendUiContextInPlace, getArgumentCompletions,
+  amendUiContextInPlace, getArgumentCompletions, terminalCustomOf,
   REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL,
 } from "../../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts";
 // Queue mirror (single source of truth for this session's steering/follow-up drafts)
 import { TuiQueueProvider } from "./pi-queue";
+// The /web setup form and running panel (plain Components, unit-tested headlessly) and
+// the remembered choices they start from.
+import {
+  SetupPanel, RunningPanel,
+  type SetupValues, type SetupOutcome, type RunningAction,
+} from "./pi-web-panel";
+import {
+  readPrefs, rememberRun, saveDefaults, resetPrefs, mergedRunPrefs,
+  type WebPrefs, type WebRunPrefs,
+} from "./pi-web-prefs";
 
 /** Bridge info logs (forwarding traces, load notices) are silent by default:
  *  the TUI must stay clean. Set PI_WEB_BRIDGE_DEBUG=1 when diagnosing the bridge.
@@ -126,6 +136,33 @@ const ZH_M = {
   takeoverDone: (u: string) => `pi-web 接管 → ${u}（本会话已移交浏览器操作；TUI 请退出本会话避免双写）`,
   lastCommandLabel: "\n执行的参数：",
   idleShutdown: (min: string) => `自动桥空闲超时（${min} 分钟无活动），退出本会话——PI_WEB_IDLE_TIMEOUT_MS 可调，0 禁用`,
+  savedDefault: "已保存为默认配置（~/.pi/agent/pi-web-bridge.json）",
+  resetDefault: "已重置 /web 配置",
+  noLastUrl: "没有可打开的 pi-web 地址（先运行 /web）",
+  configTitle: "pi-web 配置",
+  configKeep: "保留（关闭）",
+  configReset: "重置为默认",
+  disconnected: (n: number) => `已断开 ${n} 个页面的连接`,
+  notRunningLine: (last: string) => `pi-web bridge not running${last ? `\n上次：${last}` : ""}`,
+  installTitle: "pi-web 未安装或启动失败",
+  installHint: (entry: string, err: string) => `无法启动 pi-web（${entry}）：${err}\n安装说明：https://aiti.pw`,
+  installOpen: "打开安装页面（https://aiti.pw）",
+  installContinue: "继续（桥已可用）",
+  helpText: [
+    "pi-web bridge",
+    "",
+    "/web                 配置器（无桥）或运行面板（有桥）",
+    "/web status          同上（显式）",
+    "/web open            打开当前/上次 URL",
+    "/web stop | off      停止桥",
+    "/web attach [flags]  直接 attach（旧参数全部可用）",
+    "/web takeover        直接接管本会话",
+    "/web config          查看 / 重置偏好",
+    "/web --yes           用保存的默认值直接执行",
+    "",
+    "flags: --port N --base URL --domain HOST --scheme http|https --webport N",
+    "       --open|--no-open --spawn|--no-spawn --takeover|--attach",
+  ].join("\n"),
 };
 const EN_M: typeof ZH_M = {
   customArgsTitle: "Custom args (Enter to skip; e.g. --base https://pi.example.com:8443/dev | --domain pi.example.com --scheme https)",
@@ -152,6 +189,33 @@ const EN_M: typeof ZH_M = {
   takeoverDone: (u: string) => `pi-web takeover → ${u} (session handed to the browser; exit this TUI session to avoid double writes)`,
   lastCommandLabel: "\nExecuted as: ",
   idleShutdown: (min: string) => `Auto-bridge idle timeout (${min} min), exiting this session — set PI_WEB_IDLE_TIMEOUT_MS to adjust, 0 to disable`,
+  savedDefault: "Saved as the default (~/.pi/agent/pi-web-bridge.json)",
+  resetDefault: "Reset the /web preferences",
+  noLastUrl: "No pi-web URL to open yet — run /web first",
+  configTitle: "pi-web preferences",
+  configKeep: "Keep (close)",
+  configReset: "Reset to defaults",
+  disconnected: (n: number) => `Disconnected ${n} page(s)`,
+  notRunningLine: (last: string) => `pi-web bridge not running${last ? `\nLast: ${last}` : ""}`,
+  installTitle: "pi-web is missing or failed to start",
+  installHint: (entry: string, err: string) => `could not start pi-web (${entry}): ${err}\nInstall: https://aiti.pw`,
+  installOpen: "Open the install page (https://aiti.pw)",
+  installContinue: "Continue (the bridge is up)",
+  helpText: [
+    "pi-web bridge",
+    "",
+    "/web                 setup form (no bridge) or running panel (bridge up)",
+    "/web status          same, explicitly",
+    "/web open            open the current/last URL",
+    "/web stop | off      stop the bridge",
+    "/web attach [flags]  attach directly (every legacy flag still works)",
+    "/web takeover        hand this session to the browser",
+    "/web config          show / reset preferences",
+    "/web --yes           run with the saved defaults",
+    "",
+    "flags: --port N --base URL --domain HOST --scheme http|https --webport N",
+    "       --open|--no-open --spawn|--no-spawn --takeover|--attach",
+  ].join("\n"),
 };
 const S = ({ zh: ZH_M, en: EN_M })[detectBridgeLang()];
 
@@ -264,9 +328,16 @@ function applyBridgeDomainEnv(flags: { base?: string; url?: string; basePath?: s
 }
 
 function openBrowser(url: string): void {
-  if (platform() === "win32") spawn("cmd", ["/c", "start", "", url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
-  else if (platform() === "darwin") spawn("open", [url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
-  else spawn("xdg-open", [url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+  const [cmd, args] = platform() === "win32"
+    ? ["cmd", ["/c", "start", "", url]] as const
+    : platform() === "darwin"
+      ? ["open", [url]] as const
+      : ["xdg-open", [url]] as const;
+  const child = spawn(cmd, [...args], { windowsHide: true, detached: true, stdio: "ignore" });
+  // A headless host has no opener at all: spawn emits 'error' on the child, and an
+  // unhandled one would take the whole pi process down. The URL is printed anyway.
+  child.on("error", () => { /* no browser available */ });
+  child.unref();
 }
 
 /**
@@ -336,6 +407,32 @@ export async function answerUiCommand(
     default:
       return { ok: false, error: `unsupported command: ${String(cmd.type ?? "")}` };
   }
+}
+
+/**
+ * One-shot reachability probe for candidate pi-web base URLs: GET <base>/api/ping with a
+ * hard timeout, all candidates in parallel, first one that answers wins. No timers, no
+ * retries, no polling — this runs once per /web invocation.
+ *
+ * Exported for the unit test; `fetchImpl` is injectable so no test ever touches the network.
+ */
+export async function probePiWeb(
+  candidates: string[],
+  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<{ reachable?: string; checked: string[] }> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 2000;
+  const checked = [...new Set(
+    candidates.map((c) => c.trim().replace(/\/+$/, "")).filter(Boolean),
+  )];
+  if (checked.length === 0) return { checked };
+  const results = await Promise.allSettled(checked.map(async (base) => {
+    const res = await fetchImpl(`${base}/api/ping`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error(`ping ${res.status}`);
+    return base;
+  }));
+  const hit = results.find((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled");
+  return { ...(hit ? { reachable: hit.value } : {}), checked };
 }
 
 /**
@@ -715,6 +812,11 @@ export default function (pi: ExtensionAPI) {
   let latestCtx: import("@earendil-works/pi-coding-agent").ExtensionContext | null = null;
   let uiRelayUnsubs: Array<() => void> = [];
   let uiRelayActive = false;
+  // The terminal's own custom(), captured before startUiRelay amends the live ui
+  // context. /web panels must always appear in the terminal: when a page accepts the
+  // frame the relay owns the panel and the TUI looks like the command did nothing.
+  type CustomFn = import("@earendil-works/pi-coding-agent").ExtensionContext["ui"]["custom"];
+  let terminalUiCustom: CustomFn | null = null;
   // Reverse-RPC facade (published to globalThis.__aitiTuiRelay when /web is active, so
   // the connector bundle can handshake across modules)
   let installTuiRelay: { active(): boolean; call(tool: string, args: Record<string, unknown>): Promise<unknown> } | null = null;
@@ -740,8 +842,12 @@ export default function (pi: ExtensionAPI) {
     return 10 * 60 * 1000;
   })();
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  // Wall-clock deadline of the armed idle timer, for the running panel's countdown
+  // (the timer itself stays the only authority; this is display data).
+  let idleDeadline: number | null = null;
   function onIdleTimeout(): void {
     idleTimer = null;
+    idleDeadline = null;
     // Soft check at expiry (rpc-manager-style re-arm semantics): a page attached / pi
     // busy → re-arm instead of closing
     if (clients.size > 0) return idleArm();
@@ -752,6 +858,7 @@ export default function (pi: ExtensionAPI) {
   const idleArm = () => {
     if (!CLI_AUTO || IDLE_TIMEOUT_MS === 0) return;
     if (idleTimer) clearTimeout(idleTimer);
+    idleDeadline = Date.now() + IDLE_TIMEOUT_MS;
     idleTimer = setTimeout(onIdleTimeout, IDLE_TIMEOUT_MS);
   };
   const idlePoke = () => { if (CLI_AUTO && IDLE_TIMEOUT_MS !== 0) idleArm(); };
@@ -1040,7 +1147,11 @@ export default function (pi: ExtensionAPI) {
     activateUiBridge("channel");
     // A manual /web binds its session before the extension factory can patch it:
     // splice the delegate onto the live ui context as well. Idempotent.
-    if (latestCtx) amendUiContextInPlace(latestCtx.ui as unknown as Record<string, unknown>, "channel");
+    if (latestCtx) {
+      const ui = latestCtx.ui;
+      if (!terminalUiCustom && typeof ui.custom === "function") terminalUiCustom = ui.custom.bind(ui) as CustomFn;
+      amendUiContextInPlace(ui as unknown as Record<string, unknown>, "channel");
+    }
     uiRelayUnsubs.push(pi.events.on(REQ_CHANNEL, (raw: unknown) => {
       const frame = (raw as { frame?: unknown } | undefined)?.frame;
       if (!frame || typeof frame !== "object") return;
@@ -1228,7 +1339,7 @@ export default function (pi: ExtensionAPI) {
   // "Stop" = close everything; session_shutdown does NOT kill the child — detached,
   // left to the user)
   const stopBridge = (ctx: { ui: { notify: (m: string, k?: "info" | "error") => void } }) => {
-    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } // after a manual stop, never auto-exit (the user took over)
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; idleDeadline = null; } // after a manual stop, never auto-exit (the user took over)
     for (const c of clients) c.destroy();
     clients.clear();
     server?.close();
@@ -1237,8 +1348,15 @@ export default function (pi: ExtensionAPI) {
     stopUiRelay();
     (globalThis as Record<string, unknown>).__aitiTuiRelay = null; // /web off → reverse RPC offline; connector falls back to direct bridge
     lastCommand = null;
-    if (child && child.exitCode === null) {
-      try { process.kill(-child.pid, "SIGTERM"); } catch { try { child.kill(); } catch { /* already exited */ } }
+    if (child) {
+      // The pi-web launcher often exits after starting next-server, so exitCode is
+      // NOT a liveness test: the server keeps the launcher's process group. Kill the
+      // group whenever the pid is known, then the child itself as a fallback.
+      const pid = child.pid;
+      if (pid !== undefined && platform() !== "win32") {
+        try { process.kill(-pid, "SIGTERM"); } catch { /* group already gone */ }
+      }
+      try { child.kill(); } catch { /* already exited */ }
     }
     child = null;
     if (latestCtx) void unregisterBridge(registeredFile ?? latestCtx.sessionManager.getSessionFile() ?? "");
@@ -1260,22 +1378,248 @@ export default function (pi: ExtensionAPI) {
     return `/web ${parts.join(" ")}`;
   }
 
+  // ── /web interaction: setup form, running panel, remembered choices ─────────────────
+  const notifyBridge = (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext, msg: string, level: "info" | "error"): void => {
+    if (AUTO_BRIDGE) {
+      // Auto-bridge runs unattended: keep the terminal quiet (errors stay visible,
+      // everything else requires PI_WEB_BRIDGE_DEBUG=1).
+      if (level === "error" || process.env.PI_WEB_BRIDGE_DEBUG === "1") {
+        console.log(`[pi-web-bridge] ${msg}`);
+      }
+      return;
+    }
+    try { ctx.ui.notify(msg, level); } catch { /* headless ctx fallback */ }
+  };
+
+  /** Pages attached right now (page-registry sum, connection count as the fallback). */
+  const runningPages = (): number => {
+    let n = 0;
+    for (const ids of relayPages.values()) n += ids.size;
+    return n || clients.size;
+  };
+
+  /** Idle countdown as display text (the armed timer stays the only authority). */
+  const idleRemainingText = (): string => {
+    if (!CLI_AUTO || IDLE_TIMEOUT_MS === 0) return "off";
+    if (!idleDeadline) return "not armed";
+    const left = Math.max(0, idleDeadline - Date.now());
+    const minutes = Math.floor(left / 60_000);
+    const seconds = Math.floor((left % 60_000) / 1000);
+    return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  };
+
+  /** Terminal-first custom(): /web panels never get silently handed to a page. */
+  const customUi = (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): CustomFn => {
+    // terminalCustomOf() is authoritative: ui.custom may already be the page-first
+    // delegate (the ui layer wraps it at bind time). The captured copy covers hosts
+    // where the layer was installed after the context was amended.
+    const raw = terminalCustomOf(ctx.ui) ?? terminalUiCustom;
+    return typeof raw === "function"
+      ? (raw as CustomFn).bind(ctx.ui)
+      : (ctx.ui.custom.bind(ctx.ui) as CustomFn);
+  };
+
+  const flagsFromValues = (v: SetupValues): ReturnType<typeof parseWebArgs> => {
+    const out: ReturnType<typeof parseWebArgs> = {
+      hasArgs: true,
+      takeover: v.mode === "takeover",
+      ...(v.address.trim() ? { base: v.address.trim() } : {}),
+      ...(v.port.trim() ? { port: v.port.trim() } : {}),
+      ...(v.domain.trim() ? { domain: v.domain.trim(), scheme: v.scheme } : {}),
+      spawn: v.target === "spawn",
+      open: v.open,
+    };
+    // Extra args win over the form fields (the preview uses the same merge, so what
+    // is shown is exactly what runs).
+    const extra = parseWebArgs(v.extra);
+    for (const key of Object.keys(extra) as Array<keyof typeof extra>) {
+      if (key === "hasArgs") continue;
+      if (extra[key] !== undefined) (out as Record<string, unknown>)[key] = extra[key];
+    }
+    return out;
+  };
+
+  const runPrefsFromValues = (v: SetupValues): WebRunPrefs => ({
+    mode: v.mode,
+    target: v.target,
+    ...(v.address.trim() ? { address: v.address.trim() } : {}),
+    ...(v.port.trim() ? { port: v.port.trim() } : {}),
+    ...(v.domain.trim() ? { domain: v.domain.trim(), scheme: v.scheme } : {}),
+    open: v.open,
+    ...(v.extra.trim() ? { extra: v.extra.trim() } : {}),
+  });
+
+  const setupValuesFromPrefs = (prefs: WebPrefs, fallbackAddress: string): SetupValues => {
+    const merged = mergedRunPrefs(prefs);
+    return {
+      mode: merged.mode === "takeover" ? "takeover" : "attach",
+      // No remembered choice → the caller decides from the probe (openSetupPanel);
+      // "spawn" is the safe fallback so a dead address never looks like a live target.
+      target: merged.target === "reuse" ? "reuse" : merged.target === "spawn" ? "spawn" : "spawn",
+      address: merged.address ?? fallbackAddress,
+      port: merged.port ?? "",
+      domain: merged.domain ?? "",
+      scheme: merged.scheme === "https" ? "https" : "http",
+      open: merged.open ?? true,
+      extra: merged.extra ?? "",
+    };
+  };
+
+  const previewFor = (v: SetupValues): string => {
+    const f = flagsFromValues(v);
+    const parts = [f.takeover ? "--takeover" : "--attach"];
+    if (f.spawn === false) parts.push("--no-spawn");
+    parts.push(f.open === false ? "--no-open" : "--open");
+    const base = resolveBridgeBase(f);
+    if (base) parts.push(`--base ${base}`);
+    else parts.push(`--port ${f.port || "3000"}`);
+    if (f.domain) parts.push(`--domain ${f.domain}`, `--scheme ${f.scheme}`);
+    if (v.extra.trim()) parts.push(v.extra.trim());
+    return `/web ${parts.join(" ")}`;
+  };
+
+  const completionsFor = (
+    field: "address" | "port" | "domain" | "extra",
+    prefix: string,
+    prefs: WebPrefs,
+    candidates: string[],
+  ): string[] => {
+    const bases = [...new Set([
+      ...candidates,
+      ...prefs.recentBases,
+      `http://127.0.0.1:${process.env.PI_WEB_BRIDGE_PORT || "3000"}`,
+    ])];
+    const parse = (text: string): URL | null => { try { return new URL(text); } catch { return null; } };
+    const ports = [...new Set(["3000", "30142", "20341", ...bases.map((b) => parse(b)?.port ?? "").filter(Boolean)])];
+    const hosts = [...new Set(bases.map((b) => parse(b)?.hostname ?? "").filter(Boolean))];
+    if (field === "address") return bases.filter((item) => item.startsWith(prefix));
+    if (field === "port") return ports.filter((item) => item.startsWith(prefix));
+    if (field === "domain") return hosts.filter((item) => item.startsWith(prefix));
+    // Extra args: complete the value of the flag just typed, otherwise the flag itself.
+    const tokens = prefix.split(/\s+/);
+    const last = tokens[tokens.length - 1] ?? "";
+    const head = prefix.slice(0, prefix.length - last.length);
+    const flag = tokens.length >= 2 ? tokens[tokens.length - 2] : "";
+    const withHead = (items: string[]): string[] => items.filter((item) => item.startsWith(last)).map((item) => head + item);
+    if (flag === "--port") return withHead(ports);
+    if (flag === "--base") return withHead(bases);
+    if (flag === "--scheme") return withHead(["http", "https"]);
+    if (flag === "--domain") return withHead(hosts);
+    const flags = [
+      "--port ", "--base ", "--domain ", "--scheme ", "--webport ",
+      "--open", "--no-open", "--spawn", "--no-spawn", "--takeover", "--attach",
+    ];
+    return flags.filter((item) => item.startsWith(prefix));
+  };
+
+  /** The single-screen setup form; null when the component closed without an outcome. */
+  const openSetupPanel = async (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<SetupOutcome | null> => {
+    // The form is a TUI component; rpc/headless hosts have no terminal to drive it.
+    if ((ctx as { mode?: string }).mode && (ctx as { mode?: string }).mode !== "tui") {
+      notifyBridge(ctx, "no interactive terminal for the /web form — use /web --attach --base <url> (see /web help)", "error");
+      return null;
+    }
+    const dir = agentDir();
+    const prefs = readPrefs(dir);
+    const port = process.env.PI_WEB_BRIDGE_PORT || "3000";
+    const fallbackAddress = process.env.PI_WEB_BRIDGE_BASE || `http://127.0.0.1:${port}`;
+    const initial = setupValuesFromPrefs(prefs, fallbackAddress);
+    if (!initial.address) initial.address = `http://127.0.0.1:${port}`;
+    const candidates = [...new Set([
+      initial.address,
+      process.env.PI_WEB_BRIDGE_BASE ?? "",
+      prefs.last.address ?? "",
+      ...prefs.recentBases,
+      `http://127.0.0.1:${port}`,
+    ].map((item) => item.trim().replace(/\/+$/, "")).filter(Boolean))].slice(0, 6);
+    // One probe per invocation, never a loop: a reachable instance only reorders the
+    // defaults (reuse first) and fills an empty address.
+    const probe = await probePiWeb(candidates);
+    if (probe.reachable && !initial.address) initial.address = probe.reachable;
+    // Only a fresh start follows the probe: an explicit earlier choice (last/defaults)
+    // stays the default. Nothing reachable → spawn, so Enter does something useful.
+    const rememberedTarget = prefs.last.target ?? prefs.defaults.target;
+    if (rememberedTarget === undefined) initial.target = probe.reachable ? "reuse" : "spawn";
+    const outcome = await customUi(ctx)<SetupOutcome>((_tui, theme, _keybindings, done) => new SetupPanel(theme, {
+      initial,
+      lang: detectBridgeLang(),
+      probe,
+      sessionLabel: ctx.sessionManager.getSessionId?.()?.slice(0, 8) ?? "?",
+      buildPreview: previewFor,
+      completions: (field, prefix) => completionsFor(field, prefix, prefs, candidates),
+    }, done));
+    return outcome ?? null;
+  };
+
+  /** Status + actions for the bridge that is already running. */
+  const openRunningPanel = async (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<void> => {
+    if (!server) return;
+    // No terminal for the panel: print the same information instead.
+    if ((ctx as { mode?: string }).mode && (ctx as { mode?: string }).mode !== "tui") {
+      notifyBridge(ctx, S.infoMsg(bridgeUrl ?? "", lastCommand ?? "") + `\nsocket: ${sockPath ?? "-"}\npages: ${runningPages()}`, "info");
+      return;
+    }
+    const snap = tuiQueue.broadcastSnapshot();
+    const action = await customUi(ctx)<RunningAction>((_tui, theme, _keybindings, done) => new RunningPanel(theme, {
+      info: {
+        url: bridgeUrl ?? "",
+        socket: sockPath ?? "",
+        pages: runningPages(),
+        queue: `${tuiQueue.captureStatus()} · steer ${snap.steering.length} · follow-up ${snap.followUp.length}`,
+        idle: idleRemainingText(),
+      },
+      lang: detectBridgeLang(),
+    }, done));
+    switch (action) {
+      case "open":
+        if (bridgeUrl) openBrowser(bridgeUrl);
+        break;
+      case "show-url":
+        if (bridgeUrl) {
+          try { ctx.ui.setEditorText(bridgeUrl); } catch { /* editor unavailable */ }
+          notifyBridge(ctx, bridgeUrl, "info");
+        }
+        break;
+      case "details":
+        notifyBridge(ctx, `${S.infoMsg(bridgeUrl ?? "", lastCommand ?? "")}\nsocket: ${sockPath ?? "-"}\npages: ${runningPages()}\nqueue: ${tuiQueue.captureStatus()}`, "info");
+        break;
+      case "disconnect": {
+        const n = clients.size;
+        for (const c of clients) c.destroy();
+        clients.clear();
+        relayPages.clear();
+        notifyBridge(ctx, S.disconnected(n), "info");
+        break;
+      }
+      case "stop":
+        stopBridge(ctx);
+        break;
+      default:
+        break;
+    }
+  };
+
+  const openConfigPanel = async (ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<void> => {
+    const dir = agentDir();
+    const prefs = readPrefs(dir);
+    notifyBridge(ctx, [
+      `defaults: ${JSON.stringify(prefs.defaults)}`,
+      `last:     ${JSON.stringify(prefs.last)}`,
+      `recent:   ${prefs.recentBases.join(", ") || "(none)"}`,
+    ].join("\n"), "info");
+    const choice = await ctx.ui.select(S.configTitle, [S.configKeep, S.configReset]);
+    if (choice && choice.startsWith(S.configReset)) {
+      resetPrefs(dir);
+      notifyBridge(ctx, S.resetDefault, "info");
+    }
+  };
+
   // Command body (shared by TUI /web and the auto-bridge): empty rawArgs opens the
   // interactive wizard (TUI only); args go direct. Under AUTO_BRIDGE everything logs to
   // console to keep the UI noise-free — callers guarantee direct args + base ready
   // (env PI_WEB_BRIDGE_BASE); the interactive branch guards itself.
   const runWeb = async (rawArgs: string, ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<void> => {
-    const notifySafe = (msg: string, level: "info" | "error") => {
-      if (AUTO_BRIDGE) {
-        // Auto-bridge runs unattended: keep the terminal quiet (errors stay visible,
-        // everything else requires PI_WEB_BRIDGE_DEBUG=1).
-        if (level === "error" || process.env.PI_WEB_BRIDGE_DEBUG === "1") {
-          console.log(`[pi-web-bridge] ${msg}`);
-        }
-        return;
-      }
-      try { ctx.ui.notify(msg, level); } catch { /* headless ctx fallback */ }
-    };
+    const notifySafe = (msg: string, level: "info" | "error") => notifyBridge(ctx, msg, level);
       // /web off: stop the bridge (server + clients + registry; event listeners can't be
       // unsubscribed since pi.on is one-way, but broadcast short-circuits on empty
       // clients → zero cost; the next /web restores forwarding)
@@ -1291,27 +1635,34 @@ export default function (pi: ExtensionAPI) {
         stopBridge(ctx);
         return;
       }
-      if (server) {
-        // Idempotent: already running → the four-option "manage running bridge" menu
-        // (CLI_AUTO has a TUI too, so the menu is fine; only headless subagents
-        // short-circuit to console)
-        if (bridgeUrl) {
-          if (HEADLESS_AUTO) { logDebug(`[pi-web-bridge] already running: ${bridgeUrl}`); return; }
-          const act = await ctx.ui.select(S.runningTitle(bridgeUrl), [
-            S.openBrowser,
-            S.noOpenBrowser,
-            S.showInfo,
-            S.stop,
-          ]);
-          if (act === undefined) return; // user cancelled
-          if (act.startsWith(S.openBrowser)) openBrowser(bridgeUrl);
-          else if (act.startsWith(S.noOpenBrowser)) notifySafe(S.stillRunning(bridgeUrl), "info");
-          else if (act.startsWith(S.showInfo)) ctx.ui.notify(S.infoMsg(bridgeUrl, lastCommand ?? buildCommandArgs({ takeover: flags.takeover === true }, { open: true, spawn: true })), "info");
-          else if (act.startsWith(S.stop)) stopBridge(ctx);
-          return;
+      const first = arg.split(/\s+/)[0] ?? "";
+      if (first === "help" || first === "--help" || first === "-h") {
+        notifySafe(S.helpText, "info");
+        return;
+      }
+      if (first === "status" || first === "info") {
+        if (server) await openRunningPanel(ctx);
+        else {
+          const prefs = readPrefs(agentDir());
+          notifySafe(S.notRunningLine(lastCommand ?? prefs.last.url ?? prefs.last.address ?? ""), "info");
         }
-        // Older process without a recorded URL: echo the socket path only
-        notifySafe(S.alreadyRunning(sockPath ?? ""), "info");
+        return;
+      }
+      if (first === "config") {
+        await openConfigPanel(ctx);
+        return;
+      }
+      if (first === "open") {
+        const url = bridgeUrl ?? readPrefs(agentDir()).last.url;
+        if (!url) { notifySafe(S.noLastUrl, "info"); return; }
+        openBrowser(url);
+        return;
+      }
+      if (server) {
+        // Idempotent: the bridge already runs → status + actions panel (headless
+        // subagents have no TUI: just log and keep going).
+        if (HEADLESS_AUTO) { logDebug(`[pi-web-bridge] already running: ${bridgeUrl ?? sockPath ?? ""}`); return; }
+        await openRunningPanel(ctx);
         return;
       }
       const sessionFile = ctx.sessionManager.getSessionFile();
@@ -1320,60 +1671,44 @@ export default function (pi: ExtensionAPI) {
       // file read is only for history replay) — no file needed, only a session id.
       if (!sessionFile && !ctx.sessionManager.getSessionId()) throw new Error(S.noSession);
 
-      // ── Mode decision: with args, use them directly; without, show the wizard ──
+      // ── Mode decision: flags go direct; no args opens the single-screen form ──
       let openBrowser_ = true;
       let doSpawn = true;
-      if (flags.hasArgs) {
+      let panelExtra = "";
+      if (arg === "--yes" || arg === "-y") {
+        // Re-run the remembered choices without the form (scripts, muscle memory).
+        const values = setupValuesFromPrefs(readPrefs(agentDir()), "");
+        Object.assign(flags, flagsFromValues(values));
+        openBrowser_ = flags.open ?? values.open;
+        doSpawn = flags.spawn ?? (values.target === "spawn");
+      } else if (!flags.hasArgs || first === "panel" || first === "edit") {
+        if (HEADLESS_AUTO) {
+          notifySafe("headless: use /web --attach --no-spawn --base <url>", "error");
+          return;
+        }
+        const outcome = await openSetupPanel(ctx);
+        if (!outcome || outcome.action === "cancel") return;
+        if (outcome.action === "save") {
+          saveDefaults(agentDir(), runPrefsFromValues(outcome.values));
+          notifySafe(S.savedDefault, "info");
+          return;
+        }
+        if (outcome.action === "reset") {
+          resetPrefs(agentDir());
+          notifySafe(S.resetDefault, "info");
+          return;
+        }
+        Object.assign(flags, flagsFromValues(outcome.values));
+        panelExtra = outcome.values.extra;
+        openBrowser_ = flags.open ?? outcome.values.open;
+        doSpawn = flags.spawn ?? (outcome.values.target === "spawn");
+      } else {
+        // Direct flags (legacy path, unchanged semantics); attach/takeover are also
+        // accepted as the first word.
+        if (first === "takeover") flags.takeover = true;
+        if (first === "attach") flags.takeover = false;
         if (flags.open !== undefined) openBrowser_ = flags.open;
         if (flags.spawn !== undefined) doSpawn = flags.spawn;
-      } else {
-        // Two-stage wizard: ① custom args (optional, may be empty) → ② mode
-        // (takeover/attach) → ③ server × browser three options
-        const custom = await ctx.ui.input(
-          S.customArgsTitle,
-          `--port ${process.env.PI_WEB_BRIDGE_PORT || "3000"}`,
-        );
-        if (custom === undefined) return; // user cancelled
-        if (custom.trim() !== "") {
-          const extra = parseWebArgs(custom);
-          for (const k of Object.keys(extra) as Array<keyof typeof extra>) {
-            if (extra[k] !== undefined) (flags as Record<string, unknown>)[k] = extra[k];
-          }
-        }
-        // Both modes spawn a new pi-web; the difference is the mechanism (see the
-        // bridge block below under if (!takeover)):
-        //   takeover = no rpc bridge; after pi-web opens the file it runs the pi SDK
-        //     in-process and takes over this session (the TUI stops accepting input)
-        //   attach = starts the rpc bridge; pi-web attaches to this session, IO is
-        //     forwarded/broadcast over the bridge, both work together
-        const mode = await ctx.ui.select(S.modeTitle, [S.modeTakeover, S.modeAttach]);
-        if (mode === undefined) return; // user cancelled
-        flags.takeover = mode.startsWith(S.modeTakeover);
-        // ③ Last page: "spawn × browser" combined into three options — when a resident
-        // dev/prod instance is already running there is no need to spawn a new one
-        // every time (a second build + port drift); pick "don't spawn" to reuse it.
-        // CLI equivalent: --no-spawn (address from --base/--url, or the port-derived
-        // fallback when empty).
-        const br = await ctx.ui.select(S.finalTitle, [
-          S.finalSpawnOpen,
-          S.finalSpawnNoOpen,
-          S.finalNoSpawn,
-        ]);
-        if (br === undefined) return; // user cancelled
-        if (br.startsWith(S.finalNoSpawn)) {
-          doSpawn = false;
-          // Existing instance address: CLI --base/--url/--domain and env
-          // PI_WEB_BASE_PATH take priority; only ask when none is set (may stay empty →
-          // keep the port-derived fallback URL)
-          if (!resolveBridgeBase(flags)) {
-            if (HEADLESS_AUTO) throw new Error("headless auto-bridge requires PI_WEB_BRIDGE_BASE pointing at a running pi-web");
-            const addr = await ctx.ui.input(S.addrInput, "");
-            if (addr === undefined) return; // user cancelled
-            if (addr.trim() !== "") flags.base = addr.trim();
-          }
-        } else {
-          openBrowser_ = br.startsWith(S.finalSpawnOpen);
-        }
       }
 
       const port = flags.port || process.env.PI_WEB_BRIDGE_PORT || "3000";
@@ -1539,6 +1874,19 @@ export default function (pi: ExtensionAPI) {
           stdio: "ignore",
           env: childEnv,
         });
+        // A missing entry (no pi-web on this machine) emits 'error' on the child; an
+        // unhandled one would take the whole pi process down. The bridge itself is
+        // already up, so report, offer the install page, and keep going.
+        child.on("error", (err: Error) => {
+          child = null;
+          notifySafe(S.installHint(entry, err.message), "error");
+          if (!AUTO_BRIDGE) {
+            // The URL as a keypress: a link in a TUI notice is not clickable.
+            void ctx.ui.select(S.installTitle, [S.installOpen, S.installContinue]).then((choice) => {
+              if (choice && choice.startsWith(S.installOpen)) openBrowser("https://aiti.pw/");
+            }).catch(() => { /* dialog unavailable: the printed URL stays */ });
+          }
+        });
         child.unref();
       }
 
@@ -1576,19 +1924,58 @@ export default function (pi: ExtensionAPI) {
       if (openBrowser_) openBrowser(url);
 
       lastCommand = buildCommandArgs(flags, { open: openBrowser_, spawn: doSpawn });
+      // Remember what worked: the next /web starts from these values (the panel's
+      // own extra args are kept too, so a hand-typed --domain survives).
+      rememberRun(agentDir(), {
+        mode: takeover ? "takeover" : "attach",
+        target: doSpawn ? "spawn" : "reuse",
+        address: resolveBridgeBase(flags) || (doSpawn ? `http://127.0.0.1:${port}` : ""),
+        ...(flags.port ? { port: flags.port } : {}),
+        ...(flags.domain ? { domain: flags.domain } : {}),
+        ...(flags.scheme === "http" || flags.scheme === "https" ? { scheme: flags.scheme } : {}),
+        open: openBrowser_,
+        ...(panelExtra.trim() ? { extra: panelExtra.trim() } : {}),
+        url,
+      });
       notifySafe(
         (takeover ? S.takeoverDone(url) : S.attached(url)) + S.lastCommandLabel + lastCommand,
         "info",
       );
   };
 
-  pi.registerCommand("web", {
+  const webCommand = {
     description: "Bridge this session to the browser (pi-web)",
-    handler: (rawArgs, ctx) => runWeb(typeof rawArgs === "string" ? rawArgs : String(rawArgs ?? ""), ctx),
-  });
+    // Discoverable arguments: subcommands first, then every legacy flag.
+    getArgumentCompletions: (prefix: string) => {
+      const items: Array<{ label: string; value: string; description?: string }> = [
+        { label: "status", value: "status", description: "Show the bridge status / running panel" },
+        { label: "open", value: "open", description: "Open the current/last pi-web URL" },
+        { label: "stop", value: "stop", description: "Stop the bridge" },
+        { label: "attach", value: "attach", description: "Attach directly (skip the form)" },
+        { label: "takeover", value: "takeover", description: "Hand this session to the browser" },
+        { label: "config", value: "config", description: "Show / reset preferences" },
+        { label: "help", value: "help", description: "Usage" },
+        { label: "--yes", value: "--yes", description: "Run with the saved defaults" },
+        { label: "--port ", value: "--port ", description: "pi-web port when spawning" },
+        { label: "--base ", value: "--base ", description: "Existing pi-web base URL" },
+        { label: "--domain ", value: "--domain ", description: "Public domain" },
+        { label: "--scheme ", value: "--scheme ", description: "http or https" },
+        { label: "--webport ", value: "--webport ", description: "Port for --domain" },
+        { label: "--open", value: "--open" },
+        { label: "--no-open", value: "--no-open" },
+        { label: "--spawn", value: "--spawn" },
+        { label: "--no-spawn", value: "--no-spawn" },
+        { label: "--takeover", value: "--takeover" },
+        { label: "--attach", value: "--attach" },
+      ];
+      return items.filter((item) => item.label.startsWith(prefix));
+    },
+    handler: (rawArgs: string, ctx: import("@earendil-works/pi-coding-agent").ExtensionCommandContext) => runWeb(typeof rawArgs === "string" ? rawArgs : String(rawArgs ?? ""), ctx),
+  };
+  pi.registerCommand("web", webCommand);
 
   pi.on("session_shutdown", () => {
-    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; idleDeadline = null; }
     for (const c of clients) c.destroy();
     clients.clear();
     server?.close();

@@ -113,12 +113,17 @@ if (registered) {
   const tuiEntry = readFileSync(resolve(pkg, "pi-tui", "pi-web-bridge.ts"), "utf8")
     .replace(/from "\.\.\/bridge-registry"/g, 'from "./bridge-registry"')
     .replace(/from "\.\.\/registration-guard\.mjs"/g, 'from "./registration-guard.mjs"')
-    .replace(/from "\.\/pi-queue"/g, 'from "./pi-queue.ts"');
+    .replace(/from "\.\/pi-queue"/g, 'from "./pi-queue.ts"')
+    .replace(/from "\.\/pi-web-panel"/g, 'from "./pi-web-panel.ts"')
+    .replace(/from "\.\/pi-web-prefs"/g, 'from "./pi-web-prefs.ts"');
   writeFileSync(join(tuiDir, "index.ts"), tuiEntry);
   console.log("  ✓ " + join(tuiDir, "index.ts").replace(agent, "~"));
   copy(resolve(pkg, "bridge-registry.ts"), join(tuiDir, "bridge-registry.ts"));
   // Queue keeper module: pi-tui/pi-queue.ts is imported by the bridge entry
   copy(resolve(pkg, "pi-tui", "pi-queue.ts"), join(tuiDir, "pi-queue.ts"));
+  // /web setup form and remembered choices, imported by the bridge entry
+  copy(resolve(pkg, "pi-tui", "pi-web-panel.ts"), join(tuiDir, "pi-web-panel.ts"));
+  copy(resolve(pkg, "pi-tui", "pi-web-prefs.ts"), join(tuiDir, "pi-web-prefs.ts"));
   copy(resolve(pkg, "registration-guard.mjs"), join(tuiDir, "registration-guard.mjs"));
   copy(resolve(pkg, "registration-guard.d.mts"), join(tuiDir, "registration-guard.d.mts"));
   copy(bundleSrc, join(tuiDir, "aiti-devtools-pi.js"));

@@ -1,0 +1,535 @@
+/**
+ * The /web panels as pi TUI components: the setup form (mode / target / address /
+ * port / domain / scheme / browser / extra args, with a live command preview and
+ * inline completion candidates) and the running-bridge panel (status + actions).
+ *
+ * Both are plain state machines over `render(width)` / `handleInput(data)` so the
+ * tests can drive them without a terminal. They never touch pi itself: the bridge
+ * entry passes callbacks for previewing a command, listing completions and acting
+ * on the outcome.
+ */
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { type Component, Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+
+export interface SetupValues {
+  mode: "attach" | "takeover";
+  target: "spawn" | "reuse";
+  address: string;
+  port: string;
+  domain: string;
+  scheme: "http" | "https";
+  open: boolean;
+  extra: string;
+}
+
+export type SetupOutcome =
+  | { action: "start"; values: SetupValues }
+  | { action: "save"; values: SetupValues }
+  | { action: "reset"; values: SetupValues }
+  | { action: "cancel" };
+
+export interface ProbeState {
+  /** First candidate that answered /api/ping. */
+  reachable?: string;
+  /** Every candidate that was checked (for the "nothing answered" line). */
+  checked?: string[];
+}
+
+/** Text fields that can be edited inline (and therefore have completions). */
+export type CompletionField = "address" | "port" | "domain" | "extra";
+
+export interface SetupPanelOptions {
+  initial: SetupValues;
+  lang?: "zh" | "en";
+  probe?: ProbeState;
+  sessionLabel?: string;
+  piVersion?: string;
+  buildPreview(values: SetupValues): string;
+  completions?(field: CompletionField, prefix: string): string[];
+}
+
+const FIELDS = ["mode", "target", "address", "port", "domain", "scheme", "open", "extra"] as const;
+type FieldId = (typeof FIELDS)[number];
+const FIELD_COUNT = FIELDS.length;
+const ACTION_ROW = FIELD_COUNT;
+const LABEL_COL = 11;
+const NARROW = 58;
+const MAX_CANDIDATES = 5;
+const TEXT_FIELDS = new Set<FieldId>(["address", "port", "domain", "extra"]);
+
+const ZH = {
+  title: "pi-web 桥",
+  session: "会话",
+  pi: "pi",
+  probing: "探测",
+  reachable: "可达",
+  unreachable: "未发现可达实例",
+  field_mode: "启动方式",
+  field_target: "目标",
+  field_address: "地址",
+  field_port: "端口",
+  field_domain: "域名",
+  field_scheme: "协议",
+  field_open: "浏览器",
+  field_extra: "附加参数",
+  modeAttach: "attach",
+  modeTakeover: "takeover",
+  targetSpawn: "新起",
+  targetReuse: "复用",
+  openYes: "打开",
+  openNo: "不打开",
+  takeoverTarget: "(takeover 下不适用)",
+  portHint: "←/→ 候选 · Enter 编辑",
+  domainHint: "(空 = 不用公网域名)",
+  schemeHint: "(仅填域名时生效)",
+  edit: "[编辑]",
+  start: "启动",
+  preview: "将执行：",
+  hint: "Enter 启动 · ←/→ 切换 · s 保存默认 · r 重置 · Esc 取消",
+  hintEdit: "Enter 确认 · Esc 取消 · Tab 候选",
+  hintAction: "Enter 启动 · s 保存默认 · r 重置 · Esc 取消",
+  addressWarning: (address: string) => `⚠ ${address} 不可达（2 秒超时）`,
+  runningTitle: "pi-web 桥 · 运行中",
+  url: "URL",
+  socket: "Socket",
+  pages: "页面",
+  pagesValue: (n: number) => `${n} 个已连接`,
+  queue: "队列",
+  idle: "空闲",
+  act_open: "打开浏览器",
+  act_showUrl: "显示 URL（放进编辑器便于复制）",
+  act_details: "查看详情",
+  act_disconnect: "断开全部页面",
+  act_stop: "停止桥",
+  act_close: "关闭",
+  runningHint: "↑/↓ 选择 · Enter 执行 · Esc 关闭",
+};
+
+const EN: typeof ZH = {
+  title: "pi-web bridge",
+  session: "Session",
+  pi: "pi",
+  probing: "Probe",
+  reachable: "reachable",
+  unreachable: "no reachable instance",
+  field_mode: "Mode",
+  field_target: "Target",
+  field_address: "Address",
+  field_port: "Port",
+  field_domain: "Domain",
+  field_scheme: "Scheme",
+  field_open: "Browser",
+  field_extra: "Extra args",
+  modeAttach: "attach",
+  modeTakeover: "takeover",
+  targetSpawn: "spawn",
+  targetReuse: "reuse",
+  openYes: "open",
+  openNo: "don't open",
+  takeoverTarget: "(n/a in takeover)",
+  portHint: "←/→ choices · Enter edit",
+  domainHint: "(empty = no public domain)",
+  schemeHint: "(only used with a domain)",
+  edit: "[edit]",
+  start: "Start",
+  preview: "Command: ",
+  hint: "Enter start · ←/→ change · s save default · r reset · Esc cancel",
+  hintEdit: "Enter confirm · Esc cancel · Tab candidates",
+  hintAction: "Enter start · s save default · r reset · Esc cancel",
+  addressWarning: (address: string) => `⚠ ${address} unreachable (2s timeout)`,
+  runningTitle: "pi-web bridge · running",
+  url: "URL",
+  socket: "Socket",
+  pages: "Pages",
+  pagesValue: (n: number) => `${n} attached`,
+  queue: "Queue",
+  idle: "Idle",
+  act_open: "Open browser",
+  act_showUrl: "Show URL (put it in the editor to copy)",
+  act_details: "Show details",
+  act_disconnect: "Disconnect all pages",
+  act_stop: "Stop bridge",
+  act_close: "Close",
+  runningHint: "↑/↓ select · Enter run · Esc close",
+};
+
+function padTo(text: string, width: number): string {
+  const w = visibleWidth(text);
+  if (w >= width) return truncateToWidth(text, width, "");
+  return text + " ".repeat(width - w);
+}
+
+export class SetupPanel implements Component {
+  private values: SetupValues;
+  private focus = 0;
+  private editing: CompletionField | null = null;
+  private buffer = "";
+  private completionItems: string[] = [];
+  private completionIndex = -1;
+  private readonly t: typeof ZH;
+  private readonly theme: Theme;
+  private readonly opts: SetupPanelOptions;
+  private readonly finish: (outcome: SetupOutcome) => void;
+
+  constructor(
+    theme: Theme,
+    opts: SetupPanelOptions,
+    finish: (outcome: SetupOutcome) => void,
+  ) {
+    this.theme = theme;
+    this.opts = opts;
+    this.finish = finish;
+    this.values = { ...opts.initial };
+    this.t = (opts.lang ?? "zh") === "en" ? EN : ZH;
+  }
+
+  /** The values as currently shown (an open editor wins over the stored value). */
+  private current(): SetupValues {
+    if (!this.editing) return { ...this.values };
+    return { ...this.values, [this.editing]: this.buffer };
+  }
+
+  /** The panel caches nothing: every render reads the current state. */
+  invalidate(): void {}
+
+  handleInput(data: string): void {
+    if (this.editing) {
+      this.handleEditorInput(data);
+      return;
+    }
+    if (matchesKey(data, Key.escape)) {
+      this.finish({ action: "cancel" });
+      return;
+    }
+    if (matchesKey(data, Key.up) || data === "k") {
+      this.focus = (this.focus + FIELD_COUNT) % (FIELD_COUNT + 1);
+      return;
+    }
+    if (matchesKey(data, Key.down) || data === "j") {
+      this.focus = (this.focus + 1) % (FIELD_COUNT + 1);
+      return;
+    }
+    if (matchesKey(data, Key.left) || data === "h") {
+      this.cycle();
+      return;
+    }
+    if (matchesKey(data, Key.right) || data === "l") {
+      this.cycle();
+      return;
+    }
+    if (matchesKey(data, Key.enter)) {
+      if (this.focus >= ACTION_ROW) {
+        this.finish({ action: "start", values: this.current() });
+        return;
+      }
+      const field = FIELDS[this.focus];
+      if (TEXT_FIELDS.has(field)) {
+        this.editing = field as CompletionField;
+        this.buffer = this.values[field as CompletionField];
+        this.refreshCompletions();
+        return;
+      }
+      this.finish({ action: "start", values: this.current() });
+      return;
+    }
+    if (data === "s") {
+      this.finish({ action: "save", values: this.current() });
+      return;
+    }
+    if (data === "r") {
+      this.finish({ action: "reset", values: this.current() });
+    }
+  }
+
+  private handleEditorInput(data: string): void {
+    if (matchesKey(data, Key.escape)) {
+      this.closeEditor();
+      return;
+    }
+    if (matchesKey(data, Key.enter)) {
+      this.values[this.editing!] = this.buffer.trim();
+      this.closeEditor();
+      this.focus = ACTION_ROW;
+      return;
+    }
+    if (matchesKey(data, Key.tab)) {
+      if (this.completionItems.length > 0) {
+        this.completionIndex = (this.completionIndex + 1) % this.completionItems.length;
+        this.buffer = this.completionItems[this.completionIndex];
+      }
+      return;
+    }
+    if (matchesKey(data, Key.backspace)) {
+      this.buffer = this.buffer.slice(0, -1);
+      this.refreshCompletions();
+      return;
+    }
+    // Printable input only: keys are matched above, escape sequences and control
+    // bytes never enter the buffer (pasted text keeps its visible characters).
+    const text = data
+      .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+      .replace(/\x1b./g, "")
+      .replace(/[\x00-\x1f\x7f]/g, "");
+    if (text) {
+      this.buffer += text;
+      this.refreshCompletions();
+    }
+  }
+
+  private closeEditor(): void {
+    this.editing = null;
+    this.buffer = "";
+    this.completionItems = [];
+    this.completionIndex = -1;
+  }
+
+  private refreshCompletions(): void {
+    if (!this.editing) {
+      this.completionItems = [];
+      this.completionIndex = -1;
+      return;
+    }
+    this.completionItems = (this.opts.completions?.(this.editing, this.buffer) ?? []).slice(0, 8);
+    this.completionIndex = -1;
+  }
+
+  private cycle(): void {
+    const field: FieldId | undefined = FIELDS[this.focus];
+    if (!field) return;
+    switch (field) {
+      case "mode":
+        this.values.mode = this.values.mode === "attach" ? "takeover" : "attach";
+        break;
+      case "target":
+        this.values.target = this.values.target === "spawn" ? "reuse" : "spawn";
+        break;
+      case "scheme":
+        this.values.scheme = this.values.scheme === "http" ? "https" : "http";
+        break;
+      case "open":
+        this.values.open = !this.values.open;
+        break;
+      case "port": {
+        const items = this.opts.completions?.("port", "") ?? [];
+        if (items.length === 0) break;
+        const at = items.indexOf(this.values.port);
+        this.values.port = items[(at + 1) % items.length];
+        break;
+      }
+      default:
+        break; // address / domain / extra are edited with Enter
+    }
+  }
+
+  render(width: number): string[] {
+    const total = Math.max(40, Math.min(width - 2, 80));
+    const inner = total - 4;
+    const rows: string[] = [];
+    const push = (content: string, focused = false): void => {
+      const padded = padTo(content, inner);
+      const body = focused ? this.theme.bg("selectedBg", padded) : padded;
+      rows.push(this.theme.fg("border", "│") + " " + body + " " + this.theme.fg("border", "│"));
+    };
+    const blank = (): void => push("");
+
+    const title = ` ${this.t.title} `;
+    rows.push(this.theme.fg("borderAccent", "┌─" + title + "─".repeat(Math.max(0, total - visibleWidth(title) - 3)) + "┐"));
+
+    // Header: session on the left, probe result on the right (or below when narrow).
+    const left = [this.t.session, this.opts.sessionLabel ?? "?"].filter(Boolean).join(" ");
+    const right = this.probeLine();
+    if (inner >= NARROW && right) {
+      const gap = Math.max(1, inner - visibleWidth(left) - visibleWidth(right));
+      push(this.theme.fg("muted", left) + " ".repeat(gap) + right);
+    } else {
+      push(this.theme.fg("muted", left));
+      if (right) push(right);
+    }
+    blank();
+
+    for (let i = 0; i < FIELD_COUNT; i++) {
+      const field = FIELDS[i];
+      for (const line of this.fieldLines(field, inner)) push(line, this.focus === i);
+      if (this.editing === field) {
+        for (const line of this.candidateLines()) push(line);
+      }
+    }
+    blank();
+
+    // Live preview of the command the current values produce.
+    const preview = this.opts.buildPreview(this.current());
+    for (const line of wrapTextWithAnsi(this.t.preview + preview, inner)) {
+      push(this.theme.fg("muted", line));
+    }
+    blank();
+
+    // Start action row, then the key hints.
+    push((this.focus === ACTION_ROW ? "❯ " : "  ") + this.t.start, this.focus === ACTION_ROW);
+    blank();
+    const hint = this.editing ? this.t.hintEdit : this.focus === ACTION_ROW ? this.t.hintAction : this.t.hint;
+    for (const line of wrapTextWithAnsi(hint, inner)) push(this.theme.fg("muted", line));
+
+    rows.push(this.theme.fg("borderAccent", "└" + "─".repeat(total - 2) + "┘"));
+    return rows;
+  }
+
+  private probeLine(): string {
+    const probe = this.opts.probe;
+    if (!probe) return "";
+    if (probe.reachable) {
+      return this.theme.fg("muted", this.t.probing + ": ") + this.theme.fg("success", probe.reachable + " ●");
+    }
+    if (probe.checked && probe.checked.length > 0) {
+      return this.theme.fg("muted", this.t.probing + ": ") + this.theme.fg("warning", this.t.unreachable);
+    }
+    return "";
+  }
+
+  /** Completion candidates under the field being edited (Tab cycles them). */
+  private candidateLines(): string[] {
+    if (this.completionItems.length === 0) return [];
+    return this.completionItems.slice(0, MAX_CANDIDATES).map((item, index) => {
+      const text = (index === this.completionIndex ? "❯ " : "  ") + item;
+      return index === this.completionIndex ? this.theme.fg("accent", text) : this.theme.fg("muted", text);
+    });
+  }
+
+  private fieldLines(field: FieldId, inner: number): string[] {
+    const label = padTo(this.theme.fg("muted", this.t[`field_${field}`]), LABEL_COL);
+    const value = this.fieldValue(field);
+    if (inner < NARROW) {
+      const wrapped = wrapTextWithAnsi(value, Math.max(10, inner - 2));
+      return [`${label}`, ...wrapped.map((line) => "  " + line)];
+    }
+    const lines = wrapTextWithAnsi(value, Math.max(10, inner - LABEL_COL));
+    return lines.map((line, index) => (index === 0 ? label + line : " ".repeat(LABEL_COL) + line));
+  }
+
+  private fieldValue(field: FieldId): string {
+    const muted = (text: string): string => this.theme.fg("muted", text);
+    const acc = (text: string): string => this.theme.fg("accent", text);
+    switch (field) {
+      case "mode":
+        return `${acc("◂")} ${this.values.mode === "takeover" ? this.t.modeTakeover : this.t.modeAttach} ${acc("▸")}  ${muted(`${this.t.modeAttach} · ${this.t.modeTakeover}`)}`;
+      case "target":
+        return `${acc("◂")} ${this.values.target === "reuse" ? this.t.targetReuse : this.t.targetSpawn} ${acc("▸")}  ${muted(this.values.mode === "takeover" ? this.t.takeoverTarget : `${this.t.targetSpawn} · ${this.t.targetReuse}`)}`;
+      case "scheme":
+        return `${acc("◂")} ${this.values.scheme} ${acc("▸")}  ${muted("http · https" + (this.values.domain ? "" : ` ${this.t.schemeHint}`))}`;
+      case "open":
+        return `${acc("◂")} ${this.values.open ? this.t.openYes : this.t.openNo} ${acc("▸")}  ${muted(`${this.t.openYes} · ${this.t.openNo}`)}`;
+      case "address": {
+        const editing = this.editing === "address";
+        const shown = editing ? this.buffer + "▏" : this.values.address || muted("(empty)");
+        const probed = (this.opts.probe?.checked?.length ?? 0) > 0;
+        const warn = !editing && this.values.target === "reuse" && this.values.address && probed && this.opts.probe?.reachable !== this.values.address
+          ? "\n" + this.theme.fg("warning", this.t.addressWarning(this.values.address))
+          : "";
+        return shown + (editing ? "" : "  " + muted(this.t.edit)) + warn;
+      }
+      case "port": {
+        const editing = this.editing === "port";
+        return `${acc("◂")} ${editing ? this.buffer + "▏" : this.values.port || "3000"} ${acc("▸")}  ${muted(this.t.portHint)}`;
+      }
+      case "domain": {
+        const editing = this.editing === "domain";
+        return (editing ? this.buffer + "▏" : this.values.domain || muted(this.t.domainHint))
+          + (editing ? "" : "  " + muted(this.t.edit));
+      }
+      case "extra": {
+        const editing = this.editing === "extra";
+        return (editing ? this.buffer + "▏" : this.values.extra || muted("(none)")) + (editing ? "" : "  " + muted(this.t.edit));
+      }
+      default:
+        return "";
+    }
+  }
+}
+
+export type RunningAction = "open" | "show-url" | "details" | "disconnect" | "stop" | "close";
+
+export interface RunningInfo {
+  url: string;
+  socket: string;
+  pages: number;
+  queue: string;
+  idle: string;
+}
+
+export interface RunningPanelOptions {
+  info: RunningInfo;
+  lang?: "zh" | "en";
+}
+
+const RUNNING_ACTIONS: RunningAction[] = ["open", "show-url", "details", "disconnect", "stop", "close"];
+
+export class RunningPanel implements Component {
+  private index = 0;
+  private readonly t: typeof ZH;
+  private readonly theme: Theme;
+  private readonly opts: RunningPanelOptions;
+  private readonly finish: (action: RunningAction) => void;
+
+  constructor(
+    theme: Theme,
+    opts: RunningPanelOptions,
+    finish: (action: RunningAction) => void,
+  ) {
+    this.theme = theme;
+    this.opts = opts;
+    this.finish = finish;
+    this.t = (opts.lang ?? "zh") === "en" ? EN : ZH;
+  }
+
+  /** The panel caches nothing: every render reads the current state. */
+  invalidate(): void {}
+
+  handleInput(data: string): void {
+    if (matchesKey(data, Key.escape)) {
+      this.finish("close");
+      return;
+    }
+    if (matchesKey(data, Key.up) || data === "k") {
+      this.index = (this.index + RUNNING_ACTIONS.length - 1) % RUNNING_ACTIONS.length;
+      return;
+    }
+    if (matchesKey(data, Key.down) || data === "j") {
+      this.index = (this.index + 1) % RUNNING_ACTIONS.length;
+      return;
+    }
+    if (matchesKey(data, Key.enter)) this.finish(RUNNING_ACTIONS[this.index]);
+  }
+
+  render(width: number): string[] {
+    const total = Math.max(40, Math.min(width - 2, 80));
+    const inner = total - 4;
+    const rows: string[] = [];
+    const push = (content: string, focused = false): void => {
+      const padded = padTo(content, inner);
+      const body = focused ? this.theme.bg("selectedBg", padded) : padded;
+      rows.push(this.theme.fg("border", "│") + " " + body + " " + this.theme.fg("border", "│"));
+    };
+    const info = this.opts.info;
+    const title = ` ${this.t.runningTitle} `;
+    rows.push(this.theme.fg("borderAccent", "┌─" + title + "─".repeat(Math.max(0, total - visibleWidth(title) - 3)) + "┐"));
+    const entry = (label: string, value: string): void => {
+      const head = padTo(this.theme.fg("muted", label), 8);
+      for (const line of wrapTextWithAnsi(value, Math.max(10, inner - 8))) {
+        push(head + line);
+      }
+    };
+    entry(this.t.url, info.url);
+    entry(this.t.socket, info.socket);
+    entry(this.t.pages, this.t.pagesValue(info.pages));
+    entry(this.t.queue, info.queue);
+    entry(this.t.idle, info.idle);
+    push("");
+    RUNNING_ACTIONS.forEach((action, index) => {
+      const label = this.t[`act_${action === "show-url" ? "showUrl" : action}` as keyof typeof ZH] as string;
+      push((index === this.index ? "❯ " : "  ") + label, index === this.index);
+    });
+    push("");
+    push(this.theme.fg("muted", this.t.runningHint));
+    rows.push(this.theme.fg("borderAccent", "└" + "─".repeat(total - 2) + "┘"));
+    return rows;
+  }
+}

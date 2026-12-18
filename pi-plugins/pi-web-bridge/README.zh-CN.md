@@ -16,9 +16,9 @@
 
 照常在终端跑 `pi`，然后：
 
-- **`/web`**——交互向导：选 *attach*（rpc 桥；浏览器与 TUI 共同操作会话）或 *takeover*（pi-web 进程内跑 pi SDK，TUI 交接会话），可顺带拉起新 pi-web 并打开浏览器。
-- **`/web --attach --no-spawn --no-open`**——直连模式：起桥并 attach 到已在运行的 pi-web。
-- **`/web off`**——停桥。
+- **`/web`**——单屏配置器：启动方式（attach / takeover）、目标（新起 pi-web / 复用运行中的）、地址、浏览器、附加参数，底部实时预览将执行的命令。它以上次的选择为初始值，一次性探测可达的 pi-web，并记住成功的组合（`~/.pi/agent/pi-web-bridge.json`）。桥已在运行时则打开状态面板（URL、socket、页面数、队列、空闲倒计时；打开 / 显示 URL / 详情 / 断开页面 / 停止）。
+- **`/web status | open | config | help | --yes`**——子命令；`--yes` 用保存的默认值直接执行，不弹面板。
+- **`/web --attach --no-spawn --no-open`** / **`/web off`**——直连模式与停桥，行为不变：所有旧旗标仍可用且跳过面板。
 
 桥接期间：
 

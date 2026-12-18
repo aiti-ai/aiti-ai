@@ -59,6 +59,20 @@ const PATCH_ORIGINAL_KEY = Symbol.for("aiti.rpc-ui-bridge.original-bind");
 const PATCH_ORIGINAL_ABORT_KEY = Symbol.for("aiti.rpc-ui-bridge.original-abort");
 /** Marks a ui method this module already wrapped, so a second patch does not chain. */
 const UI_WRAPPED_KEY = Symbol.for("aiti.rpc-ui-bridge.ui-wrapped");
+
+/**
+ * The custom() each ui context had before this layer wrapped it, keyed by the context
+ * object the caller actually holds. A caller that must stay terminal-first (the /web
+ * management panels) uses terminalCustomOf() instead of guessing from ui.custom, which
+ * may already be the page-first delegate by the time it runs.
+ */
+const terminalCustoms = new WeakMap<object, unknown>();
+
+/** The un-wrapped custom() of a ui context, or undefined when this layer never touched it. */
+export function terminalCustomOf(uiContext: unknown): unknown {
+  if ((typeof uiContext !== "object" && typeof uiContext !== "function") || uiContext === null) return undefined;
+  return terminalCustoms.get(uiContext as object);
+}
 export const REQ_CHANNEL = "aiti-bridge/v1/ui-request";
 export const RES_CHANNEL = "aiti-bridge/v1/ui-response";
 export const CLOSED_CHANNEL = "aiti-bridge/v1/ui-closed";
@@ -315,6 +329,7 @@ export function amendUiContextInPlace(ui: Record<string, unknown>, kind: Transpo
   const copy = withBridgeCustom(ui, originalCustom, kind) as Record<string, unknown>;
   const desc = Object.getOwnPropertyDescriptor(copy, "custom");
   if (!desc) return false;
+  terminalCustoms.set(ui, originalCustom);
   Object.defineProperty(ui, "custom", desc);
   // In place means the extensions keep this very object, so the widget shim goes on it.
   withBridgeWidgets(ui, ui, kind);
@@ -373,6 +388,7 @@ function withBridgeCustom(
   Object.defineProperties(copy, descriptors);
   copy.theme = theme; // snapshot (upstream wrap flattens it anyway — see limits)
   copy.custom = delegate;
+  terminalCustoms.set(copy, originalCustom);
   withBridgeWidgets(copy, copy, kind);
   return copy;
 }
