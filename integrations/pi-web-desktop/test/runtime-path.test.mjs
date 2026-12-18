@@ -33,14 +33,16 @@ test("a bare word that is not a kind stays an error", () => {
 test("bun installed in ~/.bun/bin but not on PATH is still found through pathDirs (desktop sessions)", () => {
   const bunBin = join("/home/u/.bun/bin", "bun");
   const nodeBin = join("/usr/bin", "node");
+  // Windows candidates carry .exe.
+  const exe = (path) => (process.platform === "win32" ? `${path}.exe` : path);
   const env = { PATH: ["/usr/bin", "/bin"].join(delimiter) };
-  const exists = (path) => [bunBin, nodeBin].includes(path);
+  const exists = (path) => [exe(bunBin), exe(nodeBin)].includes(path);
   // PATH alone: node wins because bun is invisible.
-  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "node", bin: nodeBin });
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "node", bin: exe(nodeBin) });
   // with the dir on the search path: bun is preferred, as on a machine that has it.
-  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: bunBin });
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: exe(bunBin) });
   // an explicit --runtime bun also looks there.
-  assert.deepEqual(resolveRuntime({ explicit: "bun", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: bunBin });
+  assert.deepEqual(resolveRuntime({ explicit: "bun", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: exe(bunBin) });
   assert.deepEqual(withPathDirs({ PATH: "/b" }, ["/a", "/b"]), { PATH: ["/a", "/b"].join(delimiter) });
 });
 
