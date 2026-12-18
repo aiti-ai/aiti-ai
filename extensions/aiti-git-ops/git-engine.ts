@@ -694,12 +694,17 @@ const relPaths = (repo: string, paths: unknown): string[] => {
   });
 };
 
-/** 嵌套去重：勾选了 ["dir", "dir/f.txt"] 时丢弃 dir/f.txt（dir 搬走后子路径已不存在） */
+/** Nested dedup: when ["dir", "dir/f.txt"] are selected, drop dir/f.txt (moving dir makes the
+ *  child path disappear). Comparison is slash-normalized: git paths use "/" while relPaths is
+ *  OS-native ("\\" on Windows), and a missed pair would quarantine the same tree twice (the
+ *  second move fails with ENOENT). */
 function dedupNested(paths: string[]): string[] {
   const sorted = [...paths].sort();
   const out: string[] = [];
+  let kept = ""; // normalized last kept path
   for (const p of sorted) {
-    if (out.length === 0 || !p.startsWith(out[out.length - 1] + "/")) out.push(p);
+    const n = p.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (out.length === 0 || !(n === kept || n.startsWith(kept + "/"))) { out.push(p); kept = n; }
   }
   return out;
 }
