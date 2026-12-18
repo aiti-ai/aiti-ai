@@ -912,14 +912,17 @@ export interface DisplayCapabilities {
   monitorBinding: boolean;
   /** One VNC instance per display (Linux x11vnc); Windows has one console VNC. */
   perDisplayVnc: boolean;
+  /** The VNC view can be scoped to one monitor/region (TightVNC control channel
+   *  on Windows, per-display instances on Linux). */
+  vncMonitorSelect: boolean;
 }
 
 /** What the current platform can actually do with displays. Callers should
  *  branch on this instead of on the OS name. */
 export function displayCapabilities(): DisplayCapabilities {
-  if (IS_WIN) return { x11: false, monitors: true, monitorBinding: true, perDisplayVnc: false };
-  if (IS_MAC) return { x11: false, monitors: false, monitorBinding: false, perDisplayVnc: false };
-  return { x11: true, monitors: false, monitorBinding: true, perDisplayVnc: true };
+  if (IS_WIN) return { x11: false, monitors: true, monitorBinding: true, perDisplayVnc: false, vncMonitorSelect: true };
+  if (IS_MAC) return { x11: false, monitors: false, monitorBinding: false, perDisplayVnc: false, vncMonitorSelect: false };
+  return { x11: true, monitors: false, monitorBinding: true, perDisplayVnc: true, vncMonitorSelect: true };
 }
 
 /** Multi-display here means X11 virtual screens (Linux). Windows has monitor
