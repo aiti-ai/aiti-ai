@@ -776,7 +776,8 @@ test("queues extension dialogs and custom panels by request id instead of sharin
   assert.match(source, /const waitingExtensionDialogCount = Math\.max\(0, extensionDialogs\.length - 1\);/);
   assert.match(source, /const extensionCustomUi = extensionCustomUis\[0\] \?\? null;/);
   assert.match(source, /const waitingExtensionCustomUiCount = Math\.max\(0, extensionCustomUis\.length - 1\);/);
-  assert.match(source, /notices: noticeState\.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
+  // The notice shelf's state comes from the shared useNoticeQueue hook (adopted 2026-12-18).
+  assert.match(source, /notices: noticeItems, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
   // 合并适配（上游 v0.21.0）：panel 页签场景下自定义面板并入 floatingCustomUis（waiting +
   // long-lived），extensionCustomUi/waitingExtensionCustomUiCount 由 ChatWindow 派生，不再从 hook 解构。
   assert.match(chatWindowSource, /notices, extensionDialog, waitingExtensionDialogCount,/);

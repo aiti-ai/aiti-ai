@@ -4,6 +4,10 @@ import test from "node:test";
 
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const hookSource = await readFile(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
+// The shelf's state moved to the shared hook and its reducer (upstream 0.21.0 split,
+// adopted 2026-12-18): pins follow the implementation.
+const queueSource = await readFile(new URL("../hooks/useNoticeQueue.ts", import.meta.url), "utf8");
+const queueLibSource = await readFile(new URL("../lib/notice-queue.ts", import.meta.url), "utf8");
 const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 
 test("renders temporary notices once at the top right of the chat column", () => {
@@ -20,7 +24,7 @@ test("renders temporary notices once at the top right of the chat column", () =>
 
 test("pauses only for a visible notice", () => {
   assert.match(
-    hookSource,
+    queueSource,
     /noticeState\.visible\.some\(\(notice\) => notice\.id === pausedNoticeId\)\) return/,
   );
 });
@@ -78,9 +82,9 @@ test("offers an Ask AI button on error and warning notices only", () => {
 
 test("a notice can be dismissed manually instead of waiting out its timer", () => {
   // The hook exposes a dismiss that exits exactly the touched notice
-  assert.match(hookSource, /\| \{ type: "dismiss"; id: string \}/);
-  assert.match(hookSource, /const dismissNotice = useCallback\(\(id: string\) => \{\s*dispatchNotice\(\{ type: "dismiss", id \}\);\s*\}, \[\]\);/);
-  assert.match(hookSource, /addNotice,\s*dismissNotice,/);
+  assert.match(queueLibSource, /\| \{ type: "dismiss"; id: string \}/);
+  assert.match(queueSource, /const dismissNotice = useCallback\(\(id: string\) => \{\s*dispatchNotice\(\{ type: "dismiss", id \}\);\s*\}, \[\]\);/);
+  assert.match(hookSource, /dismissNotice,\s*setNoticePaused,/);
   // The card wires tap-to-dismiss, the ✕ button and the swipe-up gesture
   assert.match(source, /function NoticeToastCard\(\{ notice, floating = false, onPauseChange, onAskAi, onDismiss \}/);
   assert.match(source, /onDismiss=\{dismissNotice\}/);
@@ -124,10 +128,10 @@ test("a multi-line notice opens as a floating window, not a toast", () => {
 
 test("a floating window stays until it is closed", () => {
   // Sticky notices never enter the 5s countdown, and the countdown skips past them.
-  assert.match(hookSource, /const index = notices\.findIndex\(\(notice\) => !notice\.exiting && !notice\.sticky\);/);
-  assert.match(hookSource, /const oldest = noticeState\.visible\.find\(\(notice\) => !notice\.sticky && !notice\.exiting\);/);
+  assert.match(queueLibSource, /const index = notices\.findIndex\(\(notice\) => !notice\.exiting && !notice\.sticky\);/);
+  assert.match(queueSource, /const oldest = noticeState\.visible\.find\(\(notice\) => !notice\.sticky && !notice\.exiting\);/);
   // One window at a time: a new one retires the previous (visible or still queued),
   // whose remembered geometry it inherits.
-  assert.match(hookSource, /const visible = action\.notice\.sticky\s*\?\s*state\.visible\.map\(\(notice\) => \(notice\.sticky && !notice\.exiting/);
-  assert.match(hookSource, /const pending = action\.notice\.sticky\s*\?\s*state\.pending\.filter\(\(notice\) => !notice\.sticky\)/);
+  assert.match(queueLibSource, /const visible = action\.notice\.sticky\s*\?\s*state\.visible\.map\(\(notice\) => \(notice\.sticky && !notice\.exiting/);
+  assert.match(queueLibSource, /const pending = action\.notice\.sticky\s*\?\s*state\.pending\.filter\(\(notice\) => !notice\.sticky\)/);
 });
