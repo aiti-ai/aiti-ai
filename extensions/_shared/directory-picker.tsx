@@ -376,8 +376,15 @@ export function DirectoryPicker(props: DirectoryPickerProps & { host: DirectoryP
           ) : directories.length === 0 ? (
             <div style={{ padding: 8, color: "var(--text-dim)", fontSize: 11 }}>{t("directoryPicker.noSubdirectories")}</div>
           ) : null}
-          {(loadError || error) && <div style={{ padding: "8px", color: "var(--danger, #dc2626)", fontSize: 11 }}>{loadError ?? error}</div>}
+          {loadError && <div style={{ padding: "8px", color: "var(--danger, #dc2626)", fontSize: 11 }}>{loadError}</div>}
         </div>
+
+        {/* Caller-side verdict (e.g. "not a git repository"): pinned above the footer instead of
+            at the end of the listing — a long directory list would scroll it out of view, while
+            the user has just pressed Select down here. loadError stays with the (then empty) list. */}
+        {error && (
+          <div role="alert" style={{ flexShrink: 0, padding: "6px 18px", color: "var(--danger, #dc2626)", fontSize: 11, borderTop: "1px solid var(--border)", overflowWrap: "anywhere" }}>{error}</div>
+        )}
 
         {newFolderOpen && (
           <form onSubmit={handleNewFolderSubmit} style={{ flexShrink: 0, padding: "10px 14px", borderTop: "1px solid var(--border)" }}>

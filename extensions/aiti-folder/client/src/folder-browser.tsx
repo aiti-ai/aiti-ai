@@ -1027,7 +1027,7 @@ function NestedGit(p: {
     <div data-nested-git={dir} style={{ paddingLeft: p.indent }}>
       {/* Fused header bar (plan §2): chip + (expanded) sync + hover action strip + "…" menu — one line
           in both states; ChangesList follows only when open. */}
-      <NestedGitBar dir={dir} open={open} onToggleOpen={() => setOpen((v) => !v)} git={git} count={count}
+      <NestedGitBar dir={dir} open={open} onToggleOpen={() => setOpen((v) => !v)} git={git} count={count} cwd={p.cwd}
         onChanged={p.onGitChanged} onRequestDiscard={p.onRequestDiscard} onOpenFile={p.onOpenFile}
         onOpenFolder={p.onOpenFolder} t={tt} />
       {open ? (
@@ -1071,6 +1071,8 @@ function NestedGitBar(p: {
   onRequestDiscard: (o: { title: string; message: string; run: () => void }) => void;
   onOpenFile: (p: string) => void;
   onOpenFolder?: (p: string, name?: string) => void;
+  /** Workspace cwd (session cwd or folder root): its direct-child repos join the commit dialog's repo switcher. */
+  cwd?: string;
   t: TFn;
 }) {
   const { dir, git, open, t: tt } = p;
@@ -1241,11 +1243,11 @@ function NestedGitBar(p: {
           onChanged={() => { git.refresh(); p.onChanged(); }} />
       ) : null}
       {commitOpen ? (
-        <CommitDialog root={dir} dirtyFiles={git.refs?.dirtyFiles ?? []} onClose={() => setCommitOpen(false)}
+        <CommitDialog root={dir} dirtyFiles={git.refs?.dirtyFiles ?? []} branch={git.refs?.current} cwd={p.cwd} onClose={() => setCommitOpen(false)}
           onDone={() => { setCommitOpen(false); git.refresh(); p.onChanged(); }} />
       ) : null}
       {planOpen ? (
-        <CommitPlanDialog root={dir} git={git} onClose={() => setPlanOpen(false)} />
+        <CommitPlanDialog root={dir} git={git} cwd={p.cwd} onClose={() => setPlanOpen(false)} />
       ) : null}
       {syncTarget ? (
         <SyncDialog root={dir} remote={syncTarget.remote} branch={syncTarget.branch}
@@ -2784,7 +2786,7 @@ export function FolderBrowser(props: any) {
           </div>
         ) : null}
         {/* git 工具条（引擎在位才渲染；⎇ 分支面板 / ↑↓ 同步 / ✎ 提交——git-ops M3） */}
-        <GitBar root={root} git={folderGit} onChanged={doRefresh} changesOpen={changesOpen} onToggleChanges={() => setChangesOpen((v: boolean) => !v)} />
+        <GitBar root={root} git={folderGit} cwd={cwd} onChanged={doRefresh} changesOpen={changesOpen} onToggleChanges={() => setChangesOpen((v: boolean) => !v)} />
         {/* Changes section (open on purpose; shares ChangesList with nested-repo inline sections) */}
         {(changesOpen && gitFiles.length>0) ? (
           <ChangesList root={root} cwd={cwd || root} git={folderGit} files={gitFiles} stats={gitStats}

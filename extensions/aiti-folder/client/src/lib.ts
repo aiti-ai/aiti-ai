@@ -95,7 +95,7 @@ export function relTo(rp: string, base?: string) {
 }
 
 // Windows 客户端判定（模块加载时一次）：仅用于前缀比较是否大小写不敏感
-const IS_WIN = typeof navigator !== "undefined" && (/win/i.test(navigator.platform || "") || /windows/i.test(navigator.userAgent || ""));
+export const IS_WIN = typeof navigator !== "undefined" && (/win/i.test(navigator.platform || "") || /windows/i.test(navigator.userAgent || ""));
 
 // 显示用相对路径（base 前缀剥离）：先统一分隔符再比较，Windows 下大小写不敏感。
 // 背景：/api/git/status 的 filePath 是服务端 path.resolve 产物（Windows 反斜杠、盘符大写），
