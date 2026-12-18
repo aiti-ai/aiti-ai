@@ -73,6 +73,12 @@ test("nestedStatusRows: synthesizes absolute rows, skips ignored, guards empty i
   assert.deepEqual(rows.map((r) => r.filePath), ["/w/repo-a/src/app.ts", "/w/repo-a/notes.md"]);
   assert.deepEqual(rows.map((r) => r.status), ["modified", "untracked"]);
   assert.deepEqual(rows.map((r) => r.code), ["M", "U"]);
+  assert.equal(rows.every((r) => r.isDirectory === false), true);
+  // A directory entry (nested repo: -uall cannot recurse into it): one row, slash stripped, flagged.
+  const dirRows = nestedStatusRows("/w/repo-a", [{ xy: "??", path: "newdir/" }]);
+  assert.equal(dirRows.length, 1);
+  assert.equal(dirRows[0].filePath, "/w/repo-a/newdir");
+  assert.equal(dirRows[0].isDirectory, true);
   assert.equal(nestedStatusRows("", [{ xy: "M ", path: "x" }]).length, 0);
   assert.equal(nestedStatusRows("/w", undefined).length, 0);
 });

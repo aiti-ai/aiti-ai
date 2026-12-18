@@ -3178,8 +3178,13 @@ export function EditorApp(props: Record<string, any>) {
         <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--danger, #f87171)", fontSize: 13, padding: 16, textAlign: "center" }}>
           <div>
             {t("aiti-editor 接管失败")}<br />{String(status.error)}
-            <div style={{ marginTop: 10 }}>
+            <div style={{ marginTop: 10, display: "flex", gap: 8, justifyContent: "center" }}>
               <button type="button" onClick={loadContent} style={T.btn}>{t("重试")}</button>
+              {/* The takeover only fails this way when the path is a directory (e.g. a stale tab):
+                  give the user the folder route instead of a dead end. */}
+              {String(status.error) === "Target is not a file" && getCtx()?.openFolder ? (
+                <button type="button" onClick={() => getCtx()?.openFolder?.(filePath)} style={T.btn}>{t("在目录打开")}</button>
+              ) : null}
             </div>
           </div>
         </div>

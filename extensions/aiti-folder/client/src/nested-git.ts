@@ -66,9 +66,15 @@ export function nestedStatusRows(repoDir: string, dirtyFiles: { xy: string; path
     if (!f || typeof f.path !== "string" || !f.path) continue;
     const st = statusFromXy(f.xy || "");
     if (!st) continue;
-    const rel = f.path.replace(/\\/g, "/").replace(/^\/+/, "");
+    const rel0 = f.path.replace(/\\/g, "/").replace(/^\/+/, "");
+    // git may still answer a directory entry (nested repo: -uall cannot recurse into it):
+    // keep it one row, but strip the trailing slash so tree/badge/editor paths stay file-shaped.
+    const isDirectory = /\/$/.test(rel0);
+    const rel = rel0.replace(/\/+$/, "");
+    if (!rel) continue;
     out.push({
       filePath: base.replace(/\/+$/, "") + "/" + rel,
+      isDirectory,
       ...st,
       indexStatus: (f.xy || " ")[0] || " ",
       worktreeStatus: (f.xy || "  ")[1] || " ",

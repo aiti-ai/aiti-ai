@@ -687,8 +687,8 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
 
 // ── 文件行操作区（与文件夹 DirOpsMenu 同款：大屏悬停显示操作按钮；小屏无悬停→点击后部等效悬停，
 // 再点「+」展开菜单。点击文件名仍开文件；点击操作区不冒泡到行）。
-function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void; onOpenChange?: (open: boolean) => void }) {
-  const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, staged, gitOp, onRequestDiscard, gitScope } = props;
+function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; /** the entry is a directory (a git status row for a nested repo): file-only actions hide, trash/terminal act on the folder */ isDir?: boolean; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void; onOpenChange?: (open: boolean) => void }) {
+  const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, staged, gitOp, onRequestDiscard, gitScope, isDir } = props;
   const [open, setOpen] = useState(false); const [pos, setPos] = useState<{left:number;top:number}|null>(null);
   const opsRef = useRef<HTMLDivElement | null>(null);
   const onOpenChange = props.onOpenChange;
@@ -724,7 +724,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
   const handleAt = ()=>{ if(!onAtMention) return; onAtMention(relTo(filePath,cwd),false); setOpen(false); };
   // 复制路径（绝对路径）：菜单保持开，反馈写菜单底部 msg 行
   const doCopyPath = ()=>{ copyTextToClipboard(filePath).then(()=>setMsg({ok: tt("files.copyDone")}), (e:any)=>setMsg({err:(e&&e.message)?e.message:tt("files.copyFailed")})); };
-  const handleTrash = ()=>{ if(!onTrash) return; onTrash({path:filePath, name:lastSeg(filePath)!, isDir:false}); setOpen(false); };
+  const handleTrash = ()=>{ if(!onTrash) return; onTrash({path:filePath, name:lastSeg(filePath)!, isDir:!!isDir}); setOpen(false); };
   const doDownload = ()=>{ try{
     // 两步下载：POST 换票据（路径不进 URL，避免落入隧道/代理 access log）→ 带 ticket 的 GET 流式下载
     fetch(apiUrl("/api/files/ticket"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:filePath})})
@@ -738,7 +738,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
   const doAtNew = async ()=>{ try{
     const rel = filePath;
     const text = buildAtText(rel);
-    const targetDir = filePath.slice(0, filePath.lastIndexOf("/")) || root;
+    const targetDir = isDir ? filePath : (filePath.slice(0, filePath.lastIndexOf("/")) || root);
     await openNewSessionWithExtSvc({ text, targetDir, targetPath: filePath, currentCwd: cwd, apiUrl, extSvc });
   }catch{/* noop */} setOpen(false); };
   const [infoOpen, setInfoOpen] = useState(false);
@@ -750,7 +750,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
     <div ref={opsRef} data-fileops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, display:"flex", alignItems:"center", gap:3, zIndex:40, visibility:visible?"visible":"hidden" }}>
       {!quickOnly && onAtMention ? <button onClick={e=>{e.stopPropagation(); handleAt();}} title={tt("files.insertPathTitle")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}>@</button> : null}
       {!quickOnly && onTrash ? <button onClick={e=>{e.stopPropagation(); handleTrash();}} title={tt("files.trash")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--danger, #ef4444)", cursor:"pointer", lineHeight:1, flexShrink:0 }}><MiTrash/></button> : null}
-      {!quickOnly ? <button onClick={()=>doDownload()} title={tt("files.download")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}><MiDownload/></button> : null}
+      {!quickOnly && !isDir ? <button onClick={()=>doDownload()} title={tt("files.download")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}><MiDownload/></button> : null}
       <button onClick={toggle} title={tt("files.rename")+" / "+tt("files.download")+" / "+tt("files.insertPath")+" / "+tt("files.trash")} style={{ width:24, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:open?"var(--bg-selected)":"var(--bg-panel)", color:open?"var(--accent)":"var(--text-dim)", cursor:"pointer", fontSize:14, fontWeight:700, lineHeight:1, flexShrink:0, transition:"color 0.12s, background 0.12s" }}>⋮</button>
       {open ? (
         <div style={{ position:"fixed", left:pos!.left, top:pos!.top, zIndex:400, minWidth:220, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2 }}>
@@ -771,8 +771,8 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
               { key:"info", title: tt("files.entryInfo"), icon:<MiInfo/>, onClick: ()=>setInfoOpen(true) },
             ]),
             menuActionRow("row-window", tt("files.menuWindow"), [
-              { key:"nw", title: tt("files.openNewWindow"), icon:<NewWindowIcon/>, onClick: ()=>{ setOpen(false); openNewWindow("file", filePath); } },
-              { key:"ot", title: tt("files.openTerminal"), icon:<TerminalIcon/>, onClick: ()=>{ setOpen(false); void openTerminal(dirOf(filePath), lastSeg(filePath)).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
+              { key:"nw", title: tt("files.openNewWindow"), icon:<NewWindowIcon/>, onClick: ()=>{ setOpen(false); openNewWindow(isDir ? "folder" : "file", filePath); } },
+              { key:"ot", title: tt("files.openTerminal"), icon:<TerminalIcon/>, onClick: ()=>{ setOpen(false); void openTerminal(isDir ? filePath : dirOf(filePath), lastSeg(filePath)).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
               { key:"fm", title: tt("files.openInFileManager"), icon:<MiFolderOpen/>, onClick: ()=>{ setOpen(false); void openInFileManager(filePath).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
             ]),
             // ── 路径引用（特色区置顶）──
@@ -793,8 +793,8 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             // 原行内快捷钮已收编进此组（2026-11-24 用户拍板：行内与菜单统一）
             gitOp ? [
               menuItem(staged ? <MiMinus/> : <MiPlus/>, staged ? tt("files.unstage") : tt("files.stage"), () => gitOp(staged ? "unstage" : "stage", relFromBase(filePath, root) || filePath), "gst"),
-              menuItem(<MiGitCompare/>, ct("git.viewFileDiff"), () => { try { openFileDiff(filePath, filePath.split("/").pop() || filePath); } catch (_) { /* noop */ } }, "gdf"),
-              menuItem(<MiUndo/>, ct("git.discardTitle"), () => { const un = !!gitIgnore; const msg = un ? ct("git.discardUntrackedConfirm") : ct("git.discardConfirm", { path: relFromBase(filePath, root) || filePath }); const run = () => { if (un) { onTrash({ path: filePath, name: filePath.split("/").pop() || filePath, isDir: false }); } else { gitOp("discard", relFromBase(filePath, root) || filePath); } }; if (onRequestDiscard) { onRequestDiscard({ title: ct("git.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: ct("git.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (ok) run(); }); } }, "gds"),
+              isDir ? null : menuItem(<MiGitCompare/>, ct("git.viewFileDiff"), () => { try { openFileDiff(filePath, filePath.split("/").pop() || filePath); } catch (_) { /* noop */ } }, "gdf"),
+              menuItem(<MiUndo/>, ct("git.discardTitle"), () => { const un = !!gitIgnore; const msg = un ? ct("git.discardUntrackedConfirm") : ct("git.discardConfirm", { path: relFromBase(filePath, root) || filePath }); const run = () => { if (un) { onTrash({ path: filePath, name: lastSeg(filePath) || filePath, isDir: !!isDir }); } else { gitOp("discard", relFromBase(filePath, root) || filePath); } }; if (onRequestDiscard) { onRequestDiscard({ title: ct("git.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: ct("git.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (ok) run(); }); } }, "gds"),
               gitIgnore ? menuItem(<MiEyeOff/>, tt("files.gitIgnoreAdd"), gitIgnore, "gi") : null,
             ] : null,
             // ── 整理（图标排 + 文字行；回收站条件 onTrash，handleTrash 行为不变）──
@@ -807,7 +807,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             menuItem(<MiCopyTo/>, tt("files.copyTo"), ()=>{ setTransfer("copy"); }, "cpto"),
             // ── 导出 ──
             menuSep("s-exp"),
-            menuItem(<MiDownload/>, tt("files.download"), doDownload, "dl"),
+            isDir ? null : menuItem(<MiDownload/>, tt("files.download"), doDownload, "dl"),
           ]}
           {msg ? <div style={{fontSize:10,color:msg.err?"var(--danger, #f87171)":"var(--ok, #4ade80)",padding:"2px 4px"}}>{msg.err?msg.err:(msg.ok||"")}</div> : null}
         </div>
@@ -859,6 +859,12 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
   const [hovered, setHovered] = useState(false);
   const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
   const rel = relFromBase(st.filePath, root) || st.filePath;
+  // A status row can be a directory (nested repo: even -uall cannot recurse; older rows keep
+  // the trailing slash). Viewing one as a file fails in the editor, so route it to the folder
+  // opener and drop file-only actions.
+  const isDir = st.isDirectory === true || /[\\/]$/.test(st.filePath);
+  const targetPath = isDir ? st.filePath.replace(/[\\/]+$/, "") : st.filePath;
+  const openRow = () => { if (isDir && o.onOpenFolder) o.onOpenFolder(targetPath, lastSeg(targetPath) || undefined); else onOpenFile(st.filePath); };
   // Width-aware relative path label (same fit-to-width scheme as the tree rows).
   const [relLabel, relLabelRef] = useFitLabel(rel, "path");
   const gitBtn = (title: string, label: string, fn: () => void, key: string, color = "var(--text-dim)") => (
@@ -867,21 +873,22 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
       style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 18, height: 18, padding: 0, border: "none", background: "none", color, cursor: "pointer", borderRadius: 4, fontSize: 11, lineHeight: 1, flexShrink: 0 }}>{label}</button>
   );
   return (
-    <div onClick={()=>onOpenFile(st.filePath)} title={st.filePath}
+    <div onClick={openRow} title={targetPath}
       onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
       onContextMenu={(e:any)=>{ e.preventDefault(); e.stopPropagation(); setHovered(true); setCtxAnchor({ x: e.clientX, y: e.clientY }); }}
       style={{ position:"relative", display:"flex", alignItems:"center", gap:6, paddingLeft:10, paddingRight:8, height:24, cursor:"pointer", borderRadius:4, userSelect:"none", background:hovered?"var(--bg-hover)":"transparent" }}>
       <GitBadge status={st} t={tt} />
+      {isDir ? <span style={{ flexShrink:0, display:"flex", alignItems:"center", color:"var(--text-dim)" }}><FolderIcon open={false} size={13} /></span> : null}
       <span ref={relLabelRef} style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{relLabel}</span>
       {/* hover = git 快捷钮（＋/diff/✕，2026-11-24 用户拍板恢复）+ ⋮（文件动作全量菜单，快捷钮 @/🗑/⬇ 隐藏防叠压） */}
       {gitOp ? (
         <span data-fileops style={{ display:"flex", alignItems:"center", gap:2, opacity:hovered?1:0, transition:"opacity 0.12s", flexShrink:0 }}>
           {gitBtn(staged ? ct("git.unstageTitle") : ct("git.stageTitle"), staged ? "−" : "＋", () => gitOp(staged ? "unstage" : "stage", rel), "st")}
-          {gitBtn(ct("git.diffTitle"), "diff", () => { void openGitReview({ kind: "file", path: st.filePath }); }, "df")}
-          {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : ct("git.discardConfirm", { path: rel }); if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run: () => { if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } } }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } }); } }, "ds", "#d6a84b")}
+          {!isDir ? gitBtn(ct("git.diffTitle"), "diff", () => { void openGitReview({ kind: "file", path: st.filePath }); }, "df") : null}
+          {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : ct("git.discardConfirm", { path: rel }); const run = () => { if (un) { onTrash({ path: targetPath, name: lastSeg(targetPath) || targetPath, isDir }); } else { gitOp("discard", rel); } }; if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; run(); }); } }, "ds", "#d6a84b")}
         </span>
       ) : null}
-      <FileOpsMenu filePath={st.filePath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} />
+      <FileOpsMenu filePath={targetPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} isDir={isDir} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} />
     </div>
   );
 }
