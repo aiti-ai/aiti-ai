@@ -278,6 +278,7 @@ export const zhCNLocale: LocalePlugin = {
     "appUpdate.releaseNotesLink": "查看更新说明",
     "updateCenter.title": "更新",
     "updateCenter.checkAgain": "重新检查",
+    "updateCenter.changelog": "更新日志",
     "updateCenter.checking": "检查中…",
     "updateCenter.close": "关闭",
     "updateCenter.upToDate": "已是最新",

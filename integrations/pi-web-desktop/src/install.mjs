@@ -1,0 +1,169 @@
+// pi-web discovery and, when it is missing, background installation.
+//
+// The desktop launcher is only a window + a local server supervisor: it does
+// not ship the server. On a fresh machine it installs @aiti-ai/pi-web with the
+// tooling that exists, preferring Bun over npm, and only sends the user to the
+// install page when neither is available.
+//
+// Retry policy: the user explicitly asked for a background self-check "until
+// it succeeds". This is the documented exception to the no-polling rule: the
+// loop is driven by installer child-process exits (not a state poll), backs off
+// exponentially, and is cancelled when the launcher goes away.
+
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { spawn } from "node:child_process";
+import { findOnPath } from "./runtime.mjs";
+import { runCommand } from "./exec.mjs";
+
+export const PI_WEB_PACKAGE = "@aiti-ai/pi-web@latest";
+export const INSTALL_PAGE = "https://aiti.pw/guide/install.html";
+export const INSTALL_HINTS = [
+  "curl -fsSL https://aiti.pw/install.sh | sh        # macOS / Linux",
+  "irm https://aiti.pw/install.ps1 | iex             # Windows (PowerShell)",
+];
+
+/** The pi-web entry point, if any: explicit flag > env > repo checkout >
+ * PATH > global install prefixes. */
+export function resolvePiWebCli({
+  explicit,
+  env = process.env,
+  repoRoot,
+  platform = process.platform,
+  exists = existsSync,
+  find = findOnPath,
+  extraDirs = [],
+} = {}) {
+  const shimNames = platform === "win32" ? ["pi-web.cmd", "pi-web.exe", "pi-web"] : ["pi-web"];
+  const jsEntry = (path, source) => ({ cli: path, kind: /\.(?:mjs|cjs|js)$/i.test(path) ? "js" : "shim", source });
+  if (explicit) {
+    if (!exists(explicit)) throw new Error(`--pi-web-cli not found: ${explicit}`);
+    return jsEntry(explicit, "explicit");
+  }
+  if (env.PI_WEB_CLI) {
+    if (!exists(env.PI_WEB_CLI)) throw new Error(`PI_WEB_CLI not found: ${env.PI_WEB_CLI}`);
+    return jsEntry(env.PI_WEB_CLI, "env");
+  }
+  if (repoRoot) {
+    const local = join(repoRoot, "bin", "pi-web.js");
+    if (exists(local)) return jsEntry(local, "repo");
+  }
+  const onPath = find("pi-web", { env, platform });
+  if (onPath) return jsEntry(onPath, "path");
+  for (const dir of extraDirs) {
+    if (!dir) continue;
+    for (const name of shimNames) {
+      const candidate = join(dir, name);
+      if (exists(candidate)) return jsEntry(candidate, "global");
+    }
+  }
+  return null;
+}
+
+/** Where `bun install -g` writes shims. */
+export function bunGlobalBin({ env = process.env, home = homedir() } = {}) {
+  return join(env.BUN_INSTALL || join(home, ".bun"), "bin");
+}
+
+/** Where `npm install -g` writes shims (Windows keeps them at the prefix root). */
+export async function npmGlobalBin({ platform = process.platform, run = runCommand } = {}) {
+  const result = await run("npm", ["prefix", "-g"]);
+  if (result.code !== 0) return null;
+  const prefix = String(result.stdout || "").trim();
+  if (!prefix) return null;
+  return platform === "win32" ? prefix : join(prefix, "bin");
+}
+
+/** Install tool to use: Bun first, then npm, else null (open the install page). */
+export function installManager({ env = process.env, platform = process.platform, find = findOnPath } = {}) {
+  if (find("bun", { env, platform })) return "bun";
+  if (find("npm", { env, platform })) return "npm";
+  return null;
+}
+
+/** Decide what to do when the launcher needs pi-web. Pure so every branch is
+ * testable without touching the machine's package managers. */
+export function installPlan({ hasPiWeb, installMode = "auto", manager } = {}) {
+  if (hasPiWeb && installMode !== "force") return { action: "use" };
+  if (installMode === "never") {
+    return { action: "error", error: "pi-web is not installed and --install never was given" };
+  }
+  if (!manager) return { action: "guide", url: INSTALL_PAGE, hints: INSTALL_HINTS };
+  return { action: "install", manager };
+}
+
+/** The exact install invocation. The package's own postinstall is trusted
+ * explicitly: Bun blocks dependency lifecycle scripts by default and npm 11+
+ * gates them behind --allow-scripts. */
+export function installCommand(manager, { registry } = {}) {
+  if (manager === "bun") {
+    const args = ["install", "-g", "--trust", PI_WEB_PACKAGE];
+    if (registry) args.push("--registry", registry);
+    return { cmd: "bun", args };
+  }
+  if (manager === "npm") {
+    const args = ["install", "-g", PI_WEB_PACKAGE, "--allow-scripts=@aiti-ai/pi-web"];
+    if (registry) args.push("--registry", registry);
+    return { cmd: "npm", args };
+  }
+  throw new Error(`unknown install manager ${manager}`);
+}
+
+/** Parse --install-retry: a positive integer, or "forever". */
+export function parseRetries(value, fallback = Infinity) {
+  if (value === undefined || value === "") return fallback;
+  const text = String(value).trim().toLowerCase();
+  if (text === "forever" || text === "0") return Infinity;
+  const count = Number(text);
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error(`--install-retry expects a positive integer or forever, got ${value}`);
+  return count;
+}
+
+/** Open a URL in the user's browser (no shell interpolation). */
+export function openExternal(url, { platform = process.platform, spawnFn = spawn } = {}) {
+  const cmd = platform === "win32" ? "cmd" : platform === "darwin" ? "open" : "xdg-open";
+  const args = platform === "win32" ? ["/c", "start", "", url] : [url];
+  try {
+    const child = spawnFn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
+    // A missing opener is emitted asynchronously; without a listener it would
+    // crash the launcher instead of just failing to open a page.
+    child.once?.("error", () => {});
+    child.unref?.();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Run the installer until it succeeds, the retry budget is spent, or the
+ * caller cancels. `run` defaults to a real child process; tests inject it. */
+export async function installPiWeb({
+  manager,
+  registry,
+  retries = Infinity,
+  run = (cmd, args) => runCommand(cmd, args),
+  sleepFn = sleep,
+  log = console.log,
+  signal,
+  backoffMs = (attempt) => Math.min(60_000, 1_000 * 2 ** Math.min(attempt - 1, 6)),
+} = {}) {
+  const { cmd, args } = installCommand(manager, { registry });
+  for (let attempt = 1; ; attempt += 1) {
+    if (signal?.aborted) throw new Error("pi-web install cancelled");
+
+    log(`[install] attempt ${attempt}: ${cmd} ${args.join(" ")}`);
+    const result = await run(cmd, args);
+    if (result.code === 0) {
+      log("[install] pi-web installed");
+      return { attempts: attempt };
+    }
+    const tail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-3).join("\n");
+    if (tail) log(`[install] output: ${tail}`);
+    if (attempt >= retries) throw new Error(`pi-web install failed after ${attempt} attempt(s) (exit ${result.code})`);
+    const delay = backoffMs(attempt);
+    log(`[install] failed (exit ${result.code}); retrying in ${Math.round(delay / 1000)}s`);
+    await sleepFn(delay);
+  }
+}

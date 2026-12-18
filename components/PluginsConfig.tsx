@@ -14,6 +14,7 @@ import type {
 } from "@/lib/api-types";
 import { useI18n } from "@/hooks/useI18n";
 import { shortenPath } from "@/lib/display-path";
+import { ChangelogLink } from "./ChangelogLink.tsx";
 import {
   getLastSettingsSelection,
   setLastSettingsSelection,
@@ -1070,6 +1071,7 @@ export function PluginsConfig({
                     : t("i18n.checkUpdates")}
             </ConfigButton>
           )}
+          <ChangelogLink />
           <ConfigButton variant="secondary" onClick={() => void loadPlugins()} disabled={footerBusy}>
              {t("i18n.refresh")}
           </ConfigButton>

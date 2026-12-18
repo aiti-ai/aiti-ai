@@ -79,10 +79,12 @@ test("the copy actions replay the exact npm line the server ran", () => {
   // The command is rebuilt in the gate, so its flag set is pinned to the reconcile's
   // single npm line: a flag added on either side has to land on both.
   const reconcile = readFileSync(new URL("../bin/bundled-extensions-reconcile.js", import.meta.url), "utf8");
-  // The reconcile picks npm or bun (installer.manager); the gate replays the npm line.
-  const cmdLine = reconcile.match(/: `npm install[^`]*`/);
+  // The reconcile now picks bun or npm at run time, so collect every installer
+  // template and pin the npm one (the gate only rebuilds the npm command).
+  const cmdLines = [...reconcile.matchAll(/`((?:npm|bun) install[^`]*)`/g)].map((match) => match[1]);
+  const cmdLine = cmdLines.filter((line) => line.startsWith("npm install")).sort((a, b) => b.length - a.length)[0];
   assert.ok(cmdLine, "the reconcile still builds its npm line as one string");
-  const flags = [...new Set([...cmdLine[0].matchAll(/--[a-z][a-z-]*(?:=[a-z-]+)?/g)].map((m) => m[0]))];
+  const flags = [...new Set([...cmdLine.matchAll(/--[a-z][a-z-]*(?:=[a-z-]+)?/g)].map((m) => m[0]))];
   assert.ok(flags.length >= 6, `expected the reconcile's flags, got: ${flags.join(" ")}`);
   for (const flag of flags) {
     assert.ok(source.includes(flag), `the copied command is missing ${flag}`);

@@ -94,6 +94,8 @@ struct Config {
     icon: String,
     /// Create a system tray icon with a Show/Hide/Quit menu.
     tray: bool,
+    /// Hide instead of exiting when the window is closed (restore from the tray).
+    close_to_tray: bool,
     /// Remember and restore the window geometry across runs.
     persist_geometry: bool,
     /// Geometry state file (default: the app config dir's geometry.json).
@@ -111,6 +113,7 @@ impl Default for Config {
             allow_remote: false,
             icon: String::new(),
             tray: false,
+            close_to_tray: false,
             persist_geometry: false,
             state_file: String::new(),
             window: WindowCfg::default(),
@@ -212,6 +215,7 @@ fn apply_cli(cfg: &mut Config, key: &str, value: &str) {
         "allow-remote" => cfg.allow_remote = need_bool(key, value),
         "icon" => cfg.icon = value.to_string(),
         "tray" => cfg.tray = need_bool(key, value),
+        "close-to-tray" => cfg.close_to_tray = need_bool(key, value),
         "persist-geometry" => cfg.persist_geometry = need_bool(key, value),
         "state-file" => cfg.state_file = value.to_string(),
         other => die(&format!("unknown option --{other}")),
@@ -514,6 +518,7 @@ fn print_help() {
     println!("  --allow-remote <bool>    allow non-localhost URLs (default false)");
     println!("  --icon <path>            window/taskbar icon (png or ico)");
     println!("  --tray <bool>            system tray icon with Show/Hide/Quit (default false)");
+    println!("  --close-to-tray <bool>   hide on close instead of exiting (default false; pair with --tray)");
     println!("  --persist-geometry <bool>  remember/restore size & position (default false)");
     println!("  --state-file <path>      geometry state file (default <config dir>/geometry.json)");
     println!("  --config <path>          runtime JSON config");
@@ -544,6 +549,7 @@ fn run(
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_os::init())
         .setup(move |app| {
             let mut win = cfg.window.clone();
             let displays = displays_from_app(app.handle());
@@ -656,9 +662,7 @@ fn run(
                 }
             }
             let writer = match (&state_path, cfg.persist_geometry) {
-                (Some(path), true) => {
-                    Some(geometry::GeometryWriter::spawn(path.clone()))
-                }
+                (Some(path), true) => Some(geometry::GeometryWriter::spawn(path.clone())),
                 _ => None,
             };
             let mut ready = json!({
@@ -675,7 +679,13 @@ fn run(
                 ready["height"] = json!(g.height);
             }
             emit(ready);
-            watch_events(window.clone(), writer, state_path, win.title.clone());
+            watch_events(
+                window.clone(),
+                writer,
+                state_path,
+                win.title.clone(),
+                cfg.close_to_tray,
+            );
             start_stdin(window, allow_remote, !win.resizable, win.width, win.height);
             Ok(())
         })
@@ -771,6 +781,7 @@ fn watch_events(
     writer: Option<geometry::GeometryWriter>,
     state_path: Option<PathBuf>,
     title: String,
+    close_to_tray: bool,
 ) {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
@@ -800,7 +811,7 @@ fn watch_events(
                 }
             }
         }
-        tauri::WindowEvent::CloseRequested { .. } => {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
             // Last write wins synchronously: the debounced writer may still have the
             // pre-close state queued while the process is about to exit.
             if let Some(path) = &state_path {
@@ -808,7 +819,15 @@ fn watch_events(
                     let _ = geometry::save_entry(path, &title, &g);
                 }
             }
-            emit(json!({ "t": "closed" }));
+            if close_to_tray {
+                // The tray owns the exit path (Quit calls app.exit, which bypasses
+                // this event); closing the window must only hide it.
+                api.prevent_close();
+                let _ = handle.hide();
+                emit(json!({ "t": "hidden" }));
+            } else {
+                emit(json!({ "t": "closed" }));
+            }
         }
         tauri::WindowEvent::Destroyed => emit(json!({ "t": "destroyed" })),
         _ => {}
@@ -1032,9 +1051,9 @@ fn build_tray(
     app: &tauri::AppHandle,
     icon: Option<&tauri::image::Image<'static>>,
 ) -> Result<(), String> {
-    use tauri::Manager;
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use tauri::Manager;
 
     let show = MenuItem::with_id(app, "widget-tray-show", "Show", true, None::<&str>)
         .map_err(|e| e.to_string())?;

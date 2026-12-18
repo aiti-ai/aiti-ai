@@ -16,9 +16,9 @@ This package comes from [aiti](https://aiti.pw/) (GitHub org [aiti-ai](https://g
 
 Run `pi` in a terminal as usual, then:
 
-- **`/web`** — interactive wizard: pick *attach* (rpc bridge; browser and TUI work the session together) or *takeover* (pi-web runs the pi SDK in-process and the TUI hands the session over), optionally spawn a new pi-web and open the browser.
-- **`/web --attach --no-spawn --no-open`** — direct mode: start the bridge and attach to an already-running pi-web.
-- **`/web off`** — stop the bridge.
+- **`/web`** — one-screen setup form: mode (attach / takeover), target (spawn a new pi-web / reuse a running one), address, browser, extra args, with a live command preview. It starts from your last choices, probes for a reachable pi-web once, and remembers what worked (`~/.pi/agent/pi-web-bridge.json`). Running it while the bridge is up opens a status panel instead (URL, socket, pages, queue, idle countdown; open / show URL / details / disconnect / stop).
+- **`/web status | open | config | help | --yes`** — subcommands; `--yes` re-runs the saved defaults without the form.
+- **`/web --attach --no-spawn --no-open`** / **`/web off`** — direct mode and stop, unchanged: every legacy flag still works and skips the form.
 
 While bridged:
 

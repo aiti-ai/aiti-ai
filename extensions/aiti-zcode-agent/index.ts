@@ -2008,6 +2008,8 @@ export default {
           reapable?: boolean;
           /** Host-read flag: detachable-hosting opt-in (follows the transport). */
           detachable?: boolean;
+          /** Capabilities gated behind a probe/feature (documentation only; not enforced). */
+          capabilityGates?: ReadonlyArray<{ key: string; reason?: string; probe?: string }>;
           maxCapabilities: SessionCapabilitiesLike;
           listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
           createSession(options: {

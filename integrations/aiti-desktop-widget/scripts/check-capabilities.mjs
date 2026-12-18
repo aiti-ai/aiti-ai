@@ -26,7 +26,7 @@ const capabilityPath = join(root, "capabilities", "widget-page-control.json");
 
 /** Core plugins a trusted loopback widget page may drive. */
 const CORE_GROUPS = ["app", "event", "image", "menu", "path", "resources", "tray", "webview", "window"];
-const PLUGIN_GROUPS = ["dialog"];
+const PLUGIN_GROUPS = ["dialog", "os"];
 
 function usage(message) {
   if (message) console.error(message);
