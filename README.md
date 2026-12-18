@@ -295,6 +295,8 @@ npm install
 npm run dev
 ```
 
+Re-run `npm run setup` any time `node_modules` is rebuilt (a fresh `npm install`, a wipe, or a checkout where it was never linked). The `node_modules/@aiti-ai/ext-shared -> extensions/_shared` link is a git-ignored machine-local artifact: npm recreates `node_modules/@aiti-ai/` empty on reinstall, and without the link every `@aiti-ai/ext-shared/*` import fails at build time with `Module not found` even though the subpath export exists in `extensions/_shared/package.json`.
+
 The development server runs at [http://127.0.0.1:30141](http://127.0.0.1:30141). Run the common checks with:
 
 ```bash
