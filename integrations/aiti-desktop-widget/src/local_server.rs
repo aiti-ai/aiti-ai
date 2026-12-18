@@ -70,6 +70,20 @@ pub fn start_page(html: &str, root: Option<&str>) -> Result<LocalPage, String> {
     })
 }
 
+/// Serve one in-memory HTML page (a status or error page the shell generates),
+/// over loopback HTTP like every other page the shell shows.
+pub fn start_text(html: &str) -> Result<LocalPage, String> {
+    let dir = std::env::temp_dir().join(format!("aiti-desktop-widget-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {:?}: {e}", dir))?;
+    let file = dir.join("index.html");
+    fs::write(&file, html).map_err(|e| format!("cannot write {:?}: {e}", file))?;
+    let page = start_dir(dir)?;
+    Ok(LocalPage {
+        url: format!("http://127.0.0.1:{}/index.html", page.port),
+        ..page
+    })
+}
+
 /// Start the server for `root` without a page URL.
 pub fn start_dir(root: PathBuf) -> Result<LocalPage, String> {
     let root =

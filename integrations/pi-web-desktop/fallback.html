@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-web</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1b1f24; --muted:#5b6470; --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --accent:#2563eb; --code:#f0f2f5; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6e8eb; --muted:#9aa3ad; --bg:#14181d; --card:#1d2228; --line:#2c333b; --accent:#60a5fa; --code:#151a20; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; color: var(--fg); background: var(--bg); }
+  main { width: min(680px, 92vw); background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 30px 32px 24px; box-shadow: 0 12px 40px rgba(0,0,0,.10); }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  code { font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+  pre { font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 14px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  td:first-child { white-space: nowrap; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #error { display: none; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">pi-web desktop cannot start yet</h1>
+  <p id="lead">The desktop app needs <b>Node.js 22.19+</b> or <b>Bun</b> on this computer. Install one, then open the app again.</p>
+
+  <table>
+    <tr><th>System</th><th>Install</th></tr>
+    <tr><td>Linux</td><td><code>sudo apt install nodejs npm</code> &nbsp;or&nbsp; <code>curl -fsSL https://bun.sh/install | bash</code></td></tr>
+    <tr><td>macOS</td><td><code>brew install node</code> &nbsp;or&nbsp; <code>brew install bun</code></td></tr>
+    <tr><td>Windows</td><td><code>winget install OpenJS.NodeJS.LTS</code> &nbsp;or&nbsp; <code>winget install Oven-sh.Bun</code></td></tr>
+  </table>
+  <p class="muted">More: <span id="links">https://nodejs.org · https://bun.sh</span></p>
+
+  <details id="error">
+    <summary>Technical details</summary>
+    <pre id="detail"></pre>
+  </details>
+
+  <div class="actions">
+    <button class="primary" id="retry" type="button">Check again</button>
+  </div>
+</main>
+<script>
+(function () {
+  var zh = (navigator.language || "").toLowerCase().indexOf("zh") === 0;
+  var params = new URLSearchParams(location.search);
+  var reason = params.get("reason") || "";
+  var error = params.get("error") || "";
+  if (zh) {
+    document.getElementById("title").textContent = "桌面版 pi-web 还不能启动";
+    document.getElementById("lead").innerHTML = "这台电脑需要先装 <b>Node.js 22.19+</b> 或 <b>Bun</b>。装好后重新打开应用即可。";
+    document.getElementById("retry").textContent = "重新检查";
+  }
+  if (reason === "no-runtime") {
+    document.getElementById("detail").textContent = "reason: no-runtime\n" + (error || "No Node.js or Bun was found on PATH, in ~/.bun/bin or in ~/.local/bin.");
+    document.getElementById("error").style.display = "";
+  } else if (reason) {
+    document.getElementById("detail").textContent = "reason: " + reason + (error ? "\\n" + error : "");
+    document.getElementById("error").style.display = "";
+  }
+  // The shell re-reads the runtime when the launcher is started again: closing
+  // this window and reopening the app is the retry. Reloading only re-renders.
+  document.getElementById("retry").onclick = function () { location.reload(); };
+})();
+</script>
+</body>
+</html>

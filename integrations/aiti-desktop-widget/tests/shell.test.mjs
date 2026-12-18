@@ -101,12 +101,13 @@ const guiSkip = !BIN
       ? "xdotool missing"
       : false;
 
-function startWidget(args) {
+function startWidget(args, { env = {} } = {}) {
   const child = spawn(BIN, args, {
-    env: { ...process.env, DISPLAY },
+    env: { ...process.env, DISPLAY, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const events = [];
+  const lines = [];
   const waiters = [];
   let buffer = "";
   let stderr = "";
@@ -119,6 +120,7 @@ function startWidget(args) {
       const line = buffer.slice(0, index).trim();
       buffer = buffer.slice(index + 1);
       if (!line) continue;
+      lines.push(line);
       let event;
       try {
         event = JSON.parse(line);
@@ -138,6 +140,7 @@ function startWidget(args) {
   return {
     child,
     events,
+    lines,
     stderr: () => stderr,
     wait(pred, label, timeoutMs = 10000) {
       const seen = events.find(pred);
@@ -256,6 +259,10 @@ function startCapabilityServer() {
         waiter.resolve(report);
       }
       res.writeHead(204).end();
+      return;
+    }
+    if (url.pathname === "/home.html" || url.pathname === "/inst.html") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<title>${url.pathname}</title>page ${url.pathname}`);
       return;
     }
     if (url.pathname === "/cap.html") {
@@ -464,6 +471,85 @@ test("stdin hide/show toggle visibility while the process stays alive", { skip: 
     widget.child.stdin.write('{"cmd":"show"}\n');
     await widget.wait((event) => event.t === "shown", "shown");
     assert.equal(widget.child.exitCode, null);
+  } finally {
+    await widget.close();
+  }
+});
+
+/** app.json + a fake launcher that speaks the stdout protocol. */
+function appFixture(page, { home, inst, pidFile, badEntry = false }) {
+  const dir = mkdtempSync(join(tmpdir(), "aiti-app-mode-"));
+  writeFileSync(
+    join(dir, "app.json"),
+    JSON.stringify({
+      schema: 1,
+      name: "pi-web",
+      launcher: { entry: badEntry ? "missing-launcher.mjs" : "fake-launcher.mjs", args: ["--home"] },
+      fallback: "fallback.html",
+      window: { title: "APP-MODE", width: 700, height: 500 },
+    }),
+  );
+  writeFileSync(join(dir, "fallback.html"), "<title>FALLBACK</title>no runtime here");
+  writeFileSync(
+    join(dir, "fake-launcher.mjs"),
+    `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+console.log("MARKER-FROM-LAUNCHER args=" + process.argv.slice(2).join(","));
+console.log(JSON.stringify({ t: "launcher", url: ${JSON.stringify(home)} }));
+setTimeout(() => console.log(JSON.stringify({ t: "navigate", url: ${JSON.stringify(inst)} })), 1500);
+setInterval(() => {}, 1000);
+`,
+  );
+  return dir;
+}
+
+test("--app starts the launcher, navigates on its protocol and kills it on close", { skip: guiSkip }, async (t) => {
+  const page = await startCapabilityServer();
+  t.after(() => page.close());
+  const pidFile = join(fixture, "fake-launcher.pid");
+  const dir = appFixture(page, {
+    home: `http://127.0.0.1:${page.port}/home.html`,
+    inst: `http://127.0.0.1:${page.port}/inst.html`,
+    pidFile,
+  });
+  const widget = startWidget(["--app", join(dir, "app.json"), "--decorations", "true", "--transparent", "false"]);
+  try {
+    const ready = await widget.wait((event) => event.t === "ready", "ready");
+    assert.match(ready.url, /^http:\/\/127\.0\.0\.1:\d+\/index\.html$/, "the window opens on the shell's starting page");
+    await widget.wait((event) => event.t === "navigated" && event.url.endsWith("/home.html"), "navigated to home");
+    await widget.wait((event) => event.t === "navigated" && event.url.endsWith("/inst.html"), "navigated to the instance");
+    assert.ok(widget.lines.some((line) => line.startsWith("MARKER-FROM-LAUNCHER args=--home")), `forwarded launcher output: ${widget.lines.join(" | ")}`);
+  } finally {
+    await widget.close();
+  }
+  const pid = Number(await import("node:fs").then((fs) => fs.readFileSync(pidFile, "utf8")));
+  assert.throws(() => process.kill(pid, 0), /ESRCH/, `launcher ${pid} must be gone with the window`);
+});
+
+test("--app without a runtime serves the fallback over HTTP, not file://", { skip: guiSkip }, async () => {
+  const dir = appFixture({ port: 1 }, { home: "http://127.0.0.1:1/", inst: "http://127.0.0.1:1/", pidFile: join(fixture, "never.pid") });
+  const empty = mkdtempSync(join(tmpdir(), "aiti-empty-home-"));
+  const widget = startWidget(["--app", join(dir, "app.json")], { env: { PATH: "", HOME: empty, USERPROFILE: empty, BUN_INSTALL: empty } });
+  try {
+    const fallback = await widget.wait((event) => event.t === "fallback", "fallback event");
+    assert.equal(fallback.reason, "no-runtime");
+    assert.match(fallback.url, /^http:\/\/127\.0\.0\.1:\d+\//, fallback.url);
+    assert.match(fallback.url, /reason=no-runtime/);
+    const ready = await widget.wait((event) => event.t === "ready", "ready");
+    assert.match(ready.url, /^http:\/\/127\.0\.0\.1:\d+\//);
+  } finally {
+    await widget.close();
+  }
+});
+
+test("--app with a broken app.json explains itself in the fallback page", { skip: guiSkip }, async () => {
+  const dir = appFixture({ port: 1 }, { home: "x", inst: "x", pidFile: join(fixture, "never2.pid"), badEntry: true });
+  const widget = startWidget(["--app", join(dir, "app.json")]);
+  try {
+    const fallback = await widget.wait((event) => event.t === "fallback", "fallback event");
+    assert.equal(fallback.reason, "invalid-app-json");
+    assert.match(fallback.url, /^http:\/\/127\.0\.0\.1:\d+\//, "the error page is served over loopback HTTP too");
+    assert.match(widget.stderr(), /launcher\.entry/);
   } finally {
     await widget.close();
   }
