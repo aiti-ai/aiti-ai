@@ -189,8 +189,28 @@ async function winRestartTightVnc(): Promise<boolean> {
     await winExec("sc", ["start", TIGHTVNC_SERVICE], 25000);
     for (let i = 0; i < 20; i++) {
       await sleepMs(400);
-      if ((await scStateCode(TIGHTVNC_SERVICE)) === 4 && await winPortListening(5900)) return true;
+      if ((await scStateCode(TIGHTVNC_SERVICE)) === 4 && await winPortListening(5900)) {
+        await tightVncSharePrimary(); // default scope: primary screen only
+        return true;
+      }
     }
+  }
+  return false;
+}
+
+/** Default VNC scope on Windows: the primary screen only. Sharing the whole
+ *  multi-monitor desktop makes the remote view huge and oddly proportioned, so
+ *  every service start/restart re-applies -shareprimary (the panel can re-scope
+ *  to another screen afterwards). */
+async function tightVncSharePrimary(): Promise<boolean> {
+  const exe = findTightVnc();
+  if (!exe) return false;
+  const service = (await winServiceState(TIGHTVNC_SERVICE)) === "running";
+  const args = [service ? "-controlservice" : "-controlapp", "-shareprimary"];
+  for (let i = 0; i < 3; i++) {
+    const r = await winExec(exe, args, 15000);
+    if (r.code === 0) return true;
+    await sleepMs(500);
   }
   return false;
 }
@@ -221,6 +241,7 @@ export async function winTightVncService(action: "start" | "stop"): Promise<{ ok
     await sleepMs(300);
     const n = await scStateCode(TIGHTVNC_SERVICE);
     if (action === "start" ? (n === 4 && await winPortListening(5900)) : n === 1) {
+      if (action === "start") await tightVncSharePrimary(); // default scope: primary screen only
       return { ok: true, state: await winServiceState(TIGHTVNC_SERVICE) };
     }
   }
