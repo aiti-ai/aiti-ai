@@ -74,6 +74,14 @@ See `--help`. Highlights:
 - Launch records are verified before use: a recorded pid counts only while it is
   alive and still runs pi-web/Next; a recycled pid is dropped (start) or left alone
   together with its port (stop), so a stale `servers.json` never blocks a start.
+  On Windows the command line comes from `Get-CimInstance Win32_Process` (tasklist
+  only knows image names). When `pi-web stop` itself fails or times out (10 s, e.g.
+  during a first-start reconcile) the launcher logs why and falls back to a
+  verified SIGTERM of the recorded pid.
+- Shell requirement: `--close-to-tray` and the single-instance hand-off need
+  `aiti-desktop-widget` ≥ 0.3.1 (the `show` / `hide` stdin verbs; `close` keeps the
+  control channel open). With an older shell the second launch still exits 0 but
+  cannot bring the hidden window back.
 - `--wait <sec>` (default 10 attach / 60 start, `0` = probe once) — bounded startup
   readiness wait.
 - `--start` — `systemctl start` the matching service first (Linux; needs an explicit

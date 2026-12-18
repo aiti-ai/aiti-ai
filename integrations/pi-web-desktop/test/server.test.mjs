@@ -400,6 +400,14 @@ test("real detached process: start -> attach -> status -> stop", async (t) => {
   assert.equal((await serverStatus({ port, stateFile })).up, false);
 });
 
+test("a foreign verdict on the bare root points at the dev basePath", async () => {
+  const file = join(DIR, "status-foreign.json");
+  const foreign = await serverStatus({ port: 30142, stateFile: file, probe: async () => "foreign" });
+  const text = formatStatus(foreign);
+  assert.match(text, /another service, not pi-web/);
+  assert.match(text, /basePath/);
+});
+
 test("serverStatus combines the identity probe with the launch record", async () => {
   const file = join(DIR, "status.json");
   setServerEntry(file, 30141, { pid: 7, runtime: "node", startedAt: "t", log: "/l" });

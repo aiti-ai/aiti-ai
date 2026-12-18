@@ -94,3 +94,16 @@ test("garbage on the control connection is refused without killing the owner", a
   const still = await acquireInstance({ key: "pi-web", stateDir: dir });
   assert.equal(still.owned, false, "the owner kept its slot");
 });
+
+test("an owner that accepts and then drops the connection makes the hand-off reject, not hang", async (t) => {
+  const dir = stateDir();
+  const net = await import("node:net");
+  const endpoint = endpointFor({ stateDir: dir, key: "pi-web", platform: "linux" });
+  mkdirSync(dirname(endpoint), { recursive: true });
+  const moody = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => moody.listen(endpoint, resolve));
+  t.after(() => new Promise((resolve) => moody.close(() => resolve())));
+  const other = await acquireInstance({ key: "pi-web", stateDir: dir, platform: "linux" });
+  assert.equal(other.owned, false, "the slot is taken while the endpoint accepts connections");
+  await assert.rejects(other.handOff({ cmd: "show" }));
+});
