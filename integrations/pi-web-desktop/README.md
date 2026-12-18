@@ -50,6 +50,17 @@ See `--help`. Highlights:
   Node; a path is what the autostart entry pins) and `--pi-web-cli <path>` /
   `PI_WEB_CLI` choose the server runtime and entry. The entry is searched in
   `PI_WEB_CLI`, the repo checkout, PATH, `~/.local/bin`, npm's and Bun's global dirs.
+- **Bun is the preferred runtime whenever it is installed.** The launcher runs the
+  package's JS entry (`bun --bun <entry> start`), never the package-manager shim,
+  whose `#!/usr/bin/env node` shebang would pin Node — whatever installed pi-web
+  (npm or bun). The entry is found behind any shim: a symlink (POSIX npm/bun), or
+  the package root the shim was generated from (npm `<prefix>/lib/node_modules` on
+  Unix, `<prefix>/node_modules` on Windows; bun `install/global/node_modules`).
+  bun and node are looked up in `~/.bun/bin`, `~/.local/bin` and the npm prefix
+  even when a desktop/login session's PATH lacks them. Measured on a clean
+  container (pi-web 0.22.2-aiti.2, Node 22.23, Bun 1.4.4, warm starts): ready in
+  ~3.6 s vs ~6.9 s, ~460 vs ~560 MB resident, equal or better API latency
+  (`scripts/docker/piweb-desktop-test/bench-runtime.sh` in the workspace repo).
 - `--install auto|never|force` (default `auto`) — when pi-web is missing, install it
   in the background with Bun (`bun install -g --trust @aiti-ai/pi-web@latest`) or
   npm (`npm install -g @aiti-ai/pi-web@latest`, redirected to `--prefix ~/.local`

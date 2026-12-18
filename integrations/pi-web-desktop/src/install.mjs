@@ -12,13 +12,14 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node:child_process";
 import { findOnPath } from "./runtime.mjs";
 import { runCommand } from "./exec.mjs";
 
-export const PI_WEB_PACKAGE = "@aiti-ai/pi-web@latest";
+export const PI_WEB_PACKAGE_NAME = "@aiti-ai/pi-web";
+export const PI_WEB_PACKAGE = `${PI_WEB_PACKAGE_NAME}@latest`;
 export const INSTALL_PAGE = "https://aiti.pw/guide/install.html";
 /** What to tell the user when neither bun nor npm exists. Package-manager
  * commands per platform; no curl one-liners. */
@@ -42,10 +43,13 @@ export function installHints(platform = process.platform) {
 }
 
 /** The pi-web entry point, if any: explicit flag > env > repo checkout >
- * PATH > global install prefixes. A POSIX package-manager shim that is a
- * symlink to the package's JS entry is followed, so the server runs under the
- * chosen runtime (`bun --bun` / node) instead of the shim's `#!/usr/bin/env node`,
- * which may resolve to a Node too old for pi-web on a login-session PATH. */
+ * PATH > global install prefixes. The goal is always the package's JS entry:
+ * a POSIX package-manager shim is a symlink and gets followed; a shim that is
+ * not a symlink (a plain file, a Windows .cmd/.exe stub) is mapped to the
+ * package root it was generated from. Running the entry — not the shim — is
+ * what lets the chosen runtime (`bun --bun` / node) be used instead of the
+ * shim's `#!/usr/bin/env node`, which may resolve to a Node too old for pi-web
+ * or simply to the slower runtime. */
 export function resolvePiWebCli({
   explicit,
   env = process.env,
@@ -54,19 +58,23 @@ export function resolvePiWebCli({
   exists = existsSync,
   find = findOnPath,
   realpath = realpathSync,
+  npmPrefix = null,
+  bunRoot = null,
   extraDirs = [],
 } = {}) {
   const shimNames = platform === "win32" ? ["pi-web.cmd", "pi-web.exe", "pi-web"] : ["pi-web"];
-  const jsEntry = (path, source) => ({ cli: path, kind: /\.(?:mjs|cjs|js)$/i.test(path) ? "js" : "shim", source });
+  const isJsEntry = (path) => /\.(?:mjs|cjs|js)$/i.test(String(path));
+  const jsEntry = (path, source) => ({ cli: path, kind: isJsEntry(path) ? "js" : "shim", source });
   const discovered = (path, source) => {
-    let entry = path;
+    let entry = null;
     if (platform !== "win32") {
       try {
         entry = realpath(path);
       } catch {
-        entry = path;
+        entry = null;
       }
     }
+    if (!isJsEntry(entry)) entry = entryBehindShim(path, { exists, npmPrefix, bunRoot }) || entry || path;
     return jsEntry(entry, source);
   };
   if (explicit) {
@@ -93,9 +101,33 @@ export function resolvePiWebCli({
   return null;
 }
 
+/** Bun's install root: $BUN_INSTALL, else ~/.bun. */
+export function bunInstallRoot({ env = process.env, home = homedir() } = {}) {
+  return env.BUN_INSTALL || join(home, ".bun");
+}
+
 /** Where `bun install -g` writes shims. */
 export function bunGlobalBin({ env = process.env, home = homedir() } = {}) {
-  return join(env.BUN_INSTALL || join(home, ".bun"), "bin");
+  return join(bunInstallRoot({ env, home }), "bin");
+}
+
+/** The package's JS entry behind a shim that is not a symlink. npm keeps the
+ * package under `<prefix>/lib/node_modules` on Unix (shims in `<prefix>/bin`)
+ * and `<prefix>/node_modules` on Windows (shims at the prefix root); bun keeps
+ * it under `<BUN_INSTALL>/install/global/node_modules`. Returns null when no
+ * known layout holds. */
+export function entryBehindShim(shim, { exists = existsSync, npmPrefix = null, bunRoot = null } = {}) {
+  const binDir = dirname(shim);
+  const tail = [PI_WEB_PACKAGE_NAME, "bin", "pi-web.js"];
+  const candidates = [
+    join(binDir, "node_modules", ...tail),
+    join(binDir, "..", "lib", "node_modules", ...tail),
+    join(binDir, "..", "node_modules", ...tail),
+    npmPrefix ? join(npmPrefix, "lib", "node_modules", ...tail) : null,
+    npmPrefix ? join(npmPrefix, "node_modules", ...tail) : null,
+    bunRoot ? join(bunRoot, "install", "global", "node_modules", ...tail) : null,
+  ].filter(Boolean);
+  return candidates.find((candidate) => exists(candidate)) || null;
 }
 
 /** Where `npm install -g` writes shims (Windows keeps them at the prefix root). */

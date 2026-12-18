@@ -28,7 +28,7 @@ import {
   DEFAULT_PROD_URL,
 } from "./profiles.mjs";import { buildWidgetArgs, defaultIconPath } from "./args.mjs";
 import { resolveWidgetBinary } from "./widget-bin.mjs";
-import { findOnPath, resolveRuntime, effectiveRuntime } from "./runtime.mjs";
+import { findOnPath, resolveRuntime, effectiveRuntime, withPathDirs } from "./runtime.mjs";
 import {
   resolvePiWebCli,
   installManager,
@@ -39,6 +39,7 @@ import {
   parseRetries,
   userLocalBin,
   bunGlobalBin,
+  bunInstallRoot,
 } from "./install.mjs";
 import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus } from "./server.mjs";
 import { serverEnvironment } from "./server-env.mjs";
@@ -256,32 +257,33 @@ function spawnSyncAsync(cmd, args) {
   });
 }
 
-/** Beyond PATH and the repo checkout, where a pi-web entry may live: the
- * launcher's own user prefix (`npm install -g --prefix ~/.local`), npm's and
- * Bun's global bin dirs. */
-async function globalBinDirs() {
+/** Beyond PATH and the repo checkout, where a pi-web entry or a runtime may
+ * live: the launcher's own user prefix (`npm install -g --prefix ~/.local`),
+ * npm's and Bun's global bin dirs. Desktop and login sessions often have none
+ * of them on PATH, so every lookup (entry, bun, node) searches them first. */
+async function globalDirs() {
+  const npmPrefix = await npmGlobalPrefix().catch(() => null);
   const dirs = [userLocalBin()];
-  const npmBin = await npmGlobalBin().catch(() => null);
-  if (npmBin) dirs.push(npmBin);
+  if (npmPrefix) dirs.push(process.platform === "win32" ? npmPrefix : join(npmPrefix, "bin"));
   dirs.push(bunGlobalBin());
-  return dirs.filter(Boolean);
-}
-
-async function npmGlobalBin() {
-  const prefix = await npmGlobalPrefix();
-  if (!prefix) return null;
-  return process.platform === "win32" ? prefix : join(prefix, "bin");
+  return { dirs: dirs.filter(Boolean), npmPrefix };
 }
 
 /** Resolve the pi-web entry (no runtime yet: a missing one may still be installed). */
 async function resolveCli(options) {
-  const pathDirs = await globalBinDirs();
-  const cli = resolvePiWebCli({ explicit: options.piWebCli, repoRoot: REPO_ROOT, extraDirs: pathDirs });
-  return { cli, pathDirs };
+  const { dirs, npmPrefix } = await globalDirs();
+  const cli = resolvePiWebCli({
+    explicit: options.piWebCli,
+    repoRoot: REPO_ROOT,
+    extraDirs: dirs,
+    npmPrefix,
+    bunRoot: bunInstallRoot(),
+  });
+  return { cli, pathDirs: dirs };
 }
 
-function resolveRuntimeFor(cli, options) {
-  const runtime = resolveRuntime({ explicit: options.runtime ?? "auto" });
+function resolveRuntimeFor(cli, options, pathDirs = []) {
+  const runtime = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
   return cli ? effectiveRuntime(runtime, cli) : runtime;
 }
 
@@ -344,7 +346,7 @@ async function startLocalServer(options, { port, stateFile, signal, log = consol
   }
   // The real runtime's directory leads PATH even when the entry is a shim: the
   // shim's own `#!/usr/bin/env node` must find a Node pi-web can run on.
-  const base = resolveRuntime({ explicit: options.runtime ?? "auto" });
+  const base = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
   const runtime = cli ? effectiveRuntime(base, cli) : base;
   const dirs = [
     dirname(base.bin),
@@ -352,7 +354,10 @@ async function startLocalServer(options, { port, stateFile, signal, log = consol
     ...(cli.kind === "shim" ? [dirname(cli.cli)] : []),
     ...pathDirs,
   ];
-  const env = serverEnvironment(process.env, { runtime, nodeBin: findOnPath("node"), pathDirs: dirs });
+  // Under Bun, pi-web still needs a real Node for its npm/npx lookups; look for
+  // it where the runtime was found, not only on the session's PATH.
+  const nodeBin = findOnPath("node", { env: withPathDirs(process.env, dirs) });
+  const env = serverEnvironment(process.env, { runtime, nodeBin, pathDirs: dirs });
   const logFile = options.log ?? logFileIn(dirname(stateFile), port);
   const waitMs = (needNumber(options, "wait") ?? 60) * 1000;
   return ensureServer({
@@ -373,8 +378,8 @@ async function stopLocalServer(options, { port, stateFile, log = console.log }) 
   let cli = null;
   let runtime = null;
   try {
-    ({ cli } = await resolveCli(options));
-    runtime = resolveRuntimeFor(cli, options);
+    ({ cli, pathDirs } = await resolveCli(options));
+    runtime = resolveRuntimeFor(cli, options, pathDirs);
   } catch {
     /* no runtime/CLI: the pid fallback still works */
   }
@@ -473,10 +478,10 @@ export async function run(argv) {
     // PATH, and a login must never start a package install or open a browser tab.
     // The server runs on the resolved runtime; the launcher itself is a Node
     // script and runs on node whenever there is one, whatever the server uses.
-    const { cli } = await resolveCli(options);
+    const { cli, pathDirs } = await resolveCli(options);
     if (!cli) throw new Error("--install-autostart needs a resolvable pi-web; install it first or pass --pi-web-cli <path>");
-    const runtime = resolveRuntime({ explicit: options.runtime ?? "auto" });
-    const launcherBin = findOnPath("node") ?? runtime.bin;
+    const runtime = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
+    const launcherBin = findOnPath("node", { env: withPathDirs(process.env, pathDirs) }) ?? runtime.bin;
     const content = autostartContent({
       runtimeBin: launcherBin,
       launcherPath: LAUNCHER_PATH,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveRuntime } from "../src/runtime.mjs";
+import { findOnPath, resolveRuntime, withPathDirs } from "../src/runtime.mjs";
 
 const files = new Set(["/home/u/.bun/bin/bun", "/usr/local/bin/node", "C:\\Users\\u\\bun.exe"]);
 
@@ -27,4 +27,16 @@ test("a pinned path that is missing or a directory is an error, never a fallback
 
 test("a bare word that is not a kind stays an error", () => {
   assert.throws(() => resolveRuntime({ explicit: "deno", find: () => null }), /unknown runtime/);
+});
+
+test("bun installed in ~/.bun/bin but not on PATH is still found through pathDirs (desktop sessions)", () => {
+  const env = { PATH: "/usr/bin:/bin" };
+  const exists = (path) => ["/home/u/.bun/bin/bun", "/usr/bin/node"].includes(path);
+  // PATH alone: node wins because bun is invisible.
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "node", bin: "/usr/bin/node" });
+  // with the dir on the search path: bun is preferred, as on a machine that has it.
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: "/home/u/.bun/bin/bun" });
+  // an explicit --runtime bun also looks there.
+  assert.deepEqual(resolveRuntime({ explicit: "bun", env, exists, pathDirs: ["/home/u/.bun/bin"], find: (name, { env: e }) => findOnPath(name, { env: e, exists }) }), { kind: "bun", bin: "/home/u/.bun/bin/bun" });
+  assert.deepEqual(withPathDirs({ PATH: "/b" }, ["/a", "/b"]), { PATH: "/a:/b" });
 });
