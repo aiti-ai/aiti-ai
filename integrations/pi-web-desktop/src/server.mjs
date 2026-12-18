@@ -274,8 +274,10 @@ export async function stopServer({
       }
       log(`[serve] pi-web stop reported success but ${url} still answers; falling back to the recorded pid`);
     }
-    const tail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" | ");
-    log(`[serve] pi-web stop exited ${result.code}${tail ? `: ${tail}` : ""}; falling back to the recorded pid`);
+    if (result.code !== 0) {
+      const tail = String(result.stderr || result.stdout || "").trim().split("\n").slice(-2).join(" | ");
+      log(`[serve] pi-web stop exited ${result.code}${tail ? `: ${tail}` : ""}; falling back to the recorded pid`);
+    }
   }
 
   if (running) {
