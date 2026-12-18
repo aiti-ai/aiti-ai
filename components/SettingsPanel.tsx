@@ -41,6 +41,7 @@ import { AgentsConfig } from "./AgentsConfig.tsx";
 import { PluginsConfig } from "./PluginsConfig.tsx";
 import { McpConfig } from "./McpConfig.tsx";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi.tsx";
+import { BootResumeControls } from "./BootResumeControls.tsx";
 import { FontSettings } from "./FontSettings.tsx";
 import { HttpProxyForm } from "./HttpProxyForm.tsx";
 import { NetworkProbeForm } from "./NetworkProbeForm.tsx";
@@ -434,6 +435,12 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           ))}
           {queueModesError && <p role="alert" className="settings-general-error">{queueModesError}</p>}
         </div>
+      </section>
+
+      <section className="settings-general-section">
+        <h3 className="settings-general-heading">{t("settings.startup")}</h3>
+        <p className="settings-general-description">{t("bootResume.description")}</p>
+        <BootResumeControls mode="settings" />
       </section>
 
       {shellSettings && (
