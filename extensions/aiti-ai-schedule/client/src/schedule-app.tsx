@@ -844,7 +844,7 @@ function CcChannelPicker({ anchor, onPick, onClose }: {
 }
 
 // ---------- 编辑表单（新建/编辑共用；initial 来自列表条目或预填） ----------
-function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) => void }) {
+function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (saved: boolean) => void; onOpenHistory?: () => void }) {
   const [name, setName] = useState<string>(initial?.name || "");
   const [sched, setSched] = useState<string>(scheduleToText(initial?.rawSchedule ?? ""));
   const [schedErr, setSchedErr] = useState<string>("");
@@ -874,6 +874,10 @@ function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) 
   const [cwd, setCwd] = useState<string>(initial?.cwd || "");
   const [model, setModel] = useState<string>(initial?.model || "");
   const [notify, setNotify] = useState<boolean>(initial?.notify === true);
+  // Task memory / self-management (run context §3.1): memory is injected into every run, the
+  // switch only controls the self-management token (a run may rewrite prompt/memory).
+  const [memory, setMemory] = useState<string>(initial?.memory || "");
+  const [selfEvolve, setSelfEvolve] = useState<boolean>(initial?.selfEvolve !== false);
   const [maxRuns, setMaxRuns] = useState<string>(initial?.maxRuns ? String(initial.maxRuns) : "");
   const [dailyCap, setDailyCap] = useState<string>(initial?.dailyCap ? String(initial.dailyCap) : "");
   const [timezone, setTimezone] = useState<string>(initial?.timezone || "");
@@ -899,6 +903,20 @@ function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) 
   const [trigDebounce, setTrigDebounce] = useState<string>(trig0?.debounceMs ? String(trig0.debounceMs) : "");
   const [trigCooldown, setTrigCooldown] = useState<string>(trig0?.cooldownSec !== undefined && trig0?.cooldownSec !== null ? String(trig0.cooldownSec) : "");
   const [busy, setBusy] = useState(false);
+  // Existing AI plans split history into its own tabs (keeps the settings form short).
+  const [tab, setTab] = useState<"form" | "runs" | "edits">("form");
+  // Read-only run/edit records for an existing plan (visible while editing; the full panel has filtering).
+  const [records, setRecords] = useState<any[] | null>(null);
+  const [edits, setEdits] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!initial?.id || initial?.kind !== "ai") return;
+    let alive = true;
+    fetch(API("/runs?targetId=" + encodeURIComponent("plan:" + initial.id) + "&limit=20"))
+      .then((r) => r.json()).then((d) => { if (alive) setRecords(d.runs || []); }).catch(() => { if (alive) setRecords([]); });
+    fetch(API("/plans/" + encodeURIComponent(initial.id) + "/history?limit=10"))
+      .then((r) => r.json()).then((d) => { if (alive) setEdits(d.entries || []); }).catch(() => { if (alive) setEdits([]); });
+    return () => { alive = false; };
+  }, [initial?.id, initial?.kind]);
 
   // ---- 引用插入（光标处；插入后补一个空格）----
   function insertAtCursor(text: string) {
@@ -956,7 +974,7 @@ function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) 
     try {
       // 多调度：每行一个，非空行 → 数组；单行 → 字符串（向后兼容存储形态）
       const schedLines = sched.split("\n").map((x) => x.trim()).filter(Boolean);
-      const body: any = { name, schedule: schedLines.length === 1 ? schedLines[0] : schedLines, prompt, mode, notify };
+      const body: any = { name, schedule: schedLines.length === 1 ? schedLines[0] : schedLines, prompt, mode, notify, memory, selfEvolve };
       // Event trigger: none = clear (null); other types carry whitelisted fields (token generated/kept server-side)
       const cool = trigCooldown.trim() !== "" && Number(trigCooldown) >= 0 ? { cooldownSec: Number(trigCooldown) } : {};
       body.trigger = trigType === "none" ? null
@@ -988,158 +1006,291 @@ function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) 
     } finally { setBusy(false); }
   }
 
-  const row = (label: any, el: any) => (
-    <label style={{ display: "grid", gridTemplateColumns: "52px 1fr", gap: 8, alignItems: "start", fontSize: 12 }}>
-      <span style={{ color: "var(--text-muted)", paddingTop: 6 }}>{label}</span>{el}
-    </label>
+  const row = (label: any, el: any, full?: boolean) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5, minWidth: 0, ...(full ? { gridColumn: "1 / -1" } : null) }}>
+      <span style={{ color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 4, lineHeight: 1.3 }}>{label}</span>
+      {el}
+    </div>
   );
+  // Two columns on wide panels, one on narrow: short fields (mode/tz/cwd/model/caps) pair up,
+  // long ones (name/schedule/prompt/memory/trigger) span the full row.
+  const gridStyle: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "10px 14px" };
+  const section = (title: string, children: any) => (
+    <div>
+      <div style={{ fontSize: 12, fontWeight: 700, margin: "0 0 6px" }}>{title}</div>
+      {children}
+    </div>
+  );
+  const canSave = !busy && !!name.trim() && (!!sched.trim() || trigType !== "none") && !!prompt.trim() && !schedErr;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 0" }}>
-      <div style={{ fontSize: 13, fontWeight: 600 }}>{initial?.id ? t("ed.edit", { name: initial.name }) : t("ed.new")}</div>
-      {row(t("ed.name"), <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("ed.namePh")} style={inputStyle} />)}
-      {row((
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-          {t("ed.sched")}<SchedHelp />
+    // Float panel (data-ext-float): the mask layer stays for the no-aiti-float fallback;
+    // aiti-float neutralizes it and takes over drag/resize/maximize/small-screen full.
+    <div data-ext-float="1" data-ext-float-key="aiti-ai-schedule:edit"
+      data-ext-float-w={900} data-ext-float-h={680} data-ext-float-min-w={520} data-ext-float-min-h={380}
+      data-ext-float-full="1"
+      style={{
+        display: "flex", flexDirection: "column", width: "min(900px, 94vw)", height: "min(680px, 88vh)",
+        background: "var(--bg,#fff)", color: "var(--text,#1a1a1a)",
+        border: "1px solid var(--border,#e0e0e0)", borderRadius: 12,
+        boxShadow: "0 8px 32px rgba(0,0,0,.25)", overflow: "hidden", fontFamily: "inherit",
+      }}>
+      {/* Title bar = aiti-float drag handle; ✕ is the last interactive element (the maximize
+          button is injected right before it by aiti-float). */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", borderBottom: "1px solid var(--border,#e0e0e0)", background: "var(--bg-subtle,#f5f5f5)", flexShrink: 0 }}>
+        <Ic size={14} paths={ICONS.clock} />
+        <span style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {initial?.id ? t("ed.edit", { name: initial.name }) : t("ed.new")}
         </span>
-      ), (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <textarea value={sched} onChange={(e) => { setSched(e.target.value); setSchedErr(""); }} onBlur={checkSched} rows={2}
-            placeholder={t("sh.placeholder")}
-            title={t("sh.textareaTitle")}
-            style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit", ...(schedErr ? { borderColor: "var(--danger, #ef4444)" } : {}) }} />
-          {schedErr && <div style={{ fontSize: 11, color: "var(--danger, #ef4444)", lineHeight: 1.4 }}>⚠ {schedErr}</div>}
-        </div>
-      ))}
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {[[t("ed.chip.5m"), "*/5 * * * *"], [t("ed.chip.hourly"), "0 * * * *"], [t("ed.chip.daily9"), "0 9 * * *"], [t("ed.chip.weekday18"), "0 18 * * 1-5"], [t("ed.chip.30m"), "30m"], [t("ed.chip.once1h"), "+1h"]].map(([label, val]) => (
-          <button key={val} style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => { setSched(val); setSchedErr(""); }}>{label}</button>
-        ))}
+        <span style={{ flex: 1 }} />
+        <button type="button" onClick={() => onDone(false)} aria-label={t("ui.close")} title={t("ui.close")}
+          style={{ ...headBtn("transparent", "var(--text-muted)"), padding: "2px 6px" }}>
+          <Ic size={13} paths={ICONS.x} />
+        </button>
       </div>
-      {row(t("ed.trig"), (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <select value={trigType} onChange={(e) => setTrigType(e.target.value)} style={inputStyle}>
-            <option value="none">{t("ed.trig.none")}</option>
-            <option value="fs-watch">{t("ed.trig.fs")}</option>
-            <option value="process-exit">{t("ed.trig.exit")}</option>
-            <option value="webhook">{t("ed.trig.hook")}</option>
-          </select>
-          {trigType === "fs-watch" && (
-            <>
-              <textarea value={trigPaths} onChange={(e) => setTrigPaths(e.target.value)} rows={2}
-                placeholder={t("ed.trig.pathsPh")} title={t("ed.trig.pathsPh")}
-                style={{ ...inputStyle, resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 11 }} />
-              <div style={{ display: "flex", gap: 6 }}>
-                <input value={trigDebounce} onChange={(e) => setTrigDebounce(e.target.value.replace(/\D/g, ""))}
-                  placeholder={t("ed.trig.debouncePh")} style={{ ...inputStyle, flex: 1 }} />
-                <input value={trigCooldown} onChange={(e) => setTrigCooldown(e.target.value.replace(/[^\d]/g, ""))}
-                  placeholder={t("ed.trig.cooldownPh")} style={{ ...inputStyle, flex: 1 }} />
-              </div>
-            </>
-          )}
-          {trigType === "process-exit" && (
-            <>
-              <input value={trigCmd} onChange={(e) => setTrigCmd(e.target.value)} placeholder={t("ed.trig.cmdPh")}
-                style={{ ...inputStyle, fontFamily: "var(--font-mono)" }} />
-              <input value={trigCooldown} onChange={(e) => setTrigCooldown(e.target.value.replace(/[^\d]/g, ""))}
-                placeholder={t("ed.trig.cooldownPh")} style={inputStyle} />
-            </>
-          )}
-          {trigType === "webhook" && (initial?.id && initial?.trigger?.type === "webhook" && initial?.trigger?.token ? (
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input readOnly value={(() => {
-                try { return location.origin + apiUrl(API("/webhook/" + initial.id)) + "?token=" + initial.trigger.token; }
-                catch { return API("/webhook/" + initial.id) + "?token=" + initial.trigger.token; }
-              })()} onFocus={(e) => e.currentTarget.select()} style={{ ...inputStyle, flex: 1, fontSize: 10.5, fontFamily: "var(--font-mono)" }} />
-              <button style={btnStyle("var(--bg-hover)", "var(--text)")} onClick={() => {
-                const url = (() => { try { return location.origin + apiUrl(API("/webhook/" + initial.id)) + "?token=" + initial.trigger.token; } catch { return API("/webhook/" + initial.id) + "?token=" + initial.trigger.token; } })();
-                void navigator.clipboard?.writeText(url).catch(() => {});
-              }}>{t("ed.trig.copy")}</button>
-            </div>
-          ) : (
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("ed.trig.hookSaveFirst")}</div>
+
+      {initial?.id && initial?.kind === "ai" && (
+        <div style={{ display: "flex", gap: 4, padding: "6px 14px 0", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+          {([["form", t("ed.tab.form")], ["runs", t("ed.records")], ["edits", t("ed.edits")]] as [("form" | "runs" | "edits"), string][]).map(([v, label]) => (
+            <button key={v} onClick={() => setTab(v)} aria-pressed={tab === v}
+              style={{ padding: "4px 12px", border: "none", borderBottom: tab === v ? "2px solid #3b82f6" : "2px solid transparent", background: "transparent", cursor: "pointer", fontSize: 12, fontFamily: "inherit", color: tab === v ? "var(--text)" : "var(--text-muted)", fontWeight: tab === v ? 600 : 400 }}>
+              {label}{v === "runs" && records ? ` ${records.length}` : v === "edits" && edits ? ` ${edits.length}` : ""}
+            </button>
           ))}
-          {trigType !== "none" && <div style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.4 }}>{t("ed.trig.note")}</div>}
-        </div>
-      ))}
-      {row(t("ed.prompt"), (
-        <div>
-          <textarea ref={promptRef} value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={5}
-            placeholder={t("ed.promptPh")}
-            style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit" }} />
-          <div ref={refBtnRef} style={{ display: "flex", gap: 6, marginTop: 4, alignItems: "center", flexWrap: "wrap" }}>
-            <button style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => setPicker(picker === "prompt" ? null : "prompt")}>{t("ed.fav")}</button>
-            <button style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => setPicker(picker === "cmd" ? null : "cmd")}>{t("ed.cmd")}</button>
-            <button style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => setPicker(picker === "doc" ? null : "doc")}>{t("ed.doc")}</button>
-            <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{t("ed.insertTip")}</span>
-          </div>
-          {picker && (
-            <RefPicker anchor={refBtnRef}
-              placeholder={picker === "prompt" ? t("ed.searchFav") : picker === "cmd" ? t("ed.searchCmd") : t("ed.searchDoc")}
-              loadItems={picker === "prompt" ? loadPrompts : picker === "cmd" ? loadCmds : loadDocs}
-              onPick={pickRef(picker)}
-              onClose={() => setPicker(null)} />
-          )}
-        </div>
-      ))}
-      {row(t("ed.mode"), (
-        <select value={mode} onChange={(e) => setMode(e.target.value)} style={inputStyle}>
-          <option value="auto">{t("ed.mode.auto")}</option>
-          <option value="invokeAI">{t("ed.mode.invokeAI")}</option>
-          <option value="session">{t("ed.mode.session")}</option>
-        </select>
-      ))}
-      {row(t("ed.cwd"), <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={t("ed.cwdPh")} style={inputStyle} />)}
-      {row(t("ed.model"), <ModelPicker value={model} onChange={setModel} cwd={cwd.trim()} />)}
-      {row(t("ed.maxRuns"), <input value={maxRuns} onChange={(e) => setMaxRuns(e.target.value.replace(/\D/g, ""))} placeholder={t("ed.maxRunsPh")} style={inputStyle} />)}
-      {row(t("ed.dailyCap"), <input value={dailyCap} onChange={(e) => setDailyCap(e.target.value.replace(/\D/g, ""))} placeholder={t("ed.dailyCapPh")} style={inputStyle} />)}
-      {row(t("ed.tz"), <TimezonePicker value={timezone} onChange={setTimezone} />)}
-      {row(t("ed.cc"), (
-        <div style={{ position: "relative" }}>
-          <div role="button" tabIndex={0} ref={ccBtnRef}
-            onClick={() => setCcOpen(!ccOpen)}
-            onKeyDown={(e) => { if (e.key === "Enter") setCcOpen(!ccOpen); }}
-            style={{ ...inputStyle, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: ccSessionKey ? undefined : "var(--text-muted)" }}>
-              {ccSessionKey ? `${ccProject} · ${ccLabel || ccSessionKey.slice(0, 28) + "…"}` : t("ed.ccNone")}
-            </span>
-            {ccSessionKey && (
-              <span role="button" title={t("ed.clear")}
-                onClick={(e) => { e.stopPropagation(); setCcProject(""); setCcSessionKey(""); setCcLabel(""); }}
-                style={{ color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}>✕</span>
-            )}
-            <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{ccOpen ? "▾" : "▸"}</span>
-          </div>
-          {ccOpen && (
-            <CcChannelPicker anchor={ccBtnRef} onClose={() => setCcOpen(false)}
-              onPick={(p, k, label) => { setCcProject(p); setCcSessionKey(k); setCcLabel(label); setCcOpen(false); }} />
-          )}
-        </div>
-      ))}
-      {row(t("ed.mail"), <input value={mailTo} onChange={(e) => setMailTo(e.target.value)}
-        placeholder={t("ed.mailPh")} style={inputStyle} />)}
-      {(ccSessionKey || mailTo.trim()) && row(t("ed.sendOn"), (
-        <div style={{ display: "flex", gap: 6 }}>
-          {[["all", t("ed.sendOn.all")], ["ok", t("ed.sendOn.ok")], ["error", t("ed.sendOn.error")]].map(([v, label]) => (
-            <button key={v} style={btnStyle(sendOn === v ? "rgba(59,130,246,.15)" : "var(--bg-hover)", sendOn === v ? "#60a5fa" : "var(--text-muted)")}
-              onClick={() => setSendOn(v)}>{label}</button>
-          ))}
-        </div>
-      ))}
-      {(ccSessionKey || mailTo.trim()) && mode === "auto" && (
-        <div style={{ fontSize: 11, color: "var(--text-muted)", paddingLeft: 60 }}>
-          {t("ed.autoNote")}
         </div>
       )}
-      {row(t("ed.notify"), (
-        <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, cursor: "pointer", paddingTop: 4 }}>
-          <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /> {t("ed.notifyLabel")}
-        </label>
-      ))}
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ display: tab === "form" ? "flex" : "none", flexDirection: "column", gap: 14, minHeight: 0 }}>
+        {section(t("ed.sec.basic"), (
+          <div style={gridStyle}>
+            {row(t("ed.name"), <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("ed.namePh")} style={inputStyle} />, true)}
+            {row((
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                {t("ed.sched")}<SchedHelp />
+              </span>
+            ), (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <textarea value={sched} onChange={(e) => { setSched(e.target.value); setSchedErr(""); }} onBlur={checkSched} rows={2}
+                  placeholder={t("sh.placeholder")}
+                  title={t("sh.textareaTitle")}
+                  style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit", ...(schedErr ? { borderColor: "var(--danger, #ef4444)" } : {}) }} />
+                {schedErr && <div style={{ fontSize: 11, color: "var(--danger, #ef4444)", lineHeight: 1.4 }}>⚠ {schedErr}</div>}
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {[[t("ed.chip.5m"), "*/5 * * * *"], [t("ed.chip.hourly"), "0 * * * *"], [t("ed.chip.daily9"), "0 9 * * *"], [t("ed.chip.weekday18"), "0 18 * * 1-5"], [t("ed.chip.30m"), "30m"], [t("ed.chip.once1h"), "+1h"]].map(([label, val]) => (
+                    <button key={val} style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => { setSched(val); setSchedErr(""); }}>{label}</button>
+                  ))}
+                </div>
+              </div>
+            ), true)}
+            {row(t("ed.trig"), (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <select value={trigType} onChange={(e) => setTrigType(e.target.value)} style={inputStyle}>
+                  <option value="none">{t("ed.trig.none")}</option>
+                  <option value="fs-watch">{t("ed.trig.fs")}</option>
+                  <option value="process-exit">{t("ed.trig.exit")}</option>
+                  <option value="webhook">{t("ed.trig.hook")}</option>
+                </select>
+                {trigType === "fs-watch" && (
+                  <>
+                    <textarea value={trigPaths} onChange={(e) => setTrigPaths(e.target.value)} rows={2}
+                      placeholder={t("ed.trig.pathsPh")} title={t("ed.trig.pathsPh")}
+                      style={{ ...inputStyle, resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 11 }} />
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input value={trigDebounce} onChange={(e) => setTrigDebounce(e.target.value.replace(/\D/g, ""))}
+                        placeholder={t("ed.trig.debouncePh")} style={{ ...inputStyle, flex: 1 }} />
+                      <input value={trigCooldown} onChange={(e) => setTrigCooldown(e.target.value.replace(/[^\d]/g, ""))}
+                        placeholder={t("ed.trig.cooldownPh")} style={{ ...inputStyle, flex: 1 }} />
+                    </div>
+                  </>
+                )}
+                {trigType === "process-exit" && (
+                  <>
+                    <input value={trigCmd} onChange={(e) => setTrigCmd(e.target.value)} placeholder={t("ed.trig.cmdPh")}
+                      style={{ ...inputStyle, fontFamily: "var(--font-mono)" }} />
+                    <input value={trigCooldown} onChange={(e) => setTrigCooldown(e.target.value.replace(/[^\d]/g, ""))}
+                      placeholder={t("ed.trig.cooldownPh")} style={inputStyle} />
+                  </>
+                )}
+                {trigType === "webhook" && (initial?.id && initial?.trigger?.type === "webhook" && initial?.trigger?.token ? (
+                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <input readOnly value={(() => {
+                      try { return location.origin + apiUrl(API("/webhook/" + initial.id)) + "?token=" + initial.trigger.token; }
+                      catch { return API("/webhook/" + initial.id) + "?token=" + initial.trigger.token; }
+                    })()} onFocus={(e) => e.currentTarget.select()} style={{ ...inputStyle, flex: 1, fontSize: 10.5, fontFamily: "var(--font-mono)" }} />
+                    <button style={btnStyle("var(--bg-hover)", "var(--text)")} onClick={() => {
+                      const url = (() => { try { return location.origin + apiUrl(API("/webhook/" + initial.id)) + "?token=" + initial.trigger.token; } catch { return API("/webhook/" + initial.id) + "?token=" + initial.trigger.token; } })();
+                      void navigator.clipboard?.writeText(url).catch(() => {});
+                    }}>{t("ed.trig.copy")}</button>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("ed.trig.hookSaveFirst")}</div>
+                ))}
+                {trigType !== "none" && <div style={{ fontSize: 10.5, color: "var(--text-muted)", lineHeight: 1.4 }}>{t("ed.trig.note")}</div>}
+              </div>
+            ), true)}
+          </div>
+        ))}
+
+        {section(t("ed.sec.content"), (
+          <div style={gridStyle}>
+            {row(t("ed.prompt"), (
+              <div>
+                <textarea ref={promptRef} value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={5}
+                  placeholder={t("ed.promptPh")}
+                  style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit" }} />
+                <div ref={refBtnRef} style={{ display: "flex", gap: 6, marginTop: 4, alignItems: "center", flexWrap: "wrap" }}>
+                  <button style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => setPicker(picker === "prompt" ? null : "prompt")}>{t("ed.fav")}</button>
+                  <button style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => setPicker(picker === "cmd" ? null : "cmd")}>{t("ed.cmd")}</button>
+                  <button style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => setPicker(picker === "doc" ? null : "doc")}>{t("ed.doc")}</button>
+                  <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{t("ed.insertTip")}</span>
+                </div>
+                {picker && (
+                  <RefPicker anchor={refBtnRef}
+                    placeholder={picker === "prompt" ? t("ed.searchFav") : picker === "cmd" ? t("ed.searchCmd") : t("ed.searchDoc")}
+                    loadItems={picker === "prompt" ? loadPrompts : picker === "cmd" ? loadCmds : loadDocs}
+                    onPick={pickRef(picker)}
+                    onClose={() => setPicker(null)} />
+                )}
+              </div>
+            ), true)}
+            {row(t("ed.memory"), (
+              <div>
+                <textarea value={memory} onChange={(e) => setMemory(e.target.value)} rows={3} maxLength={8192}
+                  placeholder={t("ed.memoryPh")}
+                  style={{ ...inputStyle, resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 11.5 }} />
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-muted)", marginTop: 2 }}>
+                  <span>{t("ed.memoryHint")}</span><span>{memory.length}/8192</span>
+                </div>
+              </div>
+            ), true)}
+          </div>
+        ))}
+
+        {section(t("ed.sec.run"), (
+          <div style={gridStyle}>
+            {row(t("ed.mode"), (
+              <select value={mode} onChange={(e) => setMode(e.target.value)} style={inputStyle}>
+                <option value="auto">{t("ed.mode.auto")}</option>
+                <option value="invokeAI">{t("ed.mode.invokeAI")}</option>
+                <option value="session">{t("ed.mode.session")}</option>
+              </select>
+            ))}
+            {row(t("ed.tz"), <TimezonePicker value={timezone} onChange={setTimezone} />)}
+            {row(t("ed.cwd"), <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={t("ed.cwdPh")} style={inputStyle} />)}
+            {row(t("ed.model"), <ModelPicker value={model} onChange={setModel} cwd={cwd.trim()} />)}
+            {row(t("ed.maxRuns"), <input value={maxRuns} onChange={(e) => setMaxRuns(e.target.value.replace(/\D/g, ""))} placeholder={t("ed.maxRunsPh")} style={inputStyle} />)}
+            {row(t("ed.dailyCap"), <input value={dailyCap} onChange={(e) => setDailyCap(e.target.value.replace(/\D/g, ""))} placeholder={t("ed.dailyCapPh")} style={inputStyle} />)}
+            {row(t("ed.selfEvolve"), (
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+                <input type="checkbox" checked={selfEvolve} onChange={(e) => setSelfEvolve(e.target.checked)} />
+                {t("ed.selfEvolveTip")}
+              </label>
+            ), true)}
+          </div>
+        ))}
+
+        {section(t("ed.sec.deliver"), (
+          <div style={gridStyle}>
+            {row(t("ed.cc"), (
+              <div style={{ position: "relative" }}>
+                <div role="button" tabIndex={0} ref={ccBtnRef}
+                  onClick={() => setCcOpen(!ccOpen)}
+                  onKeyDown={(e) => { if (e.key === "Enter") setCcOpen(!ccOpen); }}
+                  style={{ ...inputStyle, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: ccSessionKey ? undefined : "var(--text-muted)" }}>
+                    {ccSessionKey ? `${ccProject} · ${ccLabel || ccSessionKey.slice(0, 28) + "…"}` : t("ed.ccNone")}
+                  </span>
+                  {ccSessionKey && (
+                    <span role="button" title={t("ed.clear")}
+                      onClick={(e) => { e.stopPropagation(); setCcProject(""); setCcSessionKey(""); setCcLabel(""); }}
+                      style={{ color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}>✕</span>
+                  )}
+                  <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{ccOpen ? "▾" : "▸"}</span>
+                </div>
+                {ccOpen && (
+                  <CcChannelPicker anchor={ccBtnRef} onClose={() => setCcOpen(false)}
+                    onPick={(p, k, label) => { setCcProject(p); setCcSessionKey(k); setCcLabel(label); setCcOpen(false); }} />
+                )}
+              </div>
+            ))}
+            {row(t("ed.mail"), <input value={mailTo} onChange={(e) => setMailTo(e.target.value)}
+              placeholder={t("ed.mailPh")} style={inputStyle} />)}
+            {(ccSessionKey || mailTo.trim()) && row(t("ed.sendOn"), (
+              <div style={{ display: "flex", gap: 6 }}>
+                {[["all", t("ed.sendOn.all")], ["ok", t("ed.sendOn.ok")], ["error", t("ed.sendOn.error")]].map(([v, label]) => (
+                  <button key={v} style={btnStyle(sendOn === v ? "rgba(59,130,246,.15)" : "var(--bg-hover)", sendOn === v ? "#60a5fa" : "var(--text-muted)")}
+                    onClick={() => setSendOn(v)}>{label}</button>
+                ))}
+              </div>
+            ))}
+            {row(t("ed.notify"), (
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, cursor: "pointer" }}>
+                <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /> {t("ed.notifyLabel")}
+              </label>
+            ))}
+            {(ccSessionKey || mailTo.trim()) && mode === "auto" && (
+              <div style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--text-muted)" }}>
+                {t("ed.autoNote")}
+              </div>
+            )}
+          </div>
+        ))}
+
+        </div>
+
+        {tab === "runs" && (
+          <div>
+            {onOpenHistory && (
+              <div style={{ marginBottom: 6 }}>
+                <button style={btnStyle("transparent", "#60a5fa")} onClick={onOpenHistory}>{t("ed.openHistory")}</button>
+              </div>
+            )}
+            {records === null ? <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("ui.loading")}</div>
+              : records.length === 0 ? <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("ed.recordsEmpty")}</div>
+              : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  {records.map((r) => (
+                    <div key={r.id} style={{ display: "flex", gap: 8, alignItems: "baseline", fontSize: 11, color: "var(--text-muted)" }}>
+                      <span style={{ flexShrink: 0 }}>{new Date(r.at).toLocaleString()}</span>
+                      <span style={{ flexShrink: 0, color: r.status === "ok" ? "var(--ok, #10b981)" : r.status === "error" ? "var(--danger, #ef4444)" : r.status === "missed" ? "var(--warn, #f59e0b)" : "inherit" }}>{r.status}</span>
+                      {r.ms != null && <span style={{ flexShrink: 0 }}>{r.ms}ms</span>}
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.error || r.text || ""}>{r.error || r.text || ""}</span>
+                      {r.sessionId && (
+                        <button onClick={() => openSessionById(r.sessionId)} title={t("ses.open")}
+                          style={{ background: "none", border: "none", cursor: "pointer", padding: 0, fontSize: 11, flexShrink: 0 }}>💬</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+          </div>
+        )}
+
+        {tab === "edits" && (
+          <div>
+            {edits === null ? <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("ui.loading")}</div>
+              : edits.length === 0 ? <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("ed.editsEmpty")}</div>
+              : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  {edits.map((e, i) => (
+                    <div key={i} style={{ display: "flex", gap: 8, alignItems: "baseline", fontSize: 11, color: "var(--text-muted)" }}>
+                      <span style={{ flexShrink: 0 }}>{new Date(e.at).toLocaleString()}</span>
+                      <span style={{ flexShrink: 0 }}>{e.source === "self" ? t("ed.source.self") : e.source === "user" ? t("ed.source.user") : e.source}</span>
+                      <span style={{ flexShrink: 0 }}>{Object.keys(e.after || {}).join(", ")}</span>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={e.note || ""}>{e.note || ""}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", padding: "9px 14px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
         <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => onDone(false)}>{t("ui.cancel")}</button>
-        <button disabled={busy || !name.trim() || (!sched.trim() && trigType === "none") || !prompt.trim() || !!schedErr}
-          style={{ ...btnStyle("#3b82f6", "#fff"), opacity: busy || !name.trim() || (!sched.trim() && trigType === "none") || !prompt.trim() || !!schedErr ? 0.5 : 1 }}
+        <button disabled={!canSave}
+          style={{ ...btnStyle("#3b82f6", "#fff"), opacity: canSave ? 1 : 0.5 }}
           onClick={save}>{busy ? t("ui.saving") : t("ui.save")}</button>
       </div>
     </div>
@@ -1148,13 +1299,25 @@ function EditForm({ initial, onDone }: { initial: any; onDone: (saved: boolean) 
 
 // ---------- 运行历史（弹窗体内覆盖层） ----------
 const tdStyle: React.CSSProperties = { padding: "4px 8px", borderBottom: "1px solid var(--border)", verticalAlign: "top" };
-function RunsPanel({ onClose }: { onClose: () => void }) {
+function RunsPanel({ initialTaskKey = "", onClose }: { initialTaskKey?: string; onClose: () => void }) {
+  const [taskKey, setTaskKey] = useState(initialTaskKey);
+  const [tasks, setTasks] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[] | null>(null);
-  useEffect(() => { fetch(API("/runs?limit=150")).then((r) => r.json()).then((d) => setRuns(d.runs || [])).catch(() => setRuns([])); }, []);
+  useEffect(() => { loadPlans().then(setTasks).catch(() => setTasks([])); }, []);
+  useEffect(() => {
+    setRuns(null);
+    fetch(API("/runs?limit=150" + (taskKey ? "&targetId=" + encodeURIComponent(taskKey) : "")))
+      .then((r) => r.json()).then((d) => setRuns(d.runs || [])).catch(() => setRuns([]));
+  }, [taskKey]);
   return (
     <div style={{ position: "absolute", inset: 0, background: "var(--bg,#fff)", zIndex: 20, overflowY: "auto", padding: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8 }}>
         <div style={{ fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}><Ic size={13} paths={ICONS.history} />{t("run.title")}</div>
+        <select value={taskKey} onChange={(e) => setTaskKey(e.target.value)} title={t("run.filter")}
+          style={{ ...inputStyle, flex: 1, maxWidth: 280, fontSize: 11.5 }}>
+          <option value="">{t("run.filterAll")}</option>
+          {tasks.map((x) => <option key={x.key} value={x.key}>{taskDisplayName(x.key, x.name)}</option>)}
+        </select>
         <button onClick={onClose} aria-label={t("ui.close")} title={t("ui.close")}
           style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "2px 6px", flexShrink: 0 }}>✕</button>
       </div>
@@ -1254,6 +1417,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
   }, []);
   const [editing, setEditing] = useState<any | undefined>(initialEditing); // undefined=关 | null=新建 | object=预填/编辑
   const [showRuns, setShowRuns] = useState(false);
+  const [runsTaskKey, setRunsTaskKey] = useState("");
   const [sessionsFor, setSessionsFor] = useState<string | null>(null);
   const [taskView, setTaskView] = useState<"active" | "paused" | "done">("active"); // list filter (active by default)
   const [config, setConfig] = useState<any>(null);
@@ -1380,7 +1544,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
           </span>
         )}
         <span style={{ flex: 1 }} />
-        <button style={headBtn("transparent", "var(--text-muted)")} onClick={() => setShowRuns(true)} title={t("run.title")}>
+        <button style={headBtn("transparent", "var(--text-muted)")} onClick={() => { setRunsTaskKey(""); setShowRuns(true); }} title={t("run.title")}>
           <Ic size={13} paths={ICONS.history} /> {t("dlg.history")}
         </button>
         <button style={{ ...headBtn("#3b82f6", "#fff") }} onClick={() => setEditing(null)} title={t("ed.new")}>
@@ -1456,6 +1620,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                       {/* no pause/enable on processed tasks: an exhausted plan has no future slot to resume */}
                       {isAi && !task.done && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
                       {isAi && task.lastRunAt && <button style={sessionsFor === task.key ? btnStyle("var(--bg-hover)", "var(--text)") : btnStyle("transparent", "var(--text-muted)")} onClick={() => setSessionsFor((cur) => (cur === task.key ? null : task.key))}>{t("dlg.sessions")}</button>}
+                      {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => { setRunsTaskKey(task.key); setShowRuns(true); }}>{t("run.title")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing(task)}>{t("dlg.edit")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--danger, #ef4444)")} onClick={async () => { if (await uiConfirm({ message: t("dlg.delConfirm", { name: task.name }), danger: true })) act("/plans/" + task.id, "DELETE"); }}>{t("dlg.delete")}</button>}
                     </div>
@@ -1475,6 +1640,8 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                     {isAi && <span>{t("dlg.mode", { m: task.mode })}</span>}
                     {isAi && task.cc && <span title={t("dlg.ccTip", { p: task.cc.project + " · " + task.cc.sessionKey })}>💬</span>}
                     {isAi && task.mailTo && <span title={t("dlg.mailTip", { m: task.mailTo })}>✉</span>}
+                    {isAi && task.memory && <span title={task.memory.slice(0, 300)}>🧠</span>}
+                    {isAi && task.lastSelfEditAt && <span title={t("dlg.selfEditTip", { note: task.lastSelfEditNote || "" })}>✎</span>}
                     {task.model && <span>{task.model}</span>}
                     {task.cwd && <span title={task.cwd}>📂 {task.cwd.split("/").slice(-1)[0] || task.cwd}</span>}
                   </div>
@@ -1486,16 +1653,15 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
             </>
           );
         })()}
-        {showRuns && <RunsPanel onClose={() => setShowRuns(false)} />}
+        {showRuns && <RunsPanel initialTaskKey={runsTaskKey} onClose={() => { setShowRuns(false); setRunsTaskKey(""); }} />}
       </div>
 
-      {/* 新建/编辑浮层（盖过弹窗本体） */}
+      {/* New/edit overlay above the dialog body; the panel itself opts into aiti-float */}
       {editing !== undefined && (
         <div style={{ position: "fixed", inset: 0, zIndex: 2147483200, background: "rgba(0,0,0,.45)", display: "flex", alignItems: "center", justifyContent: "center" }}
           onClick={(e) => { if (e.target === e.currentTarget) setEditing(undefined); }}>
-          <div style={{ background: "var(--bg,#fff)", borderRadius: 12, padding: "6px 22px 16px", width: "min(560px, 92vw)", maxHeight: "88vh", overflowY: "auto", boxShadow: "0 8px 32px rgba(0,0,0,.25)" }}>
-            <EditForm initial={editing || null} onDone={(saved) => { setEditing(undefined); if (saved) refresh(); }} />
-          </div>
+          <EditForm initial={editing || null} onDone={(saved) => { setEditing(undefined); if (saved) refresh(); }}
+            onOpenHistory={() => { const k = editing?.key; setEditing(undefined); setRunsTaskKey(k || ""); setShowRuns(true); }} />
         </div>
       )}
     </div>

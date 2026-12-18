@@ -21,6 +21,8 @@ import { Engine } from "./sched/engine.ts";
 import { parseSchedules, nextRunAt } from "./sched/cron.ts";
 import { makeOutbound, resolveCcConfig, CC_TIMEOUT_MS, type CcConfig } from "./sched/outbound.ts";
 import { TriggerManager } from "./sched/trigger.ts";
+import { MEMORY_MAX } from "./sched/context.ts";
+import { handleSelfGet, handleSelfPost, logPlanEdit, planSnapshot } from "./sched/self-manage.ts";
 import type { Plan, PlanImageAttachment, PlanFileAttachment, PlanTrigger } from "./sched/store.ts";
 
 // ---- 进程内接线（startup 时由 ctx 填充）----
@@ -61,6 +63,7 @@ const SCHEDULE_TASK_DESC = `定时任务管理：创建/查询/修改/启停/删
 - prompt 写「目标 + 验收标准」：给未来的 AI 看的完整指令，包含要做什么、输出到哪里、怎样算完成。不要写"如上所述"之类依赖上下文的话。
 - mode 选型：纯问答/汇总报告类（不需要读写文件）→ "invokeAI"；需要读文件/跑命令/写日报文件 → "auto"；明确要注入用户现有会话 → "session"
 - 结果送达（可选）：ccProject+ccSessionKey 推送到 cc-connect 的指定 IM 会话；mailTo 发邮件（经 aiti-mail，多邮箱逗号分隔）；sendOn 控制送达条件（缺省 all=成功失败都发）。用户说「结果发我钉钉/发我邮箱」时用这些参数。
+- memory（可选）：跨运行仍成立的事实/口径/数据源/踩坑（≤8KB，每次执行自动注入）；selfEvolve（默认 true）：允许任务运行中优化自己的 prompt/memory（不能改启停/审批/送达/调度）。
 - 你（agent）创建的计划默认 autoApprove=false，需用户在管理页批准后才生效——创建后告知用户去 ⏰任务 页批准。`;
 
 export default {
@@ -187,6 +190,11 @@ export default {
 
         "ed.edit": "编辑计划 · {name}",
         "ed.new": "新建计划",
+        "ed.tab.form": "设置",
+        "ed.sec.basic": "基本",
+        "ed.sec.content": "内容",
+        "ed.sec.run": "执行设置",
+        "ed.sec.deliver": "送达与通知",
         "ed.name": "名称",
         "ed.namePh": "如：每日9点项目日报",
         "ed.sched": "调度",
@@ -198,6 +206,11 @@ export default {
         "ed.chip.once1h": "一次性 +1h",
         "ed.prompt": "提示词",
         "ed.promptPh": "目标 + 验收标准（给到点执行的 AI 看的完整指令）",
+        "ed.memory": "记忆",
+        "ed.memoryPh": "跨运行的事实、口径、数据源、踩坑…（每次执行都会注入）",
+        "ed.memoryHint": "稳定事实放这里；运行期临时信息不要写",
+        "ed.selfEvolve": "自管理",
+        "ed.selfEvolveTip": "允许任务运行中优化自己的提示词/记忆（不能改启停、审批、送达、调度）",
         "ed.fav": "收藏",
         "ed.cmd": "命令",
         "ed.doc": "文档",
@@ -229,6 +242,13 @@ export default {
         "ed.autoNote": "注：auto 模式注入活会话时，送达的是「已注入通知」而非任务结果（真实结果随活会话异步产生）——需要真结果送达请选 invokeAI 或 session（总是新会话）模式",
         "ed.notify": "通知",
         "ed.notifyLabel": "完成后浏览器通知",
+        "ed.records": "运行记录",
+        "ed.recordsEmpty": "暂无运行记录",
+        "ed.edits": "编辑历史",
+        "ed.editsEmpty": "暂无编辑历史",
+        "ed.openHistory": "打开完整历史",
+        "ed.source.self": "任务自改",
+        "ed.source.user": "用户",
         "ed.trig": "事件触发",
         "ed.trig.none": "无（按 schedule 定时）",
         "ed.trig.fs": "文件变化（fs-watch）",
@@ -246,6 +266,8 @@ export default {
         "ed.fixSuffix": "（保存前请修正）",
 
         "run.title": "运行历史",
+        "run.filter": "任务",
+        "run.filterAll": "全部任务",
         "run.th.time": "时间",
         "run.th.task": "任务",
         "run.th.status": "状态",
@@ -297,6 +319,7 @@ export default {
         "dlg.daily": "日预算 {n}/{cap}",
         "dlg.tzTip": "cron 按此时区计算",
         "dlg.mode": "模式 {m}",
+        "dlg.selfEditTip": "最近一次自我优化：{note}",
         "dlg.ccTip": "结果送达 IM：{p}",
         "dlg.mailTip": "结果送达邮箱：{m}",
         "dlg.notify.title": "定时任务 · {name}",
@@ -402,6 +425,11 @@ export default {
 
         "ed.edit": "Edit plan · {name}",
         "ed.new": "New plan",
+        "ed.tab.form": "Settings",
+        "ed.sec.basic": "Basics",
+        "ed.sec.content": "Content",
+        "ed.sec.run": "Execution",
+        "ed.sec.deliver": "Delivery & notifications",
         "ed.name": "Name",
         "ed.namePh": "e.g. Daily 9am project report",
         "ed.sched": "Schedule",
@@ -413,6 +441,11 @@ export default {
         "ed.chip.once1h": "Once +1h",
         "ed.prompt": "Prompt",
         "ed.promptPh": "Goal + acceptance criteria (full instructions for the scheduled AI run)",
+        "ed.memory": "Memory",
+        "ed.memoryPh": "Facts, definitions, data sources, pitfalls that survive across runs (injected every run)",
+        "ed.memoryHint": "Durable facts only; no per-run temporary state",
+        "ed.selfEvolve": "Self-manage",
+        "ed.selfEvolveTip": "Let the run improve its own prompt/memory (never enable, approval, delivery or schedule)",
         "ed.fav": "Prompts",
         "ed.cmd": "Commands",
         "ed.doc": "Docs",
@@ -444,6 +477,13 @@ export default {
         "ed.autoNote": "Note: in auto mode with a live session, what gets delivered is an \"injected\" notice, not the task result (results are produced asynchronously by the live session) — for real results pick invokeAI or session (always new) mode",
         "ed.notify": "Notify",
         "ed.notifyLabel": "Browser notification on completion",
+        "ed.records": "Run records",
+        "ed.recordsEmpty": "No runs yet",
+        "ed.edits": "Edit history",
+        "ed.editsEmpty": "No edits yet",
+        "ed.openHistory": "Open full history",
+        "ed.source.self": "self",
+        "ed.source.user": "user",
         "ed.trig": "Event trigger",
         "ed.trig.none": "None (time schedule only)",
         "ed.trig.fs": "File change (fs-watch)",
@@ -461,6 +501,8 @@ export default {
         "ed.fixSuffix": " (fix before saving)",
 
         "run.title": "Run history",
+        "run.filter": "Task",
+        "run.filterAll": "All tasks",
         "run.th.time": "Time",
         "run.th.task": "Task",
         "run.th.status": "Status",
@@ -512,6 +554,7 @@ export default {
         "dlg.daily": "Budget {n}/{cap}",
         "dlg.tzTip": "cron evaluated in this time zone",
         "dlg.mode": "Mode {m}",
+        "dlg.selfEditTip": "Last self-optimization: {note}",
         "dlg.ccTip": "Result delivered to IM: {p}",
         "dlg.mailTip": "Result delivered to email: {m}",
         "dlg.notify.title": "Scheduled task · {name}",
@@ -581,7 +624,24 @@ export default {
       // ---- 运行历史 ----
       if (req.method === "GET" && p[0] === "runs") {
         const limit = Math.min(500, Number(url.searchParams.get("limit")) || 100);
-        return json({ ok: true, runs: engine.store.recentRuns(limit) });
+        const targetId = url.searchParams.get("targetId") || undefined;
+        return json({ ok: true, runs: engine.store.recentRuns(limit, targetId) });
+      }
+
+      // ---- Self-management (a run reads/evolves its own task; token-bound, narrow fields) ----
+      if (p[0] === "self") {
+        if (req.method === "GET") {
+          const r = handleSelfGet(engine, url.searchParams.get("token") || "", {
+            runs: url.searchParams.get("runs") ? Number(url.searchParams.get("runs")) : undefined,
+            edits: url.searchParams.get("edits") ? Number(url.searchParams.get("edits")) : undefined,
+          });
+          return json(r.body, r.status);
+        }
+        if (req.method === "POST") {
+          const r = handleSelfPost(engine, await req.json().catch(() => null));
+          return json(r.body, r.status);
+        }
+        return json({ ok: false, error: "method not allowed" }, 405);
       }
 
       // ---- Sent sessions (task → session relation): index file + runs backfill, deduped by sessionId ----
@@ -682,6 +742,8 @@ export default {
             dailyCap: b.dailyCap ? Number(b.dailyCap) : undefined,
             timezone: (b.timezone || b.tz) ? String(b.timezone || b.tz).trim() : undefined,
             notify: b.notify === true,
+            memory: typeof b.memory === "string" ? b.memory.slice(0, MEMORY_MAX) : undefined,
+            selfEvolve: b.selfEvolve !== false,
             ...(trigger !== undefined ? { trigger } : {}),
             ...(images ? { images } : {}),
             ...(files ? { files } : {}),
@@ -710,6 +772,11 @@ export default {
         }
         const planId = p[1];
         const plan = planId ? engine.store.getPlan(planId) : null;
+        // Plan edit history (prompt/memory/name/schedule; user + self edits in one stream)
+        if (req.method === "GET" && plan && p[2] === "history" && p.length === 3) {
+          const limit = Math.min(100, Number(url.searchParams.get("limit")) || 20);
+          return json({ ok: true, entries: engine.store.recentPlanHistory(limit, plan.id) });
+        }
         if (planId && !plan && p[2] !== "run") return json({ ok: false, error: "plan not found: " + planId }, 404);
         // PUT /plans/:id —— 编辑
         if (req.method === "PUT" && plan && p.length === 2) {
@@ -718,6 +785,7 @@ export default {
           if (plan.createdBy === "agent" && !plan.autoApprove && b && typeof b === "object") {
             delete b.enabled; delete b.autoApprove;
           }
+          const beforeSnap = planSnapshot(plan);
           const merged = { ...plan, ...b, id: plan.id };
           const err = validatePlanInput(merged);
           if (err) return json({ ok: false, error: err }, 400);
@@ -738,6 +806,8 @@ export default {
             dailyCap: merged.dailyCap ? Number(merged.dailyCap) : undefined,
             timezone: (merged.timezone || merged.tz) ? String(merged.timezone || merged.tz).trim() : undefined,
             notify: merged.notify === true,
+            memory: typeof merged.memory === "string" ? merged.memory.slice(0, MEMORY_MAX) : undefined,
+            selfEvolve: merged.selfEvolve !== false,
             ...(putTrigger !== undefined ? { trigger: putTrigger } : {}),
             images: b?.images !== undefined ? sanitizePlanImages(b.images) : plan.images,
             files: b?.files !== undefined ? sanitizePlanFiles(b.files) : plan.files,
@@ -746,6 +816,7 @@ export default {
           engine.store.savePlans();
           engine.upsertPlanEntry(plan);
           triggers?.sync(engine.store.plans);
+          logPlanEdit(engine, plan.id, beforeSnap, planSnapshot(plan), "user");
           emit("plans", {});
           return json({ ok: true, plan: publicPlan(plan) });
         }
@@ -811,6 +882,8 @@ export default {
             schedule: { type: ["string", "array"], items: { type: "string" }, description: '调度：cron 表达式字符串、"30m"/"+30m" 间隔/一次性、ISO 时间；多调度=数组（如 ["0 9 * * 1-5","0 10 * * 0,6"]，任一到达即执行；每元素与单值同格式）。配置了 trigger 时可省略' },
             trigger: { type: "object", description: '事件触发（可选，与 schedule 二选一或并用）：{type:"fs-watch",paths:["/绝对路径",...]} 文件变化触发 / {type:"process-exit",cmd:"命令子串"} 终端命令退出触发 / {type:"webhook"} 创建后从管理页复制 webhook URL；均可选 cooldownSec 防抖冷却' },
             prompt: { type: "string", description: "目标+验收标准的完整提示词（add/update）" },
+            memory: { type: "string", description: "任务记忆：跨运行的事实/口径/数据源/踩坑（≤8KB；每次执行注入；add/update）" },
+            selfEvolve: { type: "boolean", description: "允许任务运行中优化自己的 prompt/memory（缺省 true；add/update）" },
             mode: { type: "string", enum: ["auto", "invokeAI", "session"], description: "执行模式（缺省 auto）" },
             model: { type: "string", description: "可选模型（provider/modelId）" },
             cwd: { type: "string", description: "可选工作目录（缺省当前会话 cwd）" },
@@ -849,6 +922,8 @@ export default {
               if (!args.name || (args.schedule === undefined && !hasTrig) || !args.prompt) return { ok: false, error: "add 需要 name + prompt +（schedule 或 trigger 二者其一）" };
               const d = await call("/plans", "POST", {
                 name: args.name, schedule: args.schedule, prompt: args.prompt,
+                ...(args.memory !== undefined ? { memory: args.memory } : {}),
+                ...(args.selfEvolve !== undefined ? { selfEvolve: args.selfEvolve } : {}),
                 mode: args.mode || "auto", model: args.model, cwd: args.cwd || info.cwd,
                 notify: args.notify === true, maxRuns: args.maxRuns, enabled: false, autoApprove: false,
                 createdBy: "agent",

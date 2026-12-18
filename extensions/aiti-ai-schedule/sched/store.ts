@@ -74,6 +74,15 @@ export interface Plan {
   dailyCap?: number;             // 每日自动执行上限（预算，方案 §10）
   timezone?: string;             // IANA 时区（cron 按此墙钟计算；缺省本机）
   notify: boolean;
+  /** Durable task memory, injected into every run (max MEMORY_MAX chars). Written by the
+   *  run itself (self-management API) or the user (edit dialog). */
+  memory?: string;
+  memoryUpdatedAt?: string;
+  /** Allow this run to manage itself (default true; false = no token / no self section). */
+  selfEvolve?: boolean;
+  /** Last self-management edit, echoed in the task card badge. */
+  lastSelfEditAt?: string;
+  lastSelfEditNote?: string;
   /** 结果送达：cc-connect 通道（null=不发；集成方案 §4.2） */
   cc?: { project: string; sessionKey: string } | null;
   /** 结果送达：邮箱（逗号分隔可多个；null=不发） */
@@ -88,6 +97,19 @@ export interface Plan {
   runCount?: number;
   lastStatus?: string;
   lastError?: string | null;
+}
+
+// ---- PlanHistoryEntry (append-only JSONL: prompt/memory/name/schedule edits) ----
+
+/** One audited plan edit. `before`/`after` only carry the fields that changed. */
+export interface PlanHistoryEntry {
+  at: string;
+  planId: string;
+  source: "user" | "self" | string;
+  note?: string;
+  runId?: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
 }
 
 // ---- RunRecord（追加写 JSONL）----
@@ -191,12 +213,44 @@ export class Store {
     } catch {}
   }
 
-  recentRuns(limit = 50): RunRecord[] {
+  /** Newest-first runs; `targetId` filters to one task ("plan:<id>", "hook:<ext>:<id>" or a bare id). */
+  recentRuns(limit = 50, targetId?: string): RunRecord[] {
     try {
       const lines = readFileSync(pathJoin(this.dir, "runs.jsonl"), "utf8").trim().split("\n").filter(Boolean);
       const out: RunRecord[] = [];
-      for (const l of lines.slice(-limit)) { try { out.push(JSON.parse(l)); } catch {} }
-      return out.reverse();
+      const bare = targetId ? targetId.replace(/^(plan|hook):/, "") : "";
+      for (const l of lines) {
+        let r: RunRecord;
+        try { r = JSON.parse(l); } catch { continue; }
+        if (targetId && String(r.targetId) !== targetId && String(r.targetId).replace(/^(plan|hook):/, "") !== bare) continue;
+        out.push(r);
+      }
+      return out.slice(-limit).reverse();
+    } catch { return []; }
+  }
+
+  // ---- Plan edit history (prompt/memory/name/schedule; self-managed or user edits) ----
+
+  appendPlanHistory(h: PlanHistoryEntry) {
+    try {
+      const p = pathJoin(this.dir, "plan-history.jsonl");
+      appendFileSync(p, JSON.stringify(h) + "\n");
+      if (statSync(p).size > 512 * 1024) this.truncateJsonl(p, 1000);
+    } catch {}
+  }
+
+  /** Newest-first plan edit history, optionally for one plan. */
+  recentPlanHistory(limit = 20, planId?: string): PlanHistoryEntry[] {
+    try {
+      const lines = readFileSync(pathJoin(this.dir, "plan-history.jsonl"), "utf8").trim().split("\n").filter(Boolean);
+      const out: PlanHistoryEntry[] = [];
+      for (const l of lines) {
+        try {
+          const h = JSON.parse(l) as PlanHistoryEntry;
+          if (!planId || h.planId === planId) out.push(h);
+        } catch {}
+      }
+      return out.slice(-limit).reverse();
     } catch { return []; }
   }
 
