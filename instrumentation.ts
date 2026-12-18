@@ -104,5 +104,14 @@ export async function register(): Promise<void> {
     const { bootRollRunningJournal } = await import("@/lib/running-journal");
     const rolled = bootRollRunningJournal();
     if (rolled > 0) console.log(`[pi-web] restart recovery: ${rolled} running session(s) interrupted by previous process`);
+
+    // Boot resume: sessions the user marked (and allowed globally) continue in the
+    // background a few seconds after startup. Scheduled unawaited and unref'd, so
+    // startup never waits for it; the runner re-checks every gate itself.
+    void import("@/lib/boot-resume-runner")
+      .then(({ scheduleAutoResumeOnBoot }) => { scheduleAutoResumeOnBoot(); })
+      .catch((error) => {
+        console.error("[pi-web] boot resume scheduling failed:", error instanceof Error ? error.message : String(error));
+      });
   }
 }

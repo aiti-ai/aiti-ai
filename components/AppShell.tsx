@@ -27,6 +27,7 @@ import { DetachedTabWindow } from "./DetachedTabWindow.tsx";
 import { movePanelTab, orderPanelTabs, panelTabAfterClosing } from "@/lib/panel-tab-order";
 import { openFileTab, openFolderTab, saveFileViewerState, findDormantFileFacePath, saveParkedFileViewerState, switchFileWorkspace, dropDeletedFileTabs, movedFilePath, retargetFileTabId, retargetFileTabs, type ParkedFileWorkspace } from "./file-tab-state.ts";
 import { SettingsSectionIcon } from "./SettingsSectionIcon.tsx";
+import { BootResumeControls } from "./BootResumeControls.tsx";
 import dynamic from "next/dynamic";
 import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText } from "./ExtSlots.tsx";
 import { FilePanelMoreMenu, RecentList, RecentDropdown, type CloseAction } from "./FilePanelMoreMenu.tsx";
@@ -6509,6 +6510,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                       items are rendered by extensions themselves — the AI-usage
                       extension (report entry button) / the AI-input extension (other
                       auxiliary AI usage stat rows) */}
+                  <BootResumeControls sessionId={selectedSession?.id ?? null} />
                   {/* sessionInfoPanel extension point: the session-info popover's account
                       quota block (aiti-provider-usage). Items are extensions' own panels;
                       extra carries the active backend usage snapshot + current provider. */}
