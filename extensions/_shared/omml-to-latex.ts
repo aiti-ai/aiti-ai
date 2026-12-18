@@ -272,7 +272,18 @@ function convertChildren(node: any): string {
 export function ommlToLatex(omml: string): OmmlResult {
   CURRENT = { unsupported: new Set() };
   const wrapped = '<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + String(omml || "") + "</root>";
-  const doc = new DOMParser({ onError: () => { /* malformed fragment: fall through with whatever parsed */ } }).parseFromString(wrapped, "text/xml");
+  // Recoverable problems in a malformed fragment are only reported: silence them and keep whatever parsed.
+  // The function-form `errorHandler` is the spelling every resolved version accepts — the build root and
+  // the deployed shared root still hold xmldom 0.8, which ignores `onError`; 0.9 (the declared floor) maps
+  // `errorHandler` onto `onError` and reports one deprecation notice, which this handler swallows as well.
+  // 0.9 still throws from fatalError (even with a handler), so the parse is guarded and reported through the
+  // existing "parse" unsupported marker instead of escaping to the caller; 0.8 recovers and keeps the result.
+  let doc: { documentElement: any } | null = null;
+  try {
+    doc = new DOMParser({ errorHandler: () => {} }).parseFromString(wrapped, "text/xml");
+  } catch {
+    doc = null;
+  }
   const root = doc && doc.documentElement;
   if (!root) return { latex: "", unsupported: ["parse"] };
   const latex = kids(root).map((c) => convertNode(c, CURRENT)).join("");
