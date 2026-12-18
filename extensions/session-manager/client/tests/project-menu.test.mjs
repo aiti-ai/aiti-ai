@@ -64,7 +64,7 @@ test("directory picker address bar is the shared breadcrumb (no always-on input)
   // extension surface); session-manager only binds it to this extension's host-shim. The
   // Explorer-style bar contract is pinned on the shared file.
   const shared = await readFile(new URL("../../../_shared/directory-picker.tsx", here), "utf8");
-  assert.match(shared, /import \{ PathBreadcrumb \} from "\.\/path-breadcrumb"/);
+  assert.match(shared, /import \{ PathBreadcrumb(?:, type PathBreadcrumbHandle)? \} from "\.\/path-breadcrumb"/);
   assert.match(shared, /<PathBreadcrumb/);
   assert.match(shared, /onEditingChange=\{setPathEditing\}/);
   assert.doesNotMatch(shared, /directory-picker-path"/);
