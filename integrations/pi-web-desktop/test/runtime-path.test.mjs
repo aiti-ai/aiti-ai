@@ -53,7 +53,8 @@ test("Windows: the extensionless npm script is never a candidate, .exe wins over
   const onlyCmd = (path) => path === join(dir, "bun") || path === join(dir, "bun.cmd");
   assert.equal(findOnPath("bun", { env, platform: "win32", exists: onlyCmd }), join(dir, "bun.cmd"));
   // on POSIX the plain name is the candidate and the .cmd files are invisible
-  assert.equal(findOnPath("bun", { env, platform: "linux", exists: onlyCmd }), null);
+  assert.equal(findOnPath("bun", { env, platform: "linux", exists: onlyCmd }), join(dir, "bun"));
+  assert.equal(findOnPath("bun", { env, platform: "linux", exists: (path) => path === join(dir, "bun.cmd") }), null);
 });
 
 test("Windows: a bun.cmd shim resolves to the bun.exe the npm package ships behind it", () => {
