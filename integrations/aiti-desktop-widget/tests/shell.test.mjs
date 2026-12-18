@@ -261,6 +261,23 @@ function startCapabilityServer() {
       res.writeHead(204).end();
       return;
     }
+    if (url.pathname === "/watch.html") {
+      // Reports whether the shell injected the "back to the launcher" link.
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><title>watch</title><body>watch
+<script>
+(function () {
+  var tries = 0;
+  var timer = setInterval(function () {
+    var a = document.getElementById('__aiti_launcher_home');
+    if (a || ++tries > 60) {
+      clearInterval(timer);
+      fetch('/report?payload=' + encodeURIComponent(JSON.stringify({ home: a ? a.getAttribute('href') : null, text: a ? a.textContent : null }))).catch(function () {});
+    }
+  }, 100);
+})();
+</script>`);
+      return;
+    }
     if (url.pathname === "/home.html" || url.pathname === "/inst.html") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<title>${url.pathname}</title>page ${url.pathname}`);
       return;
@@ -550,6 +567,25 @@ test("--app with a broken app.json explains itself in the fallback page", { skip
     assert.equal(fallback.reason, "invalid-app-json");
     assert.match(fallback.url, /^http:\/\/127\.0\.0\.1:\d+\//, "the error page is served over loopback HTTP too");
     assert.match(widget.stderr(), /launcher\.entry/);
+  } finally {
+    await widget.close();
+  }
+});
+
+test("--app injects a back-to-launcher link into the instance page", { skip: guiSkip }, async (t) => {
+  const page = await startCapabilityServer();
+  t.after(() => page.close());
+  const dir = appFixture(page, {
+    home: `http://127.0.0.1:${page.port}/home.html`,
+    inst: `http://127.0.0.1:${page.port}/watch.html`,
+    pidFile: join(fixture, "fake-launcher-home.pid"),
+  });
+  const widget = startWidget(["--app", join(dir, "app.json"), "--decorations", "true", "--transparent", "false"]);
+  try {
+    await widget.wait((event) => event.t === "home-button", "home-button event");
+    const report = await page.nextReport();
+    assert.equal(report.home, `http://127.0.0.1:${page.port}/home.html`, "the link goes back to the launcher URL");
+    assert.match(report.text, /启动器/);
   } finally {
     await widget.close();
   }

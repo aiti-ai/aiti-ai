@@ -17,6 +17,7 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -102,6 +103,8 @@ pub struct AppWindow {
     pub launcher_url: Arc<Mutex<Option<String>>>,
     pub child: Arc<Mutex<Option<Child>>>,
     rx: Receiver<Nav>,
+    /// Bumped on every navigation so delayed injections stop when the page changes.
+    generation: Arc<AtomicU64>,
     pub app: Arc<ResolvedApp>,
 }
 
@@ -174,6 +177,30 @@ fn fallback_page(app: &ResolvedApp, reason: &str, detail: &str) -> String {
     local_server::start_text(&html)
         .map(|page| page.url)
         .unwrap_or_else(|_| "about:blank".to_string())
+}
+
+/// The little "back to the launcher" affordance injected into every instance
+/// page (local or remote). It is a plain link to the launcher URL, so it needs
+/// no Tauri capability and works on remote pages too; the shell tray offers the
+/// same way back for pages that hide it.
+pub fn home_button_script(launcher_url: &str) -> String {
+    let href = serde_json::to_string(launcher_url).unwrap_or_else(|_| "\"/\"".to_string());
+    format!(
+        r#"(function () {{
+  var HOME = {href};
+  function add() {{
+    if (document.getElementById('__aiti_launcher_home')) return;
+    var a = document.createElement('a');
+    a.id = '__aiti_launcher_home';
+    a.href = HOME;
+    a.textContent = '⌂ 启动器';
+    a.title = 'Back to the launcher';
+    a.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483647;padding:6px 12px;border-radius:999px;background:rgba(20,24,29,.85);color:#e6e8eb;font:13px system-ui,sans-serif;text-decoration:none;border:1px solid rgba(255,255,255,.2);box-shadow:0 4px 14px rgba(0,0,0,.3);opacity:.85';
+    (document.body || document.documentElement).appendChild(a);
+  }}
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
+}})();"#
+    )
 }
 
 fn urlencode(value: &str) -> String {
@@ -286,6 +313,7 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
                 launcher_url,
                 child: child_slot,
                 rx,
+                generation: Arc::new(AtomicU64::new(0)),
                 app: Arc::new(placeholder),
             };
         }
@@ -299,6 +327,7 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
             launcher_url,
             child: child_slot,
             rx,
+            generation: Arc::new(AtomicU64::new(0)),
             app,
         };
     };
@@ -321,6 +350,7 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
                 launcher_url,
                 child: child_slot,
                 rx,
+                generation: Arc::new(AtomicU64::new(0)),
                 app,
             }
         }
@@ -331,6 +361,7 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
                 launcher_url,
                 child: child_slot,
                 rx,
+                generation: Arc::new(AtomicU64::new(0)),
                 app,
             }
         }
@@ -343,6 +374,7 @@ impl AppWindow {
     pub fn attach(self, window: WebviewWindow) {
         let rx_owner = self.rx;
         let launcher_url = self.launcher_url.clone();
+        let generation = self.generation.clone();
         let app = self.app.clone();
         std::thread::spawn(move || {
             let mut shown = false;
@@ -359,6 +391,34 @@ impl AppWindow {
                         if let Ok(parsed) = Url::parse(&url) {
                             let _ = window.navigate(parsed.clone());
                             crate::emit_value(serde_json::json!({ "t": "navigated", "url": url }));
+                            // Not the launcher itself: leave a way back on the page.
+                            // The eval may land before the new document exists, so it
+                            // is retried a few times, stopping as soon as the page
+                            // changes again (generation).
+                            let home = launcher_url.lock().unwrap().clone();
+                            let my_generation = generation.fetch_add(1, Ordering::SeqCst) + 1;
+                            if let Some(home) = home {
+                                if home != url {
+                                    let retry_window = window.clone();
+                                    let retry_generation = generation.clone();
+                                    let retry_home = home.clone();
+                                    std::thread::spawn(move || {
+                                        for delay in [800u64, 1200, 2500, 4000] {
+                                            std::thread::sleep(Duration::from_millis(delay));
+                                            if retry_generation.load(Ordering::SeqCst)
+                                                != my_generation
+                                            {
+                                                return;
+                                            }
+                                            let _ =
+                                                retry_window.eval(&home_button_script(&retry_home));
+                                        }
+                                    });
+                                    crate::emit_value(
+                                        serde_json::json!({ "t": "home-button", "url": home }),
+                                    );
+                                }
+                            }
                         }
                     }
                     Ok(Nav::Home) => {
