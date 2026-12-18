@@ -52,6 +52,14 @@ test("the other commands keep their parsing", () => {
   assert.equal(parseCommandLine(["start", "--port", "4000"]).port, "4000");
   assert.throws(() => parseCommandLine(["start", "--nope"]), /Use --help/);
 
+  // --runtime (or PI_WEB_RUNTIME) chooses the server runtime; start only.
+  assert.equal(parseCommandLine(["start"]).runtime, "auto");
+  assert.equal(parseCommandLine(["start", "--runtime", "bun"]).runtime, "bun");
+  assert.equal(parseCommandLine(["start"], { PI_WEB_RUNTIME: "node" }).runtime, "node");
+  assert.equal(parseCommandLine(["start", "--runtime", "node"], { PI_WEB_RUNTIME: "bun" }).runtime, "node", "the flag wins");
+  assert.throws(() => parseCommandLine(["start", "--runtime", "deno"]), /auto, bun or node/);
+  assert.throws(() => parseCommandLine(["status", "--runtime", "bun"]), /Use --help/, "subcommands do not take it");
+
   // git-channel build spec flags reach the handler as installCmd/distDir/buildEnv
   const spec = parseCommandLine([
     "update", "--download",
@@ -78,4 +86,6 @@ test("the help text lists the pi command and its runtime override", () => {
   assert.match(help, /^ {2}pi \[args\.\.\.\] {3,}Run the pi CLI bundled with this installation/m);
   assert.match(help, /auto-starts the pi-web bridge/);
   assert.match(help, /PI_WEB_PI_CLI/);
+  assert.match(help, /--runtime <r>/);
+  assert.match(help, /PI_WEB_RUNTIME/);
 });

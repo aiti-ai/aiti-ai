@@ -2,12 +2,15 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { parseArgs } = require("util");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { normalizeRuntimeChoice } = require("./runtime-preference");
 
 const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
 
 const CLI_OPTIONS = {
   port: { type: "string", short: "p" },
   hostname: { type: "string", short: "H" },
+  runtime: { type: "string" },
   "no-open": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 };
@@ -115,6 +118,8 @@ Commands:
 Options:
   -p, --port <port>          Server port (default: 30141, or PORT)
   -H, --hostname <host>      Bind hostname (default: 127.0.0.1, or PI_WEB_HOSTNAME)
+      --runtime <r>          JavaScript runtime for the server: auto (default: Bun when
+                             installed, else Node), bun or node (or PI_WEB_RUNTIME)
       --no-open              Do not open a browser automatically
   -h, --help                 Show this help message and exit
 
@@ -122,6 +127,7 @@ Environment:
   PI_WEB_PI_CLI              pi CLI to run for "pi-web pi" (default: the one bundled with this installation)
   PORT                       Default port when --port is omitted
   PI_WEB_HOSTNAME            Default hostname when --hostname is omitted
+  PI_WEB_RUNTIME             Default runtime: auto/bun/node (same as --runtime)
   PI_WEB_NO_OPEN             Set to 1/true/yes/on to disable browser open
   PI_WEB_APP_NAME            PWA manifest name (trimmed; default Pi Web)
   PI_WEB_PASSWORD            Enable browser password login and API Basic Auth
@@ -226,6 +232,7 @@ function parseLaunchOptions(args = process.argv.slice(2), env = process.env) {
     help: false,
     port: normalizePort(values.port ?? env.PORT ?? "30141"),
     hostname: values.hostname ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1",
+    runtime: normalizeRuntimeChoice(values.runtime ?? env.PI_WEB_RUNTIME ?? "auto"),
     openBrowser: !values["no-open"] && !isEnabled(env.PI_WEB_NO_OPEN),
   };
 }

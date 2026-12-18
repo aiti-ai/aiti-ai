@@ -106,6 +106,9 @@ interface UpdaterSettings {
    *  are stored — consistency for an existing registration comes from the
    *  incumbent fingerprint, not from this field. */
   serviceManager?: string;
+  /** Runtime for the registered pi-web service: auto | bun | node
+   *  (default auto = Bun when installed, else Node; PI_WEB_RUNTIME also counts). */
+  runtime?: string;
 }
 
 interface LockShape {
@@ -342,6 +345,7 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
     // dropped it, so every consumer saw undefined (provider parameters silently ignored).
     ...(fileCfg.tunnelParams ? { tunnelParams: fileCfg.tunnelParams } : {}),
     serviceManager: fileCfg.serviceManager || process.env.AITI_UPDATER_SERVICE_MANAGER || "auto",
+    runtime: fileCfg.runtime || process.env.AITI_UPDATER_RUNTIME || process.env.PI_WEB_RUNTIME || "auto",
   };
 }
 
@@ -481,7 +485,7 @@ const REGISTER_ENV_KEYS = [
   "PORT", "NODE_ENV", "PI_WEB_HOSTNAME",
   "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR",
   "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR",
-  "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT",
+  "PI_WEB_DEFER_RELOAD", "PI_WEB_RUNTIME", "AITI_DEV_PORT", "AITI_PROD_PORT",
   "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA",
 ] as const;
 
@@ -489,6 +493,47 @@ function sampledRegisterEnv(): Record<string, string> {
   const sampled: Record<string, string> = {};
   for (const k of REGISTER_ENV_KEYS) if (process.env[k] !== undefined) sampled[k] = process.env[k] as string;
   return sampled;
+}
+
+/** Bun binary for a registered service, if installed: PATH first, then the
+ * global install dir a service's minimal environment may not have on PATH.
+ * Windows only trusts an .exe (a .cmd shim cannot be a runtime). */
+export function findBunForService({ env = process.env, platform = process.platform, exists = existsSync, home = homeDir() } = {}): string | null {
+  const dirs = String(env.PATH || env.Path || "").split(delimiter).filter(Boolean);
+  dirs.push(join(env.BUN_INSTALL || join(home, ".bun"), "bin"));
+  for (const dir of dirs) {
+    if (platform === "win32") {
+      if (exists(join(dir, "bun.exe"))) return join(dir, "bun.exe");
+      if (exists(join(dir, "bun.cmd")) && exists(join(dir, "node_modules", "bun", "bin", "bun.exe"))) return join(dir, "node_modules", "bun", "bin", "bun.exe");
+      continue;
+    }
+    if (exists(join(dir, "bun"))) return join(dir, "bun");
+  }
+  return null;
+}
+
+/** Command that starts pi-web for a service registration. Bun is preferred
+ * (faster start, smaller resident set) when the operator chose auto and it is
+ * installed, or chose bun; node is used when it is missing or refused. The
+ * argv keeps naming the pi-web JS entry, so the unit is still a pi-web unit. */
+export function serviceLaunchCommand(scriptArgs: string[], {
+  choice = "auto",
+  versions = process.versions,
+  execPath = process.execPath,
+  findBun = findBunForService,
+}: { choice?: string; versions?: Record<string, string | undefined>; execPath?: string; findBun?: () => string | null } = {}): { cmd: string; args: string[]; runtime: "bun" | "node" } {
+  const wanted = String(choice || "auto").toLowerCase();
+  if (wanted !== "node") {
+    const bun = versions.bun ? execPath : findBun();
+    if (bun) return { cmd: bun, args: ["--bun", ...scriptArgs], runtime: "bun" };
+  }
+  return { cmd: execPath, args: scriptArgs, runtime: "node" };
+}
+
+/** launch record (cmd/args/cwd) for a service registration, runtime included. */
+function serviceLaunch(scriptArgs: string[], cwd: string, choice: string): { cmd: string; args: string[]; cwd: string } {
+  const { cmd, args } = serviceLaunchCommand(scriptArgs, { choice });
+  return { cmd, args, cwd };
 }
 
 // ============================================================================
@@ -2487,13 +2532,9 @@ const ext = {
           // (scoped: pkg/@aiti-ai/pi-web -> repo root; plain: pkg/node_modules/pi-web -> repo root)
           let root = dirname(pkgDir);
           while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
-          launch = {
-            cmd: process.execPath,
-            args: [join(pkgDir, "bin", "pi-web.js")],
-            cwd: root,
-          };
+          launch = serviceLaunch([join(pkgDir, "bin", "pi-web.js")], root, settings.runtime);
         } else {
-          launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+          launch = serviceLaunch(process.argv.slice(1), process.cwd(), settings.runtime);
         }
         if (!existsSync(launch.cwd)) return jsonResponse({ error: `sampled cwd does not exist: ${launch.cwd}` }, 500);
         const basePath = process.env.PI_WEB_BASE_PATH || "";
@@ -2642,7 +2683,7 @@ const ext = {
             while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
             launch = { cmd: process.execPath, args: [join(pkgDir, "bin", "pi-web.js")], cwd: root };
           } else {
-            launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+            launch = serviceLaunch(process.argv.slice(1), process.cwd(), settings.runtime);
           }
           out.launch = launch;
           if (!out.pid) out.pid = process.pid;
@@ -2681,7 +2722,7 @@ const ext = {
             while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
             launch = { cmd: process.execPath, args: [join(pkgDir, "bin", "pi-web.js")], cwd: root };
           } else {
-            launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+            launch = serviceLaunch(process.argv.slice(1), process.cwd(), settings.runtime);
           }
           out.launch = launch;
 
@@ -2784,7 +2825,7 @@ const ext = {
           while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
           launch = { cmd: process.execPath, args: [join(pkgDir, "bin", "pi-web.js")], cwd: root };
         } else {
-          launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+          launch = serviceLaunch(process.argv.slice(1), process.cwd(), settings.runtime);
         }
         // service identity: from the upgrade config's service block (managed form)
         let svcName = String(body.name || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";

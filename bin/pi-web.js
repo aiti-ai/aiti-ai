@@ -4,7 +4,9 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { getUnsupportedNodeVersionMessage, isNodeVersionSupported } = require("./node-version");
 
-if (!isNodeVersionSupported(process.versions.node)) {
+// Under Bun, process.versions.node is Bun's Node compatibility level, not the
+// machine's Node: the check only applies to a real Node runtime.
+if (!process.versions.bun && !isNodeVersionSupported(process.versions.node)) {
   console.error(getUnsupportedNodeVersionMessage(process.versions.node));
   process.exit(1);
 }
@@ -29,6 +31,8 @@ const { rotatePreviewSecrets, getRotationWarning } = require("./rotate-preview-s
 const { openWhenServing } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createRunRecordTracker, getOpenUrl, getRunDir } = require("./run-records");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { chooseServerRuntime, reExecPlan } = require("./runtime-preference");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { provisionPiPlugins } = require("./pi-plugins-provision.js");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -67,6 +71,48 @@ if (process.argv[2] === "pi") {
   main();
 }
 
+/** `pi-web start`, on Bun when it is installed and chosen (see
+ * bin/runtime-preference.js). Moving the launcher itself to Bun makes the Next
+ * server inherit it (it is spawned with process.execPath) and keeps one process
+ * owning the run record. Signals are forwarded; a Bun that cannot start falls
+ * back to Node in this process. */
+function runStart(launchOptions) {
+  const runtime = chooseServerRuntime({ choice: launchOptions.runtime });
+  if (runtime.reason) console.warn(`[pi-web] ${runtime.reason}; using Node ${process.versions.node}`);
+  const plan = reExecPlan(runtime, { scriptPath: __filename, argv: process.argv.slice(2) });
+  if (plan) {
+    console.log(`[pi-web] Bun ${plan.version} found: starting the server with bun --bun (pass --runtime node to keep Node)`);
+    const child = spawn(plan.cmd, plan.args, { stdio: "inherit" });
+    let moved = false;
+    child.on("error", (error) => {
+      moved = true;
+      console.warn(`[pi-web] cannot start Bun (${error.message}); continuing with Node ${process.versions.node}`);
+      startServer(launchOptions).catch((error2) => {
+        console.error(error2 && error2.stack ? error2.stack : error2);
+        process.exitCode = 1;
+      });
+    });
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      process.on(signal, () => {
+        if (!moved) return;
+        try {
+          child.kill(signal);
+        } catch {
+          /* already gone */
+        }
+      });
+    }
+    child.on("exit", (code, signal) => {
+      if (!moved) process.exit(code === null ? (signal ? 1 : 0) : code);
+    });
+    return;
+  }
+  startServer(launchOptions).catch((error) => {
+    console.error(error && error.stack ? error.stack : error);
+    process.exitCode = 1;
+  });
+}
+
 function main() {
   let launchOptions;
   try {
@@ -85,10 +131,7 @@ function main() {
   }
 
   if (launchOptions.command === "start") {
-    startServer(launchOptions).catch((error) => {
-      console.error(error && error.stack ? error.stack : error);
-      process.exitCode = 1;
-    });
+    runStart(launchOptions);
   } else {
     runCommand(launchOptions).then(
       exitWhenIdle,
