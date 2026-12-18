@@ -25,6 +25,16 @@ import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 const EXT_API = "/api/extensions/aiti-updater";
 const UPDATER_KEY = "aiti-updater:panel";
 
+/** Changelog page on the docs site (Chinese at the root, English under /en). */
+function changelogUrl(): string {
+  const lang = (typeof document !== "undefined" && document.documentElement.lang)
+    || (typeof navigator !== "undefined" ? navigator.language : "")
+    || "";
+  return String(lang).toLowerCase().startsWith("zh")
+    ? "https://aiti.pw/changelogs/"
+    : "https://aiti.pw/en/changelogs/";
+}
+
 type AppUpdateShape = { currentVersion?: string; latestVersion?: string; updateAvailable?: boolean };
 
 export function UpdaterPanelSlot(props?: any): any {
@@ -291,6 +301,10 @@ export function UpdaterPanelSlot(props?: any): any {
               {prefetchRunning ? t("下载中…") : "① " + (pre?.channel === "git" ? t("预下载并构建") : t("下载更新"))}
             </button>
           )}
+          <a href={changelogUrl()} target="_blank" rel="noopener noreferrer"
+            style={{ fontSize: 12, color: "var(--text-muted, #666)", textDecoration: "none", whiteSpace: "nowrap" }}>
+            {t("更新日志")} ↗
+          </a>
         </div>
         {specLine && !notConfigured ? (
           <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5, wordBreak: "break-all" }}>

@@ -15,6 +15,7 @@ import type {
   ProjectTrustStatus,
 } from "@/lib/api-types";
 import { displayPathWithin, shortenPath } from "@/lib/display-path";
+import { ChangelogLink } from "./ChangelogLink.tsx";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import {
   getLastSettingsSelection,
@@ -1110,6 +1111,7 @@ export function SkillsConfig({
               {checkingAll ? t("i18n.checking") : t("i18n.checkUpdates")}
             </ConfigButton>
           )}
+          <ChangelogLink />
         </ConfigFooter>
     </ConfigPanelShell>
   );
