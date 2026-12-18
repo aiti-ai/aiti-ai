@@ -52,9 +52,10 @@ export default defineConfig({
       name: "aiti-vue-demo",
       aiUrl: AI_URL,
       inject: false, // the demo injects its own tag (see above)
-      // Register this dev server's MCP endpoint with installed agent CLIs at startup.
-      // "auto" only rewrites config files that already exist (it never creates new ones).
-      mcp: { register: true, targets: "auto" },
+      // Off on purpose: starting a demo server must not rewrite the machine's
+      // global agent configs (~/.pi, ~/.claude.json, ...) with an endpoint that
+      // dies with this dev server. Pass mcp: { register: true } to opt in.
+      mcp: { register: false },
     }),
     launcherTag(AI_URL),
   ],
