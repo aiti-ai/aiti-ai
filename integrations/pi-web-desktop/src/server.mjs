@@ -304,6 +304,11 @@ export function describeIdentity(identity) {
 
 export function formatStatus(status) {
   const lines = [`${status.url}  ${status.up ? `up · ${describeIdentity(status.identity)}` : "down"}`];
+  // A dev instance serves under a basePath (/dev): the bare root then answers
+  // 404 and looks foreign. Say so instead of leaving the reader puzzled.
+  if (status.identity === "foreign") {
+    lines.push("  note: status probes the bare root; a dev instance serves under a basePath (e.g. /dev)");
+  }
   const entry = status.entry;
   if (entry) {
     lines.push(`  started by desktop  pid ${entry.pid}  ${entry.runtime}  ${entry.startedAt}`);

@@ -565,7 +565,19 @@ export async function run(argv) {
     });
     if (!instance.owned) {
       const action = started && !started.attached ? { cmd: "navigate", url: finalTarget.url } : { cmd: "show" };
-      const reply = await instance.handOff(action);
+      let reply = null;
+      try {
+        reply = await instance.handOff(action);
+      } catch (error) {
+        // The owner accepted the connection but broke off: it is alive (it owns
+        // the slot), so a second window would still violate the policy. Say what
+        // happened and how to get out.
+        console.error(
+          `pi-web-desktop: window "${title}" is already open but did not accept the hand-off (${error.message}); ` +
+            "close it or pass --single-instance false for another window",
+        );
+        return 2;
+      }
       console.error(
         `pi-web-desktop: window "${title}" is already open (pid ${reply?.pid ?? "?"}); ` +
           `${action.cmd === "navigate" ? `navigating it to ${action.url}` : "showing it"} — pass --single-instance false for another window`,
