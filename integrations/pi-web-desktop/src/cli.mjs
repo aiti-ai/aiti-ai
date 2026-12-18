@@ -452,7 +452,9 @@ export async function run(argv, { log = console.log } = {}) {
       if (!instance.owned) {
         await instance.handOff({ cmd: "show" });
         console.error(`pi-web-desktop: launcher window "${title}" is already open; showing it`);
-        return 0;
+        // The decision is final: leave now instead of waiting for every handle
+        // of this process (tty, sockets) to drain.
+        process.exit(0);
       }
     }
     try {
