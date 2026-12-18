@@ -237,6 +237,8 @@ function renderUiEnvDialog(face?: string) {
   const [displaysOpen, setDisplaysOpen] = useState(true);
   // Last Windows driver-install outcome (success note or the ai-helper hint).
   const [installHint, setInstallHint] = useState<string | null>(null);
+  // Last TightVNC share-scope outcome (which screen the VNC view shows).
+  const [shareHint, setShareHint] = useState<string | null>(null);
 
   async function refresh() {
     try {
@@ -609,6 +611,19 @@ function renderUiEnvDialog(face?: string) {
     });
   }
 
+  /** Scope the Windows VNC view to one screen (TightVNC control channel). */
+  async function shareVnc(body: Record<string, unknown>) {
+    await withBusy("vnc", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/monitors"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "share", ...body }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || ("HTTP " + r.status));
+      setShareHint(t("VNC 已切换：") + String(d.how || ""));
+    });
+  }
+
   async function createPoolDisplay() {
     await withBusy("display", async () => {
       const created = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
@@ -893,9 +908,12 @@ function renderUiEnvDialog(face?: string) {
                     {!vdd.installed ? <button style={btn()} onClick={() => void installDriver()} disabled={busy}>{t("安装虚拟显示驱动")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "config", count: virtualCount + 1, elevate: true })} disabled={busy}>{t("+ 虚拟显示器")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "restart", elevate: true })} disabled={busy}>{t("重启驱动")}</button> : null}
+                    <button style={btn()} onClick={() => void shareVnc({ mode: "full" })} disabled={busy}>{t("全部屏")}</button>
+                    <button style={btn()} onClick={() => void shareVnc({ mode: "primary" })} disabled={busy}>{t("仅主屏")}</button>
                   </span>
                 </div>
                 {installHint ? <div style={{ fontSize: 10, color: C.warn, marginBottom: 6, lineHeight: 1.45 }}>{installHint}</div> : null}
+                {shareHint ? <div style={{ fontSize: 10, color: C.ok, marginBottom: 6, lineHeight: 1.45 }}>{shareHint}</div> : null}
                 <div style={{ marginLeft: 4, paddingLeft: 12, borderLeft: "1px solid " + C.border }}>
                   {monitors.map((item: any, idx: number) => (
                     <div key={item.num} style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
@@ -905,7 +923,10 @@ function renderUiEnvDialog(face?: string) {
                       {item.virtual ? <span style={chip(C.ok)}>{t("虚拟")}</span> : <span style={chip(C.muted)}>{t("物理")}</span>}
                       <span style={{ fontSize: 10.5, color: C.muted }}>{item.label || item.display}</span>
                       {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
-                      {item.virtual ? <span style={{ marginLeft: "auto" }}><button style={{ ...btn(), color: C.bad }} disabled={busy} onClick={() => void stopPoolDisplay(Number(item.num), true)}>{t("停用")}</button></span> : null}
+                      <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
+                        <button style={btn()} disabled={busy} onClick={() => void shareVnc({ mode: "monitor", monitor: Number(item.num) })}>{t("只看此屏")}</button>
+                        {item.virtual ? <button style={{ ...btn(), color: C.bad }} disabled={busy} onClick={() => void stopPoolDisplay(Number(item.num), true)}>{t("停用")}</button> : null}
+                      </span>
                     </div>
                   ))}
                 </div>

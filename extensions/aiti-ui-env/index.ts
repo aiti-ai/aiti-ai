@@ -1246,6 +1246,14 @@ export default {
         }
         if (act === "restart") return json(await winDisplay.winRestartVdd(cache, body.elevate !== false));
         if (act === "uninstall") return json(await winDisplay.winUninstallVdd(cache, body.elevate !== false));
+        if (act === "share") {
+          // TightVNC can scope the single console VNC server to one screen.
+          const mode = String(body.mode || "monitor");
+          const r = mode === "full" ? await winDisplay.winShareAll()
+            : mode === "primary" ? await winDisplay.winSharePrimary()
+              : await winDisplay.winShareMonitor(cache, Number(body.monitor ?? body.num));
+          return json(r, r.ok ? 200 : 409);
+        }
         if (act === "place") {
           const pid = Number(body.pid);
           const num = Number(body.monitor ?? body.num);

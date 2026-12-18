@@ -23,7 +23,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { winExec, winPwsh, winPwshFile } from "./win.js";
+import { findTightVnc, winExec, winPwsh, winPwshFile, winServiceState } from "./win.js";
 import { downloadArtifact } from "./artifact-download.js";
 
 // ─────────────────────────── types ───────────────────────────
@@ -844,4 +844,48 @@ export function winMonitorEnv(m: WinMonitor): Record<string, string> {
     UI_ENV_DISPLAY_NUM: String(m.index),
     UI_ENV_VIRTUAL_DISPLAY: m.virtual ? "1" : "0",
   };
+}
+
+// ─────────────────────────── TightVNC per-screen sharing ───────────────────────────
+
+/**
+ * TightVNC's control channel can scope the single console VNC server to one
+ * monitor, a rectangle, a window or a process:
+ *   tvnserver.exe { -controlservice | -controlapp } -sharedisplay N | -sharefull
+ *     | -shareprimary | -sharerect WxH+X+Y | -sharewindow CAPTION | -shareapp PID
+ * The display number is the 1-based ordinal in the monitor list (verified on a
+ * two-screen setup: `-sharedisplay 2` served the second monitor).
+ */
+const TIGHTVNC_SERVICE_NAME = "tvnserver";
+
+async function tightVncControl(extra: string[]): Promise<{ ok: boolean; args?: string[]; error?: string }> {
+  const exe = findTightVnc();
+  if (!exe) return { ok: false, error: "TightVNC server is not installed" };
+  const service = (await winServiceState(TIGHTVNC_SERVICE_NAME)) === "running";
+  const args = [service ? "-controlservice" : "-controlapp", ...extra];
+  const r = await winExec(exe, args, 20000);
+  if (r.code !== 0) return { ok: false, args, error: r.out.trim() || `tvnserver exited ${r.code}` };
+  return { ok: true, args };
+}
+
+/** Scope VNC to one monitor: explicit rectangle when its origin is non-negative,
+ *  otherwise the display ordinal (TightVNC rejects negative rectangle origins). */
+export async function winShareMonitor(cacheDir: string, monitorIndex: number): Promise<{ ok: boolean; how?: string; ordinal?: number; monitor?: WinMonitor; error?: string }> {
+  const monitors = await winMonitors(cacheDir, true);
+  const pos = monitors.findIndex((m) => m.index === monitorIndex);
+  if (pos < 0) return { ok: false, error: `monitor ${monitorIndex} not found` };
+  const mon = monitors[pos];
+  const ordinal = pos + 1;
+  const rectOk = mon.rect.x >= 0 && mon.rect.y >= 0;
+  const how = rectOk ? `${mon.rect.w}x${mon.rect.h}+${mon.rect.x}+${mon.rect.y}` : `display ${ordinal}`;
+  const r = await tightVncControl(rectOk ? ["-sharerect", how] : ["-sharedisplay", String(ordinal)]);
+  return { ...r, how, ordinal, monitor: mon };
+}
+
+export function winShareAll(): Promise<{ ok: boolean; args?: string[]; error?: string }> {
+  return tightVncControl(["-sharefull"]);
+}
+
+export function winSharePrimary(): Promise<{ ok: boolean; args?: string[]; error?: string }> {
+  return tightVncControl(["-shareprimary"]);
 }
