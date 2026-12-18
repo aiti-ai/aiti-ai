@@ -35,6 +35,8 @@ export interface QueueRowProps {
   isCoarsePointer?: boolean;
   /** steer 只读（外部 agent 后端）：隐藏全部行级操作与拖拽，仅展示（提示见徽标 title）。 */
   steerReadonly?: boolean;
+  /** Draw a separator above this row (list look, so the rows do not read as one continuous text field). */
+  divider?: boolean;
 }
 
 const iconBtn: Record<string, string | number> = {
@@ -126,7 +128,7 @@ export function AttachIcons({ hasImages, hasFiles, onImageClick }: { hasImages?:
   );
 }
 
-export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total, actions, getLive, onDragStart, onDragOver, onDrop, onTouchMoveTo, dragging, isCoarsePointer, steerReadonly }: QueueRowProps) {
+export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total, actions, getLive, onDragStart, onDragOver, onDrop, onTouchMoveTo, dragging, isCoarsePointer, steerReadonly, divider }: QueueRowProps) {
   // Non-passive touchstart blocker: React registers its root touchstart/touchmove
   // listeners as passive, so e.preventDefault() inside onTouchStart/onTouchMove is
   // a no-op (console warning + default still runs). Some mobile browsers (Huawei
@@ -294,6 +296,7 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
         WebkitUserSelect: "none",
         WebkitTouchCallout: "none",
         cursor: onDragStart && !coarse ? "grab" : "default",
+        ...(divider ? { borderTop: "1px solid var(--border)" } : {}),
         ...(dragging
           ? { opacity: 0.45, background: "color-mix(in srgb, var(--accent) 8%, transparent)", borderRadius: 6 }
           : {}),
