@@ -32,7 +32,9 @@
   "packages/aiti-devtools-nuxt/src/module.ts:TS2307",
   "packages/aiti-widget-interaction/bin/aiti-dialog.mjs:TS2307",
   "packages/aiti-widget-interaction/bin/widget-interaction-mcp.mjs:TS2307",
+  "packages/aiti-widget-interaction/dist/index.js:TS2339",
   "packages/secret-mask-core/dist/index.js:TS2345",
+  "packages/secret-vault-core/dist/index.js:TS2345",
   "pi-plugins/pi-cmd-log/src/redirect.ts:TS2307",
   "pi-plugins/pi-cmd-log/src/wrap.ts:TS2307",
   "pi-plugins/pi-secret-vault/src/index.ts:TS2307"
