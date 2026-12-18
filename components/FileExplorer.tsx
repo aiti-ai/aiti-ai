@@ -1009,6 +1009,7 @@ function ChangeRow({
   status,
   cwd,
   onOpenFile,
+  onOpenFolder,
   onAtMention,
   t,
   depth = 0,
@@ -1017,6 +1018,7 @@ function ChangeRow({
   status: GitFileStatus;
   cwd: string;
   onOpenFile: OpenFileHandler;
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   t: Translate;
   depth?: number;
@@ -1028,10 +1030,14 @@ function ChangeRow({
   const lastSlash = rel.lastIndexOf("/");
   const dirPart = !treeMode && lastSlash >= 0 ? rel.slice(0, lastSlash + 1) : "";
   const baseName = treeMode ? name : (lastSlash >= 0 ? rel.slice(lastSlash + 1) : rel);
+  // A directory entry (nested repo) must not open as a file: the editor takeover fails on it.
+  const openRow = () => status.isDirectory && onOpenFolder
+    ? onOpenFolder(status.filePath, name)
+    : onOpenFile(status.filePath, name, { modeHint: "diff" });
   return (
     <div
       className="file-tree-row"
-      onClick={() => onOpenFile(status.filePath, name, { modeHint: "diff" })}
+      onClick={openRow}
       title={status.filePath}
       style={{
         display: "flex",
@@ -1170,6 +1176,7 @@ function ChangesTreeRows({
   collapsedPaths,
   onToggleExpanded,
   onOpenFile,
+  onOpenFolder,
   onAtMention,
   t,
 }: {
@@ -1180,6 +1187,7 @@ function ChangesTreeRows({
   collapsedPaths: Set<string>;
   onToggleExpanded: (path: string, open: boolean) => void;
   onOpenFile: OpenFileHandler;
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   t: Translate;
 }) {
@@ -1205,6 +1213,7 @@ function ChangesTreeRows({
                   collapsedPaths={collapsedPaths}
                   onToggleExpanded={onToggleExpanded}
                   onOpenFile={onOpenFile}
+                  onOpenFolder={onOpenFolder}
                   onAtMention={onAtMention}
                   t={t}
                 />
@@ -1220,6 +1229,7 @@ function ChangesTreeRows({
             status={status}
             cwd={cwd}
             onOpenFile={onOpenFile}
+            onOpenFolder={onOpenFolder}
             onAtMention={onAtMention}
             t={t}
             depth={depth}
@@ -2089,6 +2099,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
                 status={status}
                 cwd={cwd}
                 onOpenFile={onOpenFile}
+                onOpenFolder={onOpenFolder}
                 onAtMention={onAtMention}
                 t={t}
               />

@@ -213,9 +213,11 @@ async function headSha(repo: string): Promise<string> {
 export interface StatusEntry { xy: string; path: string }
 
 /**
- * `git status --porcelain -z` 解析。记录形态：
- *   `XY <path>\0`；rename/copy 为 `XY <to>\0<from>\0`（注意 -z 下 to 在前）。
- * path 为 TO（rename 覆盖面以新路径为准）；未跟踪目录保持 `dir/` 尾斜杠形态。
+ * `git status --porcelain -z` parsing. Record shapes:
+ *   `XY <path>\0`; rename/copy is `XY <to>\0<from>\0` (with -z, to comes first).
+ * `path` is the TO side (rename coverage follows the new path); with -uall untracked content
+ * is listed per file, and only directories git refuses to recurse into (nested repos) keep
+ * the `dir/` trailing slash - consumers must handle directory entries.
  */
 export function parseStatusZ(out: string): StatusEntry[] {
   const entries: StatusEntry[] = [];
@@ -234,7 +236,10 @@ export function parseStatusZ(out: string): StatusEntry[] {
 async function statusEntries(repo: string): Promise<StatusEntry[]> {
   // Read-only: `--no-optional-locks` keeps the index stat refresh (index.lock)
   // out of .git, so probes do not wake directory watchers (aiti-folder loops).
-  return parseStatusZ(await run(repo, ["--no-optional-locks", "status", "--porcelain", "-z"], 15_000));
+  // -uall: an untracked directory must not collapse into one opaque `dir/` entry -
+  // the changes UI opens every row as a file (stage/diff/discard are per file).
+  // Same form as the host /api/git/status scan (git-changes.ts readStatusEntries).
+  return parseStatusZ(await run(repo, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"], 15_000));
 }
 
 // ── checkout 预检管道（§1.3） ────────────────────────────────────────────────
@@ -747,11 +752,18 @@ export async function gitDiscard(cwd: string, paths: string[]): Promise<{ ok: tr
   const rels = dedupNested(relPaths(repo, paths));
   return queueRepo(repo, async () => {
     const entries = await statusEntries(repo);
-    const untrackedSet = new Set(entries.filter((e) => e.xy === "??").map((e) => e.path));
+    // -uall lists untracked content per file, so a discarded directory matches through its
+    // descendants (dedupNested keeps the dir itself). Normalize separators: git paths are
+    // "/" while relPaths is OS-native ("\\" on Windows).
+    const untrackedPaths = entries.filter((e) => e.xy === "??").map((e) => e.path.replace(/\\/g, "/"));
+    const isUntracked = (rel: string) => {
+      const r = rel.replace(/\\/g, "/").replace(/\/+$/, "");
+      return untrackedPaths.some((p) => p === r || p.startsWith(r + "/"));
+    };
     const tracked: string[] = [];
     const untracked: string[] = [];
     for (const rel of rels) {
-      if (untrackedSet.has(rel) || untrackedSet.has(rel + "/")) untracked.push(rel);
+      if (isUntracked(rel)) untracked.push(rel);
       else tracked.push(rel);
     }
     const quarantined: string[] = [];

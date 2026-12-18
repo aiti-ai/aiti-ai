@@ -227,7 +227,7 @@ test("refs.dirtyFiles + stash/files（部分暂存/提取数据面）", async ()
   const paths = refs.body.dirtyFiles.map((f) => f.path);
   assert.ok(paths.includes("df1.txt"));
   assert.ok(paths.includes(CN_FILE), "中文路径 -z 原样");
-  assert.ok(paths.includes("dfdir/")); // 未跟踪目录尾斜杠形态
+  assert.ok(paths.includes("dfdir/u.txt")); // -uall: untracked dirs expand into files (UI rows are files)
   // 建 stash 带 untracked → stash/files 应分别给出 tracked/untracked 清单
   assert.equal((await call(["git", "stash", "push"], { cwd: repo, message: "files-probe", includeUntracked: true, paths: ["df1.txt", "dfdir"] })).status, 200);
   const sf = await call(["git", "stash", "files"], { cwd: repo, index: 0 });

@@ -433,6 +433,9 @@ async function changeSet(repo: string, refs?: Refs | null, opts?: GitOpts): Prom
     const untracked = (await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], opts))
       .split("\0").filter(Boolean);
     for (const u of untracked) {
+      // A trailing slash is a directory entry (nested repo - ls-files never recurses into it).
+      // The review workspace is per file: a directory row could not be diffed or read.
+      if (u.endsWith("/")) continue;
       if (seen.has(u)) continue;
       seen.add(u);
       files.push({ path: u, status: "A" }); // 未跟踪 = 全新文件（全文为新内容）

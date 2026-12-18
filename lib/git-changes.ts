@@ -262,6 +262,8 @@ export async function getGitStatus(cwd: string, signal?: AbortSignal): Promise<G
       ...classifyGitStatus(entry),
       indexStatus: entry.indexStatus,
       worktreeStatus: entry.worktreeStatus,
+      // path.resolve drops the trailing slash of a directory entry; keep the fact.
+      ...(entry.path.endsWith("/") ? { isDirectory: true } : {}),
     });
   }
   const untrackedAdditions = await countUntrackedLines(
