@@ -242,8 +242,12 @@ function eventsSse(req: Request): Response {
       try { controller.enqueue(encoder.encode(`event: hello\ndata: ${JSON.stringify({ conn: connId, busId: BUS_ID })}\n\n`)); } catch { /* noop */ }
       // named event 心跳（非 message 帧，不进订阅方帧分发）：过代理保活 + 客户端判活；
       // busId 同步携带（心跳是旧实例僵尸流唯一的活着的输出，客户端靠它比对实例）
+      // types = the whitelist this connection currently applies: the client
+      // compares it with its own subscription set and re-declares when they
+      // diverge (a lost / reordered subscribe POST would otherwise leave the
+      // connection deaf until a manual refresh).
       const heartbeat = setInterval(() => {
-        try { controller.enqueue(encoder.encode(`event: heartbeat\ndata: ${JSON.stringify({ busId: BUS_ID })}\n\n`)); }
+        try { controller.enqueue(encoder.encode(`event: heartbeat\ndata: ${JSON.stringify({ busId: BUS_ID, types: entry.types ? [...entry.types] : null })}\n\n`)); }
         catch { /* controller already closed */ }
       }, 30_000);
       streams.add(cleanup);

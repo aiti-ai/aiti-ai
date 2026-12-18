@@ -304,6 +304,9 @@ function ensureBroker(ctx) {
       // 心跳却是旧实例闭包照发的——只看心跳会「永远健康、帧全停」。见 noteBusId。
       let hb = null; try { hb = JSON.parse(e.data); } catch { /* malformed */ }
       noteBusId(b, hb && hb.busId, es);
+      // types = the whitelist the server applies right now (older servers omit it):
+      // re-declare on divergence so a lost / reordered subscribe POST heals by itself.
+      if (hb && Object.prototype.hasOwnProperty.call(hb, "types") && b.es === es) reconcileWhitelist(b, hb.types);
       b.notifyHeartbeat();
     });
     es.addEventListener("hello", (e) => {
@@ -358,6 +361,24 @@ export function topicMatches(frameType, types) {
     if (t.endsWith("*") ? String(frameType).startsWith(t.slice(0, -1)) : t === frameType) return true;
   }
   return false;
+}
+
+/**
+ * Heartbeat reconciliation: the server echoes the whitelist it currently
+ * applies to this connection. When it diverged from what the broker wants (a
+ * subscribe POST was lost, reordered or superseded by a stale one), forget the
+ * dedupe signature and declare the full desired set again. Without this the
+ * dedupe would keep assuming the server state and the connection would stay
+ * deaf until a manual refresh.
+ */
+function reconcileWhitelist(b, serverTypes) {
+  const desired = desiredTypes(b);
+  const same = desired === null
+    ? serverTypes === null
+    : serverTypes !== null && desired.length === serverTypes.length && desired.every((t) => serverTypes.includes(t));
+  if (same) return;
+  b.lastPushedSig = null;
+  pushSubscription(b, false);
 }
 
 function dispatch(b, frame) {

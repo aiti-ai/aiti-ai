@@ -38,6 +38,12 @@ class FakeEventSource {
     this.readyState = 1;
     for (const fn of this.listeners.hello ?? []) fn({ data: JSON.stringify({ conn }) });
   }
+  /** Named heartbeat frame; types omitted = an older server that does not echo the whitelist. */
+  emitHeartbeat(types, busId = "bus_dedupe") {
+    const data = { busId };
+    if (types !== undefined) data.types = types;
+    for (const fn of this.listeners.heartbeat ?? []) fn({ data: JSON.stringify(data) });
+  }
 }
 
 let subscribeQueue = []; // scripted POST /subscribe responses (popped per call; empty → 500)
@@ -185,4 +191,40 @@ test("after a connection rebuild: same whitelist must re-declare (signature clea
   const last = subscribeCalls[subscribeCalls.length - 1];
   assert.equal(last.conn, "c-dedupe-new", "重发必须携带新 conn");
   assert.deepEqual([...last.types].sort(), ["t1", "t9"]);
+});
+
+test("heartbeat reconciliation: a diverged server whitelist is re-declared, a matching one is quiet", async () => {
+  const mod = await freshClient();
+  await connected(mod, { types: ["t1"], conn: "c-hb" });
+  const before = subscribeCalls.length;
+  const es = FakeEventSource.created[0];
+
+  es.emitHeartbeat(["t1"]);
+  await drain();
+  assert.equal(subscribeCalls.length, before, "server whitelist already matches: no POST");
+
+  // The server lost the topic (a stale / lost subscribe POST landed last).
+  // The dedupe signature would block a re-declare, so reconciliation clears it.
+  subscribeQueue = [(body) => jsonRes(200, { ok: true, count: body.types.length })];
+  es.emitHeartbeat([]);
+  await drain();
+  assert.equal(subscribeCalls.length, before + 1, "diverged whitelist must re-declare once");
+  assert.deepEqual([...subscribeCalls[subscribeCalls.length - 1].types].sort(), ["t1"]);
+
+  es.emitHeartbeat(["t1"]);
+  await drain();
+  assert.equal(subscribeCalls.length, before + 1, "after the re-declare the heartbeat is quiet again");
+
+  // All-frames drift in the other direction: the server declares a list while
+  // the broker wants every frame.
+  subscribeQueue = [(body) => jsonRes(200, { ok: true, count: body.types.length })];
+  es.emitHeartbeat(null);
+  await drain();
+  assert.equal(subscribeCalls.length, before + 2, "server in all-frames mode while a whitelist is wanted: re-declare");
+
+  // An older server omits types: nothing is reconciled.
+  const beforeOld = subscribeCalls.length;
+  es.emitHeartbeat(undefined);
+  await drain();
+  assert.equal(subscribeCalls.length, beforeOld, "heartbeat without types (older server) must not POST");
 });
