@@ -168,6 +168,44 @@ export function applyDisplayEnvironment(
   return out;
 }
 
+/** Environment for one Xvfb screen (the numeric branch of sessionDisplayEnvironment). */
+export function virtualDisplayEnvironment(num: number, processEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const bus = `/tmp/ui-env-${num}/bus`;
+  const env: Record<string, string> = {
+    DISPLAY: `:${num}`,
+    XAUTHORITY: `/tmp/ui-env-${num}/Xauthority`,
+    XDG_RUNTIME_DIR: `/tmp/ui-env-${num}/runtime`,
+    XDG_SESSION_TYPE: "x11",
+    GDK_BACKEND: "x11",
+    WAYLAND_DISPLAY: "",
+    QT_ACCESSIBILITY: "1",
+    NO_AT_BRIDGE: "0",
+    UI_ENV_DISPLAY_NUM: String(num),
+  };
+  if (existsSync(bus)) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${bus}`;
+  const gtk = processEnv.GTK_MODULES || "";
+  env.GTK_MODULES = ["atk-bridge", gtk].filter(Boolean).join(":");
+  return env;
+}
+
+/**
+ * Normalize a captured real-desktop environment the way the spawn reader consumes
+ * it: only the display keys survive, an X11 desktop never inherits a headless
+ * Wayland pointer, and XDG_SESSION_TYPE follows what is actually there.
+ * Empty = nothing usable was captured.
+ */
+export function systemDesktopEnvironment(raw: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of SYS_ENV_KEYS) {
+    const value = raw[key];
+    if (typeof value === "string") out[key] = value;
+  }
+  if (!out.DISPLAY && !out.WAYLAND_DISPLAY) return {};
+  if (!out.WAYLAND_DISPLAY) out.WAYLAND_DISPLAY = "";
+  out.XDG_SESSION_TYPE = out.WAYLAND_DISPLAY ? "wayland" : "x11";
+  return out;
+}
+
 /**
  * The environment for a session bound to a virtual display.
  *
@@ -185,34 +223,9 @@ export function sessionDisplayEnvironment(
   if (display === "default") return {};
   if (display === "sys") {
     const entry = readFile(agentDir).sessions[sessionId];
-    const env = entry?.env || {};
-    if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return {};
-    const out: Record<string, string> = {};
-    for (const key of SYS_ENV_KEYS) {
-      if (typeof env[key] === "string") out[key] = env[key];
-    }
-    // A system X11 desktop must not inherit a headless Wayland pointer.
-    if (!out.WAYLAND_DISPLAY) out.WAYLAND_DISPLAY = "";
-    out.XDG_SESSION_TYPE = out.WAYLAND_DISPLAY ? "wayland" : "x11";
-    return out;
+    return systemDesktopEnvironment(entry?.env || {});
   }
-  const num = display;
-  const bus = `/tmp/ui-env-${num}/bus`;
-  const env: Record<string, string> = {
-    DISPLAY: `:${num}`,
-    XAUTHORITY: `/tmp/ui-env-${num}/Xauthority`,
-    XDG_RUNTIME_DIR: `/tmp/ui-env-${num}/runtime`,
-    XDG_SESSION_TYPE: "x11",
-    GDK_BACKEND: "x11",
-    WAYLAND_DISPLAY: "",
-    QT_ACCESSIBILITY: "1",
-    NO_AT_BRIDGE: "0",
-    UI_ENV_DISPLAY_NUM: String(num),
-  };
-  if (existsSync(bus)) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${bus}`;
-  const gtk = process.env.GTK_MODULES || "";
-  env.GTK_MODULES = ["atk-bridge", gtk].filter(Boolean).join(":");
-  return env;
+  return virtualDisplayEnvironment(display);
 }
 /**
  * The per-session command environment merged into every command subprocess

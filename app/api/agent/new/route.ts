@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { allowFileRoot } from "@/lib/file-access";
 import { invalidateSessionListCache } from "@/lib/session-reader";
 import { startRpcSession } from "@/lib/rpc-manager";
 import { createSessionHandle, getProvider } from "@/lib/session";
+import { setSessionDisplay } from "@/lib/session-display";
+import { resolveSessionDisplaySelection, type SessionDisplaySelection } from "@/lib/session-display-request";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
@@ -32,11 +35,13 @@ export async function POST(req: Request) {
       providerType?: string;
       socketPath?: string;
       profile?: string;
+      /** Per-session display for the session this request creates: "default" | "sys" | N. */
+      sessionDisplay?: unknown;
       /** Per-session detach preference for non-local backends (undefined = provider default). */
       detach?: boolean;
       [key: string]: unknown;
     };
-    const { cwd, providerType, socketPath, profile, ...command } = body;
+    const { cwd, providerType, socketPath, profile, sessionDisplay, ...command } = body;
     commandType = typeof command.type === "string" ? command.type : undefined;
 
     if (!cwd || typeof cwd !== "string") {
@@ -54,6 +59,16 @@ export async function POST(req: Request) {
           ? { code: "prompt_rejected", accepted: false }
           : {}),
       }, { status: 400 });
+    }
+
+    // A display picked before the session exists (new-session composer picker):
+    // resolve it once here so both the local runtime and the subprocess backends
+    // start on the same screen, and persist the binding for later restarts.
+    let displaySelection: SessionDisplaySelection | undefined;
+    if (sessionDisplay !== undefined) {
+      const resolved = await resolveSessionDisplaySelection(sessionDisplay);
+      if (!resolved.ok) return NextResponse.json(resolved.body, { status: resolved.status });
+      displaySelection = resolved.selection;
     }
 
     // ── Non-local backend path ──────────────────────────────────────────────
@@ -74,7 +89,13 @@ export async function POST(req: Request) {
           ...(reqModel ? { model: reqModel } : {}),
           ...(profile ? { profile } : {}),
           ...(typeof body.detach === "boolean" ? { detach: body.detach } : {}),
+          // Merged after the display-mode snapshot: the explicit picker choice wins
+          // for this session's very first spawn (pi-handle → agentSpawnEnv).
+          ...(displaySelection ? { sessionEnv: displaySelection.env } : {}),
         });
+        if (displaySelection) {
+          await setSessionDisplay(getAgentDir(), handle.id, displaySelection.display, displaySelection.env);
+        }
         // ensure_session only provisions; prompt flows through /api/agent/[id]
         // (handle adapter) exactly like local sessions.
         return NextResponse.json({
@@ -110,6 +131,11 @@ export async function POST(req: Request) {
       ...(explicitThinkingLevel ? { thinkingLevel: explicitThinkingLevel } : {}),
       ...(enableExtTools?.length ? { enableExtTools } : {}),
     });
+    // The in-process bash tool reads this binding per command, so it applies to
+    // the first command of the new session (no spawn-time copy to race).
+    if (displaySelection) {
+      await setSessionDisplay(getAgentDir(), realSessionId, displaySelection.display, displaySelection.env);
+    }
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
     // in sync so the new cwd is immediately readable via /api/files. Without this,

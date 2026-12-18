@@ -611,6 +611,9 @@ export class PiSpawnHandle extends RpcChildHost {
       cwd?: string;
       model?: { provider: string; id: string };
       env?: Record<string, string>;
+      /** Per-session display env the host resolved before spawn (merged after the
+       *  display-mode snapshot and the persisted session binding). */
+      sessionEnv?: Record<string, string>;
       launchOverride?: LaunchOverride;
       /** Injected by the pi-web core (detachable hosting); absent = plain spawn. */
       agentStarter?: AgentStarterLike;
@@ -679,6 +682,7 @@ export class PiSpawnHandle extends RpcChildHost {
         extId: "aiti-pi-agent",
         envList: spawnEnvList("aiti-pi-agent"),
         sessionId: recordId,
+        sessionEnv: opts.sessionEnv,
       }),
       memberEnv: ov?.env,
       bridge: ov?.bridge,

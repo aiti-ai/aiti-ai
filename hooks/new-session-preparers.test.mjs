@@ -45,3 +45,14 @@ test("a void/undefined return does not intervene in the pipeline", async () => {
   const out = await runNewSessionPreparers([{ id: "v", prepare: async () => {} }], "/repo");
   assert.deepEqual(out, { cwd: "/repo" });
 });
+
+test("request fields merge across preparers; cwd/type stay owned by the pipeline", async () => {
+  const out = await runNewSessionPreparers(
+    [
+      { id: "a", prepare: async () => ({ request: { sessionDisplay: 200, keep: 1 } }) },
+      { id: "b", prepare: async () => ({ cwd: "/wt", request: { sessionDisplay: 201, cwd: "/evil", type: "prompt" } }) },
+    ],
+    "/repo",
+  );
+  assert.deepEqual(out, { cwd: "/wt", request: { sessionDisplay: 201, keep: 1 } });
+});

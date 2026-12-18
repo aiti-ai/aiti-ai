@@ -1,0 +1,44 @@
+/**
+ * Pre-session display choice for the new-session composer picker.
+ *
+ * The picker can render before a session exists, while the binding lives on a
+ * session id. The choice waits here and the newSessionPreparers entry ships it
+ * with the creation request, so the host can apply it before the first process
+ * spawns. Mirrored into sessionStorage so a reload of the new-session page does
+ * not lose the pick; cleared once a session exists.
+ */
+export type PendingDisplay = "default" | "sys" | number;
+
+const KEY = "pi-web:ui-env:pending-session-display";
+
+function valid(value: unknown): value is PendingDisplay {
+  if (value === "default" || value === "sys") return true;
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 65535;
+}
+
+function read(): PendingDisplay | null {
+  try {
+    const raw = sessionStorage.getItem(KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { display?: unknown };
+    return valid(parsed?.display) ? parsed.display : null;
+  } catch {
+    return null; // private mode / corrupt value = no pending choice
+  }
+}
+
+let pending: PendingDisplay | null = read();
+
+export function getPendingDisplay(): PendingDisplay | null {
+  return pending;
+}
+
+export function setPendingDisplay(display: PendingDisplay | null): void {
+  pending = display;
+  try {
+    if (display === null) sessionStorage.removeItem(KEY);
+    else sessionStorage.setItem(KEY, JSON.stringify({ display }));
+  } catch {
+    // storage is best effort; module state still covers this page lifetime
+  }
+}

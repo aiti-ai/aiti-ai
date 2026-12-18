@@ -9,6 +9,7 @@
  * 部署：node tools/deploy.mjs         （自动先构建再整目录同步）
  */
 import { __setCtx } from "./host-shim";
+import { getPendingDisplay } from "./new-session-display";
 import { togglePanelFromToolbar, UiEnvDialog, UiEnvDockFace, SessionDisplayPicker } from "./ui-env-app";
 
 export default function register(ctx: Record<string, unknown>) {
@@ -19,6 +20,18 @@ export default function register(ctx: Record<string, unknown>) {
   registerItems?.("dialogs", [{ id: "ui-env-dialog", render: UiEnvDialog }]);
   // Linux-only per-session display picker; the component renders null on Windows/macOS.
   registerItems?.("composerTools", [{ id: "session-display", render: SessionDisplayPicker }]);
+  // Pre-session display choice: the picker stages it before a session id exists;
+  // this preparer ships it with the creation request so the host applies it to the
+  // very first spawned process (see new-session-display.ts).
+  registerItems?.("newSessionPreparers", [{
+    id: "ui-env-session-display",
+    meta: {
+      prepare: async () => {
+        const display = getPendingDisplay();
+        return display === null ? undefined : { request: { sessionDisplay: display } };
+      },
+    },
+  }]);
   // aiti-float dock v3（P3 批）：右栏可选（保守无 default，open 默认仍浮窗）
   registerItems?.("rightFileDock", [{ id: "panel", render: UiEnvDockFace, meta: { title: "i18n:uiEnv.open" } }]);
   // 懒加载 v2 两段式：声明式条目（无 render）

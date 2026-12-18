@@ -63,6 +63,10 @@ export interface CreateSessionOptions {
   socketPath?: string;
   /** Extra environment for spawned processes (spawn provider). */
   env?: Record<string, string>;
+  /** Per-session display environment resolved by the host before spawn. Backends that
+   *  build their child env through agentSpawnEnv merge it after the display-mode snapshot
+   *  and the persisted session binding, so an explicit picker choice wins at spawn time. */
+  sessionEnv?: Record<string, string>;
 
   // ---- agent process hosting (agent-starter injection) ----
 
