@@ -24,10 +24,11 @@ const EVENT_STREAM_IDLE_GRACE_MS = 30_000;
 const EVENT_STREAM_GRACE_POLL_MS = 600;
 const EVENT_STREAM_READY_TIMEOUT_MS = 60_000;
 const EVENT_STREAM_RECONNECT_DELAY_MS = 1_000;
-const SESSION_LEASE_RENEW_INTERVAL_MS = 30_000;
+/** The lease renewal interval: also the floor between two idle lease replies before a run is settled from them. */
+export const SESSION_LEASE_RENEW_INTERVAL_MS = 30_000;
 // A ready stream silent for two and a half heartbeats is dead (AgentEventConnection reconnects).
 const EVENT_STREAM_STALE_MS = AGENT_EVENT_HEARTBEAT_MS * 2.5;
-type SessionLeaseOutcome = SessionLeaseReply | "unanswered" | null;
+export type SessionLeaseOutcome = SessionLeaseReply | "unanswered" | null;
 
 function sessionLeaseUrl(sid: string): string {
   return apiUrl(`/api/agent/${encodeURIComponent(sid)}/lease`);
@@ -66,6 +67,26 @@ export interface UseSessionEventStreamOptions {
   onReattached: (sid: string) => void;
   /** Registers the debug panel's reader of this page's stream and lease. */
   onDebugSnapshotReaderChange?: (reader: (() => DebugClientSession) | null) => void;
+  // ── Fork extras ────────────────────────────────────────────────────────────
+  // The fork's inline implementation carried these beyond upstream's hook; each
+  // is optional so upstream's interface stays the default shape.
+  /** Any data on the stream (heartbeats included): the fork's channel-alive signal. */
+  onConnectionActivity?: () => void;
+  /** A connection error: the fork's channel-suspicious signal (immediate reconcile). */
+  onConnectionTrouble?: () => void;
+  /** E8 backend liveness from the lease reply (`alive`), null when the session changes. */
+  onSessionAlive?: (alive: boolean | null) => void;
+  /** E8: probe the selected session's liveness once (`GET /api/agent/<id>?light=1`). */
+  probeInitialLiveness?: boolean;
+  /** Lease-reply corrections for a visible renewal, or a hidden one showing no activity. */
+  onLeaseReply?: (reply: SessionLeaseOutcome) => void;
+  /** A hidden lease reply showed activity; the stream reattaches right after. */
+  onLeaseActivity?: (reply: SessionLeaseOutcome) => void;
+  /**
+   * A dropped stream reconnecting reads what it missed (upstream). The fork's
+   * `connected` frame does that instead, so it passes false.
+   */
+  readMissedOnResume?: boolean;
 }
 
 export function useSessionEventStream(options: UseSessionEventStreamOptions) {
@@ -87,6 +108,9 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
   // True while a hidden page has let go of the selected session's idle stream
   // (HTTP/1.1 allows a browser six connections per origin, shared by its tabs).
   const releasedRef = useRef(false);
+  // Fork: connection-pool starvation (lib/conn-guard's `piwe-conn-starve`): the
+  // connection yields while set, so even chat fetches can go out.
+  const connStarvedRef = useRef(false);
   // Moves on each time a released stream is opened again, so the release
   // effect arms its grace anew for a page still hidden.
   const [reattachCount, setReattachCount] = useState(0);
@@ -113,6 +137,19 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
       || (sessionPropIdRef.current === sid && !releasedRef.current)
     )
   ), [agentRunningRef, endedSessionRef, sessionHookMountedRef, sessionIdRef, sessionPropIdRef]);
+  // What the connection asks before each (re)connect: the same, minus the
+  // ended check (the connection keeps that itself) and yielding while the
+  // pool is starved (fork).
+  const shouldMaintainEventStream = useCallback((sid: string) => (
+    sessionHookMountedRef.current
+    && sessionIdRef.current === sid
+    && !connStarvedRef.current
+    && (
+      agentRunningRef.current
+      || graceActiveRef.current
+      || (sessionPropIdRef.current === sid && !releasedRef.current)
+    )
+  ), [agentRunningRef, sessionHookMountedRef, sessionIdRef, sessionPropIdRef]);
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
@@ -123,21 +160,47 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
       ),
       // The wire boundary: the stream's JSON is the server's `AgentWireEvent`.
       onEvent: (event) => callbacksRef.current.onEvent(event),
-      // A dropped stream lost every event sent until it reconnected: a tool's
-      // result, whole assistant messages, a run that settled. Read them as a
-      // released stream that opens again does.
-      onResumed: (sid) => {
-        if (sessionHookMountedRef.current && sessionIdRef.current === sid) callbacksRef.current.onReattached(sid);
-      },
-      shouldMaintain: wantsEventStream,
+      shouldMaintain: shouldMaintainEventStream,
       readinessTimeoutMs: EVENT_STREAM_READY_TIMEOUT_MS,
       reconnectDelayMs: EVENT_STREAM_RECONNECT_DELAY_MS,
       staleAfterMs: EVENT_STREAM_STALE_MS,
+      // Fork callbacks: the session hook keeps the SSE-activity stamps and the
+      // reconcile that reads them, and retries a failed session read on data.
+      onActivity: () => callbacksRef.current.onConnectionActivity?.(),
+      onTrouble: () => callbacksRef.current.onConnectionTrouble?.(),
+      // A dropped stream lost every event sent until it reconnected: a tool's
+      // result, whole assistant messages, a run that settled. Read them as a
+      // released stream that opens again does. Fork: the connected frame does it.
+      onResumed: (sid) => {
+        if (callbacksRef.current.readMissedOnResume === false) return;
+        if (sessionHookMountedRef.current && sessionIdRef.current === sid) callbacksRef.current.onReattached(sid);
+      },
       onUnexpectedError: (error) => {
         console.error("Failed to maintain the agent event stream:", error);
       },
     });
   }
+
+  // Fork: connection-pool starvation yield (anti-deadlock, lib/conn-guard): in a
+  // starved scenario long-lived connections exhaust the browser's same-host
+  // sockets and even chat fetches cannot go out — so proactively drop this SSE to
+  // yield (the starved gate in shouldMaintain also blocks reconnection), and
+  // maintain() rebuilds it after recovery. Event-driven, zero polling.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handler = (ev: Event) => {
+      const starved = Boolean((ev as CustomEvent<{ starved?: boolean }>).detail?.starved);
+      connStarvedRef.current = starved;
+      if (starved) {
+        eventConnectionRef.current?.close();
+      } else {
+        const sid = sessionIdRef.current;
+        if (sid) eventConnectionRef.current?.maintain(sid);
+      }
+    };
+    window.addEventListener("piwe-conn-starve", handler);
+    return () => window.removeEventListener("piwe-conn-starve", handler);
+  }, [sessionIdRef]);
 
   const cancelEventStreamGrace = useCallback(() => {
     graceGenerationRef.current += 1;
@@ -261,11 +324,17 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
       let result: SessionLeaseOutcome = null;
       const startedAt = Date.now();
       leaseDebugRef.current.inFlightSince = startedAt;
+      // Fork: the renewal effect also stamps this; a request started elsewhere (hidden release check) refreshes it.
+      leaseDebugRef.current.renewStartedAt = startedAt;
       leaseDebugRef.current.requests += 1;
       try {
         const response = await fetch(sessionLeaseUrl(sid), { method: "POST", cache: "no-store", signal: controller.signal });
         httpStatus = response.status;
         result = response.ok ? await response.json() as SessionLeaseReply : null;
+        // Fork E8: the reply carries backend liveness; no extra request.
+        if (result && typeof result.alive === "boolean" && leaseRequestRef.current === request) {
+          callbacksRef.current.onSessionAlive?.(result.alive);
+        }
         return result;
       } catch (error) {
         // Timed out (queued behind open streams) or no network. A body that is no
@@ -380,6 +449,31 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
     callbacksRef.current.onReattached(sid);
   }, [endedSessionRef, maintainEventsConnected, sessionHookMountedRef, sessionIdRef, sessionPropIdRef]);
 
+  // Fork E8 initial liveness: a session switch/URL restore changes the outward id
+  // (uuid → composite), and the first lease may be 30 s away. The lightweight
+  // agent-state GET already answers `alive`; use it so the cold veil appears
+  // immediately instead of only after the first lease tick.
+  useEffect(() => {
+    const sid = selectedSessionId;
+    if (!sid || !callbacksRef.current.probeInitialLiveness) return;
+    const controller = new AbortController();
+    void fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}?light=1`), { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() as Promise<{ alive?: boolean }> : null))
+      .then((d) => {
+        if (!controller.signal.aborted && sessionIdRef.current === sid && typeof d?.alive === "boolean") {
+          callbacksRef.current.onSessionAlive?.(d.alive);
+          // rpc-ui-bridge: backend-handle sessions (spawn/attach) can be running a
+          // tool parked on a component UI while the file-history detail carries no
+          // agentState at all — the liveness probe is the only signal that the
+          // session is alive, so engage the event stream here (the stream replays
+          // pending extension-ui frames on connect).
+          if (d.alive) void eventConnectionRef.current?.ensureConnected(sid).catch(() => {});
+        }
+      })
+      .catch(() => { /* lease tick will supply it */ });
+    return () => controller.abort();
+  }, [selectedSessionId, sessionIdRef]);
+
   // The page keeps its selected session alive with a lease renewal every
   // SESSION_LEASE_RENEW_INTERVAL_MS, each one resetting the session's idle
   // countdown, whether or not it holds the event stream: a hidden page lets go
@@ -388,15 +482,29 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
   // reads each reply and opens the stream again as soon as something is under
   // way (sessionLeaseShowsActivity()); one that comes back opens it at once. A
   // dead stream is the connection's heartbeat watchdog's to notice.
+  // Fork: each reply also feeds the lease-reply corrections, and a return to the
+  // foreground evaluates a half-dead stream at once (checkStaleNow).
   useEffect(() => {
     const sid = selectedSessionId;
     if (!sid) return;
+    callbacksRef.current.onSessionAlive?.(null); // new session: liveness unknown until its first lease reply
     let disposed = false;
     const leaseDebug = leaseDebugRef.current;
     const renew = async () => {
       const reply = await requestLease(sid);
-      if (disposed || document.visibilityState !== "hidden") return;
-      if (sessionLeaseShowsActivity(reply)) reattachEventStream(sid, "activity");
+      if (disposed) return;
+      if (document.visibilityState === "hidden") {
+        // A released page whose lease reply shows anything under way reopens the stream at once.
+        if (sessionLeaseShowsActivity(reply)) {
+          callbacksRef.current.onLeaseActivity?.(reply);
+          reattachEventStream(sid, "activity");
+        } else {
+          // Hidden too: a run that ended while backgrounded settles from the reply.
+          callbacksRef.current.onLeaseReply?.(reply);
+        }
+        return;
+      }
+      callbacksRef.current.onLeaseReply?.(reply);
     };
     void renew();
     const interval = setInterval(() => void renew(), SESSION_LEASE_RENEW_INTERVAL_MS);
@@ -404,6 +512,10 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") return;
       reattachEventStream(sid, "visible");
+      // A half-dead stream (readyState OPEN, frozen while backgrounded) is judged and
+      // reconnected right away instead of waiting for the heartbeat watchdog's next
+      // tick (up to 75s away). Same criteria as the watchdog; no-op when healthy.
+      eventConnectionRef.current?.checkStaleNow();
       // A frozen background page renewed nothing; coming back renews at once.
       void renew();
     };

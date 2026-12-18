@@ -4,6 +4,8 @@ import test from "node:test";
 
 const jitiSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 const source = await jitiSource(new URL("./useAgentSession.ts", import.meta.url));
+// The event-stream/lease/grace orchestration lives in useSessionEventStream: its pins follow it there.
+const streamSource = await jitiSource(new URL("./useSessionEventStream.ts", import.meta.url));
 const chatWindowSource = await jitiSource(new URL("../components/ChatWindow.tsx", import.meta.url));
 const phaseLabelSource = await jitiSource(new URL("../lib/chat-phase-label.ts", import.meta.url));
 const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", import.meta.url));
@@ -17,9 +19,13 @@ test("keeps the session event stream open through the idle grace window", () => 
     source.indexOf("const finishPromptWithoutStream"),
     source.indexOf("const waitForPromptSettlement"),
   );
-  const graceSource = source.slice(
-    source.indexOf("const scheduleEventStreamClose"),
-    source.indexOf("const finishPromptWithoutStream"),
+  const graceSource = streamSource.slice(
+    streamSource.indexOf("const scheduleEventStreamClose"),
+    streamSource.indexOf("const withSessionStartStream"),
+  );
+  const graceCheckSource = source.slice(
+    source.indexOf("checkGraceEnd: async"),
+    source.indexOf("onLeaseActivity:"),
   );
   const agentEndSource = source.slice(
     source.indexOf('case "agent_end"'),
@@ -42,12 +48,12 @@ test("keeps the session event stream open through the idle grace window", () => 
     source.indexOf("  const executeBash = useCallback"),
   );
 
-  assert.match(source, /const EVENT_STREAM_IDLE_GRACE_MS = 30_000/);
-  assert.match(graceSource, /setTimeout\(\(\) => void checkServerIdle\(\), EVENT_STREAM_IDLE_GRACE_MS\)/);
+  assert.match(streamSource, /const EVENT_STREAM_IDLE_GRACE_MS = 30_000/);
+  assert.match(graceSource, /checkAfter\(EVENT_STREAM_IDLE_GRACE_MS\)/);
   // The idle probe may go through apiUrl() (basePath support) or be a bare fetch.
   // 合并适配：status 读取统一走 agentStatusUrl()（?systemPrompt=0，上游 #1302 + basePath 包装）。
-  assert.match(graceSource, /fetch\(agentStatusUrl\(sid\)\)/);
-  // 合并适配：closeEvents 现在带 close 原因参数（上游 debug 快照记账）。
+  // 2026-12-18: the grace decision callback stays in useAgentSession (checkGraceEnd); the scheduling is in the hook.
+  assert.match(graceCheckSource, /fetch\(agentStatusUrl\(sid\)\)/);
   assert.match(graceSource, /closeEvents\(/);
   assert.match(finishSource, /scheduleEventStreamClose\(sid\)/);
   assert.doesNotMatch(finishSource, /closeEvents\(/);
@@ -228,7 +234,7 @@ test("only the session-mount load probes disk for external appends", () => {
   );
   assert.match(loadSessionSource, /options\?: \{ force\?: boolean; fresh\?: boolean \}/);
   assert.match(loadSessionSource, /if \(options\?\.force\) params\.set\("force", "1"\)/);
-  assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?eventConnectionRef\.current\?\.close\(\)[\s\S]*?maintain\(sid\)/);
+  assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?closeEvents\("rebuilt"\)[\s\S]*?maintainEventsConnected\(sid\)/);
   // 合并适配（上游 v0.21.0 useLayoutEffect 预绘制恢复）：缓存命中与否由 restoredFromCacheRef
   // 记载（layout effect 种子），mount 据此决定是否强探磁盘。
   assert.match(mountSource, /loadSession\(session\.id, !restoredFromCacheRef\.current, true, \{ force: true \}\)/);
@@ -465,17 +471,18 @@ test("post-accept prompt errors do not duplicate the user submission", () => {
 });
 
 test("delegates event stream readiness and hides an empty agent phase", () => {
-  const ensureSource = source.slice(
-    source.indexOf("const ensureEventsConnected"),
-    source.indexOf("const respondToExtensionUi"),
+  const ensureSource = streamSource.slice(
+    streamSource.indexOf("const ensureEventsConnected"),
+    streamSource.indexOf("const maintainEventsConnected"),
   );
 
   // SSE reuse now lives in AgentEventConnection (lib/agent-event-connection.ts,
   // covered by its own tests); the hook delegates via ensureEventsConnected.
-  assert.match(source, /new AgentEventConnection\(\{/);
-  assert.match(source, /shouldMaintain: \(sid\)[\s\S]*?sessionIdRef\.current === sid/);
+  assert.match(streamSource, /new AgentEventConnection\(\{/);
+  assert.match(streamSource, /shouldMaintain: shouldMaintainEventStream/);
+  assert.match(streamSource, /sessionIdRef\.current === sid/);
   assert.match(ensureSource, /eventConnectionRef\.current!\.ensureConnected\(sid\)/);
-  assert.match(ensureSource, /eventConnectionRef\.current!\.maintain\(sid\)/);
+  assert.match(streamSource, /eventConnectionRef\.current!\.maintain\(sid\)/);
   // 合并适配：上游把 isCompacting 并进同一占位（agentPhase || isCompacting）；
   // fork 另加 settling（agent_end 后未 settle 的“收尾中”非旋转芯片）。
   assert.match(chatWindowSource, /agentRunning && !hasStreamingContent && \(agentPhase \|\| isCompacting \|\| settling\)/);
@@ -483,8 +490,8 @@ test("delegates event stream readiness and hides an empty agent phase", () => {
 });
 
 test("uses one absolute agent-readiness deadline instead of a five-second transport deadline", () => {
-  assert.match(source, /EVENT_STREAM_READY_TIMEOUT_MS = 60_000/);
-  assert.doesNotMatch(source, /EVENT_STREAM_OPEN_TIMEOUT_MS/);
+  assert.match(streamSource, /EVENT_STREAM_READY_TIMEOUT_MS = 60_000/);
+  assert.doesNotMatch(streamSource, /EVENT_STREAM_OPEN_TIMEOUT_MS/);
 });
 
 test("uses server pagination state instead of guessing from rendered rows", () => {
@@ -511,23 +518,23 @@ test("uses server pagination state instead of guessing from rendered rows", () =
 test("keeps the selected session warm while idle and renews its lease", () => {
   assert.match(source, /sessionRunning\?: boolean/);
   assert.match(
-    source,
-    /const sid = session\?\.id;[\s\S]*?if \(!sid\) return;[\s\S]*?maintainEventsConnected\(sid\)/,
+    streamSource,
+    /const sid = selectedSessionId;[\s\S]*?if \(!sid\) return;[\s\S]*?maintainEventsConnected\(sid\)/,
   );
-  assert.match(source, /sessionPropIdRef\.current === sid/);
-  assert.match(source, /SESSION_LEASE_RENEW_INTERVAL_MS = 30_000/);
+  assert.match(streamSource, /sessionPropIdRef\.current === sid/);
+  assert.match(streamSource, /SESSION_LEASE_RENEW_INTERVAL_MS = 30_000/);
   // 合并适配：lease URL 提为 sessionLeaseUrl()（holder 语义，上游 #1283）。
-  assert.match(source, /fetch\(sessionLeaseUrl\(sid\)/);
+  assert.match(streamSource, /fetch\(sessionLeaseUrl\(sid\)/);
   // 合并适配：续约循环复用上游单飞 requestLease，且带完整上游语义——
   // 隐藏期 renew 时有活动即重开流（sessionLeaseShowsActivity → reattach）、
   // visible 回来立即 reattach + renew（上游 #1283 的重连一半）。
-  assert.match(source, /const renew = async \(\) => \{[\s\S]*?requestLease\(sid\)[\s\S]*?sessionLeaseShowsActivity\(reply\)[\s\S]*?reattachEventStreamRef\.current\(sid, "activity"\)/);
-  assert.match(source, /setInterval\(\(\) => void renew\(\), SESSION_LEASE_RENEW_INTERVAL_MS\)/);
-  assert.match(source, /if \(document\.visibilityState !== "visible"\) return;\s*reattachEventStreamRef\.current\(sid, "visible"\);/);
-  assert.doesNotMatch(source, /renewed === 0/);
-  assert.match(source, /if \(sessionPropIdRef\.current === sid\) \{[\s\S]*?cancelEventStreamGrace\(\);[\s\S]*?return;/);
-  assert.match(source, /maintainEventsConnected\(sid\)/);
-  assert.doesNotMatch(source, /void connectEvents\(/);
+  assert.match(streamSource, /const renew = async \(\) => \{[\s\S]*?requestLease\(sid\)[\s\S]*?sessionLeaseShowsActivity\(reply\)[\s\S]*?reattachEventStream\(sid, "activity"\)/);
+  assert.match(streamSource, /setInterval\(\(\) => void renew\(\), SESSION_LEASE_RENEW_INTERVAL_MS\)/);
+  assert.match(streamSource, /if \(document\.visibilityState !== "visible"\) return;\s*reattachEventStream\(sid, "visible"\);/);
+  assert.doesNotMatch(streamSource, /renewed === 0/);
+  assert.match(streamSource, /cancelEventStreamGrace\(\);\s*if \(sessionPropIdRef\.current === sid\) return;/);
+  assert.match(streamSource, /maintainEventsConnected\(sid\)/);
+  assert.doesNotMatch(streamSource, /void connectEvents\(/);
   assert.match(chatWindowSource, /sessionRunning\?: boolean/);
   assert.match(chatWindowSource, /session, sessionRunning, newSessionCwd/);
   assert.match(appShellSource, /runningSessionIds\.has\(selectedSession\.id\)/);
@@ -541,11 +548,12 @@ test("opens the selected session's event stream even when Strict Mode re-runs ef
   // warm-session effect. That effect must therefore re-assert the ref itself
   // or shouldMaintain() refuses to open the stream on mount and on every
   // switch back to a running session.
-  const warmSource = source.slice(
-    source.indexOf("  // Keep the selected session warm even while its agent is idle."),
-    source.indexOf("    const renewLease = async () => {"),
+  // Keep the selected session warm even while its agent is idle.
+  const warmSource = streamSource.slice(
+    streamSource.indexOf("  // Keep the selected session's stream open even while its agent is idle."),
+    streamSource.indexOf("  // A session left mid-run"),
   );
-  assert.match(warmSource, /sessionHookMountedRef\.current = true;\s*(eventStreamReleasedRef\.current = false;\s*)?maintainEventsConnected\(sid\);/);
+  assert.match(warmSource, /sessionHookMountedRef\.current = true;\s*(releasedRef\.current = false;\s*)?maintainEventsConnected\(sid\);/);
   assert.ok(
     warmSource.indexOf("sessionHookMountedRef.current = true;")
       < warmSource.indexOf("maintainEventsConnected(sid);"),
@@ -1127,8 +1135,8 @@ test("run elapsed badge recovers its start from the last prompt after page reope
   assert.match(connectedSource, /adoptRunStartedAt\(undefined, \{ soft: true \}\)/);
   assert.doesNotMatch(connectedSource, /runStartedAtRef\.current \?\?= Date\.now\(\)/);
   const graceSource = source.slice(
-    source.indexOf("const checkServerIdle"),
-    source.indexOf("const finishPromptWithoutStream"),
+    source.indexOf("checkGraceEnd: async"),
+    source.indexOf("onLeaseActivity:"),
   );
   assert.match(graceSource, /adoptRunStartedAt\(/);
   assert.doesNotMatch(graceSource, /runStartedAtRef\.current \?\?= Date\.now\(\)/);
@@ -1360,9 +1368,9 @@ test("manual refresh cuts the stale SSE stream, reloads with ?fresh=1 and reconn
     source.indexOf("const reloadCurrentSession = useCallback"),
     source.indexOf("const loadContext = useCallback"),
   );
-  assert.match(reloadSource, /eventConnectionRef\.current\?\.close\(\);/);
+  assert.match(reloadSource, /closeEvents\(\);/);
   assert.match(reloadSource, /await loadSession\(sid, false, true, \{ fresh: true \}\);/);
-  assert.match(reloadSource, /eventConnectionRef\.current\?\.maintain\(sid\);/);
+  assert.match(reloadSource, /maintainEventsConnected\(sid\);/);
 });
 
 test("queued continuation after stop never sticks on \"stopping\": aborting moves into the hook and resets on current-turn settlement", () => {

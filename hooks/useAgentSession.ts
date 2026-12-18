@@ -56,18 +56,15 @@ import { carryMessageKeys, messageRenderKeys, withLiveUserEntryId, type Delivere
 import { createIdleMessageReads, entriesAfter } from "@/lib/idle-message-read";
 import { isHiddenCustomMessage } from "@/lib/message-display";
 import {
-  AgentEventConnection,
-  canReleaseHiddenEventStream,
-  SESSION_LEASE_TIMEOUT_MS,
-  sessionLeaseShowsActivity,
-  type SessionLeaseReply,
-} from "@/lib/agent-event-connection";
-import { HIDDEN_PAGE_GRACE_MS } from "@/hooks/usePageHidden";
-import type { DebugClientLease, DebugClientSession, DebugEventConnectionSnapshot, DebugStreamCloseReason } from "@/lib/debug-types";
-import { pageId, peekPageId, trackEventSource } from "@/lib/page-debug";
+  SESSION_LEASE_RENEW_INTERVAL_MS,
+  useSessionEventStream,
+  type SessionLeaseOutcome,
+} from "@/hooks/useSessionEventStream";
+import type { DebugClientSession } from "@/lib/debug-types";
+import { peekPageId } from "@/lib/page-debug";
 import type { Translate } from "@/lib/i18n/types";
 import type { AgentWireEvent } from "@/lib/agent-events";
-import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent, toolResultFromExecutionEnd } from "@/lib/agent-event-wire";
+import { isNestedToolExecutionEvent, isSystemMessageEvent, toolResultFromExecutionEnd } from "@/lib/agent-event-wire";
 import { runStatePhase, type RunningToolInfo } from "@/lib/chat-phase-label";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
@@ -547,7 +544,6 @@ function setPendingHistoryEdit(sessionId: string, entryId: string | null): void 
 const PROMPT_SETTLE_INITIAL_DELAY_MS = 800;
 const PROMPT_SETTLE_POLL_MS = 600;
 const PROMPT_SETTLE_MAX_MS = 20_000;
-const EVENT_STREAM_IDLE_GRACE_MS = 30_000;
 const AGENT_STATE_RECONCILE_MS = 15_000; // Reconciliation fallback while running: foreground ticks only (background tabs reconcile on visibility/online return)
 // While the SSE channel is active (business events + perceivable 30s heartbeats), defer real state reconciliation
 // until this silence threshold — agent_end and friends arrive over the SSE primary channel and polling only
@@ -555,20 +551,11 @@ const AGENT_STATE_RECONCILE_MS = 15_000; // Reconciliation fallback while runnin
 // automatically returns to the AGENT_STATE_RECONCILE_MS baseline, with no switch required.
 const SSE_ACTIVITY_IDLE_RECONCILE_MS = 120_000;
 const BASH_STATE_RECONCILE_MS = 1_000;
-const EVENT_STREAM_READY_TIMEOUT_MS = 60_000;
-const EVENT_STREAM_RECONNECT_DELAY_MS = 1_000;
-const SESSION_LEASE_RENEW_INTERVAL_MS = 30_000;
 // One silent retry for a session read that died on a transport error (instance restarting).
 // The error page itself waits longer than this (SESSION_LOAD_ERROR_GRACE_MS in ChatWindow).
 const SESSION_LOAD_RETRY_DELAY_MS = 3_000;
-// A ready stream silent for two and a half heartbeats is dead (AgentEventConnection reconnects).
-const EVENT_STREAM_STALE_MS = AGENT_EVENT_HEARTBEAT_MS * 2.5;
-type SessionLeaseOutcome = SessionLeaseReply | "unanswered" | null;
 // This page's id, the `?holder=` of its event streams: lib/page-debug.ts.
 export { peekPageId };
-function sessionLeaseUrl(sid: string): string {
-  return apiUrl(`/api/agent/${encodeURIComponent(sid)}/lease`);
-}
 // Retry temporary model-list failures without requiring a page refresh.
 const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 // A session's startup issues come with every stream it opens (lib/rpc-manager.ts): this page
@@ -1055,7 +1042,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setPendingRecovery([]);
   }, [capabilitySessionId]);
 
-  const eventConnectionRef = useRef<AgentEventConnection | null>(null);
   /** Latest load error (mirror of the `error` state), read from callbacks that must not
    *  depend on render scope: the SSE onActivity hook and the recovery event listeners. */
   const sessionLoadErrorRef = useRef<string | null>(null);
@@ -1068,19 +1054,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** One silent delayed retry per outage: a retry that fails again with a different message
    *  (502 → 504) must not arm another timer — that would poll. Disarmed once the read succeeds. */
   const sessionLoadDelayedRetryArmedRef = useRef(false);
-  /** Mirror of the connection-pool starvation state (anti-deadlock): the yield gate inside shouldMaintain; see the piwe-conn-starve listener */
-  const connStarvedRef = useRef(false);
-  const eventStreamGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const eventStreamGraceGenerationRef = useRef(0);
-  const eventStreamGraceActiveRef = useRef(false);
-  // True while a hidden page has let go of the selected session's idle stream
-  // (HTTP/1.1 allows a browser six connections per origin, shared by its tabs).
-  const eventStreamReleasedRef = useRef(false);
-  // Moves on each time a released stream is opened again, so the release
-  // effect arms its grace anew for a page still hidden.
-  const [eventStreamReattachCount, setEventStreamReattachCount] = useState(0);
-  // The lease request in flight: the renewal tick and the release check share it.
-  const leaseRequestRef = useRef<{ sid: string; promise: Promise<SessionLeaseOutcome> } | null>(null);
   // E8: backend liveness from the 30s lease reply. null = unknown (no reply yet).
   // Drives the cold-session start veil; no extra request is introduced here.
   const [sessionAlive, setSessionAlive] = useState<boolean | null>(null);
@@ -1088,27 +1061,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // dormant without waiting for a re-render.
   const sessionAliveRef = useRef<boolean | null>(null);
   sessionAliveRef.current = sessionAlive;
-  const reattachEventStreamRef = useRef<(sid: string, reason: "visible" | "activity") => void>(() => {});
   // Lease-reply corrections (fork): repairs a half-dead stream's phase from the reply's
   // runningTools, and settles a run the server says is over but whose agent_settled
   // frame was lost to an SSE drop (replays carry no settled frame — observed live on
   // an ACP session: tool ran, stream blinked, and "Waiting for model" pinned forever).
-  // Assigned after settleUiStage below; the lease-renewal effect reads it through the
-  // ref (same pattern as reattachEventStreamRef).
+  // Passed to useSessionEventStream as onLeaseReply; the hook reads it through the
+  // options ref (the renewal effect outlives a render).
   const leaseCorrectionsRef = useRef<(reply: SessionLeaseOutcome) => void>(() => {});
   // Consecutive idle-lease tracking for the correction above: one idle reply can be
   // the send window (the prompt POST still in flight), two in a row (≥ one renewal
   // interval apart) cannot — the run would have been accepted and lit running by then.
   const leaseIdleSinceRef = useRef<number | null>(null);
-  // What the debug panel reads (readDebugSnapshot below): written beside the
-  // timers and requests they describe, read by nothing that decides anything.
-  const leaseDebugRef = useRef<Pick<DebugClientLease, "renewStartedAt" | "inFlightSince" | "requests" | "unanswered" | "errors" | "last">>({
-    renewStartedAt: null, inFlightSince: null, requests: 0, unanswered: 0, errors: 0, last: null,
-  });
-  const releaseDebugRef = useRef<{ count: number; lastAt: number | null }>({ count: 0, lastAt: null });
-  const reattachDebugRef = useRef<DebugClientSession["reattached"]>({ count: 0, lastAt: null, lastReason: null });
-  const hiddenReleaseDueAtRef = useRef<number | null>(null);
-  const eventStreamGraceDueAtRef = useRef<number | null>(null);
   const isCompactingRef = useRef(false);
   const extensionUiCountRef = useRef(0);
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
@@ -1324,69 +1287,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   earlierTurnCountRef.current = earlierTurnCount;
   isCompactingRef.current = isCompacting;
   extensionUiCountRef.current = extensionDialogs.length + extensionCustomUis.length;
-
-  // Whether the page wants the stream of `sid` open: the connection asks it
-  // before each (re)connect, the debug reader to show it.
-  const wantsEventStream = useCallback((sid: string) => (
-    sessionHookMountedRef.current
-    && endedSessionRef.current !== sid
-    && sessionIdRef.current === sid
-    && (
-      agentRunningRef.current
-      || eventStreamGraceActiveRef.current
-      || (sessionPropIdRef.current === sid && !eventStreamReleasedRef.current)
-    )
-  ), []);
-
-  if (!eventConnectionRef.current) {
-    eventConnectionRef.current = new AgentEventConnection({
-      createSource: (sid) => trackEventSource(
-        "agent",
-        new EventSource(apiUrl(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}`)),
-        sid,
-      ),
-      onEvent: (event) => handleAgentEventRef.current?.(event as AgentEvent),
-      shouldMaintain: (sid) => (
-        sessionHookMountedRef.current
-        && sessionIdRef.current === sid
-        && !connStarvedRef.current
-        && (
-          agentRunningRef.current
-          || eventStreamGraceActiveRef.current
-          || (sessionPropIdRef.current === sid && !eventStreamReleasedRef.current)
-        )
-      ),
-      readinessTimeoutMs: EVENT_STREAM_READY_TIMEOUT_MS,
-      reconnectDelayMs: EVENT_STREAM_RECONNECT_DELAY_MS,
-      // Callbacks below fire on SSE events only (never during render) — Date.now() is safe;
-      // the compiler's purity pass flags closures built inside useMemo conservatively.
-      onActivity: () => {
-        // eslint-disable-next-line react-hooks/purity -- SSE event callback, never render
-        lastSseActivityRef.current = Date.now();
-        // Backend-alive signal (any event, heartbeats included): when a session read is
-        // stuck on a transport failure, the SSE stream delivering data again IS the
-        // recovery signal — retry the read now (event-driven, zero polling).
-        sessionLoadAutoRetryRef.current?.();
-      },
-      onTrouble: () => {
-        // Connection error: the dropped-events window is open and reconciliation should happen ASAP, but the
-        // disconnect retry loop fires this callback repeatedly — throttle immediate reconciliation to at least one
-        // baseline interval apart, with the 15s tick as the backstop; zeroing the activity stamp returns later
-        // ticks to the short-interval baseline. reconcile returns on its own when the agent is not running.
-        lastSseActivityRef.current = 0;
-        // eslint-disable-next-line react-hooks/purity
-        const now = Date.now();
-        if (now - lastReconcileAtRef.current >= AGENT_STATE_RECONCILE_MS) {
-          lastReconcileAtRef.current = now;
-          reconcileNowRef.current?.();
-        }
-      },
-      staleAfterMs: EVENT_STREAM_STALE_MS,
-      onUnexpectedError: (error) => {
-        console.error("Failed to maintain the agent event stream:", error);
-      },
-    });
-  }
 
   const setToolPresetState = opts.setToolPreset ?? setToolPreset;
   const existingSessionId = session?.id;
@@ -1865,8 +1765,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (readSnapshot) setSessionViewSnapshot(readSnapshot);
       if (d.wrapperRebuilt) {
         // Inline connection calls (fork): the wrappers are declared below loadSession.
-        eventConnectionRef.current?.close("rebuilt");
-        eventConnectionRef.current?.maintain(sid);
+        closeEvents("rebuilt");
+        maintainEventsConnected(sid);
       }
 
       messagesLoaded = true;
@@ -1966,12 +1866,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const reloadCurrentSession = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (!sid) return;
-    eventConnectionRef.current?.close();
+    closeEvents();
     try {
       await loadSession(sid, false, true, { fresh: true });
     } finally {
       // Silently skipped when shouldMaintain is false (starvation yield / not the current session), matching the existing maintenance semantics
-      eventConnectionRef.current?.maintain(sid);
+      maintainEventsConnected(sid);
     }
   }, [loadSession]);
 
@@ -2254,28 +2154,115 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     replaceSlashCommands([]);
   }, [replaceSlashCommands]);
 
-  // An extension's session_start may wait on a dialog, which only the event stream shows (#1678),
-  // and get_commands waits for session_start. A fresh composer has no stream (a prompt and a `!`
-  // command open one themselves), so it holds one while the request is out, and lets go of it
-  // after, as before, unless something in the page still needs it. A selected session keeps its own.
-  const withSessionStartStream = useCallback(async <T,>(sid: string, request: () => Promise<T>): Promise<T> => {
-    const fresh = sessionPropIdRef.current === null && sessionHookMountedRef.current;
-    if (fresh) void eventConnectionRef.current?.ensureConnected(sid).catch(() => {});
-    try {
-      return await request();
-    } finally {
-      if (
-        fresh
-        && sessionPropIdRef.current === null
-        && sessionIdRef.current === sid
-        && extensionUiCountRef.current === 0
-        && !agentRunningRef.current
-        && !bashRunningRef.current
-      ) {
-        eventConnectionRef.current?.close("grace_end");
+  // The page's event stream, the lease that keeps the session alive and the grace
+  // that holds a left session's stream: all owned by useSessionEventStream. What
+  // touches run state stays here as callbacks (the end of a grace, a reattach, the
+  // SSE-activity stamps, lease-reply corrections).
+  // [fork fix] Only blocking dialogs (select/confirm/input/editor cards the user
+  // must see) hold the stream. Upstream also counts extensionCustomUis, but in
+  // the fork's extension ecosystem those are long-lived slot renders (debug
+  // bridges, picker panels) that never close — counting them suppressed the
+  // release permanently, reinstating the very connection-pool exhaustion #1283
+  // fixes. Nothing is lost by letting go: on reattach the server replays its
+  // pending UI requests and the client re-syncs via pendingExtensionUiIds.
+  const eventStreamIdle = !agentRunning && !bashRunning && !isCompacting
+    && extensionDialogs.length === 0;
+  const {
+    ensureEventsConnected,
+    maintainEventsConnected,
+    closeEvents,
+    cancelEventStreamGrace,
+    scheduleEventStreamClose,
+    withSessionStartStream,
+  } = useSessionEventStream({
+    selectedSessionId: session?.id,
+    idle: eventStreamIdle,
+    sessionIdRef,
+    sessionPropIdRef,
+    endedSessionRef,
+    sessionHookMountedRef,
+    agentRunningRef,
+    bashRunningRef,
+    isCompactingRef,
+    extensionUiCountRef,
+    onEvent: (event) => handleAgentEventRef.current?.(event as AgentEvent),
+    // The end of a left session's grace reads the server's state and shows a run it
+    // finds. "keep" keeps the stream, "poll" checks again, "close" lets it go; a throw
+    // does the same as "poll" (state cannot be verified, keep the stream alive).
+    checkGraceEnd: async (sid, isCurrent) => {
+      const res = await fetch(agentStatusUrl(sid));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
+      if (!isCurrent()) return "poll";
+
+      const state = data.state;
+      syncLiveModel(state);
+      const promptActive = Boolean(data.running && state && (state.isStreaming || state.isPromptRunning));
+      if (promptActive) {
+        sdkAgentActiveRef.current = Boolean(state?.isStreaming);
+        rpcPromptPendingRef.current = Boolean(state?.isPromptRunning);
+        agentRunningRef.current = true;
+        adoptRunStartedAt(state?.runStartedAt);
+        setAgentRunning(true);
+        setAgentPhase((prev) => runStatePhase(prev, Boolean(state?.isStreaming), state?.runningTools));
+        return "keep";
       }
-    }
-  }, []);
+
+      if (data.running && state?.isCompacting) {
+        setIsCompacting(true);
+        // Compaction is busy too: keep/restore the running display during the guard
+        // (a manual compact aborted the run first and agent_settled already settled it).
+        agentRunningRef.current = true;
+        setAgentRunning(true);
+        setAgentPhase({ kind: "compacting" });
+        return "poll";
+      }
+
+      return "close";
+    },
+    // A released stream opened again (a visible page or a lease reply showing activity):
+    // read what it missed, shown as the mount shows it. `connected` resumes a streaming run
+    // and replays pending extension dialogs, so their completion and attention notifications
+    // reach the page as if it had never let go. Nothing is resent.
+    onReattached: (sid) => {
+      void loadSession(sid, false, true).then((load) => {
+        if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
+        const agentState = load.status === "loaded" ? load.agentState : null;
+        applyLoadedAgentState(sid, agentState);
+        // A run that settled while the stream was down sent its end to nobody:
+        // confirm with a fresh status read, then settle it as a missed end would.
+        const live = agentState?.running && (agentState.state?.isStreaming || agentState.state?.isPromptRunning);
+        if (load.status === "loaded" && !live && agentRunningRef.current) void waitForPromptSettlement(sid, promptRunIdRef.current);
+      });
+    },
+    onDebugSnapshotReaderChange,
+    // Fork: SSE activity (heartbeats included) refreshes the activity stamp and
+    // retries a session read stuck on a transport failure; a connection error
+    // zeroes the stamp and reconciles immediately (throttled).
+    onConnectionActivity: () => {
+      // eslint-disable-next-line react-hooks/purity -- SSE event callback, never render
+      lastSseActivityRef.current = Date.now();
+      sessionLoadAutoRetryRef.current?.();
+    },
+    onConnectionTrouble: () => {
+      lastSseActivityRef.current = 0;
+      // eslint-disable-next-line react-hooks/purity
+      const now = Date.now();
+      if (now - lastReconcileAtRef.current >= AGENT_STATE_RECONCILE_MS) {
+        lastReconcileAtRef.current = now;
+        reconcileNowRef.current?.();
+      }
+    },
+    // Fork E8: the lease reply carries backend liveness, and the selected
+    // session's first liveness comes from a light probe.
+    onSessionAlive: setSessionAlive,
+    probeInitialLiveness: true,
+    onLeaseReply: (reply) => leaseCorrectionsRef.current(reply),
+    onLeaseActivity: () => { leaseIdleSinceRef.current = null; },
+    // Fork: a dropped stream reconnecting reads what it missed through the
+    // `connected` frame handler, so no second session read here.
+    readMissedOnResume: false,
+  });
 
   // Null when get_commands failed, which an empty list (a Chat-only session's) must not be mistaken for.
   const requestSlashCommands = useCallback((): Promise<SlashCommandInfo[] | null> => {
@@ -2333,280 +2320,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const loaded = await (pending ?? requestSlashCommands()).catch(() => null);
     return loaded ?? (known.length > 0 ? known : null);
   }, [requestSlashCommands]);
-
-  const cancelEventStreamGrace = useCallback(() => {
-    eventStreamGraceGenerationRef.current += 1;
-    eventStreamGraceActiveRef.current = false;
-    eventStreamGraceDueAtRef.current = null;
-    if (eventStreamGraceTimerRef.current) {
-      clearTimeout(eventStreamGraceTimerRef.current);
-      eventStreamGraceTimerRef.current = null;
-    }
-  }, []);
-
-  // `reason` only labels the close for the debug panel.
-  const closeEvents = useCallback((reason?: DebugStreamCloseReason) => {
-    eventConnectionRef.current?.close(reason);
-  }, []);
-
-  const ensureEventsConnected = useCallback((sid: string) => (
-    eventConnectionRef.current!.ensureConnected(sid)
-  ), []);
-
-  const maintainEventsConnected = useCallback((sid: string) => {
-    eventConnectionRef.current!.maintain(sid);
-  }, []);
-
-  // Connection-pool starvation yield (anti-deadlock, lib/conn-guard): in a starved scenario long-lived connections
-  // exhaust the browser's same-host sockets and even chat fetches cannot go out — so proactively drop this SSE to
-  // yield (the starved gate in shouldMaintain also blocks reconnection), and maintain() rebuilds it after recovery.
-  // Uses the window "piwe-conn-starve" broadcast protocol (same channel as the running broker / bridge client).
-  // Event-driven, zero polling.
-  useEffect(() => {
-    const handler = (ev: Event) => {
-      const starved = Boolean((ev as CustomEvent<{ starved?: boolean }>).detail?.starved);
-      connStarvedRef.current = starved;
-      if (starved) {
-        eventConnectionRef.current?.close();
-      } else {
-        const sid = sessionIdRef.current;
-        if (sid) eventConnectionRef.current?.maintain(sid);
-      }
-    };
-    window.addEventListener("piwe-conn-starve", handler);
-    return () => window.removeEventListener("piwe-conn-starve", handler);
-  }, []);
-
-  // A different browser can start this session after it was opened here.
-  // The sidebar's lightweight running-state poll gives us a cheap signal to
-  // attach to the existing SSE stream without adding another synchronization
-  // protocol to the chat.
-  // Keep the selected session warm even while its agent is idle. The SSE lease
-  // is renewed separately below and expires if the browser disappears.
-  useEffect(() => {
-    const sid = session?.id;
-    if (!sid) return;
-    // React Strict Mode re-runs every effect after a simulated unmount, in
-    // declaration order. The mount-only effect below flips this ref to false
-    // in its cleanup and only restores it when it re-runs *after* this one,
-    // so without re-asserting it here shouldMaintain() refuses the connection
-    // and the selected session never opens its event stream.
-    sessionHookMountedRef.current = true;
-    eventStreamReleasedRef.current = false;
-    maintainEventsConnected(sid);
-    return () => {
-      if (sessionIdRef.current === sid) eventConnectionRef.current?.close("deselected");
-    };
-  }, [maintainEventsConnected, session?.id]);
-
-
-  // One lease request (holdSessionLivenessLease()): it keeps the session alive
-  // and reports what is under way there (SessionLeaseReply). A reply that does
-  // not come within SESSION_LEASE_TIMEOUT_MS, or no network, is "unanswered";
-  // an error reply is null.
-  const requestLease = useCallback((sid: string): Promise<SessionLeaseOutcome> => {
-    const pending = leaseRequestRef.current;
-    if (pending?.sid === sid) return pending.promise;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), SESSION_LEASE_TIMEOUT_MS);
-    const request: { sid: string; promise: Promise<SessionLeaseOutcome> } = { sid, promise: Promise.resolve(null) };
-    request.promise = (async (): Promise<SessionLeaseOutcome> => {
-      let httpStatus: number | null = null;
-      let result: SessionLeaseOutcome = null;
-      const startedAt = Date.now();
-      leaseDebugRef.current.inFlightSince = startedAt;
-      leaseDebugRef.current.renewStartedAt = startedAt;
-      leaseDebugRef.current.requests += 1;
-      try {
-        const response = await fetch(sessionLeaseUrl(sid), { method: "POST", cache: "no-store", signal: controller.signal });
-        httpStatus = response.status;
-        result = response.ok ? await response.json() as SessionLeaseReply : null;
-        if (result && typeof result.alive === "boolean" && leaseRequestRef.current === request) {
-          setSessionAlive(result.alive);
-        }
-        return result;
-      } catch (error) {
-        // Timed out (queued behind open streams) or no network. A body that is no
-        // JSON counts as an error reply.
-        result = controller.signal.aborted || error instanceof TypeError ? "unanswered" : null;
-        return result;
-      } finally {
-        clearTimeout(timeout);
-        if (leaseRequestRef.current === request) leaseRequestRef.current = null;
-        // The debug panel's record of it; whatever the reply holds, it cannot throw from here.
-        try {
-          const lease = leaseDebugRef.current;
-          const at = Date.now();
-          const outcome = result === "unanswered" ? "unanswered" : result === null ? "error" : "reply";
-          if (outcome === "unanswered") lease.unanswered += 1;
-          if (outcome === "error") lease.errors += 1;
-          const reply = typeof result === "object" && result !== null ? result : null;
-          lease.inFlightSince = null;
-          lease.last = {
-            at,
-            durationMs: Math.max(0, at - startedAt),
-            outcome,
-            httpStatus,
-            reply: reply && {
-              running: reply.running === true,
-              awaitingInput: reply.awaitingInput === true,
-              subagentsActive: reply.subagentsActive === true,
-            },
-          };
-        } catch {}
-      }
-    })();
-    leaseRequestRef.current = request;
-    return request.promise;
-  }, []);
-
-  // E8 initial liveness: a session switch/URL restore changes the outward id
-  // (uuid → composite), and the first lease may be 30 s away. The lightweight
-  // agent-state GET already answers `alive`; use it so the cold veil appears
-  // immediately instead of only after the first lease tick.
-  useEffect(() => {
-    const sid = session?.id;
-    if (!sid) return;
-    const controller = new AbortController();
-    void fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}?light=1`), { signal: controller.signal })
-      .then((r) => (r.ok ? r.json() as Promise<{ alive?: boolean }> : null))
-      .then((d) => {
-        if (!controller.signal.aborted && sessionIdRef.current === sid && typeof d?.alive === "boolean") {
-          setSessionAlive(d.alive);
-          // rpc-ui-bridge: backend-handle sessions (spawn/attach) can be running a
-          // tool parked on a component UI while the file-history detail carries no
-          // agentState at all — the liveness probe is the only signal that the
-          // session is alive, so engage the event stream here (the stream replays
-          // pending extension-ui frames on connect).
-          if (d.alive) void eventConnectionRef.current?.ensureConnected(sid).catch(() => {});
-        }
-      })
-      .catch(() => { /* lease tick will supply it */ });
-    return () => controller.abort();
-  }, [session?.id]);
-
-  // Fork: the 30s lease renewal loop, now driving upstream's single-flight
-  // requestLease() (one shared in-flight request for the interval tick, the
-  // visibility bounce and the hidden-page release check). Upstream semantics:
-  // a released page whose lease reply shows anything under way reopens the
-  // stream at once; a page that comes back reopens it and renews immediately.
-  useEffect(() => {
-    const sid = session?.id;
-    if (!sid) return;
-    setSessionAlive(null); // new session: liveness unknown until its first lease reply
-    let disposed = false;
-    const renew = async () => {
-      const reply = await requestLease(sid);
-      if (disposed) return;
-      if (document.visibilityState === "hidden") {
-        // A released page whose lease reply shows anything under way reopens the stream at once.
-        if (sessionLeaseShowsActivity(reply)) {
-          leaseIdleSinceRef.current = null;
-          reattachEventStreamRef.current(sid, "activity");
-        } else {
-          // Hidden too: a run that ended while backgrounded settles from the reply.
-          leaseCorrectionsRef.current(reply);
-        }
-        return;
-      }
-      // Visible page: the reply it renews with anyway is the phase repair path for a
-      // stream that went half-dead in the background (fork-new runningTools field;
-      // absent on older servers = no correction). Run adoption stays with the
-      // idle-probe / state-read paths — this only corrects a phase on a run the
-      // page already claims. No new requests: same 30s renew + on-return renew.
-      leaseCorrectionsRef.current(reply);
-    };
-    void renew();
-    const interval = setInterval(() => void renew(), SESSION_LEASE_RENEW_INTERVAL_MS);
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return;
-      reattachEventStreamRef.current(sid, "visible");
-      // A half-dead stream (readyState OPEN, frozen while backgrounded) is judged and
-      // reconnected right away instead of waiting for the heartbeat watchdog's next
-      // tick (up to 75s away). Same criteria as the watchdog; no-op when healthy.
-      eventConnectionRef.current?.checkStaleNow();
-      // A frozen background page renewed nothing; coming back renews at once.
-      void renew();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      disposed = true;
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [requestLease, session?.id]);
-
-  // A page hidden for HIDDEN_PAGE_GRACE_MS lets go of the selected session's
-  // stream while nothing needs it (#1283): each one holds a browser connection,
-  // and over HTTP/1.1 a few background tabs exhaust the six per origin, so every
-  // other request (Settings, message sync) queues in the browser until a tab
-  // closes. A run, a `!` command, a compaction or an open extension dialog in the
-  // page keeps it without asking. Otherwise the grace ends with a lease request,
-  // and the stream closes only if its reply shows nothing under way
-  // (canReleaseHiddenEventStream(): a run another tab started, an extension
-  // dialog, a subagent whose end starts a turn here); the check repeats each
-  // grace while hidden. A run that settles while hidden starts the grace again,
-  // which also covers extension follow-ups right after prompt_done.
-  // [fork fix] Only blocking dialogs (select/confirm/input/editor cards the user
-  // must see) hold the stream. Upstream also counts extensionCustomUis, but in
-  // the fork's extension ecosystem those are long-lived slot renders (debug
-  // bridges, picker panels) that never close — counting them suppressed the
-  // release permanently, reinstating the very connection-pool exhaustion #1283
-  // fixes. Nothing is lost by letting go: on reattach the server replays its
-  // pending UI requests and the client re-syncs via pendingExtensionUiIds.
-  const eventStreamIdle = !agentRunning && !bashRunning && !isCompacting
-    && extensionDialogs.length === 0;
-  useEffect(() => {
-    const sid = session?.id;
-    if (!sid || !eventStreamIdle) return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const releasable = () => (
-      !disposed
-      && document.visibilityState === "hidden"
-      && !eventStreamReleasedRef.current
-      && sessionIdRef.current === sid
-      && sessionPropIdRef.current === sid
-      && !agentRunningRef.current
-      && !bashRunningRef.current
-    );
-    const check = async () => {
-      timer = null;
-      hiddenReleaseDueAtRef.current = null;
-      if (!releasable()) return;
-      const reply = await requestLease(sid);
-      if (!releasable()) return;
-      if (!canReleaseHiddenEventStream(reply)) {
-        arm();
-        return;
-      }
-      eventStreamReleasedRef.current = true;
-      releaseDebugRef.current = { count: releaseDebugRef.current.count + 1, lastAt: Date.now() };
-      closeEvents("released");
-    };
-    const arm = () => {
-      if (timer !== null) return;
-      timer = setTimeout(() => void check(), HIDDEN_PAGE_GRACE_MS);
-      hiddenReleaseDueAtRef.current = Date.now() + HIDDEN_PAGE_GRACE_MS;
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        arm();
-      } else if (timer) {
-        clearTimeout(timer);
-        timer = null;
-        hiddenReleaseDueAtRef.current = null;
-      }
-    };
-    if (document.visibilityState === "hidden") arm();
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      disposed = true;
-      if (timer) clearTimeout(timer);
-      hiddenReleaseDueAtRef.current = null;
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [closeEvents, eventStreamIdle, eventStreamReattachCount, requestLease, session?.id]);
 
   const sendExtensionCustomInput = useCallback(async (request: ExtensionUiCustomRequest, data: string) => {
     const sid = sessionIdRef.current;
@@ -2937,78 +2650,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onAgentEnd?.({ aborted, ...(subagentsActive ? { subagentsActive } : {}) });
     return true;
   }, [onAgentEnd]);
-
-  const scheduleEventStreamClose = useCallback((sid: string) => {
-    if (sessionPropIdRef.current === sid) {
-      cancelEventStreamGrace();
-      return;
-    }
-    cancelEventStreamGrace();
-    eventStreamGraceActiveRef.current = true;
-    const generation = eventStreamGraceGenerationRef.current;
-
-    const checkServerIdle = async () => {
-      if (
-        generation !== eventStreamGraceGenerationRef.current
-        || sessionIdRef.current !== sid
-        || !eventStreamGraceActiveRef.current
-      ) return;
-
-      try {
-        const res = await fetch(agentStatusUrl(sid));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
-        if (
-          generation !== eventStreamGraceGenerationRef.current
-          || sessionIdRef.current !== sid
-          || !eventStreamGraceActiveRef.current
-        ) return;
-
-        const state = data.state;
-        syncLiveModel(state);
-        const promptActive = Boolean(data.running && state && (state.isStreaming || state.isPromptRunning));
-        if (promptActive) {
-          eventStreamGraceActiveRef.current = false;
-          eventStreamGraceTimerRef.current = null;
-          eventStreamGraceDueAtRef.current = null;
-          sdkAgentActiveRef.current = Boolean(state?.isStreaming);
-          rpcPromptPendingRef.current = Boolean(state?.isPromptRunning);
-          agentRunningRef.current = true;
-          adoptRunStartedAt(state?.runStartedAt);
-          setAgentRunning(true);
-          setAgentPhase((prev) => runStatePhase(prev, Boolean(state?.isStreaming), state?.runningTools));
-          return;
-        }
-
-        if (data.running && state?.isCompacting) {
-          setIsCompacting(true);
-          // Compaction is busy too: keep/restore the running display during the guard (a manual compact aborted the run first and agent_settled already settled it)
-          agentRunningRef.current = true;
-          setAgentRunning(true);
-          setAgentPhase({ kind: "compacting" });
-          eventStreamGraceTimerRef.current = setTimeout(() => void checkServerIdle(), PROMPT_SETTLE_POLL_MS);
-          eventStreamGraceDueAtRef.current = Date.now() + PROMPT_SETTLE_POLL_MS;
-          return;
-        }
-
-        eventStreamGraceActiveRef.current = false;
-        eventStreamGraceTimerRef.current = null;
-        eventStreamGraceDueAtRef.current = null;
-        closeEvents("grace_end");
-      } catch {
-        // Keep the stream alive while state cannot be verified.
-        if (
-          generation !== eventStreamGraceGenerationRef.current
-          || sessionIdRef.current !== sid
-          || !eventStreamGraceActiveRef.current
-        ) return;
-        eventStreamGraceTimerRef.current = setTimeout(() => void checkServerIdle(), PROMPT_SETTLE_POLL_MS);
-        eventStreamGraceDueAtRef.current = Date.now() + PROMPT_SETTLE_POLL_MS;
-      }
-    };
-
-    eventStreamGraceTimerRef.current = setTimeout(() => void checkServerIdle(), EVENT_STREAM_IDLE_GRACE_MS);
-  }, [adoptRunStartedAt, cancelEventStreamGrace, closeEvents, syncLiveModel]);
 
   const finishPromptWithoutStream = useCallback(async (sid: string | null = sessionIdRef.current, runId = promptRunIdRef.current) => {
     // Bail out before loadSession too: a stale finish for a previous run
@@ -6380,28 +6021,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [adoptRunStartedAt, applyQueuedSnapshot, dispatchStream, maintainEventsConnected, waitForBashSettlement, waitForPromptSettlement]);
 
-  // A released stream opened again (a visible page or a lease reply showing activity):
-  // read what it missed, shown as the mount shows it. `connected` resumes a streaming run
-  // and replays pending extension dialogs, so their completion and attention notifications
-  // reach the page as if it had never let go. Nothing is resent.
-  reattachEventStreamRef.current = (sid: string, reason: "visible" | "activity") => {
-    if (!eventStreamReleasedRef.current || endedSessionRef.current === sid) return;
-    eventStreamReleasedRef.current = false;
-    reattachDebugRef.current = { count: reattachDebugRef.current.count + 1, lastAt: Date.now(), lastReason: reason };
-    setEventStreamReattachCount((count) => count + 1);
-    if (!sessionHookMountedRef.current || sessionIdRef.current !== sid || sessionPropIdRef.current !== sid) return;
-    maintainEventsConnected(sid);
-    void loadSession(sid, false, true).then((load) => {
-      if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
-      const agentState = load.status === "loaded" ? load.agentState : null;
-      applyLoadedAgentState(sid, agentState);
-      // A run that settled while the stream was down sent its end to nobody:
-      // confirm with a fresh status read, then settle it as a missed end would.
-      const live = agentState?.running && (agentState.state?.isStreaming || agentState.state?.isPromptRunning);
-      if (load.status === "loaded" && !live && agentRunningRef.current) void waitForPromptSettlement(sid, promptRunIdRef.current);
-    });
-  };
-
   // A cached view is restored before the first paint. In a layout effect: a
   // passive one runs after the browser painted the "Loading session..." frame
   // whenever the mount did not come from a discrete event (a sidebar pick that
@@ -6543,54 +6162,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     onSystemInfoLoaderChange?.(loadSystemInfo);
     return () => onSystemInfoLoaderChange?.(null);
   }, [loadSystemInfo, onSystemInfoLoaderChange]);
-
-  // The debug panel's view of this page's stream and lease, read on its own
-  // clock. Refs and plain copies only: it requests, opens, arms and renders nothing.
-  const readDebugSnapshot = useCallback((): DebugClientSession => {
-    let connection: DebugEventConnectionSnapshot | null = null;
-    try {
-      // A connection built before a hot reload may lack snapshot().
-      connection = eventConnectionRef.current?.snapshot?.() ?? null;
-    } catch {
-      connection = null;
-    }
-    const sid = sessionIdRef.current;
-    const lease = leaseDebugRef.current;
-    const reattached = reattachDebugRef.current;
-    return {
-      pageId: peekPageId(),
-      sessionId: sid,
-      selectedSessionId: sessionPropIdRef.current,
-      mounted: sessionHookMountedRef.current,
-      wantsStream: sid !== null && wantsEventStream(sid),
-      connection,
-      released: { active: eventStreamReleasedRef.current, ...releaseDebugRef.current },
-      reattached: { ...reattached },
-      hiddenReleaseDueAt: hiddenReleaseDueAtRef.current,
-      hiddenGraceMs: HIDDEN_PAGE_GRACE_MS,
-      graceDueAt: eventStreamGraceDueAtRef.current,
-      run: {
-        agentRunning: agentRunningRef.current,
-        bashRunning: bashRunningRef.current,
-        compacting: isCompactingRef.current,
-        dialogs: extensionUiCountRef.current,
-      },
-      lease: {
-        renewIntervalMs: SESSION_LEASE_RENEW_INTERVAL_MS,
-        renewStartedAt: lease.renewStartedAt,
-        inFlightSince: lease.inFlightSince,
-        requests: lease.requests,
-        unanswered: lease.unanswered,
-        errors: lease.errors,
-        last: lease.last && { ...lease.last, reply: lease.last.reply && { ...lease.last.reply } },
-      },
-    };
-  }, [wantsEventStream]);
-
-  useEffect(() => {
-    onDebugSnapshotReaderChange?.(readDebugSnapshot);
-    return () => onDebugSnapshotReaderChange?.(null);
-  }, [readDebugSnapshot, onDebugSnapshotReaderChange]);
 
   const branchSwitchLocked = agentRunning || bashRunning || isCompacting;
   useEffect(() => {
