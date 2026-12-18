@@ -320,3 +320,20 @@ test("resolveCliLaunch: .cmd/.bat command on win32 → shell:true (closes the le
 	const r2 = resolveCliLaunch({ defaultCommand: "claude", driverArgs: [] });
 	assert.ok(!r2.shell, "bare name / extension-less command does not set the shell flag");
 });
+
+test("a Windows monitor binding is merged into an agent spawn env", { skip: process.platform !== "win32" }, () => {
+	const dir = mkdtempSync(join(tmpdir(), "session-display-win-test-"));
+	try {
+		writeFileSync(join(dir, "pi-web-session-display.json"), JSON.stringify({
+			version: 1,
+			sessions: { s3: { display: "win:2", env: { UI_ENV_MONITOR_ID: "\\\\.\\DISPLAY2" }, updatedAt: new Date().toISOString() } },
+		}));
+		const processEnv = { PI_CODING_AGENT_DIR: dir, PORT: "3002" };
+		const out = agentSpawnEnv({ sessionId: "s3", processEnv });
+		assert.equal(out.UI_ENV_MONITOR, "2");
+		assert.equal(out.UI_ENV_MONITOR_ID, "\\\\.\\DISPLAY2");
+		assert.equal("DISPLAY" in out, false, "no X11 DISPLAY on Windows");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

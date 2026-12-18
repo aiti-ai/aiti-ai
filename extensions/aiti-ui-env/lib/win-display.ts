@@ -68,16 +68,16 @@ export function invalidateWinDisplayCache(): void { listCache = null; }
 
 // ─────────────────────────── C# helper script ───────────────────────────
 
-const HELPER_VERSION = "10";
+const HELPER_VERSION = "11";
 
 /** Static PowerShell helper (C# via Add-Type). Written once to the cache dir;
  *  each action re-runs it (compile cost is per process, the file avoids
  *  re-quoting a large here-string on every call). */
-const HELPER_PS = String.raw`param([string]$Action = "list", [string]$ProcIds = "", [int]$X = 0, [int]$Y = 0, [int]$W = 0, [int]$H = 0, [switch]$Maximize)
+const HELPER_PS = String.raw`param([string]$Action = "list", [string]$Mode = "", [string]$ProcIds = "", [int]$X = 0, [int]$Y = 0, [int]$W = 0, [int]$H = 0, [switch]$Maximize)
 $ErrorActionPreference = "Stop"
 # Compile the C# helper once into a DLL next to this script and load it from
 # there afterwards: Add-Type compilation is the dominant cost of a cold call.
-$dll = Join-Path $PSScriptRoot "AitiDisplay-v5.dll"
+$dll = Join-Path $PSScriptRoot "AitiDisplay-v6.dll"
 $src = @'
 using System;
 using System.Collections.Generic;
@@ -294,6 +294,15 @@ public class AitiDisplay {
     return result.ToArray();
   }
 
+  // ---- desktop topology (extend/clone/...) ----
+  [DllImport("user32.dll")] static extern int SetDisplayConfig(uint numPath, IntPtr paths, uint numModes, IntPtr modes, uint flags);
+
+  /** Apply a standard topology: extend=4, clone=2, internal=1, external=8 (+SDC_APPLY). */
+  public static int SetTopology(string mode) {
+    uint topo = mode == "extend" ? 4u : mode == "clone" ? 2u : mode == "external" ? 8u : 1u;
+    return SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, topo | 0x80u);
+  }
+
   /** Move every visible top-level window of the given pids into the rectangle. */
   public static int PlaceWindow(string pidList, int x, int y, int w, int h, bool maximize) {
     var wanted = new HashSet<uint>();
@@ -344,6 +353,10 @@ switch ($Action) {
       $monitorDevices += [pscustomobject]@{ instance = $inst; name = [AitiDisplay]::DeviceName($inst); parent = [AitiDisplay]::Parent($inst) }
     }
     [pscustomobject]@{ monitors = $monitors; paths = $paths; adapters = $adapters; monitorDevices = $monitorDevices } | ConvertTo-Json -Depth 5 -Compress
+  }
+  "topology" {
+    $rc = [AitiDisplay]::SetTopology($Mode)
+    [pscustomobject]@{ ok = ($rc -eq 0); mode = $Mode; result = $rc } | ConvertTo-Json -Compress
   }
   "place" {
     # Include child processes: a shell (cmd.exe) spawns the real GUI app, and
@@ -699,7 +712,7 @@ Write-Output ("SIG=" + $sig.Status + " " + $sig.SignerCertificate.Subject)`, 600
   // Materialize the helper DLL first: the elevated script loads it and would
   // otherwise fail on a cold cache (nothing else may have run a list yet).
   await winMonitors(cacheDir, true);
-  const dll = path.join(cacheDir, "AitiDisplay-v5.dll");
+  const dll = path.join(cacheDir, "AitiDisplay-v6.dll");
   const script = `$ErrorActionPreference = "Stop"
 pnputil /add-driver '${infPath.replace(/'/g, "''")}' /install
 Write-Output ("PNPUTIL:" + $LASTEXITCODE)
@@ -742,10 +755,16 @@ export async function winRestartVdd(cacheDir: string, elevate = true): Promise<{
   if (!inst) return { ok: false, error: "virtual display driver is not installed" };
   const script = `pnputil /restart-device '${inst}'; Write-Output ("EXITCODE:" + $LASTEXITCODE)`;
   if (!elevate) return { ok: false, needsAdmin: true, log: `would run: ${script}` };
+  const before = await winMonitors(cacheDir, true).catch(() => []);
   const r = await winRunElevated(script, cacheDir, 120000);
   invalidateWinDisplayCache();
   const m = /EXITCODE:(\d+)/.exec(r.out);
-  if (m && Number(m[1]) === 0) return { ok: true, log: r.out.slice(-300) };
+  if (m && Number(m[1]) === 0) {
+    // A driver restart makes Windows fall back to a clone topology; restore
+    // the extended desktop when several monitors were in use.
+    if (before.length > 1) await winSetTopology(cacheDir, "extend").catch(() => undefined);
+    return { ok: true, log: r.out.slice(-300) };
+  }
   return { ok: false, error: r.error || r.out.slice(-300) || "pnputil restart failed" };
 }
 
@@ -888,4 +907,16 @@ export function winShareAll(): Promise<{ ok: boolean; args?: string[]; error?: s
 
 export function winSharePrimary(): Promise<{ ok: boolean; args?: string[]; error?: string }> {
   return tightVncControl(["-shareprimary"]);
+}
+
+/** Apply a standard desktop topology (extend/clone/internal/external).
+ *  Windows resets to clone when the display driver restarts, so the driver
+ *  management paths re-apply "extend" when several monitors were in use. */
+export async function winSetTopology(cacheDir: string, mode: "extend" | "clone" | "internal" | "external"): Promise<{ ok: boolean; result?: number; error?: string }> {
+  const script = ensureHelper(cacheDir);
+  const out = await winPwshFile(script, ["-Action", "topology", "-Mode", mode], 20000);
+  const data = parseJson<{ ok?: boolean; result?: number }>(out);
+  if (!data) return { ok: false, error: out.trim().slice(-200) || "no output" };
+  invalidateWinDisplayCache();
+  return { ok: data.ok === true, result: data.result };
 }

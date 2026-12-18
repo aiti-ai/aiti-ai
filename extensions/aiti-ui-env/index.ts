@@ -1623,7 +1623,7 @@ export default {
             parameters: {
               type: "object", properties: {
                 prefer: { type: "string", enum: ["desktop", "headless"], description: "本次单次覆盖目标屏（可选；缺省按当前模式裁决）" },
-                display: { type: "number", description: "指定虚拟屏号（Linux，如 200）；指定时只返回该屏 env，不改全局默认" },
+                display: { type: "number", description: "指定屏号：Linux 虚拟屏（如 200）/ Windows 显示器（1 起）；指定时只返回该屏 env，不改全局默认" },
               },
             },
             async execute(_id, params) {
@@ -1646,7 +1646,7 @@ export default {
               type: "object", properties: {
                 cmd: { type: "string", description: "要运行的完整 shell 命令" },
                 prefer: { type: "string", enum: ["desktop", "headless"], description: "本此单次覆盖目标屏（可选）" },
-                display: { type: "number", description: "指定虚拟屏号（Linux，如 200）" },
+                display: { type: "number", description: "指定屏号：Linux 虚拟屏（如 200）/ Windows 显示器（1 起；启动后把窗口移到该屏）" },
               }, required: ["cmd"],
             },
             async execute(_id, params) {
@@ -1667,7 +1667,7 @@ export default {
             parameters: {
               type: "object", properties: {
                 action: { type: "string", enum: ["list", "start", "stop", "status"], description: "操作（默认 start）" },
-                display: { type: "number", description: "虚拟屏号（Linux，如 200）；start 时缺省用默认屏/池内空号" },
+                display: { type: "number", description: "Linux：虚拟屏号（如 200）；Windows：显示器序号（1 起）；start 时缺省用默认屏/池内空号" },
                 label: { type: "string", description: "显示池标签（如 test-1）" },
                 resolution: { type: "string", description: "分辨率（如 1920x1080x24）" },
                 force: { type: "boolean", description: "兼容参数；显示池无租约，stop 始终允许" },
@@ -1757,9 +1757,9 @@ export default {
             description: "VNC-on-web 管理（每块虚拟屏一个实例，随机端口）。action：start（默认屏或 displayNum 指定屏；同一屏已实例存活则复用）、list（实例列表）、stop {id}（停指定实例，缺省停默认）、status、reset-password {password, id?}（重设 VNC 密码：Windows=自管 winvnc ini + 系统版 UltraVNC/TightVNC 注册表，Linux=x11vnc -rfbauth / ~/.vnc/passwd；id 缺省自动选）。端口每次启动随机分配（避免与桌面/其他服务冲突）。macOS 无自管 server：start 自动桥接系统屏幕共享（127.0.0.1:5900，RFB 认证=mac 账号密码，noVNC 凭据层输入）。浏览器经 pi-web 站点 middleware 代理查看（无新端口/域名；URL 零凭据，认证=30min HttpOnly cookie，需先经 🖥️ 面板打开建立）。",
             parameters: {
               type: "object", properties: {
-                action: { type: "string", enum: ["start", "stop", "list", "status", "reset-password"], description: "操作（默认 status）；reset-password = 重设 VNC 密码（自管 winvnc / 系统 VNC server）" },
+                action: { type: "string", enum: ["start", "stop", "list", "status", "reset-password", "share"], description: "操作（默认 status）；reset-password = 重设 VNC 密码（自管 winvnc / 系统 VNC server）；share = Windows 上把 VNC 画面限定到某块屏（displayNum 指定，缺省全部屏）" },
                 id: { type: "string", description: "实例 id（stop 用；缺省停默认实例）。reset-password 时 = 系统 VNC 条目 id（先 sys-scan 拿，如 sys-1234）" },
-                displayNum: { type: "number", description: "服务哪个虚拟屏号（Linux，可选；缺省默认屏）" },
+                displayNum: { type: "number", description: "Linux：虚拟屏号；Windows：显示器序号（1 起，见 ui_env_headless list）" },
                 password: { type: "string", description: "VNC 密码（1~8 位，仅 Windows 自管 winvnc 用；首次 start 必填：先向用户询问再带此参数重试）" },
               },
             },
@@ -1771,6 +1771,13 @@ export default {
                 if (!p.password) return { content: [{ type: "text", text: "reset-password 需要 password（1~8 位；先向用户询问）" }], isError: true };
                 const rr = await m.resetVncPassword(String(p.password), { id: p.id ? String(p.id) : undefined });
                 return { content: [{ type: "text", text: JSON.stringify(rr, null, 2) }], isError: !rr.ok };
+              }
+              if (act === "share") {
+                if (!env.IS_WIN) return { content: [{ type: "text", text: "share is Windows-only: on Linux every screen already has its own VNC instance" }], isError: true };
+                const r = p.displayNum
+                  ? await winDisplay.winShareMonitor(winDisplayCache(), Number(p.displayNum))
+                  : await winDisplay.winShareAll();
+                return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }], isError: !r.ok };
               }
               if (act === "start" && p.password) {
                 const s = await m.setVncPassword(String(p.password));
