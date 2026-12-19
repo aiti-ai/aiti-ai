@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-git-trace",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Out-of-band AI change tracking — repo-root .aiti-trace standalone trace repo (autoInit even without git) + op-numbered before/after dual commits + full file⇄message⇄op lineage + rollback + shadow repo slimming compact",
   "keywords": [
     "pi",
@@ -36,7 +36,7 @@
       "./src/index.ts"
     ]
   },
-  "contentHash": "933f22ea2e4bedc4",
+  "contentHash": "e1152504b7e646f7",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

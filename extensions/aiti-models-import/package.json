@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-models-import",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "description": "Imports model configs from other agents — scans codex / ZCode / OpenCode provider·model configs into drafts (first-launch dialog for a one-time import); persistence always goes through aiti-model-wizard saveBatch (undoable in one step), never writes models.json directly",
   "displayNameI18n": {
     "en": "Model Import"
@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "35a18a3c187e02b0",
+  "contentHash": "e5884dc4caff3096",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

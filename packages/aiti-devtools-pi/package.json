@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-devtools-pi",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "pi (pi.dev CLI) side extension: stateless agent-side connector reusing the aiti-devtools-agent wiring framework to bring pi CLI sessions into aiti-devtools.",
   "type": "module",
   "main": "src/index.ts",
@@ -33,5 +33,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "9f691ffa8e478abd"
+  "contentHash": "0c2f44383fd5a834"
 }

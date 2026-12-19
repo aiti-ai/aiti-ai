@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-git-history",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "piWeb": {
     "protocol": "1.0",
@@ -39,5 +39,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "5deaf81740908a80"
+  "contentHash": "7cc3ce070a4a9458"
 }

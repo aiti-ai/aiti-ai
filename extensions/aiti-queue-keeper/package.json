@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-queue-keeper",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "type": "module",
   "description": "Full queue panel for the composer (queuePanel-slot takeover): banners, row operations (move / drag / steer-send / to-followUp / recall / delete) and a recycle bin — fully client-side.",
   "displayNameI18n": {
@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "ad96f1e225da594a",
+  "contentHash": "39394a35ba27e309",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

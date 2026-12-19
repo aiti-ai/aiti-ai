@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-provider-usage",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "type": "module",
   "description": "Provider balance/quota lookup — 16 adapter ids (DeepSeek/OpenRouter/Z.AI/OpenCode Go/Kimi/Codex/Copilot etc.), session info panel \"remaining quota\" section with the current session pinned on top, 5min TTL overview + manual refresh, event-driven zero polling",
   "displayNameI18n": {
@@ -35,7 +35,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "8c4dce0c4fb0e06d",
+  "contentHash": "9daa6a9585b71619",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-quickstart",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "type": "module",
   "description": "Blank-state onboarding extension — new-session welcome page widgets (getting-started steps / quick actions / while-it-runs concepts / sample prompts, via the host newSessionWidgets slot, ⚙ customizable) + a v2 workspace-acquisition Hub (Git clone / upload archive / local directory / create new) + built-in demo projects (step 6: find-or-release the gomoku/aiti-devtools demo and the aiti-ai extension showcase into ~/Documents/aiti-projects, downloaded from aiti.pw and extracted with sha256 verification)",
   "displayNameI18n": {
@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "7a97acbcf6358f25",
+  "contentHash": "90a48b5c41e5ce5f",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12",
     "yauzl": "^3.4.0"

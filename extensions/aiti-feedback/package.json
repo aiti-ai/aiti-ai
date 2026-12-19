@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-feedback",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "description": "User feedback — compose a sanitized report and open a prefilled GitHub issue",
   "displayNameI18n": {
@@ -36,7 +36,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "ebf4d5755c52cbe3",
+  "contentHash": "f0621644ec6218c1",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

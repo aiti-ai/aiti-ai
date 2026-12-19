@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-doc-center",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "type": "module",
   "description": "workspace markdown collection/organization/search — FTS5 trigram Chinese full-text + tag seven-source two-layer + 📚 float dialog four views",
   "displayNameI18n": {
@@ -32,7 +32,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "2d4b9b2e0a063c76",
+  "contentHash": "a1bd2322a462f3b9",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

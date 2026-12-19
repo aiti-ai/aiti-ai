@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-configs",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "type": "module",
   "description": "A safety net for configuration — when AI/humans or extension changes break the config, there is a commit to revert, a diff to inspect, one-click restore; if the system crashes, a command-line watchdog recovers without relying on the broken system itself",
   "displayNameI18n": {
@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "cd6e2176af6668a9",
+  "contentHash": "404df5e78a6c5ad5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

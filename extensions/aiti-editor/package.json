@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-editor",
-  "version": "1.0.35",
+  "version": "1.0.36",
   "description": "Extensible editor — Monaco editing take over + save (mtime conflict 409 + whitelist/size checks) + archive extraction + unified image viewer (message images and file images unified, zoom · pinch · info panel · server-side OCR text selection)",
   "displayNameI18n": {
     "en": "File Editor"
@@ -216,7 +216,7 @@
       }
     ]
   },
-  "contentHash": "4cb92e2b69269949",
+  "contentHash": "9a4570a7cc0b0f0c",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
