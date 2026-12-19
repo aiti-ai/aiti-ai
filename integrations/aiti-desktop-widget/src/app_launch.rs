@@ -199,7 +199,17 @@ pub fn home_button_script(launcher_url: &str) -> String {
     var b = document.createElement('button');
     b.id = '__aiti_launcher_home';
     b.textContent = '⌂';
-    b.title = '启动器';
+    // Tooltip follows the browser language (same i18n spirit as the home UI):
+    // exact match, then traditional-Chinese variants, then the language base.
+    var LABELS = {{ zh: '启动器', 'zh-hant': '啟動器', ja: 'ランチャー', ko: '런처', de: 'Launcher', fr: 'Lanceur', es: 'Lanzador', pt: 'Iniciador', ru: 'Лаунчер' }};
+    var tag = (navigator.language || 'en').toLowerCase();
+    var base = tag.split('-')[0];
+    var label = LABELS[tag]
+      || (base === 'zh' && /hant|tw|hk|mo/.test(tag) ? LABELS['zh-hant'] : null)
+      || LABELS[base]
+      || 'Launcher';
+    b.title = label;
+    b.setAttribute('aria-label', label);
     b.style.cssText = 'position:fixed;z-index:2147483647;width:30px;height:30px;border-radius:50%;background:rgba(20,24,29,.82);color:#e6e8eb;font:14px system-ui,sans-serif;border:1px solid rgba(255,255,255,.2);box-shadow:0 4px 14px rgba(0,0,0,.3);opacity:.8;cursor:grab;padding:0;line-height:1;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none';
     (document.body || document.documentElement).appendChild(b);
     var pos = {{ left: 12, bottom: 12 }};
