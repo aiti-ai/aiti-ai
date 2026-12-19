@@ -24,8 +24,8 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, LogicalUnit, Manager, PhysicalPosition, PixelUnit, Url,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints,
+    AppHandle, LogicalPosition, LogicalSize, LogicalUnit, Manager, PhysicalPosition, PixelUnit,
+    Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints,
 };
 
 const DEFAULT_WIDTH: f64 = 800.0;
@@ -451,7 +451,9 @@ fn main() {
     if cfg.app.trim().is_empty()
         && cfg.url.trim().is_empty()
         && cfg.html.trim().is_empty()
-        && !cli.iter().any(|(k, _)| k == "app" || k == "url" || k == "html")
+        && !cli
+            .iter()
+            .any(|(k, _)| k == "app" || k == "url" || k == "html")
     {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
@@ -746,7 +748,8 @@ fn run(
             };
             // The tray gets a small opaque variant (see resize_rgba_nearest).
             let tray_icon = icon.as_ref().map(|image| {
-                let (data, w, h) = resize_rgba_nearest(image.rgba(), image.width(), image.height(), 32);
+                let (data, w, h) =
+                    resize_rgba_nearest(image.rgba(), image.width(), image.height(), 32);
                 tauri::image::Image::new_owned(data, w, h)
             });
             let mut win = cfg.window.clone();
@@ -891,7 +894,8 @@ fn run(
                 cfg.close_to_tray,
                 launcher_child,
             );
-            let stdin_launcher_url = if exit_child.is_none() && !cfg.launcher_url.trim().is_empty() {
+            let stdin_launcher_url = if exit_child.is_none() && !cfg.launcher_url.trim().is_empty()
+            {
                 Some(cfg.launcher_url.trim().to_string())
             } else {
                 None
@@ -1119,14 +1123,17 @@ fn start_stdin(
                                         retry_generation.fetch_add(1, Ordering::SeqCst) + 1;
                                     std::thread::spawn(move || {
                                         for delay in [800u64, 1200, 2500, 4000] {
-                                            std::thread::sleep(std::time::Duration::from_millis(delay));
+                                            std::thread::sleep(std::time::Duration::from_millis(
+                                                delay,
+                                            ));
                                             if retry_generation.load(Ordering::SeqCst)
                                                 != my_generation
                                             {
                                                 return;
                                             }
-                                            let _ =
-                                                retry_window.eval(&crate::app_launch::home_button_script(&retry_home));
+                                            let _ = retry_window.eval(
+                                                &crate::app_launch::home_button_script(&retry_home),
+                                            );
                                         }
                                     });
                                 }
@@ -1380,7 +1387,8 @@ fn downscale_rgba(rgba: &[u8], sw: u32, sh: u32, tw: u32, th: u32) -> Vec<u8> {
                     + p01 * wx * (1.0 - wy)
                     + p10 * (1.0 - wx) * wy
                     + p11 * wx * wy;
-                out[(ty as usize * tw as usize + tx as usize) * 4 + c] = v.round().clamp(0.0, 255.0) as u8;
+                out[(ty as usize * tw as usize + tx as usize) * 4 + c] =
+                    v.round().clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -1390,16 +1398,29 @@ fn downscale_rgba(rgba: &[u8], sw: u32, sh: u32, tw: u32, th: u32) -> Vec<u8> {
 /// A tray-sized copy of the icon: macOS renders status items at ~22pt and does
 /// not downscale large images (a 512px logo would show as a tiny white blob),
 /// other platforms get a 64px square. Window/taskbar icons keep the original.
-fn tray_sized_icon(image: &tauri::image::Image<'static>, platform: std::string::String) -> tauri::image::Image<'static> {
+fn tray_sized_icon(
+    image: &tauri::image::Image<'static>,
+    platform: std::string::String,
+) -> tauri::image::Image<'static> {
     let target = if platform == "macos" { 44u32 } else { 64u32 };
     let longest = image.width().max(image.height());
     if longest <= target {
-        return tauri::image::Image::new_owned(image.rgba().to_vec(), image.width(), image.height());
+        return tauri::image::Image::new_owned(
+            image.rgba().to_vec(),
+            image.width(),
+            image.height(),
+        );
     }
     let scale = target as f64 / longest as f64;
     let tw = ((image.width() as f64) * scale).round() as u32;
     let th = ((image.height() as f64) * scale).round() as u32;
-    let rgba = downscale_rgba(image.rgba(), image.width(), image.height(), tw.max(1), th.max(1));
+    let rgba = downscale_rgba(
+        image.rgba(),
+        image.width(),
+        image.height(),
+        tw.max(1),
+        th.max(1),
+    );
     tauri::image::Image::new_owned(rgba, tw.max(1), th.max(1))
 }
 

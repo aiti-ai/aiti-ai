@@ -92,8 +92,10 @@ fn existing_file(base: &Path, value: &str, label: &str) -> Result<PathBuf, Strin
     } else {
         base.join(raw)
     };
-    let canonical = plain_path(std::fs::canonicalize(&path)
-        .map_err(|e| format!("{label} {raw:?} cannot be opened: {e}"))?);
+    let canonical = plain_path(
+        std::fs::canonicalize(&path)
+            .map_err(|e| format!("{label} {raw:?} cannot be opened: {e}"))?,
+    );
     if !canonical.is_file() {
         return Err(format!("{label} {raw:?} is not a file"));
     }
