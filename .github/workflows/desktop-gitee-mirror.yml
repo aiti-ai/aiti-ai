@@ -35,9 +35,12 @@ jobs:
           # The mirror script only needs scripts/; a full checkout of this repo
           # over the CN link takes tens of minutes.
           sparse-checkout: scripts
-      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
-        with:
-          node-version: 22
+      # No actions/setup-node here: on the self-hosted runner it downloads Node
+      # from github.com/actions/node-versions, which the CN network cannot reach
+      # reliably (a 2026-12-19 run sat in that download for 36 min). The runner
+      # already ships Node >= 22 on PATH.
+      - name: Node version (preinstalled on the runner)
+        run: node --version
       - name: Mirror the release
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
