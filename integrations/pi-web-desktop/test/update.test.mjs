@@ -181,3 +181,12 @@ test("CLI: --update-check / --update-stage / --update-status / --update-apply", 
   assert.equal(clear.status, 0, clear.stderr);
   assert.equal(run("--update-status").stdout.trim(), "null");
 });
+
+test("asset keys follow the install form", () => {
+  assert.equal(assetKeyFor({ platform: "linux", arch: "x64", installMode: "rpm" }), "linux-x64-rpm");
+  assert.equal(assetKeyFor({ platform: "linux", arch: "x64", installMode: "appimage" }), "linux-x64-appimage");
+  assert.equal(assetKeyFor({ platform: "linux", arch: "x64", installMode: "archive" }), "linux-x64-tar.gz");
+  assert.equal(assetKeyFor({ platform: "win32", arch: "x64", installMode: "nsis" }), "win32-x64-nsis");
+  assert.equal(assetKeyFor({ platform: "darwin", arch: "arm64", installMode: "dmg" }), "darwin-arm64-dmg");
+  assert.equal(assetKeyFor({ platform: "linux", arch: "arm64", installMode: "unknown" }), "linux-arm64-tar.gz");
+});

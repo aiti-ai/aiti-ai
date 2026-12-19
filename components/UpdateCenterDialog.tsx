@@ -729,6 +729,10 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
         data-ext-float-full="1"
         data-ext-float-min-w="360"
         data-ext-float-min-h="240"
+        // Height follows the content (sections load asynchronously and grow after
+        // the first paint); a fixed height captured while they were loading left a
+        // permanent scrollbar that hid the desktop section below the fold.
+        data-ext-float-autoh="1"
         style={{
           background: "var(--bg)",
           border: "1px solid var(--border)",

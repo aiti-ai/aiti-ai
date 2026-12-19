@@ -99,7 +99,7 @@ export async function fetchManifest({ url = DEFAULT_MANIFEST_URL, timeoutMs = 50
 /** The manifest asset key for this machine and install shape. */
 export function assetKeyFor({ platform = process.platform, arch = process.arch, installMode = "unknown" } = {}) {
   const format =
-    { deb: "deb", appimage: "appimage", nsis: "nsis", dmg: "dmg" }[installMode] ??
+    { deb: "deb", rpm: "rpm", appimage: "appimage", nsis: "nsis", dmg: "dmg", archive: "tar.gz" }[installMode] ??
     (platform === "win32" ? "nsis" : platform === "darwin" ? "dmg" : "tar.gz");
   return `${platform}-${arch}-${format}`;
 }
@@ -231,6 +231,7 @@ export function applyUpdate({ record, installMode, log = console.log }) {
     rpm: `sudo rpm -U ${record.file}`,
     appimage: `chmod +x ${record.file} && mv ${record.file} <your AppImage path>`,
     "tar.gz": `sudo tar -C / -xzf ${record.file}`,
+    archive: `sudo tar -C / -xzf ${record.file}`,
     nsis: `run the installer: ${record.file}`,
     dmg: `open ${record.file} and drag pi-web-desktop into Applications`,
     repo: "update the checkout with git, then rebuild",

@@ -5,12 +5,24 @@ import { delimiter, join } from "node:path";
 import { desktopIdentity, installModeOf, launcherPackage, shellVersionOf } from "../src/desktop-identity.mjs";
 
 test("install mode follows where the launcher lives", () => {
-  assert.equal(installModeOf("/usr/lib/pi-web-desktop/bin/pi-web-desktop.mjs"), "deb");
-  assert.equal(installModeOf("/home/u/.bun/install/global/node_modules/@aiti-ai/pi-web-desktop/bin/pi-web-desktop.mjs"), "bun-global");
-  assert.equal(installModeOf("/usr/local/lib/node_modules/@aiti-ai/pi-web-desktop/bin/pi-web-desktop.mjs"), "npm-global");
-  assert.equal(installModeOf("C:\\n\\node_modules\\@aiti-ai\\pi-web-desktop\\bin\\pi-web-desktop.mjs"), "npm-global", "Windows separators count too");
-  assert.equal(installModeOf("/opt/x/bin/pi-web-desktop.mjs", { repoRoot: "/opt/x", exists: (p) => p === join("/opt/x", ".git") }), "repo");
-  assert.equal(installModeOf("/opt/x/bin/pi-web-desktop.mjs", { repoRoot: "/opt/x", exists: () => false }), "unknown");
+  const noMarker = { readMarker: () => null };
+  assert.equal(installModeOf("/usr/lib/pi-web-desktop/bin/pi-web-desktop.mjs", noMarker), "deb");
+  assert.equal(installModeOf("/home/u/.bun/install/global/node_modules/@aiti-ai/pi-web-desktop/bin/pi-web-desktop.mjs", noMarker), "bun-global");
+  assert.equal(installModeOf("/usr/local/lib/node_modules/@aiti-ai/pi-web-desktop/bin/pi-web-desktop.mjs", noMarker), "npm-global");
+  assert.equal(installModeOf("C:\\n\\node_modules\\@aiti-ai\\pi-web-desktop\\bin\\pi-web-desktop.mjs", noMarker), "npm-global", "Windows separators count too");
+  assert.equal(installModeOf("/opt/x/bin/pi-web-desktop.mjs", { ...noMarker, repoRoot: "/opt/x", exists: (p) => p === join("/opt/x", ".git") }), "repo");
+  assert.equal(installModeOf("/opt/x/bin/pi-web-desktop.mjs", { ...noMarker, repoRoot: "/opt/x", exists: () => false }), "unknown");
+});
+
+test("the package marker identifies the install form before path guesses", () => {
+  // deb and rpm share /usr/lib; an AppImage is mounted under /tmp/.mount_*.
+  assert.equal(installModeOf("/usr/lib/pi-web-desktop/bin/pi-web-desktop.mjs", { readMarker: () => "rpm" }), "rpm");
+  assert.equal(installModeOf("/tmp/.mount_abC123/usr/lib/pi-web-desktop/bin/pi-web-desktop.mjs"), "appimage");
+  assert.equal(installModeOf("/Applications/pi-web-desktop.app/Contents/Resources/bin/pi-web-desktop.mjs", { readMarker: () => "dmg" }), "dmg");
+  // The marker is read from the package root (../ from bin/).
+  let asked = null;
+  installModeOf("/opt/p/bin/pi-web-desktop.mjs", { readMarker: (dir) => { asked = dir; return null; } });
+  assert.equal(asked, "/opt/p");
 });
 
 test("the shell version is probed only from a binary at hand", () => {

@@ -50,7 +50,9 @@ SetCompressor /SOLID lzma
 
 ; Show the language dialog on startup (system language preselected). One
 ; extra click per install — beats guessing for users on mixed-language systems.
-!insertmacro MUI_LANGDLL_DISPLAY
+Function .onInit
+  !insertmacro MUI_LANGDLL_DISPLAY
+FunctionEnd
 
 LangString FinishRun ${LANG_ENGLISH} "Start pi-web-desktop"
 LangString FinishRun ${LANG_SIMPCHINESE} "安装完成后启动 pi-web-desktop"
