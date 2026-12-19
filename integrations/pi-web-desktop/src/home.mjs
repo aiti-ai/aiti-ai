@@ -124,6 +124,14 @@ export async function runHome(options, {
     return stopServer({ port: entry.port, stateFile, log, debug: () => {} });
   };
 
+  // One click for the launcher's own default: port 30141 at the root, the
+  // machine's runtime, installing pi-web first when missing — the same target
+  // `pi-web-desktop` without arguments would start.
+  const startDefault = async () => {
+    const url = await openInstance({ id: "default", name: "default", kind: "local", port: 30141, basePath: "", runtime: "auto" });
+    return { ok: true, url };
+  };
+
   const status = async (entry) => {
     if (entry.kind === "remote") return { kind: "remote", url: entry.url };
     const result = await serverStatus({ port: entry.port, basePath: entry.basePath, stateFile });
@@ -183,6 +191,7 @@ export async function runHome(options, {
       stopInstance,
       status,
       discover,
+      startDefault,
       install,
       cancelInstall,
       installStatus,

@@ -73,6 +73,14 @@ test("state reports the runtime, pi-web and the instance list", async (t) => {
   assert.deepEqual(body.instances, []);
 });
 
+test("start-default forwards to the dep (unavailable without one)", async (t) => {
+  const { server } = await setup(t);
+  assert.deepEqual((await post(`${server.url}api/start-default`)).body, { ok: false, error: "not available" });
+
+  const { server: server2 } = await setup(t, { startDefault: async () => ({ ok: true, url: "http://127.0.0.1:30141/" }) });
+  assert.deepEqual((await post(`${server2.url}api/start-default`)).body, { ok: true, url: "http://127.0.0.1:30141/" });
+});
+
 test("discover returns the detection result (empty when no discover dep)", async (t) => {
   const { server } = await setup(t);
   assert.deepEqual((await json(`${server.url}api/discover`)).body, { detected: [] });
