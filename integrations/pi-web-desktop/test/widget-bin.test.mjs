@@ -5,6 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveWidgetBinary } from "../src/widget-bin.mjs";
 
+// The installed layouts stage the shell under its own name; the Windows
+// payload (NSIS) appends .exe, matching the resolver's win32 lookup.
+const stagedName = process.platform === "win32" ? "aiti-desktop-widget.exe" : "aiti-desktop-widget";
+
+function writeFakeShell(dir, { executable = true } = {}) {
+  const fake = join(dir, stagedName);
+  writeFileSync(fake, executable && process.platform !== "win32" ? "#!/bin/sh\nexit 0\n" : "not a real shell");
+  chmodSync(fake, executable ? 0o755 : 0o644);
+  return fake;
+}
+
 test("explicit --widget-bin wins and must be executable", async () => {
   const resolved = await resolveWidgetBinary({ explicit: process.execPath });
   assert.equal(resolved, process.execPath);
@@ -24,9 +35,7 @@ test("repo-local build is discovered from the package layout (when present)", as
 
 test("the packaged shell (installed layout) is found next to bin/ and src/", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-widget-bin-"));
-  const fake = join(dir, "aiti-desktop-widget");
-  writeFileSync(fake, "#!/bin/sh\nexit 0\n");
-  chmodSync(fake, 0o755);
+  const fake = writeFakeShell(dir);
   t.after(() => chmodSync(fake, 0o666));
   const resolved = await resolveWidgetBinary({ packagedDir: dir });
   assert.equal(resolved, fake);
@@ -34,9 +43,7 @@ test("the packaged shell (installed layout) is found next to bin/ and src/", asy
 
 test("the packaged shell beats the repo-local build", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-widget-bin-"));
-  const fake = join(dir, "aiti-desktop-widget");
-  writeFileSync(fake, "#!/bin/sh\nexit 0\n");
-  chmodSync(fake, 0o755);
+  const fake = writeFakeShell(dir);
   t.after(() => chmodSync(fake, 0o666));
   const fromPackaged = await resolveWidgetBinary({ packagedDir: dir });
   const fromDefaults = await resolveWidgetBinary({});
@@ -50,9 +57,7 @@ test("the packaged shell beats the repo-local build", async (t) => {
 
 test("a non-executable packaged shell falls through to lower-priority candidates", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-widget-bin-"));
-  const fake = join(dir, "aiti-desktop-widget");
-  writeFileSync(fake, "not executable");
-  chmodSync(fake, 0o644);
+  const fake = writeFakeShell(dir, { executable: false });
   t.after(() => chmodSync(fake, 0o666));
   const resolved = await resolveWidgetBinary({ packagedDir: dir });
   assert.notEqual(resolved, fake);
