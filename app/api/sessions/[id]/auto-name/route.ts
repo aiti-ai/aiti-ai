@@ -4,11 +4,11 @@ import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { attachIfBridged } from "@/lib/session";
 import { invalidateSessionListCache, resolveSessionPath } from "@/lib/session-reader";
 import { errorMessage, httpErrorStatus } from "@/lib/errors";
-import { autoNameProviderOwned, findSessionFileOwner, generateTitleForLiveSession } from "@/lib/session-auto-name";
+import { autoNameForkFromInput, autoNameProviderOwned, findSessionFileOwner, generateTitleForLiveSession } from "@/lib/session-auto-name";
 import { SESSION_BRIDGED_CODE, TUI_ATTACH_BACKEND } from "@/lib/session-owner";
 
 export async function POST(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
@@ -26,6 +26,18 @@ export async function POST(
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
+    }
+
+    // A fork's first new input names it (hooks/useAgentSession.ts triggers this
+    // after the send): the input plus a little inherited context, once, only
+    // while the fork still carries its placeholder name. No runtime is needed.
+    const body = await req.json().catch(() => null) as { basis?: unknown; text?: unknown } | null;
+    if (body?.basis === "latest-input") {
+      const text = typeof body.text === "string" ? body.text : "";
+      // The TUI owns its file: name it through the bridge, never a disk append behind it.
+      const owner = await findSessionFileOwner(filePath);
+      const result = await autoNameForkFromInput(id, filePath, text, undefined, { requireLiveWrite: owner?.type === TUI_ATTACH_BACKEND });
+      return NextResponse.json({ title: result.title, usage: result.usage ?? null }, { headers: { "Cache-Control": "no-store" } });
     }
 
     // Provider-owned file (e.g. an aiti-pi-agent spawn session): the single-writer

@@ -2863,6 +2863,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     autoNameTimerRef.current = setTimeout(() => setAutoNameStatus({ kind: "idle" }), 1800);
   }, []);
 
+  /** A fork's first message named it in the background (auto-name latest-input):
+   *  refresh the list and the open chat's title, without the manual button's status. */
+  const handleForkInputNamed = useCallback((sessionId: string, title: string) => {
+    setRefreshKey((key) => key + 1);
+    toolbarFeedRef.current?.renameSession(sessionId, title);
+    if (activeSessionIdRef.current !== sessionId) return;
+    setSelectedSession((current) => current?.id === sessionId ? { ...current, name: title } : current);
+  }, []);
+
   useEffect(() => {
     if (autoNameTimerRef.current) clearTimeout(autoNameTimerRef.current);
     setAutoNameStatus({ kind: "idle" });
@@ -6719,6 +6728,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onAttentionNeeded={handleAttentionNeeded}
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
+              onForkInputNamed={handleForkInputNamed}
               onEditFromHereHandoff={handoffToSession}
               onForkHandoff={handoffToSession}
               onSessionIdCanonicalized={handleSessionIdCanonicalized}

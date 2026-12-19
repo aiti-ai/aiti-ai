@@ -35,6 +35,7 @@ import { createSideChat, SIDE_REFUSAL_MESSAGES } from "@/lib/side-chat-client";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 import { subscribeRunningEvents } from "@/lib/agent-running-events";
 import { forkFailureMessage } from "@/lib/sidebar-actions";
+import { shouldNameForkFromInput } from "@/lib/composer-fork-policy";
 import {
   deleteSessionViewSnapshot,
   getSessionViewSnapshot,
@@ -409,6 +410,9 @@ export interface UseAgentSessionOptions {
   onSessionCreated?: (session: SessionInfo, sourceDraftKey: string) => void;
   /** A fork to open. `session` is its row when it may belong to another project (a fork into another folder). */
   onSessionForked?: (newSessionId: string, session?: SessionInfo) => void;
+  /** A fork's first message named it in the background (auto-name `latest-input`): refresh
+   *  the list and the open chat's title, as the manual auto-name success path does. */
+  onForkInputNamed?: (sessionId: string, title: string) => void;
   /** "Edit from here" on forkRebindHandoff backends (pi spawn): the fork moved the session
    *  record to a branched child id — the shell switches over and auto-sends the edited
    *  message there (in-place continuation would read the stale pre-edit file on disk). */
@@ -621,7 +625,7 @@ type SessionLoad =
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
-    session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSideSession,
+    session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onSideSession,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     newSessionBackend,
     onOpenSettings, onDebugSnapshotReaderChange, onPromptSent, onStreamOutput,
@@ -3606,6 +3610,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return false;
   }, [interactionRequest, providerHeadersRequest, respondToInteraction, respondToProviderHeaders, switchPermissionMode]);
 
+  // One naming attempt per fork per page: the server decides whether the name is
+  // still a placeholder (forkPlaceholder), so a second send in the same page asks nothing.
+  const forkNameTriedRef = useRef(new Set<string>());
+  const requestForkInputName = useCallback(async (sid: string, text: string) => {
+    try {
+      const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/auto-name`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ basis: "latest-input", text }),
+      });
+      // A server-side failure is transient: let the next message try again.
+      // A 4xx is a decision (already named, command, not a fork) and stays remembered.
+      if (res.status >= 500) forkNameTriedRef.current.delete(sid);
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({})) as { title?: string };
+      const title = data.title?.trim();
+      if (title) onForkInputNamed?.(sid, title);
+    } catch {
+      // Transport failure: retry on the next message in this page.
+      forkNameTriedRef.current.delete(sid);
+    }
+  }, [onForkInputNamed]);
+
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], files?: AttachedFile[]) => {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
@@ -3873,6 +3900,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           ...(files?.length ? { files: files.map((f) => ({ data: f.data, mimeType: f.mimeType, filename: f.filename })) } : {}),
         });
         if (queuedAck?.queued) dropOptimisticUserMessage();
+        else if (!forkNameTriedRef.current.has(activeSid)
+          && shouldNameForkFromInput({ parentSessionId: session.parentSessionId, relationKind: session.relation?.kind }, message)) {
+          forkNameTriedRef.current.add(activeSid);
+          void requestForkInputName(activeSid, message);
+        }
       } else {
         throw new Error("No active session for the prompt");
       }
@@ -3929,7 +3961,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatchStream({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, flushPendingControls, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatchStream, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, t]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, flushPendingControls, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatchStream, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, t, requestForkInputName]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (bashRunningRef.current) return;

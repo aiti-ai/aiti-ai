@@ -27,7 +27,8 @@
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
 import {
   entryToUiMessage,
   getLatestModelChange,
@@ -45,8 +46,10 @@ import {
   type GeneratedSessionTitle,
   type TitleInvocator,
 } from "./session-title.ts";
+import { splitForkSuffix } from "./session-fork-name.ts";
 import { invokeAI, comboProviderIds, listInvokeCandidates } from "./ai-invoke.ts";
 import { refusal } from "./errors.ts";
+import { serializeByKey } from "./key-serializer.ts";
 
 /** Find the provider that single-writer claims this session file (probe failures = not owned). */
 export async function findSessionFileOwner(filePath: string): Promise<SessionProvider | undefined> {
@@ -244,26 +247,18 @@ function bridgeWriteUnavailable(): Error {
   return refusal("session bridged; auto-name skipped", 409);
 }
 
-/**
- * Generate and persist a title for a provider-owned session file.
- *
- * @param id     pi-web session id (handle-store / list key).
- * @param filePath  session file on disk (the claimed file).
- * @param invoke    optional invocator override (tests); defaults to the invokeAI adapter.
- * @param options   requireLiveWrite: refuse instead of appending behind a live owner.
- */
-export async function autoNameProviderOwned(
+/** The live handle of a session: the handle store first, then the detached wrapper
+ *  registry (a wrapper-hosted subprocess owns the file even with no handle attached). */
+async function resolveLiveSession(id: string) {
+  return resolveAnySession(id) ?? (await resolveAttachBySessionId(id).catch(() => undefined));
+}
+
+/** Messages and model for a title call: the live handle's, else the session file's. */
+async function readTitleSource(
   id: string,
   filePath: string,
-  invoke?: TitleInvocator,
-  options: AutoNameOptions = {},
-): Promise<GeneratedSessionTitle> {
-  // ── transcript + model ──
-  // Live-handle resolution: handle store first, then the detached wrapper
-  // registry — a wrapper-hosted subprocess owns the file even when no handle
-  // is attached yet, so naming must go through its RPC, never a disk append.
-  const live = resolveAnySession(id) ?? (await resolveAttachBySessionId(id).catch(() => undefined));
-  if (options.requireLiveWrite && !live?.isAlive()) throw bridgeWriteUnavailable();
+): Promise<{ messages: AgentMessage[]; model?: { provider: string; id: string } }> {
+  const live = await resolveLiveSession(id);
   let messages: AgentMessage[] | null = null;
   let model: { provider: string; id: string } | undefined;
   if (live?.isAlive()) {
@@ -285,6 +280,51 @@ export async function autoNameProviderOwned(
       if (latest) model = { provider: latest.provider, id: latest.modelId };
     }
   }
+  return { messages, model };
+}
+
+/** Persist a title where the session's owner allows: the live backend's RPC,
+ *  else an append on the cold file (never behind a live owner's back). */
+async function writeSessionTitle(
+  id: string,
+  filePath: string,
+  title: string,
+  options: AutoNameOptions,
+): Promise<void> {
+  const handle = await resolveLiveSession(id);
+  if (handle?.isAlive()) {
+    await handle.send({ type: "set_session_name", name: title });
+  } else if (options.requireLiveWrite) {
+    throw bridgeWriteUnavailable();
+  } else {
+    // A file deleted between the route's resolve and this write must not be
+    // recreated by SessionManager.open()'s silent empty-session fallback.
+    if (!existsSync(filePath)) throw refusal("Session not found", 404);
+    const sm = openSessionManager(filePath, { mutable: true });
+    sm.appendSessionInfo(title);
+    invalidateSessionManagerCache(filePath);
+  }
+  invalidateSessionListCache();
+}
+
+/**
+ * Generate and persist a title for a provider-owned session file.
+ *
+ * @param id     pi-web session id (handle-store / list key).
+ * @param filePath  session file on disk (the claimed file).
+ * @param invoke    optional invocator override (tests); defaults to the invokeAI adapter.
+ * @param options   requireLiveWrite: refuse instead of appending behind a live owner.
+ */
+export async function autoNameProviderOwned(
+  id: string,
+  filePath: string,
+  invoke?: TitleInvocator,
+  options: AutoNameOptions = {},
+): Promise<GeneratedSessionTitle> {
+  // ── transcript + model ──
+  const live = await resolveLiveSession(id);
+  if (options.requireLiveWrite && !live?.isAlive()) throw bridgeWriteUnavailable();
+  const { messages, model } = await readTitleSource(id, filePath);
 
   // ── generate (one-shot, no runtime) ──
   const transcript = buildTitleTranscript(messages);
@@ -293,20 +333,116 @@ export async function autoNameProviderOwned(
     invoke ?? ((system, userText) => invokeTitleModel(model, id, system, userText)),
   );
 
-  // ── write ──
-  // Double-check the handle AFTER generation: the session may have been started
-  // while the title model ran. A live backend owns the file — rename through it
-  // (set_session_name RPC), never on disk behind its back.
-  const handle = resolveAnySession(id) ?? (await resolveAttachBySessionId(id).catch(() => undefined));
-  if (handle?.isAlive()) {
-    await handle.send({ type: "set_session_name", name: result.title });
-  } else if (options.requireLiveWrite) {
-    throw bridgeWriteUnavailable();
-  } else {
-    const sm = openSessionManager(filePath, { mutable: true });
-    sm.appendSessionInfo(result.title);
-    invalidateSessionManagerCache(filePath);
-  }
-  invalidateSessionListCache();
+  await writeSessionTitle(id, filePath, result.title, options);
   return result;
+}
+
+/** Characters of the fork's inherited tail and of its first new message kept in
+ *  the naming transcript: a little context, the new direction in full. */
+const FORK_CONTEXT_MESSAGES = 4;
+const FORK_INPUT_CHARS = 2000;
+
+/**
+ * The transcript for naming a fork from its first new input (pure): a line on
+ * where it was forked from, the last few inherited messages, and the new input
+ * marked as the direction to name. The inherited tail goes through
+ * buildTitleTranscript(), so it keeps that per-message budget and its
+ * tool-call filtering.
+ */
+export function buildForkInputTranscript(opts: {
+  text: string;
+  /** The fork placeholder's base (the source's title): context only. */
+  sourceTitle?: string;
+  inherited?: AgentMessage[];
+}): string {
+  const text = opts.text.trim();
+  const tail = (opts.inherited ?? []).slice(-FORK_CONTEXT_MESSAGES);
+  const context = tail.length ? buildTitleTranscript(tail) : "";
+  const input = text.length > FORK_INPUT_CHARS ? `${text.slice(0, FORK_INPUT_CHARS)}…` : text;
+  return [
+    opts.sourceTitle ? `The session was forked from: ${opts.sourceTitle}` : "",
+    context ? `Inherited conversation tail:\n${context}` : "",
+    `The user's first message after the fork (name the session after this new direction):\n${input}`,
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Drop a trailing user message: it is the just-sent input being named, not inherited context. */
+function beforeNewInput(messages: AgentMessage[]): AgentMessage[] {
+  const last = messages[messages.length - 1] as { role?: string } | undefined;
+  return last?.role === "user" ? messages.slice(0, -1) : messages;
+}
+
+/**
+ * Name a fork from the first message sent in it (row menu / composer / message
+ * fork alike): that message plus a little of the inherited tail. Only a fork
+ * still carrying a placeholder name (see forkPlaceholder()) is renamed, so a
+ * user's rename, or an earlier naming, is never overwritten. Serialized per
+ * session: two tabs sending at once name it once.
+ */
+export function autoNameForkFromInput(
+  id: string,
+  filePath: string,
+  text: string,
+  invoke?: TitleInvocator,
+  options: AutoNameOptions = {},
+): Promise<GeneratedSessionTitle> {
+  return serializeByKey(Symbol.for("pi-web:fork-input-name"), id, () =>
+    autoNameForkFromInputLocked(id, filePath, text, invoke, options));
+}
+
+async function autoNameForkFromInputLocked(
+  id: string,
+  filePath: string,
+  text: string,
+  invoke?: TitleInvocator,
+  options: AutoNameOptions = {},
+): Promise<GeneratedSessionTitle> {
+  const input = text.trim();
+  if (!input) throw refusal("The message has no text to name", 400);
+  if (input.startsWith("/") || input.startsWith("!")) throw refusal("A command does not name a session", 409);
+  const reader = openSessionManager(filePath);
+  const placeholder = forkPlaceholder(reader);
+  if (!placeholder.pending) throw refusal("The fork already has a name", 409);
+  // Refuse before the model call when a TUI-held file has no reachable bridge to write through.
+  if (options.requireLiveWrite && !(await resolveLiveSession(id))?.isAlive()) throw bridgeWriteUnavailable();
+
+  const { messages, model } = await readTitleSource(id, filePath);
+  const transcript = buildForkInputTranscript({
+    text: input,
+    sourceTitle: placeholder.base,
+    inherited: beforeNewInput(messages),
+  });
+  const result = await generateSessionTitleFromTranscript(
+    transcript,
+    invoke ?? ((system, userText) => invokeTitleModel(model, id, system, userText)),
+  );
+
+  // Another tab (or the user) may have named it while the title model ran.
+  if (!forkPlaceholder(openSessionManager(filePath)).pending) throw refusal("The fork was named meanwhile", 409);
+  await writeSessionTitle(id, filePath, result.title, options);
+  return result;
+}
+
+/**
+ * Whether a fork still carries a placeholder name: the sidebar's
+ * "<source> · 4hex", no name at all, or the source's own name entry inherited
+ * unchanged by a branch fork (its newest session_info is older than the fork
+ * header, while a rename or a naming writes a newer one). Not a fork → false.
+ */
+export function forkPlaceholder(manager: Pick<SessionManager, "getHeader" | "getSessionName" | "getEntries">): { pending: boolean; base?: string } {
+  const header = manager.getHeader() as { parentSession?: unknown; timestamp?: string } | null;
+  if (typeof header?.parentSession !== "string" || !header.parentSession) return { pending: false };
+  const name = manager.getSessionName();
+  if (!name) return { pending: true };
+  const split = splitForkSuffix(name);
+  if (split) return { pending: true, base: split.base };
+  const lastInfo = [...manager.getEntries()].reverse().find((entry) => entry.type === "session_info") as { timestamp?: string } | undefined;
+  const headerAt = Date.parse(String(header.timestamp ?? ""));
+  const infoAt = Date.parse(String(lastInfo?.timestamp ?? ""));
+  // Strictly older: a rename in the header's own millisecond counts as a rename
+  // (worse to overwrite a user's name than to miss naming an inherited one).
+  if (lastInfo && Number.isFinite(headerAt) && Number.isFinite(infoAt) && infoAt < headerAt) {
+    return { pending: true, base: name };
+  }
+  return { pending: false };
 }
