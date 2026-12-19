@@ -3,9 +3,13 @@
 // Priority (plan §6):
 //   1. --widget-bin <path>          explicit
 //   2. AITI_DESKTOP_WIDGET_BIN      env (same contract as the npm launcher)
-//   3. repo-local build             integrations/aiti-desktop-widget/target/release/
+//   3. packaged shell               <package dir>/aiti-desktop-widget — the deb,
+//                                   rpm, AppImage and tar layouts ship the shell
+//                                   binary next to bin/ and src/ (kept under its
+//                                   own name so the WM_CLASS matches the menu entry)
+//   4. repo-local build             integrations/aiti-desktop-widget/target/release/
 //                                   (dev machines that built the shell from source)
-//   4. npm launcher                 @aiti-ai/aiti-desktop-widget's ensureBinary()
+//   5. npm launcher                 @aiti-ai/aiti-desktop-widget's ensureBinary()
 //                                   (downloads the release asset on first run)
 
 import { accessSync, constants } from "node:fs";
@@ -22,6 +26,10 @@ function executable(path) {
   } catch {
     return null;
   }
+}
+
+function packagedBinary(dir = PKG_DIR) {
+  return executable(join(dir, "aiti-desktop-widget"));
 }
 
 function repoLocalBinary() {
@@ -42,12 +50,13 @@ async function npmLauncherBinary() {
 }
 
 /** Returns the binary path, or null when none could be found (caller reports). */
-export async function resolveWidgetBinary({ explicit, verbose } = {}) {
+export async function resolveWidgetBinary({ explicit, packagedDir, verbose } = {}) {
   const candidates = [];
   if (explicit) candidates.push(["--widget-bin", executable(explicit)]);
   if (process.env.AITI_DESKTOP_WIDGET_BIN) {
     candidates.push(["env AITI_DESKTOP_WIDGET_BIN", executable(process.env.AITI_DESKTOP_WIDGET_BIN)]);
   }
+  candidates.push(["packaged shell", packagedBinary(packagedDir)]);
   candidates.push(["repo-local build", repoLocalBinary()]);
   candidates.push(["npm launcher", await npmLauncherBinary()]);
   for (const [label, path] of candidates) {
