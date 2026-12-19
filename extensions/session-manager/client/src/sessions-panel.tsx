@@ -1581,6 +1581,7 @@ export function SessionsPanel(props: any) {
             // The panel keeps its own rowBusy bookkeeping (same source as the row ⚡ button); when omitted, falls back to module-level runAutoNameSession
             autoNameBusy: isBusy("auto:" + sess.id),
             runAutoName: () => void doAutoName(sess),
+            onForked: (forked) => openRow(forked),
           }));
         } else if (!sess.archived && !isPi) {
           // External source rows (zcode/cursor and other read-only mirrors): the archive pipeline does not take them → offer view-layer "remove from list" (source data untouched, restorable).

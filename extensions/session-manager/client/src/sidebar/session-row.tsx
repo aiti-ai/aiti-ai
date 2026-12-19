@@ -85,6 +85,7 @@ export function SessionTreeItem({
         isRunning={runningSessionIds.has(node.session.id)}
         isUnread={unreadSessionIds.has(node.session.id)}
         onClick={() => onSelectSession(node.session)}
+        onOpenSession={onSelectSession}
         onRenamed={onRenamed}
         onDeleted={(id) => onSessionDeleted?.(id)}
         depth={depth}
@@ -107,6 +108,7 @@ function SessionItem({
   isRunning,
   isUnread,
   onClick,
+  onOpenSession,
   onRenamed,
   onDeleted,
   depth = 0,
@@ -124,6 +126,8 @@ function SessionItem({
   isRunning?: boolean;
   isUnread?: boolean;
   onClick: () => void;
+  /** Open another session (the row menu's Fork opens its copy); defaults to nothing. */
+  onOpenSession?: (s: SessionInfo) => void;
   onRenamed?: () => void;
   onDeleted?: (id: string) => void;
   depth?: number;
@@ -285,6 +289,7 @@ function SessionItem({
           onMove: () => md.showMoveDialog(session),
           pin,
           extras: { anchor },
+          onForked: (forked) => onOpenSession?.(forked),
         })
         : rm.buildExtRowMenuItems({
           sess: session,
@@ -293,7 +298,7 @@ function SessionItem({
           extras: { anchor },
         }), trigger, { x: clientX, y: clientY });
     });
-  }, [session, isPinned, isRunning, onTogglePin, startRename]);
+  }, [session, isPinned, isRunning, onTogglePin, startRename, onOpenSession]);
 
   const handleContextMenu = useCallback((e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void; currentTarget?: EventTarget | null }) => {
     const handled = dispatchSessionRowContextMenu({
