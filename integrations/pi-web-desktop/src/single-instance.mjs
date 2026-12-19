@@ -93,8 +93,13 @@ function handOff(socket, message) {
  * Resolves `{ owned: true, endpoint, release }` for the launch that owns the
  * window (incoming messages go to `onCommand`), or `{ owned: false, endpoint,
  * handOff }` when a window with that title is already open.
+ *
+ * `orphaned` lets the caller flag a slot holder whose spawning shell is gone
+ * (re-parented pid): a "show" delivered there would go to a ghost. The ack
+ * then carries `orphan: true` and the holder releases, so the incoming launch
+ * can claim the slot and take over.
  */
-export async function acquireInstance({ key, stateDir, platform = process.platform, onCommand = () => {}, log = () => {} }) {
+export async function acquireInstance({ key, stateDir, platform = process.platform, onCommand = () => {}, orphaned = null, log = () => {} }) {
   const endpoint = endpointFor({ stateDir, key, platform });
   const existing = await connectTo(endpoint, platform);
   if (existing) return { owned: false, endpoint, handOff: (message) => handOff(existing, message) };
@@ -126,8 +131,9 @@ export async function acquireInstance({ key, stateDir, platform = process.platfo
       } catch {
         message = null;
       }
-      socket.end(`${JSON.stringify({ ok: !!message, pid: process.pid })}\n`);
-      if (message) onCommand(message);
+      const ghost = Boolean(orphaned?.());
+      socket.end(`${JSON.stringify({ ok: !!message, pid: process.pid, ...(ghost ? { orphan: true } : {}) })}\n`);
+      if (message) onCommand(message, { orphan: ghost });
     });
     socket.on("error", () => {});
   });

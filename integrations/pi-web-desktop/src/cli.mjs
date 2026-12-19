@@ -413,6 +413,44 @@ function writeControl(child, payload) {
   }
 }
 
+/** Claim the single-instance slot, or hand the action to the open window.
+ * A slot holder whose spawning shell died (re-parented pid — the --home window
+ * awaits forever, so a dead shell orphans it) acks with `orphan`: it releases
+ * and exits, and this launch retries the claim instead of handing "show" to a
+ * ghost. Bounded retries; no polling beyond the hand-off itself. */
+async function claimSlot({ key, stateDir, action, orphaned, onCommand, log, title }) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const instance = await acquireInstance({ key, stateDir, onCommand, orphaned, log });
+    if (instance.owned) return { owned: true, instance };
+    let reply = null;
+    try {
+      reply = await instance.handOff(action);
+    } catch (error) {
+      // The owner accepted the connection but broke off without acking. If it
+      // was a ghost mid-release the next attempt claims the slot; otherwise it
+      // is a live owner that refused — a second window would still violate the
+      // policy, so say what happened and how to get out.
+      if (attempt < 3) {
+        await sleep(200);
+        continue;
+      }
+      return {
+        owned: false,
+        refused: new Error(
+          `window "${title}" is already open but did not accept the hand-off (${error.message}); ` +
+            "close it or pass --single-instance false for another window",
+        ),
+      };
+    }
+    if (reply?.orphan) {
+      await sleep(150);
+      continue;
+    }
+    return { owned: false, reply, action };
+  }
+  return { owned: false, exhausted: true };
+}
+
 export async function run(argv, { log = console.log } = {}) {
   const options = parseArgs(argv);
   if (options.version) {
@@ -426,6 +464,10 @@ export async function run(argv, { log = console.log } = {}) {
     return 0;
   }
 
+  const birthPpid = process.ppid;
+  // A ghosted launcher writes to its dead shell's pipe; swallow the EPIPE so
+  // it can still release the single-instance slot on the way out.
+  process.stdout?.on?.("error", () => {});
   const lifecycle = createLifecycle();
   process.once("SIGINT", lifecycle.shutdown);
   process.once("SIGTERM", lifecycle.shutdown);
@@ -479,16 +521,27 @@ export async function run(argv, { log = console.log } = {}) {
     const title = options.title ?? DEFAULT_TITLE;
     let instance = null;
     if (bool(options, "singleInstance", true)) {
-      instance = await acquireInstance({
+      const claim = await claimSlot({
         key: title,
         stateDir,
-        onCommand: (message) => {
+        action: { cmd: "show" },
+        orphaned: () => process.ppid !== birthPpid,
+        onCommand: (message, { orphan } = {}) => {
+          // A hand-off addressed to a ghost: this shell is gone, so shut the
+          // home down and release the slot for the incoming launch. No writes
+          // to the dead pipe.
+          if (orphan) {
+            lifecycle.shutdown();
+            return;
+          }
           if (message && message.cmd === "show") process.stdout.write(`${JSON.stringify({ t: "show" })}\n`);
         },
         log: (line) => console.error(`pi-web-desktop: ${line}`),
+        title,
       });
-      if (!instance.owned) {
-        await instance.handOff({ cmd: "show" });
+      if (claim.owned) {
+        instance = claim.instance;
+      } else {
         console.error(`pi-web-desktop: launcher window "${title}" is already open; showing it`);
         // The decision is final: the entry script exits hard (bin calls
         // process.exit on the returned code) so no leftover handle — the stdin
@@ -580,33 +633,28 @@ export async function run(argv, { log = console.log } = {}) {
   const control = { child: null };
   let instance = null;
   if (bool(options, "singleInstance", true)) {
-    instance = await acquireInstance({
+    const action = started && !started.attached ? { cmd: "navigate", url: finalTarget.url } : { cmd: "show" };
+    const claim = await claimSlot({
       key: title,
       stateDir,
+      action,
+      orphaned: () => process.ppid !== birthPpid,
       onCommand: (message) => writeControl(control.child, message),
       log: (line) => console.error(`pi-web-desktop: ${line}`),
+      title,
     });
-    if (!instance.owned) {
-      const action = started && !started.attached ? { cmd: "navigate", url: finalTarget.url } : { cmd: "show" };
-      let reply = null;
-      try {
-        reply = await instance.handOff(action);
-      } catch (error) {
-        // The owner accepted the connection but broke off: it is alive (it owns
-        // the slot), so a second window would still violate the policy. Say what
-        // happened and how to get out.
-        console.error(
-          `pi-web-desktop: window "${title}" is already open but did not accept the hand-off (${error.message}); ` +
-            "close it or pass --single-instance false for another window",
-        );
+    if (!claim.owned) {
+      if (claim.refused) {
+        console.error(claim.refused.message);
         return 2;
       }
       console.error(
-        `pi-web-desktop: window "${title}" is already open (pid ${reply?.pid ?? "?"}); ` +
+        `pi-web-desktop: window "${title}" is already open (pid ${claim.reply?.pid ?? "?"}); ` +
           `${action.cmd === "navigate" ? `navigating it to ${action.url}` : "showing it"} — pass --single-instance false for another window`,
       );
       return 0;
     }
+    instance = claim.instance;
   }
 
   const args = buildWidgetArgs({
