@@ -32,14 +32,14 @@ pi-web 扩展管理 → 搜索 @aiti-ai/aiti-cmd-log
 npm install @aiti-ai/aiti-cmd-log
 ```
 
-安装本扩展会**自动注册 `pi-cmd-log` pi 插件**——往
-`<agentDir>/settings.json` 的 packages 里声明（固定
-`npm:@aiti-ai/pi-cmd-log@<x.y.z>`）：由 pi 官方包管理器安装，并在每次会话启动
-时 reconcile——TUI 与 pi-web 全部开始记录命令全量输出。registry 不可达或版本
+安装本扩展会**自动注册 `pi-cmd-log` pi 插件**：本扩展 package.json 声明
+`piWeb.piPlugins`，aiti-extman 在依赖 reconcile / 扩展启用时把它写进
+`<agentDir>/settings.json` 的 packages（版本取自本扩展对 `@aiti-ai/pi-cmd-log`
+的依赖声明，单一来源）：由 pi 官方包管理器安装，并在每次会话启动时
+reconcile——TUI 与 pi-web 全部开始记录命令全量输出。registry 不可达或版本
 未发布时，pi 警告、跳过、稍后重试——**会话绝不因插件而挂**。opt-out：
-`<configDir>/plugin-provision.json` → `{"disabled": true}` 或环境变量
-`AITI_CMD_LOG_NO_PLUGIN=1`。不装本扩展则两者都不安装；插件也可独立安装：
-`pi install npm:@aiti-ai/pi-cmd-log`。
+`<agentDir>/pi-plugin-provision.json` → `{"disabled": true}`。不装本扩展则
+不声明；插件也可独立安装：`pi install npm:@aiti-ai/pi-cmd-log`。
 
 ## 集成关系
 

@@ -17,6 +17,7 @@
   },
   "piWeb": {
     "protocol": "1.0",
+    "piPlugins": ["@aiti-ai/pi-cmd-log@^0.1.17"],
     "extensions": [
       {
         "id": "aiti-cmd-log",
