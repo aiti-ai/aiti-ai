@@ -119,8 +119,29 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
     mkdirSync(join(mount, ".background"), { recursive: true });
     cpSync(bgSource, join(mount, ".background", "dmg-background.png"));
   }
-  // Finder needs a moment before the window can be scripted reliably.
-  execFileSync("sleep", ["2"]);
+  // Finder discovers a freshly attached volume lazily: scripting "disk
+  // \"pi-web-desktop\"" too early aborts with Can't get disk (-1728) and the
+  // dmg ships without background or icon positions. Wait (bounded) until the
+  // disk resolves before laying the window out.
+  {
+    const diskVisible = () => {
+      try {
+        const out = execFileSync(
+          "osascript",
+          ["-e", 'tell application "Finder" to get exists disk "pi-web-desktop"'],
+          { encoding: "utf8" },
+        );
+        return String(out).trim() === "true";
+      } catch {
+        return false;
+      }
+    };
+    const deadline = Date.now() + 20_000;
+    while (!diskVisible() && Date.now() < deadline) {
+      execFileSync("sleep", ["1"]);
+    }
+    if (!diskVisible()) log("– finder layout skipped (volume never became scriptable within 20s)");
+  }
   try {
     execFileSync(
       "osascript",
