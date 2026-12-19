@@ -6,10 +6,23 @@
   "bin": {
     "pi-web-desktop": "bin/pi-web-desktop.mjs"
   },
-  "private": true,
+  "files": [
+    "bin",
+    "src",
+    "assets",
+    "app.json",
+    "fallback.html",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "desktopCompat": {
     "shell": ">=0.3.1",
     "piWeb": ">=0.22.0"
+  },
+  "optionalDependencies": {
+    "@aiti-ai/aiti-desktop-widget": "^0.3.1"
   },
   "engines": {
     "node": ">=18"

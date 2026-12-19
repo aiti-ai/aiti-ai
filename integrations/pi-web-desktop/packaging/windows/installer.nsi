@@ -1,0 +1,77 @@
+; pi-web-desktop NSIS installer (per-user, no admin).
+;
+; Assembled by packaging/targets/windows.mjs from a staging payload:
+;   aiti-desktop-widget.exe  the Tauri shell (window, tray)
+;   bin/ src/ package.json   the Node launcher the shell starts via app.json
+;   app.json  fallback.html  assets/
+;
+; The package is thin on purpose: it never bundles Node or the pi-web server.
+; If Node.js is missing the app still opens its install page.
+
+Unicode true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+
+!ifndef APP_VERSION
+  !define APP_VERSION "0.0.0"
+!endif
+!ifndef OUT_FILE
+  !error "OUT_FILE is required"
+!endif
+!ifndef PAYLOAD_DIR
+  !error "PAYLOAD_DIR is required"
+!endif
+
+Name "pi-web-desktop ${APP_VERSION}"
+OutFile "${OUT_FILE}"
+InstallDir "$LOCALAPPDATA\Programs\pi-web-desktop"
+InstallDirRegKey HKCU "Software\pi-web-desktop" "InstallDir"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+!ifdef APP_ICON
+  !define MUI_ICON "${APP_ICON}"
+  !define MUI_UNICON "${APP_ICON}"
+!endif
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Section "pi-web-desktop" SecMain
+  SetOutPath "$INSTDIR"
+  File /r "${PAYLOAD_DIR}\*"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKCU "Software\pi-web-desktop" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop" "DisplayName" "pi-web-desktop"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop" "Publisher" "aiti"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop" "UninstallString" "$INSTDIR\uninstall.exe"
+
+  CreateDirectory "$SMPROGRAMS\pi-web-desktop"
+  CreateShortcut "$SMPROGRAMS\pi-web-desktop\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray"
+  CreateShortcut "$DESKTOP\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray"
+
+  ; The launcher runs on the machine's Node; guide instead of failing.
+  nsExec::ExecToStack 'node --version'
+  Pop $0
+  Pop $1
+  ${If} $0 != "0"
+    MessageBox MB_ICONINFORMATION|MB_OK "pi-web-desktop uses the Node.js already on this machine to start the pi-web service.$\r$\n$\r$\nNode.js 18+ was not found on PATH. Install it from https://nodejs.org/ and reopen the app."
+  ${EndIf}
+SectionEnd
+
+Section "Uninstall"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir /r "$INSTDIR"
+  Delete "$SMPROGRAMS\pi-web-desktop\pi-web-desktop.lnk"
+  RMDir "$SMPROGRAMS\pi-web-desktop"
+  Delete "$DESKTOP\pi-web-desktop.lnk"
+  DeleteRegKey HKCU "Software\pi-web-desktop"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop"
+SectionEnd
