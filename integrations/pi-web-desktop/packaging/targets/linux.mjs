@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasTool } from "../tools.mjs";
+import { writeInstallMarker } from "../install-marker.mjs";
 
 export const LINUX_FORMATS = ["deb", "rpm", "appimage", "tar.gz", "zip"];
 
@@ -279,6 +280,13 @@ function emitAppImage({ staging, outDir, version, arch, log, env }) {
 
 /** Emit one Linux format; returns the artifact file name or null when skipped. */
 export function emitLinux({ format, staging, outDir, version, debArch, arch, log = console.log, env = process.env }) {
+  // The package identifies itself to the launcher: paths alone cannot tell deb
+  // from rpm (same /usr/lib prefix) or an AppImage (mounted under /tmp).
+  writeInstallMarker(join(staging, "usr", "lib", "pi-web-desktop"), {
+    form: format === "tar.gz" || format === "zip" ? "archive" : format,
+    platform: "linux",
+    arch,
+  });
   switch (format) {
     case "deb":
       return emitDeb({ staging, outDir, version, debArch, log });
