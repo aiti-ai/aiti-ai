@@ -34,16 +34,23 @@ SetCompressor /SOLID lzma
   !define MUI_UNICON "${APP_ICON}"
 !endif
 
+!define MUI_FINISHPAGE_RUN
+  !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchAfterInstall"
+  !define MUI_FINISHPAGE_RUN_TEXT "$(FinishRun)"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN
-  !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchAfterInstall"
-  !define MUI_FINISHPAGE_RUN_TEXT "Start pi-web-desktop"
-  !insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "TradChinese"
+
+LangString FinishRun ${LANG_ENGLISH} "Start pi-web-desktop"
+LangString FinishRun ${LANG_SIMPCHINESE} "安装完成后启动 pi-web-desktop"
+LangString FinishRun ${LANG_TRADCHINESE} "安裝完成後啟動 pi-web-desktop"
 
 Section "pi-web-desktop" SecMain
   SetOutPath "$INSTDIR"
