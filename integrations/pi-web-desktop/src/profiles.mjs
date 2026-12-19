@@ -1,21 +1,14 @@
-// Target profile resolution for pi-web-desktop.
+// URL probing for pi-web-desktop.
 //
-// Three ways to name the pi-web instance the desktop window should load:
-//   --url <u>            any http(s) URL (loopback or remote)
-//   --profile dev        local dev instance  (default http://127.0.0.1:30142/dev/)
-//   --profile prod       local prod instance (default http://127.0.0.1:20341/)
-//   --profile auto       probe dev then prod, first reachable wins (default)
-//
-// The dev instance serves under a basePath (/dev), the prod instance does not —
-// both defaults are baked in here so the caller never has to think about it.
+// There are no fixed dev/prod ports: the home window discovers running
+// instances at runtime (discover.mjs), and a URL is the only way to pin a
+// target on the command line. This module keeps the pure URL/probe helpers
+// those paths share.
 
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-
-export const DEFAULT_DEV_URL = "http://127.0.0.1:30142/dev/";
-export const DEFAULT_PROD_URL = "http://127.0.0.1:20341/";
 
 /** Hosts the widget shell treats as loopback (core capabilities granted). */
 export function isLoopbackUrl(url) {
@@ -25,29 +18,6 @@ export function isLoopbackUrl(url) {
   } catch {
     return false;
   }
-}
-
-/** Resolve CLI options into the concrete target the widget should load.
- * Returns { url, profile, allowRemote }. Throws on unknown/contradictory input. */
-export function resolveTarget(options = {}) {
-  const profile = options.profile ?? "auto";
-  if (options.url && profile !== "auto") {
-    throw new Error("--url and --profile are mutually exclusive");
-  }
-  if (options.url) {
-    const allowRemote = !isLoopbackUrl(options.url);
-    return { url: options.url, profile: "url", allowRemote };
-  }
-  if (profile === "dev") {
-    const url = options.devUrl ?? DEFAULT_DEV_URL;
-    return { url, profile: "dev", allowRemote: !isLoopbackUrl(url) };
-  }
-  if (profile === "prod") {
-    const url = options.prodUrl ?? DEFAULT_PROD_URL;
-    return { url, profile: "prod", allowRemote: !isLoopbackUrl(url) };
-  }
-  if (profile === "auto") return { profile: "auto", allowRemote: false };
-  throw new Error(`unknown --profile ${profile} (expected dev, prod or auto)`);
 }
 
 /** TCP-level reachability: a listening port means the instance is up, even while

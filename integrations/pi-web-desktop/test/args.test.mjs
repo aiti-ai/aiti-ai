@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { appWindowPreset, buildWidgetArgs, defaultIconPath, trayFlag } from "../src/args.mjs";
-import { resolveTarget } from "../src/profiles.mjs";
+const localTarget = { url: "http://127.0.0.1:30142/dev/", profile: "url", allowRemote: false };
+const remoteTarget = { url: "https://pi.example.com:8443/dev/", profile: "url", allowRemote: true };
 
 test("app window preset flips the seven overlay defaults and keeps size", () => {
   const args = appWindowPreset();
@@ -23,7 +24,7 @@ test("app window preset flips the seven overlay defaults and keeps size", () => 
 });
 
 test("loopback target: page owns the tray (no --tray flag), icon defaults to the bundled asset", () => {
-  const target = resolveTarget({ profile: "dev" });
+  const target = localTarget;
   const args = buildWidgetArgs({ target });
   assert.ok(!args.includes("--tray"));
   assert.ok(args.includes(defaultIconPath()));
@@ -35,7 +36,7 @@ test("loopback target: page owns the tray (no --tray flag), icon defaults to the
 });
 
 test("remote target: allow-remote plus the shell tray fallback", () => {
-  const target = resolveTarget({ url: "https://pi.example.com:8443/dev/" });
+  const target = remoteTarget;
   const args = buildWidgetArgs({ target });
   assert.deepEqual(args.slice(args.indexOf("--allow-remote"), args.indexOf("--allow-remote") + 2), [
     "--allow-remote",
@@ -45,17 +46,17 @@ test("remote target: allow-remote plus the shell tray fallback", () => {
 });
 
 test("tray ownership is forceable in both directions", () => {
-  const loopback = resolveTarget({ profile: "dev" });
+  const loopback = localTarget;
   assert.deepEqual(trayFlag("true", loopback), ["--tray", "true"]);
   assert.deepEqual(trayFlag("false", loopback), ["--tray", "false"]);
-  const remote = resolveTarget({ url: "https://pi.example.com/" });
+  const remote = { ...remoteTarget, url: "https://pi.example.com/" };
   assert.deepEqual(trayFlag("false", remote), ["--tray", "false"]);
   assert.deepEqual(trayFlag("auto", remote), ["--tray", "true"]);
   assert.deepEqual(trayFlag("auto", loopback), []);
 });
 
 test("close-to-tray forces the shell tray and passes the flag", () => {
-  const target = resolveTarget({ profile: "dev" });
+  const target = localTarget;
   const args = buildWidgetArgs({ target, options: { closeToTray: true } });
   const value = (flag) => args[args.indexOf(flag) + 1];
   assert.equal(value("--tray"), "true");
@@ -63,13 +64,13 @@ test("close-to-tray forces the shell tray and passes the flag", () => {
 });
 
 test("--no-icon drops the icon flag entirely (shell default applies)", () => {
-  const target = resolveTarget({ profile: "dev" });
+  const target = localTarget;
   const args = buildWidgetArgs({ target, options: { icon: false } });
   assert.ok(!args.includes("--icon"));
 });
 
 test("optional passthrough flags map to kebab-case shell options", () => {
-  const target = resolveTarget({ profile: "prod" });
+  const target = localTarget;
   const args = buildWidgetArgs({
     target,
     options: { stateFile: "/tmp/g.json", x: 10, y: 20, display: "1", zoom: 1.25, center: true },
@@ -89,7 +90,7 @@ test("optional passthrough flags map to kebab-case shell options", () => {
 });
 
 test("custom title becomes the window title (and the shell geometry key)", () => {
-  const target = resolveTarget({ profile: "dev" });
+  const target = localTarget;
   const args = buildWidgetArgs({ target, options: { title: "pi-web-dev" } });
   assert.deepEqual(args.slice(args.indexOf("--title"), args.indexOf("--title") + 2), [
     "--title",

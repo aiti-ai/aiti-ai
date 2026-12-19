@@ -18,13 +18,8 @@ import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-  probePiWeb,
-  resolveTarget,
-  waitUntilReachable,
-  DEFAULT_DEV_URL,
-  DEFAULT_PROD_URL,
-} from "./profiles.mjs";import { buildWidgetArgs, defaultIconPath } from "./args.mjs";
+import { isLoopbackUrl, probePiWeb, waitUntilReachable } from "./profiles.mjs";
+import { buildWidgetArgs, defaultIconPath } from "./args.mjs";
 import { resolveWidgetBinary } from "./widget-bin.mjs";
 import { findOnPath, resolveRuntime, withPathDirs } from "./runtime.mjs";
 import { openExternal } from "./install.mjs";
@@ -46,14 +41,12 @@ const DEFAULT_TITLE = "pi-web";
 
 export const HELP = `pi-web-desktop — pi-web as a desktop app (aiti-desktop-widget shell)
 
-Usage: pi-web-desktop [--profile dev|prod|auto] [options]
+Usage: pi-web-desktop [--url <u>] [options]
 
 Target:
-  --url <u>                load any http(s) URL instead of a profile (remote URLs
-                           automatically get --allow-remote)
-  --profile <p>            dev | prod | auto (default auto; auto probes dev then prod)
-  --dev-url <u>            override the dev instance URL (default ${DEFAULT_DEV_URL})
-  --prod-url <u>           override the prod instance URL (default ${DEFAULT_PROD_URL})
+  --url <u>                load any http(s) URL (remote URLs automatically get
+                           --allow-remote); without it the home window lists the
+                           instances discovered at runtime
 
 Window:
   --width <px> --height <px>   initial size (default 1280x800; later restores win)
@@ -96,7 +89,6 @@ Service (local pi-web):
   --stop-on-exit           stop the server this run started when the window exits
   --no-window              service action only, do not open the window
   --wait <sec>             readiness wait (default 10 attach / 60 start; 0 = once)
-  --start                  legacy: systemd start the matching dev/prod service
   A desktop-started server serves the bare root of a production build: the dev
   shape variables of the launching shell (PI_WEB_BASE_PATH, PI_WEB_DEV_DIST,
   PI_WEB_DIST_DIR, TURBOPACK) are not passed to it.
@@ -133,7 +125,6 @@ const BOOLEAN_KEYS = new Set([
   "h",
   "verbose",
   "version",
-  "start",
   "no-window",
   "stop-on-exit",
   "close-to-tray",
@@ -150,10 +141,7 @@ const BOOLEAN_KEYS = new Set([
 
 const VALUE_KEYS = new Set([
   "tray",
-  "profile",
   "url",
-  "dev-url",
-  "prod-url",
   "width",
   "height",
   "title",
@@ -209,9 +197,6 @@ export function parseArgs(argv) {
         break;
       case "center":
         options.center = true;
-        break;
-      case "start":
-        options.start = true;
         break;
       case "no-window":
         options.noWindow = true;
@@ -272,46 +257,6 @@ function servePort(options) {
   const port = needNumber(options, "servePort") ?? DEFAULT_SERVE_PORT;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`--serve-port must be 1..65535, got ${port}`);
   return port;
-}
-
-async function startService(profile) {
-  if (process.platform !== "linux") {
-    throw new Error("--start is only wired for systemd (start pi-web manually elsewhere)");
-  }
-  const unit = profile === "prod" ? "pi-web.service" : "pi-web-dev.service";
-  console.error(`pi-web-desktop: systemctl start ${unit}`);
-  const { status } = await spawnSyncAsync("systemctl", ["start", unit]);
-  if (status !== 0) throw new Error(`systemctl start ${unit} failed (exit ${status})`);
-}
-
-function spawnSyncAsync(cmd, args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "ignore", windowsHide: true });
-    child.on("error", reject);
-    child.on("exit", (code, signal) => resolve({ status: code ?? (signal ? 1 : 0) }));
-  });
-}
-
-/** The first-run install gets a small window with progress and a Cancel button
- * (unless --no-window or no shell binary is available). */
-async function openInstallStatus(options, { abort, log }) {
-  const binary = await resolveWidgetBinary({ explicit: options.widgetBin, verbose: options.verbose });
-  if (!binary) return null;
-  try {
-    return await openStatusWindow({
-      binary,
-      icon: defaultIconPath(),
-      title: "pi-web-desktop-setup",
-      log,
-      onCancel: (how) => {
-        log(`[install] cancelled (${how})`);
-        abort();
-      },
-    });
-  } catch (error) {
-    log(`[install] status window unavailable: ${error.message}`);
-    return null;
-  }
 }
 
 /** Start (or attach to) the local server, installing pi-web first if needed.
@@ -377,14 +322,6 @@ async function answersLikePiWeb(url) {
 async function attachable(target) {
   const identity = await probePiWeb(target.url);
   return identity === "pi-web" || identity === "unknown" ? { ...target, identity } : null;
-}
-
-async function firstAttachable(candidates) {
-  for (const candidate of candidates) {
-    const hit = await attachable(candidate);
-    if (hit) return hit;
-  }
-  return null;
 }
 
 /** SIGINT/SIGTERM: abort long waits, then run the registered teardown. */
@@ -525,7 +462,10 @@ export async function run(argv, { log = console.log } = {}) {
     return 0;
   }
 
-  if (options.home) {
+  // The home window is the default entry: it discovers running instances at
+  // runtime instead of probing fixed dev/prod ports. Explicit --home still wins.
+  const defaultHome = !options.url && !options.noWindow && String(options.serve ?? "auto").toLowerCase() === "auto";
+  if (options.home || defaultHome) {
     // A bare terminal run must equal the app icon: detach the shell (which
     // spawns its own launcher for the home UI, tray and back button) and end.
     // The marker tells runs spawned by a shell apart — those keep serving.
@@ -610,39 +550,25 @@ export async function run(argv, { log = console.log } = {}) {
   }
   if (serveMode === "restart") await stopLocalServer(options, { port, stateFile });
 
-  const target = resolveTarget({
-    profile: options.profile,
-    url: options.url,
-    devUrl: options.devUrl,
-    prodUrl: options.prodUrl,
-  });
+  const waitSeconds = needNumber(options, "wait") ?? 10;
+  const target = options.url
+    ? { profile: "url", url: options.url, allowRemote: !isLoopbackUrl(options.url) }
+    : null;
 
-  let candidates;
-  if (target.profile === "auto") {
-    if (options.start) throw new Error("--start needs an explicit --profile (dev or prod)");
-    candidates = [
-      { profile: "dev", url: options.devUrl ?? DEFAULT_DEV_URL, allowRemote: false },
-      { profile: "prod", url: options.prodUrl ?? DEFAULT_PROD_URL, allowRemote: false },
-    ];
-  } else {
-    candidates = [target];
+  // Without --url there is nothing to probe: the only target is a server this
+  // launcher starts (the home window handles runtime discovery above).
+  if (!target && (serveMode === "attach" || serveMode === "off")) {
+    throw new Error(`--serve ${serveMode} needs --url (there are no fixed dev/prod ports)`);
   }
 
-  const waitSeconds = needNumber(options, "wait") ?? 10;
-  if (options.start) await startService(candidates[0].profile);
-
-  const reached = target.profile === "auto" ? await firstAttachable(candidates) : await attachable(target);
-  const canStart = serveMode === "start" || serveMode === "restart" || (serveMode === "auto" && target.profile === "auto");
-  let finalTarget = reached;
+  let finalTarget = target ? await attachable(target) : null;
   let started = null;
-  if (!finalTarget && canStart) {
+  if (!finalTarget && (serveMode === "start" || serveMode === "restart" || (!target && serveMode === "auto"))) {
     started = await startLocalServer(options, { port, stateFile, signal: lifecycle.signal, abort: lifecycle.abort });
     finalTarget = { profile: "desktop", url: started.url, allowRemote: false };
   } else if (!finalTarget) {
     // Waiting for an instance we did not start: a foreign listener must not count.
-    finalTarget = target.profile === "auto"
-      ? await abortableWait(lifecycle.signal, { probe: answersLikePiWeb })(candidates, { waitMs: waitSeconds * 1000 })
-      : await abortableWait(lifecycle.signal, { probe: answersLikePiWeb })([target], { waitMs: waitSeconds * 1000 });
+    finalTarget = await abortableWait(lifecycle.signal, { probe: answersLikePiWeb })([target], { waitMs: waitSeconds * 1000 });
   }
 
   if (options.noWindow) {
