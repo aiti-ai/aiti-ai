@@ -471,8 +471,10 @@ function LocalMedia({ filePath, kind, alt }: { filePath: string; kind: "audio" |
 export function clickOwnedByControl(target: EventTarget | null): boolean {
   // nodeType check instead of `instanceof Element`: the helper is also exercised
   // from node tests where no global Element exists (jsdom elements still match).
-  const el = target && (target as Element).nodeType === 1 ? (target as Element) : null;
-  return Boolean(el?.closest("a, button, input, select, textarea, label, summary, [role='button'], [contenteditable='true']"));
+  // Note: `Element` is the hast type imported above, so cast to the DOM interface by name.
+  const node = target as Node | null;
+  if (!node || node.nodeType !== 1) return false;
+  return Boolean((node as HTMLElement).closest("a, button, input, select, textarea, label, summary, [role='button'], [contenteditable='true']"));
 }
 
 function ClickableParagraph({ children, as = "p", messageRole, cwd, sessionId, messageId }: { children: ReactNode; as?: ClickableTag; messageRole?: string; cwd?: string; sessionId?: string; messageId?: string }) {
