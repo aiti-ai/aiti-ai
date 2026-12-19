@@ -14,36 +14,69 @@ import {
   rangeInput,
 } from "./search-logic.ts";
 
-test("double Shift needs two bare presses inside the window", () => {
-  const feed = createDoubleShiftDetector(400);
-  assert.equal(feed({ key: "Shift" }, 1000), false);
-  assert.equal(feed({ key: "Shift" }, 1300), true);
+const shiftDown = (feed, at, extra = {}) => feed({ key: "Shift", type: "keydown", ...extra }, at);
+const shiftUp = (feed, at, extra = {}) => feed({ key: "Shift", type: "keyup", ...extra }, at);
+
+test("double Shift needs two complete taps inside the window", () => {
+  const feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftUp(feed, 1050), false);
+  assert.equal(shiftDown(feed, 1100), false);
+  assert.equal(shiftUp(feed, 1150), true, "fires on the second release");
   // The pair is consumed: a third press starts over.
-  assert.equal(feed({ key: "Shift" }, 1400), false);
+  assert.equal(shiftDown(feed, 1200), false);
 });
 
-test("double Shift rejects slow, interleaved, modified, repeated and IME presses", () => {
-  let feed = createDoubleShiftDetector(400);
-  assert.equal(feed({ key: "Shift" }, 1000), false);
-  assert.equal(feed({ key: "Shift" }, 1500), false, "too slow");
+test("double Shift rejects slow, incomplete, interleaved, modified, repeated and IME events", () => {
+  let feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftUp(feed, 1050), false);
+  assert.equal(shiftDown(feed, 1400), false, "too slow after the first release");
+  assert.equal(shiftUp(feed, 1450), false);
 
-  feed = createDoubleShiftDetector(400);
-  assert.equal(feed({ key: "Shift" }, 1000), false);
-  assert.equal(feed({ key: "a" }, 1100), false);
-  assert.equal(feed({ key: "Shift" }, 1200), false, "a letter in between resets");
+  // A held Shift is not a tap: the second press while the first is down resets.
+  feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftDown(feed, 1050), false);
+  assert.equal(shiftUp(feed, 1100), false);
+  assert.equal(shiftDown(feed, 1150), false);
+  assert.equal(shiftUp(feed, 1200), false);
 
-  feed = createDoubleShiftDetector(400);
-  assert.equal(feed({ key: "Shift" }, 1000), false);
-  assert.equal(feed({ key: "Shift", ctrlKey: true }, 1100), false);
-  assert.equal(feed({ key: "Shift" }, 1200), false);
+  // A letter between the taps cancels before the second release can fire.
+  feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftUp(feed, 1050), false);
+  assert.equal(shiftDown(feed, 1100), false);
+  assert.equal(feed({ key: "a" }, 1150), false);
+  assert.equal(shiftUp(feed, 1200), false, "a letter in between resets");
 
-  feed = createDoubleShiftDetector(400);
-  assert.equal(feed({ key: "Shift" }, 1000), false);
-  assert.equal(feed({ key: "Shift", repeat: true }, 1100), false);
+  feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftUp(feed, 1050), false);
+  assert.equal(shiftDown(feed, 1100, { ctrlKey: true }), false);
+  assert.equal(shiftUp(feed, 1150), false);
 
-  feed = createDoubleShiftDetector(400);
-  assert.equal(feed({ key: "Shift" }, 1000), false);
-  assert.equal(feed({ key: "Shift", isComposing: true }, 1100), false);
+  feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftUp(feed, 1050), false);
+  assert.equal(shiftDown(feed, 1100, { repeat: true }), false);
+  assert.equal(shiftUp(feed, 1150), false);
+
+  feed = createDoubleShiftDetector(300);
+  assert.equal(shiftDown(feed, 1000, { isComposing: true }), false);
+  assert.equal(shiftDown(feed, 1100), false);
+  assert.equal(shiftUp(feed, 1150, { keyCode: 229 }), false, "the legacy IME marker");
+  assert.equal(shiftDown(feed, 1200), false);
+  assert.equal(shiftUp(feed, 1250), false);
+  assert.equal(feed({ key: "Process", type: "keydown" }, 1300), false);
+});
+
+test("double Shift defaults to IDEA's 300 ms window", () => {
+  const feed = createDoubleShiftDetector();
+  assert.equal(shiftDown(feed, 1000), false);
+  assert.equal(shiftUp(feed, 1050), false);
+  assert.equal(shiftDown(feed, 1340), false, "290 ms after the release is fine");
+  assert.equal(shiftUp(feed, 1650), false, "but 310 ms after the second press is not");
 });
 
 test("prefix parsing: operators, spaced ranges and plain text", () => {

@@ -66,12 +66,14 @@ export default function register(ctx: Record<string, any>) {
   const features = ctx.features as { get?: (id: string) => unknown } | undefined;
   const doubleShiftEnabled = features?.get?.("doubleShift.enabled") !== false;
   const doubleShift = createDoubleShiftDetector();
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onShiftKey = (event: KeyboardEvent) => {
     if (doubleShift(event)) state.open();
   };
   if (doubleShiftEnabled && typeof window !== "undefined") {
     // Capture, read-only: the gesture never prevents the Shift press itself.
-    window.addEventListener("keydown", onKeyDown, true);
+    // Both halves are needed: the detector fires on the second Shift release.
+    window.addEventListener("keydown", onShiftKey, true);
+    window.addEventListener("keyup", onShiftKey, true);
   }
 
   // Touch screens and mice: double-tap / double-click the empty composer or
@@ -173,7 +175,8 @@ export default function register(ctx: Record<string, any>) {
 
   return () => {
     if (doubleShiftEnabled && typeof window !== "undefined") {
-      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onShiftKey, true);
+      window.removeEventListener("keyup", onShiftKey, true);
     }
     if (typeof window !== "undefined") {
       window.removeEventListener("pointerdown", onPointerDown, true);
