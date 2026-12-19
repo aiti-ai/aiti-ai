@@ -334,7 +334,11 @@ try {
       ].join(",") + " { display: none !important; }";
       // fork 的移动端侧栏抽屉常开（sidebar-open）盖住上游要点的 composer/Send——仅窄视口隐藏
       const hideSidebar = "#session-sidebar, .sidebar-container.sidebar-open, .sidebar-overlay-backdrop { display: none !important; }";
-      style.textContent = hideDock + (window.matchMedia("(max-width: 640px)").matches ? hideSidebar : "");
+      // A toast from an earlier check's command is replayed to this page and can float over
+      // the rows a check clicks (a phone layout stacks it on the chat). Keep it readable for
+      // the result-text waits, but let clicks through: it is transient chrome, not the target.
+      const passThroughNotices = ".notice-shelf-item { pointer-events: none !important; }";
+      style.textContent = hideDock + passThroughNotices + (window.matchMedia("(max-width: 640px)").matches ? hideSidebar : "");
       document.addEventListener("DOMContentLoaded", () => document.head.append(style));
       if (document.head) document.head.append(style);
       // The cold-start veil deliberately covers the composer until the first click;

@@ -338,37 +338,32 @@ export async function checkExtensionDialogSizing(page, width) {
   await close(huge, "huge", "false");
 
   // A custom panel shows its lines whole when they are wider than 920px and the screen allows;
-  // where it does not (a phone), the component renders again to the columns the panel holds,
-  // as pi's TUI clamps an overlay to its terminal.
+  // where it does not (a phone), the frame is drawn at the columns the panel holds with its font
+  // shrunk until it fits, as pi's TUI clamps an overlay to its terminal. The panel is xterm-based
+  // (TerminalFrame), so the frame's rows are what has to fit, not a <pre>.
+  const frameFits = () => {
+    const rows = document.querySelector(".extension-custom-panel .xterm-rows");
+    const host = rows?.closest(".xterm")?.parentElement;
+    return Boolean(rows && host && rows.getBoundingClientRect().width <= host.clientWidth + 1);
+  };
+  const frameText = () => document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? "";
   const panel = await start("panel", null);
-  await page.waitForFunction(() => {
-    const pre = document.querySelector(".extension-custom-panel pre");
-    return pre && pre.scrollWidth - pre.clientWidth <= 1;
-  });
+  await page.waitForFunction(frameFits);
   const panelWidth = await settledWidth(page, panel);
   const panelAvailable = await availableWidth(panel);
   assert.ok(panelWidth <= panelAvailable + 1, "The panel stays inside the content region");
-  assert.equal(await scrollsSideways(panel), false, "The panel shows its lines whole");
   assert.ok(panelWidth >= Math.min(920, panelAvailable) - 1, "The panel is never narrower than before");
   await close(panel, "panel", "closed");
 
   // Word-wrapped lines end short of the width. The panel is as wide as its lines, so it must
   // report the width it could take, not its own: else each render narrows the next.
   const wrapped = await start("panel-wrap", null);
-  const renderedWidth = await wrapped.locator("pre").evaluate((pre) => new Promise((resolve) => {
-    const read = () => Number(/^E2E panel-wrap (\d+)/.exec(pre.textContent ?? "")?.[1]);
-    let last = read();
-    let steady = 0;
-    const timer = setInterval(() => {
-      const now = read();
-      steady = now === last ? steady + 1 : 0;
-      last = now;
-      if (steady >= 6) { clearInterval(timer); resolve(now); }
-    }, 150);
-  }));
+  await page.waitForFunction(() => /E2E panel-wrap \d+/.test(document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? ""));
+  await page.waitForTimeout(500);
+  const renderedWidth = Number(/E2E panel-wrap (\d+)/.exec(await page.evaluate(frameText))?.[1]);
+  await page.waitForFunction(frameFits);
   if (width > 600) assert.equal(renderedWidth, 118, "A panel with room renders at the width asked for");
   else assert.ok(renderedWidth < 118, `A phone's panel renders narrower, got ${renderedWidth}`);
-  assert.equal(await scrollsSideways(wrapped), false, "The wrapped panel shows its lines whole");
   await close(wrapped, "panel-wrap", "closed");
 
   console.log(`PASS: ${width}px extension dialogs fit their content (prose ${Math.round(proseWidth)}px, code ${Math.round(codeWidth)}px, panel ${Math.round(panelWidth)}px of ${Math.round(available)}px)`);
