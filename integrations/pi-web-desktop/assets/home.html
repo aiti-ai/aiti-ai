@@ -272,6 +272,9 @@
       instances = state.instances;
       $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  " + L.no_bun);
       $("piweb").textContent = state.piWeb.resolved ? ("pi-web " + (state.piWeb.version || "?") + "  ·  " + state.piWeb.resolved) : L.no_piweb;
+      // pi-web resolved: the pill above says so — the install button is only
+      // for the missing case (a forced reinstall stays a CLI action).
+      $("install").style.display = state.piWeb.resolved ? "none" : "";
       render();
     }).catch(function (e) { list.innerHTML = '<span class="empty">' + String(e.message) + "</span>"; });
     api("api/discover").then(function (result) { renderDetected(result.detected || []); }).catch(function () { renderDetected([]); });

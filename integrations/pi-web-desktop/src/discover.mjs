@@ -21,6 +21,7 @@
 // (same port and base path) are filtered out so the list only ever offers
 // something new.
 
+import http from "node:http";
 import { readState } from "./server.mjs";
 import { probePiWeb } from "./profiles.mjs";
 
@@ -69,6 +70,40 @@ export async function probeCandidates(candidates, { probe = probePiWeb } = {}) {
   return [...byPort.values()];
 }
 
+/** One plain GET; resolves { status, headers } or null (down/error). */
+function defaultRequest(url) {
+  return new Promise((resolve) => {
+    const req = http.get(url, { agent: false, timeout: 2500 }, (res) => {
+      res.resume();
+      resolve({ status: res.statusCode, headers: res.headers });
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(null));
+  });
+}
+
+/** The base path a basePath'd pi-web announces at the root: Next.js redirects
+ * `/` to `/<basePath>/` (307), while `/api/ping` outside the base path 404s —
+ * which is why a plain root probe reads "foreign" for such instances. Returns
+ * the redirect target path (trailing slash stripped, "/" never), or null. */
+export async function sniffRootRedirect(port, { request = defaultRequest } = {}) {
+  const result = await request(`http://127.0.0.1:${port}/`).catch(() => null);
+  if (!result || !result.status || result.status < 300 || result.status >= 400) return null;
+  const location = result.headers ? result.headers.location : null;
+  if (typeof location !== "string" || !location) return null;
+  let resolved;
+  try {
+    resolved = new URL(location, `http://127.0.0.1:${port}/`);
+  } catch {
+    return null;
+  }
+  // A basePath announcement is same-origin (/win/, http://127.0.0.1:p/win); a
+  // redirect to another host is an auth proxy or similar — not ours to follow.
+  if (resolved.origin !== `http://127.0.0.1:${port}`) return null;
+  if (!resolved.pathname.startsWith("/") || resolved.pathname === "/") return null;
+  return resolved.pathname.replace(/\/+$/g, "");
+}
+
 /**
  * Detect running local pi-web instances. `existing` is the user's current
  * instance list (entries with port and basePath are treated as covered).
@@ -80,6 +115,7 @@ export async function discoverInstances({
   wellKnown = WELL_KNOWN_PORTS,
   probe = probePiWeb,
   readRecords = readState,
+  request,
 } = {}) {
   const candidates = [];
   const seen = new Set();
@@ -103,6 +139,18 @@ export async function discoverInstances({
   }
 
   const hits = await probeCandidates(candidates, { probe });
+  // Ports none of the known base paths identified may still be pi-web under a
+  // base path the table does not know (/win, /mac, …): the root redirect names
+  // it. Sniff once per missing well-known port and check identity under it.
+  const hitPorts = new Set(hits.map((hit) => hit.port));
+  for (const { port } of wellKnown) {
+    if (hitPorts.has(port)) continue;
+    const basePath = await sniffRootRedirect(port, request ? { request } : {});
+    if (!basePath || seen.has(`${port}|${basePath}`)) continue;
+    const url = `http://127.0.0.1:${port}${basePath}/`;
+    if ((await probe(url)) !== "pi-web") continue;
+    hits.push({ port, basePath, url, identity: "pi-web", hint: null, source: "redirect" });
+  }
   const covered = new Set(
     existing
       .filter((entry) => entry && entry.kind === "local" && Number.isSafeInteger(Number(entry.port)))

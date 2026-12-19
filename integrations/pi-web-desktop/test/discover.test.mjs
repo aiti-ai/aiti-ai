@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { discoverInstances, portHint, probeCandidates, WELL_KNOWN_PORTS } from "../src/discover.mjs";
+import { discoverInstances, portHint, probeCandidates, sniffRootRedirect, WELL_KNOWN_PORTS } from "../src/discover.mjs";
 
 /** A probe fake driven by a url → verdict map (default "down"). */
 function fakeProbe(map = {}) {
@@ -17,6 +17,44 @@ function fakeProbe(map = {}) {
     },
   };
 }
+
+test("a base path the table does not know is picked up from the root redirect", async () => {
+  // /win-style instances (24/23 machines) answer /api/ping 404 at the root but
+  // redirect / → /win/ — the redirect names the base path to check.
+  const { probe } = fakeProbe({ "http://127.0.0.1:20341/win/": "pi-web" });
+  const request = async () => ({ status: 307, headers: { location: "/win/" } });
+  const detected = await discoverInstances({ stateFile, probe, request });
+  assert.deepEqual(detected, [
+    { port: 20341, basePath: "/win", url: "http://127.0.0.1:20341/win/", identity: "pi-web", hint: null, source: "redirect" },
+  ]);
+});
+
+test("a redirect is only followed when the target proves pi-web identity", async () => {
+  const { probe } = fakeProbe({});
+  const request = async () => ({ status: 307, headers: { location: "/other/" } });
+  const detected = await discoverInstances({ stateFile, probe, request });
+  assert.equal(detected.length, 0);
+
+  // A redirect to another host resolves to "/" here — never a candidate.
+  const external = await discoverInstances({
+    stateFile,
+    probe: fakeProbe({ "http://127.0.0.1:20341/other/": "pi-web" }).probe,
+    request: async () => ({ status: 302, headers: { location: "https://example.com/other/" } }),
+  });
+  assert.equal(external.length, 0);
+});
+
+test("sniffRootRedirect ignores non-redirect answers and junk targets", async () => {
+  const ok = await sniffRootRedirect(1, { request: async () => ({ status: 307, headers: { location: "/win/" } }) });
+  assert.equal(ok, "/win");
+  const absolute = await sniffRootRedirect(1, { request: async () => ({ status: 307, headers: { location: "http://127.0.0.1:1/win" } }) });
+  assert.equal(absolute, "/win");
+  assert.equal(await sniffRootRedirect(1, { request: async () => ({ status: 200, headers: {} }) }), null);
+  assert.equal(await sniffRootRedirect(1, { request: async () => ({ status: 307, headers: { location: "/" } }) }), null);
+  assert.equal(await sniffRootRedirect(1, { request: async () => ({ status: 307, headers: {} }) }), null);
+  assert.equal(await sniffRootRedirect(1, { request: async () => null }), null);
+  assert.equal(await sniffRootRedirect(1, { request: async () => { throw new Error("down"); } }), null);
+});
 
 const stateFile = "/nonexistent/servers.json";
 
