@@ -276,8 +276,14 @@
   // shares the same instance for its settings popover. Preferences and the
   // unread count are browser-local (localStorage), so a reload keeps the badge.
   var alertCenters = {};
+  /** One key for the same bridge whether the base is absolute or site-relative. */
+  function alertBaseKey(base) {
+    var b = String(base || '').replace(/\/+$/, '');
+    if (b.charAt(0) === '/' && global.location && global.location.origin) b = global.location.origin + b;
+    return b;
+  }
   function getAlertCenter(base, opts) {
-    var key = String(base || '');
+    var key = alertBaseKey(base);
     var c = alertCenters[key];
     if (!c) { c = createAlertCenter(key); alertCenters[key] = c; }
     if (opts) {
@@ -314,7 +320,10 @@
       var m = (e && e.detail) || {};
       if (!shouldAlertFor(m)) return;
       if (prefs.sound) pairAudio.play(prefs.tone, prefs.volume);
-      if (!isOpen()) setUnread(unread + 1);
+      if (!isOpen()) {
+        setUnread(unread + 1);
+        if (prefs.notify) showPairToast(m);
+      }
       if (!prefs.notify) return;
       if (global.document.hasFocus && global.document.hasFocus()) return;
       if (!global.Notification || global.Notification.permission !== 'granted') return;
@@ -322,6 +331,41 @@
         m.type === 'file' ? '📎 ' + ((m.file && m.file.name) || '') : String(m.text || '').slice(0, 120),
         'apair-' + m.id,
         function () { try { global.focus(); } catch (e) {} if (onActivate) onActivate(); });
+    }
+    /** In-app toast for a message that arrived while the panel is closed: works
+     *  without notification permission or a service worker (the system
+     *  notification above is the background extra). Click opens the panel. */
+    function showPairToast(m) {
+      try {
+        var doc = global.document;
+        if (!doc || !doc.body) return;
+        var box = doc.getElementById('apair-toasts');
+        if (!box) {
+          box = doc.createElement('div');
+          box.id = 'apair-toasts';
+          box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483000;display:flex;flex-direction:column;gap:8px;max-width:min(340px,calc(100vw - 32px));pointer-events:none';
+          doc.body.appendChild(box);
+        }
+        var card = doc.createElement('div');
+        card.style.cssText = 'pointer-events:auto;background:var(--bg-panel,#1f2937);color:var(--text,#f9fafb);border:1px solid var(--border,rgba(255,255,255,.14));border-radius:12px;padding:10px 12px;box-shadow:0 12px 40px rgba(0,0,0,.35);font:13px/1.45 system-ui,sans-serif;cursor:pointer;display:flex;gap:8px;align-items:flex-start';
+        var ic = doc.createElement('span'); ic.textContent = '✉'; ic.style.cssText = 'flex-shrink:0;opacity:.85';
+        var body = doc.createElement('div'); body.style.cssText = 'min-width:0;flex:1';
+        var tEl = doc.createElement('div'); tEl.textContent = (m.from && m.from.name) || T.notifyTitle;
+        tEl.style.cssText = 'font-weight:600;font-size:12px;margin-bottom:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+        var mEl = doc.createElement('div');
+        mEl.textContent = m.type === 'file' ? '📎 ' + ((m.file && m.file.name) || '') : String(m.text || '').slice(0, 140);
+        mEl.style.cssText = 'opacity:.9;word-break:break-word;max-height:4.2em;overflow:hidden';
+        var close = doc.createElement('button'); close.textContent = '✕';
+        close.style.cssText = 'flex-shrink:0;background:none;border:none;color:inherit;opacity:.6;cursor:pointer;font:inherit;padding:0 2px';
+        body.appendChild(tEl); body.appendChild(mEl);
+        card.appendChild(ic); card.appendChild(body); card.appendChild(close);
+        var dismiss = function () { try { card.remove(); } catch (e) {} };
+        card.onclick = function (e) { if (e.target === close) return; dismiss(); if (onActivate) onActivate(); };
+        close.onclick = dismiss;
+        box.appendChild(card);
+        while (box.children.length > 3) box.removeChild(box.firstChild);
+        setTimeout(dismiss, 6000);
+      } catch (e) {}
     }
     function start() {
       if (started) return;
