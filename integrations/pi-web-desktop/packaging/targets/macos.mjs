@@ -192,6 +192,9 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
     cpSync(bgSource, join(actualMount, ".background", "dmg-background.png"));
   }
   cpSync(join(dmgSource, "README.html"), join(actualMount, "README.html"));
+  // The background picture lives INSIDE the .app payload: a root-level folder
+  // would show up for users who display hidden files in Finder.
+  cpSync(bgSource, join(actualMount, "pi-web-desktop.app", "Contents", "Resources", "assets", "dmg-background.png"), { force: true });
   // Finder discovers a freshly attached volume lazily: scripting "disk
   // \"pi-web-desktop\"" too early aborts with Can't get disk (-1728) and the
   // dmg ships without background or icon positions. Wait (bounded) until the
@@ -230,7 +233,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
       set viewOpts to the icon view options of container window
       set arrangement of viewOpts to not arranged
       set icon size of viewOpts to 128
-      set background picture of viewOpts to file ".background:dmg-background.png"
+      set background picture of viewOpts to file "pi-web-desktop.app:Contents:Resources:assets:dmg-background.png"
       set position of item "pi-web-desktop.app" of container window to {165, 200}
       set position of item "Applications" of container window to {495, 200}
       set position of item "README.html" of container window to {560, 45}
