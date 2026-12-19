@@ -29,7 +29,7 @@ import { resolveWidgetBinary } from "./widget-bin.mjs";
 import { findOnPath, resolveRuntime, withPathDirs } from "./runtime.mjs";
 import { openExternal } from "./install.mjs";
 import { abortableWait, ensureLocalServer, resolveCli, resolveRuntimeFor } from "./toolchain.mjs";
-import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus } from "./server.mjs";
+import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus, spawnDetached } from "./server.mjs";
 import { serverEnvironment } from "./server-env.mjs";
 import { desktopIdentity } from "./desktop-identity.mjs";
 import { openStatusWindow } from "./status-window.mjs";
@@ -513,6 +513,25 @@ export async function run(argv, { log = console.log } = {}) {
   }
 
   if (options.home) {
+    // A bare terminal run must equal the app icon: detach the shell (which
+    // spawns its own launcher for the home UI, tray and back button) and end.
+    // The marker tells runs spawned by a shell apart — those keep serving.
+    if (process.env.PI_WEB_DESKTOP_UNDER_SHELL !== "1") {
+      const binary = await resolveWidgetBinary({ explicit: options.widgetBin, verbose: options.verbose });
+      if (!binary) {
+        throw new Error(
+          "aiti-desktop-widget binary not found; install it with `npm i -g @aiti-ai/aiti-desktop-widget` " +
+            "or point --widget-bin / AITI_DESKTOP_WIDGET_BIN at one",
+        );
+      }
+      const appJson = join(HERE, "..", "app.json");
+      const shellLog = join(stateDir, "logs", "shell.log");
+      const shellArgs = ["--app", appJson, "--close-to-tray"];
+      if (options.title) shellArgs.push("--title", options.title);
+      log(`[home] detaching the shell (${binary})`);
+      spawnDetached(binary, shellArgs, { logFile: shellLog, env: process.env });
+      return 0;
+    }
     log(`[home] ${process.pid}`);
     // The home window is also one window per title: a second icon click hands
     // "show" to the open one (the shell shows its window) and exits; the shell

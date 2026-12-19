@@ -87,7 +87,11 @@ export function buildStaging({ launcherDir, shellBinary, outDir, icon256 }) {
     cpSync(join(launcherDir, name), join(LIB, name), { recursive: true });
   }
   execFileSync("chmod", ["755", join(LIB, "bin", "pi-web-desktop.mjs")]);
-  symlinkSync("../lib/pi-web-desktop/bin/pi-web-desktop.mjs", join(staging, "usr", "bin", "pi-web-desktop"));
+  // /usr/bin/pi-web-desktop runs the SHELL, exactly like the menu entry: the
+  // command-line entry point must equal the app icon (window, tray, back
+  // button). The launcher stays reachable at LIB/bin/pi-web-desktop.mjs; when
+  // run bare it detaches this same shell instead of serving a windowless home.
+  symlinkSync("../lib/pi-web-desktop/aiti-desktop-widget", join(staging, "usr", "bin", "pi-web-desktop"));
   cpSync(join(launcherDir, "assets"), join(LIB, "assets"), { recursive: true });
 
   // The shell binary keeps its own name so the window's WM_CLASS matches the

@@ -263,6 +263,10 @@ fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
     for (key, value) in &app.manifest.launcher.env {
         cmd.env(key, value);
     }
+    // Marks launcher runs that belong to this shell: bare terminal runs of the
+    // launcher (--home without the marker) detach this shell instead of serving
+    // a windowless home, so both entry points end up in the same full app.
+    cmd.env("PI_WEB_DESKTOP_UNDER_SHELL", "1");
     cmd.current_dir(&app.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
