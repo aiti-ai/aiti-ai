@@ -52,6 +52,9 @@
   #toast.on { display: block; }
   .empty { color: var(--muted); }
   .badge { font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+  .deskname { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .deskname input { width: 130px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
+  .deskname input:focus { outline: none; border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -60,6 +63,7 @@
   <h1>pi-web</h1>
   <span class="pill" id="engine">…</span>
   <span class="pill" id="piweb">…</span>
+  <label class="deskname"><span data-i18n="lbl_device_name">Device name</span><input id="desktop-name" maxlength="32" data-i18n-ph="ph_device_name" placeholder="desktop"></label>
   <span class="spacer"></span>
   <button id="install" type="button" data-i18n="install">Install pi-web</button>
 </header>
@@ -130,7 +134,8 @@
     lbl_name: "名称", lbl_cwd: "工作目录", lbl_runtime: "运行时", lbl_base: "基础路径",
     advanced: "高级",
     opt_auto: "自动（bun 优先，否则 node）", ph_cwd: "（自动）", ph_base: "/dev（自动识别）",
-    save: "保存", reset: "重置"
+    save: "保存", reset: "重置",
+    lbl_device_name: "设备名", ph_device_name: "desktop", name_saved: "✓ 设备名已保存"
   } : {
     enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
     local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
@@ -145,7 +150,8 @@
     lbl_name: "Name", lbl_cwd: "Working directory", lbl_runtime: "Runtime", lbl_base: "Base path",
     advanced: "Advanced",
     opt_auto: "auto (bun, else node)", ph_cwd: "(auto)", ph_base: "/dev (auto-detected)",
-    save: "Save", reset: "Reset"
+    save: "Save", reset: "Reset",
+    lbl_device_name: "Device name", ph_device_name: "desktop", name_saved: "✓ Device name saved"
   };
   var $ = function (id) { return document.getElementById(id); };
   var list = $("list"), detected = $("detected"), form = $("form"), toast = $("toast");
@@ -353,11 +359,25 @@
   $("cancel").onclick = function () { api("api/install/cancel", { method: "POST" }).then(function () { say(L.cancelled); }); };
   $("install").onclick = function () { $("install").disabled = true; api("api/install", { method: "POST" }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { $("install").disabled = false; }); };
 
+  // Device name (the prefix in desktop@hostname): saved on blur / Enter, the
+  // launcher passes it to every instance it opens.
+  var savedDesktopName = "";
+  function saveDesktopName() {
+    var value = $("desktop-name").value.trim();
+    if (!value || value === savedDesktopName) return;
+    api("api/desktop-name", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: value }) })
+      .then(function (r) { savedDesktopName = r.name || value; $("desktop-name").value = savedDesktopName; say(L.name_saved); })
+      .catch(function (e) { say(String(e.message), 5000); });
+  }
+  $("desktop-name").addEventListener("blur", saveDesktopName);
+  $("desktop-name").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
+
   function load() {
     api("api/state").then(function (state) {
       instances = state.instances;
       $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  " + L.no_bun);
       $("piweb").textContent = state.piWeb.resolved ? ("pi-web " + (state.piWeb.version || "?") + "  ·  " + state.piWeb.resolved) : L.no_piweb;
+      if (state.desktopName) { savedDesktopName = state.desktopName; if (!$("desktop-name").value) $("desktop-name").value = state.desktopName; }
       // pi-web resolved: the pill above says so — the install button is only
       // for the missing case (a forced reinstall stays a CLI action).
       $("install").style.display = state.piWeb.resolved ? "none" : "";

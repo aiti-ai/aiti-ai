@@ -265,6 +265,8 @@ export default function register(ctx) {
     return {
       base: BRIDGE_BASE(),
       ensureIdentity: ensureBridgeIdentity,
+      // A notification click should not just focus the window: it opens the panel.
+      onActivate: () => presentPair("open"),
       // B8: the 📱 phone entry generates the QR with params via the service-tunnels "mobile access"
       // client service (soft dependency; when absent the widget degrades itself to link + copy).
       // Service shape: registerExtService("service-tunnels.mobile", openMobileWith({url|query|title}))

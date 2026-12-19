@@ -171,3 +171,22 @@ test("install events stream the snapshot and then every change", async (t) => {
   assert.equal(pushed.phase, "retrying");
   assert.equal(pushed.delayMs, 2000);
 });
+
+test("desktop name: state reports it and POST saves through the dep", async (t) => {
+  const saved = [];
+  const { server } = await setup(t, {
+    desktopName: () => saved[saved.length - 1] || "desktop",
+    setDesktopName: async (name) => {
+      saved.push(name);
+      return { ok: true, name };
+    },
+  });
+  assert.equal((await json(`${server.url}api/state`)).body.desktopName, "desktop");
+  assert.deepEqual((await post(`${server.url}api/desktop-name`, { name: "wind-pc" })).body, { ok: true, name: "wind-pc" });
+  assert.deepEqual(saved, ["wind-pc"]);
+  assert.equal((await json(`${server.url}api/state`)).body.desktopName, "wind-pc");
+
+  // No dep (the launcher always provides one; the route must not invent a write)
+  const { server: bare } = await setup(t);
+  assert.equal((await post(`${bare.url}api/desktop-name`, { name: "x" })).status, 400);
+});

@@ -79,6 +79,10 @@
       chatExport: '# pair 聊天导出', me: '我', mdItems: ' 条（Markdown）',
       unreachable: '目标不可达', renameFailShort: '改名失败', bridgeOff: '桥不可达',
       reconnecting: '重连中', connected: '已连接', notifyTitle: '设备互连',
+      prefsTitle: '通知设置', prefSound: '提示音', prefNotify: '桌面通知', prefTone: '音色', prefVolume: '音量', prefPreview: '试听',
+      toneChime: '清脆', tonePing: '单音', toneKnock: '敲击',
+      notifyDenied: '通知权限被拒绝（可在浏览器设置里重新允许）', notifyUnsupported: '此浏览器不支持桌面通知',
+      soundOnTip: '提示音开（点此管理）', soundOffTip: '提示音关（点此管理）',
       devicesWord: '设备', allWord: '全部', onlineCount: ' 台在线', queuedLabel: '排队消息', selected: '已选中 ',
       broadcastPage: '群发：全部浏览器页面', broadcastAgent: '群发：全部 agent 会话', broadcastPair: '群发：全部 pair 设备',
       notReady: '页面身份未就绪（bridge-client 未连接）', sendNet: '发送失败（网络）', notifyFail: 'user_notify 失败',
@@ -120,6 +124,10 @@
       chatExport: '# pair chat export', me: 'me', mdItems: ' items (Markdown)',
       unreachable: 'target unreachable', renameFailShort: 'Rename failed', bridgeOff: 'Bridge unreachable',
       reconnecting: 'Reconnecting', connected: 'Connected', notifyTitle: 'Device pairing',
+      prefsTitle: 'Notification settings', prefSound: 'Sound', prefNotify: 'Desktop notifications', prefTone: 'Tone', prefVolume: 'Volume', prefPreview: 'Preview',
+      toneChime: 'Chime', tonePing: 'Ping', toneKnock: 'Knock',
+      notifyDenied: 'Notification permission was denied (allow it again in the browser settings)', notifyUnsupported: 'This browser does not support desktop notifications',
+      soundOnTip: 'Sound on (click to manage)', soundOffTip: 'Sound off (click to manage)',
       devicesWord: 'Devices', allWord: 'All', onlineCount: ' online', queuedLabel: 'Queued messages', selected: 'Selected ',
       broadcastPage: 'Broadcast: all browser pages', broadcastAgent: 'Broadcast: all agents', broadcastPair: 'Broadcast: all pair devices',
       notReady: 'Page identity not ready (bridge-client disconnected)', sendNet: 'Send failed (network)', notifyFail: 'user_notify failed',
@@ -132,6 +140,103 @@
   });
 
   function kindLabel(k) { var tbl = isZh() ? KIND_LABELS.zh : KIND_LABELS.en; return tbl[k] || k; }
+  /** Row badge: a page running inside the desktop shell is a native client,
+   * not a web page (the bridge marks it with surface="desktop"). */
+  function deviceKindLabel(d) {
+    if (d && d.kind === 'page' && d.surface === 'desktop') return pick('客户端', 'client');
+    return kindLabel(d && d.kind);
+  }
+
+  // ---- Notification preferences (browser-local, per bridge base) ----
+  // Same model as the chat's sound toggle: a small persisted preference object
+  // that only the page owns; nothing is sent to the bridge.
+  var PAIR_PREFS_KEY = '__aiti_pair_prefs:';
+  var PAIR_TONES = {
+    chime: [{ f: 523.25, t: 0, d: 0.45 }, { f: 659.25, t: 0.18, d: 0.45 }],
+    ping: [{ f: 880, t: 0, d: 0.3 }],
+    knock: [{ f: 196, t: 0, d: 0.18 }, { f: 196, t: 0.14, d: 0.22 }],
+  };
+  function defaultPairPrefs() { return { sound: true, notify: true, tone: 'chime', volume: 0.6 }; }
+  function normalizePairPrefs(raw) {
+    var out = defaultPairPrefs();
+    var o = raw && typeof raw === 'object' ? raw : {};
+    if (typeof o.sound === 'boolean') out.sound = o.sound;
+    if (typeof o.notify === 'boolean') out.notify = o.notify;
+    if (PAIR_TONES[o.tone]) out.tone = o.tone;
+    if (typeof o.volume === 'number' && isFinite(o.volume)) out.volume = Math.max(0, Math.min(1, o.volume));
+    return out;
+  }
+  function readPairPrefs(base) {
+    try { return normalizePairPrefs(JSON.parse(global.localStorage.getItem(PAIR_PREFS_KEY + base) || 'null')); }
+    catch (e) { return defaultPairPrefs(); }
+  }
+  function writePairPrefs(base, prefs) {
+    var clean = normalizePairPrefs(prefs);
+    try { global.localStorage.setItem(PAIR_PREFS_KEY + base, JSON.stringify(clean)); } catch (e) {}
+    return clean;
+  }
+  /** Only somebody else's message deserves attention; a local echo never does. */
+  function shouldAlertFor(m) { return !!(m && !m.mine && (m.text || m.file)); }
+  function toneLabel(k) { return k === 'ping' ? T.tonePing : k === 'knock' ? T.toneKnock : T.toneChime; }
+
+  // ---- Pair chime: one AudioContext, unlocked by a gesture, suspended while idle ----
+  // Same constraints as the chat's useAudio hook: browsers start a context
+  // suspended until a gesture, a resume that settles late must not play a stale
+  // chime, and a running context holds an audio output stream open.
+  var pairAudio = (function () {
+    var STALE_MS = 3000, IDLE_MS = 1000;
+    var ctx = null, resuming = 0, idleTimer = null, armed = false;
+    function get() {
+      if (ctx && ctx.state !== 'closed') return ctx;
+      try { ctx = new (global.AudioContext || global.webkitAudioContext)(); } catch (e) { ctx = null; }
+      return ctx;
+    }
+    function scheduleSuspend() {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(function () {
+        if (resuming === 0 && ctx && ctx.state === 'running') { try { ctx.suspend().catch(function () {}); } catch (e) {} }
+      }, IDLE_MS);
+    }
+    function arm() {
+      if (armed || !global.addEventListener) return;
+      armed = true;
+      var once = function () {
+        global.removeEventListener('pointerdown', once, true);
+        global.removeEventListener('keydown', once, true);
+        var c = get();
+        if (c && c.state !== 'running') { try { c.resume().catch(function () {}); } catch (e) {} }
+      };
+      global.addEventListener('pointerdown', once, { capture: true, passive: true });
+      global.addEventListener('keydown', once, { capture: true });
+    }
+    function play(tone, volume) {
+      var c = get();
+      if (!c) return;
+      var spec = PAIR_TONES[tone] || PAIR_TONES.chime;
+      var vol = Math.max(0, Math.min(1, Number(volume) || 0)) * 0.25;
+      if (!vol) return;
+      var requestedAt = Date.now();
+      resuming++;
+      var settle = function () { resuming--; scheduleSuspend(); };
+      try {
+        c.resume().then(function () {
+          if (Date.now() - requestedAt > STALE_MS || c.state !== 'running') return;
+          var now = c.currentTime;
+          spec.forEach(function (n) {
+            var osc = c.createOscillator(), gain = c.createGain();
+            osc.connect(gain); gain.connect(c.destination);
+            osc.type = 'sine'; osc.frequency.value = n.f;
+            var at = now + n.t;
+            gain.gain.setValueAtTime(0, at);
+            gain.gain.linearRampToValueAtTime(vol, at + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, at + n.d);
+            osc.start(at); osc.stop(at + n.d + 0.02);
+          });
+        }).catch(function () {}).then(settle);
+      } catch (e) { settle(); }
+    }
+    return { arm: arm, play: play };
+  })();
   function createPair(opts) {
     opts = opts || {};
     var base = String(opts.base || inferBase()).replace(/\/+$/, '');
@@ -551,6 +656,17 @@
     '.apair-btn.primary{background:var(--ap-accent);color:var(--ap-accent-c);border-color:transparent}',
     '.apair-btn.primary:hover{border-color:transparent;filter:brightness(1.08)}',
     '.apair-btn:disabled{opacity:.5;cursor:default}',
+    // ---- Notification settings popover (anchored above the composer) ----
+    '.apair-prefs{position:absolute;right:10px;bottom:58px;z-index:20;width:min(280px,calc(100% - 20px));background:var(--ap-panel);border:1px solid var(--ap-line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;box-shadow:0 12px 40px rgba(0,0,0,.28)}',
+    '.apair-prefs[hidden]{display:none}',
+    '.apair-prefs-t{font-size:12px;font-weight:600}',
+    '.apair-pref-row{display:flex;align-items:center;gap:8px;font-size:12px}',
+    '.apair-pref-row>span:first-child{flex:1;min-width:0;color:var(--ap-fg)}',
+    '.apair-pref-row select{background:var(--ap-page);border:1px solid var(--ap-line);border-radius:7px;color:var(--ap-fg);font:inherit;font-size:12px;padding:3px 6px}',
+    '.apair-pref-row input[type=range]{flex:1;min-width:0;accent-color:var(--ap-accent)}',
+    '.apair-pref-row input[type=checkbox]{accent-color:var(--ap-accent);width:15px;height:15px}',
+    '.apair-pref-hint{color:#b45309;font-size:11px;line-height:1.45}',
+    '.apair-pref-hint[hidden]{display:none}',
     // ---- Small screens (<=640): drawer device list + compact header + no horizontal overflow ----
     '.apair-hbtn.side-tgl{display:none}',
     // ---- Large screens: wider sidebar + narrower bubbles + more breathing room (matches the panel's 720/900 responsive default sizes) ----
@@ -605,6 +721,7 @@
   function mountWidget(el, opts) {
     opts = opts || {};
     var p = createPair(opts);
+    var pairPrefs = readPairPrefs(String(opts.base || ''));
     /** The page identity (bridge-client) may not be connected when the panel mounts:
      *  on narrow screens the aiti-devtools toolbar entry is clipped and never mounts,
      *  and that component used to own the bridge connection. Ask the carrier to
@@ -644,12 +761,21 @@
       '      <div class="apair-comp">',
       '        <textarea placeholder="' + T.taPlaceholder + '"></textarea>',
       '        <div class="apair-comp-btns">',
+      '          <button class="apair-btn" data-act="prefs" title="' + T.soundOnTip + '">🔊</button>',
       '          <button class="apair-btn" data-act="file" title="' + T.sendFileTip + '">📎</button>',
       '          <button class="apair-btn" data-act="notify-send" title="' + T.bellTip + '">🔔</button>',
       '          <button class="apair-btn primary" data-act="send">' + T.send + '</button>',
       '        </div>',
       '      </div>',
       '    </div>',
+      '  </div>',
+      '  <div class="apair-prefs" hidden>',
+      '    <div class="apair-prefs-t">' + T.prefsTitle + '</div>',
+      '    <label class="apair-pref-row"><span>' + T.prefSound + '</span><input type="checkbox" data-pref="sound"></label>',
+      '    <label class="apair-pref-row"><span>' + T.prefNotify + '</span><input type="checkbox" data-pref="notify"></label>',
+      '    <label class="apair-pref-row"><span>' + T.prefTone + '</span><select data-pref="tone"><option value="chime">' + T.toneChime + '</option><option value="ping">' + T.tonePing + '</option><option value="knock">' + T.toneKnock + '</option></select><button class="apair-btn" data-act="preview" style="padding:4px 8px;font-size:11px">' + T.prefPreview + '</button></label>',
+      '    <label class="apair-pref-row"><span>' + T.prefVolume + '</span><input type="range" min="0" max="100" step="5" data-pref="volume"></label>',
+      '    <div class="apair-pref-hint" hidden></div>',
       '  </div>',
       '  <input type="file" multiple style="display:none" />',
       '</div>',
@@ -896,7 +1022,7 @@
             + '<button class="apair-devinfo" data-info="' + esc(d.id) + '" title="' + T.detailTitle + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button>'
             + '<span class="dot' + (!on ? ' off' : '') + '"></span>'
             // The self row occupies the kind slot: "page" tells the operator nothing about their own device
-            + '<span class="kd' + (isSelf ? ' self' : '') + '">' + esc(isSelf ? pick('自己', 'self') : kindLabel(d.kind)) + '</span></div>' });
+            + '<span class="kd' + (isSelf ? ' self' : '') + '">' + esc(isSelf ? pick('自己', 'self') : deviceKindLabel(d)) + '</span></div>' });
         });
       }
       // Empty-state grace: if a device list is on screen, a momentary all-empty (bridge restart / fed
@@ -998,6 +1124,7 @@
         rows.push('<div class="apair-drow"><span class="k">' + esc(k) + '</span><span class="v">' + esc(String(v)) + (badge ? '<span class="apair-dbadge">' + esc(badge) + '</span>' : '') + '</span></div>');
       };
       var kindCn = pick({ page: '注入页面', agent: 'Agent 会话', pair: '配对设备' }, { page: 'Injected page', agent: 'Agent session', pair: 'Paired device' });
+      var kindText = d.kind === 'page' && d.surface === 'desktop' ? pick('客户端', 'Desktop client') : (kindCn[d.kind] || d.kind);
       var on = d.online !== false;
       var ipPrivate = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|fc|fd)/;
       grp(T.conn);
@@ -1056,7 +1183,7 @@
     panel.style.cssText = 'position:fixed;left:' + Math.max(12, global.innerWidth - cardW - 28) + 'px;top:84px;background:var(--ap-panel,#fff);color:var(--ap-fg,#111);border:1px solid var(--ap-line);border-radius:12px;padding:14px 16px;width:' + cardW + 'px;height:' + cardH + 'px;display:flex;flex-direction:column;gap:6px;box-shadow:0 12px 40px rgba(0,0,0,.28);overflow:hidden'
       panel.innerHTML = '<div style="display:flex;align-items:center;gap:8px;cursor:grab;user-select:none"><span style="font-size:16px">' + pageIcon(d) + '</span>'
         + '<span style="font-size:13px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(d.name) + '</span>'
-        + '<span style="font-size:10px;color:var(--ap-dim);flex-shrink:0">' + esc(kindCn[d.kind] || d.kind) + (d.fed ? T.federated : '') + '</span>'
+        + '<span style="font-size:10px;color:var(--ap-dim);flex-shrink:0">' + esc(kindText) + (d.fed ? T.federated : '') + '</span>'
         + '<span style="width:8px;height:8px;border-radius:50%;background:' + (on ? '#10b981' : '#cbd5e1') + ';flex-shrink:0"></span>'
         + '<button class="apair-btn" data-act="detail-close" style="padding:2px 9px;font-size:12px">✕</button></div>'
         + '<div class="apair-dl">' + rows.join('') + '</div>'
@@ -1237,6 +1364,62 @@
           .catch(function (e) { progT.textContent = '⚠ ' + f.name + '：' + (e.message || e); });
       })();
     });
+
+    // ---- Notification settings: sound + desktop notification, persisted locally ----
+    var prefsEl = el.querySelector('.apair-prefs');
+    var prefsBtn = el.querySelector('[data-act=prefs]');
+    var prefsHint = prefsEl.querySelector('.apair-pref-hint');
+    var prefSound = prefsEl.querySelector('[data-pref=sound]');
+    var prefNotify = prefsEl.querySelector('[data-pref=notify]');
+    var prefTone = prefsEl.querySelector('[data-pref=tone]');
+    var prefVolume = prefsEl.querySelector('[data-pref=volume]');
+    function savePrefs(patch) {
+      var next = {};
+      for (var k in pairPrefs) next[k] = pairPrefs[k];
+      for (var j in patch) next[j] = patch[j];
+      pairPrefs = writePairPrefs(String(opts.base || ''), next);
+      syncPrefsUi();
+    }
+    function syncPrefsUi() {
+      prefsBtn.textContent = pairPrefs.sound ? '🔊' : '🔇';
+      prefsBtn.title = pairPrefs.sound ? T.soundOnTip : T.soundOffTip;
+      prefSound.checked = pairPrefs.sound;
+      prefNotify.checked = pairPrefs.notify;
+      prefTone.value = pairPrefs.tone;
+      prefVolume.value = String(Math.round(pairPrefs.volume * 100));
+    }
+    function setNotify(on) {
+      prefsHint.hidden = true;
+      var finish = function (ok) {
+        savePrefs({ notify: ok });
+        if (!ok) { prefsHint.textContent = global.Notification ? T.notifyDenied : T.notifyUnsupported; prefsHint.hidden = false; }
+      };
+      if (!on) return finish(false);
+      if (!global.Notification) return finish(false);
+      if (global.Notification.permission === 'granted') return finish(true);
+      if (global.Notification.permission === 'denied') return finish(false);
+      try {
+        Promise.resolve(global.Notification.requestPermission()).then(function (r) { finish(r === 'granted'); }, function () { finish(false); });
+      } catch (e) { finish(false); }
+    }
+    prefsBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      prefsEl.hidden = !prefsEl.hidden;
+      if (!prefsEl.hidden) syncPrefsUi();
+    });
+    document.addEventListener('click', function (e) {
+      if (prefsEl.hidden || prefsEl.contains(e.target) || e.target === prefsBtn) return;
+      prefsEl.hidden = true;
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') prefsEl.hidden = true; });
+    prefSound.addEventListener('change', function () { savePrefs({ sound: this.checked }); if (this.checked) pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
+    prefNotify.addEventListener('change', function () { setNotify(this.checked); });
+    prefTone.addEventListener('change', function () { savePrefs({ tone: this.value }); pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
+    prefVolume.addEventListener('change', function () { savePrefs({ volume: Number(this.value) / 100 }); pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
+    prefsEl.querySelector('[data-act=preview]').addEventListener('click', function () { pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
+    syncPrefsUi();
+    pairAudio.arm();
+
     nameInput.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
         p.setName(nameInput.value.trim()).then(function (r) {
@@ -1249,24 +1432,28 @@
       }
     });
 
-    // Browser notifications: tab not in the foreground + new message → Notification API (first hit asks permission)
-    var notifRequested = false;
+    // Incoming messages: chime by the local setting, and a system notification
+    // when the tab is in the background. Permission is asked from the settings
+    // toggle (a user gesture), never from a message; the notification is silent
+    // because the widget plays its own sound.
     p.on('message', function (m) {
-      if (m.mine) return;
+      if (!shouldAlertFor(m)) return;
+      if (pairPrefs.sound) pairAudio.play(pairPrefs.tone, pairPrefs.volume);
+      if (!pairPrefs.notify) return;
       if (document.hasFocus && document.hasFocus()) return; // no notification while the tab is in the foreground
       try {
-        if (!notifRequested && typeof global.Notification !== 'undefined' && global.Notification.permission === 'default') {
-          notifRequested = true;
-          global.Notification.requestPermission();
-        }
-        if (global.Notification && global.Notification.permission === 'granted') {
-          var n = new global.Notification((m.from && m.from.name) || T.notifyTitle, {
-            body: m.type === 'file' ? '📎 ' + (m.file && m.file.name || '') : String(m.text || '').slice(0, 100),
-            tag: 'apair-' + m.id,
-          });
-          n.onclick = function () { global.focus(); n.close(); };
-          setTimeout(function () { n.close(); }, 8000);
-        }
+        if (!global.Notification || global.Notification.permission !== 'granted') return;
+        var n = new global.Notification((m.from && m.from.name) || T.notifyTitle, {
+          body: m.type === 'file' ? '📎 ' + (m.file && m.file.name || '') : String(m.text || '').slice(0, 100),
+          tag: 'apair-' + m.id,
+          silent: true,
+        });
+        n.onclick = function () {
+          try { global.focus(); } catch (e) {}
+          n.close();
+          if (typeof opts.onActivate === 'function') { try { opts.onActivate(); } catch (e) {} }
+        };
+        setTimeout(function () { try { n.close(); } catch (e) {} }, 8000);
       } catch (e) {}
     });
     p.on('devices', renderDevices);
@@ -1296,5 +1483,5 @@
     return p;
   }
 
-  global.AitiPair = { create: createPair, mount: mountWidget };
+  global.AitiPair = { create: createPair, mount: mountWidget, __test: { normalizePairPrefs: normalizePairPrefs, defaultPairPrefs: defaultPairPrefs, shouldAlertFor: shouldAlertFor } };
 })(window);

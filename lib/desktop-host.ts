@@ -14,6 +14,8 @@
 //   answer; this module is a strict no-op there.
 // - Nothing is persisted and nothing leaves the local bridge beyond the device
 //   fields the bridge already stores. No username, machine id or MAC address.
+//   (The launcher-chosen display name is cached in this origin's localStorage
+//   only so it survives navigation; it is a label, not an identity.)
 // - Every failure degrades to "no host fields", never to a broken page.
 //
 // Plain browsers keep the old behavior: `window.__TAURI__` is absent, so the
@@ -29,6 +31,9 @@ export const DESKTOP_HOST_READY_EVENT = "aiti-desktop-host-ready";
 
 export interface DesktopHost {
   hostname?: string;
+  /** Display-name prefix chosen in the launcher (default "desktop"): the
+   * device shows as `<deviceName>@<hostname>` in the device-pair view. */
+  deviceName?: string;
   platform?: string;
   arch?: string;
   osVersion?: string;
@@ -57,6 +62,55 @@ function clean(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/** URL parameter the launcher appends when it sends the shell to an instance. */
+export const DESKTOP_NAME_PARAM = "aiti-desktop-name";
+/** Per-origin cache so the name survives in-app navigation and reloads. */
+export const DESKTOP_NAME_STORAGE_KEY = "__aiti_desktop_name";
+export const DESKTOP_NAME_MAX = 32;
+
+interface NameStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function nameStorage(): NameStorageLike | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The launcher-chosen device-name prefix: the URL parameter wins (the launcher
+ * is the authority) and is cached per origin; without it the cached value is
+ * used. An explicitly empty parameter clears the cache. Never throws.
+ */
+export function desktopNameFrom(href: string, storage: NameStorageLike | null = nameStorage()): string | undefined {
+  let param: string | null = null;
+  try {
+    param = new URL(href).searchParams.get(DESKTOP_NAME_PARAM);
+  } catch {
+    param = null;
+  }
+  if (param !== null) {
+    const value = clean(param)?.slice(0, DESKTOP_NAME_MAX);
+    try {
+      if (value) storage?.setItem(DESKTOP_NAME_STORAGE_KEY, value);
+      else storage?.removeItem(DESKTOP_NAME_STORAGE_KEY);
+    } catch {
+      // Storage is best-effort.
+    }
+    return value;
+  }
+  try {
+    return clean(storage?.getItem(DESKTOP_NAME_STORAGE_KEY))?.slice(0, DESKTOP_NAME_MAX);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -101,8 +155,10 @@ export async function collectDesktopHost(options: {
       shellVersion = undefined;
     }
   }
+  const deviceName = desktopNameFrom(href);
   return {
     ...(hostname ? { hostname } : {}),
+    ...(deviceName ? { deviceName } : {}),
     ...(platform ? { platform } : {}),
     ...(arch ? { arch } : {}),
     ...(osVersion ? { osVersion } : {}),

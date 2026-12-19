@@ -1110,7 +1110,7 @@
         if (!dh && global.top && global.top !== global) dh = global.top.__AITI_DESKTOP_HOST__ || null;
         if (dh && typeof dh === 'object') {
           host = {};
-          ['hostname', 'platform', 'arch', 'osVersion', 'shell', 'shellVersion'].forEach(function (k) {
+          ['hostname', 'deviceName', 'platform', 'arch', 'osVersion', 'shell', 'shellVersion'].forEach(function (k) {
             if (dh[k]) host[k] = String(dh[k]);
           });
           if (!host.hostname && !host.platform && !host.arch) host = null;

@@ -49,6 +49,7 @@ export async function startHomeServer({
     ["GET", /^\/api\/state$/, async () => ({
       runtime: await deps.runtimeInfo(),
       piWeb: await deps.piWebInfo(),
+      desktopName: deps.desktopName ? deps.desktopName() : null,
       instances: readInstances(deps.instancesFile).instances,
     })],
     ["GET", /^\/api\/instances$/, async () => ({ instances: readInstances(deps.instancesFile).instances })],
@@ -86,6 +87,9 @@ export async function startHomeServer({
     ["POST", /^\/api\/install$/, async () => await deps.install()],
     ["POST", /^\/api\/resolve-address$/, async (req) => (deps.resolveAddress ? await deps.resolveAddress(await readBody(req)) : { error: "not available" })],
     ["POST", /^\/api\/start-default$/, async () => (deps.startDefault ? await deps.startDefault() : { ok: false, error: "not available" })],
+    ["POST", /^\/api\/desktop-name$/, async (req) => (deps.setDesktopName
+      ? await deps.setDesktopName((await readBody(req)).name)
+      : { status: 400, body: { error: "not available" } })],
     ["POST", /^\/api\/install\/cancel$/, async () => deps.cancelInstall()],
   ];
 

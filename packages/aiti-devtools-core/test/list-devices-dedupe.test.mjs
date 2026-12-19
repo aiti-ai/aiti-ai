@@ -84,3 +84,37 @@ test("injected page without an AI window still lists (pages row survives)", { ti
   assert.equal(rows.length, 1, "注入页面仍可见（无 AI 窗）");
   assert.equal(rows[0].id, iid, "注入页面行 id = instanceId");
 });
+
+test("desktop shell pages are named <prefix>@<hostname> and surface as desktop", { timeout: 30000 }, async (t) => {
+  const A = await startBridge("c");
+  t.after(() => A.close());
+
+  const registerShellPage = async (pageKey, host) => {
+    const claim = await fetch(A.base + "/bridge/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pageKey }) }).then((r) => r.json());
+    assert.ok(claim.instanceId, "claim 成功");
+    const iid = claim.instanceId;
+    const conn = await openSse(A.base, "instanceId=" + encodeURIComponent(iid) + "&role=ai&url=http://x/workbench");
+    t.after(() => conn.close());
+    const reg = await fetch(A.base + "/bridge/self/page", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ instanceId: iid, url: "http://x/workbench", title: "Workbench", device: { os: "Windows", browser: "Edge", host } }),
+    }).then((r) => r.json());
+    assert.equal(reg.ok, true, "self 注册成功");
+    return iid;
+  };
+  const row = async (id) => (await devices(A.base)).find((d) => d.kind === "page" && d.instanceId === id);
+
+  const iid = await registerShellPage("shell-default", { hostname: "LAPTOP-Q3C056PT", platform: "windows", shell: "aiti-desktop-widget" });
+  assert.equal((await row(iid)).name, "desktop@LAPTOP-Q3C056PT", "默认前缀 desktop");
+  assert.equal((await row(iid)).surface, "desktop", "壳内页面是客户端，不是网页");
+
+  const custom = await registerShellPage("shell-custom", { hostname: "devbox", deviceName: "wind-pc" });
+  assert.equal((await row(custom)).name, "wind-pc@devbox", "启动器自定义前缀");
+
+  const renamed = await fetch(A.base + "/bridge/pair/name", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ instanceId: iid, pageId: iid + "/host", name: "My PC" }),
+  }).then((r) => r.json());
+  assert.equal(renamed.ok, true, "手动改名成功");
+  assert.equal((await row(iid)).name, "My PC", "手动改名压过自动设备名");
+});

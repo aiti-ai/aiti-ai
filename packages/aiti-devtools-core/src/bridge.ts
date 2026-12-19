@@ -1940,6 +1940,23 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
     validateInstance: (instanceId) => validInstance(instanceId) || [...aiSelfReg.values()].some((r) => String(r.instanceId) === String(instanceId)),
   });
 
+  /** Device-pair display name of a page. Inside the desktop shell the host
+   * identity is known (`device.host`), so the page names itself after the
+   * machine: `<deviceName>@<hostname>` (prefix from the launcher, default
+   * "desktop") instead of the anonymous OS·browser summary. A user rename
+   * always wins; a plain browser never has host fields and keeps the old rule. */
+  function pageDisplayName({ custom, device, title, url, pageId }: { custom?: string | null; device?: any; title?: any; url?: any; pageId?: any }) {
+    if (custom) return custom;
+    const host = device && device.host && typeof device.host === "object" ? device.host : null;
+    const hostname = host && host.hostname ? String(host.hostname).trim().slice(0, 64) : "";
+    if (hostname) {
+      const prefix = host.deviceName ? String(host.deviceName).trim().slice(0, 32) : "";
+      return `${prefix || "desktop"}@${hostname}`;
+    }
+    if (device && (device.os || device.browser)) return [device.os, device.browser].filter(Boolean).join(" · ");
+    return title || url || pageId;
+  }
+
   /** 统一设备视图：桥上一切连接端 = 设备（page 注入页 / agent 会话 / pair web 设备）——
    *  bridge_status 与 /bridge/pair/devices 同源（本函数）。pair 不另造设备宇宙。 */
   function listDevices() {
@@ -1957,11 +1974,11 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       const dev = (self as any).device || null;
       // output verbatim as in bridge_status (aiti_* tool pageId semantics): aiPageReg.pageId first, fall back to instanceId/host when not co-registered
       const pageId = pageReg && pageReg.pageId ? String(pageReg.pageId) : iid + "/host";
-      const nm = pair.nameFor(iid) || (dev && (dev.os || dev.browser) ? [dev.os, dev.browser].filter(Boolean).join(" · ") : (self.title || pageReg?.url || pageId));
+      const nm = pageDisplayName({ custom: pair.nameFor(iid), device: dev, title: self.title, url: pageReg?.url, pageId });
       // `instanceId` = canonical bridge identity of the row (pageId may carry a different host-page identity,
       // e.g. launcher `nf409/host` vs claim `ai-i4ru73e5`) — consumers (pair widget self badge, sender naming)
       // need the canonical id to recognize the same physical page across both id systems.
-      out.push({ kind: "page", id: pageId, instanceId: iid, name: nm, url: pageReg?.url || null, title: pageReg?.title || null, device: dev, deviceLabel: dev ? [dev.browser, dev.os, dev.screen].filter(Boolean).join(" · ") : null, online: true, lastSeen: self.lastSeen || Date.now() });
+      out.push({ kind: "page", id: pageId, instanceId: iid, name: nm, surface: dev && dev.host ? "desktop" : "web", url: pageReg?.url || null, title: pageReg?.title || null, device: dev, deviceLabel: dev ? [dev.browser, dev.os, dev.screen].filter(Boolean).join(" · ") : null, online: true, lastSeen: self.lastSeen || Date.now() });
     }
 
     for (const [instanceId, page] of pages) {
@@ -1970,7 +1987,8 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       // bare-instanceId id and the document title as its name — exactly the "two rows for my own page"
       // symptom in the pair panel. pages rows stay for injected pages that never opened an AI window.
       if (seenPages.has(instanceId)) continue;
-      out.push({ kind: "page", id: instanceId, instanceId, name: pair.nameFor(instanceId) || page.title || page.url || instanceId, url: page.url || null, title: page.title || null, device: (page as any).device || null, deviceLabel: (page as any).deviceLabel || null, online: true, lastSeen: Date.now() });
+      const pageDevice = (page as any).device || null;
+      out.push({ kind: "page", id: instanceId, instanceId, name: pageDisplayName({ custom: pair.nameFor(instanceId), device: pageDevice, title: page.title, url: page.url, pageId: instanceId }), surface: pageDevice && pageDevice.host ? "desktop" : "web", url: page.url || null, title: page.title || null, device: pageDevice, deviceLabel: (page as any).deviceLabel || null, online: true, lastSeen: Date.now() });
     }
     for (const [key, a] of agents) {
       if (!a.registered && !agentOnline(a) && !a.outbox.length) continue; // 未注册且无消息的占位 agent 不进设备视图

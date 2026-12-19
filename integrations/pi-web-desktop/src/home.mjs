@@ -11,6 +11,7 @@
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { instancesFileIn, instanceUrl, readInstances } from "./instances.mjs";
+import { desktopNameFileIn, readDesktopName, withDesktopName, writeDesktopName } from "./desktop-name.mjs";
 import { startHomeServer } from "./home-server.mjs";
 import { createInstallStatus } from "./status-server.mjs";
 import { ensureLocalServer, resolveCli } from "./toolchain.mjs";
@@ -70,6 +71,8 @@ export async function runHome(options, {
   identity = null,
 } = {}) {
   const instancesFile = instancesFileIn(stateDir);
+  const desktopNameFile = desktopNameFileIn(stateDir);
+  let desktopName = readDesktopName(desktopNameFile);
   const installStatus = createInstallStatus();
   let activeInstall = null;
   let closing = null;
@@ -80,7 +83,7 @@ export async function runHome(options, {
   lifecycle?.onShutdown?.(() => emit({ t: "closing" }));
 
   const openInstance = async (entry) => {
-    let url = instanceUrl(entry);
+    let url = withDesktopName(instanceUrl(entry), desktopName);
     if (entry.kind === "local") {
       const controller = new AbortController();
       activeInstall = controller;
@@ -112,7 +115,7 @@ export async function runHome(options, {
       } finally {
         activeInstall = null;
       }
-      url = instanceUrl(entry);
+      url = withDesktopName(instanceUrl(entry), desktopName);
       log(`[home] ${entry.name}: ${url}`);
     }
     emit({ t: "navigate", url });
@@ -192,6 +195,11 @@ export async function runHome(options, {
       status,
       discover,
       startDefault,
+      desktopName: () => desktopName,
+      setDesktopName: (name) => {
+        desktopName = writeDesktopName(desktopNameFile, name);
+        return { ok: true, name: desktopName };
+      },
       resolveAddress: (body) => resolveAddress(body),
       install,
       cancelInstall,
