@@ -43,6 +43,8 @@
   #advanced[open] > summary { list-style: none; }
   #advanced[open] > summary::-webkit-details-marker { display: none; }
   .row-buttons { display: flex; gap: 8px; align-items: center; }
+  #progress-card { display: none; }
+  #progress-card.on { display: block; }
   #progress { display: none; gap: 10px; align-items: center; }
   #progress.on { display: flex; }
   #ptext { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70ch; }
@@ -63,7 +65,7 @@
 </header>
 <main>
   <section>
-    <div class="card" id="progress-card">
+    <div class="card" id="progress-card" style="display: none">
       <div id="progress">
         <div class="spin dot warn"></div>
         <span id="ptext"></span>
@@ -322,6 +324,10 @@
   var source = new EventSource("api/install/events");
   source.onmessage = function (event) {
     var s = JSON.parse(event.data);
+    // No install, no card: it only appears while something is running (and
+    // stays for the outcome once it finishes, fails or is cancelled).
+    var show = s.phase && s.phase !== "idle";
+    $("progress-card").style.display = show ? "" : "none";
     var busy = s.phase === "installing" || s.phase === "retrying";
     $("progress").className = busy ? "on" : "";
     $("idle").style.display = busy ? "none" : "";
