@@ -155,6 +155,13 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
     mkdirSync(join(dmgSource, ".background"), { recursive: true });
     cpSync(bgSource, join(dmgSource, ".background", "dmg-background.png"));
   }
+  // Bilingual readme at the dmg's top-right corner (positioned below). The
+  // logo is inlined as a data URI so the single HTML file stands alone.
+  const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
+  writeFileSync(
+    join(dmgSource, "README.html"),
+    readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`),
+  );
   // Bilingual readme at the dmg's top-right corner (positioned below).
   const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
   writeFileSync(
@@ -207,11 +214,11 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
         return false;
       }
     };
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + 30_000;
     while (!diskVisible() && Date.now() < deadline) {
       execFileSync("sleep", ["1"]);
     }
-    if (!diskVisible()) log("– finder layout skipped (volume never became scriptable within 20s)");
+    if (!diskVisible()) log("– finder layout skipped (volume never became scriptable within 30s)");
   }
   try {
     execFileSync(
