@@ -18,6 +18,7 @@ mod local_server;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -1096,11 +1097,11 @@ fn start_stdin(
                                     let retry_generation = nav_generation.clone();
                                     let retry_home = home.clone();
                                     let my_generation =
-                                        retry_generation.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                                        retry_generation.fetch_add(1, Ordering::SeqCst) + 1;
                                     std::thread::spawn(move || {
                                         for delay in [800u64, 1200, 2500, 4000] {
                                             std::thread::sleep(std::time::Duration::from_millis(delay));
-                                            if retry_generation.load(AtomicOrdering::SeqCst)
+                                            if retry_generation.load(Ordering::SeqCst)
                                                 != my_generation
                                             {
                                                 return;
