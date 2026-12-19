@@ -114,7 +114,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$WIDGET_DIR/target/release"
           cd "$(mktemp -d)"
-          npm pack "@aiti-ai/aiti-desktop-widget-linux-${{ matrix.arch }}@latest"
+          if ! npm pack "@aiti-ai/aiti-desktop-widget-linux-${{ matrix.arch }}@next"; then
+            npm pack "@aiti-ai/aiti-desktop-widget-linux-${{ matrix.arch }}@latest"
+          fi
           TARBALL=$(ls *.tgz | head -1)
           tar xzf "$TARBALL"
           cp package/aiti-desktop-widget "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget"
@@ -133,7 +135,7 @@ jobs:
             --formats deb,rpm,appimage,tar.gz,zip \
             --manifest="$LAUNCHER_DIR/dist-desktop/desktop-linux-${{ matrix.arch }}.json" \
             --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
-            --channel stable
+            --channel next
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: desktop-linux-${{ matrix.arch }}
@@ -170,7 +172,9 @@ jobs:
           mkdir -p "$WIDGET_DIR/target/release"
           cd "$(mktemp -d)"
           for arch in x64 arm64; do
-            npm pack "@aiti-ai/aiti-desktop-widget-win32-$arch@latest"
+            if ! npm pack "@aiti-ai/aiti-desktop-widget-win32-$arch@next"; then
+              npm pack "@aiti-ai/aiti-desktop-widget-win32-$arch@latest"
+            fi
             tar xzf *.tgz
             cp package/aiti-desktop-widget.exe \
               "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget.exe"
@@ -187,7 +191,7 @@ jobs:
               --shell-bin "$WIDGET_DIR/target/release/aiti-desktop-widget-win32-$arch.exe" \
               --manifest="$LAUNCHER_DIR/dist-desktop/desktop-win32-$arch.json" \
               --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
-              --channel stable
+              --channel next
           done
       - uses: actions/upload-artifact@v4.6.2
         with:
@@ -220,7 +224,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$WIDGET_DIR/target/release"
           cd "$(mktemp -d)"
-          npm pack "@aiti-ai/aiti-desktop-widget-darwin-${{ matrix.arch }}@latest"
+          if ! npm pack "@aiti-ai/aiti-desktop-widget-darwin-${{ matrix.arch }}@next"; then
+            npm pack "@aiti-ai/aiti-desktop-widget-darwin-${{ matrix.arch }}@latest"
+          fi
           tar xzf *.tgz
           cp package/aiti-desktop-widget "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget"
       # Signing/notarization stay opt-in until a Developer ID certificate exists:
@@ -237,7 +243,7 @@ jobs:
             --platform darwin --formats dmg --arch "${{ matrix.arch }}" \
             --manifest="$LAUNCHER_DIR/dist-desktop/desktop-darwin-${{ matrix.arch }}.json" \
             --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
-            --channel stable
+            --channel next
       - uses: actions/upload-artifact@v4.6.2
         with:
           name: desktop-macos-${{ matrix.arch }}
@@ -318,9 +324,9 @@ jobs:
 
           Thin desktop packages for Linux/Windows/macOS (shell + Node launcher; Node.js 18+ is required at runtime and pi-web is installed or attached on first run). npm: @aiti-ai/pi-web-desktop. Unsigned builds are marked in the artifact names."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "pi-web-desktop ${VERSION}" --notes "$NOTES"
+            gh release edit "$TAG" --title "pi-web-desktop ${VERSION}" --notes "$NOTES" --prerelease
           else
-            gh release create "$TAG" --title "pi-web-desktop ${VERSION}" --notes "$NOTES"
+            gh release create "$TAG" --title "pi-web-desktop ${VERSION}" --notes "$NOTES" --prerelease
           fi
           gh release upload "$TAG" dist/* --clobber
 
@@ -365,4 +371,4 @@ jobs:
             exit 0
           fi
           npm pack --dry-run
-          npm publish --access public --provenance
+          npm publish --access public --provenance --tag next
