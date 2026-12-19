@@ -38,7 +38,7 @@
     <tr><td>macOS</td><td><code>brew install node</code> &nbsp;or&nbsp; <code>brew install bun</code></td></tr>
     <tr><td>Windows</td><td><code>winget install OpenJS.NodeJS.LTS</code> &nbsp;or&nbsp; <code>winget install Oven-sh.Bun</code></td></tr>
   </table>
-  <p class="muted">More: <span id="links">https://nodejs.org · https://bun.sh</span></p>
+  <p class="muted" id="guide">Full guide — installs pi-web too: <a href="https://aiti.pw/en/guide/install.html"><b>aiti.pw/en/guide/install.html</b></a> &nbsp;·&nbsp; runtimes: <span id="links">https://nodejs.org · https://bun.sh</span></p>
 
   <details id="error">
     <summary>Technical details</summary>
@@ -55,10 +55,12 @@
   var params = new URLSearchParams(location.search);
   var reason = params.get("reason") || "";
   var error = params.get("error") || "";
+  var guideUrl = zh ? "https://aiti.pw/guide/install.html" : "https://aiti.pw/en/guide/install.html";
   if (zh) {
     document.getElementById("title").textContent = "桌面版 pi-web 还不能启动";
     document.getElementById("lead").innerHTML = "这台电脑需要先装 <b>Node.js 22.19+</b> 或 <b>Bun</b>。装好后重新打开应用即可。";
     document.getElementById("retry").textContent = "重新检查";
+    document.getElementById("guide").innerHTML = "完整指南（含 pi-web 本体安装）：<a href=\"" + guideUrl + "\"><b>" + guideUrl + "</b></a> &nbsp;·&nbsp; 运行时官网：<span id=\"links\">https://nodejs.org · https://bun.sh</span>";
   }
   if (reason === "no-runtime") {
     document.getElementById("detail").textContent = "reason: no-runtime\n" + (error || "No Node.js or Bun was found on PATH, in ~/.bun/bin or in ~/.local/bin.");
