@@ -361,7 +361,9 @@ jobs:
     # the SignPath cloud with a human approval step per release, and requires
     # the build to run on GitHub Actions as a Trusted Build System).
     needs: [validate, release]
-    if: ${{ inputs.dry_run != true && secrets.SIGNPATH_API_TOKEN != '' }}
+    # `secrets` is not allowed in a job-level if (the workflow would not parse);
+    # the repository variable turns the job on once SignPath is provisioned.
+    if: ${{ inputs.dry_run != true && vars.SIGNPATH_ENABLED == 'true' }}
     environment: signpath-approval # waits for a manual approval on even tags
     runs-on: ubuntu-22.04
     steps:
