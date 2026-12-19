@@ -374,3 +374,33 @@ jobs:
           fi
           npm pack --dry-run
           npm publish --access public --provenance --tag next
+
+  mirror-npm:
+    # npm processing is asynchronous: wait until the published version is
+    # readable on npmjs, then refresh npmmirror (the CN mirror) and verify it.
+    # Without this, a CN user asking npm.example.com for a fresh desktop package
+    # gets a 404 until someone syncs the mirror by hand (2026-12-19:
+    # @aiti-ai/pi-web-desktop was missing there).
+    needs: [validate, npm]
+    if: ${{ needs.validate.outputs.dry_run == 'false' }}
+    runs-on: self-hosted
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      # No actions/setup-node here: on the self-hosted runner it downloads Node
+      # from github.com/actions/node-versions, which the CN network cannot reach
+      # reliably (see aiti-desktop-widget-release.yml mirror-npm).
+      - name: Node version (preinstalled on the runner)
+        run: node --version
+      - name: Wait until npm serves the package
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./integrations/pi-web-desktop/package.json').version")
+          node scripts/wait-npm-visible.mjs --spec "@aiti-ai/pi-web-desktop@$VERSION" --timeout 2400
+      - name: Sync and verify npmmirror
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./integrations/pi-web-desktop/package.json').version")
+          node scripts/sync-npmmirror.mjs --spec "@aiti-ai/pi-web-desktop@$VERSION" --timeout 900

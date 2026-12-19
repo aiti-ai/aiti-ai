@@ -434,9 +434,12 @@ jobs:
       - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
-        with:
-          node-version: 22
+      # No actions/setup-node here: on the self-hosted runner it downloads Node
+      # from github.com/actions/node-versions, which the CN network cannot reach
+      # reliably (2026-12-19 run: stuck 36 min, then cancelled). The runner
+      # already ships Node >= 22 on PATH; the mirror scripts need nothing else.
+      - name: Node version (preinstalled on the runner)
+        run: node --version
       - name: Collect the published specs
         id: specs
         env:
