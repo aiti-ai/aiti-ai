@@ -25,8 +25,9 @@ const stateFile = "/nonexistent/servers.json";
 test("a scanned listener that proves pi-web identity is detected with its work directory", async () => {
   const { probe, calls } = fakeProbe({ "http://127.0.0.1:30142/": "pi-web" });
   const scan = async () => [
-    { port: 30142, pid: 7, command: "next dev (turbopack)", cwd: "/home/user/workspace/aiti-ai" },
+    { port: 30142, pid: 7, command: "next-server (v16.5.1)", cwd: "/home/user/workspace/aiti-ai" },
     { port: 5432, pid: 9, command: "postgres -D /pg", cwd: "/pg" },
+    { port: 46016, pid: 11, command: "node rpc-bridge.js", cwd: "/w" },
   ];
   const detected = await discoverInstances({ stateFile, probe, scan });
   assert.deepEqual(detected, [
@@ -39,8 +40,10 @@ test("a scanned listener that proves pi-web identity is detected with its work d
       source: "listen",
     },
   ]);
-  // Ports owned by unrelated daemons are not probed at all.
-  assert.deepEqual(calls.filter((url) => url.includes(":5432")), []);
+  // Ports owned by unrelated processes — daemons and plain node apps — are
+  // not probed at all: the pi-web.js/next process and its main port are what
+  // discovery is after.
+  assert.deepEqual(calls.filter((url) => /:5432|:46016/.test(url)), []);
 });
 
 test("no port is assumed: nothing listening means nothing detected", async () => {
@@ -146,8 +149,8 @@ test("results are sorted by port", async () => {
     "http://127.0.0.1:30141/": "pi-web",
   });
   const scan = async () => [
-    { port: 30142, pid: 1, command: "next dev", cwd: null },
-    { port: 20341, pid: 2, command: "bun p", cwd: null },
+    { port: 30142, pid: 1, command: "next-server (v16.5.1)", cwd: null },
+    { port: 20341, pid: 2, command: "bun /p/pi-web.js start", cwd: null },
     { port: 30141, pid: 3, command: null, cwd: null },
   ];
   const detected = await discoverInstances({ stateFile, probe, scan, request: async () => ({ status: 307, headers: { location: "/dev/" } }) });
