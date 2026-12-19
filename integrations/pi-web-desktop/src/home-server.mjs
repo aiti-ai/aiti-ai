@@ -52,6 +52,7 @@ export async function startHomeServer({
       instances: readInstances(deps.instancesFile).instances,
     })],
     ["GET", /^\/api\/instances$/, async () => ({ instances: readInstances(deps.instancesFile).instances })],
+    ["GET", /^\/api\/discover$/, async () => (deps.discover ? await deps.discover() : { detected: [] })],
     ["POST", /^\/api\/instances$/, async (req) => {
       const result = upsertInstance(deps.instancesFile, await readBody(req));
       return result.errors.length ? { status: 400, body: { error: result.errors.join("; ") } } : { status: 201, body: result };
