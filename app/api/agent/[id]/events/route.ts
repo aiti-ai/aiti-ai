@@ -19,6 +19,9 @@ export async function GET(
   if (req.signal.aborted) return new Response(null, { status: 204 });
   const holderParam = new URL(req.url).searchParams.get("holder");
   const holder = isValidLivenessHolder(holderParam) ? holderParam : null;
+  // Resume cursor: the last SSE event id the page applied. Digits only; anything else resumes live.
+  const sinceParam = new URL(req.url).searchParams.get("since");
+  const since = sinceParam !== null && /^\d+$/.test(sinceParam) ? Number(sinceParam) : null;
 
   const filePath = await resolveSessionPath(id);
 
@@ -93,7 +96,7 @@ export async function GET(
     return new Response("Session not found", { status: 404 });
   }
 
-  const stream = createAgentEventStream(req, id, sessionPromise as Promise<AgentEventStreamSession>, { holder, ...describeStreamClient(req.headers) });
+  const stream = createAgentEventStream(req, id, sessionPromise as Promise<AgentEventStreamSession>, { holder, since, ...describeStreamClient(req.headers) });
 
   return new Response(stream, {
     headers: {

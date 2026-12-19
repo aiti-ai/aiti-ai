@@ -22,7 +22,12 @@ export interface AgentEventStreamSession {
    * it lost the stream, or from the wrapper this one replaced.
    */
   extensionFrameEvents?(): ServerAgentEvent[];
-  onEvent(listener: (event: ServerAgentEvent) => void): () => void;
+  onEvent(listener: (event: ServerAgentEvent, seq?: number) => void): () => void;
+  /**
+   * Replays the events after `since` that this stream missed while its transport was down, to
+   * `listener` only. Optional: a handle with no replay buffer simply resumes live.
+   */
+  replayEventsSince?(since: number, listener: (event: ServerAgentEvent, seq: number) => void): void;
   /** Busy state (same accounting as the /api/agent/running set, including busy states beyond isStreaming such as compaction/queued follow-up rounds).
    *  Optional: when absent, the connected frame falls back to isStreaming. */
   isRunning?(): boolean;
@@ -188,7 +193,11 @@ export function countAgentEventStreams(): number {
 export function createPendingAgentSessionHandle(
   waitForSession: (onReady: (session: AgentEventStreamSession) => void) => () => void,
 ): AgentEventStreamSession {
-  const listeners = new Set<(event: ServerAgentEvent) => void>();
+  const listeners = new Set<(event: ServerAgentEvent, seq?: number) => void>();
+  // Resume cursors that arrived before the real session attached: they run right after
+  // the subscription, in arrival order, so the replay still precedes live events.
+  const pendingReplays: Array<{ since: number; listener: (event: ServerAgentEvent, seq: number) => void }> = [];
+  let attached: AgentEventStreamSession | null = null;
   let stopWaiting: (() => void) | null = null;
   let detach: (() => void) | null = null;
   let released = false;
@@ -200,16 +209,22 @@ export function createPendingAgentSessionHandle(
     stopWaiting = null;
     detach?.();
     detach = null;
+    attached = null;
+    pendingReplays.length = 0;
     listeners.clear();
   };
 
   const attach = (session: AgentEventStreamSession) => {
     if (released) return;
-    detach = session.onEvent((event) => {
+    attached = session;
+    detach = session.onEvent((event, seq) => {
       for (const listener of listeners) {
-        try { listener(event); } catch { /* one failing listener doesn't affect the others */ }
+        try { listener(event, seq); } catch { /* one failing listener doesn't affect the others */ }
       }
     });
+    for (const { since, listener } of pendingReplays.splice(0)) {
+      try { session.replayEventsSince?.(since, listener); } catch { /* a handle without replay resumes live */ }
+    }
   };
 
   return {
@@ -228,6 +243,11 @@ export function createPendingAgentSessionHandle(
         if (listeners.size === 0) release();
       };
     },
+    replayEventsSince(since, listener) {
+      if (released) return;
+      if (attached) attached.replayEventsSince?.(since, listener);
+      else if (stopWaiting) pendingReplays.push({ since, listener });
+    },
   };
 }
 
@@ -241,7 +261,7 @@ export function createAgentEventStream(
   req: Request,
   sessionId: string,
   sessionPromise: Promise<AgentEventStreamSession>,
-  meta?: { holder?: string | null; address?: string | null; client?: string | null },
+  meta?: { holder?: string | null; address?: string | null; client?: string | null; since?: number | null },
 ): ReadableStream<Uint8Array> {
   let cancelStream: (closeController: boolean | "error") => void = () => {};
 
@@ -253,8 +273,9 @@ export function createAgentEventStream(
       let unsubscribe: (() => void) | null = null;
   let releaseLease: () => void = () => {}; // set when the session subscribes (fork liveness lease)
       let abortHandler: (() => void) | null = null;
-      // Latest `tool_execution_update` per tool call id, waiting for the flush.
-      const pendingToolUpdates = new Map<string, ToolExecutionUpdateWireEvent>();
+      // Latest `tool_execution_update` per tool call id, waiting for the flush (with its seq, so
+      // a resume replays it as it was delivered).
+      const pendingToolUpdates = new Map<string, { event: ToolExecutionUpdateWireEvent; seq?: number }>();
       let toolUpdateTimer: ReturnType<typeof setTimeout> | null = null;
 
       // "error": hard-terminate the response (SSE client sees a broken
@@ -331,9 +352,13 @@ export function createAgentEventStream(
           cleanup(false);
         }
       };
-      // Everything the stream carries goes through here, as the `AgentWireEvent` the page parses.
-      const encode = (data: AgentWireEvent, options?: { droppable?: boolean }) => {
-        enqueueText(`data: ${JSON.stringify(data)}\n\n`, options);
+      // Everything the stream carries goes through here, as the `AgentWireEvent` the page
+      // parses. `seq` is the session's delivery sequence, written as the SSE `id:` line so a
+      // reconnecting page can resume: it reports the last id it applied, the stream replays
+      // what came after it. Frames the stream makes up (connected, heartbeats) carry none.
+      const encode = (data: AgentWireEvent, options?: { droppable?: boolean; seq?: number }) => {
+        const id = options?.seq === undefined ? "" : `id: ${options.seq}\n`;
+        enqueueText(`${id}data: ${JSON.stringify(data)}\n\n`, options);
       };
       // The events this stream writes itself. The session's own are relayed through
       // toClientAgentEvent() (`forwardEvent`).
@@ -342,11 +367,11 @@ export function createAgentEventStream(
         toolUpdateTimer = null;
         const updates = [...pendingToolUpdates.values()];
         pendingToolUpdates.clear();
-        for (const update of updates) encode(update, { droppable: true });
+        for (const { event, seq } of updates) encode(event, { droppable: true, seq });
       };
-      const sendClientEvent = (clientEvent: AgentWireEvent) => {
+      const sendClientEvent = (clientEvent: AgentWireEvent, seq?: number) => {
         if (clientEvent.type === "tool_execution_update") {
-          pendingToolUpdates.set(clientEvent.toolCallId, clientEvent);
+          pendingToolUpdates.set(clientEvent.toolCallId, { event: clientEvent, seq });
           toolUpdateTimer ??= setTimeout(flushToolUpdates, TOOL_UPDATE_COALESCE_MS);
           return;
         }
@@ -358,9 +383,9 @@ export function createAgentEventStream(
         } else if (clientEvent.type === "agent_end") {
           pendingToolUpdates.clear();
         }
-        encode(clientEvent, { droppable: isDroppableEvent(clientEvent) });
+        encode(clientEvent, { droppable: isDroppableEvent(clientEvent), seq });
       };
-      const forwardEvent = (event: ServerAgentEvent, snapshot: unknown) => {
+      const forwardEvent = (event: ServerAgentEvent, snapshot: unknown, seq?: number) => {
         if (isEventIncludedInSnapshot(event, snapshot)) return;
         const clientEvent = toClientAgentEvent(event);
         if (clientEvent) {
@@ -370,7 +395,7 @@ export function createAgentEventStream(
           const safeEvent = clientEvent.type === "message_start"
             ? { ...clientEvent, message: structuredClone(clientEvent.message) }
             : clientEvent;
-          sendClientEvent(safeEvent);
+          sendClientEvent(safeEvent, seq);
         }
       };
 
@@ -383,9 +408,9 @@ export function createAgentEventStream(
             return;
           }
 
-          const bufferedEvents: ServerAgentEvent[] = [];
+          const bufferedEvents: Array<{ event: ServerAgentEvent; seq?: number }> = [];
           let snapshotPublished = false;
-          const handleEvent = (event: ServerAgentEvent) => {
+          const handleEvent = (event: ServerAgentEvent, seq?: number) => {
             if (event.type === "session_ended") {
               encode(event);
               cleanup(true);
@@ -407,10 +432,10 @@ export function createAgentEventStream(
               return;
             }
             if (!snapshotPublished) {
-              bufferedEvents.push(event);
+              bufferedEvents.push({ event, seq });
               return;
             }
-            forwardEvent(event, snapshot);
+            forwardEvent(event, snapshot, seq);
           };
 
           const stopListening = session.onEvent(handleEvent);
@@ -424,6 +449,17 @@ export function createAgentEventStream(
             return;
           }
           unsubscribe = stopListening;
+
+          // A reconnecting page resumes from the last event id it applied (the SSE `id:` line):
+          // replay what the session's bounded ring still holds after it. The replay is
+          // synchronous with the subscription, so no live event can interleave; replayed events
+          // take the same buffered path as live ones (snapshot-deduplicated, flushed after the
+          // connected frame). Without a cursor (a first open, a stale one the page dropped) the
+          // stream resumes live, as before.
+          const since = meta?.since;
+          if (typeof since === "number" && Number.isFinite(since) && session.replayEventsSince) {
+            session.replayEventsSince(since, handleEvent);
+          }
 
           // Deep-clone the snapshot to decouple from the live streamingMessage
           // whose .content array is shared with the agent's partialMessage and
@@ -457,7 +493,7 @@ export function createAgentEventStream(
             isRunning: session.isRunning?.() ?? session.isStreaming,
             // onEvent() has just replayed every request the session still holds,
             // so a reconnecting client can drop the ones closed while it was away.
-            pendingExtensionUiIds: bufferedEvents.flatMap((event) => (
+            pendingExtensionUiIds: bufferedEvents.flatMap(({ event }) => (
               event.type === "extension_ui_request" && typeof event.id === "string" ? [event.id] : []
             )),
           });
@@ -475,13 +511,13 @@ export function createAgentEventStream(
           // always defer to the snapshot; only when there is no snapshot (streamingMessage not yet
           // established) is the buffer replayed to rebuild.
           if (snapshot !== undefined && snapshot !== null) {
-            for (const event of bufferedEvents) {
+            for (const { event, seq } of bufferedEvents) {
               if (event.type === "message_update" || event.type === "message_start") continue;
-              forwardEvent(event as ServerAgentEvent, rawSnapshot);
+              forwardEvent(event as ServerAgentEvent, rawSnapshot, seq);
             }
             encode({ type: "message_start", message: snapshot as AnnouncedMessage });
           } else {
-            for (const event of bufferedEvents) forwardEvent(event as ServerAgentEvent, rawSnapshot);
+            for (const { event, seq } of bufferedEvents) forwardEvent(event as ServerAgentEvent, rawSnapshot, seq);
           }
           snapshotPublished = true;
         } catch (error) {

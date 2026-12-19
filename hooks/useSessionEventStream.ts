@@ -153,9 +153,9 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
-      createSource: (sid) => trackEventSource(
+      createSource: (sid, since) => trackEventSource(
         "agent",
-        new EventSource(apiUrl(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}`)),
+        new EventSource(apiUrl(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}${since ? `&since=${encodeURIComponent(since)}` : ""}`)),
         sid,
       ),
       // The wire boundary: the stream's JSON is the server's `AgentWireEvent`.

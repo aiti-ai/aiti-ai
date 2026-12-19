@@ -83,7 +83,7 @@ import { ExtensionUiHost } from "./extension-ui-host.ts";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts";
 
 
-import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire.ts";
+import { AGENT_EVENT_REPLAY_MAX_AGE_MS, isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire.ts";
 import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues.ts";
 import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server.ts";
 import { readSessionToolSelection } from "./session-tool-selection.ts";
@@ -98,7 +98,20 @@ export interface AgentEvent {
   [key: string]: unknown;
 }
 
-type EventListener = (event: AgentEvent) => void;
+type EventListener = (event: AgentEvent, seq?: number) => void;
+
+/**
+ * How many recent events a reconnecting stream may replay. Bounded memory on a long run; the
+ * shared age limit (AGENT_EVENT_REPLAY_MAX_AGE_MS) bounds staleness on top of it.
+ */
+const EVENT_REPLAY_LIMIT = 200;
+
+/**
+ * Events a resume never replays: they end or reject the stream, so re-delivering an old one
+ * would close a healthy reconnect and loop. Their effect is not lost either way (a stream that
+ * attaches after them sees the dead handle and re-resolves, or the connected frame says it all).
+ */
+const TERMINAL_EVENT_TYPES: ReadonlySet<string> = new Set(["session_ended", "session_shutdown", "session_backend_dead"]);
 
 /**
  * A prompt parked while a manual compaction runs. pi's SDK refuses prompts then
@@ -494,6 +507,15 @@ export class AgentSessionWrapper {
   // closes on session_shutdown, and splicing an array mid-iteration made the
   // next stream miss that same event.
   private listeners = new Set<EventListener>();
+  /**
+   * Delivery sequence for stream resumes: every event handed to listeners gets the next number,
+   * and the ring keeps the recent ones so a page whose SSE transport dropped can be replayed
+   * exactly what it missed. Most events are repaired from state on reconnect (the connected
+   * frame's snapshot, a session read); a one-shot UI command (setEditorText, a paste) is not,
+   * so losing it silently loses the extension's write.
+   */
+  private eventSeq = 0;
+  private recentEvents: Array<{ seq: number; at: number; event: AgentEvent }> = [];
   private activeToolEvents = new Map<string, ActiveToolEvents>();
   private completedToolEvents = new Map<string, AgentEvent>();
   private pendingParallelToolCalls = new Set<string>();
@@ -2044,9 +2066,12 @@ export class AgentSessionWrapper {
     if (event.type === "extension_ui_request" && typeof (event as { id?: unknown }).id === "string" && this.listeners.size > 0) {
       this.ui.startPendingDeadline(String((event as { id?: unknown }).id));
     }
+    const seq = ++this.eventSeq;
+    this.recentEvents.push({ seq, at: Date.now(), event });
+    if (this.recentEvents.length > EVENT_REPLAY_LIMIT) this.recentEvents.shift();
     for (const listener of this.listeners) {
       try {
-        listener(event);
+        listener(event, seq);
       } catch (error) {
         console.error(
           `[pi-web] failed to deliver ${event.type} event:`,
@@ -2212,6 +2237,21 @@ export class AgentSessionWrapper {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /**
+   * Replays to one listener the events after `since` that a reconnecting stream missed while its
+   * transport was down (a deliberate SSE yield, a dropped socket). Only the bounded window is
+   * replayed: entries past the ring size or older than the shared age limit are skipped, so a
+   * stale cursor gets nothing rather than an old one-shot command re-applied over fresh typing.
+   * Called right after onEvent(), synchronously: no live event can interleave with the replay.
+   */
+  replayEventsSince(since: number, listener: EventListener): void {
+    const oldest = Date.now() - AGENT_EVENT_REPLAY_MAX_AGE_MS;
+    for (const { seq, at, event } of this.recentEvents) {
+      if (seq <= since || at < oldest || TERMINAL_EVENT_TYPES.has(event.type)) continue;
+      try { listener(event, seq); } catch (e) { console.error("[pi-web] failed to replay missed event:", e instanceof Error ? e.message : e); }
+    }
   }
 
   /**

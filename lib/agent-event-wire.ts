@@ -31,6 +31,15 @@ type SdkAssistantMessageEvent = SdkEvent<"message_update">["assistantMessageEven
  */
 export const AGENT_EVENT_HEARTBEAT_MS = 30_000;
 
+/**
+ * How old a missed event may be and still be replayed to a reconnecting stream. A page resumes
+ * from the last event id it applied; the age limit is the guard that an old one-shot command
+ * (an extension's setEditorText, a paste) is never re-applied minutes later over what the
+ * person has typed since. Both ends enforce it: the page sends its cursor only while it is
+ * fresh, the stream replays only buffered events inside the window.
+ */
+export const AGENT_EVENT_REPLAY_MAX_AGE_MS = 30_000;
+
 const OMITTED_EVENT_TYPES: ReadonlySet<string> = new Set<OmittedSdkEventType>([
   "turn_start",
   "turn_end",

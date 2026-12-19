@@ -1,4 +1,5 @@
 import type { AgentWireEvent } from "./agent-events.ts";
+import { AGENT_EVENT_REPLAY_MAX_AGE_MS } from "./agent-event-wire.ts";
 import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types.ts";
 
 export interface AgentEventSourceLike {
@@ -44,7 +45,11 @@ type Connection = {
 type FailReason = NonNullable<DebugEventConnectionSnapshot["lastError"]>["reason"];
 
 export interface AgentEventConnectionOptions {
-  createSource(sessionId: string): AgentEventSourceLike;
+  /**
+   * `since` is the resume cursor: the last SSE event id the page applied, sent only while it
+   * is fresh, so the stream can replay exactly what this connection missed.
+   */
+  createSource(sessionId: string, since?: string): AgentEventSourceLike;
   onEvent(event: AgentWireEvent): void;
   shouldMaintain(sessionId: string): boolean;
   readinessTimeoutMs: number;
@@ -68,6 +73,19 @@ export interface AgentEventConnectionOptions {
 
 const EVENT_SOURCE_OPEN = 1;
 const EVENT_SOURCE_CLOSED = 2;
+
+/**
+ * The resume cursor to send when opening a source, if any: the last event id the page applied,
+ * only for the same session and only while it is fresh (AGENT_EVENT_REPLAY_MAX_AGE_MS). A stale
+ * cursor resumes live instead: replaying an old one-shot command over later typing would be wrong.
+ */
+export function resumeSince(
+  last: { sessionId: string; id: string; at: number } | null,
+  sessionId: string,
+  now = Date.now(),
+): string | undefined {
+  return last && last.sessionId === sessionId && now - last.at <= AGENT_EVENT_REPLAY_MAX_AGE_MS ? last.id : undefined;
+}
 /** Reconnect backoff cap: base 1s -> 2s -> 4s -> ... capped at 30s to avoid a reconnect storm while the service is down. */
 const MAX_RECONNECT_DELAY_MS = 30_000;
 
@@ -81,6 +99,13 @@ export class AgentEventConnection {
   private endedSessionId: string | null = null;
   /** The session whose live stream dropped; its next `connected` resumes it (`onResumed`). */
   private lostSessionId: string | null = null;
+  /**
+   * The last SSE event id the page applied, with its session and when: a resume cursor. Kept
+   * short-lived (AGENT_EVENT_REPLAY_MAX_AGE_MS) on purpose: a reconnect inside the window gets
+   * exactly the events it missed, while a stream reopened later (a session left and returned to)
+   * resumes live instead of re-applying old one-shot commands over what was typed since.
+   */
+  private lastEvent: { sessionId: string; id: string; at: number } | null = null;
   // Bookkeeping for snapshot() only: nothing here decides what the connection does.
   private opens = 0;
   private retries = 0;
@@ -191,7 +216,7 @@ export class AgentEventConnection {
 
     let source: AgentEventSourceLike;
     try {
-      source = this.options.createSource(sessionId);
+      source = this.options.createSource(sessionId, resumeSince(this.lastEvent, sessionId));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.lastError = { reason: "error", message, at: Date.now() };
@@ -242,6 +267,9 @@ export class AgentEventConnection {
     source.onmessage = (message) => {
       if (this.current !== connection) return;
       connection.lastSeenAt = Date.now();
+      // EventSource keeps the last id across events that carry none (heartbeats), so this also
+      // refreshes while the stream is merely alive: the cursor ages out only after a drop.
+      if (message.lastEventId) this.lastEvent = { sessionId, id: message.lastEventId, at: connection.lastSeenAt };
       let event: AgentWireEvent;
       try {
         // The server writes nothing but `AgentWireEvent`s (agent-event-stream.ts's `encode`).
