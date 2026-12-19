@@ -155,10 +155,11 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   const bgSource = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
 
   // Bilingual readme at the dmg's top-right corner (positioned below). The
-  // logo is inlined as a data URI so the single HTML file stands alone.
+  // logo is inlined as a data URI so the single HTML file stands alone. The
+  // Chinese filename stands out among the bundle items.
   const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
   writeFileSync(
-    join(dmgSource, "README.html"),
+    join(dmgSource, "安装说明.html"),
     readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`),
   );
 
@@ -186,7 +187,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   const actualMount = mount;
   cpSync(appDir, join(actualMount, "pi-web-desktop.app"), { recursive: true });
   symlinkSync("/Applications", join(actualMount, "Applications"));
-  cpSync(join(dmgSource, "README.html"), join(actualMount, "README.html"));
+  cpSync(join(dmgSource, "安装说明.html"), join(actualMount, "安装说明.html"));
   // The background picture lives INSIDE the .app payload: a root-level folder
   // would show up for users who display hidden files in Finder.
   cpSync(bgSource, join(actualMount, "pi-web-desktop.app", "Contents", "Resources", "assets", "dmg-background.png"), { force: true });
@@ -231,7 +232,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
       set background picture of viewOpts to file "pi-web-desktop.app:Contents:Resources:assets:dmg-background.png"
       set position of item "pi-web-desktop.app" of container window to {160, 329}
       set position of item "Applications" of container window to {500, 329}
-      set position of item "README.html" of container window to {560, 45}
+      set position of item "安装说明.html" of container window to {568, 42}
       close
       open
       update without registering applications
