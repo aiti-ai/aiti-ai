@@ -30,6 +30,9 @@ export function buildWindowsStaging({ launcherDir, shellBinary, outDir }) {
     cpSync(join(launcherDir, name), join(appDir, name), { recursive: true });
   }
   cpSync(join(launcherDir, "assets"), join(appDir, "assets"), { recursive: true });
+  // The brand icon for the start-menu/desktop shortcuts (which would otherwise
+  // inherit the shell exe's embedded default mark).
+  cpSync(join(launcherDir, "icons", "icon.ico"), join(appDir, "icons", "icon.ico"));
   cpSync(shellBinary, join(appDir, "aiti-desktop-widget.exe"));
   writeFileSync(
     join(appDir, "README.txt"),

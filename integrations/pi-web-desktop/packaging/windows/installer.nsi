@@ -57,8 +57,8 @@ Section "pi-web-desktop" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop" "UninstallString" "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\pi-web-desktop"
-  CreateShortcut "$SMPROGRAMS\pi-web-desktop\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray"
-  CreateShortcut "$DESKTOP\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray"
+  CreateShortcut "$SMPROGRAMS\pi-web-desktop\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray" "$INSTDIR\icons\icon.ico" 0
+  CreateShortcut "$DESKTOP\pi-web-desktop.lnk" "$INSTDIR\aiti-desktop-widget.exe" "--app $\"$INSTDIR\app.json$\" --close-to-tray" "$INSTDIR\icons\icon.ico" 0
 
   ; The launcher runs on the machine's Node; guide instead of failing.
   nsExec::ExecToStack 'node --version'
