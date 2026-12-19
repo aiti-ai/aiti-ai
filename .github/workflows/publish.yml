@@ -163,6 +163,8 @@ jobs:
       # 2026-12-13 run signed the provenance statement). Pin the documented minimum.
       - run: npm install -g npm@11.5.1
       - run: npm ci
+      # No install-time postinstall: patch-package + the @aiti-ai/ext-shared links are explicit.
+      - run: npm run setup
       - run: npm run build
       - name: Build shared build root (outside extensions/ — must not enter the package)
         run: |
@@ -194,6 +196,9 @@ jobs:
             --file "@aiti-ai/secret-mask-core=$(ls "$PKGS"/aiti-ai-secret-mask-core-*.tgz | head -1)" \
             --file "@aiti-ai/secret-vault-core=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
+          # npm run setup materialized extensions/node_modules for the host build;
+          # the extension builds below want it to be the shared root instead.
+          rm -rf extensions/node_modules
           ln -s "$BUILD/node_modules" extensions/node_modules
           # Probe: which ext-shared did the build root actually install? The
           # ext-manifest-client client builds resolve this exact copy — print it

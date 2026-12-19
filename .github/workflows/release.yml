@@ -119,6 +119,9 @@ jobs:
         # whitelist excludes devDeps, so nothing leaks.
         run: npm install --include=dev --no-audit --no-fund --loglevel=error
 
+      # No install-time postinstall: patch-package + the @aiti-ai/ext-shared links are explicit.
+      - run: npm run setup
+
       - name: Build .next
         run: npm run build
         env:

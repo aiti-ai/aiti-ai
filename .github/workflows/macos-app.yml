@@ -52,6 +52,8 @@ jobs:
           fi
 
       - run: npm ci
+      # No install-time postinstall: patch-package + the @aiti-ai/ext-shared links are explicit.
+      - run: npm run setup
       - run: npm run build
       - name: Pack
         run: echo "TARBALL=$PWD/$(npm pack --silent | tail -1)" >> "$GITHUB_ENV"

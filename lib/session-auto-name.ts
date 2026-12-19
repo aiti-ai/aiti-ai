@@ -50,6 +50,7 @@ import { splitForkSuffix } from "./session-fork-name.ts";
 import { invokeAI, comboProviderIds, listInvokeCandidates } from "./ai-invoke.ts";
 import { refusal } from "./errors.ts";
 import { serializeByKey } from "./key-serializer.ts";
+import { sliceText } from "./text-cut.ts";
 
 /** Find the provider that single-writer claims this session file (probe failures = not owned). */
 export async function findSessionFileOwner(filePath: string): Promise<SessionProvider | undefined> {
@@ -358,7 +359,7 @@ export function buildForkInputTranscript(opts: {
   const text = opts.text.trim();
   const tail = (opts.inherited ?? []).slice(-FORK_CONTEXT_MESSAGES);
   const context = tail.length ? buildTitleTranscript(tail) : "";
-  const input = text.length > FORK_INPUT_CHARS ? `${text.slice(0, FORK_INPUT_CHARS)}…` : text;
+  const input = text.length > FORK_INPUT_CHARS ? `${sliceText(text, 0, FORK_INPUT_CHARS)}…` : text;
   return [
     opts.sourceTitle ? `The session was forked from: ${opts.sourceTitle}` : "",
     context ? `Inherited conversation tail:\n${context}` : "",

@@ -60,7 +60,7 @@ test("schedule extension accepts and runs non-local session backends", () => {
   assert.match(scheduleIndex, /backend: merged\.backend \? String\(merged\.backend\) : undefined/);
   assert.match(scheduleEngine, /type: "ensure_session", providerType: externalBackend/);
   assert.match(scheduleEngine, /apiBase \+ "\/api\/agent\/" \+ encodeURIComponent\(sessionId\)/);
-  assert.match(scheduleEngine, /type: "prompt", message: p\.prompt, \.\.\.\(images \? \{ images \} : \{\}\)/);
+  assert.match(scheduleEngine, /type: "prompt", message: prompt, \.\.\.\(images \? \{ images \} : \{\}\)/);
   assert.match(scheduleEngine, /\.\.\.\(files \? \{ files \} : \{\}\)/);
   assert.match(scheduleEngine, /p\.fireAndForget \|\| externalBackend/);
   assert.match(scheduleIndex, /sanitizePlanImages\(b\.images\)/);
