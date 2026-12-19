@@ -322,15 +322,37 @@
       if (prefs.sound) pairAudio.play(prefs.tone, prefs.volume);
       if (!isOpen()) {
         setUnread(unread + 1);
-        showPairToast(m); // in-app, always: no permission, service worker or setting needed
+        if (prefs.notify) showPairToast(m); // in-app popup, governed by the same switch as the system notification
       }
       if (!prefs.notify) return;
       if (global.document.hasFocus && global.document.hasFocus()) return;
       if (!global.Notification || global.Notification.permission !== 'granted') return;
-      showSystemNotification((m.from && m.from.name) || T.notifyTitle,
-        m.type === 'file' ? '📎 ' + ((m.file && m.file.name) || '') : String(m.text || '').slice(0, 120),
-        'apair-' + m.id,
-        function () { try { global.focus(); } catch (e) {} if (onActivate) onActivate(); });
+      queueSystemNotification(m);
+    }
+    // System notifications are throttled: a burst collapses into one notification
+    // (fixed tag = the next one replaces it) shown at most once per window.
+    var NOTIFY_MIN_MS = 3000;
+    var notifyQueue = 0, notifyTimer = null, lastNotifyAt = 0, lastNotifyMsg = null;
+    function queueSystemNotification(m) {
+      notifyQueue += 1;
+      lastNotifyMsg = m;
+      var wait = Math.max(0, NOTIFY_MIN_MS - (Date.now() - lastNotifyAt));
+      if (wait === 0) flushSystemNotification();
+      else if (!notifyTimer) notifyTimer = setTimeout(flushSystemNotification, wait);
+    }
+    function flushSystemNotification() {
+      notifyTimer = null;
+      if (!notifyQueue) return;
+      var n = notifyQueue, m = lastNotifyMsg || {};
+      notifyQueue = 0;
+      lastNotifyAt = Date.now();
+      var body = n > 1
+        ? n + pick(' 条新消息', ' new messages')
+        : m.type === 'file' ? '📎 ' + ((m.file && m.file.name) || '') : String(m.text || '').slice(0, 120);
+      showSystemNotification(T.notifyTitle, body, 'apair-inbox', function () {
+        try { global.focus(); } catch (e) {}
+        if (onActivate) onActivate();
+      });
     }
     /** In-app toast for a message that arrived while the panel is closed: works
      *  without notification permission or a service worker (the system
