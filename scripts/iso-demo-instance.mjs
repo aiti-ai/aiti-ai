@@ -2,9 +2,12 @@
 /** Keep-alive isolated instance for screenshots (commit-rule feature demo). */
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// Canonical pi home resolver: never spell out homedir() + ".pi" here (env overrides
+// such as PI_WEB_EXTENSIONS_DIR / PI_WEB_DEV_DIST must keep working).
+import { webRoot } from "../lib/ext/data-dir.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.ISO_PORT || 31234);
@@ -16,8 +19,9 @@ const dirs = {
 };
 for (const d of [TEST_HOME, ...Object.values(dirs)]) mkdirSync(d, { recursive: true });
 const EXTS = ["aiti-codehub", "aiti-git-ops", "aiti-folder", "aiti-git-trace", "session-manager", "aiti-event-bus", "aiti-float", "aiti-extman"];
+const WEB_ROOT = webRoot();
 // Runtime deps the feature extensions need (mirror from the main checkout, ext-shared → worktree source)
-const RUNTIME_NM = process.env.PI_WEB_RUNTIME_DIR ?? join(homedir(), ".pi", "web", "node_modules");
+const RUNTIME_NM = process.env.PI_WEB_RUNTIME_DIR ?? join(WEB_ROOT, "node_modules");
 /** trash's full dependency closure from the runtime root (the only npm-resolved
  *  tree the server side of aiti-folder needs; everything else is inlined). */
 const TRASH_CLOSURE = (() => {
@@ -36,7 +40,7 @@ const TRASH_CLOSURE = (() => {
 const DEP_MIRRORS = { "aiti-folder": TRASH_CLOSURE, "session-manager": ["yauzl", "esbuild"] };
 // aiti-float's client bundle lives only in the deployed runtime root (built by its
 // own build flow); without it the [data-ext-float] panels are never taken over.
-const AITI_FLOAT_DIST = join(homedir(), ".pi", "web", "extensions", "aiti-float", "dist");
+const AITI_FLOAT_DIST = join(WEB_ROOT, "extensions", "aiti-float", "dist");
 for (const ext of EXTS) {
   const src = join(REPO, "extensions", ext);
   const dest = join(dirs.extensions, ext);
