@@ -21,6 +21,9 @@ workflows:
         - 'github/codeql-action@v3.39.5'
     '.github/workflows/dependency-review.yml':
         - 'actions/dependency-review-action@v4.9.0'
+    '.github/workflows/desktop-gitee-mirror.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'actions/setup-node@v4.4.0'
     '.github/workflows/desktop-release.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/download-artifact@v4.3.0'
