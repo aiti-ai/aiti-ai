@@ -17,6 +17,11 @@ export const DESKTOP_INSTALL_MODES: DesktopInstallMode[] = ["repo", "npm-global"
 export interface DesktopIdentity {
   /** The server was started by the pi-web-desktop launcher. */
   present: boolean;
+  /** The install was found by probing well-known paths (server not started by
+   * the launcher — systemd dev, a manual \`pi-web start\`). */
+  detected?: boolean;
+  /** Launcher script path of a detected install (lets the update verbs run). */
+  launcherPath?: string;
   launcherVersion: string | null;
   shellVersion: string | null;
   installMode: DesktopInstallMode;
@@ -53,6 +58,73 @@ export function readPiWebMinDesktop(pkgDir = process.env.PI_WEB_PKG_DIR || proce
 }
 
 export interface DesktopManifestAsset { url?: string; sha256?: string }
+
+export interface DetectedDesktopInstall extends DesktopIdentity {
+  detected: true;
+  launcherPath: string;
+}
+
+/** Probe well-known install layouts for a desktop app that exists on this
+ * machine even though the server was not started by its launcher (a systemd
+ * dev service, a manual \`pi-web start\`). Best-effort: nothing found → null. */
+export function detectInstalledDesktop({
+  env = process.env,
+  exists = existsSync,
+  read = (p: string) => readFileSync(p, "utf8"),
+  run,
+  platform = process.platform,
+  candidates,
+}: {
+  env?: NodeJS.ProcessEnv;
+  exists?: (path: string) => boolean;
+  read?: (path: string) => string;
+  run?: (file: string, args: string[]) => { stdout?: string };
+  platform?: string;
+  candidates?: { mode: DesktopInstallMode; dir: string }[];
+} = {}): DetectedDesktopInstall | null {
+  const home = env.HOME ?? env.USERPROFILE ?? "";
+  const scoped = (dir: string) => join(dir, "@aiti-ai", "pi-web-desktop");
+  const allCandidates: { mode: DesktopInstallMode; dir: string }[] = [
+    ...(platform === "win32"
+      ? [{ mode: "nsis" as DesktopInstallMode, dir: join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "pi-web-desktop") }]
+      : []),
+    { mode: "deb", dir: "/usr/lib/pi-web-desktop" },
+    { mode: "npm-global", dir: "/usr/local/lib/node_modules/@aiti-ai/pi-web-desktop" },
+    { mode: "npm-global", dir: scoped(join(home, ".local", "lib", "node_modules")) },
+    { mode: "bun-global", dir: scoped(join(home, ".bun", "install", "global", "node_modules")) },
+  ];
+  for (const candidate of candidates ?? allCandidates) {
+    const pkgPath = join(candidate.dir, "package.json");
+    if (!exists(pkgPath)) continue;
+    let launcherVersion: string | null = null;
+    let minPiWeb: string | null = null;
+    try {
+      const parsed = JSON.parse(read(pkgPath)) as { version?: string; desktopCompat?: { piWeb?: string } };
+      launcherVersion = typeof parsed.version === "string" ? parsed.version : null;
+      minPiWeb = typeof parsed.desktopCompat?.piWeb === "string" ? parsed.desktopCompat.piWeb : null;
+    } catch {
+      /* unreadable package.json: still present, versions unknown */
+    }
+    let shellVersion: string | null = null;
+    const shell = join(candidate.dir, "aiti-desktop-widget");
+    if (run && exists(shell)) {
+      const result = run(shell, ["--version"]);
+      const match = /aiti-desktop-widget\s+(\S+)/.exec(String(result?.stdout || ""));
+      shellVersion = match ? match[1] : null;
+    }
+    return {
+      present: true,
+      detected: true,
+      launcherVersion,
+      shellVersion,
+      installMode: candidate.mode,
+      channel: "stable",
+      minPiWeb,
+      launcherPath: join(candidate.dir, "bin", "pi-web-desktop.mjs"),
+    };
+  }
+  return null;
+}
 
 export interface DesktopManifestChannel {
   launcher?: string;
@@ -105,6 +177,8 @@ export interface DesktopUpdateResponse {
   shell: { current: string | null; latest: string | null; updateAvailable: boolean };
   installMode: DesktopInstallMode | null;
   channel: string;
+  /** The install was found by path probing, not inherited from the launch. */
+  detected?: boolean;
   /** Fixed verbs the UI may offer; never a free-form command. */
   actions: string[];
   notesUrl: string | null;
@@ -221,6 +295,7 @@ export function evaluateDesktopUpdate({
     shell: { current: identity.shellVersion, latest: latestShell, updateAvailable: shellUpdateAvailable },
     installMode: identity.installMode,
     channel: identity.channel,
+    detected: identity.detected === true ? true : undefined,
     actions,
     notesUrl: manifest?.notesUrl ?? null,
     source,
