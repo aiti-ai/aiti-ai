@@ -42,7 +42,11 @@ export function buildWindowsStaging({ launcherDir, shellBinary, outDir }) {
       "",
     ].join("\r\n"),
   );
-  return { staging, appDir, icon: join(dirname(launcherDir), "aiti-desktop-widget", "icons", "icon.ico") };
+  // The launcher's own icon when present (pi-web-desktop/icons/icon.ico), the
+  // widget shell's default otherwise.
+  const ownIcon = join(launcherDir, "icons", "icon.ico");
+  const shellIcon = join(dirname(launcherDir), "aiti-desktop-widget", "icons", "icon.ico");
+  return { staging, appDir, icon: existsSync(ownIcon) ? ownIcon : shellIcon };
 }
 
 export function emitWindows({ format, appDir, icon, outDir, version, arch, log = console.log, env = process.env }) {
