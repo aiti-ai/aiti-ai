@@ -847,8 +847,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (isMobile) return;
     const query = sidebarSearchQuery(searchParams.toString(), sidebarOpen);
     if (query === null) return;
-    const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    // app-relative: router.replace re-prepends the configured basePath itself
+    // (a raw window.location.pathname would double it under /dev)
+    const pathname = inAppPathname();
+    replaceLocationIfChanged(router, query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [isMobile, router, searchParams, sidebarOpen]);
   useEffect(() => {
     if (!rightPanelOpen) return;
