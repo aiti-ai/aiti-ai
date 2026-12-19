@@ -187,18 +187,59 @@ fn fallback_page(app: &ResolvedApp, reason: &str, detail: &str) -> String {
 /// same way back for pages that hide it.
 pub fn home_button_script(launcher_url: &str) -> String {
     let href = serde_json::to_string(launcher_url).unwrap_or_else(|_| "\"/\"".to_string());
+    // Draggable launcher pill (the FAB pattern from the devtools inject): icon
+    // only, tooltip shows the name, pointer-drag to move, snap to the nearest
+    // side, position persisted per origin. A plain click still navigates home.
     format!(
         r#"(function () {{
   var HOME = {href};
+  var KEY = '__aiti_launcher_home_pos__';
   function add() {{
     if (document.getElementById('__aiti_launcher_home')) return;
-    var a = document.createElement('a');
-    a.id = '__aiti_launcher_home';
-    a.href = HOME;
-    a.textContent = '⌂ 启动器';
-    a.title = 'Back to the launcher';
-    a.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483647;padding:6px 12px;border-radius:999px;background:rgba(20,24,29,.85);color:#e6e8eb;font:13px system-ui,sans-serif;text-decoration:none;border:1px solid rgba(255,255,255,.2);box-shadow:0 4px 14px rgba(0,0,0,.3);opacity:.85';
-    (document.body || document.documentElement).appendChild(a);
+    var b = document.createElement('button');
+    b.id = '__aiti_launcher_home';
+    b.textContent = '⌂';
+    b.title = '启动器';
+    b.style.cssText = 'position:fixed;z-index:2147483647;width:30px;height:30px;border-radius:50%;background:rgba(20,24,29,.82);color:#e6e8eb;font:14px system-ui,sans-serif;border:1px solid rgba(255,255,255,.2);box-shadow:0 4px 14px rgba(0,0,0,.3);opacity:.8;cursor:grab;padding:0;line-height:1;display:flex;align-items:center;justify-content:center;user-select:none;-webkit-user-select:none;touch-action:none';
+    (document.body || document.documentElement).appendChild(b);
+    var pos = {{ left: 12, bottom: 12 }};
+    try {{ var saved = JSON.parse(localStorage.getItem(KEY)); if (saved && isFinite(saved.left)) pos = saved; }} catch (e) {{}}
+    function apply() {{ b.style.left = pos.left + 'px'; b.style.bottom = pos.bottom + 'px'; b.style.top = 'auto'; b.style.right = 'auto'; }}
+    apply();
+    var drag = null;
+    b.addEventListener('pointerdown', function (e) {{
+      if (e.button !== 0) return;
+      var r = b.getBoundingClientRect();
+      drag = {{ sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, moved: false }};
+      b.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    }});
+    b.addEventListener('pointermove', function (e) {{
+      if (!drag) return;
+      var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+      if (!drag.moved) {{ drag.moved = true; b.style.cursor = 'grabbing'; }}
+      b.style.left = Math.round(drag.ox + dx) + 'px';
+      b.style.top = Math.round(drag.oy + dy) + 'px';
+      b.style.bottom = 'auto'; b.style.right = 'auto';
+    }});
+    b.addEventListener('pointerup', function (e) {{
+      if (!drag) return;
+      var wasDrag = drag.moved;
+      drag = null;
+      b.style.cursor = 'grab';
+      try {{ b.releasePointerCapture(e.pointerId); }} catch (err) {{}}
+      if (!wasDrag) {{ window.location.href = HOME; return; }}
+      var r = b.getBoundingClientRect();
+      var vh = window.innerHeight;
+      var top = Math.min(Math.max(8, r.top), Math.max(8, vh - r.height - 8));
+      pos = (r.left + r.width / 2 <= window.innerWidth / 2)
+        ? {{ left: 12, bottom: Math.round(vh - top - r.height) }}
+        : {{ right: 12, bottom: Math.round(vh - top - r.height) }};
+      try {{ localStorage.setItem(KEY, JSON.stringify(pos)); }} catch (err) {{}}
+      apply();
+    }});
+    b.addEventListener('pointercancel', function () {{ drag = null; b.style.cursor = 'grab'; }});
   }}
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
 }})();"#
