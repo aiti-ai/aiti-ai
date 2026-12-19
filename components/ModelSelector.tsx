@@ -517,24 +517,25 @@ export function ModelSelector({
   // their own call sites (onChange / switchScope).
   useEffect(() => {
     if (!open || !value) { setHighlightIndex(-1); return; }
-    // Prefer the grouped-list occurrence over the recents-section twin: the open view must land on
-    // the model's place in the provider groups (header above it, rows above), not on its recents
-    // row which always sits at the very top of the panel and reads as "first row".
-    const index = navRows.findIndex((row) => row.kind === "option" && row.section === "main"
+    // First nav-row occurrence: the recents row when the model is in recents (user decision
+    // 2026-12 — the recents entry is the target, not its grouped-list twin).
+    const index = navRows.findIndex((row) => row.kind === "option"
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     setHighlightIndex(index >= 0 ? index : -1);
   }, [open, recentList]); // eslint-disable-line react-hooks/exhaustive-deps -- [open, recentList] only, on purpose: the recents reload above also fires on open, so the second pass sees the final rows; filtering/scope switches reset the highlight at their own call sites
 
   // Open-time positioning of the pre-highlighted (current) row: aim it at ~1/3 of the list height
-  // from the top — "middle-upper", so the rows above it stay in view. A minimal "nearest" scroll
+  // from the top — "middle-upper", so the rows above it stay in view. scrollIntoView's "nearest"
   // pins the row to the top edge, which reads as "this is the first row" and hides that more
-  // models exist above it (2026-12 user feedback). Targets the grouped-list occurrence (same rule
-  // as the pre-highlight effect above): the recents twin always sits at the panel top and can
-  // never be placed at 1/3 (it is too close to the scroll origin). Absolute (not incremental)
-  // computation, so the recents second pass simply re-aims at the final row position.
+  // models exist above it (2026-12 user feedback). Targets the FIRST nav-row occurrence (the
+  // recents row when the model is in recents — user decision 2026-12) and always computes the
+  // aim with no visibility short-circuit: rows near the scroll origin (early recents entries)
+  // have no room and clamp to scrollTop 0 — the natural top view, accepted by the user; deeper
+  // rows land exactly at 1/3. Absolute (not incremental) computation, so the recents second pass
+  // simply re-aims at the final row position.
   useEffect(() => {
     if (!open || !value) return;
-    const index = navRows.findIndex((row) => row.kind === "option" && row.section === "main"
+    const index = navRows.findIndex((row) => row.kind === "option"
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     const row = navRows[index];
     if (!row) return;
@@ -544,7 +545,6 @@ export function ModelSelector({
     if (!list || !rowEl) return;
     const listRect = list.getBoundingClientRect();
     const rowRect = rowEl.getBoundingClientRect();
-    if (rowRect.top >= listRect.top && rowRect.bottom <= listRect.bottom) return; // already fully visible
     const desired = list.scrollTop + (rowRect.top - listRect.top) - listRect.height / 3;
     list.scrollTop = Math.max(0, Math.min(desired, list.scrollHeight - list.clientHeight));
   }, [open, recentList]); // eslint-disable-line react-hooks/exhaustive-deps -- same targeting pass as the pre-highlight effect above
