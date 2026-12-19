@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 import type { DesktopUpdateActionResponse } from "@/lib/api-types";
-import { DESKTOP_NOT_STARTED_REASON, evaluateDesktopUpdate, parseDesktopManifest, readDesktopIdentity, readPiWebMinDesktop, readStagedDesktopUpdate, type DesktopUpdateResponse } from "@/lib/desktop-update";
+import { execFileSync } from "node:child_process";
+import { DESKTOP_NOT_STARTED_REASON, detectInstalledDesktop, evaluateDesktopUpdate, parseDesktopManifest, readDesktopIdentity, readPiWebMinDesktop, readStagedDesktopUpdate, type DesktopUpdateResponse } from "@/lib/desktop-update";
 import { createRefreshingCache } from "@/lib/refreshing-cache";
 import { isPiOffline } from "@/lib/pi-offline";
 
@@ -59,7 +60,16 @@ function evaluate(
 export async function GET() {
   const identity = readDesktopIdentity();
   if (!identity.present) {
-    return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: "", piWebMinDesktop: null, source: "skipped" }));
+    // The server was not started by the desktop launcher — but a desktop app
+    // may still be installed on this machine (systemd dev, manual pi-web
+    // start). Probe the well-known layouts so the update center can keep
+    // showing the desktop row; the run result is cached for a short while.
+    const detected = detectInstalledDesktop({ run: runShellVersion });
+    if (!detected) {
+      return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: "", piWebMinDesktop: null, source: "skipped" }));
+    }
+    const { manifest, source } = await loadManifest();
+    return NextResponse.json(evaluateDesktopUpdate({ identity: detected, manifest, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source, staged: readStagedDesktopUpdate() }));
   }
   if (SKIP_VERSION_CHECK) {
     return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "skipped", staged: readStagedDesktopUpdate() }));
@@ -86,10 +96,26 @@ function nodeCommand(): string {
   return process.versions.bun ? "node" : process.execPath;
 }
 
+/** The shell's --version, cached: the probe runs at most once a minute. */
+let shellVersionCache: { at: number; value: string | null } | null = null;
+function runShellVersion(shell: string): { stdout?: string } {
+  const now = Date.now();
+  if (shellVersionCache && now - shellVersionCache.at < 60_000) return { stdout: shellVersionCache.value ? `aiti-desktop-widget ${shellVersionCache.value}` : "" };
+  try {
+    const out = execFileSync(shell, ["--version"], { encoding: "utf8", timeout: 5000, windowsHide: true });
+    const match = /aiti-desktop-widget\s+(\S+)/.exec(String(out || ""));
+    shellVersionCache = { at: now, value: match ? match[1] : null };
+    return { stdout: out };
+  } catch {
+    shellVersionCache = { at: now, value: null };
+    return { stdout: "" };
+  }
+}
+
 /** Stage or apply a desktop update by running the launcher with a fixed verb. */
 export async function POST(request: Request) {
   const identity = readDesktopIdentity();
-  if (!identity.present) {
+  if (!identity.present && !detectInstalledDesktop()) {
     return NextResponse.json({ ok: false, error: DESKTOP_NOT_STARTED_REASON } satisfies DesktopUpdateActionResponse, { status: 400 });
   }
   let action = "";
@@ -102,7 +128,11 @@ export async function POST(request: Request) {
   if (!verb) {
     return NextResponse.json({ ok: false, action, error: "unknown-action" } satisfies DesktopUpdateActionResponse, { status: 400 });
   }
-  const launcher = (process.env.PI_WEB_DESKTOP_LAUNCHER ?? "").trim();
+  let launcher = (process.env.PI_WEB_DESKTOP_LAUNCHER ?? "").trim();
+  if (!launcher) {
+    // A detected install still knows its launcher script: the verbs work.
+    launcher = detectInstalledDesktop()?.launcherPath ?? "";
+  }
   if (!launcher) {
     return NextResponse.json({ ok: false, action, error: "launcher-unknown" } satisfies DesktopUpdateActionResponse, { status: 400 });
   }
