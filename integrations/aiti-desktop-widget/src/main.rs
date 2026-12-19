@@ -794,6 +794,18 @@ fn run(
             if let Some(script) = &init_script {
                 builder = builder.initialization_script(script.clone());
             }
+            // Entry-point mode: the app manifest's icon feeds the window and
+            // tray (the CLI --icon from the window path is absent here).
+            let icon = match app_window.as_ref() {
+                Some(app_win) => {
+                    let icon_path = app_win.app.dir.join(&app_win.app.manifest.icon);
+                    match load_icon(icon_path.to_string_lossy().as_ref()) {
+                        Ok(image) => Some(image),
+                        Err(_) => icon,
+                    }
+                }
+                None => icon,
+            };
             if let Some(image) = &icon {
                 // The image data was already decoded successfully in load_icon; a
                 // failure here means the platform rejected a valid image, which is
