@@ -18,7 +18,7 @@
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-devtools", "entry": "./index.ts" }] },
   "dependencies": {
     "@aiti-ai/aiti-bridge": "^0.2.4",
-    "@aiti-ai/aiti-devtools-core": "^0.3.20",
+    "@aiti-ai/aiti-devtools-core": "^0.3.34",
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "scripts": {
