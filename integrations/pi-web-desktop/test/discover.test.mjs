@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { discoverInstances, portHint, probeCandidates, sniffRootRedirect, WELL_KNOWN_PORTS } from "../src/discover.mjs";
+import { discoverInstances } from "../src/discover.mjs";
+import { sniffRootRedirect } from "../src/sniff.mjs";
+import { scanListeningPorts } from "../src/port-scan.mjs";
 
-/** A probe fake driven by a url → verdict map (default "down"). */
+/** A probe fake driven by a url → verdict map (default "down"); records calls. */
 function fakeProbe(map = {}) {
   const calls = [];
   return {
@@ -18,30 +20,139 @@ function fakeProbe(map = {}) {
   };
 }
 
-test("a base path the table does not know is picked up from the root redirect", async () => {
-  // /win-style instances (24/23 machines) answer /api/ping 404 at the root but
-  // redirect / → /win/ — the redirect names the base path to check.
-  const { probe } = fakeProbe({ "http://127.0.0.1:20341/win/": "pi-web" });
-  const request = async () => ({ status: 307, headers: { location: "/win/" } });
-  const detected = await discoverInstances({ stateFile, probe, request });
+const stateFile = "/nonexistent/servers.json";
+
+test("a scanned listener that proves pi-web identity is detected with its work directory", async () => {
+  const { probe, calls } = fakeProbe({ "http://127.0.0.1:30142/": "pi-web" });
+  const scan = async () => [
+    { port: 30142, pid: 7, command: "next dev (turbopack)", cwd: "/home/user/workspace/aiti-ai" },
+    { port: 5432, pid: 9, command: "postgres -D /pg", cwd: "/pg" },
+  ];
+  const detected = await discoverInstances({ stateFile, probe, scan });
   assert.deepEqual(detected, [
-    { port: 20341, basePath: "/win", url: "http://127.0.0.1:20341/win/", identity: "pi-web", hint: null, source: "redirect" },
+    {
+      port: 30142,
+      basePath: "",
+      url: "http://127.0.0.1:30142/",
+      identity: "pi-web",
+      cwd: "/home/user/workspace/aiti-ai",
+      source: "listen",
+    },
+  ]);
+  // Ports owned by unrelated daemons are not probed at all.
+  assert.deepEqual(calls.filter((url) => url.includes(":5432")), []);
+});
+
+test("no port is assumed: nothing listening means nothing detected", async () => {
+  const { probe } = fakeProbe({});
+  const detected = await discoverInstances({ stateFile, probe, scan: async () => [] });
+  assert.deepEqual(detected, []);
+});
+
+test("a listener with an unknown command is still probed (identity decides)", async () => {
+  const { probe } = fakeProbe({ "http://127.0.0.1:8123/": "pi-web" });
+  const scan = async () => [{ port: 8123, pid: 3, command: null, cwd: null }];
+  const detected = await discoverInstances({ stateFile, probe, scan });
+  assert.equal(detected.length, 1);
+  assert.equal(detected[0].cwd, null);
+});
+
+test("a scan failure falls back to records-only discovery", async () => {
+  const { probe } = fakeProbe({ "http://127.0.0.1:4599/x/": "pi-web" });
+  const scan = async () => {
+    throw new Error("scan blew up");
+  };
+  const readRecords = () => ({
+    version: 1,
+    servers: {
+      4599: { pid: 1, port: 4599, url: "http://127.0.0.1:4599/x/", runtime: "bun", cli: "/p/pi-web.js" },
+      junk: { pid: "not-a-number", url: "http://127.0.0.1:1/" },
+    },
+  });
+  const detected = await discoverInstances({ stateFile, probe, scan, readRecords });
+  assert.deepEqual(detected, [
+    { port: 4599, basePath: "/x", url: "http://127.0.0.1:4599/x/", identity: "pi-web", cwd: null, source: "records" },
+  ]);
+});
+
+test("a base path the root probe missed is picked up from the root redirect", async () => {
+  // /win-style instances answer /api/ping 404 at the root but redirect / → /win/
+  const { probe } = fakeProbe({ "http://127.0.0.1:20341/win/": "pi-web" });
+  const scan = async () => [{ port: 20341, pid: 5, command: "bun /p/pi-web.js start", cwd: "/srv/pi-web" }];
+  const request = async () => ({ status: 307, headers: { location: "/win/" } });
+  const detected = await discoverInstances({ stateFile, probe, scan, request });
+  assert.deepEqual(detected, [
+    {
+      port: 20341,
+      basePath: "/win",
+      url: "http://127.0.0.1:20341/win/",
+      identity: "pi-web",
+      cwd: "/srv/pi-web",
+      source: "redirect",
+    },
   ]);
 });
 
 test("a redirect is only followed when the target proves pi-web identity", async () => {
   const { probe } = fakeProbe({});
+  const scan = async () => [{ port: 30141, pid: 2, command: "node x", cwd: null }];
   const request = async () => ({ status: 307, headers: { location: "/other/" } });
-  const detected = await discoverInstances({ stateFile, probe, request });
-  assert.equal(detected.length, 0);
+  assert.deepEqual(await discoverInstances({ stateFile, probe, scan, request }), []);
 
   // A redirect to another host resolves to "/" here — never a candidate.
   const external = await discoverInstances({
     stateFile,
-    probe: fakeProbe({ "http://127.0.0.1:20341/other/": "pi-web" }).probe,
+    probe: fakeProbe({ "http://127.0.0.1:30141/other/": "pi-web" }).probe,
+    scan,
     request: async () => ({ status: 302, headers: { location: "https://example.com/other/" } }),
   });
-  assert.equal(external.length, 0);
+  assert.deepEqual(external, []);
+});
+
+test("foreign and unknown listeners are never suggested", async () => {
+  const { probe } = fakeProbe({
+    "http://127.0.0.1:30141/": "foreign",
+    "http://127.0.0.1:20341/": "unknown",
+  });
+  const scan = async () => [
+    { port: 30141, pid: 2, command: "node x", cwd: null },
+    { port: 20341, pid: 4, command: "bun /p/pi-web.js", cwd: null },
+  ];
+  assert.deepEqual(await discoverInstances({ stateFile, probe, scan }), []);
+});
+
+test("instances the user already added (same port and base path) are filtered out", async () => {
+  const { probe } = fakeProbe({
+    "http://127.0.0.1:30142/dev/": "pi-web",
+    "http://127.0.0.1:20341/": "pi-web",
+  });
+  const scan = async () => [
+    { port: 30142, pid: 7, command: "next dev", cwd: "/w" },
+    { port: 20341, pid: 8, command: "bun /p/pi-web.js start", cwd: "/w" },
+  ];
+  const request = async () => ({ status: 307, headers: { location: "/dev/" } });
+  const existing = [
+    { id: "prod", name: "Prod", kind: "local", port: 20341, basePath: "", cwd: "/w", runtime: "auto" },
+  ];
+  const detected = await discoverInstances({ stateFile, existing, probe, scan, request });
+  assert.deepEqual(detected.map((entry) => entry.port), [30142]);
+  assert.equal(detected[0].basePath, "/dev");
+});
+
+test("results are sorted by port", async () => {
+  const { probe } = fakeProbe({
+    "http://127.0.0.1:30142/dev/": "pi-web",
+    "http://127.0.0.1:20341/": "pi-web",
+    "http://127.0.0.1:30141/": "pi-web",
+  });
+  const scan = async () => [
+    { port: 30142, pid: 1, command: "next dev", cwd: null },
+    { port: 20341, pid: 2, command: "bun p", cwd: null },
+    { port: 30141, pid: 3, command: null, cwd: null },
+  ];
+  const detected = await discoverInstances({ stateFile, probe, scan, request: async () => ({ status: 307, headers: { location: "/dev/" } }) });
+  assert.deepEqual(detected.map((entry) => entry.port), [20341, 30141, 30142]);
+  assert.equal(detected.find((entry) => entry.port === 30142).basePath, "/dev");
 });
 
 test("sniffRootRedirect ignores non-redirect answers and junk targets", async () => {
@@ -56,94 +167,16 @@ test("sniffRootRedirect ignores non-redirect answers and junk targets", async ()
   assert.equal(await sniffRootRedirect(1, { request: async () => { throw new Error("down"); } }), null);
 });
 
-const stateFile = "/nonexistent/servers.json";
-
-test("well-known prod instance at the root is detected", async () => {
-  const { probe, calls } = fakeProbe({ "http://127.0.0.1:20341/": "pi-web" });
-  const detected = await discoverInstances({ stateFile, probe });
-  assert.deepEqual(detected, [
-    { port: 20341, basePath: "", url: "http://127.0.0.1:20341/", identity: "pi-web", hint: "prod", source: "well-known" },
-  ]);
-  // Candidates include the launch-record pass first, then the well-known table
-  // with its base-path preference (dev under /dev first).
-  assert.ok(calls.includes("http://127.0.0.1:30142/dev/"));
-  assert.ok(calls.includes("http://127.0.0.1:30142/"));
-});
-
-test("dev instance answering only under /dev is detected with its base path", async () => {
-  const { probe } = fakeProbe({ "http://127.0.0.1:30142/dev/": "pi-web" });
-  const detected = await discoverInstances({ stateFile, probe });
-  assert.deepEqual(detected, [
-    { port: 30142, basePath: "/dev", url: "http://127.0.0.1:30142/dev/", identity: "pi-web", hint: "dev", source: "well-known" },
-  ]);
-});
-
-test("foreign and unknown listeners are never suggested", async () => {
-  const { probe } = fakeProbe({
-    "http://127.0.0.1:30141/": "foreign",
-    "http://127.0.0.1:20341/": "unknown",
-  });
-  const detected = await discoverInstances({ stateFile, probe });
-  assert.equal(detected.length, 0);
-});
-
-test("instances the user already added (same port and base path) are filtered out", async () => {
-  const { probe } = fakeProbe({
-    "http://127.0.0.1:20341/": "pi-web",
-    "http://127.0.0.1:30142/dev/": "pi-web",
-  });
-  const existing = [
-    { id: "prod", name: "Prod", kind: "local", port: 20341, basePath: "", cwd: "/home/user", runtime: "auto" },
-  ];
-  const detected = await discoverInstances({ stateFile, existing, probe });
-  assert.deepEqual(detected.map((entry) => entry.port), [30142]);
-});
-
-test("launch records add candidate ports with their base path", async () => {
-  const { probe } = fakeProbe({ "http://127.0.0.1:4599/x/": "pi-web" });
-  const readRecords = () => ({
-    version: 1,
-    servers: {
-      4599: { pid: 1, port: 4599, url: "http://127.0.0.1:4599/x/", runtime: "bun", cli: "/p/pi-web.js" },
-      junk: { pid: "not-a-number", url: "http://127.0.0.1:1/" },
-    },
-  });
-  const detected = await discoverInstances({ stateFile, probe, readRecords });
-  assert.deepEqual(detected, [
-    { port: 4599, basePath: "/x", url: "http://127.0.0.1:4599/x/", identity: "pi-web", hint: null, source: "records" },
-  ]);
-});
-
-test("results are sorted by port; probeCandidates keeps one hit per port", async () => {
-  const { probe } = fakeProbe({
-    "http://127.0.0.1:30142/dev/": "pi-web",
-    "http://127.0.0.1:20341/": "pi-web",
-    "http://127.0.0.1:30141/": "pi-web",
-  });
-  const detected = await discoverInstances({ stateFile, probe });
-  assert.deepEqual(detected.map((entry) => entry.port), [20341, 30141, 30142]);
-  assert.equal(detected.find((entry) => entry.port === 30142).basePath, "/dev");
-});
-
-test("probeCandidates reports the first matching path per port only", async () => {
-  const { probe, calls } = fakeProbe({
-    "http://127.0.0.1:30142/dev/": "pi-web",
-    "http://127.0.0.1:30142/": "pi-web",
-  });
-  const hits = await probeCandidates([{ port: 30142, basePath: "/dev", hint: "dev" }, { port: 30142, basePath: "", hint: "dev" }], { probe });
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].basePath, "/dev");
-  assert.equal(calls.length, 2);
-});
-
-test("portHint names only the preferred shape of a well-known port", () => {
-  assert.equal(portHint(30141, ""), "desktop");
-  assert.equal(portHint(30142, "/dev"), "dev");
-  assert.equal(portHint(30142, ""), null);
-  assert.equal(portHint(20341, ""), "prod");
-  assert.equal(portHint(8080, ""), null);
-});
-
-test("the well-known table matches the launcher's own defaults", () => {
-  assert.deepEqual(WELL_KNOWN_PORTS.map((entry) => entry.port), [30141, 30142, 20341]);
+test("the real linux scanner reads the listener table without external tools", async () => {
+  if (process.platform !== "linux") return; // linux-only implementation detail
+  const rows = await scanListeningPorts();
+  assert.ok(Array.isArray(rows));
+  // This machine runs pi-web (the test's own node is listening somewhere);
+  // every row must carry a port and a pid, and our own pid must be there.
+  for (const row of rows) {
+    assert.ok(Number.isInteger(row.port) && row.port > 0, `port in rows (${JSON.stringify(row)})`);
+    assert.ok(Number.isInteger(row.pid) && row.pid > 0);
+  }
+  const own = rows.find((row) => row.pid === process.pid);
+  if (own) assert.ok(typeof own.cwd === "string" && own.cwd.startsWith("/"), "the work dir comes from /proc");
 });

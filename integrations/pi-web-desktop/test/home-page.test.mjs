@@ -20,7 +20,6 @@ test("every referenced i18n key exists in both dictionaries", () => {
   const keys = new Set();
   for (const [, key] of html.matchAll(/data-i18n(?:-ph)?="([^"]+)"/g)) keys.add(key);
   for (const [, key] of html.matchAll(/\bL\.([A-Za-z_][A-Za-z0-9_]*)/g)) keys.add(key);
-  for (const hint of ["desktop", "dev", "prod"]) keys.add(`hint_${hint}`);
   for (const key of keys) {
     const pattern = new RegExp(`\\b${key}\\s*:`, "m");
     assert.match(zhBlock, pattern, `zh dictionary misses "${key}"`);
