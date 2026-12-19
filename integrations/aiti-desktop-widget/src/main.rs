@@ -601,10 +601,31 @@ fn main() {
         && !cli
             .iter()
             .any(|(key, _)| matches!(key.as_str(), "x" | "y" | "display" | "center"));
+    // The icon path from app.json is relative to the app dir — resolve it
+    // there (or next to the exe) before loading: shortcuts launch the shell
+    // with an arbitrary working directory (often the home dir), and a
+    // cwd-relative miss is how the tray ended up blank on windows.
+    let icon_path = {
+        let raw = std::path::PathBuf::from(cfg.icon.trim());
+        if raw.is_absolute() {
+            raw
+        } else {
+            let app_dir = std::path::PathBuf::from(cfg.app.trim())
+                .parent()
+                .map(|p| p.to_path_buf());
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()));
+            match app_dir.or(exe_dir) {
+                Some(dir) => dir.join(raw),
+                None => raw,
+            }
+        }
+    };
     let icon = if cfg.icon.trim().is_empty() {
         None
     } else {
-        Some(match load_icon(cfg.icon.trim()) {
+        Some(match load_icon(icon_path.to_string_lossy().as_ref()) {
             Ok(image) => image,
             Err(e) => die(&e),
         })

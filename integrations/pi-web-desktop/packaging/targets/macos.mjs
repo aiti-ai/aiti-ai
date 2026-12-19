@@ -30,6 +30,8 @@ export function infoPlist(version) {
   <key>CFBundleVersion</key><string>${version}</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleExecutable</key><string>aiti-desktop-widget</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -52,6 +54,12 @@ export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
   mkdirSync(resources, { recursive: true });
   cpSync(shellBinary, join(contents, "MacOS", "aiti-desktop-widget"));
   execFileSync("chmod", ["755", join(contents, "MacOS", "aiti-desktop-widget")]);
+  // The brand icon (built from the aiti logo svg with iconutil on macOS);
+  // without it the Finder/Dock show the generic executable mark.
+  const icns = join(launcherDir, "icons", "icon.icns");
+  if (existsSync(icns)) {
+    cpSync(icns, join(contents, "Resources", "icon.icns"));
+  }
   for (const name of LAUNCHER_FILES) {
     cpSync(join(launcherDir, name), join(resources, name), { recursive: true });
     // Side-by-side copy: the shell's auto-entry (app.json next to the exe) and
@@ -60,6 +68,8 @@ export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
   }
   cpSync(join(launcherDir, "assets"), join(resources, "assets"), { recursive: true });
   cpSync(join(launcherDir, "assets"), join(contents, "MacOS", "assets"), { recursive: true });
+  // The dock/Finder icon (icns generated from assets/icon-512.png).
+  cpSync(join(launcherDir, "assets", "icon.icns"), join(resources, "icon.icns"));
   writeFileSync(join(contents, "Info.plist"), infoPlist(version));
   return { staging, appDir };
 }
