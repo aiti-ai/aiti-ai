@@ -708,6 +708,11 @@ fn run(
     };
     let allow_remote = cfg.allow_remote;
     let initial_url = cfg.url.clone();
+    // macOS renders status items at ~22pt and does not downscale: the tray gets
+    // a properly sized copy while the window/taskbar icon keeps full resolution.
+    let tray_icon = icon
+        .as_ref()
+        .map(|image| tray_sized_icon(image, std::env::consts::OS.to_string()));
 
     // The launcher child handle for the exit hook (the setup closure consumes
     // the AppWindow itself).
@@ -824,7 +829,7 @@ fn run(
             }
             if cfg.tray {
                 let home = app_window.as_ref().map(|app| app.launcher_url.clone());
-                if let Err(e) = build_tray(app.handle(), icon.as_ref(), home) {
+                if let Err(e) = build_tray(app.handle(), tray_icon.as_ref(), home) {
                     eprintln!("aiti-desktop-widget: tray unavailable: {e}");
                 }
             }
@@ -1307,6 +1312,53 @@ fn load_icon(path: &str) -> Result<tauri::image::Image<'static>, String> {
         image.width(),
         image.height(),
     ))
+}
+
+/// Bilinear RGBA downscale (no image-crate dependency in the shell).
+fn downscale_rgba(rgba: &[u8], sw: u32, sh: u32, tw: u32, th: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (tw as usize) * (th as usize) * 4];
+    let fx = sw as f32 / tw as f32;
+    let fy = sh as f32 / th as f32;
+    for ty in 0..th {
+        let sy = (ty as f32 + 0.5) * fy - 0.5;
+        let y0 = sy.floor().max(0.0) as usize;
+        let y1 = ((y0 + 1) as u32).min(sh - 1) as usize;
+        let wy = (sy - y0 as f32).clamp(0.0, 1.0);
+        for tx in 0..tw {
+            let sx = (tx as f32 + 0.5) * fx - 0.5;
+            let x0 = sx.floor().max(0.0) as usize;
+            let x1 = ((x0 + 1) as u32).min(sw - 1) as usize;
+            let wx = (sx - x0 as f32).clamp(0.0, 1.0);
+            for c in 0..4 {
+                let p00 = rgba[(y0 * sw as usize + x0) * 4 + c] as f32;
+                let p01 = rgba[(y0 * sw as usize + x1) * 4 + c] as f32;
+                let p10 = rgba[(y1 * sw as usize + x0) * 4 + c] as f32;
+                let p11 = rgba[(y1 * sw as usize + x1) * 4 + c] as f32;
+                let v = p00 * (1.0 - wx) * (1.0 - wy)
+                    + p01 * wx * (1.0 - wy)
+                    + p10 * (1.0 - wx) * wy
+                    + p11 * wx * wy;
+                out[(ty as usize * tw as usize + tx as usize) * 4 + c] = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// A tray-sized copy of the icon: macOS renders status items at ~22pt and does
+/// not downscale large images (a 512px logo would show as a tiny white blob),
+/// other platforms get a 64px square. Window/taskbar icons keep the original.
+fn tray_sized_icon(image: &tauri::image::Image<'static>, platform: std::string::String) -> tauri::image::Image<'static> {
+    let target = if platform == "macos" { 44u32 } else { 64u32 };
+    let longest = image.width().max(image.height());
+    if longest <= target {
+        return tauri::image::Image::new_owned(image.rgba().to_vec(), image.width(), image.height());
+    }
+    let scale = target as f64 / longest as f64;
+    let tw = ((image.width() as f64) * scale).round() as u32;
+    let th = ((image.height() as f64) * scale).round() as u32;
+    let rgba = downscale_rgba(image.rgba(), image.width(), image.height(), tw.max(1), th.max(1));
+    tauri::image::Image::new_owned(rgba, tw.max(1), th.max(1))
 }
 
 /// Shell-side tray (opt-in `--tray true`): a generic Show/Hide/Quit menu so any page
