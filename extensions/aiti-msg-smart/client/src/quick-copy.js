@@ -9,8 +9,10 @@
  */
 import { extractFilePaths } from "./recognize.js";
 
-/** How long after a copy the next click on the same target counts as "open the popover". */
-export const QUICK_COPY_WINDOW_MS = 1600;
+/** How long after a copy the next click on the same target counts as "open the popover".
+ *  Matches the lifetime of the "copied · more" pill so the affordance is visible the
+ *  whole time the second click works. */
+export const QUICK_COPY_WINDOW_MS = 2500;
 
 /**
  * Per-target click memory. hit(key) → "copy" (first click: caller copies) or

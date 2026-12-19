@@ -37,6 +37,7 @@ import { ACTION_ICON_NODES, resolveActionIcon, actionIconReactAttrs } from "./ac
 import { actionToneStyle, toneStyle } from "./action-tones.js";
 import { readToolCardExpanded, toolToggleIconName } from "./tool-card-state.js";
 import { elToDom as miniToDom } from "./el-to-dom.js";
+import { actionKey, keyedTitle, keyedAttrs, installCardKeys } from "./card-keys.js";
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
 import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import {
@@ -69,6 +70,7 @@ function setRcx(info) {
     doc: (info && info.doc) || (typeof document !== "undefined" ? document : null),
     win: (info && info.win) || (typeof window !== "undefined" ? window : null),
   };
+  installCardKeys(rcx.doc);
 }
 
 // ── Action icons (data table: ./action-icons.js; one tree shared by the React and el-to-dom paths) ──
@@ -206,15 +208,32 @@ export default function register(ctx) {
     return action;
   }
 
-  let quickFlash = null, quickChip = null, quickFlashTimer = null, quickChipTimer = null;
+  let quickFlash = null, quickChip = null, quickFlashTimer = null, quickChipTimer = null, quickOutside = null;
   function clearQuickFeedback() {
     if (quickFlashTimer) { clearTimeout(quickFlashTimer); quickFlashTimer = null; }
     if (quickChipTimer) { clearTimeout(quickChipTimer); quickChipTimer = null; }
     if (quickFlash) { quickFlash.remove(); quickFlash = null; }
     if (quickChip) { quickChip.remove(); quickChip = null; }
+    if (quickOutside) {
+      (quickOutside.doc || document).removeEventListener("click", quickOutside.fn, true);
+      quickOutside = null;
+    }
   }
-  /** Transient feedback: outline the copied target + a "copied · click again for more" chip. */
-  function flashQuickCopy(rect, ok) {
+
+  /** Dispatch a marked click on the copied target: quick-copy handlers let it through,
+   *  so the regular smart-popover path opens (including the core paragraph broadcast). */
+  function openSmartFromQuick(target, x, y) {
+    clearQuickFeedback();
+    if (!target || !target.isConnected || typeof target.dispatchEvent !== "function") return;
+    const W = (target.ownerDocument && target.ownerDocument.defaultView) || window;
+    const ev = new W.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    ev.__quickMore = true;
+    target.dispatchEvent(ev);
+  }
+
+  /** Transient feedback: outline the copied target + a clickable "copied · more" pill.
+   *  The pill opens the smart popover; a second click on the text does the same. */
+  function flashQuickCopy(rect, ok, target, x, y) {
     const d = rcx.doc || document;
     const w = rcx.win || window;
     clearQuickFeedback();
@@ -224,15 +243,34 @@ export default function register(ctx) {
     const hl = d.createElement("span");
     hl.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${height}px;pointer-events:none;z-index:309;border-radius:3px;outline:2px solid ${tone};background:color-mix(in srgb, ${tone} 14%, transparent)`;
     d.body.appendChild(hl);
-    const chip = d.createElement("div");
-    chip.textContent = ok ? `${T.copied} · ${T.quickMore}` : T.copyFail;
+    const pill = d.createElement("div");
+    pill.setAttribute("role", ok ? "button" : "status");
+    const label = d.createElement("span");
+    label.textContent = ok ? T.copied : T.copyFail;
+    pill.appendChild(label);
+    if (ok) {
+      const more = d.createElement("span");
+      more.textContent = T.quickMore + " ▸";
+      more.style.cssText = "color:var(--accent);font-weight:600";
+      pill.appendChild(more);
+    }
     const left = Math.max(8, Math.min(rect.left, (w.innerWidth || 0) - 220));
     const top = Math.max(8, Math.min((rect.bottom || rect.top + height) + 4, (w.innerHeight || 0) - 30));
-    chip.style.cssText = `position:fixed;left:${left}px;top:${top}px;z-index:320;pointer-events:none;padding:3px 8px;font-size:11px;line-height:1.4;border-radius:6px;background:var(--bg);color:${tone};border:1px solid var(--border);box-shadow:0 2px 8px rgba(0,0,0,0.15)`;
-    d.body.appendChild(chip);
-    quickFlash = hl; quickChip = chip;
+    pill.style.cssText = `position:fixed;left:${left}px;top:${top}px;z-index:320;pointer-events:auto;display:inline-flex;align-items:center;gap:6px;padding:3px 8px;font-size:11px;line-height:1.4;border-radius:6px;background:var(--bg);color:${tone};border:1px solid var(--border);box-shadow:0 2px 8px rgba(0,0,0,0.15);cursor:${ok ? "pointer" : "default"};user-select:none`;
+    if (ok) {
+      pill.addEventListener("click", (ev) => { ev.stopPropagation(); openSmartFromQuick(target, x, y); });
+    }
+    d.body.appendChild(pill);
+    quickFlash = hl; quickChip = pill;
     quickFlashTimer = setTimeout(() => { hl.remove(); quickFlash = null; }, 900);
-    quickChipTimer = setTimeout(() => { chip.remove(); quickChip = null; }, 1500);
+    quickChipTimer = setTimeout(() => { pill.remove(); quickChip = null; }, 2500);
+    // Any click outside the pill drops it (registered next tick so this click doesn't).
+    const fn = (ev) => { if (ev.target && pill.contains(ev.target)) return; clearQuickFeedback(); };
+    setTimeout(() => {
+      if (quickChip !== pill) return;
+      d.addEventListener("click", fn, true);
+      quickOutside = { doc: d, fn };
+    }, 0);
   }
 
   /** Caret char offset inside root at viewport (x, y); -1 when the point misses it. */
@@ -1034,11 +1072,11 @@ export default function register(ctx) {
       style: { ...urlMonoStyle, fontSize: 11.5, lineHeight: 1.45, wordBreak: "break-all", userSelect: "text", padding: "5px 7px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, maxHeight: 96, overflow: "auto" },
     }, shown));
     const btns = [
-      h("button", { key: "copy", type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); copyUrlTarget(view, raw); } }, iconEl("copy"), view.urlCopied === "ok" ? T.copied : view.urlCopied === "fail" ? T.copyFail : T.copy),
-      isOpenableUrl(raw) ? h("button", { key: "open", type: "button", style: urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); openUrlTarget(view, raw); } }, T.urlOpen) : null,
+      h("button", { key: "copy", type: "button", title: keyedTitle(T.copy, "C"), ...keyedAttrs("C"), style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); copyUrlTarget(view, raw); } }, iconEl("copy"), view.urlCopied === "ok" ? T.copied : view.urlCopied === "fail" ? T.copyFail : T.copy),
+      isOpenableUrl(raw) ? h("button", { key: "open", type: "button", title: keyedTitle(T.urlOpen, "O"), ...keyedAttrs("O"), style: urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); openUrlTarget(view, raw); } }, T.urlOpen) : null,
     ];
-    if (info && info.local) btns.push(h("button", { key: "expose", type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); ensureExpose(view, info); } }, T.urlExpose));
-    btns.push(h("button", { key: "back", type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); closeUrlPanel(view); } }, T.urlBack));
+    if (info && info.local) btns.push(h("button", { key: "expose", type: "button", title: keyedTitle(T.urlExpose, "U"), ...keyedAttrs("U"), style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); ensureExpose(view, info); } }, T.urlExpose));
+    btns.push(h("button", { key: "back", type: "button", title: keyedTitle(T.urlBack, "B"), ...keyedAttrs("B"), style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); closeUrlPanel(view); } }, T.urlBack));
     rows.push(h("div", { key: "u-btns", style: { display: "flex", flexWrap: "wrap", gap: 4 } }, ...btns));
     if (view.urlOpenBlocked) rows.push(h("div", { key: "u-blocked", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.urlOpenBlocked));
     rows.push(...exposeSection(view));
@@ -1065,20 +1103,20 @@ export default function register(ctx) {
     //    （通道收口 _shared/openNewSession，见 docs/pi-web-at-new-session-cwd-plan.md §4.5）
     sections.push(h("span", { key: "top-actions", style: { display: "flex", flexWrap: "wrap", gap: 4 } },
       h("button", {
-        key: "copy-full", type: "button", title: view.isThought ? T.copyThought : view.isCode ? T.copyCode : view.isSelection ? T.copySelection : T.copyPara, style: toneBtnStyle("content"),
+        key: "copy-full", type: "button", title: keyedTitle(view.isThought ? T.copyThought : view.isCode ? T.copyCode : view.isSelection ? T.copySelection : T.copyPara, "C"), ...keyedAttrs("C"), style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); void copyText(view.fullText, rcx.doc || document); view.close(); },
       }, iconEl("copy"), T.copy),
       h("button", {
-        key: "quote-full", type: "button", title: view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, style: toneBtnStyle("content"),
+        key: "quote-full", type: "button", title: keyedTitle(view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, "R"), ...keyedAttrs("R"), style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); view.onPick(formatQuote(view.fullText)); },
       }, iconEl("quote"), T.quote),
       // Fill = insert the text itself (no `> ` quote markers) into the composer.
       h("button", {
-        key: "fill-full", type: "button", title: T.fillTip, style: toneBtnStyle("content"),
+        key: "fill-full", type: "button", title: keyedTitle(T.fillTip, "F"), ...keyedAttrs("F"), style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); view.onPick(view.fullText); },
       }, iconEl("fill"), T.fill),
       view.onNewSession && h("button", {
-        key: "quote-new-session", type: "button", title: T.newSessionTip, style: toneBtnStyle("outbound"),
+        key: "quote-new-session", type: "button", title: keyedTitle(T.newSessionTip, "N"), ...keyedAttrs("N"), style: toneBtnStyle("outbound"),
         onClick: (e) => { e.stopPropagation(); view.onNewSession(formatQuote(view.fullText)); },
       }, iconEl("new-session"), T.newSession),
       // ── Top-row extension point: actions rendered right after new-session in the
@@ -1087,10 +1125,13 @@ export default function register(ctx) {
       ...(() => {
         try {
           const items = typeof ctx.getTopicItems === "function" ? ctx.getTopicItems("msg-popover-top-action") : [];
-          return items.map((a) => h("button", {
-            key: "top-" + a.id, type: "button", title: a.title || a.label, style: itemBtnStyle(a, "outbound"),
-            onClick: (e) => { e.stopPropagation(); a.onClick(view.fullText, info.cwd); view.close(); },
-          }, providerIconEl(a), a.label));
+          return items.map((a) => {
+            const k = actionKey(a.id);
+            return h("button", {
+              key: "top-" + a.id, type: "button", title: keyedTitle(a.title || a.label, k), ...keyedAttrs(k), style: itemBtnStyle(a, "outbound"),
+              onClick: (e) => { e.stopPropagation(); a.onClick(view.fullText, info.cwd); view.close(); },
+            }, providerIconEl(a), a.label);
+          });
         } catch { return []; }
       })(),
       // ── Tool-card fold (last in the row): label mirrors the card's current state.
@@ -1099,7 +1140,7 @@ export default function register(ctx) {
       // stays the single toggle, so core keeps its expanded-set memory across remounts.
       view.toolHost && h("button", {
         key: "tool-toggle", type: "button",
-        title: view.toolExpanded ? T.collapse : T.expand, style: toneBtnStyle("toggle"),
+        title: keyedTitle(view.toolExpanded ? T.collapse : T.expand, "E"), ...keyedAttrs("E"), style: toneBtnStyle("toggle"),
         onClick: (e) => {
           e.stopPropagation();
           const { root, button } = view.toolHost;
@@ -1138,11 +1179,14 @@ export default function register(ctx) {
             if (!matched) continue;
             entries.push({
               order: a.order,
-              node: h("button", {
-                key: "topic-" + (a.id || a.label), type: "button",
-                onClick: (e) => { e.stopPropagation(); a.onClick(abs, isDir); view.close(); },
-                title: a.title || a.label, style: itemBtnStyle(a, "navigate"),
-              }, providerIconEl(a), `${a.label}: ${name}`),
+              node: (() => {
+                const k = actionKey(a.id || a.label);
+                return h("button", {
+                  key: "topic-" + (a.id || a.label), type: "button",
+                  onClick: (e) => { e.stopPropagation(); a.onClick(abs, isDir); view.close(); },
+                  title: keyedTitle(a.title || a.label, k), ...keyedAttrs(k), style: itemBtnStyle(a, "navigate"),
+                }, providerIconEl(a), `${a.label}: ${name}`);
+              })(),
             });
           }
           if (!isDir) entries.push({
@@ -1150,7 +1194,7 @@ export default function register(ctx) {
             node: h("button", {
               key: "open", type: "button",
               onClick: (e) => { e.stopPropagation(); ctx.openFile(abs, name); view.close(); },
-              title: `${T.openFile}: ${abs}`, style: toneBtnStyle("navigate"),
+              title: keyedTitle(`${T.openFile}: ${abs}`, "O"), ...keyedAttrs("O"), style: toneBtnStyle("navigate"),
             }, iconEl("file"), `${T.openFile}: ${name}`),
           });
           entries.push({
@@ -1166,7 +1210,7 @@ export default function register(ctx) {
                 openFolderReveal(abs, isDir);
                 view.close();
               },
-              title: isDir ? T.openFolder : `${T.revealDir}: ${abs}`, style: toneBtnStyle("navigate"),
+              title: keyedTitle(isDir ? T.openFolder : `${T.revealDir}: ${abs}`, "V"), ...keyedAttrs("V"), style: toneBtnStyle("navigate"),
             }, iconEl(isDir ? "folder-open" : "reveal"), isDir
               ? `${T.openFolder}: ${name}`
               : `${T.revealDir}: ${name}`),
@@ -1185,7 +1229,7 @@ export default function register(ctx) {
           h("button", {
             key: a.id, type: "button",
             onClick: (e) => { e.stopPropagation(); a.onClick(view.fullText, info.cwd); if (!a.keepOpen) view.close(); },
-            title: a.title,
+            title: keyedTitle(a.title, actionKey(a.id)), ...keyedAttrs(actionKey(a.id)),
             // hover 高亮：优先 provider 给的精确匹配文本（match），无则退回 label（截断时可能匹配不到，自然降级不高亮）
             onMouseEnter: (e) => { if (view && view.element) highlightSegment(view, a.match || a.label); },
             onMouseLeave: () => { if (view) clearHighlight(view); },
@@ -1316,7 +1360,7 @@ export default function register(ctx) {
           // without the quote. The fallback quote-line button (value "") quotes the
           // segment it summarizes.
           onClick: (e) => { e.stopPropagation(); onPick(formatQuote(segment.quote || segment.text, opt.value || undefined)); },
-          title: (segment.quote || segment.text).slice(0, 60),
+          title: keyedTitle((segment.quote || segment.text).slice(0, 60), j < 9 ? String(j + 1) : ""), ...keyedAttrs(j < 9 ? String(j + 1) : ""),
           style: {
             ...optionBtnBase,
             color: opt.value ? "var(--accent)" : "var(--text-muted)",
@@ -1385,12 +1429,13 @@ export default function register(ctx) {
   try {
     document.addEventListener("click", (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (e.__quickMore) return; // the pill asked for the smart popover: let the core paragraph click handle it
       if (selectionNonCollapsed(window)) return;
       let t = e.target;
       if (t && t.nodeType === 3) t = t.parentElement;
       if (!t || !t.closest) return;
       if (t.closest("[data-msg-smart-card], a, button, input, select, textarea, code, [contenteditable='true']")) return;
-      if (t.closest("pre, [data-diff-line], [data-thinking-content]")) return;
+      if (t.closest("pre, [data-diff-line], [data-thinking-content], [data-tool-call]")) return;
       if (!t.closest("[data-chat-msg-role], .markdown-file-preview")) return;
       if (t.closest(".markdown-user-message")) return;
       const host = t.closest("p, li, td, th, h1, h2, h3, h4, h5, h6");
@@ -1413,7 +1458,7 @@ export default function register(ctx) {
       if (quickAction(key) !== "copy") return; // "pass" = popover toggle, "open" = second click → smart
       e.stopPropagation();
       const rect = rangeRect(root, hit.start, hit.end);
-      copyText(hit.path, rcx.doc || document).then((ok) => flashQuickCopy(rect, ok));
+      copyText(hit.path, rcx.doc || document).then((ok) => flashQuickCopy(rect, ok, t, e.clientX, e.clientY));
     }, true);
   } catch (e) {}
 
@@ -1431,14 +1476,6 @@ export default function register(ctx) {
         const tc = toolCallOf(toolHeader);
         if (tc && tc.button === toolHeader && tc.preview && pointInText(tc.previewSpan, e.clientX, e.clientY) && paragraphHandler) {
           e.stopPropagation();
-          const previewOffset = textOffsetAt(tc.previewSpan, e.clientX, e.clientY);
-          const previewHit = previewOffset >= 0 ? pathAtOffset(tc.previewSpan.textContent || "", previewOffset) : null;
-          const headerKey = `toolhdr:${tc.root.__aitiToolId ?? (tc.root.__aitiToolId = ++lineClickSeq)}:${previewHit ? previewHit.start : "all"}`;
-          if (quickAction(headerKey) === "copy") {
-            const r0 = tc.previewSpan.getBoundingClientRect();
-            copyText(previewHit ? previewHit.path : tc.preview, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
-            return;
-          }
           const r = tc.previewSpan.getBoundingClientRect();
           let layer = null;
           const info = {
@@ -1476,7 +1513,7 @@ export default function register(ctx) {
         diffCell.__aitiLineId = diffCell.__aitiLineId ?? (++lineClickSeq);
         if (quickAction(`diff:${diffCell.__aitiLineId}`) === "copy") {
           const r0 = diffCell.getBoundingClientRect();
-          copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+          copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, diffCell, e.clientX, e.clientY));
           return;
         }
         const r = diffCell.getBoundingClientRect();
@@ -1523,14 +1560,6 @@ export default function register(ctx) {
           e.stopPropagation();
           const r = fieldRow.getBoundingClientRect();
           const pid = tc.root.__aitiToolId ?? (tc.root.__aitiToolId = ++lineClickSeq);
-          const cell = t.closest("td, th") || fieldRow;
-          const cellOffset = textOffsetAt(cell, e.clientX, e.clientY);
-          const cellHit = cellOffset >= 0 ? pathAtOffset(cell.textContent || "", cellOffset) : null;
-          if (cellHit && quickAction(`fieldpath:${pid}:${cellHit.start}`) === "copy") {
-            const r0 = cell.getBoundingClientRect();
-            copyText(cellHit.path, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
-            return;
-          }
           const rows = tc.root.querySelectorAll("tr");
           let rowIndex = 0;
           for (let i = 0; i < rows.length; i++) if (rows[i] === fieldRow) { rowIndex = i; break; }
@@ -1574,9 +1603,9 @@ export default function register(ctx) {
       e.stopPropagation(); // 阻止冒泡到段落点击（li 内 pre）
       lineHost.__aitiLineId = lineHost.__aitiLineId ?? (++lineClickSeq);
       // Two-stage click: copy the line first, open the popover on the second click.
-      if (quickAction(`line:${lineHost.__aitiLineId}:${row}`) === "copy") {
+      if (!e.__quickMore && quickAction(`line:${lineHost.__aitiLineId}:${row}`) === "copy") {
         const r0 = lineRectAtOffset(lineHost, offset);
-        copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+        copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, lineHost, e.clientX, e.clientY));
         return;
       }
       lineHost.__aitiClickedOffset = offset; // anchorRect 据此取该逻辑行真实视觉矩形（换行行也准）
@@ -2321,10 +2350,11 @@ export default function register(ctx) {
       // 与划选弹层互斥：开 code 弹层前先关选中弹层
       closeSelectionCard();
 
-      // Two-stage click: copy first, open the action popover on the second click.
-      if (quickAction(codePid) === "copy") {
+      // Two-stage click: copy first, open the action popover on the second click
+      // (a pill click arrives marked and skips straight to the open path).
+      if (!e.__quickMore && quickAction(codePid) === "copy") {
         const r0 = el.getBoundingClientRect();
-        copyText(text, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+        copyText(text, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, el, e.clientX, e.clientY));
         return;
       }
 
@@ -2407,7 +2437,8 @@ export default function register(ctx) {
               }
             });
           },
-          title: T.copy,
+          title: keyedTitle(T.copy, "C"),
+          ...keyedAttrs("C"),
           style: { ...abStyle, color: copyTone, background: "color-mix(in srgb, " + copyTone + " 10%, transparent)" },
         }, iconEl("copy"), copyLabel));
         // provider 动作
@@ -2415,7 +2446,7 @@ export default function register(ctx) {
           nodes.push(h("button", {
             key: a.id, type: "button",
             onClick: (e2) => { e2.stopPropagation(); a.onClick(text, el); closeLayer(); },
-            title: a.title || "",
+            title: keyedTitle(a.title || a.label, actionKey(a.id)), ...keyedAttrs(actionKey(a.id)),
             style: { ...abStyle, ...actionToneStyle(a, "command").style },
           }, providerIconEl(a, 13, "command"), a.label));
         }

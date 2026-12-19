@@ -3,8 +3,11 @@
  * smart popover; path hit-testing keeps the raw token (Windows separators included).
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createQuickCopyTracker, pathAtOffset, pathRanges } from "../client/src/quick-copy.js";
+
+const clientSrc = await readFile(new URL("../client/src/index.js", import.meta.url), "utf8");
 
 test("tracker: first click copies, second click on the same target opens", () => {
   const t = createQuickCopyTracker(1000);
@@ -64,4 +67,21 @@ test("pathAtOffset: CJK file names resolve", () => {
 
 test("pathRanges: separator-insensitive occurrences", () => {
   assert.deepEqual(pathRanges("a/b and a\\b", "a/b"), [{ start: 0, end: 3 }, { start: 8, end: 11 }]);
+});
+
+test("second stage wiring: the pill opens the smart popover, marked clicks are let through", () => {
+  assert.match(clientSrc, /function openSmartFromQuick\(target, x, y\)/);
+  assert.match(clientSrc, /ev\.__quickMore = true;/);
+  assert.match(clientSrc, /pill\.addEventListener\("click", \(ev\) => \{ ev\.stopPropagation\(\); openSmartFromQuick\(target, x, y\); \}\)/);
+  // Path clicks skip the copy stage for the marked click so the core paragraph broadcast opens.
+  assert.match(clientSrc, /if \(e\.__quickMore\) return; \/\/ the pill asked for the smart popover/);
+  // Code lines open the popover on the second click / pill click.
+  assert.match(clientSrc, /!e\.__quickMore && quickAction\(`line:/);
+});
+
+test("tool cards keep their original click behavior (no quick copy)", () => {
+  assert.doesNotMatch(clientSrc, /headerKey/);
+  assert.doesNotMatch(clientSrc, /fieldpath:/);
+  // Tool-card clicks are excluded from the generic path quick-copy listener.
+  assert.match(clientSrc, /\[data-tool-call\]"\)\) return;/);
 });
