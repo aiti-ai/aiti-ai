@@ -52,6 +52,8 @@ export function createDoubleTapDetector(opts: { windowMs?: number; distancePx?: 
 
 export interface KeyLike {
   key: string;
+  type?: string;
+  keyCode?: number;
   ctrlKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
@@ -61,24 +63,60 @@ export interface KeyLike {
 }
 
 /**
- * The double-Shift gesture: two bare Shift presses within `windowMs`, with no
- * other key between them, no modifier, no auto-repeat and no IME composition.
- * Returns a stateful predicate; the returned true consumes the pair.
+ * The double-Shift gesture, shaped like IntelliJ's ModifierKeyDoubleClickHandler:
+ * a complete Shift down -> up -> down -> up sequence where every step follows the
+ * previous one within `windowMs` (IDEA uses 300 ms), with no other key between,
+ * no other modifier, no auto-repeat and no IME-owned event. Firing on the second
+ * release (not the second press) gives an intervening key the chance to cancel
+ * the gesture first. Returns a stateful predicate; the returned true consumes
+ * the pair.
  */
-export function createDoubleShiftDetector(windowMs = 400): (event: KeyLike, now?: number) => boolean {
-  let lastShiftAt = 0;
+export function createDoubleShiftDetector(windowMs = 300): (event: KeyLike, now?: number) => boolean {
+  let firstPressed = false;
+  let firstReleased = false;
+  let secondPressed = false;
+  let lastAt = 0;
+  const reset = () => {
+    firstPressed = false;
+    firstReleased = false;
+    secondPressed = false;
+    lastAt = 0;
+  };
   return (event, now = Date.now()) => {
-    if (event.key !== "Shift" || event.repeat || event.isComposing
+    // IME-owned keys: composing text, the legacy Chrome marker, and the
+    // placeholder keys an input method reports for keys it consumed.
+    const imeOwned = event.isComposing || event.keyCode === 229
+      || event.key === "Process" || event.key === "Unidentified";
+    if (event.key !== "Shift" || imeOwned || event.repeat
       || event.ctrlKey || event.altKey || event.metaKey) {
-      lastShiftAt = 0;
+      reset();
       return false;
     }
-    if (lastShiftAt && now - lastShiftAt <= windowMs) {
-      lastShiftAt = 0;
-      return true;
+    if (firstPressed && now - lastAt > windowMs) {
+      reset();
+      return false;
     }
-    lastShiftAt = now;
-    return false;
+    if (event.type !== "keyup") {
+      if (!firstPressed) {
+        firstPressed = true;
+        lastAt = now;
+      } else if (firstReleased && !secondPressed) {
+        secondPressed = true;
+        lastAt = now;
+      } else {
+        // A repeat while the first Shift is still held: not a tap pair.
+        reset();
+      }
+      return false;
+    }
+    if (firstPressed && !firstReleased) {
+      firstReleased = true;
+      lastAt = now;
+      return false;
+    }
+    const fired = firstPressed && firstReleased && secondPressed;
+    reset();
+    return fired;
   };
 }
 
