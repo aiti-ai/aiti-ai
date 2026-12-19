@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { discoverInstances, resolveAddress } from "../src/discover.mjs";
 import { sniffRootRedirect } from "../src/sniff.mjs";
 import { scanListeningPorts } from "../src/port-scan.mjs";
+
+/** A real work directory, derived at runtime: fixtures never spell out a home path. */
+const workDir = join(homedir(), "workspace", "aiti-ai");
 
 /** A probe fake driven by a url → verdict map (default "down"); records calls. */
 function fakeProbe(map = {}) {
@@ -25,7 +30,7 @@ const stateFile = "/nonexistent/servers.json";
 test("a scanned listener that proves pi-web identity is detected with its work directory", async () => {
   const { probe, calls } = fakeProbe({ "http://127.0.0.1:30142/": "pi-web" });
   const scan = async () => [
-    { port: 30142, pid: 7, command: "next-server (v16.5.1)", cwd: "/home/user/workspace/aiti-ai" },
+    { port: 30142, pid: 7, command: "next-server (v16.5.1)", cwd: workDir },
     { port: 5432, pid: 9, command: "postgres -D /pg", cwd: "/pg" },
     { port: 46016, pid: 11, command: "node rpc-bridge.js", cwd: "/w" },
   ];
@@ -36,7 +41,7 @@ test("a scanned listener that proves pi-web identity is detected with its work d
       basePath: "",
       url: "http://127.0.0.1:30142/",
       identity: "pi-web",
-      cwd: "/home/user/workspace/aiti-ai",
+      cwd: workDir,
       source: "listen",
     },
   ]);
