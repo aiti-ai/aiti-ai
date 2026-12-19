@@ -5,9 +5,11 @@
  * provider backend answered "this session is owned by the terminal (TUI), name it
  * manually" — a false positive. `GET /api/sessions/<id>/state` answers
  * `bridged: true` for EVERY live wrapper (detached spawn wrappers included), but
- * only the TUI attach backend owns the file through the single-writer bridge and
- * has to degrade to a manual rename. Provider-owned sessions are named fine by
- * `POST /auto-name` (lib/session-auto-name.ts needs no local runtime).
+ * only the TUI attach backend owns the file through the single-writer bridge.
+ * Provider-owned sessions are named fine by `POST /auto-name`
+ * (lib/session-auto-name.ts needs no local runtime), and the TUI bridge is named
+ * the same way through its attach handle (get_messages / set_session_name); only
+ * an unreachable bridge keeps the 409 and the manual-rename downgrade.
  *
  * The extension-side twin lives in
  * extensions/session-manager/client/src/session-owner.pure.ts (extensions cannot
@@ -36,7 +38,9 @@ export interface SessionStateProbe {
  * `bridged: true` alone is not enough: provider-owned spawn wrappers
  * (`backendSource: "aiti-pi-agent/spawn"`) report it too and are nameable without
  * a local runtime. An unknown backend (older host without `backendSource`) keeps
- * the conservative answer — the auto-name route would 409 anyway.
+ * the conservative answer — the auto-name route's bridge fallback answers 409
+ * anyway. Diagnostic probe: auto-name now attempts the TUI bridge first, so this
+ * is not a gate.
  */
 export function isTuiOwnedState(probe: SessionStateProbe | null | undefined): boolean {
   if (!probe) return false;

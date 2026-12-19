@@ -19,11 +19,15 @@
  *     cold file → appendSessionInfo on a mutable SessionManager
  *     (last-writer-wins, same precedent as PATCH rename)
  *
- * TUI-bridged sessions are handled by the route BEFORE this module (they keep
- * their 409 and the frontend's manual-rename downgrade).
+ * TUI-bridged sessions go through the same path: the bridge protocol carries
+ * get_messages and set_session_name, and the pi process stays the sole writer
+ * (the attach handle only talks to it over the socket). A bridge that cannot be
+ * reached keeps the 409 / manual-rename downgrade (`requireLiveWrite`), never a
+ * disk append behind the terminal's back.
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import {
   entryToUiMessage,
   getLatestModelChange,
@@ -42,6 +46,7 @@ import {
   type TitleInvocator,
 } from "./session-title.ts";
 import { invokeAI, comboProviderIds, listInvokeCandidates } from "./ai-invoke.ts";
+import { refusal } from "./errors.ts";
 
 /** Find the provider that single-writer claims this session file (probe failures = not owned). */
 export async function findSessionFileOwner(filePath: string): Promise<SessionProvider | undefined> {
@@ -200,22 +205,65 @@ async function invokeTitleModel(
 }
 
 /**
+ * Name a session held by a live pi-web runtime (an in-process rpc session).
+ *
+ * The transcript is snapshotted from the live agent, and the one-shot model
+ * call goes through our own invokeAI chain (lib/ai-invoke) with the same model
+ * fallback as the provider-owned path — not through the session's own model.
+ * The caller writes the name back through the runtime
+ * (AgentSession.setSessionName) so the live session sees it, exactly like pi's
+ * `/name`.
+ */
+export async function generateTitleForLiveSession(
+  id: string,
+  source: AgentSession,
+  invoke?: TitleInvocator,
+): Promise<GeneratedSessionTitle> {
+  const { messages, model } = source.agent.state;
+  const transcript = buildTitleTranscript([...messages]);
+  const sessionModel = model ? { provider: model.provider, id: model.id } : undefined;
+  return generateSessionTitleFromTranscript(
+    transcript,
+    invoke ?? ((system, userText) => invokeTitleModel(sessionModel, id, system, userText)),
+  );
+}
+
+/** Options for {@link autoNameProviderOwned}. */
+export interface AutoNameOptions {
+  /**
+   * Never write on disk behind a live backend's back. When no live handle can
+   * be resolved (the bridge is unreachable), refuse with a 409 instead of the
+   * cold-file append. Used for TUI-bridged sessions, where the terminal owns
+   * the file; a spawn-owned session may legitimately be cold.
+   */
+  requireLiveWrite?: boolean;
+}
+
+/** The 409 refusal a bridge-held session answers when its live handle is gone. */
+function bridgeWriteUnavailable(): Error {
+  return refusal("session bridged; auto-name skipped", 409);
+}
+
+/**
  * Generate and persist a title for a provider-owned session file.
  *
  * @param id     pi-web session id (handle-store / list key).
  * @param filePath  session file on disk (the claimed file).
  * @param invoke    optional invocator override (tests); defaults to the invokeAI adapter.
+ * @param options   requireLiveWrite: refuse instead of appending behind a live owner.
  */
 export async function autoNameProviderOwned(
   id: string,
   filePath: string,
   invoke?: TitleInvocator,
+  options: AutoNameOptions = {},
 ): Promise<GeneratedSessionTitle> {
   // ── transcript + model ──
   // Live-handle resolution: handle store first, then the detached wrapper
   // registry — a wrapper-hosted subprocess owns the file even when no handle
   // is attached yet, so naming must go through its RPC, never a disk append.
   const live = resolveAnySession(id) ?? (await resolveAttachBySessionId(id).catch(() => undefined));
+  if (options.requireLiveWrite && !live?.isAlive()) throw bridgeWriteUnavailable();
   let messages: AgentMessage[] | null = null;
   let model: { provider: string; id: string } | undefined;
   if (live?.isAlive()) {
@@ -252,6 +300,8 @@ export async function autoNameProviderOwned(
   const handle = resolveAnySession(id) ?? (await resolveAttachBySessionId(id).catch(() => undefined));
   if (handle?.isAlive()) {
     await handle.send({ type: "set_session_name", name: result.title });
+  } else if (options.requireLiveWrite) {
+    throw bridgeWriteUnavailable();
   } else {
     const sm = openSessionManager(filePath, { mutable: true });
     sm.appendSessionInfo(result.title);

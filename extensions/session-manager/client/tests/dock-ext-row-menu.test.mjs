@@ -121,6 +121,19 @@ test("同一份通用尾部仍挂在 pi 全量菜单上（抽取无回归）", a
   }
 });
 
+test("运行中的 pi 行仍提供生成名字，但隐藏移动到…与生命周期项", async (t) => {
+  const mod = await loadRowMenu(t);
+  const keys = mod.buildLivePiRowMenuItems({
+    sess: { id: "11111111-1111-1111-1111-111111111111", cwd: "/tmp" },
+    running: true, startRename: () => {}, onMove: () => {},
+  }).map((i) => i.key);
+  assert.ok(keys.includes("rename"), `运行中仍应能重命名，实际 ${JSON.stringify(keys)}`);
+  assert.ok(keys.includes("autoname"), `运行中仍应能生成名字，实际 ${JSON.stringify(keys)}`);
+  for (const k of ["move", "inprocess-start", "detach-start"]) {
+    assert.equal(keys.includes(k), false, `${k} 在运行中应隐藏`);
+  }
+});
+
 test("dock 行按 session.agent 选择菜单构建器", () => {
   const src = readFileSync(join(srcRoot, "sidebar", "session-row.tsx"), "utf8");
   assert.match(src, /const isPi = !session\.agent \|\| session\.agent === "pi";/);
