@@ -152,7 +152,7 @@ async function main() {
   } else if (platform === "win32") {
     ({ appDir: staging, icon } = buildWindowsStaging({ launcherDir: LAUNCHER, shellBinary, outDir }));
   } else {
-    ({ appDir: staging } = buildMacStaging({ launcherDir: LAUNCHER, shellBinary, outDir, version }));
+    ({ appDir: staging } = buildMacStaging({ launcherDir: LAUNCHER, shellBinary, outDir, version, arch }));
   }
   if (needsShell) log(`staging ${staging}`);
 

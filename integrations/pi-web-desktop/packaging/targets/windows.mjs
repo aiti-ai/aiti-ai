@@ -8,6 +8,7 @@ import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasTool } from "../tools.mjs";
+import { writeInstallMarker } from "../install-marker.mjs";
 
 export const WINDOWS_FORMATS = ["nsis"];
 
@@ -59,6 +60,7 @@ export function emitWindows({ format, appDir, icon, outDir, version, arch, log =
     return null;
   }
   const file = windowsArtifactName({ version, arch, format });
+  writeInstallMarker(appDir, { form: "nsis", platform: "win32", arch });
   const args = [
     "-V2",
     `-DOUT_FILE=${join(outDir, file)}`,
