@@ -14,7 +14,7 @@ import { writeInstallMarker } from "../install-marker.mjs";
 
 export const LINUX_FORMATS = ["deb", "rpm", "appimage", "tar.gz", "zip"];
 
-const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "app.json", "fallback.html"];
+const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "README.zh-CN.md", "app.json", "fallback.html"];
 
 /** dpkg's name for this machine's CPU (the shell binary is built here too). */
 export function debArchitecture() {

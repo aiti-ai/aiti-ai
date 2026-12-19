@@ -14,7 +14,7 @@ export const WINDOWS_FORMATS = ["nsis"];
 
 const PKG = dirname(fileURLToPath(import.meta.url)); // packaging/targets
 const PACKAGING = dirname(PKG);
-const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "app.json", "fallback.html"];
+const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "README.zh-CN.md", "app.json", "fallback.html"];
 
 export function windowsArtifactName({ version, arch, format }) {
   if (format !== "nsis") throw new Error(`unknown Windows format "${format}"`);
