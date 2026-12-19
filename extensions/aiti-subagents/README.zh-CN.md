@@ -17,6 +17,8 @@
 
 随 **aiti-agent**（`@aiti-ai/pi-web`）捆绑发行——在工作台内的扩展管理器（ExtMan / 应用中心）启用即可。
 
+`@aiti-ai/pi-subagents` 引擎由本扩展声明（`piWeb.piPlugins`），扩展启用或共享依赖 reconcile 时加入 pi 的包列表；pi TUI 与 Pi Web 共用这一份安装。
+
 手动安装：把本包放到 `~/.pi/web/extensions/aiti-subagents/` 后 reload。
 
 ## 文档

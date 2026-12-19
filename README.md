@@ -209,15 +209,22 @@ npx @aiti-ai/pi-web@latest
 
 ### Bundled pi plugins
 
-On first startup, Pi Web registers four first-party pi plugins in your pi settings
-(`~/.pi/agent/settings.json` → `packages`, pinned versions from `pi-plugins.manifest.json`)
-and installs them into pi's managed npm directory (`~/.pi/agent/npm`) via pi's own package
-manager:
+Pi Web declares first-party pi plugins in your pi settings (`~/.pi/agent/settings.json` →
+`packages`) and pi's own package manager installs them into its managed npm directory
+(`~/.pi/agent/npm`). On first startup it registers these three, with pinned versions from
+`pi-plugins.manifest.json`:
 
 - `@aiti-ai/pi-models-combo` — model aggregation and multi-key rotation
 - `@aiti-ai/pi-git-trace` — AI change tracing in git
 - `@aiti-ai/pi-web-bridge` — pi ↔ aiti-bridge connectivity
-- `@aiti-ai/pi-subagents` — sub-agent delegation engine (the aiti fork)
+
+Three more are declared by the extension that needs them (its package.json
+`piWeb.piPlugins`), written into the same settings when that extension is enabled or its
+shared dependencies reconcile:
+
+- `@aiti-ai/pi-cmd-log` — full bash output logging (aiti-cmd-log)
+- `@aiti-ai/pi-secret-vault` — encrypted secret vault (aiti-secret-vault)
+- `@aiti-ai/pi-subagents` — sub-agent delegation engine (aiti-subagents)
 
 Because the declarations live in your pi settings, the same install is loaded by the pi
 TUI, Pi Web sessions and spawned pi CLI sessions alike — one install, every surface.
@@ -233,8 +240,9 @@ entirely, set `AITI_SKIP_PI_PLUGINS=1`; `AITI_PI_PLUGINS_REGISTRY` overrides the
 registry for the installs. `@aiti-ai/pi-plan-sandbox` is in development and ships in the
 manifest with `auto: false` — install it manually with
 `pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7` if you want to try it. `@aiti-ai/pi-secret-vault`
-is the optional encrypted persistent edition, likewise `auto: false`; install it or
-`pi-secret-mask`, not both (the same-session handshake makes mask yield when both are present).
+is the optional encrypted persistent edition: the `aiti-secret-vault` extension declares it
+(`auto: false` in the manifest), so it installs when that extension is enabled. Install it
+or `pi-secret-mask`, not both (the same-session handshake makes mask yield when both are present).
 
 ### Downstream Session Context Menu
 

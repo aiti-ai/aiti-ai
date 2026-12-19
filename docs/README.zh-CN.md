@@ -159,16 +159,21 @@ npx @aiti-ai/pi-web@latest
 
 ### 随包 pi 插件
 
-首启时，Pi Web 会在你的 pi 设置（`~/.pi/agent/settings.json` → `packages`，版本由 `pi-plugins.manifest.json` 锁定）中注册四个第一方 pi 插件，并通过 pi 自己的包管理器装进 pi 管理的 npm 目录（`~/.pi/agent/npm`）：
+Pi Web 会在你的 pi 设置（`~/.pi/agent/settings.json` → `packages`）中声明第一方 pi 插件，并由 pi 自己的包管理器装进 pi 管理的 npm 目录（`~/.pi/agent/npm`）。首启时注册以下三个，版本由 `pi-plugins.manifest.json` 锁定：
 
 - `@aiti-ai/pi-models-combo`——模型聚合与多 key 轮转
 - `@aiti-ai/pi-git-trace`——git 中的 AI 变更追踪
 - `@aiti-ai/pi-web-bridge`——pi ↔ aiti-bridge 连接
-- `@aiti-ai/pi-subagents`——子 agent 委派引擎（aiti fork）
+
+另外三个由需要它们的扩展在自己的 package.json（`piWeb.piPlugins`）中声明，扩展启用或共享依赖 reconcile 时写进同一份设置：
+
+- `@aiti-ai/pi-cmd-log`——bash 命令全量输出记录（aiti-cmd-log）
+- `@aiti-ai/pi-secret-vault`——加密密钥保管库（aiti-secret-vault）
+- `@aiti-ai/pi-subagents`——子 agent 委派引擎（aiti-subagents）
 
 声明写进 pi 设置后，pi TUI、Pi Web 会话与派生的 pi CLI 会话加载的是同一份安装——装一次，处处生效。后续启动完全跳过 npm（指纹台账使其成为 no-op）；只有 Pi Web 升级改变锁定版本时才再跑 npm。安装过程把进度流到终端，且不阻塞启动：失败（离线、registry 不可达）时声明保留，pi 下次启动重试。
 
-provisioner 不会碰不是它添加的包条目（同名包无论版本或本地路径形式都原样保留），你用 `pi remove` 移除的条目在下次 Pi Web 升级前不会被加回。要完全关掉，设 `AITI_SKIP_PI_PLUGINS=1`；`AITI_PI_PLUGINS_REGISTRY` 可覆盖安装用的 npm registry。`@aiti-ai/pi-plan-sandbox` 仍在开发，以 `auto: false` 写入清单——想试用可手动 `pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7`。`@aiti-ai/pi-secret-vault` 同理（加密持久版，安装它与 pi-secret-mask 二选一）。
+provisioner 不会碰不是它添加的包条目（同名包无论版本或本地路径形式都原样保留），你用 `pi remove` 移除的条目在下次 Pi Web 升级前不会被加回。要完全关掉，设 `AITI_SKIP_PI_PLUGINS=1`；`AITI_PI_PLUGINS_REGISTRY` 可覆盖安装用的 npm registry。`@aiti-ai/pi-plan-sandbox` 仍在开发，以 `auto: false` 写入清单——想试用可手动 `pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7`。`@aiti-ai/pi-secret-vault` 是可选加密持久版：由 `aiti-secret-vault` 扩展声明（清单中 `auto: false`），扩展启用时安装；它与 pi-secret-mask 二选一（同会话握手时 mask 让位）。
 
 ### 下游会话右键菜单
 

@@ -22,6 +22,10 @@
 //   * an owned npm entry is rewritten only to follow a new pin (upgrade).
 // - plan-sandbox ships in the manifest with auto:false (in development) and is
 //   never auto-provisioned.
+// - pi-web extensions may declare more pi plugins in their own package.json
+//   (piWeb.piPlugins): aiti-extman writes those into the same settings on a
+//   dependency reconcile or when the extension is enabled, and they ship here
+//   with auto:false.
 //
 // Env:
 // - AITI_SKIP_PI_PLUGINS=1    skip entirely (CI / offline / opt-out)
