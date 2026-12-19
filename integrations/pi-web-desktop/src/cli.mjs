@@ -36,6 +36,7 @@ import { openStatusWindow } from "./status-window.mjs";
 import { acquireInstance } from "./single-instance.mjs";
 import { autostartPath, autostartContent, installAutostart, uninstallAutostart, autostartStatus } from "./autostart.mjs";
 import { runHome } from "./home.mjs";
+import { runUpdateCommand } from "./update.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..", "..");
@@ -112,6 +113,17 @@ Shell:
   --verbose                print the composed command line and the stop/start decisions
   -h, --help               this help
   --version                print the wrapper version
+
+Update (desktop app):
+  --update-check           compare this launcher/shell with the channel manifest (JSON)
+  --update-stage           download + sha256-verify the matching package
+  --update-status          print the staged update
+  --update-clear           remove the staged update
+  --update-apply           apply it: npm/bun global installs run the package manager,
+                           other install shapes print the exact command
+  --update-channel <c>     manifest channel (default $PI_WEB_DESKTOP_CHANNEL or stable)
+  --update-manifest <u>    manifest URL (default $AITI_DESKTOP_MANIFEST_URL or
+                           https://aiti.pw/desktop.json)
 `;
 
 const BOOLEAN_KEYS = new Set([
@@ -129,6 +141,11 @@ const BOOLEAN_KEYS = new Set([
   "uninstall-autostart",
   "autostart-status",
   "home",
+  "update-check",
+  "update-stage",
+  "update-status",
+  "update-clear",
+  "update-apply",
 ]);
 
 const VALUE_KEYS = new Set([
@@ -158,6 +175,8 @@ const VALUE_KEYS = new Set([
   "install-registry",
   "install-retry",
   "single-instance",
+  "update-channel",
+  "update-manifest",
 ]);
 
 export function parseArgs(argv) {
@@ -214,6 +233,21 @@ export function parseArgs(argv) {
         break;
       case "home":
         options.home = true;
+        break;
+      case "update-check":
+        options.updateCheck = true;
+        break;
+      case "update-stage":
+        options.updateStage = true;
+        break;
+      case "update-status":
+        options.updateStatus = true;
+        break;
+      case "update-clear":
+        options.updateClear = true;
+        break;
+      case "update-apply":
+        options.updateApply = true;
         break;
       default:
         break;
@@ -399,6 +433,10 @@ export async function run(argv, { log = console.log } = {}) {
   const stateDir = desktopStateDir();
   const stateFile = stateFileIn(stateDir);
   const port = servePort(options);
+
+  if (options.updateCheck || options.updateStage || options.updateStatus || options.updateClear || options.updateApply) {
+    return runUpdateCommand(options, { stateDir, launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, log });
+  }
 
   if (options.installAutostart || options.uninstallAutostart || options.autostartStatus) {
     const path = autostartPath();

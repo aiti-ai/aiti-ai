@@ -104,20 +104,40 @@ See `--help`. Highlights:
   order: flag > env > repo-local build (`../aiti-desktop-widget/target/release/`) >
   npm launcher (`@aiti-ai/aiti-desktop-widget`, downloads the release asset).
 
-## Packaging (Linux deb)
+## Packaging
 
 ```bash
 cargo build --release --manifest-path ../aiti-desktop-widget/Cargo.toml   # shell binary first
-node packaging/build-desktop.mjs                                          # dist-desktop/pi-web-desktop_<ver>_<arch>.deb
+node packaging/build-desktop.mjs                                         # deb (default)
+node packaging/build-desktop.mjs --formats deb,rpm,appimage,tar.gz,zip,npm --manifest
+node packaging/build-desktop.mjs --platform win32 --formats nsis --shell-bin /path/to/shell.exe
+node packaging/build-desktop.mjs --platform darwin --formats dmg --shell-bin /path/to/shell  # dmg needs macOS
 ```
+
+Every format comes from one staging tree (the installed layout), then
+`checksums.txt` and the `desktop.json` update manifest are written next to the
+artifacts. Missing tooling (rpmbuild, appimagetool, makensis, hdiutil) skips that
+format with an install hint; `--strict` turns the skip into a failure. See
+`packaging/README.md` for the artifact contract.
 
 The deb is the thin installer: `/usr/lib/pi-web-desktop/` holds the shell binary,
 this launcher (`bin/`, `src/`, `package.json`) and the icon; `/usr/bin/pi-web-desktop`
 symlinks to the launcher; the menu entry runs it with `--close-to-tray
 --stop-on-exit --single-instance true` (close hides to the tray, tray Quit stops a
 server this app started, a second click shows the open window). `Depends:` asks for
-`libwebkit2gtk-4.1-0, libgtk-3-0, nodejs (>= 18)` — Node/Bun and pi-web itself are
-never bundled; the launcher attaches to, starts or first installs pi-web.
+`libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1`; Node/Bun and pi-web
+itself are never bundled - the launcher attaches to, starts or first installs pi-web.
+
+## Updates
+
+`--update-check` compares the launcher and shell against the channel manifest
+(`https://aiti.pw/desktop.json`, overridable with `--update-manifest` or
+`AITI_DESKTOP_MANIFEST_URL`), including the pi-web/desktop compatibility floors.
+`--update-stage` downloads the matching asset and verifies its sha256 into
+`<state dir>/update/`; `--update-status` / `--update-clear` inspect or drop it;
+`--update-apply` runs the package manager for npm/bun global installs and prints
+the exact command for deb/rpm/AppImage/NSIS/dmg/repo. Nothing polls or restarts
+by itself.
 
 ## Tests
 
@@ -131,8 +151,9 @@ tests live in `../aiti-desktop-widget` (Xvfb).
 
 ## Status
 
-`private: true` for now — not part of the npm release train. Installers are only a
-form: the deb carries the shell + this launcher, never Node/Bun or the pi-web server
-(the distro's nodejs is a dependency; the machine's pi-web install is used or
-installed on first run). See `docs/pi-web-desktop-strategy-plan.md` in the workspace
-repo for scope and status.
+`private: true` was removed: the launcher packs and publishes as
+`@aiti-ai/pi-web-desktop` (the widget shell is an optional dependency). Installers
+are only a form: the deb carries the shell + this launcher, never Node/Bun or the
+pi-web server (the distro's nodejs is a dependency; the machine's pi-web install
+is used or installed on first run). See `docs/pi-web-desktop-packaging-plan.md` in
+the workspace repo for scope, progress and verification.
