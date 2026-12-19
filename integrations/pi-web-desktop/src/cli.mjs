@@ -420,7 +420,20 @@ function writeControl(child, payload) {
  * ghost. Bounded retries; no polling beyond the hand-off itself. */
 async function claimSlot({ key, stateDir, action, orphaned, onCommand, log, title }) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    const instance = await acquireInstance({ key, stateDir, onCommand, orphaned, log });
+    // On windows the named-pipe listen can fail with EADDRINUSE while the
+    // holder is between connections (or just gone, pipe cleaned up by the
+    // OS): retry the claim — either the holder acks the hand-off or the slot
+    // frees up for this launch.
+    let instance = null;
+    try {
+      instance = await acquireInstance({ key, stateDir, onCommand, orphaned, log });
+    } catch (error) {
+      if (["EADDRINUSE", "EEXIST", "EACCES", "EPERM"].includes(error.code ?? "") && attempt < 3) {
+        await sleep(300);
+        continue;
+      }
+      throw error;
+    }
     if (instance.owned) return { owned: true, instance };
     let reply = null;
     try {
