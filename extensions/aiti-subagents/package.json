@@ -21,6 +21,7 @@
   },
   "piWeb": {
     "protocol": "1.0",
+    "piPlugins": ["@aiti-ai/pi-subagents@^0.90.0-aiti.9"],
     "extensions": [
       {
         "id": "aiti-subagents",

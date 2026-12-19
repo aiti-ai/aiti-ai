@@ -41,7 +41,7 @@
  */
 import { installExtension, removeExtension, installFromZipBuffer, extractZipToTemp, writePublisher, parseInstallSource, runNpm, readInstallMeta, gitUpdateInfo, HostIncompatibleError, type InstallMeta } from "./installer.js";
 import { hostCompatInfo } from "./host-compat.mjs";
-import { reconcile, depsState, extDepStates, collectDeps, extensionsRootPath } from "./shared-deps.js";
+import { reconcile, depsState, extDepStates, collectDeps, extensionsRootPath, syncPiPlugins } from "./shared-deps.js";
 import {
   resolvePublisherForSource,
   publisherFromZipBuffer,
@@ -1866,6 +1866,9 @@ export default {
             if (!body.id?.trim()) return json({ error: "id required" }, 400);
             reg.setEnabled(body.id, body.action === "enable");
             await reg.reload();
+            // An enabled extension may declare pi plugins (piWeb.piPlugins); declare them now
+            // so pi installs them on the next session start. Idempotent, never throws.
+            if (body.action === "enable") syncPiPlugins();
             return json({ ok: true, id: body.id, enabled: reg.isEnabled(body.id), ...enrichedStatus() });
           }
           if (body.action === "reload") {

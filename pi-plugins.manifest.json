@@ -14,7 +14,9 @@
     },
     {
       "pkg": "@aiti-ai/pi-subagents",
-      "version": "0.90.0-aiti.9"
+      "version": "0.90.0-aiti.9",
+      "auto": false,
+      "note": "Sub-agent delegation engine (the aiti fork). Not auto-provisioned: the aiti-subagents pi-web extension declares it in pi settings on enable/reconcile (piWeb.piPlugins). Manual install: pi install npm:@aiti-ai/pi-subagents@0.90.0-aiti.9"
     },
     {
       "pkg": "@aiti-ai/pi-plan-sandbox",

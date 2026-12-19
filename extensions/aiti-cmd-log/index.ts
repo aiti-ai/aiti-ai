@@ -14,13 +14,11 @@
  * in lookup.ts together with the cross-session / command-text resolution (the
  * plugin has its own paths.ts with the same semantics).
  */
-import { createReadStream, promises as fsp, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, dirname, basename } from "node:path";
+import { createReadStream, promises as fsp, existsSync, renameSync, writeFileSync } from "node:fs";
+import { join, basename } from "node:path";
 import { Readable } from "node:stream";
 import archiver from "archiver";
 import { PassThrough } from "node:stream";
-import { fileURLToPath } from "node:url";
-import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "@aiti-ai/pi-cmd-log/src/config.ts";
 import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
 import { createFollowManager, type FollowManager } from "./follow.ts";
@@ -28,121 +26,9 @@ import { DEFAULT_LONG_MS, DEFAULT_RECENT_LIMIT, LONG_MS_ENV, RECENT_LIMIT_ENV, l
 
 const DEFAULT_WINDOW = 262144; // 256 KiB per output request
 const MAX_WINDOW = 4 * 1024 * 1024;
-const PLUGIN_DIR_NAME = "pi-cmd-log";
 /** Live follow pump for the follow window (created in startup, closed on shutdown). */
 let followManager: FollowManager | null = null;
-const PLUGIN_PKG_NAME = "@aiti-ai/pi-cmd-log";
 
-function readJsonSafe(file: string): { name?: string; version?: string; disabled?: boolean; packages?: unknown[] } | null {
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-/** Exact version at the end of an npm source ("npm:@scope/pkg@1.2.3" → "1.2.3"), else "". */
-function pinnedVersion(source: string): string {
-  const at = source.lastIndexOf("@");
-  const value = at > 0 ? source.slice(at + 1) : "";
-  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value) ? value : "";
-}
-
-/** Numeric dotted compare; a prerelease sorts below its release. Enough for our pins. */
-function versionLess(a: string, b: string): boolean {
-  if (!a || !b) return false;
-  const parse = (v: string) => {
-    const [core, pre = ""] = v.split("+")[0].split("-");
-    return { parts: core.split(".").map((n) => Number(n) || 0), pre };
-  };
-  const x = parse(a);
-  const y = parse(b);
-  for (let i = 0; i < Math.max(x.parts.length, y.parts.length); i += 1) {
-    const delta = (x.parts[i] ?? 0) - (y.parts[i] ?? 0);
-    if (delta !== 0) return delta < 0;
-  }
-  if (x.pre === y.pre) return false;
-  if (!x.pre) return false;
-  if (!y.pre) return true;
-  return x.pre < y.pre;
-}
-
-/**
- * Plugin auto-register: installing THIS extension declares the pi-cmd-log
- * plugin in <agentDir>/settings.json packages (the official pi package
- * manager), pinned to the dependency range declared in this extension's own
- * package.json. Pi itself installs the package
- * and reconciles it on every session start — offline or unpublished versions
- * are skipped with a warning and retried, so sessions never break over the
- * plugin (pi's documented semantics). Nothing is declared without this
- * extension: the npm manifest entry ships auto:false.
- *
- * Rules:
- *   - no declaration yet          → add `npm:<pkg>@<version>` (idempotent)
- *   - an npm entry of ours        → follow the new pin (upgrade)
- *   - a non-npm entry (local path → user-managed dev copy) → leave untouched
- *   - our old materialized dir    → removed (prevents double registration)
- *   - opt-out                     → <configDir>/plugin-provision.json
- *                                   {"disabled":true} or AITI_CMD_LOG_NO_PLUGIN=1
- *
- * Already-running pi sessions keep their loaded set; the declaration joins
- * NEW sessions (next pi start / next agent session).
- */
-function provisionPlugin(configDir: string, extDir: string): void {
-  try {
-    if (process.env.AITI_CMD_LOG_NO_PLUGIN === "1") return;
-    const flag = readJsonSafe(join(configDir, "plugin-provision.json"));
-    if (flag?.disabled === true) return;
-
-    // The pin's source of truth is THIS extension's own dependency declaration on
-    // @aiti-ai/pi-cmd-log (single source — the vendor copy is gone). pi itself
-    // installs the package and reconciles it on every session start — offline or
-    // unpublished versions are skipped with a warning and retried, so sessions
-    // never break over the plugin (pi's documented semantics). Nothing is
-    // declared without this extension: the npm manifest entry ships auto:false.
-    const extPkg = readJsonSafe(join(extDir, "package.json")) as { dependencies?: Record<string, string> } | null;
-    const spec = extPkg?.dependencies?.[PLUGIN_PKG_NAME];
-    if (typeof spec !== "string" || !spec.trim()) return;
-    const floor = spec.replace(/^[^0-9]*/, ""); // "^0.1.16" → "0.1.16"
-    const settingsSource = `npm:${PLUGIN_PKG_NAME}@${spec}`;
-
-    const settingsFile = join(agentDir(), "settings.json");
-    // settings.json is an open bag (packages, extensions, …): the narrow pin reader
-    // above only types the fields it consumes.
-    const settings = (readJsonSafe(settingsFile) ?? {}) as Record<string, unknown>;
-    const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
-    const existing = packages.find((p) => typeof p === "string" && p.includes(PLUGIN_PKG_NAME));
-    if (existing === settingsSource) return; // already declared at this pin
-    if (typeof existing === "string" && versionLess(floor, pinnedVersion(existing))) {
-      // Never downgrade: a stale deployed copy of this extension must not undo a
-      // newer pin written by an updated copy (or by the plugin manifest).
-      console.warn(`[aiti-cmd-log] settings pins ${existing} which is newer than our floor ${floor} — leaving it`);
-      return;
-    }
-    const next = existing
-      ? packages.map((p) => (p === existing ? settingsSource : p)) // follow our new pin
-      : [...packages, settingsSource];
-    const tmp = `${settingsFile}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ ...settings, packages: next }, null, 2)}\n`);
-    renameSync(tmp, settingsFile);
-    console.log(`[aiti-cmd-log] declared ${settingsSource} in settings.json packages — pi installs/reconciles it on session start`);
-
-    // Drop our old materialized copy (pre-settings-mechanism installs): a dir
-    // copy plus the settings package would register the plugin twice.
-    const legacy = join(agentDir(), "extensions", PLUGIN_DIR_NAME);
-    if (existsSync(legacy)) {
-      try {
-        const legacyPkg = readJsonSafe(join(legacy, "package.json"));
-        if (legacyPkg?.name === PLUGIN_PKG_NAME) {
-          rmSync(legacy, { recursive: true, force: true });
-          console.log("[aiti-cmd-log] removed legacy materialized plugin dir (now managed via settings)");
-        }
-      } catch { /* inspect failure = leave it */ }
-    }
-  } catch (e) {
-    console.warn("[aiti-cmd-log] plugin provisioning failed (non-fatal):", e instanceof Error ? e.message : e);
-  }
-}
 
 /** Client-supplied session ids must stay a flat file name (no path traversal). */
 function safeSessionId(value: string): string | null {
@@ -521,9 +407,6 @@ export default {
   },
   server: {
     startup(ctx: any) {
-      try {
-        provisionPlugin(String(ctx?.configDir ?? ""), dirname(fileURLToPath(import.meta.url)));
-      } catch { /* provisioning is best effort */ }
       // Follow pump: this instance owns the watchers, so the window follows a
       // command no matter which process runs the agent (detached) or which
       // pi-web instance serves the page (shared files).

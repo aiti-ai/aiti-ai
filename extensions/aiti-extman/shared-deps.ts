@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { runNpm } from "./installer.js";
+import { syncPiPluginDeclarations } from "./pi-plugins.js";
 
 import { webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
 
@@ -184,6 +185,25 @@ export interface ReconcileResult {
   pruned?: string[];
 }
 
+/**
+ * Declares the pi plugins installed extensions ask for in pi's own settings
+ * (`piWeb.piPlugins` in an extension package.json). Runs on every shared-deps
+ * reconcile and when an extension is enabled; idempotent and never throws.
+ */
+export function syncPiPlugins(): void {
+  try {
+    const roots = [extensionsRoot()];
+    const bundled = bundledExtensionsRoot();
+    if (bundled) roots.unshift(bundled);
+    const sync = syncPiPluginDeclarations({ roots });
+    const written = [...sync.added, ...sync.updated];
+    if (written.length) console.log(`[extman] pi plugins: ${written.join(", ")}`);
+    if (sync.error) console.warn(`[extman] pi plugin declarations skipped: ${sync.error}`);
+  } catch (e) {
+    console.warn(`[extman] pi plugin declarations skipped: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 let lastResult: ReconcileResult | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -306,6 +326,7 @@ async function doReconcile(reason: string): Promise<ReconcileResult> {
       console.log(`[extman] removed stale per-extension @aiti-ai/ext-shared copies: ${pruned.join(", ")}`);
     }
   }
+  syncPiPlugins();
   return result;
 }
 
