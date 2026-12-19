@@ -84,6 +84,7 @@ export async function startHomeServer({
       return await deps.status(entry);
     }],
     ["POST", /^\/api\/install$/, async () => await deps.install()],
+    ["POST", /^\/api\/start-default$/, async () => (deps.startDefault ? await deps.startDefault() : { ok: false, error: "not available" })],
     ["POST", /^\/api\/install\/cancel$/, async () => deps.cancelInstall()],
   ];
 

@@ -110,6 +110,7 @@
     install: "安装 pi-web", cancel: "取消", cancelled: "已取消安装", confirm_remove: "删除这个实例？（不会停止正在运行的服务）",
     form_add: "添加实例", form_edit: "编辑实例", no_piweb: "pi-web 未安装", installing: "安装中", retry_in: function (n, s) { return "第 " + n + " 次失败，" + s + " 秒后重试"; },
     detected: "检测到的实例", add: "添加",
+    start_default: "启动默认实例", starting_default: "正在启动默认实例（端口 30141）…", default_up: "默认实例已启动：",
     idle_text: "没有正在进行的安装。", sec_instances: "实例", loading: "加载中…", no_bun: "无 bun",
     lbl_name: "名称", lbl_kind: "类型", lbl_url: "地址", lbl_port: "端口", lbl_cwd: "工作目录", lbl_runtime: "运行时", lbl_base: "基础路径",
     opt_auto: "自动（bun 优先，否则 node）", ph_name: "开发实例", ph_cwd: "（主目录）", ph_base: "/dev（可选）",
@@ -121,6 +122,7 @@
     install: "Install pi-web", cancel: "Cancel", cancelled: "Install cancelled", confirm_remove: "Remove this instance? (A running server is not stopped)",
     form_add: "Add an instance", form_edit: "Edit instance", no_piweb: "pi-web is not installed", installing: "Installing", retry_in: function (n, s) { return "Attempt " + n + " failed, retrying in " + s + " s"; },
     detected: "Detected", add: "Add",
+    start_default: "Start default instance", starting_default: "Starting the default instance (port 30141)…", default_up: "Default instance is up:",
     idle_text: "No installation running.", sec_instances: "Instances", loading: "Loading…", no_bun: "no bun",
     lbl_name: "Name", lbl_kind: "Kind", lbl_url: "Address", lbl_port: "Port", lbl_cwd: "Working directory", lbl_runtime: "Runtime", lbl_base: "Base path",
     opt_auto: "auto (bun, else node)", ph_name: "Dev instance", ph_cwd: "(home)", ph_base: "/dev (optional)",
@@ -199,7 +201,21 @@
   }
   function render() {
     list.innerHTML = "";
-    if (!instances.length) { list.innerHTML = '<span class="empty">' + L.empty + "</span>"; return; }
+    if (!instances.length) {
+      // Nothing to manage yet: the one-click default is the fastest way to a
+      // running pi-web (it starts the launcher's own port and enters it).
+      var empty = document.createElement("div"); empty.className = "empty";
+      empty.style.cssText = "display:flex;align-items:center;gap:12px;justify-content:space-between";
+      var text = document.createElement("span"); text.textContent = L.empty;
+      var startDefault = document.createElement("button"); startDefault.className = "primary"; startDefault.textContent = L.start_default;
+      startDefault.onclick = function () {
+        startDefault.disabled = true; say(L.starting_default, 4000);
+        api("api/start-default", { method: "POST" }).then(function (r) { say(L.default_up + " " + (r.url || ""), 4000); }).catch(function (e) { say(String(e.message), 6000); }).finally(function () { startDefault.disabled = false; });
+      };
+      empty.appendChild(text); empty.appendChild(startDefault);
+      list.appendChild(empty);
+      return;
+    }
     instances.forEach(function (entry) {
       var row = document.createElement("div");
       row.className = "item";
