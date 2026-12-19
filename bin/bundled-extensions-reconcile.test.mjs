@@ -237,6 +237,43 @@ test("a matching marker whose shared root satisfies the union still skips the in
   }
 });
 
+test("a stale progress marker is cleared even when the install is skipped", async () => {
+  const deps = { "shared-dep": "^0.1.39" };
+  const pkg = makePkg({ deps });
+  const prevPath = process.env.PATH;
+  let shared = "";
+  try {
+    const result = await withWebRoot(async (sh) => {
+      const sharedRoot = join(sh, "node_modules");
+      writeSharedPackage(sharedRoot, "shared-dep", "0.1.40");
+      writeMarkerFixture(sharedRoot, { deps, resolved: { "shared-dep": "0.1.40" } });
+      // A killed run left this behind: no writer is alive and it is older than any run can be.
+      writeFileSync(join(sharedRoot, ".bundled-reconcile-progress.json"), JSON.stringify({
+        state: "running",
+        at: new Date(Date.now() - 60 * 60_000).toISOString(),
+        packages: ["shared-dep"],
+      }));
+      process.env.PATH = "";
+      try {
+        return { r: await reconcileBundledExtensions(pkg), shared: sh };
+      } finally {
+        process.env.PATH = prevPath;
+      }
+    });
+    shared = result.shared;
+    assert.equal(result.r.skipped, "fingerprint-match");
+    assert.equal(
+      existsSync(join(shared, "node_modules", ".bundled-reconcile-progress.json")),
+      false,
+      "the skip path must not leave a dead run's marker for the boot gate to wait on",
+    );
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(pkg, { recursive: true, force: true });
+    if (shared) rmSync(shared, { recursive: true, force: true });
+  }
+});
+
 test("an unsatisfiable dependency that already failed to upgrade is not retried every boot", async () => {
   const deps = { "shared-dep": "^0.1.39" };
   const pkg = makePkg({ deps });
