@@ -23,7 +23,7 @@ The wrapper owns **assembly only**; everything else lives in the right layer:
 | Tray on **loopback** targets | **pi-web page** (`lib/widget-tray.ts` detects `window.__TAURI__`, builds TrayIcon + Show/Hide/Quit) |
 | Tray on **remote** targets | shell `--tray true` (generic Show/Hide/Quit) |
 | Profile probing / waiting / systemd start | this wrapper |
-| Instance discovery for the home UI | this wrapper (`--home` scans the launcher's launch records and the well-known ports 30141/30142/20341, probes identity, and offers running instances as one-click suggestions — it never edits `instances.json` on its own) |
+| Instance discovery for the home UI | this wrapper (`--home` scans the machine's own listener table, probes identity on ports owned by pi-web-like processes, picks up base paths from the root redirect, and offers proven instances as one-click suggestions named port@workdir — it never edits `instances.json` on its own) |
 
 ## Options
 
