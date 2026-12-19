@@ -37,7 +37,7 @@ import { openMR } from "./mr";
 import { openWorkItem } from "./detail";
 import { RichBody } from "./rich";
 import { Btn, Empty, ErrBox, fmtTime, friendlyError, Ic, ICONS, Input, Section, Select, S, Spinner, StateBadge, Tag, Tabs, toast, useLocaleTick } from "./ui";
-import { REPO_KEY, SETTINGS_KEY, repoWsKey } from "./keys";
+import { CODE_KEY, REPO_KEY, SETTINGS_KEY, repoWsKey } from "./keys";
 import { cachedProviders, instanceTitle, loadConfig, readSelectedProvider } from "./store";
 
 export interface WorkspaceTarget {
@@ -110,7 +110,15 @@ type Tab = "overview" | "files" | "commits" | "branches" | "local" | "prs" | "di
 export function RepoWorkspaceContent() {
   useLocaleTick();
   const tgt = useTarget();
-  if (!tgt) return <div style={{ padding: 20 }}><Empty text={t("ch.repo.pickRepo")} /></div>;
+  if (!tgt)
+    return (
+      <div style={{ padding: 20, height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12 }}>
+        <Empty text={t("ch.repo.pickRepo")} />
+        {/* Dead-end guard: the workspace opens without a target when launched
+            directly from the toolbar; give it a way to reach the repo list. */}
+        <Btn primary onClick={() => openFloat(CODE_KEY)}>{t("ch.dock.code")}</Btn>
+      </div>
+    );
   return <WorkspaceBody key={`${tgt.provider}:${tgt.repo.id}`} target={tgt} />;
 }
 
