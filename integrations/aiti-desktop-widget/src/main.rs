@@ -22,7 +22,6 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, LogicalUnit, Manager, PhysicalPosition, PixelUnit, Url,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints,
@@ -523,6 +522,12 @@ fn main() {
     // Entry-point mode: the shell starts the launcher app.json names and shows
     // its UI. The shell tray is always on there: it is how the user gets back to
     // the launcher once the window has navigated to an instance.
+    // A second icon click / CLI launch must not flash the starting page:
+    // hand "show" to the live instance's single-instance slot instead.
+    if has_app && app_launch::show_existing_instance(&cfg.window.title) {
+        eprintln!("aiti-desktop-widget: pi-web is already open — brought it to the front");
+        return;
+    }
     let mut app_window: Option<app_launch::AppWindow> = None;
     if has_app {
         let prepared = app_launch::prepare(cfg.app.trim(), &app_launch::runtime_dirs());
