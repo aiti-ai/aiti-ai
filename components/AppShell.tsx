@@ -561,22 +561,6 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
   // also fire for tasks finishing in a non-active workspace whose ChatWindow
   // is not mounted. ChatWindow receives the audio callbacks as props.
   const { soundEnabled, onSoundToggle, playDoneSound, unlockAudio, holdAudio, soundEnabledRef } = useAudio();
-  const [quoteSelectionEnabled, setQuoteSelectionEnabled] = useState(false);
-  useEffect(() => {
-    try {
-      setQuoteSelectionEnabled(localStorage.getItem("pi-quote-selection-enabled") === "true");
-    } catch {
-      // Browser storage is best-effort.
-    }
-  }, []);
-  const handleQuoteSelectionChange = useCallback((enabled: boolean) => {
-    setQuoteSelectionEnabled(enabled);
-    try {
-      localStorage.setItem("pi-quote-selection-enabled", String(enabled));
-    } catch {
-      // Keep the current page usable when storage is unavailable.
-    }
-  }, []);
   const notifiedAttentionRequestIdsRef = useRef(new Set<string>());
   // Sessions that finished while the tab was out of sight (#1484): the browser
   // Notification fires for the selected session, which the sidebar's unread
@@ -6760,7 +6744,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onRevealFile={handleRevealFile}
               onFilesUploaded={handleExplorerRefresh}
               onOpenSubagent={handleOpenSubagentTab}
-              quoteSelectionEnabled={quoteSelectionEnabled}
               soundEnabled={soundEnabled}
               onSoundToggle={onSoundToggle}
               playDoneSound={playDoneSound}
@@ -7157,7 +7140,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 return next;
               })}
               modelsRefreshKey={modelsRefreshKey}
-              quoteSelectionEnabled={quoteSelectionEnabled}
               onOpenFile={handleOpenLinkedFile}
               onRevealFile={handleRevealFile}
               onOpenSubagent={handleOpenSubagentTab}
@@ -7214,8 +7196,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         sessionId={selectedSession?.id ?? null}
         initialSection={settingsSection}
         openAtHome={settingsOpenAtHome}
-        quoteSelectionEnabled={quoteSelectionEnabled}
-        onQuoteSelectionChange={handleQuoteSelectionChange}
         onClose={() => {
           setSettingsSection(null);
           setModelsRefreshKey((key) => key + 1);
