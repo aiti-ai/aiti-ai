@@ -94,12 +94,65 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   mkdirSync(dmgSource, { recursive: true });
   cpSync(appDir, join(dmgSource, "pi-web-desktop.app"), { recursive: true });
   symlinkSync("/Applications", join(dmgSource, "Applications"));
+  // Drag-to-install window background (2x retina of the 660x400 Finder window).
+  const bgSource = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
+  if (existsSync(bgSource)) {
+    mkdirSync(join(dmgSource, ".background"), { recursive: true });
+    cpSync(bgSource, join(dmgSource, ".background", "dmg-background.png"));
+  }
 
   const file = macosArtifactName({ version, arch, format });
   const outPath = join(outDir, file);
   rmSync(outPath, { force: true });
-  execFileSync("hdiutil", ["create", "-volname", "pi-web-desktop", "-srcfolder", dmgSource, "-ov", "-format", "UDZO", outPath], { stdio: "inherit" });
+  // A writable image first: Finder scripting lays out the window (background,
+  // icon positions) and writes the .DS_Store; only then compress to UDZO.
+  const writable = join(outDir, "dmg-writable.dmg");
+  rmSync(writable, { force: true });
+  execFileSync("hdiutil", ["create", "-size", "512m", "-fs", "HFS+J", "-volname", "pi-web-desktop", writable], { stdio: "inherit" });
+  const mount = join(outDir, "dmg-mount");
+  rmSync(mount, { recursive: true, force: true });
+  mkdirSync(mount, { recursive: true });
+  execFileSync("hdiutil", ["attach", writable, "-mountpoint", mount, "-nobrowse", "-quiet"], { stdio: "inherit" });
+  // Finder needs a moment before the window can be scripted reliably.
+  execFileSync("sleep", ["2"]);
+  try {
+    execFileSync(
+      "osascript",
+      [
+        "-e",
+        `tell application "Finder"
+  tell disk "pi-web-desktop"
+      open
+      set current view of container window to icon view
+      set toolbar visible of container window to false
+      set statusbar visible of container window to false
+      set the bounds of container window to {400, 100, 1060, 500}
+      set viewOptions to the icon view options of container window
+      set arrangement of viewOptions to not arranged
+      set icon size of viewOptions to 128
+      set background picture of viewOptions to file ".background:dmg-background.png"
+      set position of item "pi-web-desktop.app" of container window to {165, 200}
+      set position of item "Applications" of container window to {495, 200}
+      close
+      open
+      update without registering applications
+      delay 5
+      eject
+  end tell
+end tell`,
+      ],
+      { stdio: "inherit" },
+    );
+  } catch (e) {
+    log(`– finder layout skipped (osascript failed: ${String(e && e.message ? e.message : e).split("\n")[0]})`);
+  }
+  try {
+    execFileSync("hdiutil", ["detach", mount, "-force"], { stdio: "ignore" });
+  } catch {}
   rmSync(dmgSource, { recursive: true, force: true });
+  rmSync(mount, { recursive: true, force: true });
+  execFileSync("hdiutil", ["convert", writable, "-format", "UDZO", "-o", outPath], { stdio: "inherit" });
+  rmSync(writable, { force: true });
 
   if (env.MACOS_SIGN_IDENTITY && env.APPLE_ID && env.APPLE_TEAM_ID && env.APPLE_APP_PASSWORD) {
     execFileSync(
