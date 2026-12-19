@@ -51,7 +51,7 @@ export function shellVersionOf({ env = process.env, integrationsDir, run = spawn
 }
 
 /** Everything the server learns about the desktop that started it. */
-export function desktopIdentity({ launcherPath, repoRoot, integrationsDir = repoRoot && join(repoRoot, "integrations"), env = process.env, channel = env.PI_WEB_DESKTOP_CHANNEL || "stable", exists, run } = {}) {
+export function desktopIdentity({ launcherPath, repoRoot, integrationsDir = repoRoot && join(repoRoot, "integrations"), stateDir = null, env = process.env, channel = env.PI_WEB_DESKTOP_CHANNEL || "stable", exists, run } = {}) {
   const pkg = launcherPackage();
   return {
     version: pkg.version,
@@ -60,5 +60,9 @@ export function desktopIdentity({ launcherPath, repoRoot, integrationsDir = repo
     channel,
     minPiWeb: pkg.minPiWeb,
     minShell: pkg.minShell,
+    // The server may stage/apply desktop updates by running this launcher with
+    // fixed verbs, and reads the staged record from the launcher state dir.
+    launcherPath,
+    stateDir,
   };
 }

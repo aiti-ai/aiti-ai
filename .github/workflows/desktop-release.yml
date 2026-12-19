@@ -1,0 +1,347 @@
+# desktop-release.yml - pi-web-desktop packages, npm launcher and desktop.json.
+#
+# Thin by design: every package carries the Tauri shell + Node launcher, never
+# Node/Bun or the pi-web server. Signing is opt-in through secrets; without
+# them the artifacts are released unsigned (the packaging scripts say so).
+# No apt repository - Linux users get deb/rpm/AppImage files from the release.
+#
+# Trigger: push tag pi-web-desktop-vX.Y.Z (or workflow_dispatch; dry_run
+# defaults to true, which builds every platform without publishing).
+
+name: pi-web-desktop Release
+
+on:
+  push:
+    tags:
+      - "pi-web-desktop-v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build all platforms only (no GitHub/Gitee/npm publish)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pi-web-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LAUNCHER_DIR: integrations/pi-web-desktop
+  WIDGET_DIR: integrations/aiti-desktop-widget
+
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      dry_run: ${{ steps.ver.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - name: Tag and version sync
+        id: ver
+        env:
+          DRY_INPUT: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./$LAUNCHER_DIR/package.json').version")
+          DRY=false
+          if [ "$DRY_INPUT" = "true" ] || [ -z "$DRY_INPUT" ] && [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            DRY=true
+          fi
+          if [ "$DRY" = "false" ]; then
+            if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+              echo "::error::a publishing run needs a tag ref (got $GITHUB_REF_NAME); use dry_run=true on a branch"
+              exit 1
+            fi
+            if [ "$GITHUB_REF_NAME" != "pi-web-desktop-v$VERSION" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match launcher version $VERSION"
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: validate
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - name: Packaging tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm nsis zip
+      - name: Launcher and packaging tests
+        run: node --test "$LAUNCHER_DIR"/test/*.test.mjs
+
+  build-linux:
+    needs: [validate, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x64
+            appimagetool: appimagetool-x86_64.AppImage
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            appimagetool: appimagetool-aarch64.AppImage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - name: Tauri and packaging deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf rpm nsis zip
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          workspaces: "${{ env.WIDGET_DIR }} -> target"
+      - name: Build the shell
+        run: cargo build --release --manifest-path "$WIDGET_DIR/Cargo.toml"
+      - name: Fetch appimagetool
+        run: |
+          set -euo pipefail
+          curl -fL -o /tmp/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/${{ matrix.appimagetool }}"
+          chmod +x /tmp/appimagetool
+      - name: Package Linux formats
+        env:
+          APPIMAGETOOL: /tmp/appimagetool
+        run: |
+          set -euo pipefail
+          node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
+            --formats deb,rpm,appimage,tar.gz,zip \
+            --manifest="$LAUNCHER_DIR/dist-desktop/desktop-linux-${{ matrix.arch }}.json" \
+            --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            --channel stable
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: |
+            integrations/pi-web-desktop/dist-desktop/*.deb
+            integrations/pi-web-desktop/dist-desktop/*.rpm
+            integrations/pi-web-desktop/dist-desktop/*.AppImage
+            integrations/pi-web-desktop/dist-desktop/*.tar.gz
+            integrations/pi-web-desktop/dist-desktop/*.zip
+            integrations/pi-web-desktop/dist-desktop/desktop-*.json
+          if-no-files-found: error
+
+  build-windows:
+    needs: [validate, test]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          workspaces: "${{ env.WIDGET_DIR }} -> target"
+      - name: NSIS
+        run: choco install nsis -y --no-progress
+      - name: Build the shell
+        run: cargo build --release --manifest-path "$env:WIDGET_DIR/Cargo.toml"
+      - name: Package NSIS installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
+            --platform win32 --formats nsis \
+            --manifest="$LAUNCHER_DIR/dist-desktop/desktop-win32-x64.json" \
+            --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            --channel stable
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: desktop-windows-x64
+          path: |
+            integrations/pi-web-desktop/dist-desktop/*-setup.exe
+            integrations/pi-web-desktop/dist-desktop/desktop-*.json
+          if-no-files-found: error
+
+  build-macos:
+    needs: [validate, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            arch: x64
+          - os: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          workspaces: "${{ env.WIDGET_DIR }} -> target"
+      - name: Build the shell
+        run: cargo build --release --manifest-path "$WIDGET_DIR/Cargo.toml"
+      # Signing/notarization stay opt-in until a Developer ID certificate exists:
+      # the packaging script ad-hoc signs and labels the dmg unsigned otherwise.
+      - name: Package dmg
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
+            --platform darwin --formats dmg --arch "${{ matrix.arch }}" \
+            --manifest="$LAUNCHER_DIR/dist-desktop/desktop-darwin-${{ matrix.arch }}.json" \
+            --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+            --channel stable
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          path: |
+            integrations/pi-web-desktop/dist-desktop/*.dmg
+            integrations/pi-web-desktop/dist-desktop/desktop-*.json
+          if-no-files-found: error
+
+  build-npm:
+    needs: [validate, test]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - name: Pack the launcher
+        run: node "$LAUNCHER_DIR/packaging/build-desktop.mjs" --formats npm
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: desktop-npm
+          path: integrations/pi-web-desktop/dist-desktop/*.tgz
+          if-no-files-found: error
+
+  release:
+    needs: [validate, build-linux, build-windows, build-macos, build-npm]
+    if: ${{ needs.validate.outputs.dry_run == 'false' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # GitHub Release create/upload
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - name: Merge desktop.json
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const out = { channels: {} };
+          for (const name of fs.readdirSync('dist').filter((n) => /^desktop-.*\.json$/.test(n))) {
+            const manifest = JSON.parse(fs.readFileSync(path.join('dist', name), 'utf8'));
+            for (const [channel, entry] of Object.entries(manifest.channels || {})) {
+              const current = out.channels[channel] || {};
+              out.channels[channel] = {
+                ...current,
+                ...entry,
+                assets: { ...(current.assets || {}), ...(entry.assets || {}) },
+              };
+            }
+            if (!out.notesUrl && manifest.notesUrl) out.notesUrl = manifest.notesUrl;
+            fs.rmSync(path.join('dist', name));
+          }
+          fs.writeFileSync('dist/desktop.json', JSON.stringify(out, null, 2) + '\n');
+          NODE
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          rm -f checksums.txt
+          sha256sum * > checksums.txt
+          cat checksums.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          NOTES="pi-web-desktop ${VERSION}
+
+          Thin desktop packages for Linux/Windows/macOS (shell + Node launcher; Node.js 18+ is required at runtime and pi-web is installed or attached on first run). npm: @aiti-ai/pi-web-desktop. Unsigned builds are marked in the artifact names."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "pi-web-desktop ${VERSION}" --notes "$NOTES"
+          else
+            gh release create "$TAG" --title "pi-web-desktop ${VERSION}" --notes "$NOTES"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+
+  gitee:
+    needs: [validate, release]
+    if: ${{ needs.validate.outputs.dry_run == 'false' }}
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - name: Mirror to Gitee
+        env:
+          AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/publish-gitee-mirror.mjs --tag "$GITHUB_REF_NAME"
+
+  npm:
+    needs: [validate, release]
+    if: ${{ needs.validate.outputs.dry_run == 'false' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Publish @aiti-ai/pi-web-desktop
+        working-directory: integrations/pi-web-desktop
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "@aiti-ai/pi-web-desktop@$VERSION" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "@aiti-ai/pi-web-desktop@$VERSION already published - skipping"
+            exit 0
+          fi
+          npm pack --dry-run
+          npm publish --access public --provenance

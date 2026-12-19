@@ -49,6 +49,10 @@ export function serverEnvironment(base = process.env, { runtime = null, nodeBin 
     env.PI_WEB_DESKTOP_INSTALL = desktop.installMode;
     env.PI_WEB_DESKTOP_CHANNEL = desktop.channel;
     if (desktop.minPiWeb) env.PI_WEB_DESKTOP_MIN_PIWEB = desktop.minPiWeb;
+    // Fixed-verb update control: the host runs this launcher for stage/apply
+    // and reads the staged record from the state dir; never a free-form command.
+    if (desktop.launcherPath) env.PI_WEB_DESKTOP_LAUNCHER = desktop.launcherPath;
+    if (desktop.stateDir) env.PI_WEB_DESKTOP_STATE_DIR = desktop.stateDir;
   }
   return env;
 }
