@@ -22,7 +22,7 @@
     "piWeb": ">=0.22.0"
   },
   "optionalDependencies": {
-    "@aiti-ai/aiti-desktop-widget": "^0.3.1"
+    "@aiti-ai/aiti-desktop-widget": "^0.4.1"
   },
   "engines": {
     "node": ">=18"
