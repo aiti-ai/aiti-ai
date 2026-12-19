@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, LogicalUnit, Manager, PhysicalPosition, PixelUnit, Url,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints,
@@ -106,12 +107,18 @@ struct Config {
     state_file: String,
     /// app.json: run the launcher it names and show its UI (entry-point mode).
     app: String,
+    /// The launcher UI's URL when the launcher runs OUTSIDE the app-launch flow
+    /// (it spawned this shell instead of the other way around): stdin navigates
+    /// to an instance then re-inject the way-back-to-launcher button.
+    #[serde(default)]
+    launcher_url: String,
     window: WindowCfg,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
+            launcher_url: String::new(),
             schema: 1,
             url: String::new(),
             html: String::new(),
@@ -211,6 +218,7 @@ fn apply_cli(cfg: &mut Config, key: &str, value: &str) {
     let win = &mut cfg.window;
     match key {
         "url" => cfg.url = value.to_string(),
+        "launcher-url" => cfg.launcher_url = value.to_string(),
         "html" => cfg.html = value.to_string(),
         "root" => cfg.root = value.to_string(),
         "title" => win.title = value.to_string(),
@@ -466,9 +474,30 @@ fn main() {
             cfg.schema
         );
     }
-    let has_app = !cfg.app.trim().is_empty();
+    let mut has_app = !cfg.app.trim().is_empty();
+    // No entry given: a shell installed next to an app.json (the deb's
+    // /usr/bin/pi-web-desktop symlink → ../lib/pi-web-desktop/aiti-desktop-widget)
+    // runs that app — the command-line entry point equals the app icon.
+    if !has_app && cfg.url.trim().is_empty() && cfg.html.trim().is_empty() {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join("app.json");
+                if candidate.exists() {
+                    cfg.app = candidate.to_string_lossy().to_string();
+                    has_app = true;
+                }
+            }
+        }
+    }
     let has_url = !cfg.url.trim().is_empty();
     let has_html = !cfg.html.trim().is_empty();
+    let has_launcher_url = !cfg.launcher_url.trim().is_empty();
+    if has_launcher_url && has_app {
+        die("--launcher-url pairs with --url, not with --app");
+    }
+    if has_launcher_url && !has_url {
+        die("--launcher-url needs --url (the launcher UI to load)");
+    }
     if has_app && (has_url || has_html) {
         die("--app is exclusive with --url and --html");
     }
@@ -651,6 +680,7 @@ fn run(
     // The launcher child handle for the exit hook (the setup closure consumes
     // the AppWindow itself).
     let exit_child = app_window.as_ref().map(|app| app.child.clone());
+    let exit_hook_child = exit_child.clone();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
@@ -797,7 +827,19 @@ fn run(
                 cfg.close_to_tray,
                 launcher_child,
             );
-            start_stdin(window, allow_remote, !win.resizable, win.width, win.height);
+            let stdin_launcher_url = if exit_child.is_none() && !cfg.launcher_url.trim().is_empty() {
+                Some(cfg.launcher_url.trim().to_string())
+            } else {
+                None
+            };
+            start_stdin(
+                window,
+                allow_remote,
+                !win.resizable,
+                win.width,
+                win.height,
+                stdin_launcher_url,
+            );
             Ok(())
         })
         .build(context)
@@ -807,7 +849,7 @@ fn run(
     // whatever way the shell goes down, its launcher must not survive orphaned
     // (an orphaned --home keeps the single-instance slot, and the next icon
     // click hands "show" to a ghost — nothing ever shows).
-    if let Some(child) = exit_child {
+    if let Some(child) = exit_hook_child {
         app.run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
                 app_launch::kill_launcher(&child);
@@ -971,7 +1013,9 @@ fn start_stdin(
     size_locked: bool,
     width: f64,
     height: f64,
+    launcher_url: Option<String>,
 ) {
+    let nav_generation = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     std::thread::spawn(move || {
         let stdin = std::io::stdin();
         for line in stdin.lock().lines() {
@@ -995,8 +1039,33 @@ fn start_stdin(
                     };
                     match allowed_url(raw, allow_remote) {
                         Ok(url) => {
-                            if let Err(e) = window.navigate(url) {
+                            if let Err(e) = window.navigate(url.clone()) {
                                 eprintln!("aiti-desktop-widget: navigate failed: {e}");
+                                continue;
+                            }
+                            // Away from the launcher UI: leave a way back on the
+                            // page (same idea as the app-launch flow's injection).
+                            if let Some(home) = &launcher_url {
+                                let home = home.clone();
+                                if home != url.as_str() {
+                                    let retry_window = window.clone();
+                                    let retry_generation = nav_generation.clone();
+                                    let retry_home = home.clone();
+                                    let my_generation =
+                                        retry_generation.fetch_add(1, Ordering::SeqCst) + 1;
+                                    std::thread::spawn(move || {
+                                        for delay in [800u64, 1200, 2500, 4000] {
+                                            std::thread::sleep(std::time::Duration::from_millis(delay));
+                                            if retry_generation.load(Ordering::SeqCst)
+                                                != my_generation
+                                            {
+                                                return;
+                                            }
+                                            let _ =
+                                                retry_window.eval(&crate::app_launch::home_button_script(&retry_home));
+                                        }
+                                    });
+                                }
                             }
                         }
                         Err(e) => eprintln!("aiti-desktop-widget: {e}"),

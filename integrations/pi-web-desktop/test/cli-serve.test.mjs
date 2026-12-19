@@ -71,12 +71,21 @@ test("--home is one window per title: a second run hands off and exits 0", async
   const dir = mkdtempSync(join(tmpdir(), "pi-web-home-"));
   const previous = process.env.PI_WEB_DESKTOP_STATE_DIR;
   process.env.PI_WEB_DESKTOP_STATE_DIR = dir;
+  const previousShell = process.env.PI_WEB_DESKTOP_UNDER_SHELL;
+  process.env.PI_WEB_DESKTOP_UNDER_SHELL = "1";
   t.after(() => {
     if (previous === undefined) delete process.env.PI_WEB_DESKTOP_STATE_DIR;
     else process.env.PI_WEB_DESKTOP_STATE_DIR = previous;
+    if (previousShell === undefined) delete process.env.PI_WEB_DESKTOP_UNDER_SHELL;
+    else process.env.PI_WEB_DESKTOP_UNDER_SHELL = previousShell;
   });
   const bin = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "pi-web-desktop.mjs");
-  const first = spawn(process.execPath, [bin, "--home"], { stdio: ["ignore", "pipe", "pipe"] });
+  // The env marker says "spawned by the shell": bare runs would detach the
+  // shell instead of serving the home UI.
+  const first = spawn(process.execPath, [bin, "--home"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PI_WEB_DESKTOP_UNDER_SHELL: "1" },
+  });
   const lines = [];
   const seen = new Promise((resolve) => {
     createInterface({ input: first.stdout }).on("line", (line) => {
