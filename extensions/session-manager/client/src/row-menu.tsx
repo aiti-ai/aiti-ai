@@ -21,7 +21,7 @@ import { refreshSessions, applySessionNameLocal } from "./store";
 import { showRelatedDocs } from "./related-docs";
 import { openExportDialog } from "./export-dialog";
 import { showToast } from "./toast";
-import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
+import { isTuiOwnedAutoNameError } from "./session-owner.pure";
 import { sessionReferenceToken } from "./sidebar/session-ref.ts";
 
 /** Topic-item icon → menu ReactNode: "{ svg }" (inner markup of a 24×24 line
@@ -193,36 +193,19 @@ export function isAutoNameBusy(sessionId: string): boolean {
   return autoNameBusy.has(sessionId);
 }
 
-/** Whether the TUI attach bridge owns the session file — only then auto-name degrades to
- *  a manual rename. `/api/sessions/<id>/state` answers `bridged: true` for EVERY live
- *  wrapper, provider-owned spawn wrappers included, and those are named fine without a
- *  local runtime (lib/session-auto-name). See session-owner.pure.ts; a failed probe is
- *  treated as not-TUI (the server-side 409 still degrades). */
-async function sessionIsTuiOwned(sessionId: string): Promise<boolean> {
-  try {
-    const r = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/state`));
-    const d = await r.json().catch(() => ({}));
-    return isTuiOwnedState(d);
-  } catch {
-    return false;
-  }
-}
-
-/** pi-web core auto-name 端点（归档/外部会话不适用）；成功后 refreshSessions 全局刷新。 */
+/** pi-web core auto-name endpoint (not applicable to archived/external sessions); a
+ *  success refreshes the session list. Running sessions (TUI-bridged included) use it
+ *  too: the host snapshots the live transcript and writes the name back through the
+ *  runtime / RPC. */
 export async function runAutoNameSession(sess: any) {
   if (!sess?.id || autoNameBusy.has(sess.id)) return;
-  if (await sessionIsTuiOwned(sess.id)) {
-    // TUI-owned → explain and skip (the menu onClick already degraded to a rename; this
-    // is the direct-call fallback)
-    showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
-    return;
-  }
   autoNameBusy.add(sess.id);
   try {
     const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/auto-name`), { method: "POST" });
     const d = await res.json().catch(() => ({}));
     if (isTuiOwnedAutoNameError(res.ok, d)) {
-      // Race window: the bridge claimed the file after the probe — same degrade message.
+      // The terminal owns the file but its bridge could not be reached: degrade to a
+      // manual rename with the same explanation.
       showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
       return;
     }
@@ -324,23 +307,17 @@ export function buildLivePiRowMenuItems(opts: {
   // reference & share → timeline → tags / archive (pushCommonRowItems).
   pushPinItem(items, opts.pin);
   items.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: startRename });
+  // Auto-name also works while the session runs: the host snapshots the live
+  // transcript and calls our own invokeAI chain, then writes the name back
+  // through the runtime / handle (no second runtime is started).
+  items.push({
+    key: "autoname", icon: <SIc name="sparkles" size={13} />, label: t("sm.autoName") ?? "生成名字",
+    disabled: opts.autoNameBusy ?? isAutoNameBusy(sess.id),
+    onClick: () => {
+      if (opts.runAutoName) opts.runAutoName(); else void runAutoNameSession(sess);
+    },
+  });
   if (!running) {
-    items.push({
-      key: "autoname", icon: <SIc name="sparkles" size={13} />, label: t("sm.autoName") ?? "生成名字",
-      disabled: opts.autoNameBusy ?? isAutoNameBusy(sess.id),
-      onClick: () => {
-        void (async () => {
-          // TUI-owned → degrade to a manual rename (inline rename seeded with the default
-          // name / first message) and toast why; otherwise generate through the model.
-          if (await sessionIsTuiOwned(sess.id)) {
-            showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
-            startRename();
-            return;
-          }
-          if (opts.runAutoName) opts.runAutoName(); else void runAutoNameSession(sess);
-        })();
-      },
-    });
     items.push({ key: "move", icon: <SIc name="folder" size={13} />, label: t("sm.move") ?? "移动到…", onClick: onMove });
     items.push(MENU_SEP);
     // "Start in process": only on cold pi sessions that were last hosted

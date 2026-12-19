@@ -36,7 +36,7 @@ import { showRelatedDocs } from "./related-docs";
 // Session-row "⋮" menu shared pieces (MenuItem / trigger / host / full menu for running pi sessions) — same source as SidebarDock rows
 import { RowMenu, closeRowMenu, isRowMenuOpen, openRowMenu, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
 import { showToast } from "./toast";
-import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
+import { isTuiOwnedAutoNameError } from "./session-owner.pure";
 import { keepInAllSessions } from "./sessions-panel.pure";
 // Session → portable JSON export dialog (shared by viewers, row menus and the sidebar dock)
 import { openExportDialog } from "./export-dialog";
@@ -1504,24 +1504,12 @@ export function SessionsPanel(props: any) {
   const doAutoName = async (sess: any) => {
     const key = "auto:" + sess.id;
     if (isBusy(key)) return;
-    // TUI attach bridge owns the file → degrade to a manual rename (the menu onClick
-    // already probes; this is the direct-call fallback). `bridged: true` alone also
-    // covers provider-owned spawn wrappers, which ARE nameable — see
-    // session-owner.pure.ts.
-    try {
-      const pr = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/state`));
-      const pd = await pr.json().catch(() => ({}));
-      if (isTuiOwnedState(pd)) {
-        showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
-        startRename(sess);
-        return;
-      }
-    } catch { /* probe failure → normal flow (the server 409 below still degrades) */ }
     markBusy(key);
     try {
       const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/auto-name`), { method: "POST" });
       const d = await res.json().catch(() => ({}));
       if (isTuiOwnedAutoNameError(res.ok, d)) {
+        // Terminal-owned file with an unreachable bridge: degrade to a manual rename.
         showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
         startRename(sess);
         return;

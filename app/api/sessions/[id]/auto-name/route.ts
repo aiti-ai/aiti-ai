@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { generateSessionTitle } from "@/lib/session-title";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { attachIfBridged } from "@/lib/session";
 import { invalidateSessionListCache, resolveSessionPath } from "@/lib/session-reader";
 import { errorMessage, httpErrorStatus } from "@/lib/errors";
-import { autoNameProviderOwned, findSessionFileOwner } from "@/lib/session-auto-name";
+import { autoNameProviderOwned, findSessionFileOwner, generateTitleForLiveSession } from "@/lib/session-auto-name";
 import { SESSION_BRIDGED_CODE, TUI_ATTACH_BACKEND } from "@/lib/session-owner";
 
 export async function POST(
@@ -37,11 +36,19 @@ export async function POST(
     // naming request must not pull a subprocess up just to be named.
     const owner = await findSessionFileOwner(filePath);
     if (owner) {
-      // The TUI-bridge attach backend keeps its 409: the frontend detects bridged
-      // sessions up front and downgrades to manual rename (sm.autoNameBridged).
-      if (owner.type === TUI_ATTACH_BACKEND) return bridgedConflict();
-      const result = await autoNameProviderOwned(id, filePath);
-      return NextResponse.json({ title: result.title, usage: result.usage ?? null });
+      // Every provider-owned file is named without a local runtime: read through
+      // the live handle (or the file), one-shot invokeAI, write through the handle
+      // RPC. The TUI attach backend is included: its bridge protocol carries
+      // get_messages / set_session_name and the pi process stays the sole writer.
+      // Only an unreachable bridge keeps the 409 (frontend degrades to a rename).
+      const isTui = owner.type === TUI_ATTACH_BACKEND;
+      try {
+        const result = await autoNameProviderOwned(id, filePath, undefined, { requireLiveWrite: isTui });
+        return NextResponse.json({ title: result.title, usage: result.usage ?? null });
+      } catch (e) {
+        if (isTui && (e as { status?: number }).status === 409) return bridgedConflict();
+        throw e;
+      }
     }
 
     // Detect bridge occupation for non-owned files (same as agent/[id] POST): a
@@ -74,7 +81,9 @@ export async function POST(
     // globalThis keeps wrappers alive across dev hot reloads; older instances
     // may predate waitUntilReady(), but those have already completed startup.
     await session.waitUntilReady?.();
-    const result = await generateSessionTitle(session.inner as unknown as AgentSession);
+    // Running session: snapshot its live transcript and name it through our own
+    // invokeAI chain, then write back through the runtime (setSessionName).
+    const result = await generateTitleForLiveSession(id, session.inner as unknown as AgentSession);
 
     if (!session.isAlive()) {
       return NextResponse.json(

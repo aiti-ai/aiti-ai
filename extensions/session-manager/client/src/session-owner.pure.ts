@@ -7,8 +7,9 @@
  * the core's own provider-owned spawn wrappers (`backendSource:
  * "aiti-pi-agent/spawn"`) included. Those sessions are named fine by
  * `POST /auto-name` (the provider-owned path needs no local runtime and writes
- * through the live handle), so only the TUI attach backend may degrade to a
- * manual rename — it holds the file behind the single-writer gate.
+ * through the live handle), and the TUI attach backend is named the same way
+ * through its bridge handle (get_messages / set_session_name) — only an
+ * unreachable bridge degrades to a manual rename.
  *
  * Host-side twin: lib/session-owner.ts (extensions cannot import host lib) — keep
  * both in sync.
@@ -35,7 +36,8 @@ export interface SessionStateProbe {
  *
  * `bridged: true` alone is not enough (see the module header). An unknown backend
  * (older host without `backendSource`) keeps the conservative answer — the
- * auto-name route would 409 anyway.
+ * auto-name route's bridge fallback answers 409 anyway. Diagnostic probe:
+ * auto-name now attempts the TUI bridge first, so this is not a gate.
  */
 export function isTuiOwnedState(probe: SessionStateProbe | null | undefined): boolean {
   if (!probe) return false;
