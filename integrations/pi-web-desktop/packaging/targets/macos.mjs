@@ -16,7 +16,7 @@ const PKG = dirname(fileURLToPath(import.meta.url));
 
 export const MACOS_FORMATS = ["dmg"];
 
-const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "app.json", "fallback.html"];
+const LAUNCHER_FILES = ["bin", "src", "package.json", "README.md", "README.zh-CN.md", "app.json", "fallback.html"];
 
 export function macosArtifactName({ version, arch, format }) {
   if (format !== "dmg") throw new Error(`unknown macOS format "${format}"`);
