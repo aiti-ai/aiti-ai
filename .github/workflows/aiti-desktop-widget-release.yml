@@ -299,3 +299,121 @@ jobs:
           fi
           npm pack --dry-run
           npm publish --access public --provenance
+
+  publish-platform-packages:
+    # Platform packages (the esbuild/bun distribution model): the main launcher's
+    # optionalDependencies (a ^ range) install exactly this platform's binary.
+    # Published on `next` together with the launcher; promotion to latest happens
+    # after release validation. The windows binaries of EVEN patch tags are
+    # signed via SignPath Foundation (see sign-windows) before packaging —
+    # odd patch tags ship unsigned by convention.
+    needs: [validate, release]
+    if: ${{ inputs.dry_run != true }}
+    permissions:
+      id-token: write # npm provenance
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: desktop-widget-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Build platform packages
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_REF#aiti-desktop-widget-v}"
+          for asset in dist/aiti-desktop-widget-*; do
+            base=$(basename "$asset")
+            case "$base" in
+              *linux-x64)     p=linux;  a=x64 ;;
+              *linux-arm64)   p=linux;  a=arm64 ;;
+              *darwin-x64)    p=darwin; a=x64 ;;
+              *darwin-arm64)  p=darwin; a=arm64 ;;
+              *win32-x64.exe) p=win32;  a=x64 ;;
+              *win32-arm64.exe) p=win32; a=arm64 ;;
+              *) echo "skip unknown asset $base"; continue ;;
+            esac
+            node "integrations/aiti-desktop-widget/scripts/build-platform-package.mjs" \
+              --asset "$asset" --platform "$p" --arch "$a" --version "$VERSION" \
+              --out "npm-platform/$p-$a"
+          done
+      - name: Publish platform packages (next)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          for dir in npm-platform/*/; do
+            (cd "$dir" && npm publish --access public --provenance --tag next)
+          done
+
+  sign-windows:
+    # SignPath Foundation signing for the windows binaries — EVEN patch tags
+    # only (odd patch tags ship unsigned by convention; the free plan signs via
+    # the SignPath cloud with a human approval step per release, and requires
+    # the build to run on GitHub Actions as a Trusted Build System).
+    needs: [validate, release]
+    if: ${{ inputs.dry_run != true && secrets.SIGNPATH_API_TOKEN != '' }}
+    environment: signpath-approval # waits for a manual approval on even tags
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          pattern: desktop-widget-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22
+      - name: Parse version parity
+        id: parity
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PATCH="${TAG_REF##*.*.}"
+          echo "even=$([ $((PATCH % 2)) -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Submit signing requests (SignPath Foundation)
+        if: steps.parity.outputs.even == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-url: "https://signpath.io/api/v1"
+          api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
+          organization-id: "${{ secrets.SIGNPATH_ORGANIZATION_ID }}"
+          signing-policy-slug: "test-signing"
+          project-slug: "aiti-desktop-widget"
+          artifact-configuration-file: "integrations/aiti-desktop-widget/signpath/artifact-configuration.xml"
+          files-submitter: |
+            return {
+              "aiti-desktop-widget-win32-x64.exe": "aiti-desktop-widget-win32-x64.exe",
+              "aiti-desktop-widget-win32-arm64.exe": "aiti-desktop-widget-win32-arm64.exe"
+            }
+      - name: Replace assets with signed binaries
+        if: steps.parity.outputs.even == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG_REF" dist/aiti-desktop-widget-win32-*.exe --clobber
+      - name: Refresh checksums
+        if: steps.parity.outputs.even == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum aiti-desktop-widget-* > checksums.txt
+          gh release upload "$TAG_REF" checksums.txt --clobber

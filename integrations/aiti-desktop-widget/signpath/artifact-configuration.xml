@@ -1,0 +1,21 @@
+<!-- SignPath artifact configuration for the aiti-desktop-widget windows binaries.
+     Skeleton: adjust operation/policy names after the SignPath Foundation
+     project is provisioned (their templates take precedence over this file).
+     Referenced by aiti-desktop-widget-release.yml (submit-signing-request). -->
+<artifact-configuration>
+  <pipelines>
+    <pipeline>
+      <sign>
+        <operation name="sign-aiti-desktop-widget" />
+        <input-files>
+          <file source="aiti-desktop-widget-win32-x64.exe" />
+          <file source="aiti-desktop-widget-win32-arm64.exe" />
+        </input-files>
+        <output-files>
+          <file relative-path="aiti-desktop-widget-win32-x64.exe" source="aiti-desktop-widget-win32-x64.exe" />
+          <file relative-path="aiti-desktop-widget-win32-arm64.exe" source="aiti-desktop-widget-win32-arm64.exe" />
+        </output-files>
+      </sign>
+    </pipeline>
+  </pipelines>
+</artifact-configuration>

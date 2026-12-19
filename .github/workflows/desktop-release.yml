@@ -109,12 +109,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf rpm nsis zip
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
-        with:
-          workspaces: "${{ env.WIDGET_DIR }} -> target"
-      - name: Build the shell
-        run: cargo build --release --manifest-path "$WIDGET_DIR/Cargo.toml"
+      - name: Fetch the shell (npm, latest published platform package)
+        run: |
+          set -euo pipefail
+          mkdir -p "$WIDGET_DIR/target/release"
+          cd "$(mktemp -d)"
+          npm pack "@aiti-ai/aiti-desktop-widget-linux-${{ matrix.arch }}@latest"
+          TARBALL=$(ls *.tgz | head -1)
+          tar xzf "$TARBALL"
+          cp package/aiti-desktop-widget "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget"
       - name: Fetch appimagetool
         run: |
           set -euo pipefail
@@ -145,7 +148,13 @@ jobs:
 
   build-windows:
     needs: [validate, test]
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+          - arch: arm64
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4.4.0
         with:
@@ -153,26 +162,36 @@ jobs:
       - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
-        with:
-          workspaces: "${{ env.WIDGET_DIR }} -> target"
       - name: NSIS
-        run: choco install nsis -y --no-progress
-      - name: Build the shell
-        run: cargo build --release --manifest-path "$env:WIDGET_DIR/Cargo.toml"
-      - name: Package NSIS installer
-        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis
+      - name: Fetch the shells (npm, latest published platform packages)
         run: |
           set -euo pipefail
-          node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
-            --platform win32 --formats nsis \
-            --manifest="$LAUNCHER_DIR/dist-desktop/desktop-win32-x64.json" \
-            --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
-            --channel stable
+          mkdir -p "$WIDGET_DIR/target/release"
+          cd "$(mktemp -d)"
+          for arch in x64 arm64; do
+            npm pack "@aiti-ai/aiti-desktop-widget-win32-$arch@latest"
+            tar xzf *.tgz
+            cp package/aiti-desktop-widget.exe \
+              "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget.exe"
+            mv "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget.exe" \
+              "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget-win32-$arch.exe"
+            rm -f *.tgz && rm -rf package
+          done
+      - name: Package NSIS installers
+        run: |
+          set -euo pipefail
+          for arch in x64 arm64; do
+            node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
+              --platform win32 --arch "$arch" --formats nsis \
+              --shell-bin "$WIDGET_DIR/target/release/aiti-desktop-widget-win32-$arch.exe" \
+              --manifest="$LAUNCHER_DIR/dist-desktop/desktop-win32-$arch.json" \
+              --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
+              --channel stable
+          done
       - uses: actions/upload-artifact@v4.6.2
         with:
-          name: desktop-windows-x64
+          name: desktop-windows
           path: |
             integrations/pi-web-desktop/dist-desktop/*-setup.exe
             integrations/pi-web-desktop/dist-desktop/desktop-*.json
@@ -196,12 +215,14 @@ jobs:
       - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
-        with:
-          workspaces: "${{ env.WIDGET_DIR }} -> target"
-      - name: Build the shell
-        run: cargo build --release --manifest-path "$WIDGET_DIR/Cargo.toml"
+      - name: Fetch the shell (npm, latest published platform package)
+        run: |
+          set -euo pipefail
+          mkdir -p "$WIDGET_DIR/target/release"
+          cd "$(mktemp -d)"
+          npm pack "@aiti-ai/aiti-desktop-widget-darwin-${{ matrix.arch }}@latest"
+          tar xzf *.tgz
+          cp package/aiti-desktop-widget "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget"
       # Signing/notarization stay opt-in until a Developer ID certificate exists:
       # the packaging script ad-hoc signs and labels the dmg unsigned otherwise.
       - name: Package dmg
