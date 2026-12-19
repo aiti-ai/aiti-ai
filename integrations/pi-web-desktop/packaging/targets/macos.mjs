@@ -186,10 +186,6 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   const actualMount = mount;
   cpSync(appDir, join(actualMount, "pi-web-desktop.app"), { recursive: true });
   symlinkSync("/Applications", join(actualMount, "Applications"));
-  if (existsSync(bgSource)) {
-    mkdirSync(join(actualMount, ".background"), { recursive: true });
-    cpSync(bgSource, join(actualMount, ".background", "dmg-background.png"));
-  }
   cpSync(join(dmgSource, "README.html"), join(actualMount, "README.html"));
   // The background picture lives INSIDE the .app payload: a root-level folder
   // would show up for users who display hidden files in Finder.
