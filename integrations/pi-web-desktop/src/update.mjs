@@ -223,7 +223,7 @@ export function applyUpdate({ record, installMode, log = console.log }) {
         ? ["install", "-g", "--trust", `@aiti-ai/pi-web-desktop@${record.version}`]
         : ["install", "-g", `@aiti-ai/pi-web-desktop@${record.version}`];
     log(`running ${manager} ${args.join(" ")}`);
-    const result = spawnSync(manager, args, { stdio: "inherit" });
+    const result = spawnSync(manager, args, { stdio: "inherit", windowsHide: true });
     return result.status ?? 1;
   }
   const guides = {

@@ -286,7 +286,7 @@ async function startService(profile) {
 
 function spawnSyncAsync(cmd, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "ignore" });
+    const child = spawn(cmd, args, { stdio: "ignore", windowsHide: true });
     child.on("error", reject);
     child.on("exit", (code, signal) => resolve({ status: code ?? (signal ? 1 : 0) }));
   });
