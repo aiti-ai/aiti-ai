@@ -189,3 +189,14 @@ export function getBridgeRunningIds(): string[] {
   }
   return [...ids];
 }
+
+/** Session ids whose owning TUI process is still alive per the bridge registry — regardless of
+ *  mid-turn. getBridgeRunningIds only reports sessions actively running a turn (watcher frames:
+ *  agent_end removes the id), but an idle TUI still owns its JSONL — the next turn appends to it
+ *  (or recreates the file after a delete). Disk-mutation guards (archive/move) consume this via
+ *  core.getHostedAgentSessionIds so an open TUI session is never treated as idle disk data.
+ *  2026-12-19 incident: archiving an idle bridged TUI session deleted the file under the live
+ *  pi process; the next turn recreated a headerless tail invisible to session discovery. */
+export function getBridgeOwnedSessionIds(): string[] {
+  return readRegistryRows().map((row) => row.sessionId).filter(Boolean);
+}
