@@ -113,6 +113,12 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   rmSync(mount, { recursive: true, force: true });
   mkdirSync(mount, { recursive: true });
   execFileSync("hdiutil", ["attach", writable, "-mountpoint", mount, "-nobrowse", "-quiet"], { stdio: "inherit" });
+  cpSync(appDir, join(mount, "pi-web-desktop.app"), { recursive: true });
+  symlinkSync("/Applications", join(mount, "Applications"));
+  if (existsSync(bgSource)) {
+    mkdirSync(join(mount, ".background"), { recursive: true });
+    cpSync(bgSource, join(mount, ".background", "dmg-background.png"));
+  }
   // Finder needs a moment before the window can be scripted reliably.
   execFileSync("sleep", ["2"]);
   try {
