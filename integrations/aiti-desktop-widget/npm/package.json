@@ -1,7 +1,7 @@
 {
   "name": "@aiti-ai/aiti-desktop-widget",
-  "version": "0.3.1",
-  "description": "Cross-platform frameless desktop widget shell — native binary fetched on first run with justget multi-source racing",
+  "version": "0.4.1",
+  "description": "Cross-platform frameless desktop widget shell — platform binaries ship as optional npm dependencies (esbuild style), release-download fallback kept",
   "type": "module",
   "bin": {
     "aiti-desktop-widget": "bin/aiti-desktop-widget.mjs"
@@ -20,6 +20,14 @@
   },
   "dependencies": {
     "justget": "^0.2.4"
+  },
+  "optionalDependencies": {
+    "@aiti-ai/aiti-desktop-widget-linux-x64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-linux-arm64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-darwin-x64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-darwin-arm64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-win32-x64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-win32-arm64": "^0.4.1"
   },
   "aitiDisableAutoPublish": true,
   "license": "MIT",

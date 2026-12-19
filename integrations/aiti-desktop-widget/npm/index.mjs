@@ -61,6 +61,30 @@ export function cacheRoot() {
 }
 
 /** Cached executable path (does not download; respects AITI_DESKTOP_WIDGET_BIN). */
+/** The npm platform package (`@aiti-ai/aiti-desktop-widget-<platformKey>`)
+ * that carries this platform's binary, or null. */
+export function platformPackage(platform = process.platform, arch = process.arch) {
+  const key = platformKey(platform, arch);
+  if (!key) return null;
+  const exe = platform === "win32" ? "aiti-desktop-widget.exe" : "aiti-desktop-widget";
+  return { name: `@aiti-ai/aiti-desktop-widget-${key}`, exe };
+}
+
+/** The binary from an installed platform package (esbuild-style optional
+ * dependencies), or null when that package is not installed here. */
+export function binaryFromPackage(platform = process.platform, arch = process.arch, req = createRequire(import.meta.url)) {
+  const info = platformPackage(platform, arch);
+  if (!info) return null;
+  try {
+    const dir = dirname(req.resolve(`${info.name}/package.json`));
+    const bin = join(dir, info.exe);
+    if (existsSync(bin) && statSync(bin).size > 0) return bin;
+  } catch {
+    /* not installed — fall through to the download path */
+  }
+  return null;
+}
+
 export function binaryPath(platform = process.platform, arch = process.arch) {
   const override = String(process.env.AITI_DESKTOP_WIDGET_BIN || "").trim();
   if (override) return override;
@@ -202,6 +226,19 @@ export async function ensureBinary({ force = false, log = (message) => process.s
   if (override) {
     if (!existsSync(override)) throw new Error(`AITI_DESKTOP_WIDGET_BIN does not exist: ${override}`);
     return override;
+  }
+
+  // The platform package (optional dependency) ships the binary — no download.
+  const fromPackage = binaryFromPackage();
+  if (fromPackage) {
+    if (process.platform !== "win32") {
+      try {
+        chmodSync(fromPackage, 0o755);
+      } catch {
+        /* best-effort */
+      }
+    }
+    return fromPackage;
   }
 
   const target = binaryPath();
