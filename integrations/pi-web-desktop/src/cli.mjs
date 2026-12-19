@@ -109,7 +109,7 @@ Desktop integration:
   --autostart-status       print whether it is installed
 
 Shell:
-  --widget-bin <path>      aiti-desktop-widget binary (default: env > repo build > npm launcher)
+  --widget-bin <path>      aiti-desktop-widget binary (default: env > packaged shell > repo build > npm launcher)
   --verbose                print the composed command line and the stop/start decisions
   -h, --help               this help
   --version                print the wrapper version
