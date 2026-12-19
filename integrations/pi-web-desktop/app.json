@@ -10,6 +10,11 @@
   "window": {
     "width": 1100,
     "height": 760,
-    "title": "pi-web"
+    "title": "pi-web",
+    "decorations": true,
+    "resizable": true,
+    "focusable": true,
+    "shadow": true,
+    "transparent": false
   }
 }
