@@ -459,8 +459,10 @@ fn main() {
                 if candidate.exists() {
                     cfg.app = candidate.to_string_lossy().to_string();
                     // Closing the window hides to the tray instead of ending
-                    // everything — the installed menu entry's flags.
+                    // everything — the installed menu entry's flags — and the
+                    // tray itself is on: it is the way back to this launcher.
                     cfg.close_to_tray = true;
+                    cfg.tray = true;
                 }
             }
         }
