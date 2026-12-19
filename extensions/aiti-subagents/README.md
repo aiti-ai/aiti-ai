@@ -17,6 +17,8 @@ Category: AI capabilities · Tags: `subagent` · `delegate` · `fleet` · `paral
 
 Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app extension manager (ExtMan / App Center).
 
+The `@aiti-ai/pi-subagents` engine is declared here (`piWeb.piPlugins`) and added to pi's package list when the extension is enabled or its shared dependencies reconcile; the pi TUI and Pi Web share that one install.
+
 Manual install: place this package at `~/.pi/web/extensions/aiti-subagents/` and reload pi-web.
 
 ## Documentation

@@ -3,6 +3,8 @@
 Web management surface for the encrypted vault owned by the pi package
 `@aiti-ai/pi-secret-vault`.
 
+Enabling this extension declares that pi package in pi settings (`piWeb.piPlugins`), so pi installs it on the next session start; the pi TUI and Pi Web share that one install. Install it or `pi-secret-mask`, not both (the same-session handshake makes mask yield when both are present).
+
 - Toolbar key icon → dialog with two tabs:
   - **Vault**: weak-password warning on add/rotate (dictionary/short/low-entropy), weak-entry count and per-row `⚠` badge; entries (alias / scope / description / tags / version / last use), add or rotate
     (value field is write-only), reveal (display + copy), delete (two-step), and a bottom-left icon bar for
