@@ -416,7 +416,8 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
 
 impl AppWindow {
     /// Start acting on the launcher's output once the window exists.
-    /// Consumes the receiver: a window attaches once.
+    /// A window attaches once; the child handle stays on the AppWindow so the
+    /// run loop can still kill the launcher when the shell exits.
     pub fn attach(self, window: WebviewWindow) {
         let rx_owner = self.rx;
         let launcher_url = self.launcher_url.clone();
