@@ -110,11 +110,26 @@ async function scanDarwin() {
   return rows;
 }
 
-/** Windows: netstat is always present; it names no process details. */
+/** Windows: netstat is always present; one Get-CimInstance pass (the same
+ * shape service-tunnels' discovery uses) fills the command lines in, so the
+ * pi-web process filter can work instead of probing every listener blind. */
 async function scanWindows() {
-  const out = await exec("netstat", ["-ano", "-p", "tcp"]);
+  const [netstatOut, cimOut] = await Promise.all([
+    exec("netstat", ["-ano", "-p", "tcp"], { platform: "win32" }),
+    exec("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-Command",
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.CommandLine)" }',
+    ], { platform: "win32" }),
+  ]);
+  const commands = new Map(); // pid → command line
+  for (const line of cimOut.split("\n")) {
+    const cut = line.indexOf("\t");
+    if (cut <= 0) continue;
+    const pid = Number(line.slice(0, cut));
+    if (Number.isInteger(pid) && pid > 0) commands.set(pid, line.slice(cut + 1).trim() || null);
+  }
   const seen = new Map(); // port → pid (first wins)
-  for (const line of out.split("\n")) {
+  for (const line of netstatOut.split("\n")) {
     const columns = line.trim().split(/\s+/);
     if (columns[0] !== "TCP" || columns[3] !== "LISTENING") continue;
     const port = Number(columns[1].split(":").pop());
@@ -123,7 +138,7 @@ async function scanWindows() {
       seen.set(port, pid);
     }
   }
-  return [...seen].map(([port, pid]) => ({ port, pid, command: null, cwd: null }));
+  return [...seen].map(([port, pid]) => ({ port, pid, command: commands.get(pid) ?? null, cwd: null }));
 }
 
 /** Best-effort: a platform that fails to enumerate yields no rows, and
