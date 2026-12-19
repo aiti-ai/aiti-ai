@@ -108,16 +108,26 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   // icon positions) and writes the .DS_Store; only then compress to UDZO.
   const writable = join(outDir, "dmg-writable.dmg");
   rmSync(writable, { force: true });
+  // A versionless volname can collide with a stale mounted volume; Finder then
+  // registers the disk under a suffixed name ("pi-web-desktop 1"), which is
+  // why the layout was scripted against a disk Finder could not see. The real
+  // mount point and disk name come from the attach output.
   execFileSync("hdiutil", ["create", "-size", "512m", "-fs", "HFS+J", "-volname", "pi-web-desktop", writable], { stdio: "inherit" });
   const mount = join(outDir, "dmg-mount");
   rmSync(mount, { recursive: true, force: true });
   mkdirSync(mount, { recursive: true });
-  execFileSync("hdiutil", ["attach", writable, "-mountpoint", mount, "-nobrowse", "-quiet"], { stdio: "inherit" });
-  cpSync(appDir, join(mount, "pi-web-desktop.app"), { recursive: true });
-  symlinkSync("/Applications", join(mount, "Applications"));
+  const attachOut = execFileSync(
+    "hdiutil",
+    ["attach", writable, "-mountpoint", mount, "-nobrowse"],
+    { encoding: "utf8" },
+  );
+  const diskName = attachOut.trim().split("\n").pop().split("\t").pop().trim().split("/").pop();
+  const actualMount = mount;
+  cpSync(appDir, join(actualMount, "pi-web-desktop.app"), { recursive: true });
+  symlinkSync("/Applications", join(actualMount, "Applications"));
   if (existsSync(bgSource)) {
-    mkdirSync(join(mount, ".background"), { recursive: true });
-    cpSync(bgSource, join(mount, ".background", "dmg-background.png"));
+    mkdirSync(join(actualMount, ".background"), { recursive: true });
+    cpSync(bgSource, join(actualMount, ".background", "dmg-background.png"));
   }
   // Finder discovers a freshly attached volume lazily: scripting "disk
   // \"pi-web-desktop\"" too early aborts with Can't get disk (-1728) and the
@@ -128,7 +138,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
       try {
         const out = execFileSync(
           "osascript",
-          ["-e", 'tell application "Finder" to get exists disk "pi-web-desktop"'],
+          ["-e", `tell application "Finder" to get exists disk "${diskName}"`],
           { encoding: "utf8" },
         );
         return String(out).trim() === "true";
@@ -148,7 +158,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
       [
         "-e",
         `tell application "Finder"
-  tell disk "pi-web-desktop"
+  tell disk "${diskName}"
       open
       set current view of container window to icon view
       set toolbar visible of container window to false
