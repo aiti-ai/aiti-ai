@@ -204,7 +204,7 @@ format = "UDZO"
         "-s", settingsPy,
         `pi-web-desktop ${version}`,
         outPath,
-        "-D", `app=${join(appDir, "pi-web-desktop.app")}`,
+        "-D", `app=${appDir}`,
         "-D", `background=${bgSource}`,
         "-D", `readme=${join(dmgSource, "安装说明.html")}`,
       ],
