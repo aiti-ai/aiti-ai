@@ -263,7 +263,7 @@ export default function register(ctx) {
     d.body.appendChild(pill);
     quickFlash = hl; quickChip = pill;
     quickFlashTimer = setTimeout(() => { hl.remove(); quickFlash = null; }, 900);
-    quickChipTimer = setTimeout(() => { pill.remove(); quickChip = null; }, 2500);
+    quickChipTimer = setTimeout(() => { pill.remove(); quickChip = null; }, 4000);
     // Any click outside the pill drops it (registered next tick so this click doesn't).
     const fn = (ev) => { if (ev.target && pill.contains(ev.target)) return; clearQuickFeedback(); };
     setTimeout(() => {
@@ -1107,7 +1107,7 @@ export default function register(ctx) {
         onClick: (e) => { e.stopPropagation(); void copyText(view.fullText, rcx.doc || document); view.close(); },
       }, iconEl("copy"), T.copy),
       h("button", {
-        key: "quote-full", type: "button", title: keyedTitle(view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, "R"), ...keyedAttrs("R"), style: toneBtnStyle("content"),
+        key: "quote-full", type: "button", title: keyedTitle(view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, actionKey("quote")), ...keyedAttrs(actionKey("quote")), style: toneBtnStyle("content"),
         onClick: (e) => { e.stopPropagation(); view.onPick(formatQuote(view.fullText)); },
       }, iconEl("quote"), T.quote),
       // Fill = insert the text itself (no `> ` quote markers) into the composer.
@@ -1154,10 +1154,12 @@ export default function register(ctx) {
     // ── question 区（紧跟复制/引用）：每段一行（选项或引用单句摘要）
     // 单段且无选项：引用单句 = 引用全文（顶部已有），跳过避免重复按钮
     const segNodes = [];
+    let segKeyOffset = 0;
     for (let i = 0; i < view.segments.length; i++) {
       const seg = view.segments[i];
       if (view.segments.length === 1 && seg.options == null) continue;
-      segNodes.push(h(SegmentRow, { key: "seg" + i, segment: seg, onPick: view.onPick, T, view }));
+      segNodes.push(h(SegmentRow, { key: "seg" + i, segment: seg, onPick: view.onPick, T, view, keyOffset: segKeyOffset }));
+      segKeyOffset += seg.options ? seg.options.length : 1;
     }
     if (segNodes.length) sections.push(h("span", { key: "segments", style: { display: "flex", flexDirection: "column", gap: 3 } }, ...segNodes));
 
@@ -1338,7 +1340,7 @@ export default function register(ctx) {
     paintOverlay(view);
   }
 
-  function SegmentRow({ segment, onPick, T: TT, view }) {
+  function SegmentRow({ segment, onPick, T: TT, view, keyOffset = 0 }) {
     // Option rows = answer buttons; rows without options quote the segment itself (the
     // "quote line" fallback; summary budget widens with the viewport, 32..64 units).
     const options = segment.options ?? [{ label: `${TT.quoteLine}：${summarizeSegment(segment.text, Math.round(32 * budgetFactor()))}`, value: "" }];
@@ -1352,15 +1354,17 @@ export default function register(ctx) {
       if (view) clearHighlight(view);
     };
     return h("span", { style: { display: "flex", flexWrap: "wrap", gap: 4 } },
-      ...options.map((opt, j) =>
-        h("button", {
+      ...options.map((opt, j) => {
+        const n = keyOffset + j + 1;
+        const shortcut = n <= 9 ? String(n) : "";
+        return h("button", {
           key: j, type: "button",
           // Option rows insert a quote of the paragraph followed by the answer: a question
           // that sits behind a premise ("已提交？… 要我 commit 吗？") loses that premise cjk-ok
           // without the quote. The fallback quote-line button (value "") quotes the
           // segment it summarizes.
           onClick: (e) => { e.stopPropagation(); onPick(formatQuote(segment.quote || segment.text, opt.value || undefined)); },
-          title: keyedTitle((segment.quote || segment.text).slice(0, 60), j < 9 ? String(j + 1) : ""), ...keyedAttrs(j < 9 ? String(j + 1) : ""),
+          title: keyedTitle((segment.quote || segment.text).slice(0, 60), shortcut), ...keyedAttrs(shortcut),
           style: {
             ...optionBtnBase,
             color: opt.value ? "var(--accent)" : "var(--text-muted)",
@@ -1370,8 +1374,8 @@ export default function register(ctx) {
           onMouseLeave: onLeave,
           // Dedicated "quote-line" glyph (text lines + blockquote bar) — distinct from
           // the bubble "quote" used for full-text; option rows (yes/no/A/B) stay text-only.
-        }, ...(segment.options == null ? [iconEl("quote-line")] : []), opt.label),
-      ),
+        }, ...(segment.options == null ? [iconEl("quote-line")] : []), opt.label);
+      }),
     );
   }
 
@@ -1454,8 +1458,9 @@ export default function register(ctx) {
       })) return;
       const hit = pathAtOffset(text, offset);
       if (!hit) return;
-      const key = `path:${host.__aitiQuickId ?? (host.__aitiQuickId = ++lineClickSeq)}:${hit.start}`;
-      if (quickAction(key) !== "copy") return; // "pass" = popover toggle, "open" = second click → smart
+      // One pending quick copy at a time (global key): the next quick-copy click opens
+      // the popover. DOM-scoped keys broke when a streaming message re-rendered.
+      if (quickAction("quick") !== "copy") return; // "pass" = popover toggle, "open" = next click → smart
       e.stopPropagation();
       const rect = rangeRect(root, hit.start, hit.end);
       copyText(hit.path, rcx.doc || document).then((ok) => flashQuickCopy(rect, ok, t, e.clientX, e.clientY));
@@ -1511,7 +1516,7 @@ export default function register(ctx) {
         if (!lineText || !paragraphHandler) return;
         e.stopPropagation();
         diffCell.__aitiLineId = diffCell.__aitiLineId ?? (++lineClickSeq);
-        if (quickAction(`diff:${diffCell.__aitiLineId}`) === "copy") {
+        if (quickAction("quick") === "copy") {
           const r0 = diffCell.getBoundingClientRect();
           copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, diffCell, e.clientX, e.clientY));
           return;
@@ -1602,8 +1607,9 @@ export default function register(ctx) {
       if (!paragraphHandler) return;
       e.stopPropagation(); // 阻止冒泡到段落点击（li 内 pre）
       lineHost.__aitiLineId = lineHost.__aitiLineId ?? (++lineClickSeq);
-      // Two-stage click: copy the line first, open the popover on the second click.
-      if (!e.__quickMore && quickAction(`line:${lineHost.__aitiLineId}:${row}`) === "copy") {
+      // Two-stage click: copy the line first, open the popover on the next click in
+      // this block (any row/word: the whole code block is the region).
+      if (!e.__quickMore && quickAction("quick") === "copy") {
         const r0 = lineRectAtOffset(lineHost, offset);
         copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, lineHost, e.clientX, e.clientY));
         return;
@@ -2317,6 +2323,7 @@ export default function register(ctx) {
   const inlineCodeState = { opening: null };
   try {
     document.addEventListener("click", (e) => {
+      if (e.__quickMore) return; // the pill asked for the smart card: let the paragraph handler open it
       let t = e.target;
       if (t && t.nodeType === 3) t = t.parentElement;
       const el = (t && t.closest && t.closest("code")) || null;
@@ -2325,6 +2332,24 @@ export default function register(ctx) {
       if (el.closest("pre") || el.closest(".markdown-code-block")) return;
       const text = (el.textContent || "").trim();
       if (!text || text.length > 200) return;
+
+      // Two-stage click: copy first, open the smart popover on the next quick-copy click
+      // anywhere (the pill click arrives marked and is let through above).
+      const quick = quickAction("quick");
+      if (quick === "copy") {
+        e.stopPropagation();
+        setRcx(null);
+        const r0 = el.getBoundingClientRect();
+        copyText(text, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, el, e.clientX, e.clientY));
+        return;
+      }
+      if (quick === "open" && !el.closest(".markdown-user-message")) {
+        // User messages get no paragraph broadcast: keep the small inline popover there.
+        e.stopPropagation();
+        openSmartFromQuick(el, e.clientX, e.clientY);
+        return;
+      }
+
       e.stopPropagation();
       setRcx(null); // 行内 code 弹层恒在顶层文档（elToDom 走 rcx.doc）
 
@@ -2349,14 +2374,6 @@ export default function register(ctx) {
       }
       // 与划选弹层互斥：开 code 弹层前先关选中弹层
       closeSelectionCard();
-
-      // Two-stage click: copy first, open the action popover on the second click
-      // (a pill click arrives marked and skips straight to the open path).
-      if (!e.__quickMore && quickAction(codePid) === "copy") {
-        const r0 = el.getBoundingClientRect();
-        copyText(text, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, el, e.clientX, e.clientY));
-        return;
-      }
 
       // Copy on open (the toggle branch returned above). copyText reports the real result:
       // inside a frame the Clipboard API is refused by permissions policy and it falls
