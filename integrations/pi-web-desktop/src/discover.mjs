@@ -28,13 +28,15 @@ import { probePiWeb } from "./profiles.mjs";
 import { sniffRootRedirect } from "./sniff.mjs";
 import { scanListeningPorts } from "./port-scan.mjs";
 
-/** A listening process worth an identity probe: pi-web by name, or any JS
- * runtime (a bare "bun run start" carries no pi-web in its command line).
- * Unknown commands are probed too — the ping is the authoritative filter;
- * this only keeps unrelated daemons (postgres, sshd, …) request-free. */
+/** A listening process worth an identity probe: the one serving pi-web is a
+ * pi-web.js / pi-web / next process (the served port is its main socket; any
+ * internal sockets answer foreign and drop out). Unknown commands — windows'
+ * netstat names no process — are probed, the ping is the authoritative
+ * filter; this only keeps unrelated services (postgres, sshd, other node
+ * apps) request-free. */
 function worthProbing(command, looksPiWeb = looksLikePiWeb) {
   if (!command) return true;
-  return looksPiWeb(command) || /\b(bun|node|npm|npx|tsx|deno|electron)\b/i.test(command);
+  return looksPiWeb(command);
 }
 
 function basePathOf(url) {
