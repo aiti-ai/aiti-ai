@@ -166,6 +166,58 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   const file = macosArtifactName({ version, arch, format });
   const outPath = join(outDir, file);
   rmSync(outPath, { force: true });
+
+  // Preferred path: dmgbuild (python, `pip3 install --user dmgbuild`) builds
+  // the image and writes .DS_Store programmatically — icon positions, window
+  // size and background without Finder scripting, which modern macOS
+  // frequently drops when restoring dmg layouts. Falls back to hdiutil +
+  // AppleScript when dmgbuild is unavailable or fails.
+  const settingsPy = join(outDir, "dmg-settings.py");
+  const readmePath = join(outDir, "install-notes.html");
+  const appBundle = join(appDir, "pi-web-desktop.app");
+  const bgFull = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
+  writeFileSync(readmePath, readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`));
+  writeFileSync(
+    settingsPy,
+    `import os.path
+app = defines["app"]
+background = defines["background"]
+readme = defines["readme"]
+files = [(app, "pi-web-desktop.app"), (readme, "安装说明.html")]
+symlinks = {"Applications": "/Applications"}
+background = background
+window_rect = ((200, 200), (1043, 470))
+icon_size = 128
+icon_locations = {
+    "pi-web-desktop.app": (261, 316),
+    "Applications": (782, 316),
+    "安装说明.html": (898, 410),
+}
+format = "UDZO"
+`,
+  );
+  try {
+    execFileSync(
+      "python3",
+      [
+        "-m", "dmgbuild",
+        "-s", settingsPy,
+        `pi-web-desktop ${version}`,
+        outPath,
+        "-D", `app=${join(appDir, "pi-web-desktop.app")}`,
+        "-D", `background=${bgSource}`,
+        "-D", `readme=${join(dmgSource, "安装说明.html")}`,
+      ],
+      { stdio: "inherit" },
+    );
+    rmSync(settingsPy, { force: true });
+    rmSync(readmePath, { force: true });
+    log(`✓ dmg       ${file} (dmgbuild)`);
+    return file;
+  } catch (e) {
+    log(`– dmgbuild failed (${String(e && e.message ? e.message : e).split("\n")[0]}); falling back to hdiutil + Finder scripting`);
+  }
+
   // A writable image first: Finder scripting lays out the window (background,
   // icon positions) and writes the .DS_Store; only then compress to UDZO.
   const writable = join(outDir, "dmg-writable.dmg");
