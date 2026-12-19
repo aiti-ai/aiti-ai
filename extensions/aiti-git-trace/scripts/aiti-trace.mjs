@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-import { dataRoot } from "../_shared/paths.ts";
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
 
 const args = process.argv.slice(2);
 const cmd = args[0];
