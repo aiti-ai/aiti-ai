@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { StaticFile } from "./http.ts";
 
-export const ASSET_NAMES = ["aiti-launcher.js", "bridge-client.js", "cockpit.html", "aiwin.js", "host-protocol.js", "pair-client.js"] as const;
+export const ASSET_NAMES = ["aiti-launcher.js", "bridge-client.js", "cockpit.html", "cockpit-i18n.js", "aiwin.js", "host-protocol.js", "pair-client.js"] as const;
 
 /** 读取资产 → 路径映射（键如 /aiti-launcher.js；剥挂载前缀后匹配，同独立桥/connect 语义） */
 export function loadAssets(assetsDir?: string): Record<string, StaticFile> {

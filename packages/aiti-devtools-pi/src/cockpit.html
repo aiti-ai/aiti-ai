@@ -295,23 +295,24 @@
     <div class="dd-wrap">
       <button class="btn ghost" id="agentsBtn">🤖 <span id="agentCount"></span></button>
       <div class="dd" id="agentsDd">
-        <div class="dd-head">🤖 agent 会话 <span style="margin-left:auto" class="cnt">点选设为发送目标</span></div>
-        <div class="dd-body" id="agentsList"><div class="empty">agent 连接注册后显示</div></div>
-        <div class="dd-foot">
+        <div class="dd-head"><span data-i18n="🤖 agent 会话">🤖 agent 会话</span> <span style="margin-left:auto" class="cnt" data-i18n="点选设为发送目标">点选设为发送目标</span></div>
+        <div class="dd-body" id="agentsList"><div class="empty" data-i18n="agent 连接注册后显示">agent 连接注册后显示</div></div>
+        <div class="dd-foot" data-i18n-html-en="agents.foot">
           <div>📥 <b>消息怎么到 agent</b>：agent 需<b>注册（aiti_hello）</b>并<b>持续监听 aiti_inbox</b>（拉取 + ack）才能收到/处理消息。<span class="copy-link" onclick="copyInboxGuide()" title="复制给 agent 的监听 prompt">📋 点我复制这个 prompt</span></div>
-          <div class="dd-foot-sub">pi 安装 aiti-devtools-pi 扩展，可以自动注册并监听。</div>
-          <a href="https://aiti.pw/guide/mcp" target="_blank" rel="noopener">📖 完整说明见 aiti.pw/guide/mcp ↗</a> ·
-          <a href="https://aiti.pw" target="_blank" rel="noopener">⭐ 推荐使用 aiti-agent：aiti.pw ↗</a>效果更佳。
+          <div class="dd-foot-sub" data-i18n="pi 安装 aiti-devtools-pi 扩展，可以自动注册并监听。">pi 安装 aiti-devtools-pi 扩展，可以自动注册并监听。</div>
+          <a href="https://aiti.pw/guide/mcp" target="_blank" rel="noopener" data-i18n="📖 完整说明见 aiti.pw/guide/mcp ↗">📖 完整说明见 aiti.pw/guide/mcp ↗</a> ·
+          <a href="https://aiti.pw" target="_blank" rel="noopener" data-i18n="⭐ 推荐使用 aiti-agent：aiti.pw ↗">⭐ 推荐使用 aiti-agent：aiti.pw ↗</a><span data-i18n="效果更佳。">效果更佳。</span>
         </div>
       </div>
     </div>
-    <button class="btn ghost" id="helpBtn" title="帮助与引导">❓</button>
-    <button class="btn ghost" id="settingsBtn" title="设置：注入代码 / MCP 配置 / 连接端点">⚙</button>
-    <button class="btn ghost" id="pairBtn" style="position:relative" title="设备互连：临时聊天 / 互传文件（连同一桥的设备；手机打开 pi-web 工作台即弹出面板）">✉<span id="pairDot" style="display:none;position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:#ef4444;pointer-events:none"></span></button>
+    <button class="btn ghost" id="helpBtn" title="帮助与引导" data-i18n-title="帮助与引导">❓</button>
+    <button class="btn ghost" id="settingsBtn" title="设置：注入代码 / MCP 配置 / 连接端点" data-i18n-title="设置：注入代码 / MCP 配置 / 连接端点">⚙</button>
+    <button class="btn ghost" id="pairBtn" style="position:relative" title="设备互连：临时聊天 / 互传文件（连同一桥的设备；手机打开 pi-web 工作台即弹出面板）" data-i18n-title="设备互连：临时聊天 / 互传文件（连同一桥的设备；手机打开 pi-web 工作台即弹出面板）">✉<span id="pairDot" style="display:none;position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:#ef4444;pointer-events:none"></span></button>
+    <button class="btn ghost" id="langBtn" title="语言 / Language">EN</button>
     <div class="dd-wrap" id="frameSelWrap">
-      <button class="status" id="status" title="调试帧：主页/iframe（下拉树形选择；选择后发消息携带该帧 pageId）">未连接</button>
+      <button class="status" id="status" title="调试帧：主页/iframe（下拉树形选择；选择后发消息携带该帧 pageId）" data-i18n="未连接" data-i18n-title="调试帧：主页/iframe（下拉树形选择；选择后发消息携带该帧 pageId）">未连接</button>
       <div class="dd frame-dd" id="frameDd">
-        <div class="dd-body" id="frameList"><div class="empty">无已连接页面</div></div>
+        <div class="dd-body" id="frameList"><div class="empty" data-i18n="无已连接页面">无已连接页面</div></div>
       </div>
     </div>
   </div>
@@ -322,16 +323,16 @@
   <section class="chat">
     <!-- 引导区：无 agent 显示 Welcome 卡；状态异常显示提示条（条件渲染，正常时隐藏） -->
     <div class="guide-area" id="guide"></div>
-    <div class="msg-list" id="msgList"><div class="empty">页面报错 / 人发消息会实时推送；选择 agent 查看消息历史<br>（消息持久化于服务端 JSONL，参考 pi session）</div></div>
+    <div class="msg-list" id="msgList"><div class="empty" data-i18n-html-en="messages.empty">页面报错 / 人发消息会实时推送；选择 agent 查看消息历史<br>（消息持久化于服务端 JSONL，参考 pi session）</div></div>
     <div class="interactions" id="interactions" style="display:none">
-      <div class="ix-head" id="ixHead">💬 交互卡（agent 提问作答）<span style="margin-left:auto" id="ixCount"></span><span>▾/▴</span></div>
+      <div class="ix-head" id="ixHead"><span data-i18n="💬 交互卡（agent 提问作答）">💬 交互卡（agent 提问作答）</span><span style="margin-left:auto" id="ixCount"></span><span>▾/▴</span></div>
       <div id="ixBody"></div>
     </div>
     <!-- 待选项（inspect 元素/错误/作答 → [元素N] 占位符）——放输入框上方；agent 会话选择在顶栏已有 -->
     <div class="picked-bar" id="pickedBar" style="display:none"></div>
     <footer class="composer">
-      <textarea id="pushText" rows="1" placeholder="给选中 agent 发消息…（[元素N] 占位符发送时替换为完整描述；Enter 发送，Shift+Enter 换行）"></textarea>
-      <button class="btn primary" onclick="pushMessage()">发送</button>
+      <textarea id="pushText" rows="1" placeholder="给选中 agent 发消息…（[元素N] 占位符发送时替换为完整描述；Enter 发送，Shift+Enter 换行）" data-i18n-placeholder="给选中 agent 发消息…（[元素N] 占位符发送时替换为完整描述；Enter 发送，Shift+Enter 换行）"></textarea>
+      <button class="btn primary" onclick="pushMessage()" data-i18n="发送">发送</button>
     </footer>
   </section>
 </div>
@@ -339,10 +340,10 @@
 <!-- 帮助弹窗（引导内容） -->
 <div class="modal-mask" id="helpModal">
   <div class="modal">
-    <h3>❓ 帮助与引导 <button class="btn ghost close" onclick="closeHelp()">✕</button></h3>
+    <h3><span data-i18n="❓ 帮助与引导">❓ 帮助与引导</span> <button class="btn ghost close" onclick="closeHelp()">✕</button></h3>
     <div class="set-block">
-      <div class="label">🛰️ 当前状态与使用</div>
-      <div class="hint">
+      <div class="label" data-i18n="🛰️ 当前状态与使用">🛰️ 当前状态与使用</div>
+      <div class="hint" data-i18n-html-en="help.status">
         <b>连接</b>——已连接（顶部状态）。<br>
         <b>🤖 agent 会话</b>——右上角查看/切换/设置发送目标（点行即选；🌐 全部 = 群发）。<br>
         <b>💬 消息</b>——发消息 → agent 处理 → 回答显示；状态：pending=待拉取 · delivered=已送达 · consumed=已处理。<br>
@@ -351,12 +352,12 @@
       </div>
     </div>
     <div class="set-block">
-      <div class="label">🔌 Agent MCP 配置（mcp.json → mcpServers；agent 调 aiti_inbox 收消息）</div>
+      <div class="label" data-i18n="🔌 Agent MCP 配置（mcp.json → mcpServers；agent 调 aiti_inbox 收消息）">🔌 Agent MCP 配置（mcp.json → mcpServers；agent 调 aiti_inbox 收消息）</div>
       <div class="codebox" id="helpMcp"></div>
-      <button class="btn" onclick="copyText('helpMcp')">📋 复制</button>
+      <button class="btn" onclick="copyText('helpMcp')" data-i18n="📋 复制">📋 复制</button>
     </div>
     <div class="guide-actions">
-      <button class="btn" onclick="window.open('https://aiti.pw/guide/mcp','_blank')">📖 打开完整指南（aiti.pw/guide/mcp）</button>
+      <button class="btn" onclick="window.open('https://aiti.pw/guide/mcp','_blank')" data-i18n="📖 打开完整指南（aiti.pw/guide/mcp）">📖 打开完整指南（aiti.pw/guide/mcp）</button>
     </div>
   </div>
 </div>
@@ -364,36 +365,36 @@
 <!-- 设置弹窗 -->
 <div class="modal-mask" id="settingsModal">
   <div class="modal">
-    <h3>⚙ 设置 <button class="btn ghost close" onclick="closeSettings()">✕</button></h3>
+    <h3><span data-i18n="⚙ 设置">⚙ 设置</span> <button class="btn ghost close" onclick="closeSettings()">✕</button></h3>
     <div class="set-block">
-      <div class="label">⭐ aiti-agent（第一推荐）——带 Web 界面的 AI 助手，安装后设地址，AI 窗直接由它接管</div>
-      <div class="hint">访问 <a href="https://aiti.pw" target="_blank" rel="noopener">aiti.pw</a> 下载安装；装好后设置地址（应用后自动协商重开 AI 窗，10s 协议探测，成功才生效，失败回退本页）。</div>
+      <div class="label" data-i18n="⭐ aiti-agent（第一推荐）——带 Web 界面的 AI 助手，安装后设地址，AI 窗直接由它接管">⭐ aiti-agent（第一推荐）——带 Web 界面的 AI 助手，安装后设地址，AI 窗直接由它接管</div>
+      <div class="hint" data-i18n-html-en="settings.agentHint">访问 <a href="https://aiti.pw" target="_blank" rel="noopener">aiti.pw</a> 下载安装；装好后设置地址（应用后自动协商重开 AI 窗，10s 协议探测，成功才生效，失败回退本页）。</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <button class="btn primary" onclick="setupAiAgent()">⚙ 设置 aiti-agent 地址</button>
-        <button class="btn" onclick="window.open('https://aiti.pw','_blank')">🔗 打开 aiti.pw</button>
+        <button class="btn primary" onclick="setupAiAgent()" data-i18n="⚙ 设置 aiti-agent 地址">⚙ 设置 aiti-agent 地址</button>
+        <button class="btn" onclick="window.open('https://aiti.pw','_blank')" data-i18n="🔗 打开 aiti.pw">🔗 打开 aiti.pw</button>
       </div>
     </div>
     <div class="set-block">
-      <div class="label">🧩 页面注入（动态：本地连 127.0.0.1:8777，非本地连 https://8777.pi.example.com:8443）</div>
+      <div class="label" data-i18n="🧩 页面注入（动态：本地连 127.0.0.1:8777，非本地连 https://8777.pi.example.com:8443）">🧩 页面注入（动态：本地连 127.0.0.1:8777，非本地连 https://8777.pi.example.com:8443）</div>
       <div class="codebox" id="injectCode"></div>
-      <button class="btn" onclick="copyText('injectCode')">📋 复制</button>
+      <button class="btn" onclick="copyText('injectCode')" data-i18n="📋 复制">📋 复制</button>
     </div>
     <div class="set-block">
-      <div class="label">🔌 Agent MCP 配置（mcp.json → mcpServers；agent 调 aiti_inbox 拉消息）</div>
+      <div class="label" data-i18n="🔌 Agent MCP 配置（mcp.json → mcpServers；agent 调 aiti_inbox 拉消息）">🔌 Agent MCP 配置（mcp.json → mcpServers；agent 调 aiti_inbox 拉消息）</div>
       <div class="codebox" id="mcpCfg"></div>
-      <button class="btn" onclick="copyText('mcpCfg')">📋 复制</button>
+      <button class="btn" onclick="copyText('mcpCfg')" data-i18n="📋 复制">📋 复制</button>
     </div>
     <div class="set-block">
-      <div class="label">🔗 连接端点</div>
+      <div class="label" data-i18n="🔗 连接端点">🔗 连接端点</div>
       <div class="codebox" id="bridgeEndpoints"></div>
     </div>
-    <div class="hint">💡 页面报错默认实时推送已订阅的 agent（pi 扩展自动订阅 page_error）；消息历史持久化于服务端（JSONL，参考 pi session 同款）。</div>
+    <div class="hint" data-i18n-html-en="settings.footer">💡 页面报错默认实时推送已订阅的 agent（pi 扩展自动订阅 page_error）；消息历史持久化于服务端（JSONL，参考 pi session 同款）。</div>
   </div>
 </div>
 
 <div class="modal-mask" id="detailModal">
   <div class="modal">
-    <h3>🔍 工具调用详情 <button class="btn ghost close" onclick="closeDetail()">✕</button></h3>
+    <h3><span data-i18n="🔍 工具调用详情">🔍 工具调用详情</span> <button class="btn ghost close" onclick="closeDetail()">✕</button></h3>
     <pre id="detailBody" style="white-space:pre-wrap;word-break:break-all;font-size:11px;margin:0;max-height:60vh;overflow:auto"></pre>
   </div>
 </div>
@@ -401,20 +402,20 @@
 <!-- 元素候选详情（detailRows 渲染 + hover 复制 + 文件 后台/前端 打开） -->
 <div class="modal-mask" id="elDetailModal">
   <div class="modal" style="max-width:min(640px,94vw)">
-    <h3>📋 元素详情 <button class="btn ghost close" onclick="closeElDetail()">✕</button></h3>
+    <h3><span data-i18n="📋 元素详情">📋 元素详情</span> <button class="btn ghost close" onclick="closeElDetail()">✕</button></h3>
     <div id="elDetailBody" style="max-height:60vh;overflow:auto;font-size:12px"></div>
-    <div class="hint" style="margin-top:8px;font-size:11px">📋 hover 行复制；📂 后台打开经桥（AITI_OPEN_CMD/系统默认）；🖥 前端在 pi-web 宿主打开文件标签页（独立桥无宿主时不可用）</div>
+    <div class="hint" style="margin-top:8px;font-size:11px" data-i18n-html-en="elDetail.hint">📋 hover 行复制；📂 后台打开经桥（AITI_OPEN_CMD/系统默认）；🖥 前端在 pi-web 宿主打开文件标签页（独立桥无宿主时不可用）</div>
   </div>
 </div>
 
 <div class="modal-mask" id="copyFallbackModal">
   <div class="modal">
-    <h3>📋 复制内容 <button class="btn ghost close" onclick="closeCopyFallback()">✕</button></h3>
-    <div class="hint" style="margin-bottom:8px">剪贴板不可用——已自动全选下方内容，直接 Ctrl/Cmd+C 复制：</div>
+    <h3><span data-i18n="📋 复制内容">📋 复制内容</span> <button class="btn ghost close" onclick="closeCopyFallback()">✕</button></h3>
+    <div class="hint" style="margin-bottom:8px" data-i18n="剪贴板不可用——已自动全选下方内容，直接 Ctrl/Cmd+C 复制：">剪贴板不可用——已自动全选下方内容，直接 Ctrl/Cmd+C 复制：</div>
     <textarea id="copyFallbackText" readonly spellcheck="false" style="width:100%;height:130px;background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;outline:none;box-sizing:border-box;white-space:pre-wrap;word-break:break-all"></textarea>
     <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end">
-      <button class="btn primary" onclick="copyFallbackAgain()">📋 再试复制</button>
-      <button class="btn" onclick="closeCopyFallback()">关闭</button>
+      <button class="btn primary" onclick="copyFallbackAgain()" data-i18n="📋 再试复制">📋 再试复制</button>
+      <button class="btn" onclick="closeCopyFallback()" data-i18n="关闭">关闭</button>
     </div>
   </div>
 </div>
@@ -422,7 +423,7 @@
 <!-- 设备互连弹窗（pair widget：临时聊天 / 互传文件；手机端 = pi-web 工作台深链 ?pair=1） -->
 <div class="modal-mask" id="pairModal">
   <div class="modal" style="height:min(78vh,620px);display:flex;flex-direction:column;overflow:hidden">
-    <h3>✉ 设备互连 <span style="font-size:10px;color:var(--muted);font-weight:400">连同一桥即互发 · 手机打开 pi-web 工作台即弹出</span> <button class="btn ghost close" onclick="closePair()">✕</button></h3>
+    <h3><span data-i18n="✉ 设备互连">✉ 设备互连</span> <span style="font-size:10px;color:var(--muted);font-weight:400" data-i18n="连同一桥即互发 · 手机打开 pi-web 工作台即弹出">连同一桥即互发 · 手机打开 pi-web 工作台即弹出</span> <button class="btn ghost close" onclick="closePair()">✕</button></h3>
     <div id="pairHost" style="flex:1;min-height:0"></div>
   </div>
 </div>
@@ -432,8 +433,12 @@
 <script src="./host-protocol.js"></script>
 <script src="./cdp-core.js"></script>
 <script src="./aiwin.js"></script>
+<script src="./cockpit-i18n.js"></script>
 <script>
 'use strict';
+const i18n = window.AitiCockpitI18n;
+const t = (key, ...args) => i18n.t(key, ...args);
+const tHtml = (key, ...args) => i18n.tHtml(key, ...args);
 const $ = (id) => document.getElementById(id);
 const base = location.origin + (location.pathname.startsWith('/aiti/') ? '/aiti' : '');
 const REMOTE_BRIDGE = 'https://8777.pi.example.com:8443/aiti';
@@ -444,7 +449,7 @@ function esc(s) { const d = document.createElement('div'); d.textContent = s == 
 function escAttr(s) { return esc(String(s == null ? '' : s)).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function copyText(id) {
   const txt = $(id).textContent || '';
-  navigator.clipboard.writeText(txt).then(() => toast('已复制'), () => showCopyFallback(txt));
+  navigator.clipboard.writeText(txt).then(() => toast(t('已复制')), () => showCopyFallback(txt));
 }
 
 // ---- 复制兑底：剪贴板不可用（iframe 权限限制）→ 弹窗展示全文，用户自行选择复制 ----
@@ -468,8 +473,8 @@ function closeCopyFallback() { $('copyFallbackModal').classList.remove('show'); 
 $('copyFallbackModal').onclick = (e) => { if (e.target === $('copyFallbackModal')) closeCopyFallback(); };
 function copyFallbackAgain() {
   navigator.clipboard.writeText(__copyFallbackText)
-    .then(() => { toast('已复制'); closeCopyFallback(); })
-    .catch(() => toast('剪贴板仍不可用——请用 Ctrl/Cmd+C 手动复制'));
+    .then(() => { toast(t('已复制')); closeCopyFallback(); })
+    .catch(() => toast(t('剪贴板仍不可用——请用 Ctrl/Cmd+C 手动复制')));
 }
 
 // ---- 设置弹窗 ----
@@ -484,7 +489,7 @@ function loadPairLib() {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = './pair-client.js?v=' + Date.now(); // cache-bust 同 aiti-pair
-    s.onload = resolve; s.onerror = () => reject(new Error('pair-client.js 加载失败'));
+    s.onload = resolve; s.onerror = () => reject(new Error(t('pair-client.js 加载失败')));
     document.head.appendChild(s);
   });
 }
@@ -507,7 +512,7 @@ function setupAiAgent() {
   if (hp && hp.postToHost) {
     hp.postToHost('dbg_ai_setup_aiagent', {});
   } else {
-    toast('未连接宿主（独立窗口部署）——请在页面内打开 AI 窗，用其 ⚙ 设置');
+    toast(t('未连接宿主（独立窗口部署）——请在页面内打开 AI 窗，用其 ⚙ 设置'));
   }
 }
 const injectCode = `<script>\n(function () {\n  if (window.__dbgLauncherInstalled) return;\n  var host = location.hostname;\n  var bridge = (host === '127.0.0.1' || host === 'localhost')\n    ? 'http://127.0.0.1:8777/aiti'\n    : '${REMOTE_BRIDGE}';\n  window.__AITI_BRIDGE_URL = bridge;\n  var s = document.createElement('script');\n  s.src = bridge + '/aiti-launcher.js';\n  document.head.appendChild(s);\n})();\n<\\/script>`;
@@ -545,9 +550,9 @@ function frameRowFromBoot(basePageId, f) {
 // 帧域名（第二行）：chrome 扩展 → 「扩展」；srcdoc/data → 字面量；其余 hostname
 function frameDomain(f) {
   const u = (f && (f.frameUrl || f.frameSrc || f.url)) || '';
-  if (!u) return '未知';
+  if (!u) return t('未知');
   const s = String(u);
-  if (/^(chrome-extension|moz-extension):\/\//.test(s)) return '扩展';
+  if (/^(chrome-extension|moz-extension):\/\//.test(s)) return t('扩展');
   if (s.indexOf('about:') === 0) return 'srcdoc';
   if (s.indexOf('data:') === 0) return 'data:';
   try {
@@ -561,7 +566,7 @@ function frameIsExt(f) { return /^(chrome-extension|moz-extension):\/\//.test(St
 function frameRowHtml(r, sel) {
   if (r.group) {
     // 组头：页面实例分隔（多页面时树列表不混排）——显示标题 + host + instanceId 短名
-    const gTitle = (r.title || r.url || '页面') .slice(0, 30);
+    const gTitle = (r.title || r.url || t('页面')) .slice(0, 30);
     const gHost = (function () { try { const u = new URL(r.url || '', location.href); return u.host; } catch (e) { return ''; } })();
     const gTag = r.instanceId ? ' · ' + String(r.instanceId).slice(0, 10) : '';
     const gDev = r.deviceLabel ? ' · 🖥 ' + esc(String(r.deviceLabel).slice(0, 44)) : '';
@@ -570,17 +575,17 @@ function frameRowHtml(r, sel) {
       (gDev ? `<div class="l2"><span class="dev">${gDev}</span></div>` : '') + `</div>`;
   }
   const isHost = r.frameId === 'host';
-  const nm = isHost ? '主页' : 'iframe';
-  const tt = (r.frameTitle || r.title || r.frameName) || '（无标题）';
+  const nm = isHost ? t('主页') : 'iframe';
+  const tt = (r.frameTitle || r.title || r.frameName) || t('（无标题）');
   const dom = frameDomain(r);
   const isExt = frameIsExt(r);
   const pad = (r.depth || 0) * 16;
   let tgl = '<span class="tgl"></span>';
   const kids = frameTreeRows.filter((x) => x.frameParent === r.frameId && x.instanceId === r.instanceId);
   if (kids.length) tgl = `<span class="tgl ${collapsedFrames.has(r.pageId) ? 'collapsed' : 'expanded'}" data-tgl="${escAttr(r.pageId)}"></span>`;
-  return `<div class="frow${sel ? ' sel' : ''}" data-pageid="${escAttr(r.pageId)}" title="选择「${esc(nm)}: ${esc(tt)}」→ 发消息携带 pageId ${esc(r.pageId)}">` +
+  return `<div class="frow${sel ? ' sel' : ''}" data-pageid="${escAttr(r.pageId)}" title="${escAttr(t('选择「{0}: {1}」→ 发消息携带 pageId {2}', nm, tt, r.pageId))}">` +
     `<div class="l1" style="padding-left:${pad}px">${tgl}<span class="nm${isHost ? '' : ' sub'}">${isHost ? '🌐 ' : '📦 '}${esc(nm)}</span><span class="tt">${esc(String(tt).slice(0, 40))}</span></div>` +
-    `<div class="l2" style="padding-left:${pad + 20}px"><span class="dom${isExt ? ' ext' : ''}">${isExt ? '🧩 扩展' : esc(dom)}</span>${r.frameName ? '<span>· ' + esc(String(r.frameName).slice(0, 16)) + '</span>' : ''}${r.deviceLabel ? '<span class="dev">· 🖥 ' + esc(String(r.deviceLabel).slice(0, 34)) + '</span>' : ''}</div></div>`;
+    `<div class="l2" style="padding-left:${pad + 20}px"><span class="dom${isExt ? ' ext' : ''}">${isExt ? t('🧩 扩展') : esc(dom)}</span>${r.frameName ? '<span>· ' + esc(String(r.frameName).slice(0, 16)) + '</span>' : ''}${r.deviceLabel ? '<span class="dev">· 🖥 ' + esc(String(r.deviceLabel).slice(0, 34)) + '</span>' : ''}</div></div>`;
 }
 // sessions 行 → 树形展开（按 instanceId 分组；root（host/顶层 fN）→ 子级）
 // 去重：同一 pageId 出现多行（直接页 register + viaAI 展开双路径）→ 保留信息更全（非 viaAI、有 frameTitle）的一行
@@ -647,11 +652,11 @@ function updateStatusLabel() {
     if (selectedFrame) { selectedFrame = null; aiwin.setTargetPage(null); }
     if (hostPage) {
       const hpLabel = (hostPage.title || hostPage.url) ? '：' + String(hostPage.title || hostPage.url).slice(0, 24) : '';
-      st.textContent = '🔗 已连接 · 🖥 宿主页' + hpLabel;
-      st.title = '宿主页（页面未连桥，经 AI 窗可操作）——下拉选择 主页/iframe';
+      st.textContent = t('🔗 已连接 · 🖥 宿主页') + hpLabel;
+      st.title = t('宿主页（页面未连桥，经 AI 窗可操作）——下拉选择 主页/iframe');
     } else {
-      st.textContent = '🔗 已连接 · 🖥 无页面';
-      st.title = '下拉选择调试帧（主页/iframe）';
+      st.textContent = t('🔗 已连接 · 🖥 无页面');
+      st.title = t('下拉选择调试帧（主页/iframe）');
     }
     return;
   }
@@ -667,10 +672,10 @@ function updateStatusLabel() {
     if (selectedFrame) aiwin.setTargetPage(selectedFrame.pageId);
   }
   const f = selectedFrame;
-  const nm = f && f.frameId === 'host' ? '主页' : 'iframe';
+  const nm = f && f.frameId === 'host' ? t('主页') : 'iframe';
   const tt = (f && (f.frameTitle || f.title || f.frameName)) || '…';
-  st.textContent = '🔗 已连接 · 🖥 ' + nm + ': ' + String(tt).slice(0, 22);
-  st.title = '调试帧：' + (f ? f.pageId : '') + '（下拉树形选择 主页/iframe；选择后发消息携带该帧 pageId）';
+  st.textContent = t('🔗 已连接 · 🖥 ') + nm + ': ' + String(tt).slice(0, 22);
+  st.title = t('调试帧：') + (f ? f.pageId : '') + t('（下拉树形选择 主页/iframe；选择后发消息携带该帧 pageId）');
 }
 // 帧树上报到桥（/bridge/ai/frames；成功即清除挂起）
 function postFramesToBridge() {
@@ -692,7 +697,7 @@ function selectFrame(pageId) {
 // 渲染下拉：纯 DOM 帧树（主页根 → iframe 缩进；无分组头/无选中帧头）
 function renderFrameDropdown() {
   const list = $('frameList');
-  if (!frameTreeRows.length) { list.innerHTML = '<div class="empty">无已连接页面（注入页面后自动出现）</div>'; return; }
+  if (!frameTreeRows.length) { list.innerHTML = '<div class="empty">' + esc(t('无已连接页面（注入页面后自动出现）')) + '</div>'; return; }
   let html = '';
   let skipBelow = -1; // 折叠的父帧子树：depth > skipBelow 的行跳过
   for (const r of frameTreeRows) {
@@ -731,7 +736,7 @@ let renderedMsgIds = new Set();
 let BASE_TITLE = document.title;
 function bumpTitle() {
   if (!document.hasFocus()) {
-    document.title = '📥 aiti（新消息）';
+    document.title = t('📥 aiti（新消息）');
     clearTimeout(window.__titleT);
     window.__titleT = setTimeout(() => { document.title = BASE_TITLE; }, 6000);
   }
@@ -785,14 +790,14 @@ function agentLabel(a) {
   const base = (cwd ? shortCwd(cwd) + ' . ' : '') + name;
   return id ? base + ' (' + id + ')' : base;
 }
-function timeAgo(t) {
-  if (!t) return '';
-  const s = Math.max(1, Math.round((Date.now() - t) / 1000));
-  if (s < 60) return s + '秒前';
+function timeAgo(ts) {
+  if (!ts) return '';
+  const s = Math.max(1, Math.round((Date.now() - ts) / 1000));
+  if (s < 60) return t('{0}秒前', s);
   const m = Math.floor(s / 60);
-  if (m < 60) return m + '分钟前';
+  if (m < 60) return t('{0}分钟前', m);
   const h = Math.floor(m / 60);
-  return h < 24 ? h + '小时前' : Math.floor(h / 24) + '天前';
+  return h < 24 ? t('{0}小时前', h) : t('{0}天前', Math.floor(h / 24));
 }
 function shortSession(id) { return id ? String(id).slice(0, 8) : ''; }
 
@@ -894,24 +899,24 @@ const aiwin = window.AitiAiWin.create({
       const histList = list.filter((a) => tierOf(a) === 'hist').sort((x, y) => ((y.offlineAt || y.lastSeen) || 0) - ((x.offlineAt || x.lastSeen) || 0));
       // 🤖 popover：群发行固定第一行 + 「在线/最近」/「📜 历史（掉线）」两段（合并原 select——发送目标单入口）
       const el = $('agentsList');
-      if (!list.length) { el.innerHTML = '<div class="empty">agent 连接注册后显示</div>'; computeGuide(); return; }
+      if (!list.length) { el.innerHTML = '<div class="empty">' + esc(t('agent 连接注册后显示')) + '</div>'; computeGuide(); return; }
       el.innerHTML = '';
       const allRow = document.createElement('div');
       allRow.className = 'row' + (curTarget === '__all__' ? ' sel' : '');
       allRow.dataset.key = '__all__';
-      allRow.title = '发送给所有已注册 agent';
-      allRow.innerHTML = '<span class="pid">🌐</span><span class="txt">全部 agent（群发）</span><span class="badge dim">' + list.length + ' 个</span>';
+      allRow.title = t('发送给所有已注册 agent');
+      allRow.innerHTML = '<span class="pid">🌐</span><span class="txt">' + esc(t('全部 agent（群发）')) + '</span><span class="badge dim">' + t('{0} 个', list.length) + '</span>';
       allRow.onclick = () => { setAgentTarget('__all__'); };
       el.appendChild(allRow);
       const addRow = (a, sec) => {
         const row = document.createElement('div');
         row.className = 'row' + (curTarget === a.agentKey ? ' sel' : '');
         row.dataset.key = a.agentKey;
-        row.title = '点击设为发送目标（' + agentLabel(a) + '）' + (a.registered ? '' : '；⚠未注册——pi 会话启动后自动注册（aiti-devtools-pi 扩展）；若长时间未注册，请检查扩展是否加载');
+        row.title = t('点击设为发送目标（{0}）', agentLabel(a)) + (a.registered ? '' : t('；⚠未注册——pi 会话启动后自动注册（aiti-devtools-pi 扩展）；若长时间未注册，请检查扩展是否加载'));
         const cls = a.online ? 'ok' : 'dim';
-        const badge = a.online ? '● 在线' : (sec === 'hist' ? '○ 掉线 ' + timeAgo(a.offlineAt || a.lastSeen) : '○ 最近活动');
+        const badge = a.online ? t('● 在线') : (sec === 'hist' ? t('○ 掉线 ') + timeAgo(a.offlineAt || a.lastSeen) : t('○ 最近活动'));
         row.innerHTML = `<span class="pid">${esc(a.agentId)}/${esc(a.sessionId)}</span>` +
-          `<span class="txt">${a.registered ? '' : '⚠未注册'}${a.inboxPending ? ' 📥' + a.inboxPending : ''} · ${esc(agentLabel(a))}</span>` +
+          `<span class="txt">${a.registered ? '' : t('⚠未注册')}${a.inboxPending ? ' 📥' + a.inboxPending : ''} · ${esc(agentLabel(a))}</span>` +
           `<span class="badge ${cls}">${esc(badge)}</span>`;
         row.onclick = () => { setAgentTarget(a.agentKey); };
         el.appendChild(row);
@@ -922,9 +927,9 @@ const aiwin = window.AitiAiWin.create({
         s.innerHTML = title + ' <span class="cnt">' + n + '</span>';
         el.appendChild(s);
       };
-      if (mainList.length) { addSec('🤖 在线/最近', mainList.length); mainList.forEach((a) => addRow(a, 'main')); }
-      if (histList.length) { addSec('📜 历史（掉线）', histList.length); histList.forEach((a) => addRow(a, 'hist')); }
-      if (!mainList.length && !histList.length) el.innerHTML = '<div class="empty">agent 连接注册后显示</div>';
+      if (mainList.length) { addSec(t('🤖 在线/最近'), mainList.length); mainList.forEach((a) => addRow(a, 'main')); }
+      if (histList.length) { addSec(t('📜 历史（掉线）'), histList.length); histList.forEach((a) => addRow(a, 'hist')); }
+      if (!mainList.length && !histList.length) el.innerHTML = '<div class="empty">' + esc(t('agent 连接注册后显示')) + '</div>';
       computeGuide(); // 状态驱动引导
     },
     // 消息列表：增量渲染（时间线插入 + 滚动保持；isFull=重建）
@@ -937,7 +942,7 @@ const aiwin = window.AitiAiWin.create({
         list.innerHTML = hostRows || '';
       }
       if (!rows || !rows.length) {
-        if (isFull && !list.querySelector('.msg')) list.innerHTML = '<div class="empty">暂无消息</div>';
+        if (isFull && !list.querySelector('.msg')) list.innerHTML = '<div class="empty">' + esc(t('暂无消息')) + '</div>';
         computeGuide(); // 消息为空也重算引导（无 agent → Welcome）
         return;
       }
@@ -1006,10 +1011,10 @@ function renderPickedBar(list) {
   if (!list || !list.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
   const hp0 = aiwin.getHost();
   bar.style.display = 'flex';
-  bar.innerHTML = '<span class="lb">📎 待选项（发送时替换为完整描述）</span>' + list.map((el, i) => {
+  bar.innerHTML = '<span class="lb">' + esc(t('📎 待选项（发送时替换为完整描述）')) + '</span>' + list.map((el, i) => {
     const brief = hp0 && hp0.brief ? hp0.brief(el) : (el.kind === 'error' ? '⚠ ' + String(el.message || '').slice(0, 18) : (el.answer !== undefined ? String(el.answer).slice(0, 18) : '<' + (el.tag || '?') + '>'));
-    return `<span class="picked-chip ${el.kind === 'error' ? 'err' : ''}" data-i="${i}" title="点击：输入框补占位符 + 查看详情">${esc(el.tag || '')} ${esc(brief)}</span>`;
-  }).join('') + '<button class="btn ghost" style="margin-left:auto;color:var(--red)">清空</button>';
+    return `<span class="picked-chip ${el.kind === 'error' ? 'err' : ''}" data-i="${i}" title="${escAttr(t('点击：输入框补占位符 + 查看详情'))}">${esc(el.tag || '')} ${esc(brief)}</span>`;
+  }).join('') + '<button class="btn ghost" style="margin-left:auto;color:var(--red)">' + esc(t('清空')) + '</button>';
   bar.querySelectorAll('.picked-chip').forEach((chip) => {
     chip.onclick = () => {
       const el = list[+chip.dataset.i];
@@ -1028,24 +1033,24 @@ let elDetailFileChecks = {}; // { file: {exists,isFile} | 'checking' }
 function cockpitCopyText(text) {
   const hp = aiwin.getHost();
   return (hp && hp.copyText ? hp.copyText(text) : Promise.resolve(false)).then((ok) => {
-    if (!ok) { try { const h = aiwin.getHost(); if (h && h.postToHost) h.postToHost('dbg_copy', { text }); } catch (e) {} toast('📋 已转发宿主复制'); return false; }
-    toast('📋 已复制'); return true;
+    if (!ok) { try { const h = aiwin.getHost(); if (h && h.postToHost) h.postToHost('dbg_copy', { text }); } catch (e) {} toast(t('📋 已转发宿主复制')); return false; }
+    toast(t('📋 已复制')); return true;
   });
 }
 function cockpitOpenBackend(file, line) {
   try {
     if (window.BridgeClient && window.BridgeClient.isConnected && window.BridgeClient.isConnected()) window.BridgeClient.postEvent('open_file', { file, line }, null);
-    else toast('⚠ 桥未连接——后台打开失败');
-    toast('📂 已请求后台打开（编辑器）');
+    else toast(t('⚠ 桥未连接——后台打开失败'));
+    toast(t('📂 已请求后台打开（编辑器）'));
   } catch (e) {}
 }
 function cockpitOpenFrontend(file) {
   // 前端打开：有 pi-web 宿主（opener/parent）→ aiti_open_file（宿主 AppShell 开文件标签页）；独立桥无宿主 → 提示
   try {
     const host = (window.opener && !window.opener.closed) ? window.opener : (window.parent !== window ? window.parent : null);
-    if (host) { host.postMessage({ __dbg: 1, type: 'aiti_open_file', payload: { filePath: file } }, '*'); toast('🖥 已请求前端打开'); }
-    else toast('⚠ 独立桥无前端打开（pi-web 文件标签页）——请用 📂 后端打开');
-  } catch (e) { toast('⚠ 前端打开不可用——请用 📂 后端打开'); }
+    if (host) { host.postMessage({ __dbg: 1, type: 'aiti_open_file', payload: { filePath: file } }, '*'); toast(t('🖥 已请求前端打开')); }
+    else toast(t('⚠ 独立桥无前端打开（pi-web 文件标签页）——请用 📂 后端打开'));
+  } catch (e) { toast(t('⚠ 前端打开不可用——请用 📂 后端打开')); }
 }
 function closeElDetail() { $('elDetailModal').classList.remove('show'); }
 function showElDetail(el) {
@@ -1054,8 +1059,8 @@ function showElDetail(el) {
   const body = $('elDetailBody');
   body.innerHTML = '';
   const renderOps = (opsEl, file, line) => {
-    opsEl.innerHTML = '<button class="btn mini" data-oa="backend" data-file="' + escAttr(file) + '" data-line="' + escAttr(line || '') + '">📂 后台</button>'
-      + '<button class="btn mini" data-oa="frontend" data-file="' + escAttr(file) + '" data-line="' + escAttr(line || '') + '">🖥 前端</button>';
+    opsEl.innerHTML = '<button class="btn mini" data-oa="backend" data-file="' + escAttr(file) + '" data-line="' + escAttr(line || '') + '">📂 ' + esc(t('后台')) + '</button>'
+      + '<button class="btn mini" data-oa="frontend" data-file="' + escAttr(file) + '" data-line="' + escAttr(line || '') + '">🖥 ' + esc(t('前端')) + '</button>';
     opsEl.querySelectorAll('button').forEach((b) => { b.onclick = (e) => { e.stopPropagation(); if (b.getAttribute('data-oa') === 'backend') cockpitOpenBackend(b.getAttribute('data-file'), parseInt(b.getAttribute('data-line'), 10) || null); else cockpitOpenFrontend(b.getAttribute('data-file')); }; });
   };
   rows.forEach(([k, v]) => {
@@ -1065,9 +1070,9 @@ function showElDetail(el) {
     const line = k === '组件源码' ? (f.line || el.line) : ((ua && ua.line) || null);
     const row = document.createElement('div');
     row.className = 'el-detail-row';
-    row.innerHTML = '<span class="el-detail-label">' + esc(k) + '</span>'
+    row.innerHTML = '<span class="el-detail-label">' + esc(t(k)) + '</span>'
       + '<code class="el-detail-val">' + esc(v) + '</code>'
-      + '<button class="el-detail-copy" data-copy="' + escAttr(v) + '" title="复制此内容">📋</button>';
+      + '<button class="el-detail-copy" data-copy="' + escAttr(v) + '" title="' + escAttr(t('复制此内容')) + '">📋</button>';
     row.querySelector('.el-detail-copy').onclick = (e) => { e.stopPropagation(); cockpitCopyText(e.currentTarget.getAttribute('data-copy') || ''); };
     if (isFile && file) {
       const ops = document.createElement('span');
@@ -1076,7 +1081,7 @@ function showElDetail(el) {
       const st = elDetailFileChecks[file];
       if (st === 'checking') ops.innerHTML = '<span class="el-detail-chk">…</span>';
       else if (st && st.exists && st.isFile) renderOps(ops, file, line);
-      else if (st && !st.exists) ops.innerHTML = '<span class="el-detail-missing">（文件不存在）</span>';
+      else if (st && !st.exists) ops.innerHTML = '<span class="el-detail-missing">' + esc(t('（文件不存在）')) + '</span>';
       else {
         elDetailFileChecks[file] = 'checking';
         (hp && hp.checkFileStat ? hp.checkFileStat(file, '') : Promise.resolve(null)).then((d) => {
@@ -1084,7 +1089,7 @@ function showElDetail(el) {
           const ops2 = row.querySelector('.el-detail-ops');
           if (ops2) {
             if (d && d.exists && d.isFile) renderOps(ops2, file, line);
-            else if (d && !d.exists) ops2.innerHTML = '<span class="el-detail-missing">（文件不存在）</span>';
+            else if (d && !d.exists) ops2.innerHTML = '<span class="el-detail-missing">' + esc(t('（文件不存在）')) + '</span>';
             else renderOps(ops2, file, line); // 端点不可用（独立桥）→ 乐观显示按钮，后端打开编辑器自校验
           }
         });
@@ -1092,7 +1097,7 @@ function showElDetail(el) {
     }
     body.appendChild(row);
   });
-  if (!rows.length) body.innerHTML = '<div class="empty">无详情（候选可能已清除）</div>';
+  if (!rows.length) body.innerHTML = '<div class="empty">' + esc(t('无详情（候选可能已清除）')) + '</div>';
   $('elDetailModal').classList.add('show');
 }
 
@@ -1115,7 +1120,8 @@ function computeGuide() {
   // 条件提示条（优先级：真无页面 > 未注册 > 待处理 > 全部正常隐藏）
   let tip = '';
   if (noPage && !hostOnly) {
-    tip = `<div class="guide-tip amber">🖥 <b>当前无已连接页面</b>——在目标页面执行注入代码（或刷新已注入页面），launcher 自动连接（pageId 保持复用）。` +
+    if (i18n.getLang() === 'en') tip = tHtml('guide.noPage');
+    else tip = `<div class="guide-tip amber">🖥 <b>当前无已连接页面</b>——在目标页面执行注入代码（或刷新已注入页面），launcher 自动连接（pageId 保持复用）。` +
       `<button class="btn right" onclick="window.open('https://aiti.pw/devtools/quick-start.html','_blank')">📖 注入指南（注入代码 + aiti-devtools-vite）</button></div>`;
   } else if (unreg.length) {
     // pi 扩展自动注册（session_start 调 aiti_hello）——无需注册引导；其他 agent 需「注册 + 持续监听 aiti_inbox」
@@ -1123,13 +1129,15 @@ function computeGuide() {
     const others = unreg.filter((a) => a.agentId !== 'pi');
     if (others.length) {
       const a = others[0];
-      tip = `<div class="guide-tip amber">⚠ 有 agent 未接入（${esc(a.agentId)}/${esc(a.sessionId)}）——接入需<b>注册（aiti_hello）</b>并<b>持续监听 aiti_inbox</b>拉取消息 ` +
+      if (i18n.getLang() === 'en') tip = tHtml('guide.unregistered', esc(a.agentId), esc(a.sessionId));
+      else tip = `<div class="guide-tip amber">⚠ 有 agent 未接入（${esc(a.agentId)}/${esc(a.sessionId)}）——接入需<b>注册（aiti_hello）</b>并<b>持续监听 aiti_inbox</b>拉取消息 ` +
         `<button class="btn" onclick="copyRegSuggestion('${esc(a.agentId)}','${esc(a.sessionId)}')">📋 复制接入说明</button></div>`;
     }
   } else if (pendingCount > 0) {
     if (!anyOnline) {
       // agent 不在线：发消息/提醒它都收不到（pending 保留）——引导接入（注册 + 监听 inbox），不提供无效提醒
-      tip = `<div class="guide-tip amber" style="display:block">📥 ${pendingCount} 条消息待处理——<b>agent 当前不在线（🤖 ○），现在发消息它收不到</b>，消息会保留直到 agent 上线监听拉取。<br>` +
+      if (i18n.getLang() === 'en') tip = tHtml('guide.pendingOffline', pendingCount);
+      else tip = `<div class="guide-tip amber" style="display:block">📥 ${pendingCount} 条消息待处理——<b>agent 当前不在线（🤖 ○），现在发消息它收不到</b>，消息会保留直到 agent 上线监听拉取。<br>` +
         `· pi：启动 pi 会话（aiti-devtools-pi 扩展自动注册连接）<br>` +
         `· 其他：注册（aiti_hello）+ 持续监听 aiti_inbox<br>` +
         `· ⭐ 建议尝试 <b>aiti-agent</b>（<a href="https://aiti.pw" target="_blank" rel="noopener">aiti.pw ↗</a>）——带 Web 界面的 AI 助手，设置地址即接管` +
@@ -1138,7 +1146,8 @@ function computeGuide() {
         `<button class="btn right" onclick="window.open('https://aiti.pw/guide/mcp','_blank')">📖 接入指南</button></div></div>`;
     } else {
       // agent 在线但未处理：可发提醒（它能收到）+ 引导监听 inbox
-      tip = `<div class="guide-tip amber" style="display:block">📥 ${pendingCount} 条消息待 agent 处理——agent 需<b>持续监听 aiti_inbox</b>（拉取 + ack）才能收到` +
+      if (i18n.getLang() === 'en') tip = tHtml('guide.pendingOnline', pendingCount);
+      else tip = `<div class="guide-tip amber" style="display:block">📥 ${pendingCount} 条消息待 agent 处理——agent 需<b>持续监听 aiti_inbox</b>（拉取 + ack）才能收到` +
         `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">` +
         `<button class="btn" onclick="copyInboxGuide()">📋 复制注册与监听提示词</button>` +
         `<button class="btn" onclick="pushReminder()">📣 发送提醒</button>` +
@@ -1149,6 +1158,7 @@ function computeGuide() {
   lastGuideState = tip ? 'tip' : 'ok';
 }
 function welcomeCard() {
+  if (i18n.getLang() === 'en') return tHtml('guide.welcome');
   return `<div class="guide-card">
   <h2>⭐ 接入 AI 助手</h2>
   <div class="sub">还没有 agent 接入——推荐用 aiti-agent（第一推荐），或接入其他 agent 协作（详情 <a href="https://aiti.pw/guide/mcp" target="_blank" rel="noopener">aiti.pw/guide/mcp ↗</a>）</div>
@@ -1170,18 +1180,18 @@ function welcomeCard() {
 </div>`;
 }
 function copyRegSuggestion(aid, sid) {
-  const txt = `1) 调 aiti_hello 传 agentId="${aid}" sessionId="${sid}" name="..." 注册会话；2) 持续调 aiti_inbox 拉取消息（消息将定向到该会话）`;
+  const txt = t('1) 调 aiti_hello 传 agentId="{0}" sessionId="{1}" name="..." 注册会话；2) 持续调 aiti_inbox 拉取消息（消息将定向到该会话）', aid, sid);
   navigator.clipboard.writeText(txt)
-    .then(() => toast('已复制接入说明'), () => showCopyFallback(txt));
+    .then(() => toast(t('已复制接入说明')), () => showCopyFallback(txt));
 }
 function copyInboxGuide() {
-  const txt = '请持续监听 aiti-devtools 消息：1) 调 aiti_hello 注册（agentId/sessionId/name）；2) 每轮/定时调 aiti_inbox 拉取消息（处理完 ack 确认）——消息将定向到本会话。详见 https://aiti.pw/guide/mcp';
+  const txt = t('请持续监听 aiti-devtools 消息：1) 调 aiti_hello 注册（agentId/sessionId/name）；2) 每轮/定时调 aiti_inbox 拉取消息（处理完 ack 确认）——消息将定向到本会话。详见 https://aiti.pw/guide/mcp');
   navigator.clipboard.writeText(txt)
-    .then(() => toast('已复制注册与监听提示词'), () => showCopyFallback(txt));
+    .then(() => toast(t('已复制注册与监听提示词')), () => showCopyFallback(txt));
 }
 function pushReminder() {
-  const text = '【aiti 提醒】你有未处理的消息，请调 aiti_inbox 查看并处理。';
-  aiwin.push(text, (b) => toast(b && b.ok ? '提醒已发送' : ('发送失败' + (b ? '：' + b.error : ''))));
+  const text = t('【aiti 提醒】你有未处理的消息，请调 aiti_inbox 查看并处理。');
+  aiwin.push(text, (b) => toast(b && b.ok ? t('提醒已发送') : (t('发送失败') + (b ? '：' + b.error : ''))));
 }
 
 // ---- 工具调用详情弹窗（agent_tool 记录带请求/返回；默认折叠，点 🔍 弹出） ----
@@ -1224,8 +1234,8 @@ function insertMsgRow(list, m, showKey) {
   // 点“人”（agent 标识）→ 顶栏发送目标切到该 agent（相同则不重复切换）；不选中消息
   const whoClk = `onclick="event.stopPropagation();selectAgentSession('${esc(m.agentKey || '')}')"`;
   const who = `<span class="who-icon" style="color:${am.color || 'inherit'}">${am.icon}</span> <span>${esc(am.name)}</span>`;
-  const meta = fromMe ? `<span class="who" ${whoClk} title="点击：发送目标切换到该 agent">→ ${who}</span>`
-    : fromAgent ? `<span class="who" ${whoClk} title="点击：发送目标切换到该 agent">${who} →</span>`
+  const meta = fromMe ? `<span class="who" ${whoClk} title="${escAttr(t('点击：发送目标切换到该 agent'))}">→ ${who}</span>`
+    : fromAgent ? `<span class="who" ${whoClk} title="${escAttr(t('点击：发送目标切换到该 agent'))}">${who} →</span>`
     : `<span class="tag">${esc(m.kind || '?')}</span>`;
   // 点击消息查看完整详情（发送/接收一致）：带 detail 用原始 detail；否则组装结构化字段（text/payload/source/pageId/url/title/status…）
   // ——发送的消息也能点开看“cockpit 究竟发了什么”（与接收消息同一 showDetail 弹窗）
@@ -1234,7 +1244,7 @@ function insertMsgRow(list, m, showKey) {
     const p = m.payload || {};
     // 我发的消息：优先显示「实际传输的原始 body」（含 ref；无桥追加的 [发自:] 标注，可核对 source/sourceLabel/pageId/url/title 到底带了什么）
     const sentBody = (fromMe && m.ref && sentDetail[m.ref]) || null;
-    row.title = sentBody ? '点击：查看发送消息完整详情（实际传输 payload）' : '点击：查看消息详情';
+    row.title = sentBody ? t('点击：查看发送消息完整详情（实际传输 payload）') : t('点击：查看消息详情');
     const detail = (sentBody && JSON.stringify(sentBody, null, 2)) || m.detail || JSON.stringify({
       id: m.id, kind: m.kind, from: m.from, at: m.at, status: m.status,
       agentKey: m.agentKey, text: m.text,
@@ -1321,22 +1331,22 @@ function updateIx() {
 // 作答/超时 → 可读回答描述（消息流记录用）
 function describeAnswer(kind, result) {
   const r = result || {};
-  if (r.status === 'rejected') return '✋ 拒绝' + (r.reason ? '：' + r.reason : '');
-  if (r.status === 'timeout') return '⏱ 超时（用户无响应）';
-  if (r.status === 'error') return '⚠ ' + (r.error || '出错');
-  if (kind === 'confirm') return r.approved === false ? '❌ 否' : '✅ 是';
+  if (r.status === 'rejected') return t('✋ 拒绝') + (r.reason ? '：' + r.reason : '');
+  if (r.status === 'timeout') return t('⏱ 超时（用户无响应）');
+  if (r.status === 'error') return '⚠ ' + (r.error || t('出错'));
+  if (kind === 'confirm') return r.approved === false ? t('❌ 否') : t('✅ 是');
   if (kind === 'choose') {
     const v = r.value || {};
-    return (v.custom || v.index === -1) ? '✍️ 都不适合' : String(v.label != null ? v.label : v.index);
+    return (v.custom || v.index === -1) ? t('✍️ 都不适合') : String(v.label != null ? v.label : v.index);
   }
   if (kind === 'input') { const v = r.value || {}; return String(v.text || ''); }
-  if (kind === 'presence') return r.present === false ? '⏳ 稍后' : '🙋 我在';
+  if (kind === 'presence') return r.present === false ? t('⏳ 稍后') : t('🙋 我在');
   if (kind === 'pick_element') {
     const el = r.result || {};
     if (el.tag || el.text) return '🎯 <' + (el.tag || '?') + '>' + (el.text ? ' ' + String(el.text).trim().slice(0, 40) : '');
-    return '🎯 已选元素';
+    return t('🎯 已选元素');
   }
-  return '✅ 已作答';
+  return t('✅ 已作答');
 }
 // 交互完成（本地作答 / 他端作答结果回传 / 服务器超时）→ 卡片区移除 + 消息流记录（幂等：已移除则跳过）
 function finishInteractionCard(rid, result) {
@@ -1346,7 +1356,7 @@ function finishInteractionCard(rid, result) {
   cards.delete(rid);
   updateIx();
   const ix = card.__ix || {};
-  addMsgRow('💬 ' + (ix.kindLabel || '交互'), ((ix.prompt || '').trim() ? String(ix.prompt).trim() + '\n' : '') + '→ ' + describeAnswer(ix.kind, result), ix.agentId ? 'from ' + ix.agentId : '');
+  addMsgRow('💬 ' + (ix.kindLabel || t('交互')), ((ix.prompt || '').trim() ? String(ix.prompt).trim() + '\n' : '') + '→ ' + describeAnswer(ix.kind, result), ix.agentId ? 'from ' + ix.agentId : '');
 }
 function renderInteraction(m) {
   const it = m.interaction || {};
@@ -1354,12 +1364,12 @@ function renderInteraction(m) {
   const isNotify = it.kind === 'notify';
   // 通知：无作答——直接进消息流（不占交互卡区域）
   if (isNotify) {
-    addMsgRow('🔔 通知', (it.body || it.title || it.prompt || ''), (it.agentId || m.agentId) ? 'from ' + (it.agentId || m.agentId) : '');
+    addMsgRow(t('🔔 通知'), (it.body || it.title || it.prompt || ''), (it.agentId || m.agentId) ? 'from ' + (it.agentId || m.agentId) : '');
     return;
   }
   const card = document.createElement('div');
   card.className = 'card';
-  const kindLabel = { confirm: '❓ 确认', choose: '🔀 选择', input: '⌨️ 输入', pick_element: '🖱️ 点选', presence: '🙋 在场' }[it.kind] || it.kind || '?';
+  const kindLabel = { confirm: t('❓ 确认'), choose: t('🔀 选择'), input: t('⌨️ 输入'), pick_element: t('🖱️ 点选'), presence: t('🙋 在场') }[it.kind] || it.kind || '?';
   const agentLabel = it.agentName || it.agentId || m.agentId || ''; // registered display name first (falls back to raw agentKey)
   card.__ix = { kind: it.kind, kindLabel, prompt: it.prompt || '', agentId: agentLabel }; // 完成 → 消息流记录存根
   card.innerHTML = `<div class="k">${esc(kindLabel)}${agentLabel ? ' · from ' + esc(agentLabel) : ''}</div><div class="p">${esc(it.prompt || '')}</div>`;
@@ -1367,7 +1377,7 @@ function renderInteraction(m) {
     const row = document.createElement('div');
     row.className = 'row';
     if (it.kind === 'confirm') {
-      row.innerHTML = `<button class="btn primary" data-r="t">✅ 是</button><button class="btn" data-r="f">❌ 否</button><button class="btn ghost" data-c="1">都不适合</button>`;
+      row.innerHTML = `<button class="btn primary" data-r="t">${t('✅ 是')}</button><button class="btn" data-r="f">${t('❌ 否')}</button><button class="btn ghost" data-c="1">${t('都不适合')}</button>`;
       row.querySelector('[data-r="t"]').onclick = () => answer(rid, { status: 'answered', approved: true });
       row.querySelector('[data-r="f"]').onclick = () => answer(rid, { status: 'answered', approved: false });
       row.querySelector('[data-c="1"]').onclick = () => answer(rid, { status: 'answered', approved: null, custom: true });
@@ -1379,30 +1389,30 @@ function renderInteraction(m) {
         b.onclick = () => answer(rid, { status: 'answered', value: { index: i, label: c } });
         row.appendChild(b);
       });
-      if (it.rejectable !== false) { const r = document.createElement('button'); r.className = 'btn ghost'; r.textContent = '这些都不适合'; r.onclick = () => answer(rid, { status: 'answered', value: { index: -1, custom: true } }); row.appendChild(r); }
+      if (it.rejectable !== false) { const r = document.createElement('button'); r.className = 'btn ghost'; r.textContent = t('这些都不适合'); r.onclick = () => answer(rid, { status: 'answered', value: { index: -1, custom: true } }); row.appendChild(r); }
     } else if (it.kind === 'input') {
       const inp = document.createElement('input');
-      inp.placeholder = it.defaultValue || '输入…';
+      inp.placeholder = it.defaultValue || t('输入…');
       const b = document.createElement('button');
       b.className = 'btn primary';
-      b.textContent = '发送';
+      b.textContent = t('发送');
       b.onclick = () => answer(rid, { status: 'answered', value: { text: inp.value } });
       inp.onkeydown = (e) => { if (e.key === 'Enter') b.onclick(); };
       row.appendChild(inp); row.appendChild(b);
-      if (it.rejectable !== false) { const r = document.createElement('button'); r.className = 'btn ghost'; r.textContent = '暂时无法处理'; r.onclick = () => answer(rid, { status: 'rejected', reason: 'user rejected' }); row.appendChild(r); }
+      if (it.rejectable !== false) { const r = document.createElement('button'); r.className = 'btn ghost'; r.textContent = t('暂时无法处理'); r.onclick = () => answer(rid, { status: 'rejected', reason: 'user rejected' }); row.appendChild(r); }
     } else if (it.kind === 'presence') {
-      const b1 = document.createElement('button'); b1.className = 'btn primary'; b1.textContent = '🙋 我在'; b1.onclick = () => answer(rid, { status: 'answered', present: true });
-      const b2 = document.createElement('button'); b2.textContent = '稍后'; b2.onclick = () => answer(rid, { status: 'answered', present: false });
+      const b1 = document.createElement('button'); b1.className = 'btn primary'; b1.textContent = t('🙋 我在'); b1.onclick = () => answer(rid, { status: 'answered', present: true });
+      const b2 = document.createElement('button'); b2.textContent = t('稍后'); b2.onclick = () => answer(rid, { status: 'answered', present: false });
       row.appendChild(b1); row.appendChild(b2);
     } else if (it.kind === 'pick_element') {
-      row.innerHTML = `<span style="font-size:11px;opacity:.8">请在页面点击元素…</span>`;
+      row.innerHTML = `<span style="font-size:11px;opacity:.8">${t('请在页面点击元素…')}</span>`;
     }
     if (it.rejectable !== false && !['choose', 'input', 'presence'].includes(it.kind)) {
-      const rej = document.createElement('button'); rej.className = 'btn ghost'; rej.textContent = '✋ 拒绝'; rej.onclick = () => answer(rid, { status: 'rejected', reason: 'user rejected' });
+      const rej = document.createElement('button'); rej.className = 'btn ghost'; rej.textContent = t('✋ 拒绝'); rej.onclick = () => answer(rid, { status: 'rejected', reason: 'user rejected' });
       row.appendChild(rej);
     }
     const pause = document.createElement('button'); pause.className = 'btn ghost'; pause.textContent = '⏸';
-    pause.title = '暂停/继续倒计时';
+    pause.title = t('暂停/继续倒计时');
     pause.onclick = () => { window.BridgeClient.postInteraction(rid, 'pause'); pause.textContent = '▶'; pause.onclick = () => { window.BridgeClient.postInteraction(rid, 'resume'); pause.textContent = '⏸'; }; };
     row.appendChild(pause);
     card.appendChild(row);
@@ -1448,7 +1458,7 @@ function restoreDraft() {
   if (!v.trim()) return;
   $('pushText').value = v;
   resizeComposer();
-  toast('已恢复上次未发送的草稿');
+  toast(t('已恢复上次未发送的草稿'));
 }
 
 // 输入事件：自动增高 + debounce 落盘
@@ -1484,20 +1494,20 @@ function pushMessage() {
   const agents = aiwin.getAgents();
   if (!agents.length) {
     // 无 agent → 引导接入（不静默失败）
-    toast('没有已注册 agent——见上方引导：接入页面 / 接入 agent');
+    toast(t('没有已注册 agent——见上方引导：接入页面 / 接入 agent'));
     computeGuide();
     return;
   }
   aiwin.push(text, (body, b) => {
     if (b && b.ok) {
-      toast('已送达：' + (b.delivered || []).map((d) => d.agentKey + '@' + d.status).join(', '));
+      toast(t('已送达：') + (b.delivered || []).map((d) => d.agentKey + '@' + d.status).join(', '));
       $('pushText').value = '';
       resizeComposer(); // 清空后缩回单行
       clearDraft();     // 发送成功 → 删除防丢数据
       // 记录实际传输的完整消息（ref 对应回桥回显的消息行 → 点击弹详情，与接收消息的详情弹窗一致）
       if (body && body.ref) sentDetail[body.ref] = body;
     } else {
-      toast('发送失败' + (b ? '：' + b.error : '') + '——见上方引导');
+      toast(t('发送失败') + (b ? '：' + b.error : '') + t('——见上方引导'));
       computeGuide();
     }
     // 发送完直接滚动到消息列表底部（看到刚发的消息/最新动态）
@@ -1513,6 +1523,20 @@ function closeHelp() { $('helpModal').classList.remove('show'); }
 aiwin.start();
 applyWindowMeta('__all__'); // 初始 title/favicon + 上报宿主
 restoreDraft(); // 恢复上次未发送草稿（localStorage 单条防丢）
+// i18n：先应用静态文案，再绑定语言切换（切换后 reload，避免局部重渲染漏区域）
+i18n.applyStatic();
+(function () {
+  const btn = $('langBtn');
+  if (!btn) return;
+  const render = () => {
+    const lang = i18n.getLang();
+    btn.textContent = lang === 'zh' ? 'EN' : 'ZH';
+    btn.title = lang === 'zh' ? '切换到英文' : 'Switch to Chinese';
+  };
+  render();
+  btn.onclick = () => { i18n.setLang(i18n.getLang() === 'zh' ? 'en' : 'zh'); location.reload(); };
+})();
+document.documentElement.lang = i18n.getLang() === 'zh' ? 'zh-CN' : 'en';
 </script>
 </body>
 </html>
