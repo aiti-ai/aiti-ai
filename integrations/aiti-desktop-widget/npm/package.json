@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-desktop-widget",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "Cross-platform frameless desktop widget shell — platform binaries ship as optional npm dependencies (esbuild style), release-download fallback kept",
   "type": "module",
   "bin": {
