@@ -462,6 +462,19 @@ function LocalMedia({ filePath, kind, alt }: { filePath: string; kind: "audio" |
     : <video controls playsInline preload="metadata" src={src ?? undefined} aria-label={alt} />;
 }
 
+/**
+ * A click that lands on an interactive control inside a clickable block belongs to
+ * that control (a code fence's copy button, a diagram action, a link, a task
+ * checkbox…), not to the extension paragraph popover: opening the popover on top
+ * would steal the interaction the control just performed.
+ */
+export function clickOwnedByControl(target: EventTarget | null): boolean {
+  // nodeType check instead of `instanceof Element`: the helper is also exercised
+  // from node tests where no global Element exists (jsdom elements still match).
+  const el = target && (target as Element).nodeType === 1 ? (target as Element) : null;
+  return Boolean(el?.closest("a, button, input, select, textarea, label, summary, [role='button'], [contenteditable='true']"));
+}
+
 function ClickableParagraph({ children, as = "p", messageRole, cwd, sessionId, messageId }: { children: ReactNode; as?: ClickableTag; messageRole?: string; cwd?: string; sessionId?: string; messageId?: string }) {
   const handlers = useParagraphClickHandlers();
   const pid = useId(); // stable paragraph id: stays stable across renders while the React tree structure is unchanged (used by extensions for toggle/dedupe)
@@ -476,6 +489,8 @@ function ClickableParagraph({ children, as = "p", messageRole, cwd, sessionId, m
   const [coarse] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
 
   const handleClick = (event: MouseEvent<HTMLElement>) => {
+    // Controls inside the block keep their own behaviour (copy buttons, links…).
+    if (clickOwnedByControl(event.target)) return;
     // Nested clickable blocks (a list item inside a list item, a paragraph inside a loose
     // list item): the innermost block owns the click. Without this guard the event bubbles
     // up and the outer block's popover replaces the inner one.

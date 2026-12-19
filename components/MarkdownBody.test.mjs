@@ -3,13 +3,14 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
+import { JSDOM } from "jsdom";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
   tsconfigPaths: true,
 });
-const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
+const { MarkdownBody, clickOwnedByControl } = await jiti.import("./MarkdownBody.tsx");
 const { cacheMermaidSvg, clearMermaidSvgCache, mermaidSvgCacheKey } = await jiti.import("./MermaidBlock.tsx");
 const { loadPrismLanguage } = await jiti.import("@/lib/prism-languages");
 // Import through the same alias the component uses: jiti keeps relative and
@@ -31,6 +32,30 @@ function renderMarkdown(markdown, props = {}) {
     ),
   );
 }
+
+test("a click on a control inside a clickable block belongs to the control", () => {
+  const dom = new JSDOM(`
+    <ul><li id="li">
+      <p id="prose">refresh it:</p>
+      <div class="markdown-code-block">
+        <div class="markdown-code-header"><span id="lang">cmd</span><button id="copy">Copy</button></div>
+        <pre><code id="code">ie4uinit.exe -show</code></pre>
+      </div>
+      <a id="link" href="#">link</a>
+      <input id="check" type="checkbox" />
+    </li></ul>`);
+  const doc = dom.window.document;
+  // The code fence copy button (and other controls) must not open the paragraph popover.
+  assert.equal(clickOwnedByControl(doc.getElementById("copy")), true);
+  assert.equal(clickOwnedByControl(doc.getElementById("link")), true);
+  assert.equal(clickOwnedByControl(doc.getElementById("check")), true);
+  // Plain text targets stay clickable for the quote popover.
+  assert.equal(clickOwnedByControl(doc.getElementById("prose")), false);
+  assert.equal(clickOwnedByControl(doc.getElementById("lang")), false);
+  assert.equal(clickOwnedByControl(doc.getElementById("code")), false);
+  assert.equal(clickOwnedByControl(doc.getElementById("li")), false);
+  assert.equal(clickOwnedByControl(null), false);
+});
 
 test("renders CJK sentence emphasis without spaces after closing punctuation", () => {
   const sentence = "今天天气很好。";
