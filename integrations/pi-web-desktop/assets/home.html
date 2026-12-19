@@ -33,6 +33,7 @@
   button:disabled { opacity: .5; cursor: default; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
   form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; align-items: end; }
+  form .full { grid-column: 1 / -1; }
   label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   input, select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); transition: border-color .15s; }
   #advanced { grid-column: 1 / -1; }
@@ -87,8 +88,8 @@
     <h2 id="form-title" data-i18n="form_add">Add an instance</h2>
     <form class="card" id="form">
       <input type="hidden" name="id">
-      <label><span data-i18n="lbl_name">Name</span> <input name="name" maxlength="80" data-i18n-ph="ph_name" placeholder="(auto)"></label>
-      <label><span data-i18n="lbl_address">Address</span> <input name="address" required data-i18n-ph="ph_address" placeholder="30142 · http://127.0.0.1:30142/dev/ · https://pi.example.com"></label>
+      <label class="full"><span data-i18n="lbl_address">Address</span> <input name="address" required data-i18n-ph="ph_address" placeholder="30142 · http://127.0.0.1:30142/dev/ · https://pi.example.com"></label>
+      <label class="full"><span data-i18n="lbl_name">Name</span> <input name="name" maxlength="80" data-i18n-ph="ph_name" placeholder="(auto)"></label>
       <details id="advanced">
         <summary data-i18n="advanced">Advanced</summary>
         <label data-kind="local"><span data-i18n="lbl_cwd">Working directory</span> <input name="cwd" data-i18n-ph="ph_cwd" placeholder="(auto)"></label>
@@ -267,9 +268,32 @@
     form.address.value = entry.kind === "remote" ? (entry.url || "") : String(entry.port || "");
     form.cwd.value = entry.cwd || ""; form.runtime.value = entry.runtime || "auto"; form.basePath.value = entry.basePath || "";
     $("form-title").textContent = L.form_edit;
+    touched = { name: false, basePath: false, cwd: false };
   }
-  function reset() { form.reset(); form.id.value = ""; $("form-title").textContent = L.form_add; }
+  function reset() { form.reset(); form.id.value = ""; $("form-title").textContent = L.form_add; touched = { name: false, basePath: false, cwd: false }; }
   $("reset-btn").onclick = reset;
+  // Auto-infer from the address once it is complete (on blur): name, base
+  // path and work directory fill themselves, and stay editable — any field
+  // the user has typed in keeps its value.
+  var touched = { name: false, basePath: false, cwd: false };
+  [["name"], ["basePath"], ["cwd"]].forEach(function (field) {
+    form[field[0]].addEventListener("input", function () {
+      touched[field[0]] = this.value.trim() !== "";
+    });
+  });
+  form.address.addEventListener("blur", function () {
+    var addr = this.value.trim();
+    if (!addr) return;
+    api("api/resolve-address", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: addr }) })
+      .then(function (r) {
+        if (r.error) return;
+        if (!touched.name && r.name) form.name.value = r.name;
+        if (!touched.basePath && r.basePath) form.basePath.value = r.basePath;
+        if (!touched.cwd && r.cwd) form.cwd.value = r.cwd;
+      })
+      .catch(function () { /* the submit resolves again */ });
+  });
+
   form.onsubmit = function (event) {
     event.preventDefault();
     var id = form.id.value;
