@@ -148,6 +148,12 @@
     if (entry.hint && L["hint_" + entry.hint]) return L["hint_" + entry.hint];
     return "pi-web :" + entry.port;
   }
+  // The name persisted into instances.json must be language-neutral: the
+  // well-known role word when there is one, the plain address otherwise.
+  // Rename via Edit after adding if you want something more personal.
+  function storedDetectedName(entry) {
+    return entry.hint || "pi-web :" + entry.port;
+  }
   function renderDetected(entries) {
     detected.innerHTML = "";
     $("detected-section").hidden = !entries.length;
@@ -165,7 +171,7 @@
       add.onclick = function () {
         add.disabled = true;
         api("api/instances", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-          name: detectedName(entry), kind: "local", port: entry.port, basePath: entry.basePath || "", runtime: "auto"
+          name: storedDetectedName(entry), kind: "local", port: entry.port, basePath: entry.basePath || "", runtime: "auto"
         }) }).then(function () { say(L.saved); load(); }).catch(function (e) { say(String(e.message), 5000); add.disabled = false; });
       };
       row.appendChild(dot); row.appendChild(grow); row.appendChild(add);
