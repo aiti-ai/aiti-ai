@@ -130,7 +130,7 @@ test("instances the user already added (same port and base path) are filtered ou
     "http://127.0.0.1:20341/": "pi-web",
   });
   const scan = async () => [
-    { port: 30142, pid: 7, command: "next dev", cwd: "/w" },
+    { port: 30142, pid: 7, command: "next-server (v16.5.1)", cwd: "/w" },
     { port: 20341, pid: 8, command: "bun /p/pi-web.js start", cwd: "/w" },
   ];
   const request = async () => ({ status: 307, headers: { location: "/dev/" } });

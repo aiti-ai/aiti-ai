@@ -23,20 +23,24 @@
 // already added (same port and base path) are filtered out so the list only
 // ever offers something new.
 
-import { readState, looksLikePiWeb } from "./server.mjs";
+import { readState } from "./server.mjs";
 import { probePiWeb } from "./profiles.mjs";
 import { sniffRootRedirect } from "./sniff.mjs";
 import { scanListeningPorts } from "./port-scan.mjs";
 
-/** A listening process worth an identity probe: the one serving pi-web is a
- * pi-web.js / pi-web / next process (the served port is its main socket; any
- * internal sockets answer foreign and drop out). Unknown commands — windows'
- * netstat names no process — are probed, the ping is the authoritative
- * filter; this only keeps unrelated services (postgres, sshd, other node
- * apps) request-free. */
-function worthProbing(command, looksPiWeb = looksLikePiWeb) {
-  if (!command) return true;
-  return looksPiWeb(command);
+/** The process serving pi-web: the same shapes service-tunnels' discovery
+ * (extensions/service-tunnels/server/ports.ts PI_WEB_OWN) identifies as
+ * pi-web's own — keep the two lists in sync. Users running their own next
+ * app also match; the identity probe is the final arbiter. */
+const PI_WEB_PROCESS_PATTERNS = [
+  /next[\\/]dist[\\/]bin[\\/]next/,
+  /next-server/,
+  /pi-web(-options)?\.js/,
+  /bin[\\/]pi-web/,
+];
+
+function looksLikePiWebProcess(command) {
+  return PI_WEB_PROCESS_PATTERNS.some((re) => re.test(String(command || "")));
 }
 
 function basePathOf(url) {
@@ -68,7 +72,7 @@ export async function discoverInstances({
   request,
   readRecords = readState,
   scan = scanListeningPorts,
-  commandLooksPiWeb = looksLikePiWeb,
+  commandLooksPiWeb = looksLikePiWebProcess,
 } = {}) {
   const hits = new Map(); // port → hit (first identity proof wins)
   const seen = new Set();
@@ -97,7 +101,7 @@ export async function discoverInstances({
   } catch {
     rows = [];
   }
-  const candidates = rows.filter((row) => worthProbing(row.command, commandLooksPiWeb));
+  const candidates = rows.filter((row) => !row.command || commandLooksPiWeb(row.command));
   for (const row of candidates) await check(row.port, "", "listen", row.cwd ?? null);
   for (const row of candidates) {
     if (hits.has(row.port)) continue;

@@ -84,7 +84,7 @@ test("--home is one window per title: a second run hands off and exits 0", async
       if (/"t":"launcher"/.test(line)) resolve();
     });
   });
-  t.after(() => first.kill("SIGKILL"));
+  t.after(() => { const ok = first.kill("SIGKILL"); console.error("DIAG-KILL pid=" + first.pid + " ok=" + ok); });
   await seen;
   assert.match(lines.join("\n"), /"t":"launcher"/);
   // The second run finds the slot taken: it hands "show" over and returns 0.
