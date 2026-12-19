@@ -7,6 +7,10 @@
 # packages instead — see docker/README.md).
 FROM node:22-bookworm-slim AS build
 
+# Optional npm registry for the extension reconcile below (CN/local builds point it at a
+# mirror or the private staging source). Empty keeps npm's default (npmjs), so CI is unchanged.
+ARG NPM_REGISTRY=
+
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -38,7 +42,8 @@ RUN node scripts/link-shared-deps.mjs
 # runs the production one.
 ENV HOME=/home/node
 RUN rm -rf extensions/node_modules && node scripts/local.mjs --build-only --no-install
-RUN node bin/bundled-extensions-reconcile.js
+RUN if [ -n "$NPM_REGISTRY" ]; then export NPM_CONFIG_REGISTRY="$NPM_REGISTRY"; fi \
+    && node bin/bundled-extensions-reconcile.js
 
 RUN npm run build
 # What the npm package holds, as `files` in package.json: no build cache, no dev dependencies.
