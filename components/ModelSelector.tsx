@@ -517,7 +517,10 @@ export function ModelSelector({
   // their own call sites (onChange / switchScope).
   useEffect(() => {
     if (!open || !value) { setHighlightIndex(-1); return; }
-    const index = navRows.findIndex((row) => row.kind === "option"
+    // Prefer the grouped-list occurrence over the recents-section twin: the open view must land on
+    // the model's place in the provider groups (header above it, rows above), not on its recents
+    // row which always sits at the very top of the panel and reads as "first row".
+    const index = navRows.findIndex((row) => row.kind === "option" && row.section === "main"
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     setHighlightIndex(index >= 0 ? index : -1);
   }, [open, recentList]); // eslint-disable-line react-hooks/exhaustive-deps -- [open, recentList] only, on purpose: the recents reload above also fires on open, so the second pass sees the final rows; filtering/scope switches reset the highlight at their own call sites
@@ -525,11 +528,13 @@ export function ModelSelector({
   // Open-time positioning of the pre-highlighted (current) row: aim it at ~1/3 of the list height
   // from the top — "middle-upper", so the rows above it stay in view. A minimal "nearest" scroll
   // pins the row to the top edge, which reads as "this is the first row" and hides that more
-  // models exist above it (2026-12 user feedback). Absolute (not incremental) computation, so the
-  // recents second pass simply re-aims at the final row position.
+  // models exist above it (2026-12 user feedback). Targets the grouped-list occurrence (same rule
+  // as the pre-highlight effect above): the recents twin always sits at the panel top and can
+  // never be placed at 1/3 (it is too close to the scroll origin). Absolute (not incremental)
+  // computation, so the recents second pass simply re-aims at the final row position.
   useEffect(() => {
     if (!open || !value) return;
-    const index = navRows.findIndex((row) => row.kind === "option"
+    const index = navRows.findIndex((row) => row.kind === "option" && row.section === "main"
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     const row = navRows[index];
     if (!row) return;
