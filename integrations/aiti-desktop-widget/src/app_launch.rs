@@ -554,3 +554,81 @@ pub fn kill_launcher(child: &Arc<Mutex<Option<Child>>>) {
         let _ = child.wait();
     }
 }
+
+/// Single-instance slot probe for the shell (entry-point mode): if a launcher
+/// already holds the slot, hand it a "show" and return true — the window is
+/// being brought to the front by the existing instance, and this shell must
+/// not open (it would flash the starting page while the hand-off finishes).
+///
+/// The endpoint layout mirrors pi-web-desktop/src/single-instance.mjs; keep
+/// the two in sync. Overly long unix paths (the launcher's hashed tmpdir
+/// fallback) are not probed and simply return false.
+pub fn show_existing_instance(title: &str) -> bool {
+    let key: String = title
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let key = truncate_at_char_boundary(&key, 64);
+    if std::env::var_os("PI_WEB_DESKTOP_UNDER_SHELL").is_some() {
+        return false; // this run was spawned by a shell — it owns the window flow
+    }
+    match std::env::var("OS") {
+        Ok(os) if os == "Windows_NT" => {
+            let pipe = format!(r"\\.\pipe\pi-web-desktop-{}", key);
+            handoff_show(&pipe, false)
+        }
+        _ => {
+            let Some(state_home) = std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
+            else {
+                return false;
+            };
+            let path = state_home
+                .join("pi-web-desktop")
+                .join("instances")
+                .join(format!("{}.sock", key));
+            if path.as_os_str().len() < 100 {
+                handoff_show(&path.to_string_lossy(), true)
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn truncate_at_char_boundary(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+#[cfg(unix)]
+fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(endpoint) else {
+        return false;
+    };
+    let _ = stream.write_all(b"{\"cmd\":\"show\"}\n");
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let mut ack = String::new();
+    let _ = stream.read_to_string(&mut ack);
+    ack.contains("\"ok\"")
+}
+
+#[cfg(windows)]
+fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
+    use std::io::{Read, Write};
+    let Ok(mut pipe) = std::fs::OpenOptions::new().read(true).write(true).open(endpoint) else {
+        return false;
+    };
+    let _ = pipe.write_all(b"{\"cmd\":\"show\"}\n");
+    let mut ack = String::new();
+    let _ = pipe.read_to_string(&mut ack);
+    ack.contains("\"ok\"")
+}
