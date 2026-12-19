@@ -36,8 +36,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -63,12 +63,12 @@ jobs:
 
       # One artifact per architecture, so a tester downloads only the one
       # they need (an artifact downloads as a zip of everything in it).
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: pi-web-macos-arm64
           path: packaging/macos/out/Pi-Web-macos-arm64.zip
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: pi-web-macos-x64
           path: packaging/macos/out/Pi-Web-macos-x64.zip
@@ -84,7 +84,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           pattern: pi-web-macos-*
           merge-multiple: true
