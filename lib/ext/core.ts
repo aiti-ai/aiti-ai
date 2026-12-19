@@ -19,6 +19,7 @@ import { rebindHandle } from "../session/handle-store.ts";
 import { isLaunching, listEntries, probeEndpoint } from "../agent-starter/registry.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { mergedRunningIds } from "../running-broadcast.ts";
+import { getBridgeOwnedSessionIds } from "../session/bridge-running.ts";
 import type { ExtCoreApi } from "./types.ts";
 
 export { readLiveHandleSession };
@@ -58,6 +59,10 @@ export function makeExtCore(): ExtCoreApi {
         if (states[i] === "dead") continue;
         ids.push(entries[i].sessionId, ...(entries[i].aliases ?? []));
       }
+      // Bridged TUI processes register in the shared bridge registry even while idle between
+      // turns; watcher-based running state only covers mid-turn sessions, so the guard needs
+      // the registry view (pid-liveness filtered) to see an open TUI session it does not host.
+      ids.push(...getBridgeOwnedSessionIds());
       return ids;
     },
     async stopAliveSession(id, opts) {
