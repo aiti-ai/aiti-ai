@@ -417,6 +417,9 @@
     }
     function test() {
       pairAudio.play(prefs.tone, prefs.volume);
+      // Explicit test: show the in-app toast even while the panel is open, so the
+      // popup path itself is verifiable without waiting for a background message.
+      showPairToast({ from: { name: T.notifyTitle }, type: 'text', text: T.testNotifyBody });
       if (!global.Notification) return { ok: false, error: 'unsupported' };
       if (global.Notification.permission !== 'granted') return { ok: false, error: 'permission' };
       showSystemNotification(T.notifyTitle, T.testNotifyBody, 'apair-test', onActivate);
