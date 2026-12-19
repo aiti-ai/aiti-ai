@@ -31,7 +31,6 @@ export function infoPlist(version) {
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleExecutable</key><string>aiti-desktop-widget</string>
   <key>CFBundleIconFile</key><string>icon.icns</string>
-  <key>CFBundleIconFile</key><string>icon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>10.15</string>
   <key>NSHighResolutionCapable</key><true/>
