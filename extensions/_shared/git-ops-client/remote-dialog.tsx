@@ -39,12 +39,33 @@ export interface RemoteDialogProps {
   zIndex?: number;
 }
 
-/** Mask URL userinfo for display (same idea as the engine's audit redaction). */
+/** Mask URL userinfo for display (same idea as the engine's audit redaction).
+ *  Linear scan: the equivalent regex is polynomial on adversarial input (CodeQL js/polynomial-redos). */
 export function maskUrl(url: string): string {
-  return String(url || "").replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/@\s]+)@/g, (_m, scheme: string, userinfo: string) => {
+  const s = String(url || "");
+  const isSchemeChar = (c: string) => /[A-Za-z0-9+.-]/.test(c);
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const schemeEnd = s.indexOf("://", i);
+    if (schemeEnd < 0) { out += s.slice(i); break; }
+    let nameStart = schemeEnd;
+    while (nameStart > i && isSchemeChar(s[nameStart - 1])) nameStart--;
+    while (nameStart < schemeEnd && !/[A-Za-z]/.test(s[nameStart])) nameStart++;
+    if (nameStart === schemeEnd) { out += s.slice(i, schemeEnd + 3); i = schemeEnd + 3; continue; }
+    let at = -1;
+    for (let j = schemeEnd + 3; j < s.length; j++) {
+      const c = s[j];
+      if (c === "@") { at = j; break; }
+      if (c === "/" || /\s/.test(c)) break;
+    }
+    if (at < 0) { out += s.slice(i, schemeEnd + 3); i = schemeEnd + 3; continue; }
+    const userinfo = s.slice(schemeEnd + 3, at);
     const user = userinfo.includes(":") ? userinfo.slice(0, userinfo.indexOf(":")) : "";
-    return scheme + (user ? user + ":***" : "***") + "@";
-  });
+    out += s.slice(i, schemeEnd + 3) + (user ? user + ":***" : "***") + "@";
+    i = at + 1;
+  }
+  return out;
 }
 
 export function RemoteDialog(p: RemoteDialogProps) {

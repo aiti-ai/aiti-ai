@@ -553,7 +553,13 @@ let authBroken: string | null = null;
 /** 错误是否指向"登录已失效"，而非网络/上游瞬时故障。 */
 export function isAuthFailure(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error ?? "");
-  return /refresh_token 被拒绝|登录已失效|login expired|请重新登录|"code"\s*:\s*"?105"?|(?:model\/list|token refresh) HTTP 40[13]|\[acp\][^\n]*(401|403|unauthori[sz]ed)/i.test(msg);
+  if (/refresh_token 被拒绝|登录已失效|login expired|请重新登录|"code"\s*:\s*"?105"?|(?:model\/list|token refresh) HTTP 40[13]/i.test(msg)) return true;
+  // ACP lines: check the marker's own line instead of `\[acp\][^\n]*(401|403|unauthorized)`
+  // (polynomial on repeated markers).
+  const acp = msg.toLowerCase().indexOf("[acp]");
+  if (acp < 0) return false;
+  const nl = msg.indexOf("\n", acp);
+  return /(?:401|403|unauthori[sz]ed)/i.test(msg.slice(acp, nl < 0 ? msg.length : nl));
 }
 
 function noteAuthFailure(error: unknown): void {

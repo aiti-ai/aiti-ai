@@ -148,12 +148,42 @@ export function assertRemoteUrl(url: string): string {
   return url;
 }
 
-/** Mask the password/token part of a URL's userinfo before it reaches audit logs or the UI. */
+/** Mask the password/token part of a URL's userinfo before it reaches audit logs or the UI.
+ *  Linear scan: the equivalent regex `([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/@\s]+)@` is polynomial
+ *  on adversarial input (CodeQL js/polynomial-redos). */
 export function redactUrl(url: string): string {
-  return String(url || "").replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^/@\s]+)@/g, (_m, scheme: string, userinfo: string) => {
+  const s = String(url || "");
+  const isSchemeChar = (c: string) => /[A-Za-z0-9+.-]/.test(c);
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const schemeEnd = s.indexOf("://", i);
+    if (schemeEnd < 0) { out += s.slice(i); break; }
+    let nameStart = schemeEnd;
+    while (nameStart > i && isSchemeChar(s[nameStart - 1])) nameStart--;
+    while (nameStart < schemeEnd && !/[A-Za-z]/.test(s[nameStart])) nameStart++;
+    if (nameStart === schemeEnd) { out += s.slice(i, schemeEnd + 3); i = schemeEnd + 3; continue; }
+    let at = -1;
+    for (let j = schemeEnd + 3; j < s.length; j++) {
+      const c = s[j];
+      if (c === "@") { at = j; break; }
+      if (c === "/" || /\s/.test(c)) break;
+    }
+    if (at < 0) { out += s.slice(i, schemeEnd + 3); i = schemeEnd + 3; continue; }
+    const userinfo = s.slice(schemeEnd + 3, at);
     const user = userinfo.includes(":") ? userinfo.slice(0, userinfo.indexOf(":")) : "";
-    return scheme + (user ? user + ":***" : "***") + "@";
-  });
+    out += s.slice(i, schemeEnd + 3) + (user ? user + ":***" : "***") + "@";
+    i = at + 1;
+  }
+  return out;
+}
+
+/** Strip trailing `/` (and `\\`-normalized path separators) without a backtracking regex. */
+function stripTrailingSlashes(value: string): string {
+  const s = String(value || "");
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
 }
 
 /** Parse `git remote -v`. Exported for unit tests (CRLF output is normalized: Windows git may emit it). */
@@ -703,7 +733,7 @@ function dedupNested(paths: string[]): string[] {
   const out: string[] = [];
   let kept = ""; // normalized last kept path
   for (const p of sorted) {
-    const n = p.replace(/\\/g, "/").replace(/\/+$/, "");
+    const n = stripTrailingSlashes(p.replace(/\\/g, "/"));
     if (out.length === 0 || !(n === kept || n.startsWith(kept + "/"))) { out.push(p); kept = n; }
   }
   return out;

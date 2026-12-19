@@ -51,9 +51,11 @@ function trashLinux(target: string): string {
 
 function trashMac(target: string): string {
   try {
+    // Backslashes first: escaping only quotes leaves `\\"` ambiguous inside the AppleScript string.
+    const escaped = target.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     execFileSync(
       "osascript",
-      ["-e", `tell application "Finder" to delete POSIX file "${target.replace(/"/g, '\\"')}"`],
+      ["-e", `tell application "Finder" to delete POSIX file "${escaped}"`],
       { timeout: 5000, stdio: "ignore" }
     );
     if (!existsSync(target)) return "macOS Trash";

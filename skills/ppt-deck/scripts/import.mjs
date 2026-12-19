@@ -162,7 +162,7 @@ const summary = {
   slides: slides.length,
   slideWidth: sizeMatch ? Number(sizeMatch[1]) : null,
   slideHeight: sizeMatch ? Number(sizeMatch[2]) : null,
-  characters: body.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().length,
+  characters: body.replace(/<[^>]+>/g, "").replace(/</g, "").replace(/\s+/g, " ").trim().length,
   images: (body.match(/<img\b/g) || []).length,
   bytes: Buffer.byteLength(html),
   tableRepair: !!pptxJson,

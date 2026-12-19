@@ -45,7 +45,7 @@ export function splitFrontmatter(markdown: string): FrontmatterSplit {
   for (const line of rawLines) {
     const m = line.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
     if (!m) continue;
-    const value = m[2].trim().replace(/^["']|["']$/g, "");
+    const value = m[2].trim().replace(/^["']+|["']+$/g, "");
     if (!value) continue;
     meta[m[1]] = value.replace(/^\[|\]$/g, "").replace(/\s*,\s*/g, ", ");
   }
@@ -77,12 +77,63 @@ export interface TocPlan {
   entries: Array<{ title: string; level: number }>;
 }
 
+/** Strip complete `<...>` tags with a linear scan. The regex `/<[^>]+>/g` is polynomial on
+ *  malformed input and CodeQL flags it as incomplete sanitization. */
+function stripHtmlTags(html: string): string {
+  const s = String(html || "");
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) { out += s.slice(i); break; }
+    out += s.slice(i, lt);
+    const gt = s.indexOf(">", lt + 1);
+    if (gt < 0) { out += s.slice(lt); break; }
+    i = gt + 1;
+  }
+  return out;
+}
+
+/** Drop HTML comments (`<!-- ... -->`) linearly; an unterminated opener hides the rest. */
+function stripHtmlComments(html: string): string {
+  const s = String(html || "");
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const start = s.indexOf("<!--", i);
+    if (start < 0) return out + s.slice(i);
+    out += s.slice(i, start);
+    const end = s.indexOf("-->", start + 4);
+    if (end < 0) return out;
+    i = end + 3;
+  }
+}
+
+/** Drop leftover tags while keeping autolinks (`<https://…>`, `<mailto:…>`, `<a@b>`). */
+function stripLeftoverTags(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) { out += s.slice(i); break; }
+    out += s.slice(i, lt);
+    const gt = s.indexOf(">", lt + 1);
+    if (gt < 0) { out += s.slice(lt); break; }
+    const inner = s.slice(lt + 1, gt);
+    const bare = inner.startsWith("/") ? inner.slice(1) : inner;
+    const keep = !/^[A-Za-z]/.test(bare) || /^https?:/i.test(bare) || /^mailto:/i.test(bare) || /^[^ >@]+@/.test(bare);
+    if (keep) out += s.slice(lt, gt + 1);
+    i = gt + 1;
+  }
+  return out;
+}
+
 /** Plain text of a heading line (inline markdown/HTML stripped). */
 export function headingPlainText(text: string): string {
-  return String(text || "")
+  const plain = String(text || "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  return stripHtmlTags(plain)
     .replace(/[`*_~]/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -172,7 +223,7 @@ function cleanCell(html: string): string {
   const s = String(html || "")
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<\/?[a-zA-Z][^>]*>/g, "");
-  return decodeEntities(s).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+  return decodeEntities(s).replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
 function htmlTableToMarkdown(table: string): string {
@@ -214,12 +265,12 @@ export function normalizeHtmlForDocx(markdown: string): string {
   let s = String(markdown || "")
     .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, keep)
     .replace(/`[^`\n]+`/g, keep);
-  s = s.replace(/<!--[\s\S]*?-->/g, "");
+  s = stripHtmlComments(s);
 
   // Fenced code inside <pre><code class="language-x">
   s = s.replace(/<pre\b[^>]*>\s*<code\b([^>]*)>([\s\S]*?)<\/code>\s*<\/pre>/gi, (_m, attrs: string, code: string) => {
     const lang = (String(attrs).match(/class\s*=\s*["'][^"']*language-([\w-]+)/i) || [])[1] || "";
-    return "\n```" + lang + "\n" + decodeEntities(code.replace(/<[^>]+>/g, "")) + "\n```\n";
+    return "\n```" + lang + "\n" + decodeEntities(stripHtmlTags(code)) + "\n```\n";
   });
 
   // Simple HTML tables
@@ -242,7 +293,7 @@ export function normalizeHtmlForDocx(markdown: string): string {
 
   // Headings
   s = s.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, lvl: string, inner: string) =>
-    "\n" + "#".repeat(Number(lvl)) + " " + inner.replace(/<[^>]+>/g, "").trim() + "\n");
+    "\n" + "#".repeat(Number(lvl)) + " " + stripHtmlTags(inner).trim() + "\n");
 
   // Images and links
   s = s.replace(/<img\b[^>]*>/gi, (tag) => {
@@ -251,7 +302,7 @@ export function normalizeHtmlForDocx(markdown: string): string {
     return src ? "![" + alt + "](" + src + ")" : "";
   });
   s = s.replace(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) =>
-    "[" + inner.replace(/<[^>]+>/g, "").trim() + "](" + href + ")");
+    "[" + stripHtmlTags(inner).trim() + "](" + href + ")");
 
   // Line-ish tags
   s = s.replace(/<br\s*\/?>/gi, "  \n");
@@ -270,7 +321,7 @@ export function normalizeHtmlForDocx(markdown: string): string {
   s = s.replace(/<\/?(?:div|p|details|summary|section|figure|figcaption|dl|dt|dd|center|article|header|footer|main|aside|nav)\b[^>]*>/gi, "\n");
 
   // Any tag still left (keep CommonMark autolinks like <https://…> / <mailto:…> / <a@b>)
-  s = s.replace(/<\/?(?!https?:|mailto:|[^ >@]+@)[a-zA-Z][^>]*>/g, "");
+  s = stripLeftoverTags(s);
 
   s = decodeEntities(s);
   s = s.replace(/\n{3,}/g, "\n\n");

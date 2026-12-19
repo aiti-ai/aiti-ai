@@ -1628,14 +1628,32 @@ function parseMaxTokensFromError(text, requested) {
 function detectedMaxTokensField(provider, baseUrl) {
   const p = String(provider || "");
   const u = String(baseUrl || "");
-  const isZai = p === "zai" || p === "zai-coding-cn" || u.includes("api.z.ai") || u.includes("open.bigmodel.cn");
-  const isTogether = p === "together" || u.includes("api.together.ai") || u.includes("api.together.xyz");
-  const isMoonshot = p === "moonshotai" || p === "moonshotai-cn" || u.includes("api.moonshot.");
-  const isDeepSeek = p === "deepseek" || u.includes("deepseek.com");
-  const isCloudflareAiGateway = p === "cloudflare-ai-gateway" || u.includes("gateway.ai.cloudflare.com");
-  const isNvidia = p === "nvidia" || u.includes("integrate.api.nvidia.com");
-  const isAntLing = p === "ant-ling" || u.includes("api.ant-ling.com");
-  const useMaxTokens = u.includes("chutes.ai") || isDeepSeek || isMoonshot || isCloudflareAiGateway || isTogether || isNvidia || isAntLing || isZai;
+  // Compare the host on label boundaries: `u.includes("api.z.ai")` also matches
+  // `https://evil.example/api.z.ai` (CodeQL js/incomplete-url-substring-sanitization).
+  // Case is preserved like pi-ai's byte-for-byte `includes` (URL.hostname would lowercase it).
+  const hostOf = (value) => {
+    const s = String(value || "");
+    const scheme = s.indexOf("://");
+    let rest = scheme < 0 ? s : s.slice(scheme + 3);
+    const cut = rest.search(/[/?#\s]/);
+    if (cut >= 0) rest = rest.slice(0, cut);
+    const at = rest.lastIndexOf("@");
+    if (at >= 0) rest = rest.slice(at + 1);
+    const colon = rest.lastIndexOf(":");
+    if (colon >= 0 && /^\d+$/.test(rest.slice(colon + 1))) rest = rest.slice(0, colon);
+    return rest;
+  };
+  const host = hostOf(u);
+  const hostIs = (domain) => host === domain || host.endsWith("." + domain);
+  const hostStarts = (prefix) => host.startsWith(prefix);
+  const isZai = p === "zai" || p === "zai-coding-cn" || hostIs("api.z.ai") || hostIs("open.bigmodel.cn");
+  const isTogether = p === "together" || hostIs("api.together.ai") || hostIs("api.together.xyz");
+  const isMoonshot = p === "moonshotai" || p === "moonshotai-cn" || hostStarts("api.moonshot.");
+  const isDeepSeek = p === "deepseek" || hostIs("deepseek.com");
+  const isCloudflareAiGateway = p === "cloudflare-ai-gateway" || hostIs("gateway.ai.cloudflare.com");
+  const isNvidia = p === "nvidia" || hostIs("integrate.api.nvidia.com");
+  const isAntLing = p === "ant-ling" || hostIs("api.ant-ling.com");
+  const useMaxTokens = hostIs("chutes.ai") || isDeepSeek || isMoonshot || isCloudflareAiGateway || isTogether || isNvidia || isAntLing || isZai;
   return useMaxTokens ? "max_tokens" : "max_completion_tokens";
 }
 /** The request field pi uses for the output cap (mirrors pi-ai openai-completions): `compat.maxTokensField`

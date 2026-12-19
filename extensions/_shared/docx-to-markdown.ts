@@ -90,28 +90,82 @@ export function fixPreBlocks(html: string): string {
     const cls = (String(attrs).match(/class=["']([^"']*)["']/i) || [])[1] || "";
     const lang = (cls.match(/(?:^|\s)lang-([\w.+-]+)/) || [])[1]
       || (String(inner).match(/<code[^>]*class=["'][^"']*language-([\w-]+)/i) || [])[1] || "";
-    const text = String(inner).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
+    const text = String(inner).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/</g, "&lt;");
     return "<pre><code" + (lang ? " class=\"language-" + lang + "\"" : "") + ">" + text + "</code></pre>";
   });
 }
 
+/** Walk every `<tag ...>` token with a linear scan. Regex tag matching (`<[^>]+>`) is
+ *  polynomial on malformed input and CodeQL flags it as incomplete sanitization;
+ *  `fn` returns a replacement or undefined to keep the tag. */
+function mapTags(html: string, fn: (name: string, closing: boolean, tag: string) => string | undefined): string {
+  const s = String(html || "");
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf("<", i);
+    if (lt < 0) { out += s.slice(i); break; }
+    out += s.slice(i, lt);
+    const gt = s.indexOf(">", lt + 1);
+    if (gt < 0) { out += s.slice(lt); break; }
+    const tag = s.slice(lt, gt + 1);
+    const m = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)/.exec(tag);
+    const replaced = m ? fn(m[2].toLowerCase(), m[1] === "/", tag) : undefined;
+    out += replaced === undefined ? tag : replaced;
+    i = gt + 1;
+  }
+  return out;
+}
+
 /** Unwrap `<p>` inside table cells (turndown would keep the newlines in the cell). */
 export function unwrapCellParagraphs(html: string): string {
-  return String(html || "").replace(/<(td|th)([^>]*)>([\s\S]*?)<\/\1>/gi, (_m, tag: string, attrs: string, inner: string) =>
-    "<" + tag + attrs + ">" + inner.replace(/<\/?p[^>]*>/gi, "") + "</" + tag + ">");
+  let cellDepth = 0;
+  return mapTags(html, (name, closing) => {
+    if (name === "td" || name === "th") {
+      cellDepth = closing ? Math.max(0, cellDepth - 1) : cellDepth + 1;
+      return undefined;
+    }
+    if (cellDepth > 0 && name === "p") return "";
+    return undefined;
+  });
+}
+
+function promoteRowCells(row: string): string {
+  return mapTags(row, (name, closing, tag) => {
+    if (name !== "td") return undefined;
+    return closing ? "</th>" : "<th" + tag.slice(3);
+  });
+}
+
+function promoteOneTable(attrs: string, inner: string): string {
+  const open = "<table" + attrs + ">";
+  if (/<th[\s>]/i.test(inner)) return open + inner + "</table>";
+  const lower = inner.toLowerCase();
+  const tr = lower.indexOf("<tr");
+  const gt = tr < 0 ? -1 : lower.indexOf(">", tr);
+  const close = gt < 0 ? -1 : lower.indexOf("</tr>", gt + 1);
+  if (gt < 0 || close < 0) return open + inner + "</table>";
+  return open + inner.slice(0, gt + 1) + promoteRowCells(inner.slice(gt + 1, close)) + inner.slice(close);
 }
 
 /** GFM tables need a header row; promote the first row when the document has no `<th>`. */
 export function promoteTableHeader(html: string): string {
-  return String(html || "").replace(/<table([^>]*)>([\s\S]*?)<\/table>/gi, (whole, attrs: string, inner: string) => {
-    if (/<th[\s>]/i.test(inner)) return whole;
-    let promoted = false;
-    const out = inner.replace(/<tr([^>]*)>([\s\S]*?)<\/tr>/i, (_row, rowAttrs: string, cells: string) => {
-      promoted = true;
-      return "<tr" + rowAttrs + ">" + cells.replace(/<td([^>]*)>/gi, "<th$1>").replace(/<\/td>/gi, "</th>") + "</tr>";
-    });
-    return promoted ? "<table" + attrs + ">" + out + "</table>" : whole;
-  });
+  const s = String(html || "");
+  const lower = s.toLowerCase();
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const lt = lower.indexOf("<table", i);
+    if (lt < 0) { out += s.slice(i); break; }
+    const after = lower[lt + 6];
+    if (after !== undefined && after !== ">" && !/\s/.test(after)) { out += s.slice(i, lt + 6); i = lt + 6; continue; }
+    const gt = lower.indexOf(">", lt);
+    const close = gt < 0 ? -1 : lower.indexOf("</table>", gt + 1);
+    if (gt < 0 || close < 0) { out += s.slice(i); break; }
+    out += s.slice(i, lt) + promoteOneTable(s.slice(lt + 6, gt), s.slice(gt + 1, close));
+    i = close + 8;
+  }
+  return out;
 }
 
 /** Normalize turndown's footnote + list output. */
@@ -217,6 +271,13 @@ export async function prepareDocx(input: Uint8Array): Promise<PreparedDocx> {
   return { bytes: await zip.generateAsync({ type: "uint8array" }), warnings, codeLangs };
 }
 
+function stripTrailingSlashes(value: string): string {
+  const s = String(value || "");
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
+
 function isNodeRuntime(): boolean {
   return typeof window === "undefined" && typeof process !== "undefined" && !!process.versions?.node;
 }
@@ -228,7 +289,7 @@ function isNodeRuntime(): boolean {
  */
 export async function docxToMarkdown(input: ArrayBuffer | Uint8Array, opts: DocxToMarkdownOptions = {}): Promise<DocxToMarkdownResult> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  const imageDir = (opts.imageDir || "images").replace(/\/+$/, "");
+  const imageDir = stripTrailingSlashes(opts.imageDir || "images");
   const images: DocxImage[] = [];
   const warnings: string[] = [];
 

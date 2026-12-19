@@ -11,6 +11,14 @@ import vm from 'node:vm';
 
 const ASSETS = join(dirname(fileURLToPath(import.meta.url)), 'assets');
 
+/** Strip trailing '/' without a backtracking regex (CodeQL js/polynomial-redos). */
+function stripTrailingSlashes(value) {
+  const s = String(value || '');
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
+
 let _g = null; // glue exports（含 QoderContext）
 
 export async function initWasm() {
@@ -169,7 +177,7 @@ export class QoderClient {
 
     const creds = this.region.creds;
     if (!creds?.refresh_token) throw new Error('Qoder 凭据缺少 refresh_token，请重新登录');
-    const resp = await fetch(`${this.region.openapiBase.replace(/\/+$/, '')}/api/v1/deviceToken/refresh`, {
+    const resp = await fetch(`${stripTrailingSlashes(this.region.openapiBase)}/api/v1/deviceToken/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ refresh_token: creds.refresh_token }),
