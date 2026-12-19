@@ -331,13 +331,14 @@ postProcessUniversal(appDir);
 // package and the source tree.
 transpileNextConfig(appDir);
 
-// ---- 5) 自检：关键构件齐全（扩展 dist / .next / patches / 无 node_modules 嵌套残留）----
+// ---- 5) self-check: critical artifacts present (extension dist / .next / no nested node_modules leftovers) ----
+// patches/ is deliberately not shipped: patch-package is development-only since the
+// install-time postinstall was dropped (npm run setup), and the archive needs no npm install.
 const listing = execSync(`find . -path ./node_modules -prune -o -type f -print`, { windowsHide: true, cwd: appDir, encoding: "utf8", shell: true });
 const count = (re) => (listing.match(new RegExp(re, "gm")) || []).length;
 const checks = {
   "扩展 dist 文件": count("^\\./extensions/[^/]+/dist/[^/]+$"),
   ".next 条目": count("^\\./\\.next/"),
-  "patches/": count("^\\./patches/"),
   "bin/pi-web.js": count("^\\./bin/pi-web\\.js$"),
 };
 console.log("\n[release] 自检:");
