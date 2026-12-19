@@ -617,7 +617,13 @@ pub fn kill_launcher(child: &Arc<Mutex<Option<Child>>>) {
 pub fn show_existing_instance(title: &str) -> bool {
     let key: String = title
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let key = truncate_at_char_boundary(&key, 64);
     if std::env::var_os("PI_WEB_DESKTOP_UNDER_SHELL").is_some() {
@@ -631,7 +637,9 @@ pub fn show_existing_instance(title: &str) -> bool {
         _ => {
             let Some(state_home) = std::env::var_os("XDG_STATE_HOME")
                 .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state")))
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state"))
+                })
             else {
                 return false;
             };
@@ -675,7 +683,11 @@ fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
 #[cfg(windows)]
 fn handoff_show(endpoint: &str, _is_socket: bool) -> bool {
     use std::io::{Read, Write};
-    let Ok(mut pipe) = std::fs::OpenOptions::new().read(true).write(true).open(endpoint) else {
+    let Ok(mut pipe) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(endpoint)
+    else {
         return false;
     };
     let _ = pipe.write_all(b"{\"cmd\":\"show\"}\n");
