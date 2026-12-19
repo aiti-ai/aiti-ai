@@ -234,7 +234,9 @@ jobs:
   gitee:
     needs: release
     if: ${{ inputs.dry_run != true }}
-    runs-on: ubuntu-22.04
+    # Local runner: the Gitee upload lives in the CN network, and GitHub-hosted
+    # runners time out on it (same reason aiti-docs deploys EdgeOne locally).
+    runs-on: self-hosted
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4.4.0
@@ -419,3 +421,50 @@ jobs:
           cd dist
           sha256sum aiti-desktop-widget-* > checksums.txt
           gh release upload "$TAG_REF" checksums.txt --clobber
+
+  mirror-npm:
+    # npm processing is asynchronous: wait until every published package is
+    # readable, then refresh npmmirror (the CN mirror) and verify it.
+    # The local runner sits in the CN network, close to npmmirror.
+    needs: [validate, npm, publish-platform-packages]
+    if: ${{ inputs.dry_run != true }}
+    runs-on: self-hosted
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          node-version: 22
+      - name: Collect the published specs
+        id: specs
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_REF#aiti-desktop-widget-v}"
+          PATCH="${VERSION##*.}"
+          PKGS=(
+            "@aiti-ai/aiti-desktop-widget"
+            "@aiti-ai/aiti-desktop-widget-linux-x64"
+            "@aiti-ai/aiti-desktop-widget-linux-arm64"
+            "@aiti-ai/aiti-desktop-widget-darwin-x64"
+            "@aiti-ai/aiti-desktop-widget-darwin-arm64"
+          )
+          # Even tags republish the signed windows subpackage at patch+1, so it
+          # is mirrored by that job instead of this exact version.
+          if [ $((PATCH % 2)) -eq 1 ]; then
+            PKGS+=(
+              "@aiti-ai/aiti-desktop-widget-win32-x64"
+              "@aiti-ai/aiti-desktop-widget-win32-arm64"
+            )
+          fi
+          ARGS=()
+          for pkg in "${PKGS[@]}"; do ARGS+=(--spec "${pkg}@${VERSION}"); done
+          printf '%s\n' "${ARGS[@]}" > /tmp/npm-specs.txt
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Wait until npm serves the packages
+        run: node scripts/wait-npm-visible.mjs $(cat /tmp/npm-specs.txt) --timeout 2400
+      - name: Sync and verify npmmirror
+        run: node scripts/sync-npmmirror.mjs $(cat /tmp/npm-specs.txt) --timeout 900
