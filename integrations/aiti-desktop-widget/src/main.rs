@@ -1307,8 +1307,9 @@ fn capture_geometry(window: &WebviewWindow) -> Option<geometry::Geometry> {
 /// so `default.json` can be found before the Tauri app is built.
 /// The app identifier from tauri.conf.json (the same value the Context would carry).
 fn config_identifier() -> String {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"))
-        .expect("tauri.conf.json next to Cargo.toml");
+    // Embedded at compile time: CARGO_MANIFEST_DIR only exists on the build
+    // machine, so a released binary must not read the path at runtime.
+    let text = include_str!("../tauri.conf.json");
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .and_then(|value| {
