@@ -1313,6 +1313,7 @@ export const zhCNLocale: LocalePlugin = {
     // ── 小屏「微信式」输入区（docs/pi-web-mobile-input-wechat-plan.md v3；v4 §十九）──
     "chat.info": "信息",
     "chat.plusPanel": "更多",
+    "chat.extMore": "更多扩展",
     "chat.camera": "相机",
     "chat.attachUploaded": "已存入 {count} 个附件到 .pi-attachments/（对 git 隐藏）",
     "chat.attachAlreadyExists": "附件目录已有同名文件，未覆盖，引用的是已有文件：{names}",

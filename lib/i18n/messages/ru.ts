@@ -2288,6 +2288,7 @@ export const ruLocale: LocalePlugin = {
     "chat.refreshingModels": "Refreshing…",
     "chat.info": "Info",
     "chat.plusPanel": "More",
+    "chat.extMore": "Больше расширений",
     "chat.camera": "Camera",
     "chat.attachUploaded": "Saved {count} attachment(s) to .pi-attachments/ (hidden from git)",
     "chat.attachAlreadyExists": "Already in the attachments directory and not replaced; the mention points to the existing file: {names}",
