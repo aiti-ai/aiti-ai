@@ -1569,3 +1569,26 @@ test("the composer control row sits above the dormant-session veil (a cold click
   assert.match(row[1], /position:relative/);
   assert.match(row[1], /z-index:45/);
 });
+
+test("the composerTools overflow fold keeps a per-item DOM contract (folded-set popup mirror, no polling)", () => {
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
+  // Stable markers on the inline slot wrapper and the popup list — debug and
+  // tooling surface for the fold, and the popup's mirror anchor.
+  assert.match(source, /data-ext-tools-wrap="1"/);
+  assert.match(source, /data-ext-tools-popup="1"/);
+  const foldBlock = source.slice(
+    source.indexOf("composerTools slot narrow-window overflow"),
+    source.indexOf("// Upstream #1131"),
+  );
+  assert.ok(foldBlock.includes("new ResizeObserver"), "the fold check is ResizeObserver-driven");
+  // No polling loops inside the fold block: hides and reveals run from
+  // observer callbacks only.
+  assert.doesNotMatch(foldBlock, /setInterval|setTimeout/);
+  // The popup mirrors the folded set (not raw display styles), so
+  // extension-owned hidden nodes (a queue-keeper <input type=file>) never
+  // resurface in the popup as a native "Choose File" control.
+  assert.match(foldBlock, /folded\.has\(twin\)/);
+  // Revealing the last folded item credits the more button's own width back
+  // to the row, otherwise a set that fits unfolded sticks one item short.
+  assert.match(foldBlock, /folded\.size === 1 \? 34 : 0/);
+});

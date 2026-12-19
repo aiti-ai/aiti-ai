@@ -4604,6 +4604,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [extMoreOpen, setExtMoreOpen] = useState(false);
   const extHiddenCountRef = useRef(0);
   const extItemWidthsRef = useRef(new WeakMap<HTMLElement, number>());
+  // Exactly the items the fold check itself has hidden (extension-owned
+  // hidden nodes like a queue-keeper's <input type=file> stay out of this set,
+  // so the popup only ever lists what the fold actually folded).
+  const extFoldedElsRef = useRef(new Set<HTMLElement>());
   const controlsRowRef = useRef<HTMLDivElement | null>(null);
   const controlsLeftRef = useRef<HTMLDivElement | null>(null);
   const controlsSpacerRef = useRef<HTMLDivElement | null>(null);
@@ -4639,25 +4643,35 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // zero-width item that turns out to occupy space would make the
     // hide/show check oscillate) and never count as "folded".
     const items = kids.filter((el) => el.style.display !== "none" || widthOf(el) > 0);
+    const folded = extFoldedElsRef.current;
     // Iterate to a stable split (each pass hides or shows exactly one item).
     for (let guard = items.length + 1; guard > 0; guard--) {
       if (row.scrollWidth > row.clientWidth) {
-        const lastVisible = [...items].reverse().find((el) => el.style.display !== "none");
+        const lastVisible = [...items].reverse().find((el) => el.style.display !== "none" && widthOf(el) > 0);
         if (!lastVisible) break; // core controls alone overflow — nothing left to give
         lastVisible.style.display = "none";
+        extFoldedElsRef.current.add(lastVisible);
         continue;
       }
       const spacer = controlsSpacerRef.current;
-      const firstHidden = items.find((el) => el.style.display === "none");
+      const firstHidden = items.find((el) => el.style.display === "none" && widthOf(el) > 0);
       if (!spacer || !firstHidden) break; // nothing hidden (or no spacer yet): done
-      const nextW = widthOf(firstHidden);
-      if (nextW > 0 && spacer.offsetWidth >= nextW + GAP + SLACK) {
+      // Revealing the LAST folded item also dismisses the ⋮ button, handing
+      // its 32px (+gap) back to the row — take that into account, otherwise a
+      // set that fits unfolded could stay stuck one item short forever.
+      const need = widthOf(firstHidden) + GAP + SLACK - (folded.size === 1 ? 34 : 0);
+      if (spacer.offsetWidth >= need) {
         firstHidden.style.display = "";
+        extFoldedElsRef.current.delete(firstHidden);
         continue;
       }
       break;
     }
-    const hidden = items.filter((el) => el.style.display === "none").length;
+    // Drop elements whose extension went away while folded.
+    for (const el of [...folded]) {
+      if (!wrap.contains(el)) folded.delete(el);
+    }
+    const hidden = folded.size;
     if (hidden !== extHiddenCountRef.current) {
       extHiddenCountRef.current = hidden;
       setExtHiddenCount(hidden);
@@ -4681,17 +4695,18 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const attachControlsSpacer = useCallback((el: HTMLDivElement | null) => { controlsSpacerRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
   const attachControlsRight = useCallback((el: HTMLDivElement | null) => { controlsRightRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
   const attachExtToolsWrap = useCallback((el: HTMLDivElement | null) => { extToolsWrapRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
-  // The ⋮ popup lists exactly the inline-hidden items: both ExtSlot instances
-  // render the same registration order, so children map 1:1 by index. Runs
+  // The ⋮ popup lists exactly the items the fold check has hidden (see
+  // extFoldedElsRef — extension-owned hidden nodes are never listed). Runs
   // pre-paint (layout effect) and re-syncs while open when the split shifts
   // (window resized with the popup up).
   useLayoutEffect(() => {
     const popup = extPopupListRef.current;
     if (!popup) return;
     const inlineKids = extToolsWrapRef.current ? Array.from(extToolsWrapRef.current.children) : [];
+    const folded = extFoldedElsRef.current;
     Array.from(popup.children).forEach((el, i) => {
       const twin = inlineKids[i];
-      (el as HTMLElement).style.display = twin instanceof HTMLElement && twin.style.display === "none" ? "" : "none";
+      (el as HTMLElement).style.display = twin instanceof HTMLElement && folded.has(twin) ? "" : "none";
     });
   }, [extMoreOpen, extHiddenCount]);
   // The ⋮ popup closes on any outside mousedown (same pattern as the thinking /
