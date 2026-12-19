@@ -391,12 +391,11 @@ fn main() {
         i += 1;
     }
 
-    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     let mut merged = Value::Object(Default::default());
     // User-level defaults: the app config dir's default.json (installers create it;
     // bare binaries usually have none). Lowest precedence of the file layers — CLI
     // and --config/--config-json always win.
-    if let Some(dir) = app_config_dir(&context.config().identifier) {
+    if let Some(dir) = app_config_dir(&config_identifier()) {
         let default_path = dir.join("default.json");
         if default_path.is_file() {
             match std::fs::read_to_string(&default_path) {
@@ -552,7 +551,7 @@ fn main() {
     let state_path: Option<PathBuf> = if !cfg.state_file.trim().is_empty() {
         Some(PathBuf::from(cfg.state_file.trim()))
     } else if cfg.persist_geometry {
-        app_config_dir(&context.config().identifier).map(|dir| dir.join("geometry.json"))
+        app_config_dir(&config_identifier()).map(|dir| dir.join("geometry.json"))
     } else {
         None
     };
@@ -570,7 +569,8 @@ fn main() {
             Err(e) => die(&e),
         })
     };
-    run(cfg, state_path, restore_geometry, icon, app_window);
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    run(cfg, state_path, restore_geometry, icon, app_window, context);
 }
 
 fn print_help() {
@@ -633,11 +633,12 @@ fn print_help() {
 }
 
 fn run(
-    cfg: Config,
-    state_path: Option<PathBuf>,
+    mut cfg: Config,
+    mut state_path: Option<PathBuf>,
     restore_geometry: bool,
     icon: Option<tauri::image::Image<'static>>,
     app_window: Option<app_launch::AppWindow>,
+    context: tauri::Context<tauri::Wry>,
 ) {
     let init_script = if cfg.window.draggable {
         Some(drag_script(&cfg.window.drag_region))
@@ -796,7 +797,7 @@ fn run(
             start_stdin(window, allow_remote, !win.resizable, win.width, win.height);
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running aiti-desktop-widget");
 }
 
@@ -1141,6 +1142,21 @@ fn capture_geometry(window: &WebviewWindow) -> Option<geometry::Geometry> {
 /// Tauri's path resolver would use): Linux `~/.config/<id>`, macOS
 /// `~/Library/Application Support/<id>`, Windows `%APPDATA%\<id>`. Computed by hand
 /// so `default.json` can be found before the Tauri app is built.
+/// The app identifier from tauri.conf.json (the same value the Context would carry).
+fn config_identifier() -> String {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"))
+        .expect("tauri.conf.json next to Cargo.toml");
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("identifier")
+                .and_then(|id| id.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default()
+}
+
 fn app_config_dir(identifier: &str) -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         PathBuf::from(std::env::var_os("APPDATA")?)
