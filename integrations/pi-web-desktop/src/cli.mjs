@@ -29,7 +29,7 @@ import { resolveWidgetBinary } from "./widget-bin.mjs";
 import { findOnPath, resolveRuntime, withPathDirs } from "./runtime.mjs";
 import { openExternal } from "./install.mjs";
 import { abortableWait, ensureLocalServer, resolveCli, resolveRuntimeFor } from "./toolchain.mjs";
-import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus, spawnDetached } from "./server.mjs";
+import { desktopStateDir, stateFileIn, logFileIn, ensureServer, stopServer, serverStatus, formatStatus, spawnDetached, isProcessAlive } from "./server.mjs";
 import { serverEnvironment } from "./server-env.mjs";
 import { desktopIdentity } from "./desktop-identity.mjs";
 import { openStatusWindow } from "./status-window.mjs";
@@ -557,7 +557,7 @@ export async function run(argv, { log = console.log } = {}) {
         key: title,
         stateDir,
         action: { cmd: "show" },
-        orphaned: () => process.ppid !== birthPpid,
+        orphaned: () => !isProcessAlive(birthPpid),
         onCommand: (message, { orphan } = {}) => {
           // A hand-off addressed to a ghost: this shell is gone, so shut the
           // home down and release the slot for the incoming launch. No writes
@@ -670,7 +670,7 @@ export async function run(argv, { log = console.log } = {}) {
       key: title,
       stateDir,
       action,
-      orphaned: () => process.ppid !== birthPpid,
+      orphaned: () => !isProcessAlive(birthPpid),
       onCommand: (message) => writeControl(control.child, message),
       log: (line) => console.error(`pi-web-desktop: ${line}`),
       title,
