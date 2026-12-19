@@ -79,7 +79,8 @@
       chatExport: '# pair 聊天导出', me: '我', mdItems: ' 条（Markdown）',
       unreachable: '目标不可达', renameFailShort: '改名失败', bridgeOff: '桥不可达',
       reconnecting: '重连中', connected: '已连接', notifyTitle: '设备互连',
-      prefsTitle: '通知设置', prefSound: '提示音', prefNotify: '桌面通知', prefTone: '音色', prefVolume: '音量', prefPreview: '试听',
+      prefsTitle: '通知设置', prefSound: '提示音', prefNotify: '桌面通知', prefTone: '音色', prefVolume: '音量', prefPreview: '试听', prefNotifyTest: '测试',
+      testNotifyBody: '这是一条测试通知：能看到它，说明桌面通知可用。',
       toneChime: '清脆', tonePing: '单音', toneKnock: '敲击',
       notifyDenied: '通知权限被拒绝（可在浏览器设置里重新允许）', notifyUnsupported: '此浏览器不支持桌面通知',
       soundOnTip: '提示音开（点此管理）', soundOffTip: '提示音关（点此管理）',
@@ -124,7 +125,8 @@
       chatExport: '# pair chat export', me: 'me', mdItems: ' items (Markdown)',
       unreachable: 'target unreachable', renameFailShort: 'Rename failed', bridgeOff: 'Bridge unreachable',
       reconnecting: 'Reconnecting', connected: 'Connected', notifyTitle: 'Device pairing',
-      prefsTitle: 'Notification settings', prefSound: 'Sound', prefNotify: 'Desktop notifications', prefTone: 'Tone', prefVolume: 'Volume', prefPreview: 'Preview',
+      prefsTitle: 'Notification settings', prefSound: 'Sound', prefNotify: 'Desktop notifications', prefTone: 'Tone', prefVolume: 'Volume', prefPreview: 'Preview', prefNotifyTest: 'Test',
+      testNotifyBody: 'Test notification: if you can see this, desktop notifications work.',
       toneChime: 'Chime', tonePing: 'Ping', toneKnock: 'Knock',
       notifyDenied: 'Notification permission was denied (allow it again in the browser settings)', notifyUnsupported: 'This browser does not support desktop notifications',
       soundOnTip: 'Sound on (click to manage)', soundOffTip: 'Sound off (click to manage)',
@@ -237,6 +239,133 @@
     }
     return { arm: arm, play: play };
   })();
+
+  var PAIR_UNREAD_KEY = '__aiti_pair_unread:';
+  function readUnread(base) {
+    try { var n = parseInt(global.localStorage.getItem(PAIR_UNREAD_KEY + base), 10); return isFinite(n) && n > 0 ? n : 0; } catch (e) { return 0; }
+  }
+  function writeUnread(base, n) {
+    try { if (n > 0) global.localStorage.setItem(PAIR_UNREAD_KEY + base, String(n)); else global.localStorage.removeItem(PAIR_UNREAD_KEY + base); } catch (e) {}
+  }
+
+  /** System notification: ServiceWorker first (mobile Chrome only delivers that
+   *  way), window Notification as fallback. Never throws. */
+  function showSystemNotification(title, body, tag, onClick) {
+    var opts = { body: String(body || ''), tag: tag || undefined, silent: true, data: { url: (global.location && global.location.href) || '/' } };
+    var winFallback = function () {
+      try {
+        var n = new global.Notification(title, opts);
+        if (typeof onClick === 'function') n.onclick = function () { try { onClick(); } catch (e) {} n.close(); };
+        setTimeout(function () { try { n.close(); } catch (e) {} }, 8000);
+        return true;
+      } catch (e) { return false; }
+    };
+    var sw = global.navigator && global.navigator.serviceWorker;
+    if (sw && typeof sw.getRegistration === 'function') {
+      return sw.getRegistration().then(function (reg) {
+        if (!reg || typeof reg.showNotification !== 'function') return winFallback();
+        return reg.showNotification(title, opts).then(function () { return true; }, winFallback);
+      }).catch(winFallback);
+    }
+    return Promise.resolve(winFallback());
+  }
+
+  // ---- Alert center: one per bridge base, page-lifetime ----------------------
+  // The carrier (aiti-pair extension) creates it before any panel mount, so an
+  // incoming message alerts even when the pair UI was never opened. The widget
+  // shares the same instance for its settings popover. Preferences and the
+  // unread count are browser-local (localStorage), so a reload keeps the badge.
+  var alertCenters = {};
+  function getAlertCenter(base, opts) {
+    var key = String(base || '');
+    var c = alertCenters[key];
+    if (!c) { c = createAlertCenter(key); alertCenters[key] = c; }
+    if (opts) {
+      if (typeof opts.isOpen === 'function') c._setIsOpen(opts.isOpen);
+      if (typeof opts.onActivate === 'function') c._setOnActivate(opts.onActivate);
+    }
+    return c;
+  }
+  function createAlertCenter(base) {
+    var prefs = readPairPrefs(base);
+    var unread = readUnread(base);
+    var subs = [];
+    var started = false;
+    var isOpen = function () { return false; };
+    var onActivate = null;
+    function emit(ev, data) { subs.slice().forEach(function (cb) { try { cb(ev, data); } catch (e) {} }); }
+    /** Tab-title badge: keeps a numeric prefix on top of whatever title the host has. */
+    function syncTitle() {
+      try {
+        var base0 = String(global.document.title || '').replace(/^\(\d+\)\s*/, '');
+        global.document.title = unread > 0 ? '(' + unread + ') ' + base0 : base0;
+      } catch (e) {}
+    }
+    function setUnread(n) {
+      var v = Math.max(0, Math.floor(Number(n) || 0));
+      if (v === unread) return;
+      unread = v; writeUnread(base, unread); syncTitle(); emit('unread', unread);
+    }
+    function onMsg(e) {
+      var m = (e && e.detail) || {};
+      if (!shouldAlertFor(m)) return;
+      if (prefs.sound) pairAudio.play(prefs.tone, prefs.volume);
+      if (!isOpen()) setUnread(unread + 1);
+      if (!prefs.notify) return;
+      if (global.document.hasFocus && global.document.hasFocus()) return;
+      if (!global.Notification || global.Notification.permission !== 'granted') return;
+      showSystemNotification((m.from && m.from.name) || T.notifyTitle,
+        m.type === 'file' ? '📎 ' + ((m.file && m.file.name) || '') : String(m.text || '').slice(0, 120),
+        'apair-' + m.id,
+        function () { try { global.focus(); } catch (e) {} if (onActivate) onActivate(); });
+    }
+    function start() {
+      if (started) return;
+      started = true;
+      pairAudio.arm();
+      if (global.addEventListener) global.addEventListener('aiti-pair-msg', onMsg);
+      syncTitle();
+    }
+    function setPrefs(patch) {
+      var next = {};
+      for (var k in prefs) next[k] = prefs[k];
+      for (var j in patch) next[j] = patch[j];
+      prefs = writePairPrefs(base, next);
+      emit('prefs', prefs);
+      return prefs;
+    }
+    /** Ask for notification permission only from a user gesture (the settings toggle). */
+    function requestNotify(on) {
+      if (!on || !global.Notification) return Promise.resolve(setPrefs({ notify: false }));
+      if (global.Notification.permission === 'granted') return Promise.resolve(setPrefs({ notify: true }));
+      if (global.Notification.permission === 'denied') return Promise.resolve(setPrefs({ notify: false }));
+      try {
+        return Promise.resolve(global.Notification.requestPermission()).then(
+          function (r) { return setPrefs({ notify: r === 'granted' }); },
+          function () { return setPrefs({ notify: false }); });
+      } catch (e) { return Promise.resolve(setPrefs({ notify: false })); }
+    }
+    function test() {
+      pairAudio.play(prefs.tone, prefs.volume);
+      if (!global.Notification) return { ok: false, error: 'unsupported' };
+      if (global.Notification.permission !== 'granted') return { ok: false, error: 'permission' };
+      showSystemNotification(T.notifyTitle, T.testNotifyBody, 'apair-test', onActivate);
+      return { ok: true };
+    }
+    return {
+      start: start,
+      getPrefs: function () { return prefs; },
+      setPrefs: setPrefs,
+      requestNotify: requestNotify,
+      getUnread: function () { return unread; },
+      setUnread: setUnread,
+      clearUnread: function () { setUnread(0); },
+      test: test,
+      subscribe: function (cb) { subs.push(cb); return function () { subs = subs.filter(function (x) { return x !== cb; }); }; },
+      _setIsOpen: function (fn) { isOpen = fn; },
+      _setOnActivate: function (fn) { onActivate = fn; },
+    };
+  }
   function createPair(opts) {
     opts = opts || {};
     var base = String(opts.base || inferBase()).replace(/\/+$/, '');
@@ -721,7 +850,6 @@
   function mountWidget(el, opts) {
     opts = opts || {};
     var p = createPair(opts);
-    var pairPrefs = readPairPrefs(String(opts.base || ''));
     /** The page identity (bridge-client) may not be connected when the panel mounts:
      *  on narrow screens the aiti-devtools toolbar entry is clipped and never mounts,
      *  and that component used to own the bridge connection. Ask the carrier to
@@ -772,7 +900,7 @@
       '  <div class="apair-prefs" hidden>',
       '    <div class="apair-prefs-t">' + T.prefsTitle + '</div>',
       '    <label class="apair-pref-row"><span>' + T.prefSound + '</span><input type="checkbox" data-pref="sound"></label>',
-      '    <label class="apair-pref-row"><span>' + T.prefNotify + '</span><input type="checkbox" data-pref="notify"></label>',
+      '    <label class="apair-pref-row"><span>' + T.prefNotify + '</span><input type="checkbox" data-pref="notify"><button class="apair-btn" data-act="test-notify" style="padding:4px 8px;font-size:11px">' + T.prefNotifyTest + '</button></label>',
       '    <label class="apair-pref-row"><span>' + T.prefTone + '</span><select data-pref="tone"><option value="chime">' + T.toneChime + '</option><option value="ping">' + T.tonePing + '</option><option value="knock">' + T.toneKnock + '</option></select><button class="apair-btn" data-act="preview" style="padding:4px 8px;font-size:11px">' + T.prefPreview + '</button></label>',
       '    <label class="apair-pref-row"><span>' + T.prefVolume + '</span><input type="range" min="0" max="100" step="5" data-pref="volume"></label>',
       '    <div class="apair-pref-hint" hidden></div>',
@@ -1365,7 +1493,9 @@
       })();
     });
 
-    // ---- Notification settings: sound + desktop notification, persisted locally ----
+    // ---- Notification settings: shared with the carrier-level alert center ----
+    var alerts = getAlertCenter(String(opts.base || ''), { onActivate: function () { if (typeof opts.onActivate === 'function') opts.onActivate(); } });
+    alerts.start();
     var prefsEl = el.querySelector('.apair-prefs');
     var prefsBtn = el.querySelector('[data-act=prefs]');
     var prefsHint = prefsEl.querySelector('.apair-pref-hint');
@@ -1373,34 +1503,22 @@
     var prefNotify = prefsEl.querySelector('[data-pref=notify]');
     var prefTone = prefsEl.querySelector('[data-pref=tone]');
     var prefVolume = prefsEl.querySelector('[data-pref=volume]');
-    function savePrefs(patch) {
-      var next = {};
-      for (var k in pairPrefs) next[k] = pairPrefs[k];
-      for (var j in patch) next[j] = patch[j];
-      pairPrefs = writePairPrefs(String(opts.base || ''), next);
-      syncPrefsUi();
-    }
+    function savePrefs(patch) { alerts.setPrefs(patch); syncPrefsUi(); }
     function syncPrefsUi() {
-      prefsBtn.textContent = pairPrefs.sound ? '🔊' : '🔇';
-      prefsBtn.title = pairPrefs.sound ? T.soundOnTip : T.soundOffTip;
-      prefSound.checked = pairPrefs.sound;
-      prefNotify.checked = pairPrefs.notify;
-      prefTone.value = pairPrefs.tone;
-      prefVolume.value = String(Math.round(pairPrefs.volume * 100));
+      var prefs = alerts.getPrefs();
+      prefsBtn.textContent = prefs.sound ? '🔊' : '🔇';
+      prefsBtn.title = prefs.sound ? T.soundOnTip : T.soundOffTip;
+      prefSound.checked = prefs.sound;
+      prefNotify.checked = prefs.notify;
+      prefTone.value = prefs.tone;
+      prefVolume.value = String(Math.round(prefs.volume * 100));
     }
     function setNotify(on) {
       prefsHint.hidden = true;
-      var finish = function (ok) {
-        savePrefs({ notify: ok });
-        if (!ok) { prefsHint.textContent = global.Notification ? T.notifyDenied : T.notifyUnsupported; prefsHint.hidden = false; }
-      };
-      if (!on) return finish(false);
-      if (!global.Notification) return finish(false);
-      if (global.Notification.permission === 'granted') return finish(true);
-      if (global.Notification.permission === 'denied') return finish(false);
-      try {
-        Promise.resolve(global.Notification.requestPermission()).then(function (r) { finish(r === 'granted'); }, function () { finish(false); });
-      } catch (e) { finish(false); }
+      alerts.requestNotify(on).then(function (prefs) {
+        syncPrefsUi();
+        if (on && !prefs.notify) { prefsHint.textContent = global.Notification ? T.notifyDenied : T.notifyUnsupported; prefsHint.hidden = false; }
+      });
     }
     prefsBtn.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -1412,13 +1530,17 @@
       prefsEl.hidden = true;
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') prefsEl.hidden = true; });
-    prefSound.addEventListener('change', function () { savePrefs({ sound: this.checked }); if (this.checked) pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
+    prefSound.addEventListener('change', function () { savePrefs({ sound: this.checked }); if (this.checked) pairAudio.play(alerts.getPrefs().tone, alerts.getPrefs().volume); });
     prefNotify.addEventListener('change', function () { setNotify(this.checked); });
-    prefTone.addEventListener('change', function () { savePrefs({ tone: this.value }); pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
-    prefVolume.addEventListener('change', function () { savePrefs({ volume: Number(this.value) / 100 }); pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
-    prefsEl.querySelector('[data-act=preview]').addEventListener('click', function () { pairAudio.play(pairPrefs.tone, pairPrefs.volume); });
+    prefTone.addEventListener('change', function () { savePrefs({ tone: this.value }); pairAudio.play(alerts.getPrefs().tone, alerts.getPrefs().volume); });
+    prefVolume.addEventListener('change', function () { savePrefs({ volume: Number(this.value) / 100 }); pairAudio.play(alerts.getPrefs().tone, alerts.getPrefs().volume); });
+    prefsEl.querySelector('[data-act=preview]').addEventListener('click', function () { pairAudio.play(alerts.getPrefs().tone, alerts.getPrefs().volume); });
+    prefsEl.querySelector('[data-act=test-notify]').addEventListener('click', function () {
+      var r = alerts.test();
+      if (!r.ok) { prefsHint.textContent = r.error === 'permission' ? T.notifyDenied : T.notifyUnsupported; prefsHint.hidden = false; }
+    });
+    alerts.subscribe(function (ev) { if (ev === 'prefs') syncPrefsUi(); });
     syncPrefsUi();
-    pairAudio.arm();
 
     nameInput.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
@@ -1432,30 +1554,6 @@
       }
     });
 
-    // Incoming messages: chime by the local setting, and a system notification
-    // when the tab is in the background. Permission is asked from the settings
-    // toggle (a user gesture), never from a message; the notification is silent
-    // because the widget plays its own sound.
-    p.on('message', function (m) {
-      if (!shouldAlertFor(m)) return;
-      if (pairPrefs.sound) pairAudio.play(pairPrefs.tone, pairPrefs.volume);
-      if (!pairPrefs.notify) return;
-      if (document.hasFocus && document.hasFocus()) return; // no notification while the tab is in the foreground
-      try {
-        if (!global.Notification || global.Notification.permission !== 'granted') return;
-        var n = new global.Notification((m.from && m.from.name) || T.notifyTitle, {
-          body: m.type === 'file' ? '📎 ' + (m.file && m.file.name || '') : String(m.text || '').slice(0, 100),
-          tag: 'apair-' + m.id,
-          silent: true,
-        });
-        n.onclick = function () {
-          try { global.focus(); } catch (e) {}
-          n.close();
-          if (typeof opts.onActivate === 'function') { try { opts.onActivate(); } catch (e) {} }
-        };
-        setTimeout(function () { try { n.close(); } catch (e) {} }, 8000);
-      } catch (e) {}
-    });
     p.on('devices', renderDevices);
     p.on('devices', ensureIdentity); // no identity yet → ask the carrier to connect (see ensureIdentity)
     p.on('history', renderMsgs);
@@ -1483,5 +1581,5 @@
     return p;
   }
 
-  global.AitiPair = { create: createPair, mount: mountWidget, __test: { normalizePairPrefs: normalizePairPrefs, defaultPairPrefs: defaultPairPrefs, shouldAlertFor: shouldAlertFor } };
+  global.AitiPair = { create: createPair, mount: mountWidget, getAlertCenter: getAlertCenter, __test: { normalizePairPrefs: normalizePairPrefs, defaultPairPrefs: defaultPairPrefs, shouldAlertFor: shouldAlertFor } };
 })(window);

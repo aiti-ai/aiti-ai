@@ -34,14 +34,15 @@ function load() {
   };
   sandbox.window = sandbox;
   vm.runInNewContext(source, sandbox, { filename: "pair-client.js" });
-  return sandbox.AitiPair;
+  return { api: sandbox.AitiPair, store };
 }
 
 /** Cross-realm objects have another prototype: compare plain data. */
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 test("prefs: defaults, JSON roundtrip, defensive normalization", () => {
-  const { __test } = load();
+  const { api } = load();
+  const { __test } = api;
   assert.deepEqual(plain(__test.defaultPairPrefs()), { sound: true, notify: true, tone: "chime", volume: 0.6 });
   assert.deepEqual(plain(__test.normalizePairPrefs(null)), plain(__test.defaultPairPrefs()));
   assert.deepEqual(
@@ -54,10 +55,29 @@ test("prefs: defaults, JSON roundtrip, defensive normalization", () => {
 });
 
 test("only somebody else's message deserves attention", () => {
-  const { __test } = load();
+  const { api } = load();
+  const { __test } = api;
   assert.equal(__test.shouldAlertFor({ mine: true, text: "x" }), false, "own echo");
   assert.equal(__test.shouldAlertFor({ text: "x" }), true);
   assert.equal(__test.shouldAlertFor({ file: { name: "a.bin" } }), true);
   assert.equal(__test.shouldAlertFor({}), false, "no content");
   assert.equal(__test.shouldAlertFor(null), false);
+});
+
+test("alert center: one instance per base, prefs and unread persisted", () => {
+  const { api, store } = load();
+  const a = api.getAlertCenter("http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp");
+  const b = api.getAlertCenter("http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp");
+  assert.equal(a, b, "one instance per base");
+  a.setPrefs({ sound: false, tone: "knock" });
+  assert.equal(a.getPrefs().sound, false);
+  assert.match(store.get("__aiti_pair_prefs:http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp"), /"tone":"knock"/);
+  const events = [];
+  a.subscribe((ev, data) => events.push([ev, data]));
+  a.setUnread(2);
+  assert.equal(a.getUnread(), 2);
+  assert.equal(store.get("__aiti_pair_unread:http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp"), "2");
+  a.clearUnread();
+  assert.equal(store.has("__aiti_pair_unread:http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp"), false);
+  assert.deepEqual(events.map((x) => x[0]), ["unread", "unread"]);
 });

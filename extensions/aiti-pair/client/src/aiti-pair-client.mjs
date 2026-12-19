@@ -46,30 +46,19 @@ function migrateDockPref() {
   } catch (e) {}
 }
 
-// Unread badge store (a pair message arriving while the panel is closed (closed state) → toolbar button red dot)
+// Unread badge store: the toolbar dot mirrors the alert center's persisted count.
 let unread = 0;
 const unreadListeners = new Set();
 function setUnread(n) {
   unread = n;
   for (const l of unreadListeners) l();
 }
-function bumpUnread() { setUnread(unread + 1); }
-
-// C1: the closed-state unread data source = a module-level aiti-pair-msg listener
-// (singleton, not tied to the mount lifecycle) — the badge owns its channel.
-let pairMsgListenerInstalled = false;
+// The pair-client alert center (created once the warmed library is available).
+// It owns sound/notification/unread for the whole page, panel open or not.
+let alerts = null;
 // One-shot guard for the aiti-devtools.bridge service subscription (module-level: hookBridgeService
 // runs before the function body's own declarations execute, a function-scoped `let` would be in TDZ).
 let bridgeServiceHooked = false;
-function installGlobalPairMsgListener() {
-  if (pairMsgListenerInstalled || typeof globalThis.addEventListener !== "function") return;
-  pairMsgListenerInstalled = true;
-  globalThis.addEventListener("aiti-pair-msg", (e) => {
-    const m = (e && e.detail) || {};
-    if (!m || !m.from) return;
-    if (presentOf() === "closed") bumpUnread();
-  });
-}
 
 /* ── Widget singleton ───────────────────────────────────────────────────────────────────
    ONE widget DOM subtree + ONE AitiPair instance live for the whole page session and are
@@ -109,8 +98,21 @@ export default function register(ctx) {
   const t = (k) => (typeof ctx.t === "function" ? ctx.t(k) : k);
   // Only used for the HTML-string fallback bar; i18n text is host-provided but escape anyway.
   const escapeHtml = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  installGlobalPairMsgListener(); // C1: closed-state unread badge channel (before any mount)
-  warmPairLib(); // preload the widget bundle so opening the panel never flashes a loading shell
+  // The alert center owns sound/notification/unread for the page: create it as
+  // soon as the warmed library lands (so messages alert even when the panel was
+  // never opened), and mirror its unread count into the toolbar badge.
+  warmPairLib().then((AitiPair) => {
+    if (!AitiPair) return;
+    alerts = AitiPair.getAlertCenter(BRIDGE_BASE(), {
+      isOpen: () => presentOf() !== "closed",
+      onActivate: () => presentPair("open"),
+    });
+    alerts.subscribe((ev, data) => { if (ev === "unread") setUnread(data); });
+    setUnread(alerts.getUnread());
+    if (presentOf() !== "closed") alerts.clearUnread();
+    alerts.start();
+  });
+  // preload the widget bundle so opening the panel never flashes a loading shell
   hookBridgeService(); // identity self-heal: connect the page bridge when the pair widget needs it
 
   /* ── Deep link: ?pair=1 pops this panel when the workbench opens (the QR / copy-link points at the
@@ -187,7 +189,9 @@ export default function register(ctx) {
      matters — the extension materializes early, while an idle callback may not run for seconds on a busy
      first load, which is exactly when the user clicks the entry. */
   function warmPairLib() {
-    setTimeout(() => { loadPairLib().catch(() => {}); }, 0);
+    return new Promise((resolve) => setTimeout(() => {
+      loadPairLib().then(resolve, () => resolve(null));
+    }, 0));
   }
 
   /** Attach the singleton widget to `host` (idempotent). Safe to call on every render.
@@ -400,6 +404,7 @@ function pairWindowSize() {
       title: t("it.pair.title"),
       onClick: () => {
         setUnread(0);
+        if (alerts) alerts.clearUnread();
         presentPair("open"); // idempotent open in the docked state (aiti-float flashes to point at the panel); closed/floating → dialog
       },
       onMouseEnter: (e) => { e.currentTarget.style.color = "var(--text)"; },
