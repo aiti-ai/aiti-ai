@@ -38,7 +38,10 @@ export function infoPlist(version) {
 `;
 }
 
-/** pi-web-desktop.app with the shell in MacOS/ and the launcher in Resources/. */
+/** pi-web-desktop.app with the shell in MacOS/ and the launcher in Resources/.
+ * The shell sits next to a full copy of the launcher payload (app.json + bin +
+ * …): launched bare from Finder/LaunchServices it auto-uses the app.json next
+ * to its own executable — the same side-by-side layout the deb installs. */
 export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
   const staging = join(outDir, "staging-macos");
   rmSync(staging, { recursive: true, force: true });
@@ -51,8 +54,12 @@ export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
   execFileSync("chmod", ["755", join(contents, "MacOS", "aiti-desktop-widget")]);
   for (const name of LAUNCHER_FILES) {
     cpSync(join(launcherDir, name), join(resources, name), { recursive: true });
+    // Side-by-side copy: the shell's auto-entry (app.json next to the exe) and
+    // the launcher entry's relative path both resolve inside MacOS/.
+    cpSync(join(launcherDir, name), join(contents, "MacOS", name), { recursive: true });
   }
   cpSync(join(launcherDir, "assets"), join(resources, "assets"), { recursive: true });
+  cpSync(join(launcherDir, "assets"), join(contents, "MacOS", "assets"), { recursive: true });
   writeFileSync(join(contents, "Info.plist"), infoPlist(version));
   return { staging, appDir };
 }
