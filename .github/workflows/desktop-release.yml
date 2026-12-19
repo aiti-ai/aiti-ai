@@ -333,7 +333,9 @@ jobs:
   gitee:
     needs: [validate, release]
     if: ${{ needs.validate.outputs.dry_run == 'false' }}
-    runs-on: ubuntu-22.04
+    # The Gitee upload lives in the CN network; GitHub-hosted runners time out
+    # on it. Same reason aiti-docs deploys EdgeOne from the local runner.
+    runs-on: self-hosted
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4.4.0
