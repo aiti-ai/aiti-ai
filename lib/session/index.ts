@@ -806,11 +806,20 @@ async function attachIfBridgedUncached(
       // mismatched id makes GET/SSE all 404 and the frontend chat window never sees
       // live state. Double-key registration: uuid (authoritative) + file path
       // (compat with the existing lookupHandle(sessionFile) reuse semantics).
-      const sessionUuid = (sessionFile.match(/_([0-9a-f-]{36})\.jsonl$/) ?? [null, sessionFile])[1];
+      // Nested subagent files (…/<parent>/<child>/run-N/session.jsonl) carry no uuid in
+      // the name: keying the handle by the path hid it from every uuid lookup and left
+      // its cwd empty (the workspace-identity poisoning documented in
+      // app/api/sessions/[id]/route.ts). The header holds both, and reading it is a
+      // bounded first-line read.
+      let header: ReturnType<typeof readSessionHeader> = null;
+      try { header = readSessionHeader(sessionFile); } catch { /* unreadable/missing header: keep the filename fallback */ }
+      const sessionUuid = sessionFile.match(/_([0-9a-f-]{36})\.jsonl$/)?.[1] ?? header?.id ?? sessionFile;
+      const sessionCwd = header?.cwd;
       const handle = await provider.createSession(
         await withAgentStarter(provider, {
           sessionFile,
           sessionId: sessionUuid,
+          ...(sessionCwd ? { cwd: sessionCwd } : {}),
         }),
       );
       putHandle(handle);
