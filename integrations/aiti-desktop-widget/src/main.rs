@@ -648,7 +648,10 @@ fn run(
     let allow_remote = cfg.allow_remote;
     let initial_url = cfg.url.clone();
 
-    tauri::Builder::default()
+    // The launcher child handle for the exit hook (the setup closure consumes
+    // the AppWindow itself).
+    let exit_child = app_window.as_ref().map(|app| app.child.clone());
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .setup(move |app| {
@@ -797,8 +800,22 @@ fn run(
             start_stdin(window, allow_remote, !win.resizable, win.width, win.height);
             Ok(())
         })
-        .run(context)
-        .expect("error while running aiti-desktop-widget");
+        .build(context)
+        .expect("error while building aiti-desktop-widget");
+    // Tray Quit and app.exit() bypass the window's CloseRequested handler, so
+    // the launcher child is killed on the run loop's own exit event instead:
+    // whatever way the shell goes down, its launcher must not survive orphaned
+    // (an orphaned --home keeps the single-instance slot, and the next icon
+    // click hands "show" to a ghost — nothing ever shows).
+    if let Some(child) = exit_child {
+        app.run(move |_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app_launch::kill_launcher(&child);
+            }
+        });
+    } else {
+        app.run(|_app, _event| {});
+    }
 }
 
 fn displays_from_app(app: &AppHandle) -> Vec<display::DisplayInfo> {
