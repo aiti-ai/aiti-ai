@@ -25,6 +25,7 @@ const files = [
   [resolve(inject, 'dist/cdp-core.js'), 'cdp-core.js'],
   [resolve(pi, 'src/cockpit.html'), 'cockpit.html'],
   [resolve(coreRoot, 'src/aiwin.js'), 'aiwin.js'],
+  [resolve(coreRoot, 'src/cockpit-i18n.js'), 'cockpit-i18n.js'],
   [resolve(coreRoot, 'src/host-protocol.js'), 'host-protocol.js'],
   [resolve(coreRoot, 'src/pair-client.js'), 'pair-client.js'],
 ];

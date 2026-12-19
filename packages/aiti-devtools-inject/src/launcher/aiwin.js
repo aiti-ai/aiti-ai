@@ -4,7 +4,7 @@ import { getPhysViewport, _fixedVisual, positionPhysical, capVisW, placePhysPane
 import { makePointerDrag, makeCardDrag } from './drag.js';
 import { AI_WIN_DEFAULTS, AI_WIN_KEY } from './constants.js';
 import { lsGetJSON, lsSetJSON } from './storage.js';
-import { t } from './i18n.js';
+import { t, getLang } from './i18n.js';
 
 export function initAiwin(ctx) {
   ctx.loadAiState = function () { return lsGetJSON(AI_WIN_KEY, {});   }
@@ -177,7 +177,7 @@ export function initAiwin(ctx) {
       var targetTitle = '';
       try { targetUrl = (fr && fr.win && fr.win.location) ? fr.win.location.href.slice(0, 500) : ''; } catch (e) {}
       try { targetTitle = (fr && fr.win && fr.win.document && fr.win.document.title) ? fr.win.document.title.slice(0, 200) : ''; } catch (e) {}
-      return '&pageId=' + encodeURIComponent(pageId) + (targetUrl ? '&targetUrl=' + encodeURIComponent(targetUrl) : '') + (targetTitle ? '&title=' + encodeURIComponent(targetTitle) : '');
+      return '&pageId=' + encodeURIComponent(pageId) + (targetUrl ? '&targetUrl=' + encodeURIComponent(targetUrl) : '') + (targetTitle ? '&title=' + encodeURIComponent(targetTitle) : '') + '&lang=' + encodeURIComponent(getLang());
     } catch (e) { return ''; }
   };
   // 追踪 URL 校验：AI 窗上报的会话 URL 必须匹配当前 base（custom 或默认推断）——防跨 base 残留/任意 URL

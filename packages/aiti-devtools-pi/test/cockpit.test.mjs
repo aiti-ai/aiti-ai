@@ -40,7 +40,7 @@ function extractInlineScript(html) {
 }
 
 const assets = {};
-for (const name of ["bridge-client.js", "host-protocol.js", "cdp-core.js", "aiwin.js"]) {
+for (const name of ["bridge-client.js", "host-protocol.js", "cdp-core.js", "aiwin.js", "cockpit-i18n.js"]) {
   assets[name] = readFileSync(resolve(coreAssets, name), "utf8");
 }
 const cockpitHtml = readFileSync(resolve(piRoot, "src", "cockpit.html"), "utf8");
@@ -83,8 +83,9 @@ function makeEventSource() {
 function loadCockpit(opts = {}) {
   const { fn, log } = makeFetch(opts.routes || []);
   const { FakeES, conns } = makeEventSource();
-  // 剔除页面全部静态 script（4 个 src 引用 + 1 个内联块——runScripts:dangerously 会先执行，
-  // 资产未注入致 AitiAiWin undefined + 二次注入 $ 冲突；统一改为动态注入）
+  // Strip all static scripts from the page (5 src references + 1 inline block — runScripts:dangerously
+  // would execute them before the assets are injected → AitiAiWin undefined + a double-injected $;
+  // everything is injected dynamically instead)
   const baseHtml = cockpitHtml.replace(/<script[\s\S]*?<\/script>/g, "");
   const dom = new JSDOM(baseHtml, {
     url: opts.url || "http://127.0.0.1:8777/cockpit.html",
@@ -102,6 +103,8 @@ function loadCockpit(opts = {}) {
     },
   });
   const win = dom.window;
+  // Chinese by default: cockpit's historical behavior; cases needing English pass lang: "en" explicitly.
+  try { win.localStorage.setItem("__dbg_lang", opts.lang || "zh"); } catch (e) {}
   const run = (code) => {
     const s = win.document.createElement("script");
     s.textContent = code;
@@ -111,6 +114,7 @@ function loadCockpit(opts = {}) {
   run(assets["host-protocol.js"]);
   run(assets["cdp-core.js"]);
   run(assets["aiwin.js"]);
+  run(assets["cockpit-i18n.js"]);
   run(inline);
   return { dom, win, fetchLog: log, sseConns: conns };
 }
@@ -439,6 +443,26 @@ export async function run() {
     await settle(2);
     contains($("toast").textContent, "已复制", "t93 copyText 成功 toast");
     ctx.dom.window.close();
+  }
+
+  section("组 9：i18n（中文默认 / 英文切换）");
+  {
+    const zh = loadCockpit({ lang: "zh", routes: [{ method: "GET", prefix: "/bridge/sessions", data: [] }] });
+    await settle(4);
+    const $zh = (id) => zh.dom.window.document.getElementById(id);
+    eq(zh.dom.window.document.documentElement.lang, "zh-CN", "t94 zh 页面 lang");
+    contains($zh("guide").innerHTML, "接入 AI 助手", "t95 zh Welcome 卡");
+    contains($zh("pushText").getAttribute("placeholder"), "给选中 agent 发消息", "t96 zh 输入框 placeholder");
+    zh.dom.window.close();
+
+    const en = loadCockpit({ lang: "en", routes: [{ method: "GET", prefix: "/bridge/sessions", data: [] }] });
+    await settle(4);
+    const $en = (id) => en.dom.window.document.getElementById(id);
+    eq(en.dom.window.document.documentElement.lang, "en", "t97 en 页面 lang");
+    contains($en("guide").innerHTML, "Connect an AI assistant", "t98 en Welcome 卡");
+    ok(!$en("guide").innerHTML.includes("接入 AI 助手"), "t99 en Welcome 卡不含中文标题");
+    contains($en("pushText").getAttribute("placeholder"), "Message the selected agent", "t100 en 输入框 placeholder");
+    en.dom.window.close();
   }
 
   console.log("\n────────────────────────────");
