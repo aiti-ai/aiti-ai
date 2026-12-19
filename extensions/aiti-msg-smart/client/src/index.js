@@ -31,6 +31,7 @@ import {
   extractUrls, mergeExternalRoots, candidatesFromRoots, selfNameCandidates,
   dirHintsFromPaths, candidatesFromDirHints,
 } from "./recognize.js";
+import { createQuickCopyTracker, pathAtOffset } from "./quick-copy.js";
 import { FILE_ACTION_ORDER, sortFileActions } from "./file-actions.js";
 import { ACTION_ICON_NODES, resolveActionIcon, actionIconReactAttrs } from "./action-icons.js";
 import { actionToneStyle, toneStyle } from "./action-tones.js";
@@ -142,6 +143,7 @@ export default function register(ctx) {
     expand: tr("chat.expand") || "展开",
     collapse: tr("chat.collapse") || "收起",
     copyFail: tr("chat.copyFail") || "复制失败",
+    quickMore: tr("quick.more") || "再点更多",
     share: tr("chat.share") || "分享",
     newSession: tr("chat.newSession") || "新会话",
     newSessionTip: tr("chat.newSessionTip") || "把该内容引用到新建会话的输入框（15 秒内有效）",
@@ -191,6 +193,83 @@ export default function register(ctx) {
     exposePortmap: tr("url.expose.portmap") || "路由器映射",
     exposeIpv6: tr("url.expose.ipv6") || "IPv6 地址",
   };
+
+  // ── quick copy first, smart popover second ──
+  // First click on a code line / file path copies immediately (the common intent);
+  // a second click on the same target within the window opens the full popover.
+  // While any popover is open the click belongs to its toggle/switch logic ("pass").
+  const quickTracker = createQuickCopyTracker();
+  function quickAction(key) {
+    if (state.opening || inlineCodeState.opening || selectionState.layer) return "pass";
+    const action = quickTracker.hit(key);
+    if (action === "open") clearQuickFeedback();
+    return action;
+  }
+
+  let quickFlash = null, quickChip = null, quickFlashTimer = null, quickChipTimer = null;
+  function clearQuickFeedback() {
+    if (quickFlashTimer) { clearTimeout(quickFlashTimer); quickFlashTimer = null; }
+    if (quickChipTimer) { clearTimeout(quickChipTimer); quickChipTimer = null; }
+    if (quickFlash) { quickFlash.remove(); quickFlash = null; }
+    if (quickChip) { quickChip.remove(); quickChip = null; }
+  }
+  /** Transient feedback: outline the copied target + a "copied · click again for more" chip. */
+  function flashQuickCopy(rect, ok) {
+    const d = rcx.doc || document;
+    const w = rcx.win || window;
+    clearQuickFeedback();
+    if (!rect) return;
+    const tone = ok ? "var(--ok, #22c55e)" : "var(--danger, #ef4444)";
+    const height = Math.max(1, rect.height || (rect.bottom - rect.top) || 1);
+    const hl = d.createElement("span");
+    hl.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${height}px;pointer-events:none;z-index:309;border-radius:3px;outline:2px solid ${tone};background:color-mix(in srgb, ${tone} 14%, transparent)`;
+    d.body.appendChild(hl);
+    const chip = d.createElement("div");
+    chip.textContent = ok ? `${T.copied} · ${T.quickMore}` : T.copyFail;
+    const left = Math.max(8, Math.min(rect.left, (w.innerWidth || 0) - 220));
+    const top = Math.max(8, Math.min((rect.bottom || rect.top + height) + 4, (w.innerHeight || 0) - 30));
+    chip.style.cssText = `position:fixed;left:${left}px;top:${top}px;z-index:320;pointer-events:none;padding:3px 8px;font-size:11px;line-height:1.4;border-radius:6px;background:var(--bg);color:${tone};border:1px solid var(--border);box-shadow:0 2px 8px rgba(0,0,0,0.15)`;
+    d.body.appendChild(chip);
+    quickFlash = hl; quickChip = chip;
+    quickFlashTimer = setTimeout(() => { hl.remove(); quickFlash = null; }, 900);
+    quickChipTimer = setTimeout(() => { chip.remove(); quickChip = null; }, 1500);
+  }
+
+  /** Caret char offset inside root at viewport (x, y); -1 when the point misses it. */
+  function textOffsetAt(root, x, y) {
+    if (!root || !Number.isFinite(x) || !Number.isFinite(y)) return -1;
+    const d = rcx.doc || document;
+    let range = null;
+    try {
+      if (typeof d.caretRangeFromPoint === "function") range = d.caretRangeFromPoint(x, y);
+      else if (typeof d.caretPositionFromPoint === "function") {
+        const p = d.caretPositionFromPoint(x, y);
+        if (p) { range = d.createRange(); range.setStart(p.offsetNode, p.offset); }
+      }
+    } catch (e) { range = null; }
+    if (!range || !range.startContainer) return -1;
+    const node = range.startContainer;
+    if (node !== root && !root.contains(node)) return -1;
+    try {
+      const pre = d.createRange();
+      pre.setStart(root, 0);
+      pre.setEnd(node, range.startOffset);
+      return pre.toString().length;
+    } catch (e) { return -1; }
+  }
+
+  /** Viewport rect of the [start, end) char range inside root (fallback: the root itself). */
+  function rangeRect(root, start, end) {
+    try {
+      const { startNode, startOff, endNode, endOff } = nodeOffsetsFor(root, start, end);
+      const range = (rcx.doc || document).createRange();
+      range.setStart(startNode, startOff);
+      range.setEnd(endNode, endOff);
+      const r = range.getBoundingClientRect();
+      if (r && (r.width || r.height)) return r;
+    } catch (e) {}
+    return root.getBoundingClientRect();
+  }
 
   /**
    * 「定位」= 右侧文件夹面板打开所在目录 **并选中该文件**。
@@ -1298,6 +1377,46 @@ export default function register(ctx) {
     } catch (e) { return false; }
   }
 
+  // ── file path quick copy ──
+  // A click landing on an extracted path (paragraph prose, table cell, tool-param
+  // value cell) copies the path verbatim; a second click opens the smart popover.
+  // Code hosts (pre / diff / thinking / inline code) are excluded: they have their
+  // own click handlers with the same two-stage rule.
+  try {
+    document.addEventListener("click", (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      if (selectionNonCollapsed(window)) return;
+      let t = e.target;
+      if (t && t.nodeType === 3) t = t.parentElement;
+      if (!t || !t.closest) return;
+      if (t.closest("[data-msg-smart-card], a, button, input, select, textarea, code, [contenteditable='true']")) return;
+      if (t.closest("pre, [data-diff-line], [data-thinking-content]")) return;
+      if (!t.closest("[data-chat-msg-role], .markdown-file-preview")) return;
+      if (t.closest(".markdown-user-message")) return;
+      const host = t.closest("p, li, td, th, h1, h2, h3, h4, h5, h6");
+      if (!host) return;
+      const root = t.closest("td, th") || host;
+      const text = root.textContent || "";
+      if (!text.trim()) return;
+      const offset = textOffsetAt(root, e.clientX, e.clientY);
+      if (offset < 0) return;
+      // Links keep their own confirm panel: never steal a click that lands inside a URL.
+      if (extractUrls(text).some((u) => {
+        for (let i = text.indexOf(u); i >= 0; i = text.indexOf(u, i + 1)) {
+          if (offset >= i && offset <= i + u.length) return true;
+        }
+        return false;
+      })) return;
+      const hit = pathAtOffset(text, offset);
+      if (!hit) return;
+      const key = `path:${host.__aitiQuickId ?? (host.__aitiQuickId = ++lineClickSeq)}:${hit.start}`;
+      if (quickAction(key) !== "copy") return; // "pass" = popover toggle, "open" = second click → smart
+      e.stopPropagation();
+      const rect = rangeRect(root, hit.start, hit.end);
+      copyText(hit.path, rcx.doc || document).then((ok) => flashQuickCopy(rect, ok));
+    }, true);
+  } catch (e) {}
+
   try {
     document.addEventListener("click", (e) => {
       if (selectionNonCollapsed(window)) return; // 划选结束后的 click 不误触弹层
@@ -1312,6 +1431,14 @@ export default function register(ctx) {
         const tc = toolCallOf(toolHeader);
         if (tc && tc.button === toolHeader && tc.preview && pointInText(tc.previewSpan, e.clientX, e.clientY) && paragraphHandler) {
           e.stopPropagation();
+          const previewOffset = textOffsetAt(tc.previewSpan, e.clientX, e.clientY);
+          const previewHit = previewOffset >= 0 ? pathAtOffset(tc.previewSpan.textContent || "", previewOffset) : null;
+          const headerKey = `toolhdr:${tc.root.__aitiToolId ?? (tc.root.__aitiToolId = ++lineClickSeq)}:${previewHit ? previewHit.start : "all"}`;
+          if (quickAction(headerKey) === "copy") {
+            const r0 = tc.previewSpan.getBoundingClientRect();
+            copyText(previewHit ? previewHit.path : tc.preview, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+            return;
+          }
           const r = tc.previewSpan.getBoundingClientRect();
           let layer = null;
           const info = {
@@ -1347,6 +1474,11 @@ export default function register(ctx) {
         if (!lineText || !paragraphHandler) return;
         e.stopPropagation();
         diffCell.__aitiLineId = diffCell.__aitiLineId ?? (++lineClickSeq);
+        if (quickAction(`diff:${diffCell.__aitiLineId}`) === "copy") {
+          const r0 = diffCell.getBoundingClientRect();
+          copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+          return;
+        }
         const r = diffCell.getBoundingClientRect();
         let layer = null;
         const info = {
@@ -1391,6 +1523,14 @@ export default function register(ctx) {
           e.stopPropagation();
           const r = fieldRow.getBoundingClientRect();
           const pid = tc.root.__aitiToolId ?? (tc.root.__aitiToolId = ++lineClickSeq);
+          const cell = t.closest("td, th") || fieldRow;
+          const cellOffset = textOffsetAt(cell, e.clientX, e.clientY);
+          const cellHit = cellOffset >= 0 ? pathAtOffset(cell.textContent || "", cellOffset) : null;
+          if (cellHit && quickAction(`fieldpath:${pid}:${cellHit.start}`) === "copy") {
+            const r0 = cell.getBoundingClientRect();
+            copyText(cellHit.path, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+            return;
+          }
           const rows = tc.root.querySelectorAll("tr");
           let rowIndex = 0;
           for (let i = 0; i < rows.length; i++) if (rows[i] === fieldRow) { rowIndex = i; break; }
@@ -1433,6 +1573,12 @@ export default function register(ctx) {
       if (!paragraphHandler) return;
       e.stopPropagation(); // 阻止冒泡到段落点击（li 内 pre）
       lineHost.__aitiLineId = lineHost.__aitiLineId ?? (++lineClickSeq);
+      // Two-stage click: copy the line first, open the popover on the second click.
+      if (quickAction(`line:${lineHost.__aitiLineId}:${row}`) === "copy") {
+        const r0 = lineRectAtOffset(lineHost, offset);
+        copyText(lineText, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+        return;
+      }
       lineHost.__aitiClickedOffset = offset; // anchorRect 据此取该逻辑行真实视觉矩形（换行行也准）
       const rect = lineHost.getBoundingClientRect();
       let layer = lineHost.__aitiLayer;
@@ -1824,6 +1970,7 @@ export default function register(ctx) {
         } catch (e) { /* 单 provider 异常不影响其他 */ }
       }
 
+      quickTracker.clear(); // a new popover resets the two-stage click memory
       state.opening = { pid: paragraphId, close: () => view.close() }; // 走 view.close 保证定时器/外部监听一并清理
       render();
       armDismiss(); // 启动自动消失计时（hover 卡片暂停，动作后 close 自清）
@@ -2174,6 +2321,13 @@ export default function register(ctx) {
       // 与划选弹层互斥：开 code 弹层前先关选中弹层
       closeSelectionCard();
 
+      // Two-stage click: copy first, open the action popover on the second click.
+      if (quickAction(codePid) === "copy") {
+        const r0 = el.getBoundingClientRect();
+        copyText(text, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok));
+        return;
+      }
+
       // Copy on open (the toggle branch returned above). copyText reports the real result:
       // inside a frame the Clipboard API is refused by permissions policy and it falls
       // back to execCommand, so the label must wait for the promise instead of guessing.
@@ -2305,6 +2459,7 @@ export default function register(ctx) {
       };
       if (!externalActions.length) armAutoClose();
 
+      quickTracker.clear();
       inlineCodeState.opening = { pid: codePid, layer, close: closeLayer };
       render();
     }, true);
