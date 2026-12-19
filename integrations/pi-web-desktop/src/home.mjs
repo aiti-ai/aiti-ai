@@ -16,7 +16,7 @@ import { createInstallStatus } from "./status-server.mjs";
 import { ensureLocalServer, resolveCli } from "./toolchain.mjs";
 import { findOnPath } from "./runtime.mjs";
 import { logFileIn, serverStatus, stopServer } from "./server.mjs";
-import { discoverInstances } from "./discover.mjs";
+import { discoverInstances, resolveAddress } from "./discover.mjs";
 
 /** One JSONL line on stdout: the shell acts on these (`launcher`, `navigate`, `home`). */
 export function emitEvent(event, write = (line) => process.stdout.write(`${line}\n`)) {
@@ -192,6 +192,7 @@ export async function runHome(options, {
       status,
       discover,
       startDefault,
+      resolveAddress: (body) => resolveAddress(body),
       install,
       cancelInstall,
       installStatus,

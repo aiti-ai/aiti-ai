@@ -28,6 +28,64 @@ import { probePiWeb } from "./profiles.mjs";
 import { sniffRootRedirect } from "./sniff.mjs";
 import { scanListeningPorts } from "./port-scan.mjs";
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/** Best-effort resolution of a user-typed address (bare port, host:port or
+ * full URL) into an instance suggestion. Loopback targets are probed and the
+ * root redirect sniffed for the base path; the listener table supplies the
+ * work directory; the name follows the port@workdir convention. Remote URLs
+ * pass through as remote entries. Resolution is best-effort: a down port
+ * still returns a startable local suggestion. */
+export async function resolveAddress({
+  address,
+  probe = probePiWeb,
+  request,
+  scan = scanListeningPorts,
+} = {}) {
+  const text = String(address ?? "").trim();
+  if (!text) return { error: "address is required" };
+
+  const finishLocal = async (port, basePath) => {
+    let cwd = null;
+    try {
+      const rows = await scan();
+      cwd = rows.find((row) => row.port === port)?.cwd ?? null;
+    } catch {
+      /* no table: cwd stays unknown */
+    }
+    let effectiveBase = basePath;
+    const url = `http://127.0.0.1:${port}${basePath}/`;
+    const identity = await probe(url);
+    if (identity !== "pi-web" && !basePath) {
+      const sniffed = await sniffRootRedirect(port, request ? { request } : {});
+      if (sniffed && (await probe(`http://127.0.0.1:${port}${sniffed}/`)) === "pi-web") {
+        effectiveBase = sniffed;
+      }
+    }
+    const name = cwd ? `${port}@${cwd}` : `pi-web :${port}`;
+    return { kind: "local", port, basePath: effectiveBase, cwd, name, identity };
+  };
+
+  if (/^\d{1,5}$/.test(text)) {
+    const port = Number(text);
+    if (port < 1 || port > 65535) return { error: "port out of range" };
+    return finishLocal(port, "");
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return { error: "not a port or http(s) URL" };
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return { error: "only http(s) URLs are supported" };
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    return { kind: "remote", url: parsed.href, name: parsed.href };
+  }
+  const port = Number(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
+  return finishLocal(port, parsed.pathname.replace(/\/+$/g, ""));
+}
+
 /** The process serving pi-web: the same shapes service-tunnels' discovery
  * (extensions/service-tunnels/server/ports.ts PI_WEB_OWN) identifies as
  * pi-web's own — keep the two lists in sync. Users running their own next
