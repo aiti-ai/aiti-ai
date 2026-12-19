@@ -2346,12 +2346,11 @@ export default function register(ctx) {
       // Second stage (or a click while another popover is open): escalate to the
       // paragraph smart card, so the interaction has exactly two states:
       // copied pill → smart card. The inline mini popover would be a third state.
+      // The marked click goes through the normal paragraph handler, which keeps its
+      // toggle/switch semantics: a third click on the same target closes the card.
       // User messages get no paragraph broadcast, so they keep the inline popover.
       if (!el.closest(".markdown-user-message") && paragraphHandler) {
         e.stopPropagation();
-        if (inlineCodeState.opening) { try { inlineCodeState.opening.close?.(); } catch (err) {} inlineCodeState.opening = null; }
-        if (state.opening) { try { state.opening.close(); } catch (err) {} state.opening = null; clearFloat(); }
-        closeSelectionCard();
         openSmartFromQuick(el, e.clientX, e.clientY);
         return;
       }
