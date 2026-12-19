@@ -10,12 +10,13 @@
 
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { instancesFileIn, instanceUrl } from "./instances.mjs";
+import { instancesFileIn, instanceUrl, readInstances } from "./instances.mjs";
 import { startHomeServer } from "./home-server.mjs";
 import { createInstallStatus } from "./status-server.mjs";
 import { ensureLocalServer, resolveCli } from "./toolchain.mjs";
 import { findOnPath } from "./runtime.mjs";
 import { logFileIn, serverStatus, stopServer } from "./server.mjs";
+import { discoverInstances } from "./discover.mjs";
 
 /** One JSONL line on stdout: the shell acts on these (`launcher`, `navigate`, `home`). */
 export function emitEvent(event, write = (line) => process.stdout.write(`${line}\n`)) {
@@ -129,6 +130,11 @@ export async function runHome(options, {
     return { kind: "local", ...result };
   };
 
+  // Running local instances the user has not added yet (suggestions only:
+  // discovery never writes instances.json by itself).
+  const discover = async () =>
+    discoverInstances({ stateFile, existing: readInstances(instancesFile).instances });
+
   const install = async () => {
     const controller = new AbortController();
     activeInstall = controller;
@@ -176,6 +182,7 @@ export async function runHome(options, {
       openInstance,
       stopInstance,
       status,
+      discover,
       install,
       cancelInstall,
       installStatus,

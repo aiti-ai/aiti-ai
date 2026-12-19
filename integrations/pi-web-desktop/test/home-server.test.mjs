@@ -73,6 +73,15 @@ test("state reports the runtime, pi-web and the instance list", async (t) => {
   assert.deepEqual(body.instances, []);
 });
 
+test("discover returns the detection result (empty when no discover dep)", async (t) => {
+  const { server } = await setup(t);
+  assert.deepEqual((await json(`${server.url}api/discover`)).body, { detected: [] });
+
+  const detected = [{ port: 20341, basePath: "", url: "http://127.0.0.1:20341/", identity: "pi-web", hint: "prod", source: "well-known" }];
+  const { server: server2 } = await setup(t, { discover: async () => ({ detected }) });
+  assert.deepEqual((await json(`${server2.url}api/discover`)).body, { detected });
+});
+
 test("instances: add, validate, edit, open, stop, status, delete", async (t) => {
   const { server, instancesFile, calls } = await setup(t);
   const added = await post(`${server.url}api/instances`, { name: "dev", port: 30142, basePath: "/dev" });

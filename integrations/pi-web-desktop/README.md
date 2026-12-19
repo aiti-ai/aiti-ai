@@ -23,6 +23,7 @@ The wrapper owns **assembly only**; everything else lives in the right layer:
 | Tray on **loopback** targets | **pi-web page** (`lib/widget-tray.ts` detects `window.__TAURI__`, builds TrayIcon + Show/Hide/Quit) |
 | Tray on **remote** targets | shell `--tray true` (generic Show/Hide/Quit) |
 | Profile probing / waiting / systemd start | this wrapper |
+| Instance discovery for the home UI | this wrapper (`--home` scans the launcher's launch records and the well-known ports 30141/30142/20341, probes identity, and offers running instances as one-click suggestions — it never edits `instances.json` on its own) |
 
 ## Options
 
@@ -101,8 +102,9 @@ See `--help`. Highlights:
 - `--persist-geometry false` — opt out; explicit `--x/--y/--display/--center` also skip
   the restore for that run (shell-side rule).
 - `--widget-bin <path>` / `AITI_DESKTOP_WIDGET_BIN` — pick the shell binary; default
-  order: flag > env > repo-local build (`../aiti-desktop-widget/target/release/`) >
-  npm launcher (`@aiti-ai/aiti-desktop-widget`, downloads the release asset).
+  order: flag > env > packaged shell (`<package dir>/aiti-desktop-widget`, shipped by
+  the deb/rpm/AppImage/tar layouts) > repo-local build (`../aiti-desktop-widget/target/release/`)
+  > npm launcher (`@aiti-ai/aiti-desktop-widget`, downloads the release asset).
 
 ## Packaging
 
