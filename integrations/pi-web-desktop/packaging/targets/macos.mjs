@@ -20,6 +20,19 @@ export function macosArtifactName({ version, arch, format }) {
   return `pi-web-desktop-${version}-${arch}.dmg`;
 }
 
+/** Pixel dimensions from a png's IHDR header (bytes 16..24). The dmg window
+ * rect is derived from the background png because Finder draws that png at
+ * half pixel size (it ships with 144 dpi metadata = @2x retina). */
+function pngSize(path) {
+  try {
+    const buf = readFileSync(path);
+    if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) return null;
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  } catch {
+    return null;
+  }
+}
+
 export function infoPlist(version) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -151,7 +164,9 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   mkdirSync(dmgSource, { recursive: true });
   cpSync(appDir, join(dmgSource, "pi-web-desktop.app"), { recursive: true });
   symlinkSync("/Applications", join(dmgSource, "Applications"));
-  // Drag-to-install window background (2x retina of the 660x400 Finder window).
+  // Drag-to-install window background. The png carries 144 dpi metadata, so
+  // Finder draws it at half pixel size; the window rect below must match that
+  // on-screen size or the leftover area renders white.
   const bgSource = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
 
   // Bilingual readme at the dmg's top-right corner (positioned below). The
@@ -177,6 +192,27 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   const appBundle = join(appDir, "pi-web-desktop.app");
   const bgFull = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
   writeFileSync(readmePath, readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`));
+  // Finder view-layout rules (measured on 11.7 Big Sur, dmgbuild 1.6.7, the
+  // 658x391 window): a .DS_Store "Iloc" record positions an icon's glyph
+  // center exactly at (x, y) of the window's content view (y from the top,
+  // just below the title bar — dmgbuild's docs claim a bottom-up axis, but
+  // Finder does not flip it). Icons whose icon squares overlap (or come
+  // within ~12 pt of touching) get re-laid-out by Finder (pushed onto its
+  // ~100-pt grid), so the readme (470, 55) / Applications (467, 167) pair —
+  // 112 pt apart, per the art's drop points — needs icon_size ≤ ~100:
+  // 96 leaves a 16 pt gap and renders exactly, 104 already re-flows (+13 pt).
+  // Design targets: app drop point (167, 155), Applications drop point
+  // (467, 167), readme card (470, 55).
+  const iconLocations = {
+    "pi-web-desktop.app": [167, 155],
+    Applications: [467, 167],
+    "安装说明.html": [470, 55],
+  };
+  // The background png is 144 dpi, so its on-screen pt size is half its pixel
+  // size; window_rect must match it 1:1 or the leftover window area is white.
+  const bgPng = pngSize(bgSource);
+  const windowW = bgPng ? Math.round(bgPng.width / 2) : 658;
+  const windowH = bgPng ? Math.round(bgPng.height / 2) : 391;
   writeFileSync(
     settingsPy,
     `import os.path
@@ -186,16 +222,29 @@ readme = defines["readme"]
 files = [(app, "pi-web-desktop.app"), (readme, "安装说明.html")]
 symlinks = {"Applications": "/Applications"}
 background = background
-window_rect = ((200, 200), (1043, 470))
-icon_size = 128
-icon_locations = {
-    "pi-web-desktop.app": (261, 316),
-    "Applications": (782, 316),
-    "安装说明.html": (898, 410),
-}
+window_rect = ((200, 200), (${windowW}, ${windowH}))
+icon_size = 96
+icon_locations = ${JSON.stringify(iconLocations, null, 4).replace(/\n/g, "\n    ")}
 format = "UDZO"
 `,
   );
+  // A still-mounted volume of the same name makes dmgbuild's temp mount land
+  // on "pi-web-desktop X.Y.Z 1", and the background alias/bookmark it bakes
+  // into .DS_Store then references that stale name (Finder only finds
+  // .background.png there via a fallback match). Detach stale mounts first.
+  try {
+    const info = execFileSync("hdiutil", ["info"], { encoding: "utf8" });
+    for (const line of info.split("\n")) {
+      const mount = (line.split("\t")[2] || "").trim();
+      if (mount.startsWith("/Volumes/pi-web-desktop")) {
+        try {
+          execFileSync("hdiutil", ["detach", mount, "-force"], { stdio: "ignore" });
+          log(`– detached stale volume ${mount}`);
+        } catch {}
+      }
+    }
+  } catch {}
+
   try {
     execFileSync(
       "python3",
