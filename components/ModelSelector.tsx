@@ -347,6 +347,7 @@ export function ModelSelector({
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrollListRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // Viewport change counter while the panel is open: only triggers re-renders; geometry is recomputed from live values at render time (see the effect below)
   const [viewportTick, setViewportTick] = useState(0);
@@ -520,6 +521,47 @@ export function ModelSelector({
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     setHighlightIndex(index >= 0 ? index : -1);
   }, [open, recentList]); // eslint-disable-line react-hooks/exhaustive-deps -- [open, recentList] only, on purpose: the recents reload above also fires on open, so the second pass sees the final rows; filtering/scope switches reset the highlight at their own call sites
+
+  // Open-time positioning of the pre-highlighted (current) row: aim it at ~1/3 of the list height
+  // from the top — "middle-upper", so the rows above it stay in view. A minimal "nearest" scroll
+  // pins the row to the top edge, which reads as "this is the first row" and hides that more
+  // models exist above it (2026-12 user feedback). Absolute (not incremental) computation, so the
+  // recents second pass simply re-aims at the final row position.
+  useEffect(() => {
+    if (!open || !value) return;
+    const index = navRows.findIndex((row) => row.kind === "option"
+      && row.option.provider === value.provider && row.option.modelId === value.modelId);
+    const row = navRows[index];
+    if (!row) return;
+    const list = scrollListRef.current;
+    const rowId = rowDomId(selectorRowKey(row));
+    const rowEl = rowId === undefined ? null : document.getElementById(rowId);
+    if (!list || !rowEl) return;
+    const listRect = list.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    if (rowRect.top >= listRect.top && rowRect.bottom <= listRect.bottom) return; // already fully visible
+    const desired = list.scrollTop + (rowRect.top - listRect.top) - listRect.height / 3;
+    list.scrollTop = Math.max(0, Math.min(desired, list.scrollHeight - list.clientHeight));
+  }, [open, recentList]); // eslint-disable-line react-hooks/exhaustive-deps -- same targeting pass as the pre-highlight effect above
+
+  // Keep the newly highlighted row visible while the highlight moves (ArrowUp/ArrowDown on the
+  // filter input, filter hits): minimal "nearest" scrolling, the same behavior the per-row
+  // scrollIntoView this replaces provided. The open-time positioning above owns the first aim.
+  useEffect(() => {
+    if (!open || activeHighlight < 0) return;
+    const row = navRows[activeHighlight];
+    if (!row) return;
+    const list = scrollListRef.current;
+    const rowIndex = navIndexByKey.get(selectorRowKey(row));
+    const rowEl = rowIndex === undefined ? null : document.getElementById(`${panelId}-row-${rowIndex}`);
+    if (!list || !rowEl) return;
+    const listRect = list.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    if (rowRect.top >= listRect.top && rowRect.bottom <= listRect.bottom) return; // fully visible
+    list.scrollTop += rowRect.top < listRect.top
+      ? rowRect.top - listRect.top
+      : rowRect.bottom - listRect.bottom;
+  }, [open, activeHighlight, navRows, navIndexByKey, panelId]);
 
   const currentName = selectedLabel ?? (value
     ? (isListed(options, value) ?? isListed(allOptions, value))?.name ?? value.modelId
@@ -851,7 +893,7 @@ export function ModelSelector({
                 />
               </div>
             )}
-            <div style={{ minHeight: 0, overflowY: "auto", ...(isMobile ? { flex: 1 } : null) }}>
+            <div ref={scrollListRef} style={{ minHeight: 0, overflowY: "auto", ...(isMobile ? { flex: 1 } : null) }}>
               {onRefresh && (
                 <ModelRefreshRow
                   refreshing={refreshing}
@@ -961,13 +1003,8 @@ export function ModelSelector({
 export function ModelOptionButton({ active, label, hint, note, status, disabled = false, badge, star, gutter = Boolean(star), highlighted = false, id, onClick }: { active: boolean; label: string; hint?: string; note?: string; status?: ModelSelectorOption["status"]; disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/off-peak promo); rendered in the active locale. */ badge?: ModelSelectorOption["badge"]; /** Upstream star contract (SelectorRow): static star on the default row, hover/focus-revealed save button elsewhere. */ star?: SelectorRowStar; /** Reserve the star gutter so every row of a star menu lines up. */ gutter?: boolean; /** Keyboard-navigation highlight from the filter input (ArrowUp/ArrowDown); visually the same as hover. */ highlighted?: boolean; /** DOM id of the option button (combobox aria-activedescendant target). */ id?: string; onClick: () => void }) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
-  const rowRef = useRef<HTMLDivElement>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  // Keep the highlighted row visible while navigating with the keyboard (long filtered lists).
-  useEffect(() => {
-    if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
-  }, [highlighted]);
   const canSave = Boolean(star && !star.isDefault);
   const showSave = canSave && (hovered || focused || isMobile);
   // Server-disabled ext model (quota/plan state): greyed, not activatable (choose() guards too), pill explains why it is shown.
@@ -984,7 +1021,6 @@ export function ModelOptionButton({ active, label, hint, note, status, disabled 
         : null;
   return (
     <div
-      ref={rowRef}
       style={{ position: "relative" }}
       onFocus={() => setFocused(true)}
       onBlur={(event) => {
