@@ -280,6 +280,9 @@ if (!POSTPROCESS_ONLY) {
         // --include=dev：同主包 install —— vite 在扩展 devDeps 里，NODE_ENV=production 的
         // 运行环境（如 pi-web 进程树）下 npm 默认 omit dev，不显式声明扩展 client 构建必挂
         run("npm install --include=dev --no-audit --no-fund --loglevel=error" + (REGISTRY ? ` --registry ${REGISTRY}` : ""), join(extRoot, ext), `install ${ext}`);
+        // npm install resolves @aiti-ai/ext-shared from the registry into a real directory,
+        // shadowing the in-tree source; relink before the client build (idempotent).
+        run("node scripts/link-shared-deps.mjs", stage, "link shared deps");
         run("npm run build:client", join(extRoot, ext), `build ${ext}`);
         built++;
       } catch (e) {
