@@ -348,6 +348,13 @@ export function ModelSelector({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const scrollListRef = useRef<HTMLDivElement>(null);
+  // While the open-time targeting settles (pre-highlight + the 1/3 aim below, including the
+  // recents second pass), the nearest-scroll effect must stay out of the way: it runs with the
+  // stale highlight of the previous render and its minimal "nearest" scroll would drag the view
+  // back to the grouped-list row / pin the recents row to the top edge, fighting the aim
+  // (observed as the header scrolled off and the row flush at the top). Cleared by the first
+  // user-driven highlight move (arrows, filter typing, Home/End, scope switch).
+  const suppressNearestScrollRef = useRef(false);
   const [open, setOpen] = useState(false);
   // Viewport change counter while the panel is open: only triggers re-renders; geometry is recomputed from live values at render time (see the effect below)
   const [viewportTick, setViewportTick] = useState(0);
@@ -401,6 +408,7 @@ export function ModelSelector({
   const switchScope = () => {
     if (!showAll) onShowAll?.();
     setShowAll(!showAll);
+    suppressNearestScrollRef.current = false; // user-driven
     setHighlightIndex(-1);
   };
 
@@ -495,6 +503,7 @@ export function ModelSelector({
     return index === undefined ? undefined : `${panelId}-row-${index}`;
   };
   const moveHighlight = (delta: number) => {
+    suppressNearestScrollRef.current = false; // user-driven move: nearest scrolling is wanted again
     setHighlightIndex((current) => {
       const max = navRows.length - 1;
       if (max < 0) return -1;
@@ -518,7 +527,9 @@ export function ModelSelector({
   useEffect(() => {
     if (!open || !value) { setHighlightIndex(-1); return; }
     // First nav-row occurrence: the recents row when the model is in recents (user decision
-    // 2026-12 — the recents entry is the target, not its grouped-list twin).
+    // 2026-12 — the recents entry is the target, not its grouped-list twin). The scroll is owned
+    // by the aim effect below; suppress nearest scrolling until a user-driven move.
+    suppressNearestScrollRef.current = true;
     const index = navRows.findIndex((row) => row.kind === "option"
       && row.option.provider === value.provider && row.option.modelId === value.modelId);
     setHighlightIndex(index >= 0 ? index : -1);
@@ -554,6 +565,7 @@ export function ModelSelector({
   // scrollIntoView this replaces provided. The open-time positioning above owns the first aim.
   useEffect(() => {
     if (!open || activeHighlight < 0) return;
+    if (suppressNearestScrollRef.current) return; // open-time settling: the aim effect owns the scroll
     const row = navRows[activeHighlight];
     if (!row) return;
     const list = scrollListRef.current;
@@ -842,6 +854,7 @@ export function ModelSelector({
                   onChange={(event) => {
                     setFilter(event.target.value);
                     // Filtering → pre-highlight the first hit so Enter picks it directly; clearing → none.
+                    suppressNearestScrollRef.current = false; // user-driven: keep the hit visible
                     setHighlightIndex(event.target.value.trim() ? 0 : -1);
                   }}
                   onKeyDown={(event) => {
@@ -859,6 +872,7 @@ export function ModelSelector({
                     if (event.key === "Home" || event.key === "End") {
                       if (navRows.length === 0) return;
                       event.preventDefault();
+                      suppressNearestScrollRef.current = false; // user-driven
                       setHighlightIndex(event.key === "Home" ? 0 : navRows.length - 1);
                       return;
                     }
