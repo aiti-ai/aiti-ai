@@ -86,5 +86,5 @@ test("urls: local entries get loopback plus basePath, remote entries are used as
   assert.equal(instanceUrl({ kind: "local", port: 30141 }), "http://127.0.0.1:30141/");
   assert.equal(instanceUrl({ kind: "local", port: 30142, basePath: "/dev" }), "http://127.0.0.1:30142/dev/");
   assert.equal(instanceUrl({ kind: "remote", url: "https://pi.example.com/x/" }), "https://pi.example.com/x/");
-  assert.equal(instancesFileIn("/s"), "/s/instances.json");
+  assert.equal(instancesFileIn("/s"), join("/s", "instances.json"));
 });

@@ -25,7 +25,7 @@ function freePort() {
 test("--serve start -> status -> stop through the CLI", async (t) => {
   const port = await freePort();
   const dir = mkdtempSync(join(tmpdir(), "pi-web-desktop-cli-"));
-  const fixture = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-pi-web.mjs");
+  const fixture = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "fake-pi-web.mjs");
   const previousState = process.env.PI_WEB_DESKTOP_STATE_DIR;
   const previousFake = process.env.FAKE_PI_WEB_DIR;
   process.env.PI_WEB_DESKTOP_STATE_DIR = dir;

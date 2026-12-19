@@ -15,6 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const LAUNCHER = join(HERE, "..");
 const SCRIPT = join(LAUNCHER, "packaging", "build-desktop.mjs");
 const onWindows = process.platform === "win32";
+const onLinux = process.platform === "linux";
 
 function hasCommand(name) {
   return spawnSync("sh", ["-c", `command -v ${JSON.stringify(name)}`], { stdio: "ignore" }).status === 0;
@@ -52,14 +53,14 @@ function workspace(t) {
   return dir;
 }
 
-test("--list reports the host formats and exits 0", { skip: onWindows }, () => {
+test("--list reports the host formats and exits 0", { skip: !onLinux }, () => {
   const result = run(null, ["--list"]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /deb/);
   assert.match(result.stdout, /appimage/);
 });
 
-test("deb/tar.gz/zip plus checksums and desktop.json", { skip: onWindows }, (t) => {
+test("deb/tar.gz/zip plus checksums and desktop.json", { skip: !onLinux }, (t) => {
   const dir = workspace(t);
   const shell = fakeShell(dir);
   const out = join(dir, "out");
@@ -122,7 +123,7 @@ test("deb/tar.gz/zip plus checksums and desktop.json", { skip: onWindows }, (t) 
   }
 });
 
-test("manifest merge keeps other channels and assets", { skip: onWindows }, (t) => {
+test("manifest merge keeps other channels and assets", { skip: !onLinux }, (t) => {
   const dir = workspace(t);
   const out = join(dir, "out");
   const shell = fakeShell(dir);
@@ -136,7 +137,7 @@ test("manifest merge keeps other channels and assets", { skip: onWindows }, (t) 
   assert.ok(manifest.channels.next.assets["linux-x64-tar.gz"] || manifest.channels.next.assets["linux-arm64-tar.gz"]);
 });
 
-test("rpm builds when rpmbuild exists, otherwise skips without failing", { skip: onWindows }, (t) => {
+test("rpm builds when rpmbuild exists, otherwise skips without failing", { skip: !onLinux }, (t) => {
   const dir = workspace(t);
   const shell = fakeShell(dir);
   const out = join(dir, "out");
@@ -150,7 +151,7 @@ test("rpm builds when rpmbuild exists, otherwise skips without failing", { skip:
   }
 });
 
-test("--strict turns an unavailable format into a failure", { skip: onWindows || hasCommand("appimagetool") }, (t) => {
+test("--strict turns an unavailable format into a failure", { skip: !onLinux || hasCommand("appimagetool") }, (t) => {
   const dir = workspace(t);
   const shell = fakeShell(dir);
   const result = run(dir, ["--formats", "appimage", "--out", join(dir, "out"), "--shell-bin", shell, "--strict"], { APPIMAGETOOL: "" });

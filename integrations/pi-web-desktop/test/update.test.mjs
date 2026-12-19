@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  assetKeyFor,
   evaluateUpdate,
   fetchManifest,
   isNewerStableVersion,
@@ -143,7 +144,14 @@ test("CLI: --update-check / --update-stage / --update-status / --update-apply", 
           launcher: "0.2.0",
           shell: "0.3.2",
           minPiWeb: "0.22.0",
-          assets: { "linux-x64-tar.gz": { url: pathToFileURL(asset).href, sha256: sha256("cli-package-bytes") } },
+          // every host shape points at the same local file so the CLI finds
+          // its own platform's key whatever machine runs the test
+          assets: {
+            "linux-x64-tar.gz": { url: pathToFileURL(asset).href, sha256: sha256("cli-package-bytes") },
+            "win32-x64-nsis": { url: pathToFileURL(asset).href, sha256: sha256("cli-package-bytes") },
+            "darwin-x64-dmg": { url: pathToFileURL(asset).href, sha256: sha256("cli-package-bytes") },
+            "darwin-arm64-dmg": { url: pathToFileURL(asset).href, sha256: sha256("cli-package-bytes") },
+          },
         },
       },
     }),
@@ -156,7 +164,7 @@ test("CLI: --update-check / --update-stage / --update-status / --update-apply", 
   const parsed = JSON.parse(check.stdout);
   assert.equal(parsed.channel, "stable");
   assert.equal(parsed.latest, "0.2.0");
-  assert.equal(parsed.assetKey, "linux-x64-tar.gz");
+  assert.equal(parsed.assetKey, assetKeyFor({}));
 
   const stage = run("--update-stage", "--update-manifest", pathToFileURL(manifest).href);
   assert.equal(stage.status, 0, stage.stderr);

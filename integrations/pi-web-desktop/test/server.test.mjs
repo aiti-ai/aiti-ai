@@ -390,7 +390,7 @@ test("real detached process: start -> attach -> status -> stop", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-desktop-live-"));
   const stateFile = join(dir, "servers.json");
   const logFile = join(dir, "logs", "server.log");
-  const fixture = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-pi-web.mjs");
+  const fixture = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "fake-pi-web.mjs");
   const previous = process.env.FAKE_PI_WEB_DIR;
   process.env.FAKE_PI_WEB_DIR = dir;
   const cleanup = () => {
