@@ -9,6 +9,7 @@ workflows:
         - 'actions/setup-node@v4.4.0'
         - 'actions/upload-artifact@v4.6.2'
         - 'dtolnay/rust-toolchain@stable'
+        - 'signpath/github-action-submit-signing-request@v1'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/ci.yml':
         - 'actions/checkout@v4.4.0'
@@ -20,7 +21,17 @@ workflows:
         - 'github/codeql-action@v3.39.5'
     '.github/workflows/dependency-review.yml':
         - 'actions/dependency-review-action@v4.9.0'
+    '.github/workflows/desktop-release.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'actions/download-artifact@v4.3.0'
+        - 'actions/setup-node@v4.4.0'
+        - 'actions/upload-artifact@v4.6.2'
     '.github/workflows/ghcr-cleanup.yml': []
+    '.github/workflows/macos-app.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/setup-node@v7.2.0'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/package-inspect.yml': []
     '.github/workflows/promote-release.yml':
         - 'actions/checkout@v4.4.0'
@@ -55,28 +66,62 @@ workflows:
         - 'docker/setup-buildx-action@v3.12.0'
     '.github/workflows/purge-release-artifacts.yml': []
     '.github/workflows/registry-prune.yml': []
+    '.github/workflows/release-all.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'actions/setup-node@v4.4.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/download-artifact@v4.3.0'
         - 'actions/setup-node@v4.4.0'
         - 'actions/upload-artifact@v4.6.2'
+    '.github/workflows/site-pages.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'actions/configure-pages@v5.0.0'
+        - 'actions/deploy-pages@v4.0.5'
+        - 'actions/setup-node@v4.4.0'
+        - 'actions/upload-pages-artifact@v3.0.1'
     '.github/workflows/unpublish-versions.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/setup-node@v4.4.0'
+    '.github/workflows/windows-app.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/setup-node@v7.2.0'
+        - 'actions/upload-artifact@v7.0.2'
 dependencies:
     'actions/checkout@v4.4.0':
         ref: 'v4.4.0'
         commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
         owner_id: 44036562
         repo_id: 197814629
+    'actions/checkout@v7.0.1':
+        ref: 'v7.0.1'
+        commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
+        owner_id: 44036562
+        repo_id: 197814629
+    'actions/configure-pages@v5.0.0':
+        ref: 'v5.0.0'
+        commit: 'sha1-983d7736d9b0ae728b81ab479565c72886d7745b'
+        owner_id: 44036562
+        repo_id: 513659658
     'actions/dependency-review-action@v4.9.0':
         ref: 'v4.9.0'
         commit: 'sha1-2031cfc080254a8a887f58cffee85186f0e49e48'
         owner_id: 44036562
         repo_id: 476372928
+    'actions/deploy-pages@v4.0.5':
+        ref: 'v4.0.5'
+        commit: 'sha1-d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e'
+        owner_id: 44036562
+        repo_id: 438112499
     'actions/download-artifact@v4.3.0':
         ref: 'v4.3.0'
         commit: 'sha1-d3f86a106a0bac45b974a628896c90dbdf5c8093'
+        owner_id: 44036562
+        repo_id: 192626254
+    'actions/download-artifact@v8.0.2':
+        ref: 'v8.0.2'
+        commit: 'sha1-9000827ccba6bdab643e8b6fd33ac0654aef8333'
         owner_id: 44036562
         repo_id: 192626254
     'actions/setup-java@v4.9.1':
@@ -89,11 +134,33 @@ dependencies:
         commit: 'sha1-49933ea5288caeca8642d1e84afbd3f7d6820020'
         owner_id: 44036562
         repo_id: 189476904
+    'actions/setup-node@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
+        owner_id: 44036562
+        repo_id: 189476904
+    'actions/upload-artifact@v4':
+        ref: 'v4'
+        commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
+        owner_id: 44036562
+        repo_id: 192625955
     'actions/upload-artifact@v4.6.2':
         ref: 'v4.6.2'
         commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
         owner_id: 44036562
         repo_id: 192625955
+    'actions/upload-artifact@v7.0.2':
+        ref: 'v7.0.2'
+        commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        owner_id: 44036562
+        repo_id: 192625955
+    'actions/upload-pages-artifact@v3.0.1':
+        ref: 'v3.0.1'
+        commit: 'sha1-56afc609e74202658d3ffba0e8f6dda462b719fa'
+        owner_id: 44036562
+        repo_id: 496012378
+        uses:
+            - 'actions/upload-artifact@v4'
     'crazy-max/ghaction-import-gpg@v6.3.0':
         ref: 'v6.3.0'
         commit: 'sha1-e89d40939c28e39f97cf32126055eeae86ba74ec'
@@ -139,6 +206,11 @@ dependencies:
         commit: 'sha1-432a30c9e07499fd01da9f8a49f0faf9e0ca5b77'
         owner_id: 18365890
         repo_id: 193685475
+    'signpath/github-action-submit-signing-request@v1':
+        ref: 'v1'
+        commit: 'sha1-ced31329c0317e779dad2eec2a7c3bb46ea1343e'
+        owner_id: 34448643
+        repo_id: 784627273
     'softprops/action-gh-release@v2.6.2':
         ref: 'v2.6.2'
         commit: 'sha1-3bb12739c298aeb8a4eeaf626c5b8d85266b0e65'
