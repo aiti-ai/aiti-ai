@@ -106,6 +106,7 @@
   var L = zh ? {
     enter: "进入", stop: "停止", edit: "编辑", remove: "删除", up: "运行中", down: "未运行", foreign: "端口被占用", unknown: "未知",
     local: "本地", remote: "远程", empty: "还没有实例，先加一个。", saved: "已保存", removed: "已删除", entered: "正在进入…",
+    start: "启动", start_hint: "未运行——点此启动服务后再进入",
     install: "安装 pi-web", cancel: "取消", cancelled: "已取消安装", confirm_remove: "删除这个实例？（不会停止正在运行的服务）",
     form_add: "添加实例", form_edit: "编辑实例", no_piweb: "pi-web 未安装", installing: "安装中", retry_in: function (n, s) { return "第 " + n + " 次失败，" + s + " 秒后重试"; },
     detected: "检测到的实例", add: "添加",
@@ -116,6 +117,7 @@
   } : {
     enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
     local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
+    start: "Start", start_hint: "Not running — click to start the server, then enter",
     install: "Install pi-web", cancel: "Cancel", cancelled: "Install cancelled", confirm_remove: "Remove this instance? (A running server is not stopped)",
     form_add: "Add an instance", form_edit: "Edit instance", no_piweb: "pi-web is not installed", installing: "Installing", retry_in: function (n, s) { return "Attempt " + n + " failed, retrying in " + s + " s"; },
     detected: "Detected", add: "Add",
@@ -222,6 +224,12 @@
       if (entry.kind === "local") {
         api("api/instances/" + entry.id + "/status").then(function (status) {
           dot.className = "dot " + dotClass(status); dot.title = statusText(status);
+          // The open call is also the start call (it starts a stopped server
+          // first); say so instead of hiding that behind the word "enter".
+          if (status.up === false) {
+            enter.textContent = L.start;
+            enter.title = L.start_hint;
+          }
         }).catch(function () { dot.title = L.unknown; });
       }
       list.appendChild(row);
