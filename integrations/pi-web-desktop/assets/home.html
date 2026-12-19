@@ -47,7 +47,7 @@
   <span class="pill" id="engine">…</span>
   <span class="pill" id="piweb">…</span>
   <span class="spacer"></span>
-  <button id="install" type="button">Install pi-web</button>
+  <button id="install" type="button" data-i18n="install">Install pi-web</button>
 </header>
 <main>
   <section>
@@ -56,40 +56,40 @@
         <div class="spin dot warn"></div>
         <span id="ptext"></span>
         <span class="spacer"></span>
-        <button id="cancel" class="danger" type="button">Cancel</button>
+        <button id="cancel" class="danger" type="button" data-i18n="cancel">Cancel</button>
       </div>
-      <div id="idle" class="empty">No installation running.</div>
+      <div id="idle" class="empty" data-i18n="idle_text">No installation running.</div>
     </div>
   </section>
 
   <section>
-    <h2>Instances</h2>
-    <div class="list card" id="list"><span class="empty">Loading…</span></div>
+    <h2 data-i18n="sec_instances">Instances</h2>
+    <div class="list card" id="list"><span class="empty" data-i18n="loading">Loading…</span></div>
   </section>
 
   <section id="detected-section" hidden>
-    <h2 id="detected-title">Detected</h2>
+    <h2 id="detected-title" data-i18n="detected">Detected</h2>
     <div class="list card" id="detected"></div>
   </section>
 
   <section>
-    <h2 id="form-title">Add an instance</h2>
+    <h2 id="form-title" data-i18n="form_add">Add an instance</h2>
     <form class="card" id="form">
       <input type="hidden" name="id">
-      <label>Name <input name="name" required maxlength="80" placeholder="Dev instance"></label>
-      <label>Kind
-        <select name="kind"><option value="local">local</option><option value="remote">remote</option></select>
+      <label><span data-i18n="lbl_name">Name</span> <input name="name" required maxlength="80" data-i18n-ph="ph_name" placeholder="Dev instance"></label>
+      <label><span data-i18n="lbl_kind">Kind</span>
+        <select name="kind"><option value="local" data-i18n="local">local</option><option value="remote" data-i18n="remote">remote</option></select>
       </label>
-      <label data-kind="remote">Address <input name="url" placeholder="https://pi.example.com/"></label>
-      <label data-kind="local">Port <input name="port" type="number" min="1" max="65535" placeholder="30141"></label>
-      <label data-kind="local">Working directory <input name="cwd" placeholder="(home)"></label>
-      <label data-kind="local">Runtime
-        <select name="runtime"><option value="auto">auto (bun, else node)</option><option value="bun">bun</option><option value="node">node</option></select>
+      <label data-kind="remote"><span data-i18n="lbl_url">Address</span> <input name="url" placeholder="https://pi.example.com/"></label>
+      <label data-kind="local"><span data-i18n="lbl_port">Port</span> <input name="port" type="number" min="1" max="65535" placeholder="30141"></label>
+      <label data-kind="local"><span data-i18n="lbl_cwd">Working directory</span> <input name="cwd" data-i18n-ph="ph_cwd" placeholder="(home)"></label>
+      <label data-kind="local"><span data-i18n="lbl_runtime">Runtime</span>
+        <select name="runtime"><option value="auto" data-i18n="opt_auto">auto (bun, else node)</option><option value="bun">bun</option><option value="node">node</option></select>
       </label>
-      <label data-kind="local">Base path <input name="basePath" placeholder="/dev (optional)"></label>
+      <label data-kind="local"><span data-i18n="lbl_base">Base path</span> <input name="basePath" data-i18n-ph="ph_base" placeholder="/dev (optional)"></label>
       <div class="row-buttons">
-        <button class="primary" type="submit">Save</button>
-        <button type="button" id="reset">Reset</button>
+        <button class="primary" type="submit" data-i18n="save">Save</button>
+        <button type="button" id="reset" data-i18n="reset">Reset</button>
       </div>
     </form>
   </section>
@@ -97,25 +97,53 @@
 <div id="toast"></div>
 <script>
 (function () {
-  var zh = (navigator.language || "").toLowerCase().indexOf("zh") === 0;
+  // zh when the browser says so; ?lang=zh|en overrides (handy for testing and
+  // for pinning a language the webview guess gets wrong).
+  var forced = new URLSearchParams(location.search).get("lang");
+  var zh = forced
+    ? forced.toLowerCase().indexOf("zh") === 0
+    : (navigator.language || "").toLowerCase().indexOf("zh") === 0;
   var L = zh ? {
     enter: "进入", stop: "停止", edit: "编辑", remove: "删除", up: "运行中", down: "未运行", foreign: "端口被占用", unknown: "未知",
     local: "本地", remote: "远程", empty: "还没有实例，先加一个。", saved: "已保存", removed: "已删除", entered: "正在进入…",
     install: "安装 pi-web", cancel: "取消", cancelled: "已取消安装", confirm_remove: "删除这个实例？（不会停止正在运行的服务）",
     form_add: "添加实例", form_edit: "编辑实例", no_piweb: "pi-web 未安装", installing: "安装中", retry_in: function (n, s) { return "第 " + n + " 次失败，" + s + " 秒后重试"; },
     detected: "检测到的实例", add: "添加",
-    hint_desktop: "桌面实例", hint_dev: "开发实例", hint_prod: "生产实例"
+    hint_desktop: "桌面实例", hint_dev: "开发实例", hint_prod: "生产实例",
+    idle_text: "没有正在进行的安装。", sec_instances: "实例", loading: "加载中…", no_bun: "无 bun",
+    lbl_name: "名称", lbl_kind: "类型", lbl_url: "地址", lbl_port: "端口", lbl_cwd: "工作目录", lbl_runtime: "运行时", lbl_base: "基础路径",
+    opt_auto: "自动（bun 优先，否则 node）", ph_name: "开发实例", ph_cwd: "（主目录）", ph_base: "/dev（可选）",
+    save: "保存", reset: "重置"
   } : {
     enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
     local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
     install: "Install pi-web", cancel: "Cancel", cancelled: "Install cancelled", confirm_remove: "Remove this instance? (A running server is not stopped)",
     form_add: "Add an instance", form_edit: "Edit instance", no_piweb: "pi-web is not installed", installing: "Installing", retry_in: function (n, s) { return "Attempt " + n + " failed, retrying in " + s + " s"; },
     detected: "Detected", add: "Add",
-    hint_desktop: "Desktop instance", hint_dev: "Dev instance", hint_prod: "Prod instance"
+    hint_desktop: "Desktop instance", hint_dev: "Dev instance", hint_prod: "Prod instance",
+    idle_text: "No installation running.", sec_instances: "Instances", loading: "Loading…", no_bun: "no bun",
+    lbl_name: "Name", lbl_kind: "Kind", lbl_url: "Address", lbl_port: "Port", lbl_cwd: "Working directory", lbl_runtime: "Runtime", lbl_base: "Base path",
+    opt_auto: "auto (bun, else node)", ph_name: "Dev instance", ph_cwd: "(home)", ph_base: "/dev (optional)",
+    save: "Save", reset: "Reset"
   };
   var $ = function (id) { return document.getElementById(id); };
   var list = $("list"), detected = $("detected"), form = $("form"), toast = $("toast");
   var instances = [];
+  // Replace every static string with the dictionary entry the key points at
+  // (text via data-i18n, placeholders via data-i18n-ph), so the page never
+  // mixes languages: either everything is translated or the English source
+  // text stays for non-zh browsers.
+  function applyStatic() {
+    document.documentElement.lang = zh ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      var t = L[el.getAttribute("data-i18n")];
+      if (typeof t === "string") el.textContent = t;
+    });
+    document.querySelectorAll("[data-i18n-ph]").forEach(function (el) {
+      var t = L[el.getAttribute("data-i18n-ph")];
+      if (typeof t === "string") el.setAttribute("placeholder", t);
+    });
+  }
   function detectedName(entry) {
     if (entry.hint && L["hint_" + entry.hint]) return L["hint_" + entry.hint];
     return "pi-web :" + entry.port;
@@ -236,12 +264,13 @@
   function load() {
     api("api/state").then(function (state) {
       instances = state.instances;
-      $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  no bun");
+      $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  " + L.no_bun);
       $("piweb").textContent = state.piWeb.resolved ? ("pi-web " + (state.piWeb.version || "?") + "  ·  " + state.piWeb.resolved) : L.no_piweb;
       render();
     }).catch(function (e) { list.innerHTML = '<span class="empty">' + String(e.message) + "</span>"; });
     api("api/discover").then(function (result) { renderDetected(result.detected || []); }).catch(function () { renderDetected([]); });
   }
+  applyStatic();
   kindFields();
   load();
 })();
