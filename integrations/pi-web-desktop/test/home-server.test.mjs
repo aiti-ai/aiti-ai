@@ -81,6 +81,14 @@ test("start-default forwards to the dep (unavailable without one)", async (t) =>
   assert.deepEqual((await post(`${server2.url}api/start-default`)).body, { ok: true, url: "http://127.0.0.1:30141/" });
 });
 
+test("resolve-address returns the suggestion (unavailable without dep)", async (t) => {
+  const { server } = await setup(t);
+  assert.deepEqual((await post(`${server.url}api/resolve-address`, { address: "30142" })).body, { error: "not available" });
+
+  const { server: server2 } = await setup(t, { resolveAddress: async () => ({ kind: "local", port: 30142, basePath: "", cwd: "/w", name: "30142@/w", identity: "pi-web" }) });
+  assert.deepEqual((await post(`${server2.url}api/resolve-address`, { address: "30142" })).body.kind, "local");
+});
+
 test("discover returns the detection result (empty when no discover dep)", async (t) => {
   const { server } = await setup(t);
   assert.deepEqual((await json(`${server.url}api/discover`)).body, { detected: [] });

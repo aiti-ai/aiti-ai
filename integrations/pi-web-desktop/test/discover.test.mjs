@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { discoverInstances } from "../src/discover.mjs";
+import { discoverInstances, resolveAddress } from "../src/discover.mjs";
 import { sniffRootRedirect } from "../src/sniff.mjs";
 import { scanListeningPorts } from "../src/port-scan.mjs";
 
@@ -182,4 +182,41 @@ test("the real linux scanner reads the listener table without external tools", a
   }
   const own = rows.find((row) => row.pid === process.pid);
   if (own) assert.ok(typeof own.cwd === "string" && own.cwd.startsWith("/"), "the work dir comes from /proc");
+});
+
+test("resolveAddress: a bare port resolves to a startable local suggestion", async () => {
+  const { probe } = fakeProbe({ "http://127.0.0.1:30142/": "pi-web" });
+  const scan = async () => [{ port: 30142, pid: 7, command: "next-server", cwd: "/w" }];
+  const r = await resolveAddress({ address: "30142", probe, scan });
+  assert.equal(r.kind, "local");
+  assert.equal(r.port, 30142);
+  assert.equal(r.basePath, "");
+  assert.equal(r.cwd, "/w");
+  assert.equal(r.name, "30142@/w");
+});
+
+test("resolveAddress: a loopback URL keeps its path; a down port still suggests", async () => {
+  const { probe } = fakeProbe({}); // nothing running
+  const r = await resolveAddress({ address: "http://127.0.0.1:30142/dev/", probe, scan: async () => [] });
+  assert.equal(r.kind, "local");
+  assert.equal(r.port, 30142);
+  assert.equal(r.basePath, "/dev");
+  assert.equal(r.cwd, null);
+  assert.equal(r.name, "pi-web :30142");
+});
+
+test("resolveAddress: a down port picks up the base path from the root redirect", async () => {
+  const { probe } = fakeProbe({ "http://127.0.0.1:20341/win/": "pi-web" });
+  const request = async () => ({ status: 307, headers: { location: "/win/" } });
+  const r = await resolveAddress({ address: "20341", probe, scan: async () => [{ port: 20341, pid: 5, command: "bun", cwd: null }], request });
+  assert.equal(r.basePath, "/win");
+  assert.equal(r.name, "pi-web :20341");
+});
+
+test("resolveAddress: remote URLs pass through; junk is an error", async () => {
+  const r = await resolveAddress({ address: "https://pi.example.com/", probe: async () => "down" });
+  assert.deepEqual({ kind: r.kind, url: r.url, name: r.name }, { kind: "remote", url: "https://pi.example.com/", name: "https://pi.example.com/" });
+  assert.ok((await resolveAddress({ address: "abc" })).error);
+  assert.ok((await resolveAddress({ address: "" })).error);
+  assert.ok((await resolveAddress({ address: "99999" })).error);
 });
