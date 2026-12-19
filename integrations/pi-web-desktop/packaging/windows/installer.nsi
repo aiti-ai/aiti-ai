@@ -37,7 +37,10 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
+!define MUI_FINISHPAGE_RUN
+  !define MUI_FINISHPAGE_RUN_FUNCTION "LaunchAfterInstall"
+  !define MUI_FINISHPAGE_RUN_TEXT "Start pi-web-desktop"
+  !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -75,3 +78,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\pi-web-desktop"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\pi-web-desktop"
 SectionEnd
+
+Function LaunchAfterInstall
+  Exec '"$INSTDIR\aiti-desktop-widget.exe" --app "$INSTDIR\app.json" --close-to-tray'
+FunctionEnd
