@@ -238,6 +238,61 @@ function insertSessionReference(sess: any): void {
   } catch { /* composer service unavailable — nothing to insert into */ }
 }
 
+// ── Fork (module-level): the row menu's Fork copies the session's current branch
+// into a new session beside it (POST /api/sessions/<id>/fork), as the host
+// sidebar does. File-level work: it starts or stops no AgentSession, so a
+// running source keeps its run. One fork per session at a time.
+const forkBusy = new Set<string>();
+export function isForkBusy(sessionId: string): boolean {
+  return forkBusy.has(sessionId);
+}
+
+/** The toast for a refused fork (the route's `code`), in the user's language. */
+function forkFailureText(code: string | undefined, error: string): string {
+  switch (code) {
+    case "not_found": return t("sm.forkNotFound") ?? "This session no longer exists";
+    case "unsaved": return t("sm.forkUnsaved") ?? "This session has not been saved yet. Send a message before forking it.";
+    case "empty": return t("sm.forkEmpty") ?? "Nothing to fork: the branch has no messages yet";
+    case "subagent":
+    case "side":
+    case "request-denied":
+      return t("sm.forkUnavailable") ?? "This session cannot be forked";
+    default: {
+      const msg = t("sm.forkFailed", { error });
+      return !msg || msg === "sm.forkFailed" ? `Fork failed: ${error}`
+        : msg.includes("{error}") ? msg.replace("{error}", error) : msg;
+    }
+  }
+}
+
+export async function forkSession(sess: any, onForked?: (session: any) => void): Promise<void> {
+  const id = String(sess?.id ?? "");
+  if (!id || forkBusy.has(id)) return;
+  forkBusy.add(id);
+  try {
+    const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(id)}/fork`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const data = await res.json().catch(() => ({})) as { session?: any; code?: string; error?: string };
+    if (!res.ok || !data.session) {
+      showToast(forkFailureText(data.code, data.error ?? `HTTP ${res.status}`), 6000);
+      // Deleted elsewhere (the pi CLI, another window): its row goes.
+      if (data.code === "not_found") void refreshSessions({ force: true });
+      return;
+    }
+    const forked = data.session;
+    showToast(t("sm.forkedToast", { title: sessionTitle(forked) }) ?? `Forked: ${sessionTitle(forked)}`);
+    void refreshSessions({ force: true }); // the route invalidated the list: bypass the throttle
+    onForked?.(forked);
+  } catch (e) {
+    showToast(forkFailureText(undefined, e instanceof Error ? e.message : String(e)), 6000);
+  } finally {
+    forkBusy.delete(id);
+  }
+}
+
 function pushPinItem(items: MenuItem[], pin: { pinned: boolean; onToggle: () => void } | undefined): void {
   if (!pin) return;
   items.push({
@@ -300,6 +355,8 @@ export function buildLivePiRowMenuItems(opts: {
   runAutoName?: () => void;
   pin?: { pinned: boolean; onToggle: () => void };
   extras?: { anchor: () => HTMLElement | null };
+  /** A successful fork: the caller opens the copy (the host sidebar does the same). */
+  onForked?: (session: any) => void;
 }): MenuItem[] {
   const { sess, running, startRename, onMove } = opts;
   const items: MenuItem[] = [];
@@ -316,6 +373,13 @@ export function buildLivePiRowMenuItems(opts: {
     onClick: () => {
       if (opts.runAutoName) opts.runAutoName(); else void runAutoNameSession(sess);
     },
+  });
+  // Fork copies the finished entries of the current branch and leaves the source
+  // alone, so it is offered while the session runs too.
+  items.push({
+    key: "fork", icon: <SIc name="gitBranch" size={13} />, label: t("sm.fork") ?? "Fork",
+    disabled: isForkBusy(sess.id),
+    onClick: () => { void forkSession(sess, opts.onForked); },
   });
   if (!running) {
     items.push({ key: "move", icon: <SIc name="folder" size={13} />, label: t("sm.move") ?? "移动到…", onClick: onMove });

@@ -178,6 +178,42 @@ test("reopenDetached surfaces the host's reason (409) and the already-running ca
   assert.match(String(globalThis.__smToast), /已在运行/);
 });
 
+test("Fork posts to the session fork endpoint and opens the copy", async (t) => {
+  const mod = await loadRowMenu(t);
+  const calls = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push([String(url), init?.method, init?.headers?.["Content-Type"], init?.body]);
+    return { ok: true, status: 200, json: async () => ({ sessionId: "new-id", session: { id: "new-id", title: "copy" } }) };
+  };
+  t.after(() => { globalThis.fetch = previous; });
+  const opened = [];
+  await mod.forkSession({ id: "abc-123" }, (s) => opened.push(s.id));
+  assert.deepEqual(calls, [["/api/sessions/abc-123/fork", "POST", "application/json", "{}"]]);
+  assert.deepEqual(opened, ["new-id"]);
+  assert.match(String(globalThis.__smToast), /copy/);
+});
+
+test("Fork is offered on a running session and disabled while its fork is under way", async (t) => {
+  const mod = await loadRowMenu(t);
+  const base = { sess: { id: "33333333-3333-3333-3333-333333333333" }, startRename: () => {}, onMove: () => {} };
+  const running = mod.buildLivePiRowMenuItems({ ...base, running: true });
+  const item = running.find((i) => i.key === "fork");
+  assert.ok(item, `running session must offer fork, got ${JSON.stringify(menuKeys(running))}`);
+  assert.equal(item.disabled, false);
+  let release;
+  const previous = globalThis.fetch;
+  globalThis.fetch = () => new Promise((resolve) => { release = resolve; });
+  t.after(() => { globalThis.fetch = previous; });
+  const first = mod.forkSession(base.sess);
+  const second = mod.forkSession(base.sess); // busy: returns at once
+  await second;
+  assert.equal(mod.isForkBusy(base.sess.id), true);
+  release({ ok: false, status: 409, json: async () => ({ code: "empty", error: "x" }) });
+  await first;
+  assert.equal(mod.isForkBusy(base.sess.id), false);
+});
+
 /* ── i18n key coverage (same approach as archive-menu): a missing entry renders the literal key ── */
 function localeTables(indexSrc) {
   const lines = indexSrc.split("\n");
