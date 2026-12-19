@@ -7,9 +7,12 @@
 // bundle is ad-hoc signed and the dmg is marked unsigned.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { writeInstallMarker } from "../install-marker.mjs";
+
+const PKG = dirname(fileURLToPath(import.meta.url));
 
 export const MACOS_FORMATS = ["dmg"];
 
@@ -163,7 +166,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   rmSync(dmgSource, { recursive: true, force: true });
   mkdirSync(dmgSource, { recursive: true });
   cpSync(appDir, join(dmgSource, "pi-web-desktop.app"), { recursive: true });
-  symlinkSync("/Applications", join(dmgSource, "Applications"));
+  // (the Applications link is created by bundle_dmg's --app-drop-link)
   // Drag-to-install window background. The png carries 144 dpi metadata, so
   // Finder draws it at half pixel size; the window rect below must match that
   // on-screen size or the leftover area renders white.
@@ -174,7 +177,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   // Chinese filename stands out among the bundle items.
   const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
   writeFileSync(
-    join(dmgSource, "安装说明.html"),
+    join(dmgSource, "README.html"),
     readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`),
   );
 
@@ -182,56 +185,25 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   const outPath = join(outDir, file);
   rmSync(outPath, { force: true });
 
-  // Preferred path: dmgbuild (python, `pip3 install --user dmgbuild`) builds
-  // the image and writes .DS_Store programmatically — icon positions, window
-  // size and background without Finder scripting, which modern macOS
-  // frequently drops when restoring dmg layouts. Falls back to hdiutil +
-  // AppleScript when dmgbuild is unavailable or fails.
-  const settingsPy = join(outDir, "dmg-settings.py");
-  const readmePath = join(outDir, "install-notes.html");
-  const appBundle = join(appDir, "pi-web-desktop.app");
-  const bgFull = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
-  writeFileSync(readmePath, readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`));
-  // Finder view-layout rules (measured on 11.7 Big Sur, dmgbuild 1.6.7, the
-  // 658x391 window): a .DS_Store "Iloc" record positions an icon's glyph
-  // center exactly at (x, y) of the window's content view (y from the top,
-  // just below the title bar — dmgbuild's docs claim a bottom-up axis, but
-  // Finder does not flip it). Icons whose icon squares overlap (or come
-  // within ~12 pt of touching) get re-laid-out by Finder (pushed onto its
-  // ~100-pt grid), so the readme (470, 55) / Applications (467, 167) pair —
-  // 112 pt apart, per the art's drop points — needs icon_size ≤ ~100:
-  // 96 leaves a 16 pt gap and renders exactly, 104 already re-flows (+13 pt).
-  // Design targets: app drop point (167, 155), Applications drop point
-  // (467, 167), readme card (470, 55).
-  const iconLocations = {
-    "pi-web-desktop.app": [167, 155],
-    Applications: [467, 167],
-    "安装说明.html": [470, 55],
-  };
+  // Layout is Finder-authored via the vendored bundle_dmg script (the same
+  // create-dmg flow Tauri's bundler ships): it builds a writable image from
+  // the staged folder, runs the battle-tested template.applescript (window
+  // bounds, background, reposition every item off-window, set icon
+  // positions), waits for Finder to flush .DS_Store, ejects (window still
+  // open → Finder writes its own view state) and compresses to UDZO.
+  // Finder-authored records render exactly on fresh mounts — no coordinate
+  // guessing (dmgbuild-written .DS_Store drifted +66/+14 pt across builds).
   // The background png is 144 dpi, so its on-screen pt size is half its pixel
-  // size; window_rect must match it 1:1 or the leftover window area is white.
+  // size. Finder draws it from the content-view origin, and the content view
+  // is the window minus the 28 pt title bar — so the window height must be
+  // art + 28 or the art's bottom rows clip (that is what cut the old hint
+  // line). The rect's y runs bottom-up; 100000 pins the window to the top of
+  // the screen (Finder clamps it, same trick electron-builder documents).
   const bgPng = pngSize(bgSource);
   const windowW = bgPng ? Math.round(bgPng.width / 2) : 658;
-  const windowH = bgPng ? Math.round(bgPng.height / 2) : 391;
-  writeFileSync(
-    settingsPy,
-    `import os.path
-app = defines["app"]
-background = defines["background"]
-readme = defines["readme"]
-files = [(app, "pi-web-desktop.app"), (readme, "安装说明.html")]
-symlinks = {"Applications": "/Applications"}
-background = background
-window_rect = ((200, 200), (${windowW}, ${windowH}))
-icon_size = 96
-icon_locations = ${JSON.stringify(iconLocations, null, 4).replace(/\n/g, "\n    ")}
-format = "UDZO"
-`,
-  );
-  // A still-mounted volume of the same name makes dmgbuild's temp mount land
-  // on "pi-web-desktop X.Y.Z 1", and the background alias/bookmark it bakes
-  // into .DS_Store then references that stale name (Finder only finds
-  // .background.png there via a fallback match). Detach stale mounts first.
+  const windowH = bgPng ? Math.round(bgPng.height / 2) + 28 : 419;
+  // A still-mounted volume of the same name would collide with the volume
+  // bundle_dmg creates. Detach stale mounts first.
   try {
     const info = execFileSync("hdiutil", ["info"], { encoding: "utf8" });
     for (const line of info.split("\n")) {
@@ -245,115 +217,34 @@ format = "UDZO"
     }
   } catch {}
 
-  try {
-    execFileSync(
-      "python3",
-      [
-        "-m", "dmgbuild",
-        "-s", settingsPy,
-        `pi-web-desktop ${version}`,
-        outPath,
-        "-D", `app=${appDir}`,
-        "-D", `background=${bgSource}`,
-        "-D", `readme=${join(dmgSource, "安装说明.html")}`,
-      ],
-      { stdio: "inherit" },
-    );
-    rmSync(settingsPy, { force: true });
-    rmSync(readmePath, { force: true });
-    log(`✓ dmg       ${file} (dmgbuild)`);
-    return file;
-  } catch (e) {
-    log(`– dmgbuild failed (${String(e && e.message ? e.message : e).split("\n")[0]}); falling back to hdiutil + Finder scripting`);
-  }
+  // PRIMARY — the create-dmg flow Tauri's bundler also ships (vendored
+  // bundle_dmg + support/template.applescript; behaviour measured on 11.7
+  // Big Sur): it builds a writable image from the staged folder, runs the
+  // battle-tested AppleScript (window bounds, background, reposition every
+  // item off-window, set the three icon positions), waits for Finder to
+  // flush .DS_Store, ejects (window still open → Finder writes its own view
+  // state) and compresses to UDZO. Finder-authored records render exactly on
+  // fresh mounts — no coordinate guessing (dmgbuild-written .DS_Store
+  // drifted +66/+14 pt across builds). Icon coordinates sit on the art's
+  // rings (167,161)/(467,161); the readme floats top-right.
+  execFileSync("bash", [
+    join(PKG, "..", "dmg", "bundle_dmg"),
+    "--volname", `pi-web-desktop ${version}`,
+    "--background", bgSource,
+    "--icon-size", "96",
+    "--text-size", "16",
+    "--window-pos", "200", "25",
+    "--window-size", String(windowW), String(windowH),
+    "--icon", "pi-web-desktop.app", "167", "97",
+    "--app-drop-link", "475", "88",
+    "--icon", "README.html", "584", "0",
+    "--hide-extension", "pi-web-desktop.app",
+    outPath,
+    dmgSource,
+  ], { stdio: "inherit" });
+  log(`✓ dmg       ${file} (bundle_dmg)`);
+  return file;
 
-  // A writable image first: Finder scripting lays out the window (background,
-  // icon positions) and writes the .DS_Store; only then compress to UDZO.
-  const writable = join(outDir, "dmg-writable.dmg");
-  rmSync(writable, { force: true });
-  // A versionless volname can collide with a stale mounted volume; Finder then
-  // registers the disk under a suffixed name ("pi-web-desktop 1"), which is
-  // why the layout was scripted against a disk Finder could not see. The real
-  // mount point and disk name come from the attach output.
-  execFileSync("hdiutil", ["create", "-size", "512m", "-fs", "HFS+J", "-volname", `pi-web-desktop ${version}`, writable], { stdio: "inherit" });
-  const mount = join(outDir, "dmg-mount");
-  rmSync(mount, { recursive: true, force: true });
-  mkdirSync(mount, { recursive: true });
-  const attachOut = execFileSync(
-    "hdiutil",
-    ["attach", writable, "-mountpoint", mount, "-nobrowse"],
-    { encoding: "utf8" },
-  );
-  const diskName = attachOut.trim().split("\n").pop().split("\t").pop().trim().split("/").pop();
-  const actualMount = mount;
-  cpSync(appDir, join(actualMount, "pi-web-desktop.app"), { recursive: true });
-  symlinkSync("/Applications", join(actualMount, "Applications"));
-  cpSync(join(dmgSource, "安装说明.html"), join(actualMount, "安装说明.html"));
-  // The background picture lives INSIDE the .app payload: a root-level folder
-  // would show up for users who display hidden files in Finder.
-  cpSync(bgSource, join(actualMount, "pi-web-desktop.app", "Contents", "Resources", "assets", "dmg-background.png"), { force: true });
-  // Finder discovers a freshly attached volume lazily: scripting "disk
-  // \"pi-web-desktop\"" too early aborts with Can't get disk (-1728) and the
-  // dmg ships without background or icon positions. Wait (bounded) until the
-  // disk resolves before laying the window out.
-  {
-    const diskVisible = () => {
-      try {
-        const out = execFileSync(
-          "osascript",
-          ["-e", `tell application "Finder" to get exists disk "${diskName}"`],
-          { encoding: "utf8" },
-        );
-        return String(out).trim() === "true";
-      } catch {
-        return false;
-      }
-    };
-    const deadline = Date.now() + 30_000;
-    while (!diskVisible() && Date.now() < deadline) {
-      execFileSync("sleep", ["1"]);
-    }
-    if (!diskVisible()) log("– finder layout skipped (volume never became scriptable within 30s)");
-  }
-  try {
-    execFileSync(
-      "osascript",
-      [
-        "-e",
-        `tell application "Finder"
-  tell disk "${diskName}"
-      open
-      set current view of container window to icon view
-      set toolbar visible of container window to false
-      set statusbar visible of container window to false
-      set the bounds of container window to {400, 100, 1060, 500}
-      set viewOpts to the icon view options of container window
-      set arrangement of viewOpts to not arranged
-      set icon size of viewOpts to 128
-      set background picture of viewOpts to file "pi-web-desktop.app:Contents:Resources:assets:dmg-background.png"
-      set position of item "pi-web-desktop.app" of container window to {160, 329}
-      set position of item "Applications" of container window to {500, 329}
-      set position of item "安装说明.html" of container window to {568, 42}
-      close
-      open
-      update without registering applications
-      delay 5
-      eject
-  end tell
-end tell`,
-      ],
-      { stdio: "inherit" },
-    );
-  } catch (e) {
-    log(`– finder layout skipped (osascript failed: ${String(e && e.message ? e.message : e).split("\n")[0]})`);
-  }
-  try {
-    execFileSync("hdiutil", ["detach", mount, "-force"], { stdio: "ignore" });
-  } catch {}
-  rmSync(dmgSource, { recursive: true, force: true });
-  rmSync(mount, { recursive: true, force: true });
-  execFileSync("hdiutil", ["convert", writable, "-format", "UDZO", "-o", outPath], { stdio: "inherit" });
-  rmSync(writable, { force: true });
 
   if (env.MACOS_SIGN_IDENTITY && env.APPLE_ID && env.APPLE_TEAM_ID && env.APPLE_APP_PASSWORD) {
     execFileSync(
