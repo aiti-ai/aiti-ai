@@ -322,7 +322,7 @@
       if (prefs.sound) pairAudio.play(prefs.tone, prefs.volume);
       if (!isOpen()) {
         setUnread(unread + 1);
-        if (prefs.notify) showPairToast(m);
+        showPairToast(m); // in-app, always: no permission, service worker or setting needed
       }
       if (!prefs.notify) return;
       if (global.document.hasFocus && global.document.hasFocus()) return;
