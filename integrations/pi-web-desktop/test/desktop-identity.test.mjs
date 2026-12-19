@@ -22,7 +22,8 @@ test("the package marker identifies the install form before path guesses", () =>
   // The marker is read from the package root (../ from bin/).
   let asked = null;
   installModeOf("/opt/p/bin/pi-web-desktop.mjs", { readMarker: (dir) => { asked = dir; return null; } });
-  assert.equal(asked, "/opt/p");
+  // path.win32 join/dirname normalize to native separators; the marker dir is the package root either way.
+  assert.equal(String(asked).replace(/\\/g, "/"), "/opt/p");
 });
 
 test("the shell version is probed only from a binary at hand", () => {

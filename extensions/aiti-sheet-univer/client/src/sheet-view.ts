@@ -293,8 +293,7 @@ export function renderLegacySheetView(host: any, ctx: { filePath: string }): { e
       tip.style.cssText = "position:sticky;bottom:0;display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:11px;color:#92400e;background:#fef3c7;border-top:1px solid #fde68a;flex-shrink:0;";
       const txt = document.createElement("span");
       txt.style.flex = "1 1 auto";
-      txt.textContent = btnText ? undefined : "旧格式只读预览；编辑请先另存 .xlsx（或点右侧一键转换）";
-      if (btnText) txt.textContent = btnText;
+      txt.textContent = btnText || "旧格式只读预览；编辑请先另存 .xlsx（或点右侧一键转换）";
       tip.appendChild(txt);
       tip.appendChild(makeConvertButton());
       el.appendChild(tip);

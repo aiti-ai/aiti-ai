@@ -86,7 +86,7 @@ interface ListCacheFile {
   files: Record<string, ListCacheEntry>;
 }
 
-const LIST_CACHE_VERSION = 3; // v2: derive adds pi-subagents nested artifact path inference (externalSubagent); entry offset added for backward compat (old caches lack offset → one full parse on change backfills it); v3: added lastRun (session run-outcome derivation; old caches lack the field → one full rescan)
+const LIST_CACHE_VERSION = 4; // v2: derive adds pi-subagents nested artifact path inference (externalSubagent); entry offset added for backward compat (old caches lack offset → one full parse on change backfills it); v3: added lastRun (session run-outcome derivation; old caches lack the field → one full rescan); v4: externalSubagent now also derives for artifacts whose header carries parentSession (newer pi-subagents) — old caches store rows without the flag → one full rescan
 const LIST_CACHE_FILENAME = "session_list_cache.json";
 
 function isMessageWithContent(message: AgentMessage): boolean {
@@ -170,31 +170,35 @@ function deriveSessionFileInfoFull(filePath: string): { info: SessionFileInfo; p
       : statSync(filePath).mtime;
   // pi-subagents artifact adaptation: spawn-mode subagent sessions land at
   //   <sessions>/<cwdDir>/<parentDirName>/<runUuid>/run-N/session.jsonl
-  // The header has no parentSession (it conveys the parent/child relation via
-  // env vars), so the parent session file is inferred from the on-disk path;
-  // profile is extracted best-effort from sibling subagent-artifacts/<runUuid>_<profile>_transcript.jsonl.
+  // The on-disk layout identifies the artifact kind on both older artifacts
+  // (header without parentSession — the relation rides env vars) and newer
+  // ones (header parentSession set): either way the file carries no pi-web
+  // subagent relation entries, so the synthesized externalSubagent below is
+  // what turns it into a subagent relation instead of a plain fork. The
+  // header field stays authoritative for parentSessionPath when present; the
+  // path inference only backfills it. Matched on both path separators (the
+  // raw fs path keeps native separators on Windows). profile is extracted
+  // best-effort from sibling subagent-artifacts/<runUuid>_<profile>_transcript.jsonl.
   let parentSessionPath = header.parentSession;
   let externalSubagent: SessionFileInfo["externalSubagent"];
-  if (!parentSessionPath) {
-    const m = filePath.match(/\/([^/]+)\/([^/]+)\/run-\d+\/session\.jsonl$/);
-    if (m) {
-      const candidate = `${filePath.slice(0, m.index)}/${m[1]}.jsonl`;
-      if (existsSync(candidate)) {
-        parentSessionPath = candidate;
-        // pi session filenames are <timestamp>_<uuid>; the last segment is the parent session id (still resolvable after the parent file is archived)
-        const parentId = m[1].includes("_") ? m[1].split("_").pop()! : m[1];
-        let profile: string | undefined;
-        try {
-          const artsDir = join(dirname(dirname(filePath)), "subagent-artifacts");
-          const hit = readdirSync(artsDir).find(
-            (f) => f.startsWith(`${m[2]}_`) && f.endsWith("_transcript.jsonl"),
-          );
-          if (hit) profile = hit.slice(m[2].length + 1, -"_transcript.jsonl".length) || undefined;
-        } catch {
-          // no artifacts dir (cleaned up / older version) — leave profile empty
-        }
-        externalSubagent = { profile, parentId };
+  const nested = filePath.match(/[/\\]([^/\\]+)[/\\]([^/\\]+)[/\\]run-\d+[/\\]session\.jsonl$/);
+  if (nested) {
+    const candidate = `${filePath.slice(0, nested.index)}${sep}${nested[1]}.jsonl`;
+    if (existsSync(candidate)) {
+      parentSessionPath ??= candidate;
+      // pi session filenames are <timestamp>_<uuid>; the last segment is the parent session id (still resolvable after the parent file is archived)
+      const parentId = nested[1].includes("_") ? nested[1].split("_").pop()! : nested[1];
+      let profile: string | undefined;
+      try {
+        const artsDir = join(dirname(dirname(filePath)), "subagent-artifacts");
+        const hit = readdirSync(artsDir).find(
+          (f) => f.startsWith(`${nested[2]}_`) && f.endsWith("_transcript.jsonl"),
+        );
+        if (hit) profile = hit.slice(nested[2].length + 1, -"_transcript.jsonl".length) || undefined;
+      } catch {
+        // no artifacts dir (cleaned up / older version) — leave profile empty
       }
+      externalSubagent = { profile, parentId };
     }
   }
   let parsedEnd: number;
@@ -791,33 +795,13 @@ function sessionInfoFromScan(s: SessionFileInfo, pathToId: Map<string, string>) 
     if (s.parentSessionPath) {
       const relationEntries = readSessionRelationEntries(s.path);
       try {
-        subagent = readSubagentRun(relationEntries, s.id, s.path);
+        subagent = readSubagentRun(relationEntries, s.id, s.path)
+          ?? synthesizeExternalSubagentRun(s, originSessionId);
       } catch { /* malformed or concurrently removed session */ }
       // Merge note (#1469 side chats): the side relation rides the same relation
       // entries as the subagent one (upstream reads both in resolveScannedSessionRelation).
       if (!side && !subagent) {
         try { side = readSideRelation(relationEntries); } catch { /* malformed */ }
-      }
-      // External subagent (pi-subagents ecosystem artifact): the header has no
-      // parentSession and no SUBAGENT_META_TYPE entry; the parentSessionPath /
-      // externalSubagent inferred from the on-disk path is the source of truth
-      // for the parent/child relation. An equivalent subagent relation is
-      // synthesized so the frontend badge / parent-child tree / Agents panel
-      // treat it identically.
-      if (!subagent && s.externalSubagent) {
-        subagent = {
-          sessionId: s.id,
-          sessionPath: s.path,
-          parentSessionId: originSessionId ?? s.externalSubagent.parentId,
-          parentToolCallId: "",
-          profile: s.externalSubagent.profile || "external",
-          description: s.name || (s.firstMessage !== "(no messages)" ? s.firstMessage.slice(0, 80) : "external subagent"),
-          task: "",
-          runInBackground: true,
-          // Spawn-mode subagents are frozen once on disk: with real conversation content treat as completed, otherwise interrupted
-          status: s.messageCount > 1 ? "completed" as const : "interrupted" as const,
-          createdAt: s.created instanceof Date ? s.created.toISOString() : String(s.created),
-        };
       }
     }
     return {
@@ -847,6 +831,35 @@ type ScannedSubagent = NonNullable<ReturnType<typeof readSubagentRun>>;
 type ScannedSide = NonNullable<ReturnType<typeof readSideRelation>>;
 
 /**
+ * Synthesize the subagent relation of a pi-subagents run artifact (spawn or
+ * workflow child persisted by the detached runner): the file carries no pi-web
+ * subagent relation entries, so the on-disk nested layout plus the header
+ * parentSession are the parent/child source of truth (see the externalSubagent
+ * inference in deriveSessionFileInfoFull). The synthesized run keeps the
+ * frontend badge / parent-child tree / Agents panel treating it exactly like a
+ * first-class subagent session instead of a plain fork row.
+ */
+function synthesizeExternalSubagentRun(
+  row: Pick<SessionFileInfo, "id" | "path" | "name" | "firstMessage" | "messageCount" | "created" | "externalSubagent">,
+  originSessionId: string | undefined,
+): ScannedSubagent | null {
+  if (!row.externalSubagent) return null;
+  return {
+    sessionId: row.id,
+    sessionPath: row.path,
+    parentSessionId: originSessionId ?? row.externalSubagent.parentId,
+    parentToolCallId: "",
+    profile: row.externalSubagent.profile || "external",
+    description: row.name || (row.firstMessage !== "(no messages)" ? row.firstMessage.slice(0, 80) : "external subagent"),
+    task: "",
+    runInBackground: true,
+    // Spawn-mode subagents are frozen once on disk: with real conversation content treat as completed, otherwise interrupted
+    status: row.messageCount > 1 ? "completed" as const : "interrupted" as const,
+    createdAt: row.created instanceof Date ? row.created.toISOString() : String(row.created),
+  };
+}
+
+/**
  * A subagent's run or a side chat's parent, read from its file, per scanned
  * row. The scanner hands back the same row object while the file's size and
  * mtime stay the same and a new one once they change, so the row is the cache
@@ -868,7 +881,8 @@ function resolveScannedSessionRelation(
   if (cached !== undefined) return { originSessionId, ...cached };
   try {
     const relationEntries = readSessionRelationEntries(scanned.path);
-    const subagent = readSubagentRun(relationEntries, scanned.id, scanned.path);
+    const subagent = readSubagentRun(relationEntries, scanned.id, scanned.path)
+      ?? synthesizeExternalSubagentRun(scanned, originSessionId);
     const side = subagent ? null : readSideRelation(relationEntries);
     const resolved = { subagent, side };
     scannedSubagentRuns.set(scanned, resolved);
