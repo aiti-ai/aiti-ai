@@ -485,6 +485,11 @@ fn main() {
                 if candidate.exists() {
                     cfg.app = candidate.to_string_lossy().to_string();
                     has_app = true;
+                    // The no-arguments run is an application entry (the deb's
+                    // /usr/bin symlink, double-clicking the .app): closing the
+                    // window hides to the tray instead of ending everything —
+                    // the same flags the installed menu entry passes.
+                    cfg.close_to_tray = true;
                 }
             }
         }
