@@ -1302,6 +1302,15 @@ export function isInstalled(): boolean {
   return installed;
 }
 
+/** The live AgentSession captured by the bindExtensions patch, or null before the
+ *  first bind. RPC/spawn sessions (headless workers, `--mode rpc`) never build an
+ *  InteractiveMode, so queue consumers read this as their fallback session source —
+ *  the AgentSession itself carries the full queue surface
+ *  (getSteeringMessages / getFollowUpMessages / clearQueue). */
+export function capturedSession(): unknown {
+  return sessionRef;
+}
+
 /** Test surface: the core paths without a real pi process. Not a stable API. */
 export const __test = {
   amendBindings,

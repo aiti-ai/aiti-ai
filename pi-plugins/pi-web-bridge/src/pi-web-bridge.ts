@@ -64,11 +64,11 @@ import { checkDuplicateRegistration } from "./registration-guard.mjs";
 // relays to the attached page (and back again).
 import {
   installRpcUiBridge, activate as activateUiBridge, deactivate as deactivateUiBridge,
-  amendUiContextInPlace, getArgumentCompletions, terminalCustomOf,
+  amendUiContextInPlace, getArgumentCompletions, terminalCustomOf, capturedSession,
   REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL,
 } from "./rpc-ui-bridge.ts";
 // Queue mirror (single source of truth for this session's steering/follow-up drafts)
-import { TuiQueueProvider } from "./pi-queue.ts";
+import { TuiQueueProvider, type LiveSessionQueue } from "./pi-queue.ts";
 // The /web setup form and running panel (plain Components, unit-tested headlessly) and
 // the remembered choices they start from.
 import {
@@ -596,7 +596,14 @@ function installQueueCapture(provider: {
   const captured: { instance: { session?: unknown } | null } = { instance: null };
   provider.setSessionGetter(() => {
     const inst = captured.instance as { session?: unknown } | null;
-    return (inst?.session ?? null) as never;
+    if (inst?.session) return inst.session as never;
+    // RPC/headless sessions (spawned workers, `--mode rpc`) never build an
+    // InteractiveMode, so the TUI repaint capture above can never fire. The ui
+    // layer's bindExtensions patch already holds the live AgentSession there —
+    // same class, same queue surface — so bind through it instead. captureStatus()
+    // answers "bound" as soon as this getter returns non-null (live() reads it).
+    const rpc = capturedSession() as LiveSessionQueue | null;
+    return (rpc ?? null) as never;
   });
 
   /** Candidate dirs holding the CLI bundle (the chunks are imported from there). */
