@@ -120,7 +120,7 @@
     enter: "进入", stop: "停止", edit: "编辑", remove: "删除", up: "运行中", down: "未运行", foreign: "端口被占用", unknown: "未知",
     local: "本地", remote: "远程", empty: "还没有实例，先加一个。", saved: "已保存", removed: "已删除", entered: "正在进入…",
     start: "启动", start_hint: "未运行——点此启动服务后再进入",
-    lbl_address: "地址", advanced: "高级", ph_address: "30142 · http://127.0.0.1:30142/dev/ · https://…", ph_name: "自动生成，可留空",
+    lbl_address: "地址", lbl_port: "端口", advanced: "高级", ph_address: "30142 · http://127.0.0.1:30142/dev/ · https://…", ph_name: "自动生成，可留空",
     resolve_fail: "无法识别地址：",
     install: "安装 pi-web", cancel: "取消", cancelled: "已取消安装", confirm_remove: "删除这个实例？（不会停止正在运行的服务）",
     form_add: "添加实例", form_edit: "编辑实例", no_piweb: "pi-web 未安装", installing: "安装中", retry_in: function (n, s) { return "第 " + n + " 次失败，" + s + " 秒后重试"; },
@@ -135,7 +135,7 @@
     enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
     local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
     start: "Start", start_hint: "Not running — click to start the server, then enter",
-    lbl_address: "Address", advanced: "Advanced", ph_address: "30142 · http://127.0.0.1:30142/dev/ · https://…", ph_name: "(auto)",
+    lbl_address: "Address", lbl_port: "Port", advanced: "Advanced", ph_address: "30142 · http://127.0.0.1:30142/dev/ · https://…", ph_name: "(auto)",
     resolve_fail: "Cannot resolve the address: ",
     install: "Install pi-web", cancel: "Cancel", cancelled: "Install cancelled", confirm_remove: "Remove this instance? (A running server is not stopped)",
     form_add: "Add an instance", form_edit: "Edit instance", no_piweb: "pi-web is not installed", installing: "Installing", retry_in: function (n, s) { return "Attempt " + n + " failed, retrying in " + s + " s"; },
@@ -271,8 +271,9 @@
     form.cwd.value = entry.cwd || ""; form.runtime.value = entry.runtime || "auto"; form.basePath.value = entry.basePath || "";
     $("form-title").textContent = L.form_edit;
     touched = { name: false, basePath: false, cwd: false };
+    updateAddrLabel();
   }
-  function reset() { form.reset(); form.id.value = ""; $("form-title").textContent = L.form_add; touched = { name: false, basePath: false, cwd: false }; }
+  function reset() { form.reset(); form.id.value = ""; $("form-title").textContent = L.form_add; touched = { name: false, basePath: false, cwd: false }; updateAddrLabel(); }
   $("reset-btn").onclick = reset;
   // Auto-infer from the address once it is complete (on blur): name, base
   // path and work directory fill themselves, and stay editable — any field
@@ -295,6 +296,13 @@
       })
       .catch(function () { /* the submit resolves again */ });
   });
+  // The label follows the input shape: a bare port reads "Port" (local
+  // instances have no host), anything else reads "Address".
+  function updateAddrLabel() {
+    var span = form.address.closest("label").querySelector("span");
+    if (span) span.textContent = /^\d{1,5}$/.test(form.address.value.trim()) ? L.lbl_port : L.lbl_address;
+  }
+  form.address.addEventListener("input", updateAddrLabel);
 
   form.onsubmit = function (event) {
     event.preventDefault();
