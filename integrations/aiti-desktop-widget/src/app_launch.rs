@@ -255,6 +255,15 @@ fn urlencode(value: &str) -> String {
 
 fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
     let mut cmd = Command::new(&runtime.bin);
+    // node/bun are console programs: without CREATE_NO_WINDOW a windows GUI
+    // process spawning one gets a black console window that lives as long as
+    // the launcher does.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     if runtime.kind == RuntimeKind::Bun {
         cmd.arg("--bun");
     }
