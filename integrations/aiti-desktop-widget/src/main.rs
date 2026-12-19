@@ -837,7 +837,7 @@ fn run(
             }
             if cfg.tray {
                 let home = app_window.as_ref().map(|app| app.launcher_url.clone());
-                if let Err(e) = build_tray(app.handle(), None, home) {
+                if let Err(e) = build_tray(app.handle(), tray_icon.as_ref(), home) {
                     eprintln!("aiti-desktop-widget: tray unavailable: {e}");
                 }
             }
