@@ -153,10 +153,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   symlinkSync("/Applications", join(dmgSource, "Applications"));
   // Drag-to-install window background (2x retina of the 660x400 Finder window).
   const bgSource = join(appDir, "Contents", "Resources", "assets", "dmg-background.png");
-  if (existsSync(bgSource)) {
-    mkdirSync(join(dmgSource, ".background"), { recursive: true });
-    cpSync(bgSource, join(dmgSource, ".background", "dmg-background.png"));
-  }
+
   // Bilingual readme at the dmg's top-right corner (positioned below). The
   // logo is inlined as a data URI so the single HTML file stands alone.
   const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
