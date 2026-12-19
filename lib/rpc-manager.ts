@@ -873,18 +873,11 @@ export function startRpcSession(
   cwd: string | undefined,
   options: RpcSessionStartOptions = {},
 ): Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> {
-  // A subagent run's own transcript (<parentDir>/<runDir>/run-N/session.jsonl, the
-  // detached runner's session path) is owned by its runner while a run lives and stays
-  // an archive afterwards: starting an agent on it would append to the same file the
-  // runner (or nothing, after it ends) owns — the same double-writer shape the
-  // detached-wrapper gate exists to prevent. Restart recovery already refuses to
-  // resume these (lib/restart-recovery.ts); the chat route must refuse the same way.
-  // Opening stays read-only, and forking copies into a safe session of one's own.
-  if (/\/run-\d+\/session\.jsonl$/.test(sessionFile.replaceAll("\\", "/"))) {
-    throw new Error(
-      "This session belongs to a subagent run and is read-only here; fork it to continue the work in your own session",
-    );
-  }
+  // A subagent run's transcript (<parentDir>/<runDir>/run-N/session.jsonl) is a
+  // normal session file: while its runner lives, the bridge-occupancy check in the
+  // routes above attaches to the runner's socket (single writer) instead of letting
+  // a local agent start here; once the runner is gone, opening it continues the
+  // conversation like any other session.
   // ── Reserve the in-flight lock before the first await ──
   // The ownership probes in startReservedRpcSession() are asynchronous (a TUI bridge's
   // ownsFile, a detached wrapper's registry lookup). A second caller arriving in that
