@@ -257,6 +257,10 @@ if (!POSTPROCESS_ONLY) {
     run("node scripts/link-shared-deps.mjs", stage, "link shared deps");
     run("npm run build", stage, "next build（.next）");
     const extRoot = join(stage, "extensions");
+    // ext-shared declares no runtime dependencies; its devDependencies (turndown, mammoth,
+    // jszip …) are what extension client bundles import from the in-tree source at build
+    // time. Locally the shared root carries them through reconcile; install them here.
+    run("npm install --include=dev --no-audit --no-fund --loglevel=error" + (REGISTRY ? ` --registry ${REGISTRY}` : ""), join(extRoot, "_shared"), "install ext-shared devDeps");
     const exts = readdirSync(extRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
     let built = 0;
     const failed = [];
