@@ -62,7 +62,19 @@ test("the attach wait only resolves on pi-web or no verdict, never on a TCP-open
   // An identity-aware probe that accepts "unknown" lets a cold dev server through.
   const cold = await waitUntilReachable([dev], { waitMs: 10, sleep: async () => {}, probe: async () => true });
   assert.equal(cold, dev);
-  // Default probe stays TCP-level (readiness of a server we just started).
-  const tcpOnly = await waitUntilReachable([dev], { waitMs: 10, sleep: async () => {}, probe: undefined });
-  assert.equal(tcpOnly, dev, "30142 is listening on this machine");
+  // Default probe stays TCP-level (readiness of a server we just started);
+  // bind our own listener instead of assuming the machine runs an instance.
+  const { createServer } = await import("node:net");
+  const listening = await new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+  try {
+    const url = `http://127.0.0.1:${listening.address().port}/`;
+    const ready = await waitUntilReachable([{ profile: "desktop", url }], { waitMs: 2000 });
+    assert.equal(ready.url, url, "a bound listener answers the TCP-level readiness probe");
+  } finally {
+    listening.close();
+  }
 });
