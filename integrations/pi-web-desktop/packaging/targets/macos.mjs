@@ -7,7 +7,7 @@
 // bundle is ad-hoc signed and the dmg is marked unsigned.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const MACOS_FORMATS = ["dmg"];
@@ -73,6 +73,61 @@ export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
   return { staging, appDir };
 }
 
+/** A small self-contained bilingual readme shown at the dmg's top-right
+ * corner: install steps, the unsigned first-open hint, usage notes and the
+ * aiti.pw links. The logo is inlined as a data URI so the file stands alone. */
+function readmeHtml(version, iconDataUri) {
+  return `<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-web-desktop ${version} — 安装与使用 / Install &amp; Use</title>
+<style>
+  body { margin:0; font:15px/1.7 -apple-system, "Noto Sans CJK SC", "PingFang SC", sans-serif; color:#e8eaf0; background:#151828; }
+  header { padding:26px 32px; background:linear-gradient(135deg,#1f2440,#43486e); display:flex; gap:14px; align-items:center; }
+  header img { width:52px; height:52px; border-radius:13px; }
+  h1 { font-size:22px; margin:0; }
+  .ver { color:#9aa3c0; font-size:13px; }
+  main { padding:20px 32px 44px; max-width:720px; }
+  h2 { font-size:16px; margin:26px 0 8px; color:#a5b4fc; }
+  ol, ul { padding-left:22px; }
+  a { color:#8ab4ff; }
+  .tip { background:#1d2236; border:1px solid #2e3552; border-radius:10px; padding:12px 16px; margin:10px 0; }
+  .muted { color:#9aa3c0; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="${iconDataUri}" alt="pi-web">
+  <div><h1>pi-web-desktop</h1><div class="ver">${version} · mac</div></div>
+</header>
+<main>
+  <h2>安装 / Install</h2>
+  <ol>
+    <li>把 <b>pi-web-desktop</b> 拖到右侧的 <b>Applications</b> 文件夹。<br>Drag <b>pi-web-desktop</b> onto <b>Applications</b> to install.</li>
+    <li>从启动台或应用程序文件夹打开 <b>pi-web-desktop</b>。<br>Open it from Launchpad or your Applications folder.</li>
+  </ol>
+  <div class="tip">未签名版本首次打开：在应用程序文件夹中<b>右键 → 打开</b>；或前往 系统设置 → 隐私与安全性 → 仍要打开。<br>Unsigned build, first launch: right-click the app → Open, or allow it under System Settings → Privacy &amp; Security.</div>
+  <h2>使用 / Use</h2>
+  <ul>
+    <li>点击 <b>进入</b> 打开对应 pi-web 实例；实例页面左下角的 <b>启动器</b> 按钮返回列表。<br>Click <b>Enter</b> to open an instance; the <b>Launcher</b> button returns to this list.</li>
+    <li>菜单栏托盘图标：显示 / 隐藏 / 退出；关闭窗口默认隐藏到托盘。<br>The tray icon offers Show / Hide / Quit; closing the window hides to the tray.</li>
+    <li>托盘 Quit 才真正退出（关窗不会）。</li>
+  </ul>
+  <h2>链接 / Links</h2>
+  <ul>
+    <li>官网 / Site：<a href="https://aiti.pw/">https://aiti.pw</a></li>
+    <li>安装指南 / Install guide：<a href="https://aiti.pw/guide/install.html">https://aiti.pw/guide/install.html</a></li>
+    <li>更新日志 / Changelog：<a href="https://aiti.pw/changelogs/">https://aiti.pw/changelogs</a></li>
+  </ul>
+  <p class="muted">本地实例的启动与停止都在窗口中完成；也可以用命令行 <code>pi-web-desktop --serve status</code> 查看状态。<br>Local instances are started and stopped from the window; <code>pi-web-desktop --serve status</code> reports their state from a terminal too.</p>
+</main>
+</body>
+</html>
+`;
+}
+
 export function emitMacos({ format, appDir, outDir, version, arch, host = process.platform, log = console.log, env = process.env }) {
   if (format !== "dmg") throw new Error(`unknown macOS format "${format}"`);
   if (host !== "darwin") {
@@ -100,6 +155,12 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
     mkdirSync(join(dmgSource, ".background"), { recursive: true });
     cpSync(bgSource, join(dmgSource, ".background", "dmg-background.png"));
   }
+  // Bilingual readme at the dmg's top-right corner (positioned below).
+  const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
+  writeFileSync(
+    join(dmgSource, "README.html"),
+    readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`),
+  );
 
   const file = macosArtifactName({ version, arch, format });
   const outPath = join(outDir, file);
@@ -170,6 +231,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
       set background picture of viewOpts to file ".background:dmg-background.png"
       set position of item "pi-web-desktop.app" of container window to {165, 200}
       set position of item "Applications" of container window to {495, 200}
+      set position of item "README.html" of container window to {560, 45}
       close
       open
       update without registering applications
