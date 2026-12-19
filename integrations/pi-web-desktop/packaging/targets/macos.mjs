@@ -9,6 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeInstallMarker } from "../install-marker.mjs";
 
 export const MACOS_FORMATS = ["dmg"];
 
@@ -43,7 +44,7 @@ export function infoPlist(version) {
  * The shell sits next to a full copy of the launcher payload (app.json + bin +
  * …): launched bare from Finder/LaunchServices it auto-uses the app.json next
  * to its own executable — the same side-by-side layout the deb installs. */
-export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
+export function buildMacStaging({ launcherDir, shellBinary, outDir, version, arch = process.arch }) {
   const staging = join(outDir, "staging-macos");
   rmSync(staging, { recursive: true, force: true });
   const appDir = join(staging, "pi-web-desktop.app");
@@ -69,6 +70,7 @@ export function buildMacStaging({ launcherDir, shellBinary, outDir, version }) {
   cpSync(join(launcherDir, "assets"), join(contents, "MacOS", "assets"), { recursive: true });
   // The dock/Finder icon (icns generated from assets/icon-512.png).
   cpSync(join(launcherDir, "assets", "icon.icns"), join(resources, "icon.icns"));
+  writeInstallMarker(resources, { form: "dmg", platform: "darwin", arch });
   writeFileSync(join(contents, "Info.plist"), infoPlist(version));
   return { staging, appDir };
 }
@@ -234,8 +236,8 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
       set arrangement of viewOpts to not arranged
       set icon size of viewOpts to 128
       set background picture of viewOpts to file "pi-web-desktop.app:Contents:Resources:assets:dmg-background.png"
-      set position of item "pi-web-desktop.app" of container window to {165, 200}
-      set position of item "Applications" of container window to {495, 200}
+      set position of item "pi-web-desktop.app" of container window to {160, 329}
+      set position of item "Applications" of container window to {500, 329}
       set position of item "README.html" of container window to {560, 45}
       close
       open
