@@ -1374,7 +1374,7 @@ export default function register(ctx) {
           onMouseLeave: onLeave,
           // Dedicated "quote-line" glyph (text lines + blockquote bar) — distinct from
           // the bubble "quote" used for full-text; option rows (yes/no/A/B) stay text-only.
-        }, ...(segment.options == null ? [iconEl("quote-line")] : []), opt.label);
+        }, ...(segment.options == null ? [iconEl("quote-line")] : []), shortcut ? `${shortcut}. ` : null, opt.label);
       }),
     );
   }
@@ -2334,7 +2334,7 @@ export default function register(ctx) {
       if (!text || text.length > 200) return;
 
       // Two-stage click: copy first, open the smart popover on the next quick-copy click
-      // anywhere (the pill click arrives marked and is let through above).
+      // (the pill click arrives marked and is let through above).
       const quick = quickAction("quick");
       if (quick === "copy") {
         e.stopPropagation();
@@ -2343,9 +2343,15 @@ export default function register(ctx) {
         copyText(text, rcx.doc || document).then((ok) => flashQuickCopy(r0, ok, el, e.clientX, e.clientY));
         return;
       }
-      if (quick === "open" && !el.closest(".markdown-user-message")) {
-        // User messages get no paragraph broadcast: keep the small inline popover there.
+      // Second stage (or a click while another popover is open): escalate to the
+      // paragraph smart card, so the interaction has exactly two states:
+      // copied pill → smart card. The inline mini popover would be a third state.
+      // User messages get no paragraph broadcast, so they keep the inline popover.
+      if (!el.closest(".markdown-user-message") && paragraphHandler) {
         e.stopPropagation();
+        if (inlineCodeState.opening) { try { inlineCodeState.opening.close?.(); } catch (err) {} inlineCodeState.opening = null; }
+        if (state.opening) { try { state.opening.close(); } catch (err) {} state.opening = null; clearFloat(); }
+        closeSelectionCard();
         openSmartFromQuick(el, e.clientX, e.clientY);
         return;
       }
