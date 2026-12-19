@@ -78,8 +78,12 @@ test("discover returns the detection result (empty when no discover dep)", async
   assert.deepEqual((await json(`${server.url}api/discover`)).body, { detected: [] });
 
   const detected = [{ port: 20341, basePath: "", url: "http://127.0.0.1:20341/", identity: "pi-web", hint: "prod", source: "well-known" }];
-  const { server: server2 } = await setup(t, { discover: async () => ({ detected }) });
-  assert.deepEqual((await json(`${server2.url}api/discover`)).body, { detected });
+  const { server: wrapped } = await setup(t, { discover: async () => ({ detected }) });
+  assert.deepEqual((await json(`${wrapped.url}api/discover`)).body, { detected });
+
+  // A dep that returns the bare list (discoverInstances) is normalized too.
+  const { server: bare } = await setup(t, { discover: async () => detected });
+  assert.deepEqual((await json(`${bare.url}api/discover`)).body, { detected });
 });
 
 test("instances: add, validate, edit, open, stop, status, delete", async (t) => {

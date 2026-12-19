@@ -52,7 +52,12 @@ export async function startHomeServer({
       instances: readInstances(deps.instancesFile).instances,
     })],
     ["GET", /^\/api\/instances$/, async () => ({ instances: readInstances(deps.instancesFile).instances })],
-    ["GET", /^\/api\/discover$/, async () => (deps.discover ? await deps.discover() : { detected: [] })],
+    ["GET", /^\/api\/discover$/, async () => {
+      const result = deps.discover ? await deps.discover() : [];
+      // discover may return the bare list (discoverInstances) or a wrapped one;
+      // the API shape is always { detected: [...] }.
+      return { detected: Array.isArray(result) ? result : result.detected || [] };
+    }],
     ["POST", /^\/api\/instances$/, async (req) => {
       const result = upsertInstance(deps.instancesFile, await readBody(req));
       return result.errors.length ? { status: 400, body: { error: result.errors.join("; ") } } : { status: 201, body: result };
