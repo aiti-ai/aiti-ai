@@ -155,9 +155,6 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
     mkdirSync(join(dmgSource, ".background"), { recursive: true });
     cpSync(bgSource, join(dmgSource, ".background", "dmg-background.png"));
   }
-  // Bilingual readme at the dmg's top-right corner (positioned below). The
-  // logo is inlined as a data URI so the single HTML file stands alone.
-  const iconPng = join(appDir, "Contents", "Resources", "assets", "icon-512.png");
   writeFileSync(
     join(dmgSource, "README.html"),
     readmeHtml(version, `data:image/png;base64,${readFileSync(iconPng).toString("base64")}`),
