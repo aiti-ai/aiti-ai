@@ -19,7 +19,7 @@ import { dirname, join } from "path";
 import { runNpm } from "./installer.js";
 import { syncPiPluginDeclarations } from "./pi-plugins.js";
 
-import { webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
+import { bundledExtensionsRoot as sharedBundledExtensionsRoot, webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
 
 // ── 目录约定（内联自 pi-web lib/ext/data-dir.ts；与 installer.ts 同款 env 覆盖）──
 
@@ -193,7 +193,10 @@ export interface ReconcileResult {
 export function syncPiPlugins(): void {
   try {
     const roots = [extensionsRoot()];
-    const bundled = bundledExtensionsRoot();
+    // local.mjs (in-place dev runs) strips PI_WEB_PKG_DIR, so the env-only root above
+    // is null there; the shared helper falls back to pkgDir()/cwd and still finds the
+    // repository's bundled extensions tier.
+    const bundled = bundledExtensionsRoot() ?? sharedBundledExtensionsRoot();
     if (bundled) roots.unshift(bundled);
     const sync = syncPiPluginDeclarations({ roots });
     const written = [...sync.added, ...sync.updated];
