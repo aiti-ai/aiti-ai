@@ -490,9 +490,12 @@ export async function run(argv, { log = console.log } = {}) {
       if (!instance.owned) {
         await instance.handOff({ cmd: "show" });
         console.error(`pi-web-desktop: launcher window "${title}" is already open; showing it`);
-        // The decision is final: leave now instead of waiting for every handle
-        // of this process (tty, sockets) to drain.
-        process.exit(0);
+        // The decision is final: the entry script exits hard (bin calls
+        // process.exit on the returned code) so no leftover handle — the stdin
+        // bridge, the control socket — keeps the real launcher alive. run()
+        // itself returns so embedders driving it in-process (the tests) keep
+        // running and their cleanup hooks still fire.
+        return 0;
       }
     }
     try {
