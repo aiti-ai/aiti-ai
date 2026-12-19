@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, LogicalUnit, PhysicalPosition, PixelUnit, Url,
+    AppHandle, LogicalPosition, LogicalSize, LogicalUnit, Manager, PhysicalPosition, PixelUnit, Url,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowSizeConstraints,
 };
 
@@ -1095,6 +1095,12 @@ fn start_stdin(
                     // Keep reading: with --close-to-tray the window is only hidden
                     // and a later `show` must still reach it. A real close ends the
                     // process, and this thread with it.
+                }
+                "quit" => {
+                    // The same path the tray Quit takes (app.exit), so the run
+                    // loop's Exit cleanup — stopping the launcher child — runs here too.
+                    emit(json!({ "t": "quit" }));
+                    window.app_handle().exit(0);
                 }
                 other => eprintln!("aiti-desktop-widget: unknown stdin cmd {other:?}"),
             }
