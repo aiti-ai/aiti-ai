@@ -112,11 +112,17 @@ test("deb/tar.gz/zip plus checksums and desktop.json", { skip: !onLinux }, (t) =
     assert.match(listing.stdout, /usr\/lib\/pi-web-desktop\/bin\/pi-web-desktop\.mjs/);
     assert.match(listing.stdout, /usr\/lib\/pi-web-desktop\/aiti-desktop-widget/);
     assert.match(listing.stdout, /usr\/share\/applications\/pi-web-desktop\.desktop/);
+    assert.match(listing.stdout, /usr\/lib\/pi-web-desktop\/install\.json/);
+    const extracted = join(dir, "deb-extract");
+    assert.equal(spawnSync("dpkg-deb", ["-x", join(out, deb), extracted]).status, 0);
+    assert.equal(JSON.parse(readFileSync(join(extracted, "usr/lib/pi-web-desktop/install.json"), "utf8")).form, "deb");
   }
 
   // The archives carry the installed layout.
   const tar = spawnSync("tar", ["tzf", join(out, expected[0])], { encoding: "utf8" });
   assert.match(tar.stdout, /usr\/lib\/pi-web-desktop\/app\.json/);
+  const tarMarker = spawnSync("tar", ["-xzOf", join(out, expected[0]), "usr/lib/pi-web-desktop/install.json"], { encoding: "utf8" });
+  assert.equal(JSON.parse(tarMarker.stdout).form, "archive");
   if (hasCommand("unzip")) {
     const zip = spawnSync("unzip", ["-l", join(out, expected[1])], { encoding: "utf8" });
     assert.match(zip.stdout, /usr\/lib\/pi-web-desktop\/app\.json/);
@@ -170,6 +176,8 @@ test("Windows NSIS installer is assembled from the thin payload", { skip: onWind
   assert.equal(readFileSync(file).subarray(0, 2).toString(), "MZ");
   const manifest = JSON.parse(readFileSync(join(out, "desktop.json"), "utf8"));
   assert.ok(manifest.channels.stable.assets["win32-x64-nsis"]);
+  const marker = JSON.parse(readFileSync(join(out, "staging-windows", "pi-web-desktop", "install.json"), "utf8"));
+  assert.equal(marker.form, "nsis");
 });
 
 test("macOS bundle is laid out; dmg is skipped off macOS", { skip: onWindows }, (t) => {
@@ -181,6 +189,7 @@ test("macOS bundle is laid out; dmg is skipped off macOS", { skip: onWindows }, 
   const app = join(out, "staging-macos", "pi-web-desktop.app", "Contents");
   assert.ok(existsSync(join(app, "MacOS", "aiti-desktop-widget")));
   assert.ok(existsSync(join(app, "Resources", "app.json")));
+  assert.equal(JSON.parse(readFileSync(join(app, "Resources", "install.json"), "utf8")).form, "dmg");
   const plist = readFileSync(join(app, "Info.plist"), "utf8");
   assert.match(plist, /ai\.aiti\.pi-web-desktop/);
   assert.match(plist, /1\.2\.3/);

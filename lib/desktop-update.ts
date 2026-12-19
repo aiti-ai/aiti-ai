@@ -10,9 +10,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isNewerStableVersion } from "@/lib/app-update";
 
-export type DesktopInstallMode = "repo" | "npm-global" | "bun-global" | "deb" | "appimage" | "nsis" | "dmg" | "unknown";
+export type DesktopInstallMode = "repo" | "npm-global" | "bun-global" | "deb" | "rpm" | "appimage" | "nsis" | "dmg" | "archive" | "unknown";
 
-export const DESKTOP_INSTALL_MODES: DesktopInstallMode[] = ["repo", "npm-global", "bun-global", "deb", "appimage", "nsis", "dmg", "unknown"];
+export const DESKTOP_INSTALL_MODES: DesktopInstallMode[] = ["repo", "npm-global", "bun-global", "deb", "rpm", "appimage", "nsis", "dmg", "archive", "unknown"];
 
 export interface DesktopIdentity {
   /** The server was started by the pi-web-desktop launcher. */

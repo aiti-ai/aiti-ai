@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 const LAUNCHER_PACKAGE = new URL("../package.json", import.meta.url);
 
@@ -25,9 +25,26 @@ export function launcherPackage(read = (path) => readFileSync(path, "utf8")) {
   }
 }
 
-/** deb | npm-global | bun-global | repo | unknown, from where the launcher lives. */
-export function installModeOf(launcherPath, { repoRoot, exists = existsSync, sep = delimiter } = {}) {
+const MARKED_FORMS = new Set(["deb", "rpm", "appimage", "nsis", "dmg", "archive"]);
+
+/** install.json written into the payload by the packaging targets. */
+function markedForm(packageDir) {
+  try {
+    const raw = JSON.parse(readFileSync(join(packageDir, "install.json"), "utf8"));
+    return MARKED_FORMS.has(raw.form) ? raw.form : null;
+  } catch {
+    return null;
+  }
+}
+
+/** deb | rpm | appimage | nsis | dmg | archive | npm-global | bun-global | repo | unknown. */
+export function installModeOf(launcherPath, { repoRoot, exists = existsSync, sep = delimiter, readMarker = markedForm } = {}) {
   const normalized = String(launcherPath).replace(/\\/g, "/");
+  // The package says what it is: deb and rpm share /usr/lib, and an AppImage is
+  // mounted under /tmp/.mount_* - path heuristics alone call both a deb.
+  const marked = readMarker(join(dirname(launcherPath), ".."));
+  if (marked) return marked;
+  if (/\/\.mount_[^/]+\/usr\/lib\/pi-web-desktop\//.test(normalized)) return "appimage";
   if (/\/usr\/lib\/pi-web-desktop\//.test(normalized)) return "deb";
   if (/\/node_modules\/@aiti-ai\/pi-web-desktop\//.test(normalized)) return /\.bun\//.test(normalized) ? "bun-global" : "npm-global";
   if (repoRoot && exists(join(repoRoot, ".git"))) return "repo";
