@@ -99,15 +99,15 @@ if (registered) {
     } else {
       // Renaming inside the same extensions/ dir would still get scanned → move it out.
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const backup = join(agent, ".pi", "agent", "legacy-extensions-backup", "pi-web-bridge-" + stamp);
+      const backup = join(piAgentRoot, "legacy-extensions-backup", "pi-web-bridge-" + stamp);
       mkdirSync(dirname(backup), { recursive: true });
       renameSync(tuiDir, backup);
-      console.log("  ⚠ 移走重复注册的旧目录 → " + backup.replace(agent, "~"));
+      console.log("  ⚠ 移走重复注册的旧目录 → " + backup.replace(homedir(), "~"));
     }
   }
   if (registered.dir && (registered.dir + sep).startsWith(repo + sep)) refreshPackageView(registered.dir);
 } else {
-  console.log("② TUI 扩展 → " + tuiDir.replace(agent, "~"));
+  console.log("② TUI 扩展 → " + tuiDir.replace(homedir(), "~"));
   mkdirSync(tuiDir, { recursive: true });
   // The deployed dir is flat, so rewrite the two "../" imports of the source file.
   const tuiEntry = readFileSync(resolve(pkg, "pi-tui", "pi-web-bridge.ts"), "utf8")
@@ -117,7 +117,7 @@ if (registered) {
     .replace(/from "\.\/pi-web-panel"/g, 'from "./pi-web-panel.ts"')
     .replace(/from "\.\/pi-web-prefs"/g, 'from "./pi-web-prefs.ts"');
   writeFileSync(join(tuiDir, "index.ts"), tuiEntry);
-  console.log("  ✓ " + join(tuiDir, "index.ts").replace(agent, "~"));
+  console.log("  ✓ " + join(tuiDir, "index.ts").replace(homedir(), "~"));
   copy(resolve(pkg, "bridge-registry.ts"), join(tuiDir, "bridge-registry.ts"));
   // Queue keeper module: pi-tui/pi-queue.ts is imported by the bridge entry
   copy(resolve(pkg, "pi-tui", "pi-queue.ts"), join(tuiDir, "pi-queue.ts"));
