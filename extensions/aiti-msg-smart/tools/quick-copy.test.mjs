@@ -76,7 +76,10 @@ test("second stage wiring: the pill opens the smart popover, marked clicks are l
   // Path clicks skip the copy stage for the marked click so the core paragraph broadcast opens.
   assert.match(clientSrc, /if \(e\.__quickMore\) return; \/\/ the pill asked for the smart popover/);
   // Code lines open the popover on the second click / pill click.
-  assert.match(clientSrc, /!e\.__quickMore && quickAction\(`line:/);
+  assert.match(clientSrc, /!e\.__quickMore && quickAction\("quick"\)/);
+  // One pending quick copy at a time: no per-row/offset keys (a streaming re-render
+  // used to change the DOM-scoped key and copy again instead of opening).
+  assert.doesNotMatch(clientSrc, /quickAction\(`(?:line|path|diff|code|para):/);
 });
 
 test("tool cards keep their original click behavior (no quick copy)", () => {
