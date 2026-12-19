@@ -46,6 +46,9 @@ const PROGRESS = ".bundled-reconcile-progress.json";
 // The host's "retry dependency install" action clears the marker, so an operator
 // who just fixed the environment does not have to wait it out.
 const FAIL_COOLDOWN_MS = 30 * 60_000;
+// Longest a reconcile can legitimately run: the npm spawn below is capped at 10
+// minutes, plus slack for the terminal marker write.
+const MAX_PROGRESS_MS = 15 * 60_000;
 const N = (s) => (s || "").trim();
 
 // Same precedence as the host reader (lib/ext/bundled-reconcile.ts): an explicit
@@ -523,6 +526,56 @@ function ensureSlash(url) {
   return url.endsWith("/") ? url : `${url}/`;
 }
 
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to another user.
+    return error && error.code === "EPERM";
+  }
+}
+
+/**
+ * Whether a progress marker can no longer describe a live install.
+ *
+ * A killed process (SIGKILL, taskkill /F, container stop, reboot) never reaches
+ * the reconcile's cleanup, so its marker says "installing" forever: the boot gate
+ * keeps waiting, every refresh shows the same overlay, and the fingerprint-match
+ * path below never runs an install that would overwrite it. Trust the marker only
+ * while its writer is alive (same host) and it is younger than the spawn cap.
+ *
+ * Mirrored by `progressMarkerStale()` in lib/ext/bundled-reconcile.ts (the host
+ * reader; TS is outside this script's runtime). Keep them in sync.
+ */
+function progressStale(marker, now = Date.now()) {
+  const startedAt = typeof marker.startedAt === "number"
+    ? marker.startedAt
+    : Date.parse(typeof marker.at === "string" ? marker.at : "");
+  if (!Number.isFinite(startedAt)) return true;
+  const age = now - startedAt;
+  if (age > MAX_PROGRESS_MS) return true;
+  // Far-future timestamps mean clock skew, not a run we can trust.
+  if (age < -60_000) return true;
+  const pid = marker.pid;
+  const host = marker.host;
+  // Liveness is only meaningful on the host that wrote it; a marker seen over a
+  // shared home from another machine falls back to the age cap above.
+  if (typeof pid === "number" && pid > 0 && (typeof host !== "string" || host === require("os").hostname())) {
+    return !processAlive(pid);
+  }
+  return false;
+}
+
+/** Drop a progress marker left behind by a dead or over-age install. */
+function clearStaleProgress(sharedRoot) {
+  const progressPath = path.join(sharedRoot, PROGRESS);
+  let marker;
+  try { marker = JSON.parse(fs.readFileSync(progressPath, "utf8")); } catch { return; }
+  if (!marker || marker.state !== "running" || !progressStale(marker)) return;
+  try { fs.unlinkSync(progressPath); } catch { /* already gone */ }
+}
+
 async function reconcileBundledExtensions(pkgDir) {
   const extDirs = listExtensionDirs(pkgDir);
   if (extDirs.length === 0) return null;
@@ -560,6 +613,9 @@ async function reconcileBundledExtensions(pkgDir) {
     return { ran: false, installed: false, skipped: "test-guard", count: withDeps, reuse: Object.keys(reuse).length };
   }
   const sharedRoot = path.join(webRootDir, "node_modules");
+  // A marker from a killed run must not survive into this one: the skip paths
+  // below return without touching it, and the boot gate would then wait forever.
+  clearStaleProgress(sharedRoot);
 
   // Walk-up resolution guarantee (runs on the fingerprint-match path too): bundled
   // extensions live at <pkgDir>/extensions/<id>/ and their resolution chain is
@@ -671,6 +727,9 @@ async function reconcileBundledExtensions(pkgDir) {
   writeMarker(progressPath, {
     state: "running",
     at: new Date().toISOString(),
+    startedAt: Date.now(),
+    pid: process.pid,
+    host: require("os").hostname(),
     pkg: pkgVersion,
     count: names.length,
     reused: Object.keys(reuse).length,

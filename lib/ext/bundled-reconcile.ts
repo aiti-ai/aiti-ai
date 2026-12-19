@@ -13,8 +13,16 @@
  * Marker: <webRoot>/node_modules/.bundled-reconcile.json
  *   { fingerprint, at, count, reused, pkg }            — success
  *   { fingerprint, failed: true, at, error }           — failure
+ *
+ * Progress marker (the boot gate's "installing" signal):
+ * <webRoot>/node_modules/.bundled-reconcile-progress.json
+ *   { state: "running", at, startedAt, pid, host, count, packages, specs, registry, root }
+ * It is trusted only while its writer is alive on this host and it is younger than
+ * the reconcile's npm spawn cap (see progressMarkerStale) — a killed process never
+ * removes it, and a marker nobody can vouch for must not keep the UI waiting.
  */
 import { readFileSync } from "fs";
+import { hostname } from "os";
 import { dirname, join, resolve } from "path";
 import { webRoot } from "./data-dir.ts";
 
@@ -134,6 +142,12 @@ export interface BundledReconcileProgress {
   state: "running";
   /** ISO start time of this install. */
   at?: string;
+  /** Epoch ms start time (same instant as `at`; survives clock-format parsing issues). */
+  startedAt?: number;
+  /** Process that wrote the marker (the pi-web server running the install). */
+  pid?: number;
+  /** Host of that process: a shared web root can be read from another machine. */
+  host?: string;
   /** Main package version the run was computed for. */
   pkg?: string;
   /** Number of packages being installed. */
@@ -151,15 +165,64 @@ export interface BundledReconcileProgress {
 }
 
 /**
- * The install in flight, or null. Present only while npm runs — the reconcile
- * deletes the file on every terminal outcome (the result marker replaces it),
- * so its existence IS the "still installing" signal.
+ * Longest a reconcile can legitimately run: its npm spawn is capped at 10 minutes,
+ * plus slack for the terminal marker write. Older markers are stale by definition.
+ */
+export const MAX_RECONCILE_RUN_MS = 15 * 60_000;
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to another user.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Whether a progress marker can no longer describe a live install.
+ *
+ * The reconcile removes the marker on its own terminal outcomes, but a killed
+ * process (SIGKILL, `taskkill /F`, container stop, machine reboot) never reaches
+ * that cleanup. Its marker would otherwise say "installing" forever: the boot gate
+ * keeps waiting, every refresh shows the same overlay, and the fingerprint-match
+ * path never runs an install that would overwrite it. So the marker is trusted only
+ * while its writer is alive (same host) and it is younger than the spawn cap.
+ *
+ * Mirrored by `progressStale()` in bin/bundled-extensions-reconcile.js (that script
+ * is CommonJS outside the bundle and cannot import this module). Keep them in sync.
+ */
+export function progressMarkerStale(marker: Record<string, unknown>, now: number = Date.now()): boolean {
+  const startedAt = typeof marker.startedAt === "number"
+    ? marker.startedAt
+    : Date.parse(typeof marker.at === "string" ? marker.at : "");
+  if (!Number.isFinite(startedAt)) return true;
+  const age = now - startedAt;
+  if (age > MAX_RECONCILE_RUN_MS) return true;
+  // Far-future timestamps mean clock skew, not a run we can trust.
+  if (age < -60_000) return true;
+  const pid = marker.pid;
+  const host = marker.host;
+  // Liveness is only meaningful on the host that wrote it; a marker seen over a
+  // shared home from another machine falls back to the age cap above.
+  if (typeof pid === "number" && pid > 0 && (typeof host !== "string" || host === hostname())) {
+    return !isProcessAlive(pid);
+  }
+  return false;
+}
+
+/**
+ * The install in flight, or null. The reconcile deletes the file on every terminal
+ * outcome (the result marker replaces it), so a fresh marker with a live writer IS
+ * the "still installing" signal; a stale one (killed process, capped age) is not.
  */
 export function readBundledReconcileProgress(root: string = bundledReconcileRoot()): BundledReconcileProgress | null {
   const progress = join(root, "node_modules", ".bundled-reconcile-progress.json");
   try {
     const parsed = JSON.parse(readFileSync(progress, "utf8")) as Record<string, unknown>;
     if (!parsed || parsed.state !== "running") return null;
+    if (progressMarkerStale(parsed)) return null;
     return { state: "running", ...(parsed as Omit<BundledReconcileProgress, "state">) };
   } catch {
     return null;
