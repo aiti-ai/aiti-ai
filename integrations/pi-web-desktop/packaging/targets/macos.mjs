@@ -174,7 +174,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
   // registers the disk under a suffixed name ("pi-web-desktop 1"), which is
   // why the layout was scripted against a disk Finder could not see. The real
   // mount point and disk name come from the attach output.
-  execFileSync("hdiutil", ["create", "-size", "512m", "-fs", "HFS+J", "-volname", "pi-web-desktop", writable], { stdio: "inherit" });
+  execFileSync("hdiutil", ["create", "-size", "512m", "-fs", "HFS+J", "-volname", `pi-web-desktop ${version}`, writable], { stdio: "inherit" });
   const mount = join(outDir, "dmg-mount");
   rmSync(mount, { recursive: true, force: true });
   mkdirSync(mount, { recursive: true });
