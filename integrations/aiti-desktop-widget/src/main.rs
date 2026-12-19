@@ -444,6 +444,27 @@ fn main() {
     for (key, value) in &cli {
         apply_cli(&mut cfg, key, value);
     }
+    // No entry given: a shell installed next to an app.json (the deb's
+    // /usr/bin symlink, the .app's MacOS payload) runs that app — the
+    // command-line entry point equals the app icon, and the app preset below
+    // (a normal application window) applies to it too.
+    if cfg.app.trim().is_empty()
+        && cfg.url.trim().is_empty()
+        && cfg.html.trim().is_empty()
+        && !cli.iter().any(|(k, _)| k == "app" || k == "url" || k == "html")
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join("app.json");
+                if candidate.exists() {
+                    cfg.app = candidate.to_string_lossy().to_string();
+                    // Closing the window hides to the tray instead of ending
+                    // everything — the installed menu entry's flags.
+                    cfg.close_to_tray = true;
+                }
+            }
+        }
+    }
     if !cfg.app.trim().is_empty() {
         // Entry-point mode is a normal application window; the shell's widget
         // defaults (frameless, transparent, always on top, unfocusable) are for
@@ -478,22 +499,7 @@ fn main() {
     // No entry given: a shell installed next to an app.json (the deb's
     // /usr/bin/pi-web-desktop symlink → ../lib/pi-web-desktop/aiti-desktop-widget)
     // runs that app — the command-line entry point equals the app icon.
-    if !has_app && cfg.url.trim().is_empty() && cfg.html.trim().is_empty() {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let candidate = dir.join("app.json");
-                if candidate.exists() {
-                    cfg.app = candidate.to_string_lossy().to_string();
-                    has_app = true;
-                    // The no-arguments run is an application entry (the deb's
-                    // /usr/bin symlink, double-clicking the .app): closing the
-                    // window hides to the tray instead of ending everything —
-                    // the same flags the installed menu entry passes.
-                    cfg.close_to_tray = true;
-                }
-            }
-        }
-    }
+    let has_app = !cfg.app.trim().is_empty();
     let has_url = !cfg.url.trim().is_empty();
     let has_html = !cfg.html.trim().is_empty();
     let has_launcher_url = !cfg.launcher_url.trim().is_empty();
