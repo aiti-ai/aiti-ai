@@ -9,7 +9,7 @@ import test from "node:test";
 const { isPrivateAddress } = await import("./image-fetch.ts");
 
 test("blocks loopback, private, link-local and reserved IPv4", () => {
-  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.5.5", "10.203.10.\2", "169.254.1.1", "0.0.0.0", "100.64.1.1", "224.0.0.1", "255.255.255.255", "192.0.2.1", "198.18.0.1", "203.0.113.9"]) {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.5.5", "10.20.30.40", "169.254.1.1", "0.0.0.0", "100.64.1.1", "224.0.0.1", "255.255.255.255", "192.0.2.1", "198.18.0.1", "203.0.113.9"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
 });
@@ -21,7 +21,7 @@ test("allows public IPv4", () => {
 });
 
 test("blocks loopback, ULA, link-local and multicast IPv6", () => {
-  for (const ip of ["::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.203.10.\2", "2002:c0a8:0101::1"]) {
+  for (const ip of ["::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.20.30.40", "2002:c0a8:0101::1"]) {
     assert.equal(isPrivateAddress(ip), true, ip);
   }
 });
