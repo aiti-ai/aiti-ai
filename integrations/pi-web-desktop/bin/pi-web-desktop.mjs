@@ -7,7 +7,11 @@ import { run } from "../src/cli.mjs";
 
 run(process.argv.slice(2))
   .then((code) => {
-    if (code !== 0) process.exit(code);
+    // Always exit explicitly: the --home hand-off branch intentionally leaves
+    // handles open (stdin bridge, control socket) instead of unwinding, so a
+    // natural exit would hang the real launcher after handing "show" over.
+    // run() has already awaited every cleanup before returning.
+    process.exit(code ?? 0);
   })
   .catch((error) => {
     console.error(`pi-web-desktop: ${error.message}`);
