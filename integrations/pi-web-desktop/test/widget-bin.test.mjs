@@ -55,7 +55,9 @@ test("the packaged shell beats the repo-local build", async (t) => {
   }
 });
 
-test("a non-executable packaged shell falls through to lower-priority candidates", async (t) => {
+// POSIX-only premise: windows has no execute bit, so accessSync(X_OK) there
+// is existence-only and a permission-stripped copy still "looks executable".
+test("a non-executable packaged shell falls through to lower-priority candidates", { skip: process.platform === "win32" }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-widget-bin-"));
   const fake = writeFakeShell(dir, { executable: false });
   t.after(() => chmodSync(fake, 0o666));
