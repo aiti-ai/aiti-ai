@@ -884,6 +884,11 @@ fn run(
                 cfg.close_to_tray,
                 launcher_child,
             );
+            // The tray gets a small opaque variant (see resize_rgba_nearest).
+            let tray_icon = icon.as_ref().map(|image| {
+                let (data, w, h) = resize_rgba_nearest(image.rgba(), image.width(), image.height(), 32);
+                tauri::image::Image::new_owned(data, w, h)
+            });
             let stdin_launcher_url = if exit_child.is_none() && !cfg.launcher_url.trim().is_empty() {
                 Some(cfg.launcher_url.trim().to_string())
             } else {
@@ -1320,6 +1325,21 @@ fn app_config_dir(identifier: &str) -> Option<PathBuf> {
         }
     };
     Some(base.join(identifier))
+}
+
+/// Nearest-neighbour RGBA resize. Windows tray icons are small (16-32 px);
+/// handing the tray a 512px RGBA can render blank on some scaling setups.
+fn resize_rgba_nearest(data: &[u8], w: u32, h: u32, target: u32) -> (Vec<u8>, u32, u32) {
+    let mut out = Vec::with_capacity((target * target * 4) as usize);
+    for y in 0..target {
+        let sy = (y * h / target) as usize;
+        for x in 0..target {
+            let sx = (x * w / target) as usize;
+            let i = (sy * w as usize + sx) * 4;
+            out.extend_from_slice(&data[i..i + 4]);
+        }
+    }
+    (out, target, target)
 }
 
 /// Decode a png/ico icon into an owned image (safe to keep for the tray lifetime).
