@@ -730,6 +730,25 @@ fn run(
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
         .setup(move |app| {
+            // Entry-point mode: the app manifest's icon feeds the window AND
+            // the tray (the CLI --icon from the window path is absent here).
+            // Resolved BEFORE the tray is built — the tray used to receive the
+            // unoverridden (empty) icon and render as a blank placeholder.
+            let icon = match app_window.as_ref() {
+                Some(app_win) => {
+                    let icon_path = app_win.app.dir.join(&app_win.app.manifest.icon);
+                    match load_icon(icon_path.to_string_lossy().as_ref()) {
+                        Ok(image) => Some(image),
+                        Err(_) => icon,
+                    }
+                }
+                None => icon,
+            };
+            // The tray gets a small opaque variant (see resize_rgba_nearest).
+            let tray_icon = icon.as_ref().map(|image| {
+                let (data, w, h) = resize_rgba_nearest(image.rgba(), image.width(), image.height(), 32);
+                tauri::image::Image::new_owned(data, w, h)
+            });
             let mut win = cfg.window.clone();
             let displays = displays_from_app(app.handle());
             // Restore persisted geometry (opt-in). If the saved geometry no longer
@@ -794,18 +813,6 @@ fn run(
             if let Some(script) = &init_script {
                 builder = builder.initialization_script(script.clone());
             }
-            // Entry-point mode: the app manifest's icon feeds the window and
-            // tray (the CLI --icon from the window path is absent here).
-            let icon = match app_window.as_ref() {
-                Some(app_win) => {
-                    let icon_path = app_win.app.dir.join(&app_win.app.manifest.icon);
-                    match load_icon(icon_path.to_string_lossy().as_ref()) {
-                        Ok(image) => Some(image),
-                        Err(_) => icon,
-                    }
-                }
-                None => icon,
-            };
             if let Some(image) = &icon {
                 // The image data was already decoded successfully in load_icon; a
                 // failure here means the platform rejected a valid image, which is
@@ -884,11 +891,6 @@ fn run(
                 cfg.close_to_tray,
                 launcher_child,
             );
-            // The tray gets a small opaque variant (see resize_rgba_nearest).
-            let tray_icon = icon.as_ref().map(|image| {
-                let (data, w, h) = resize_rgba_nearest(image.rgba(), image.width(), image.height(), 32);
-                tauri::image::Image::new_owned(data, w, h)
-            });
             let stdin_launcher_url = if exit_child.is_none() && !cfg.launcher_url.trim().is_empty() {
                 Some(cfg.launcher_url.trim().to_string())
             } else {
