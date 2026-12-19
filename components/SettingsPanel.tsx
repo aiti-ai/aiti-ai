@@ -64,8 +64,6 @@ interface Props {
   openAtHome?: boolean;
   onClose: () => void;
   onSessionReloaded: () => void;
-  quoteSelectionEnabled: boolean;
-  onQuoteSelectionChange: (enabled: boolean) => void;
   /** The page's trust status for `cwd`; Settings › MCP reloads when it changes, as after trusting. */
   projectTrust?: ProjectTrustStatus | null;
   /** Opens the page's trust dialog for `cwd`, above Settings; Settings › MCP's trust notice offers it. */
@@ -88,7 +86,7 @@ const QUEUE_MODES = [
   ["all", "settings.queueModeAll"],
 ] as const;
 
-function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
+function GeneralSettings({ sessionId, onSessionReloaded }: Pick<Props, "sessionId" | "onSessionReloaded">) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
   const { preference, setThemePreference } = useTheme();
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
@@ -375,14 +373,6 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
                 setThinkingExpandedByDefault(enabled);
                 setThinkingExpanded(enabled);
               }}
-            />
-          </div>
-          <div className="settings-chat-option settings-chat-switch-option">
-            <span>{t("settings.quoteSelection")}</span>
-            <ConfigSwitch
-              checked={quoteSelectionEnabled}
-              label={t("settings.quoteSelection")}
-              onChange={onQuoteSelectionChange}
             />
           </div>
           <div className="settings-chat-option settings-chat-switch-option" role="radiogroup" aria-label={t("settings.enterSendMode")}>
@@ -683,8 +673,6 @@ export function SettingsPanel({
   openAtHome = false,
   onClose: closeSettings,
   onSessionReloaded,
-  quoteSelectionEnabled,
-  onQuoteSelectionChange,
   projectTrust,
   onOpenTrustDialog,
   onProjectTrustChanged,
@@ -910,7 +898,7 @@ export function SettingsPanel({
             </nav>
           )}
           <ConfigDetailNavigationContext.Provider value={detailNavigation}>
-          {sectionHost("general", <GeneralSettings sessionId={sessionId} onSessionReloaded={onSessionReloaded} quoteSelectionEnabled={quoteSelectionEnabled} onQuoteSelectionChange={onQuoteSelectionChange} />)}
+          {sectionHost("general", <GeneralSettings sessionId={sessionId} onSessionReloaded={onSessionReloaded} />)}
           {sectionHost("models", settingsModelsTakeover ? (
             <ExtItemBoundary extId={settingsModelsTakeover.extId} slot="settingsModels" itemId={settingsModelsTakeover.id}>
               <settingsModelsTakeover.render currentSession={null} cwd={cwd} onClose={onClose} />
