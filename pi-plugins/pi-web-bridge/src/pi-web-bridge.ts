@@ -411,13 +411,6 @@ export async function answerUiCommand(
   }
 }
 
-function stripTrailingSlashes(value: string): string {
-  const s = String(value || "");
-  let end = s.length;
-  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
-  return s.slice(0, end);
-}
-
 /**
  * One-shot reachability probe for candidate pi-web base URLs: GET <base>/api/ping with a
  * hard timeout, all candidates in parallel, first one that answers wins. No timers, no
@@ -432,7 +425,7 @@ export async function probePiWeb(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 2000;
   const checked = [...new Set(
-    candidates.map((c) => stripTrailingSlashes(c.trim())).filter(Boolean),
+    candidates.map((c) => c.trim().replace(/\/+$/, "")).filter(Boolean),
   )];
   if (checked.length === 0) return { checked };
   const results = await Promise.allSettled(checked.map(async (base) => {
