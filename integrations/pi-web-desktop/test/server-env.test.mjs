@@ -49,12 +49,14 @@ test("PATH entries are de-duplicated in order and a Windows-style `Path` key is 
 test("the desktop identity rides along for the update center", () => {
   const env = serverEnvironment({ PATH: "/usr/bin" }, {
     runtime: { kind: "bun" }, nodeBin: null, pathDirs: [],
-    desktop: { version: "0.1.0", shellVersion: "0.3.1", installMode: "deb", channel: "stable", minPiWeb: ">=0.22.0" },
+    desktop: { version: "0.1.0", shellVersion: "0.3.1", installMode: "deb", channel: "stable", minPiWeb: ">=0.22.0", launcherPath: "/usr/lib/pi-web-desktop/bin/pi-web-desktop.mjs", stateDir: "/home/u/.local/state/pi-web-desktop" },
   });
   assert.equal(env.PI_WEB_DESKTOP_VERSION, "0.1.0");
   assert.equal(env.PI_WEB_DESKTOP_SHELL, "0.3.1");
   assert.equal(env.PI_WEB_DESKTOP_INSTALL, "deb");
   assert.equal(env.PI_WEB_DESKTOP_MIN_PIWEB, ">=0.22.0");
+  assert.equal(env.PI_WEB_DESKTOP_LAUNCHER, "/usr/lib/pi-web-desktop/bin/pi-web-desktop.mjs");
+  assert.equal(env.PI_WEB_DESKTOP_STATE_DIR, "/home/u/.local/state/pi-web-desktop");
   const bare = serverEnvironment({ PATH: "/usr/bin" }, { desktop: { version: "0.1.0", shellVersion: null, installMode: "repo", channel: "stable", minPiWeb: null } });
   assert.equal(bare.PI_WEB_DESKTOP_SHELL, undefined);
   assert.equal(bare.PI_WEB_DESKTOP_MIN_PIWEB, undefined);

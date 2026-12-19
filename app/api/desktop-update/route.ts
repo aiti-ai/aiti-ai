@@ -1,6 +1,10 @@
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import type { DesktopUpdateResponse } from "@/lib/api-types";
-import { evaluateDesktopUpdate, parseDesktopManifest, readDesktopIdentity, readPiWebMinDesktop } from "@/lib/desktop-update";
+import type { DesktopUpdateActionResponse } from "@/lib/api-types";
+import { DESKTOP_NOT_STARTED_REASON, evaluateDesktopUpdate, parseDesktopManifest, readDesktopIdentity, readPiWebMinDesktop, readStagedDesktopUpdate, type DesktopUpdateResponse } from "@/lib/desktop-update";
 import { createRefreshingCache } from "@/lib/refreshing-cache";
 import { isPiOffline } from "@/lib/pi-offline";
 
@@ -8,9 +12,9 @@ export const dynamic = "force-dynamic";
 
 // Same discipline as /api/app-update: a 12 h refreshing cache behind a
 // single-flight loader, a short fetch timeout, and no network at all while
-// offline or when version checks are skipped. The desktop manifest does not
-// exist yet for every channel; an unreachable source is reported as such
-// rather than as "up to date".
+// offline or when version checks are skipped. Only the manifest fetch is
+// cached: the staged record lives on disk and must be visible immediately
+// after a stage.
 const MANIFEST_URL = (process.env.AITI_DESKTOP_MANIFEST_URL || "https://aiti.pw/desktop.json").trim();
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 5_000;
@@ -18,7 +22,7 @@ const SKIP_VERSION_CHECK = process.env.PI_WEB_SKIP_VERSION_CHECK === "1" || isPi
 
 function installedVersion(): string {
   try {
-    const raw = require("node:fs").readFileSync(require("node:path").join(process.env.PI_WEB_PKG_DIR || process.cwd(), "package.json"), "utf8");
+    const raw = readFileSync(join(process.env.PI_WEB_PKG_DIR || process.cwd(), "package.json"), "utf8");
     return String((JSON.parse(raw) as { version?: string }).version ?? "");
   } catch {
     return "";
@@ -36,26 +40,92 @@ async function fetchManifest(): Promise<{ manifest: ReturnType<typeof parseDeskt
   }
 }
 
-let loadDesktopUpdate: (() => Promise<DesktopUpdateResponse>) | null = null;
+const loadManifest = createRefreshingCache("pi-web:desktop-update-manifest", CACHE_TTL_MS, fetchManifest);
+
+function evaluate(
+  manifest: ReturnType<typeof parseDesktopManifest>,
+  source: DesktopUpdateResponse["source"],
+): DesktopUpdateResponse {
+  return evaluateDesktopUpdate({
+    identity: readDesktopIdentity(),
+    manifest,
+    currentPiWeb: installedVersion(),
+    piWebMinDesktop: readPiWebMinDesktop(),
+    source,
+    staged: readStagedDesktopUpdate(),
+  });
+}
 
 export async function GET() {
   const identity = readDesktopIdentity();
-  if (!identity.present) return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: "", piWebMinDesktop: null, source: "skipped" }));
-  if (SKIP_VERSION_CHECK) {
-    return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "skipped" }));
+  if (!identity.present) {
+    return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: "", piWebMinDesktop: null, source: "skipped" }));
   }
-  loadDesktopUpdate ??= createRefreshingCache("pi-web:desktop-update", CACHE_TTL_MS, async () => {
-    const { manifest, source } = await fetchManifest();
-    return evaluateDesktopUpdate({ identity, manifest, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source });
-  });
+  if (SKIP_VERSION_CHECK) {
+    return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "skipped", staged: readStagedDesktopUpdate() }));
+  }
   try {
-    return NextResponse.json(await loadDesktopUpdate());
+    const { manifest, source } = await loadManifest();
+    return NextResponse.json(evaluate(manifest, source));
   } catch (error) {
     // The identity is still worth reporting: the UI can say the check failed.
     return NextResponse.json({
-      ...evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "unavailable" }),
+      ...evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "unavailable", staged: readStagedDesktopUpdate() }),
       error: error instanceof Error ? error.message : String(error),
     });
   }
 }
 
+// Fixed verbs the launcher implements; the request may only pick one of them.
+const UPDATE_VERBS: Record<string, string> = { stage: "--update-stage", apply: "--update-apply" };
+const execFileAsync = promisify(execFile);
+
+/** The launcher is a Node script; under Bun a real Node is named in PI_WEB_NODE_BIN. */
+function nodeCommand(): string {
+  if (process.env.PI_WEB_NODE_BIN) return process.env.PI_WEB_NODE_BIN;
+  return process.versions.bun ? "node" : process.execPath;
+}
+
+/** Stage or apply a desktop update by running the launcher with a fixed verb. */
+export async function POST(request: Request) {
+  const identity = readDesktopIdentity();
+  if (!identity.present) {
+    return NextResponse.json({ ok: false, error: DESKTOP_NOT_STARTED_REASON } satisfies DesktopUpdateActionResponse, { status: 400 });
+  }
+  let action = "";
+  try {
+    action = String(((await request.json()) as { action?: unknown })?.action ?? "");
+  } catch {
+    /* invalid body: handled as an unknown action */
+  }
+  const verb = UPDATE_VERBS[action];
+  if (!verb) {
+    return NextResponse.json({ ok: false, action, error: "unknown-action" } satisfies DesktopUpdateActionResponse, { status: 400 });
+  }
+  const launcher = (process.env.PI_WEB_DESKTOP_LAUNCHER ?? "").trim();
+  if (!launcher) {
+    return NextResponse.json({ ok: false, action, error: "launcher-unknown" } satisfies DesktopUpdateActionResponse, { status: 400 });
+  }
+  try {
+    const { stdout, stderr } = await execFileAsync(nodeCommand(), [launcher, verb], {
+      timeout: 120_000,
+      windowsHide: true,
+      env: process.env,
+    });
+    return NextResponse.json({
+      ok: true,
+      action,
+      output: String(stdout).trim(),
+      ...(stderr ? { warn: String(stderr).trim() } : {}),
+      ...(action === "stage" ? { staged: readStagedDesktopUpdate() } : {}),
+    } satisfies DesktopUpdateActionResponse);
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string; message?: string };
+    return NextResponse.json({
+      ok: false,
+      action,
+      error: failure.stderr?.trim() || failure.message || "update-failed",
+      output: failure.stdout?.trim() ?? "",
+    } satisfies DesktopUpdateActionResponse, { status: 500 });
+  }
+}

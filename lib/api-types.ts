@@ -862,7 +862,18 @@ export interface DesktopUpdateResponse {
     requiredDesktop: string | null;
     requiredPiWeb: string | null;
   } | null;
+  /** A package the launcher already downloaded and verified. */
+  staged: { version: string; file: string; sha256: string; channel?: string; assetKey?: string; stagedAt?: string } | null;
   error?: string;
+}
+
+export interface DesktopUpdateActionResponse {
+  ok: boolean;
+  action?: string;
+  output?: string;
+  warn?: string;
+  error?: string;
+  staged?: DesktopUpdateResponse["staged"];
 }
 
 export interface PushConfigResponse {

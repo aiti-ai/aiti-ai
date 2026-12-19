@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { createPortal } from "react-dom";
 import type {
   AppUpdateResponse,
+  DesktopUpdateActionResponse,
   DesktopUpdateResponse,
   PiPluginUpdateResponse,
   PiUpdateStatusResponse,
@@ -535,6 +536,41 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
     }
   }, [cwd, t]);
 
+  // Desktop stage/apply: the launcher owns the download and the install shape;
+  // this dialog only sends the fixed verb and shows what came back.
+  const runDesktopUpdate = useCallback(async (action: "stage" | "apply"): Promise<boolean> => {
+    setBusy(`desktop:${action}`);
+    try {
+      const response = await fetch(apiUrl("/api/desktop-update"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const body = await response.json().catch(() => ({})) as DesktopUpdateActionResponse;
+      if (!response.ok || !body.ok) {
+        setRowResult("desktop", false, action === "stage"
+          ? t("updateCenter.desktopStageFailed", { message: body.error ?? `HTTP ${response.status}` })
+          : t("updateCenter.desktopApplyFailed", { message: body.error ?? `HTTP ${response.status}` }));
+        return false;
+      }
+      if (action === "stage") {
+        setRowResult("desktop", true, t("updateCenter.desktopStaged", { version: body.staged?.version ?? "?" }));
+        const refreshed = await fetchDesktopUpdate();
+        setDesktop({ status: "ready", data: refreshed });
+      } else {
+        setRowResult("desktop", true, t("updateCenter.desktopApplied", { message: body.output || t("updateCenter.done") }));
+      }
+      return true;
+    } catch (error) {
+      setRowResult("desktop", false, action === "stage"
+        ? t("updateCenter.desktopStageFailed", { message: errorText(error) })
+        : t("updateCenter.desktopApplyFailed", { message: errorText(error) }));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }, [t]);
+
   const installExtension = useCallback(async (entry: ExtUpdateEntry): Promise<boolean> => {
     if (!entry.installable) return false;
     setBusy(`ext:${entry.id}`);
@@ -870,9 +906,25 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
                 name={t("updateCenter.desktopLauncher")}
                 versions={`${desktop.data.current ? `v${desktop.data.current}` : "—"}${desktop.data.updateAvailable && desktop.data.latest ? ` → v${desktop.data.latest}` : ""}`}
                 badges={[desktop.data.installMode ?? "unknown", desktop.data.channel]}
-                note={desktopNote(desktop.data, t)}
-                actionLabel={desktop.data.actions.includes("guide") && desktop.data.notesUrl ? t("updateCenter.updateGuide") : undefined}
-                onAction={desktop.data.notesUrl ? () => window.open(desktop.data.notesUrl ?? "", "_blank", "noopener") : undefined}
+                note={desktop.data.staged
+                  ? t("updateCenter.desktopStaged", { version: desktop.data.staged.version })
+                  : desktopNote(desktop.data, t)}
+                result={results.desktop}
+                busy={busy === "desktop:stage" || busy === "desktop:apply"}
+                actionLabel={desktop.data.actions.includes("apply")
+                  ? t("updateCenter.desktopApply")
+                  : desktop.data.actions.includes("stage")
+                    ? t("updateCenter.desktopStage")
+                    : desktop.data.actions.includes("guide") && desktop.data.notesUrl
+                      ? t("updateCenter.updateGuide")
+                      : undefined}
+                onAction={desktop.data.actions.includes("apply")
+                  ? () => void runDesktopUpdate("apply")
+                  : desktop.data.actions.includes("stage")
+                    ? () => void runDesktopUpdate("stage")
+                    : desktop.data.notesUrl
+                      ? () => window.open(desktop.data.notesUrl ?? "", "_blank", "noopener")
+                      : undefined}
                 disabled={busyAny}
               />
               <UpdateRow

@@ -334,7 +334,7 @@ async function startLocalServer(options, { port, stateFile, signal, abort = () =
     abort,
     openGuide: (url) => openExternal(url),
     log,
-    identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
+    identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, ".."), stateDir: dirname(stateFile) }),
     installHooks: {
       begin: async ({ abort: cancel, log: say }) => {
         if (options.noWindow) return null;
@@ -504,7 +504,7 @@ export async function run(argv, { log = console.log } = {}) {
         stateFile,
         lifecycle,
         log,
-        identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, "..") }),
+        identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, ".."), stateDir }),
       });
     } finally {
       if (instance) await instance.release();

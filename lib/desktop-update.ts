@@ -110,6 +110,38 @@ export interface DesktopUpdateResponse {
   notesUrl: string | null;
   source: "manifest" | "unavailable" | "skipped";
   compat: DesktopCompat | null;
+  /** A package the launcher already downloaded and verified. */
+  staged: StagedDesktopUpdate | null;
+  error?: string;
+}
+
+export interface StagedDesktopUpdate {
+  version: string;
+  sha256: string;
+  file: string;
+  channel?: string;
+  assetKey?: string;
+  stagedAt?: string;
+}
+
+/** The launcher's staged update record (it owns the state dir and the sha256). */
+export function readStagedDesktopUpdate(env: NodeJS.ProcessEnv = process.env): StagedDesktopUpdate | null {
+  const stateDir = (env.PI_WEB_DESKTOP_STATE_DIR ?? "").trim();
+  if (!stateDir) return null;
+  try {
+    const raw = JSON.parse(readFileSync(join(stateDir, "update", "update.json"), "utf8")) as Record<string, unknown>;
+    if (typeof raw.version !== "string" || typeof raw.file !== "string" || typeof raw.sha256 !== "string") return null;
+    return {
+      version: raw.version,
+      sha256: raw.sha256,
+      file: raw.file,
+      ...(typeof raw.channel === "string" ? { channel: raw.channel } : {}),
+      ...(typeof raw.assetKey === "string" ? { assetKey: raw.assetKey } : {}),
+      ...(typeof raw.stagedAt === "string" ? { stagedAt: raw.stagedAt } : {}),
+    };
+  } catch {
+    return null; // no staged update, or a torn/invalid record
+  }
 }
 
 export const DESKTOP_NOT_STARTED_REASON = "not-started-by-desktop";
@@ -134,6 +166,7 @@ export function desktopNotStarted(): DesktopUpdateResponse {
     notesUrl: null,
     source: "skipped",
     compat: null,
+    staged: null,
   };
 }
 
@@ -152,12 +185,14 @@ export function evaluateDesktopUpdate({
   currentPiWeb,
   piWebMinDesktop,
   source,
+  staged = null,
 }: {
   identity: DesktopIdentity;
   manifest: DesktopManifest | null;
   currentPiWeb: string;
   piWebMinDesktop: string | null;
   source: DesktopUpdateResponse["source"];
+  staged?: StagedDesktopUpdate | null;
 }): DesktopUpdateResponse {
   if (!identity.present) return desktopNotStarted();
   const channel = manifest?.channels?.[identity.channel] ?? null;
@@ -171,9 +206,13 @@ export function evaluateDesktopUpdate({
   const piWebMeetsDesktopMin = !piWebFloor || !currentPiWeb || !isNewerStableVersion(piWebFloor, currentPiWeb);
   const desktopMeetsPiWebMin = !desktopFloor || !identity.launcherVersion || !isNewerStableVersion(desktopFloor, identity.launcherVersion);
   const compat: DesktopCompat = { piWebMeetsDesktopMin, desktopMeetsPiWebMin, requiredDesktop: piWebMinDesktop, requiredPiWeb: identity.minPiWeb };
-  // A desktop that must be updated first blocks its own update only when the
-  // gate is about pi-web; a pi-web that is too old for the desktop comes first.
-  const actions = updateAvailable || !piWebMeetsDesktopMin || !desktopMeetsPiWebMin ? ["guide"] : [];
+  // Fixed verbs only. stage = the launcher can fetch the asset; apply = a
+  // verified package is already staged; guide = the release notes.
+  const actions = [
+    ...(updateAvailable || shellUpdateAvailable ? ["stage"] : []),
+    ...(staged ? ["apply"] : []),
+    ...(updateAvailable || !piWebMeetsDesktopMin || !desktopMeetsPiWebMin ? ["guide"] : []),
+  ];
   return {
     supported: true,
     current: identity.launcherVersion,
@@ -186,5 +225,6 @@ export function evaluateDesktopUpdate({
     notesUrl: manifest?.notesUrl ?? null,
     source,
     compat,
+    staged,
   };
 }
