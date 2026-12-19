@@ -1,0 +1,35 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "strict": false,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "noImplicitThis": false,
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["node"]
+  },
+  "include": [
+    "extensions/**/*.ts",
+    "extensions/**/*.tsx",
+    "extensions/**/*.mts",
+    "extensions/**/*.cts",
+    "packages/**/*.ts",
+    "packages/**/*.tsx",
+    "packages/**/*.mts",
+    "packages/**/*.cts",
+    "pi-plugins/**/*.ts",
+    "pi-plugins/**/*.tsx",
+    "pi-plugins/**/*.mts",
+    "pi-plugins/**/*.cts",
+    "integrations/**/*.ts",
+    "integrations/**/*.tsx",
+    "integrations/**/*.mts",
+    "integrations/**/*.cts",
+    "extensions/**/bin/**/*.mjs",
+    "packages/**/bin/**/*.mjs"
+  ],
+  "exclude": ["**/node_modules/**", "**/dist/**", "**/target/**", "**/vendor/**"]
+}

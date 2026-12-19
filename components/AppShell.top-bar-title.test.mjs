@@ -15,13 +15,13 @@ function body(name, endAnchor) {
   return source.slice(start, end);
 }
 
-const title = body("renderTopBarSessionTitle", "// Icon only, right of the chat's actions");
+const title = body("renderTopBarSessionTitle", "const renderMainFileToggle = ");
 
 test("the bar names the chat only where its row is off screen: a desktop with the sidebar hidden", () => {
   assert.match(title, /if \(isMobile \|\| sidebarOpen \|\| !selectedSession\) return null;/);
   // The row's own rule, so the bar and the sidebar never name a session differently.
   assert.match(title, /const title = sessionRowTitle\(selectedSession\);/);
-  assert.match(source, /import \{ sessionRowTitle \} from "\.\/SessionTree";/);
+  assert.match(source, /import \{ sessionRowTitle \} from "\.\/SessionTree\.tsx";/);
 });
 
 test("the title takes the free space and cuts itself, never pushing the cells after it", () => {
@@ -39,17 +39,12 @@ test("the title takes the free space and cuts itself, never pushing the cells af
   assert.doesNotMatch(title, /<button|onClick|role=|tabIndex/);
 });
 
-test("it sits right of the chat's actions, in the space the Debug button's auto margin took", () => {
-  assert.match(
-    source,
-    /\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderDebugButton\(false\)\}/,
-  );
-  // Desktop only: the phone's bar keeps every pixel for its cells.
-  const mobileBar = source.slice(source.indexOf("data-mobile-toolbar=\"true\""), source.indexOf("{!isMobile && ("));
-  assert.doesNotMatch(mobileBar, /renderTopBarSessionTitle/);
-  // The Debug button keeps its auto margin for when no title is there.
-  const debug = body("renderDebugButton", "const renderMainFileToggle");
-  assert.match(debug, /marginLeft: mobile \? 0 : "auto"/);
+test("it sits right before the session stats", () => {
+  // Fork shape: the top bar is the managed topbar item set plus inline blocks, not the
+  // upstream renderChatToolbarActions/renderDebugButton sequence. The title takes the
+  // free space in front of the stats block; the Desktop-only guard is asserted above
+  // (isMobile returns null inside the function, so the phone's bar never names it).
+  assert.match(source, /\{renderTopBarSessionTitle\(\)\}\s*\{\/\* Session stats/);
 });
 
 test("a long title is the row's own cut, and an emoji is never left in half", () => {

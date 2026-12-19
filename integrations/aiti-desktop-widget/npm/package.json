@@ -1,0 +1,43 @@
+{
+  "name": "@aiti-ai/aiti-desktop-widget",
+  "version": "0.4.3",
+  "description": "Cross-platform frameless desktop widget shell — platform binaries ship as optional npm dependencies (esbuild style), release-download fallback kept",
+  "type": "module",
+  "bin": {
+    "aiti-desktop-widget": "bin/aiti-desktop-widget.mjs"
+  },
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "files": [
+    "bin/",
+    "index.mjs",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "justget": "^0.2.4"
+  },
+  "optionalDependencies": {
+    "@aiti-ai/aiti-desktop-widget-linux-x64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-linux-arm64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-darwin-x64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-darwin-arm64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-win32-x64": "^0.4.1",
+    "@aiti-ai/aiti-desktop-widget-win32-arm64": "^0.4.1"
+  },
+  "aitiDisableAutoPublish": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "integrations/aiti-desktop-widget/npm"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai/tree/main/integrations/aiti-desktop-widget",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

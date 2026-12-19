@@ -187,7 +187,7 @@ export async function checkMissingCwdNewSession({ browser, base, artifacts, fixt
       await picker.waitFor({ state: "detached" });
       await page.waitForURL((url) => url.searchParams.get("cwd") === fixture.chosen);
       await page.locator(".new-session-hero").waitFor({ state: "visible" });
-      await page.locator(".new-session-context").getByText("chosen for new session").first().waitFor();
+      await page.locator(".new-session-workspace-trigger").filter({ hasText: "chosen for new session" }).waitFor();
       assert.equal(await page.getByRole("alert").filter({ hasText: "Project folder not found" }).count(), 0);
       // A folder that exists: New starts there at once.
       await showSessions();

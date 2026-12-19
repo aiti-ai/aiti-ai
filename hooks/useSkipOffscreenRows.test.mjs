@@ -84,8 +84,10 @@ globalThis.MutationObserver = class {
 };
 
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
-const { skipOffscreenRows } = await jiti.import("./useSkipOffscreenRows.ts");
-const { setFontWeight } = await jiti.import("./useFontPreferences.ts");
+// Alias imports: jiti keys modules by specifier, and the hook subscribes via
+// "@/hooks/…" — a relative import would be a second store the hook never sees.
+const { skipOffscreenRows } = await jiti.import("@/hooks/useSkipOffscreenRows");
+const { setFontWeight } = await jiti.import("@/hooks/useFontPreferences");
 
 function transcript() {
   observers.intersection.clear();

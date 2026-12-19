@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "pi-web",
+  "icon": "assets/icon-512.png",
+  "launcher": {
+    "entry": "bin/pi-web-desktop.mjs",
+    "args": ["--home"]
+  },
+  "fallback": "fallback.html",
+  "window": {
+    "width": 1100,
+    "height": 760,
+    "title": "pi-web",
+    "decorations": true,
+    "resizable": true,
+    "focusable": true,
+    "shadow": true,
+    "transparent": false
+  }
+}

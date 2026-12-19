@@ -1,5 +1,5 @@
-import type { SplitDiffCell, SplitDiffFile, SplitDiffRow } from "./patch";
-import { sliceText } from "./text-cut";
+import type { SplitDiffCell, SplitDiffFile, SplitDiffRow } from "./patch.ts";
+import { sliceText } from "./text-cut.ts";
 
 /**
  * A diff preview of an `edit` call built from its arguments alone, for the

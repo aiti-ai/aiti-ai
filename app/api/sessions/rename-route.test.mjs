@@ -181,3 +181,34 @@ test("a session shutting down is renamed on disk once its wrapper is disposed; o
   assert.equal((await rename(id, "")).status, 200);
   assert.equal(SessionManager.open(path).getSessionName(), undefined, "an empty name still clears the title");
 });
+
+test("a provider-owned handle rename is a success: its adapter answers null, which is not a 409", async (t) => {
+  const { id, path } = idleSessionOnDisk(t);
+  const { putHandleAt } = await jiti.import("../../../lib/session/handle-store.ts");
+  const names = [];
+  // HandleSessionAdapter's set_session_name returns null on success (and throws on failure);
+  // reading `r?.success` as the only success signal made every provider-owned (spawn) rename
+  // answer 409 after the backend had already renamed the file — the UI kept the old name until
+  // a reload re-scanned the list.
+  const handle = {
+    id,
+    cwd: agentDir,
+    isRunning: () => false,
+    alive: () => true,
+    capabilities: { renameSession: true },
+    getModel: () => undefined,
+    subscribe: () => () => {},
+    setSessionName: (name) => {
+      names.push(name);
+      SessionManager.open(path).appendSessionInfo(name);
+    },
+    dispose: async () => {},
+  };
+  putHandleAt(path, handle);
+  t.after(() => { globalThis.__sessionHandles?.delete(path); });
+
+  const response = await rename(id, "  Renamed spawn  ");
+  assert.equal(response.status, 200);
+  assert.deepEqual(names, ["Renamed spawn"], "the handle did the rename (not the disk writer)");
+  assert.equal(SessionManager.open(path).getSessionName(), "Renamed spawn");
+});

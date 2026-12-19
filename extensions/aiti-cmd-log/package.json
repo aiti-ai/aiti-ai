@@ -1,0 +1,70 @@
+{
+  "name": "@aiti-ai/aiti-cmd-log",
+  "version": "0.1.7",
+  "description": "Browse the full output of past bash commands logged by pi-cmd-log: what `| tail` / `| head` discarded and pi's truncated long output, per session.",
+  "displayNameI18n": {
+    "en": "Command Log"
+  },
+  "descriptionI18n": {
+    "zh-CN": "浏览 pi-cmd-log 记录的 bash 命令全量输出：被 `| tail` / `| head` 丢弃的部分、pi 截断的长输出，按会话索引"
+  },
+  "soul": "被 tail 吃掉的那段，还在这里。",
+  "soulI18n": {
+    "en": "The part tail ate is still here."
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "piPlugins": ["@aiti-ai/pi-cmd-log@^0.1.17"],
+    "extensions": [
+      {
+        "id": "aiti-cmd-log",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "lookup.ts",
+    "follow.ts",
+    "timing.ts",
+    "icon.svg",
+    "icons",
+    "client",
+    "dist",
+    "tools",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22",
+    "@aiti-ai/pi-cmd-log": "^0.1.17",
+    "archiver": "^5.3.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-cmd-log"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "keywords": [
+    "aiti-ext",
+    "command-log",
+    "full-output",
+    "tail-f",
+    "bash",
+    "logs",
+    "debugging",
+    "aiti-cmd"
+  ],
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "contentHash": "bd2ab0160cbea277"
+}

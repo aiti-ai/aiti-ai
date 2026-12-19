@@ -36,8 +36,9 @@ function fixture({ initial = {}, mobile = false, server = false } = {}) {
   const viewport = { mobile };
   const require = (id) => {
     if (id === "react") return react;
-    if (id === "./useStoredChoice") return run(storeScript);
-    if (id === "./useIsMobile") return { useIsMobile: () => (server ? false : viewport.mobile) };
+    // [fork] the hook's relative imports carry explicit .ts suffixes (node --test ESM).
+    if (id === "./useStoredChoice" || id === "./useStoredChoice.ts") return run(storeScript);
+    if (id === "./useIsMobile" || id === "./useIsMobile.ts") return { useIsMobile: () => (server ? false : viewport.mobile) };
     throw new Error(`Unexpected import ${id}`);
   };
   const run = (moduleScript) => {
