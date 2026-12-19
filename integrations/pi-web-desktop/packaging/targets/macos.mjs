@@ -191,6 +191,7 @@ export function emitMacos({ format, appDir, outDir, version, arch, host = proces
     mkdirSync(join(actualMount, ".background"), { recursive: true });
     cpSync(bgSource, join(actualMount, ".background", "dmg-background.png"));
   }
+  cpSync(join(dmgSource, "README.html"), join(actualMount, "README.html"));
   // Finder discovers a freshly attached volume lazily: scripting "disk
   // \"pi-web-desktop\"" too early aborts with Can't get disk (-1728) and the
   // dmg ships without background or icon positions. Wait (bounded) until the
