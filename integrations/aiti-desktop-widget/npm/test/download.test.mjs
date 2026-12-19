@@ -134,12 +134,12 @@ test("downloads via justget, verifies checksum and caches", async () => {
   process.env.AITI_DESKTOP_WIDGET_RELEASE_BASE = `http://127.0.0.1:${server.port}/aiti-desktop-widget-v${VERSION}`;
   try {
     await withCache(async (dir) => {
-      const path = await ensureBinary({ log: () => {} });
+      const path = await ensureBinary({ log: () => {}, platformBinary: () => null });
       assert.ok(path.startsWith(dir));
       assert.deepEqual(readFileSync(path), binary);
       if (process.platform !== "win32") assert.ok((statSync(path).mode & 0o111) !== 0);
       const firstAssetRequests = server.stats.asset;
-      const again = await ensureBinary({ log: () => {} });
+      const again = await ensureBinary({ log: () => {}, platformBinary: () => null });
       assert.equal(again, path);
       assert.equal(server.stats.asset, firstAssetRequests, "second call must reuse the cache");
     });
@@ -153,7 +153,7 @@ test("checksum mismatch fails and leaves no cached binary", async () => {
   process.env.AITI_DESKTOP_WIDGET_RELEASE_BASE = `http://127.0.0.1:${server.port}/aiti-desktop-widget-v${VERSION}`;
   try {
     await withCache(async () => {
-      await assert.rejects(() => ensureBinary({ log: () => {} }), /checksum|verif|mismatch/i);
+      await assert.rejects(() => ensureBinary({ log: () => {}, platformBinary: () => null }), /checksum|verif|mismatch/i);
       const { binaryPath } = await import("../index.mjs");
       assert.equal(existsSync(binaryPath()), false);
     });

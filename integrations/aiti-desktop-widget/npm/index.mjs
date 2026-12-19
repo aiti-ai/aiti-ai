@@ -221,7 +221,7 @@ async function renameWithRetry(from, to) {
  * Ensure the platform binary is present and return its path.
  * Downloads once per version/platform; AITI_DESKTOP_WIDGET_BIN bypasses the cache.
  */
-export async function ensureBinary({ force = false, log = (message) => process.stderr.write(`${message}\n`) } = {}) {
+export async function ensureBinary({ force = false, log = (message) => process.stderr.write(`${message}\n`), platformBinary = binaryFromPackage } = {}) {
   const override = String(process.env.AITI_DESKTOP_WIDGET_BIN || "").trim();
   if (override) {
     if (!existsSync(override)) throw new Error(`AITI_DESKTOP_WIDGET_BIN does not exist: ${override}`);
@@ -229,7 +229,7 @@ export async function ensureBinary({ force = false, log = (message) => process.s
   }
 
   // The platform package (optional dependency) ships the binary — no download.
-  const fromPackage = binaryFromPackage();
+  const fromPackage = platformBinary();
   if (fromPackage) {
     if (process.platform !== "win32") {
       try {
