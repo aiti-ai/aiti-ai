@@ -252,6 +252,9 @@ if (!POSTPROCESS_ONLY) {
     // webpack alias，缺了全局 @/ import 全部 Module not found）。NODE_ENV=production 的
     // 环境里 npm 默认 omit dev，显式声明免疫；npm pack 的 files 白名单不收 devDeps，无泄漏。
     run("npm install --include=dev --no-audit --no-fund --loglevel=error" + (REGISTRY ? ` --registry ${REGISTRY}` : ""), stage, "npm install（主包依赖）");
+    // npm install drops the @aiti-ai/ext-shared link (it is not a package.json dependency);
+    // the build resolves it to the in-tree extensions/_shared source. Same step as the Dockerfile.
+    run("node scripts/link-shared-deps.mjs", stage, "link shared deps");
     run("npm run build", stage, "next build（.next）");
     const extRoot = join(stage, "extensions");
     const exts = readdirSync(extRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
