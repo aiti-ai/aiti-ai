@@ -141,6 +141,8 @@ interface Props {
   onAttentionNeeded?: (request: BlockingExtensionUiRequest) => void;
   onSessionCreated?: (session: SessionInfo, sourceDraftKey: string) => void;
   onSessionForked?: (newSessionId: string, session?: SessionInfo) => void;
+  /** A fork's first message named it in the background: refresh the list and the open chat's title. */
+  onForkInputNamed?: (sessionId: string, title: string) => void;
   /** "Edit from here" on forkRebindHandoff backends (pi spawn): switch the shell to the branched child session and auto-send there. */
   onEditFromHereHandoff?: (handoff: { sessionId: string; message: string; images?: AttachedImage[] }) => void;
   /**
@@ -401,7 +403,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -642,7 +644,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
-    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), onNewSessionDelayedScheduled: (info) => setDelayedSendScheduled(info), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
+    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), onNewSessionDelayedScheduled: (info) => setDelayedSendScheduled(info), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen,
     onOpenSettings, t,
     // The five granular reports ride through toolbarReports: each shim fills the

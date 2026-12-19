@@ -67,3 +67,25 @@ export function canForkSessionInComposer(subject: ComposerForkSubject): boolean 
   if (agent !== undefined && !PI_FILE_AGENTS.has(agent)) return false;
   return true;
 }
+
+/** The bits of a session the first-input naming decision reads (SessionInfo). */
+export interface ForkInputNameSubject {
+  /** Set on a fork, and on a subagent or side chat's parent link. */
+  parentSessionId?: string;
+  relationKind?: "fork" | "subagent" | "side";
+}
+
+/**
+ * Whether the message about to be sent may name its fork (POST auto-name
+ * `latest-input`): the session is a fork, and the text is something a title can
+ * describe (not empty, not a `/` command or `!` shell line). Whether the name is
+ * still a placeholder is the server's call (forkPlaceholder(): a fork's name,
+ * inherited or suffixed, vs the user's own rename), so a renamed fork just gets
+ * one no-op request. The caller remembers the attempt per session per page.
+ */
+export function shouldNameForkFromInput(subject: ForkInputNameSubject | null | undefined, text: string): boolean {
+  if (!subject?.parentSessionId) return false;
+  if (subject.relationKind === "subagent" || subject.relationKind === "side") return false;
+  const trimmed = text.trim();
+  return !!trimmed && !trimmed.startsWith("/") && !trimmed.startsWith("!");
+}
