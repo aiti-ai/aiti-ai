@@ -294,11 +294,15 @@
     var isOpen = function () { return false; };
     var onActivate = null;
     function emit(ev, data) { subs.slice().forEach(function (cb) { try { cb(ev, data); } catch (e) {} }); }
-    /** Tab-title badge: keeps a numeric prefix on top of whatever title the host has. */
+    /** Tab-title badge: keeps a numeric prefix on top of whatever title the host has.
+     *  Best-effort only: the host owns the title and may overwrite it right after
+     *  (an observer that fought back starved the renderer), so the durable state
+     *  is the persisted unread count + the toolbar dot, not the title. */
     function syncTitle() {
       try {
         var base0 = String(global.document.title || '').replace(/^\(\d+\)\s*/, '');
-        global.document.title = unread > 0 ? '(' + unread + ') ' + base0 : base0;
+        var desired = unread > 0 ? '(' + unread + ') ' + base0 : base0;
+        if (String(global.document.title) !== desired) global.document.title = desired;
       } catch (e) {}
     }
     function setUnread(n) {
