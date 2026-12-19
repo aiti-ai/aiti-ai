@@ -92,8 +92,8 @@ fn existing_file(base: &Path, value: &str, label: &str) -> Result<PathBuf, Strin
     } else {
         base.join(raw)
     };
-    let canonical = std::fs::canonicalize(&path)
-        .map_err(|e| format!("{label} {raw:?} cannot be opened: {e}"))?;
+    let canonical = plain_path(std::fs::canonicalize(&path)
+        .map_err(|e| format!("{label} {raw:?} cannot be opened: {e}"))?);
     if !canonical.is_file() {
         return Err(format!("{label} {raw:?} is not a file"));
     }
@@ -144,6 +144,21 @@ pub fn parse(text: &str, path: &Path) -> Result<ResolvedApp, String> {
 }
 
 /// Load `app.json` from disk.
+/// canonicalize() without the `\\?\` verbatim prefix. Rust's canonicalize
+/// returns extended-length paths on Windows; Node.js (24.x) fails to resolve
+/// such a path as its main script (realpathSync: EISDIR on "C:"), so paths
+/// handed to child processes go through here.
+pub fn plain_path(path: std::path::PathBuf) -> std::path::PathBuf {
+    let text = path.as_os_str().to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{}", rest));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return std::path::PathBuf::from(rest.to_string());
+    }
+    path
+}
+
 pub fn load(path: &str) -> Result<ResolvedApp, String> {
     let p =
         std::fs::canonicalize(path).map_err(|e| format!("cannot open app.json {path:?}: {e}"))?;
@@ -194,7 +209,7 @@ mod tests {
         t.write("fallback.html", "<html></html>");
         let path = t.write("app.json", &manifest("bin/pi-web-desktop.mjs", ""));
         let app = load(path.to_str().unwrap()).unwrap();
-        assert_eq!(app.entry, std::fs::canonicalize(entry).unwrap());
+        assert_eq!(app.entry, plain_path(std::fs::canonicalize(entry).unwrap()));
         assert_eq!(app.manifest.launcher.args, vec!["--home".to_string()]);
         assert!(app.fallback.is_some());
         assert_eq!(app.manifest.window.unwrap().width, Some(1100.0));
