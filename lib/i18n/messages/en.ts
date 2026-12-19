@@ -1274,6 +1274,7 @@ export const enMessages = {
   // ── Mobile "WeChat-style" composer (docs/pi-web-mobile-input-wechat-plan.md v3; v4 §19) ──
   "chat.info": "Info",
   "chat.plusPanel": "More",
+  "chat.extMore": "More extensions",
   "chat.camera": "Camera",
   "chat.attachUploaded": "Saved {count} attachment(s) to .pi-attachments/ (hidden from git)",
   "chat.attachAlreadyExists": "Already in the attachments directory and not replaced; the mention points to the existing file: {names}",

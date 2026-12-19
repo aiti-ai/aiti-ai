@@ -4584,6 +4584,129 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setToolDropdownOpen(false);
   }, [isStreaming]);
 
+  // ── composerTools slot narrow-window overflow (per-item) ──
+  // The control row's flex children keep their natural width (no shrinking),
+  // so a narrow window shows up as the row overflowing (scrollWidth >
+  // clientWidth). The composer column itself is width-capped
+  // (--chat-content-max-width, 820px), so "make the window big enough" does
+  // not always widen the row — an all-or-nothing fold could therefore never
+  // unfold again. Instead the check hides ONE extension item at a time from
+  // the tail until the row fits, and reveals hidden items one by one whenever
+  // the freed spacer covers the next one's width (+8px hysteresis, so dragging
+  // at the exact boundary cannot flicker). The vertical "⋮ more" button
+  // (second from the right, just left of the minimize BottomModeBar) appears
+  // only while items are hidden and its popup lists exactly those items (the
+  // inline-visible ones are mirrored away). React never unmounts items —
+  // their state and subscriptions survive a hide/show cycle. ResizeObserver
+  // drives everything (no timers): any size change of the row / its arms /
+  // the slot wrapper re-runs the check, which iterates to a stable split.
+  const [extHiddenCount, setExtHiddenCount] = useState(0);
+  const [extMoreOpen, setExtMoreOpen] = useState(false);
+  const extHiddenCountRef = useRef(0);
+  const extItemWidthsRef = useRef(new WeakMap<HTMLElement, number>());
+  const controlsRowRef = useRef<HTMLDivElement | null>(null);
+  const controlsLeftRef = useRef<HTMLDivElement | null>(null);
+  const controlsSpacerRef = useRef<HTMLDivElement | null>(null);
+  const controlsRightRef = useRef<HTMLDivElement | null>(null);
+  const extToolsWrapRef = useRef<HTMLDivElement | null>(null);
+  const extMoreRef = useRef<HTMLDivElement | null>(null);
+  const extPopupListRef = useRef<HTMLDivElement | null>(null);
+  const extFoldRoRef = useRef<ResizeObserver | null>(null);
+  const checkExtFold = useCallback(() => {
+    const row = controlsRowRef.current;
+    const wrap = extToolsWrapRef.current;
+    if (!row || !wrap) return;
+    const kids = Array.from(wrap.children) as HTMLElement[];
+    if (kids.length === 0) {
+      if (extHiddenCountRef.current !== 0) {
+        extHiddenCountRef.current = 0;
+        setExtHiddenCount(0);
+        setExtMoreOpen(false);
+      }
+      return;
+    }
+    const widths = extItemWidthsRef.current;
+    const GAP = 2;   // wrapper gap between items
+    const SLACK = 2; // hysteresis: guards the show branch against sub-pixel scrollWidth rounding — an item is only revealed with this much spare room left, so a reveal can never land in overflow and oscillate
+    // Hidden children report width 0, so remember the last measured width of each.
+    for (const el of kids) {
+      const w = el.offsetWidth;
+      if (w > 0) widths.set(el, w);
+    }
+    const widthOf = (el: HTMLElement) => widths.get(el) ?? el.offsetWidth;
+    // Skip zero-width children (hidden file inputs, empty spans — some
+    // extensions mount them): they must never be revealed (revealing a
+    // zero-width item that turns out to occupy space would make the
+    // hide/show check oscillate) and never count as "folded".
+    const items = kids.filter((el) => el.style.display !== "none" || widthOf(el) > 0);
+    // Iterate to a stable split (each pass hides or shows exactly one item).
+    for (let guard = items.length + 1; guard > 0; guard--) {
+      if (row.scrollWidth > row.clientWidth) {
+        const lastVisible = [...items].reverse().find((el) => el.style.display !== "none");
+        if (!lastVisible) break; // core controls alone overflow — nothing left to give
+        lastVisible.style.display = "none";
+        continue;
+      }
+      const spacer = controlsSpacerRef.current;
+      const firstHidden = items.find((el) => el.style.display === "none");
+      if (!spacer || !firstHidden) break; // nothing hidden (or no spacer yet): done
+      const nextW = widthOf(firstHidden);
+      if (nextW > 0 && spacer.offsetWidth >= nextW + GAP + SLACK) {
+        firstHidden.style.display = "";
+        continue;
+      }
+      break;
+    }
+    const hidden = items.filter((el) => el.style.display === "none").length;
+    if (hidden !== extHiddenCountRef.current) {
+      extHiddenCountRef.current = hidden;
+      setExtHiddenCount(hidden);
+      if (hidden === 0) setExtMoreOpen(false);
+    }
+  }, []);
+  const ensureExtFoldObserver = useCallback(() => {
+    if (typeof ResizeObserver === "undefined") { checkExtFold(); return; }
+    if (!extFoldRoRef.current) extFoldRoRef.current = new ResizeObserver(() => checkExtFold());
+    const ro = extFoldRoRef.current;
+    ro.disconnect();
+    for (const el of [controlsRowRef.current, controlsLeftRef.current, controlsSpacerRef.current, controlsRightRef.current, extToolsWrapRef.current]) {
+      if (el) ro.observe(el);
+    }
+    checkExtFold();
+  }, [checkExtFold]);
+  // Callback refs (not plain refs): the row unmounts/remounts with bottom mode
+  // and mobile flips, so the observer must re-attach to each new element.
+  const attachControlsRow = useCallback((el: HTMLDivElement | null) => { controlsRowRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
+  const attachControlsLeft = useCallback((el: HTMLDivElement | null) => { controlsLeftRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
+  const attachControlsSpacer = useCallback((el: HTMLDivElement | null) => { controlsSpacerRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
+  const attachControlsRight = useCallback((el: HTMLDivElement | null) => { controlsRightRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
+  const attachExtToolsWrap = useCallback((el: HTMLDivElement | null) => { extToolsWrapRef.current = el; if (el) ensureExtFoldObserver(); }, [ensureExtFoldObserver]);
+  // The ⋮ popup lists exactly the inline-hidden items: both ExtSlot instances
+  // render the same registration order, so children map 1:1 by index. Runs
+  // pre-paint (layout effect) and re-syncs while open when the split shifts
+  // (window resized with the popup up).
+  useLayoutEffect(() => {
+    const popup = extPopupListRef.current;
+    if (!popup) return;
+    const inlineKids = extToolsWrapRef.current ? Array.from(extToolsWrapRef.current.children) : [];
+    Array.from(popup.children).forEach((el, i) => {
+      const twin = inlineKids[i];
+      (el as HTMLElement).style.display = twin instanceof HTMLElement && twin.style.display === "none" ? "" : "none";
+    });
+  }, [extMoreOpen, extHiddenCount]);
+  // The ⋮ popup closes on any outside mousedown (same pattern as the thinking /
+  // tool-preset dropdowns; the trigger button lives inside extMoreRef so its
+  // own toggle click is not swallowed).
+  useEffect(() => {
+    if (!extMoreOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (extMoreRef.current && !extMoreRef.current.contains(e.target as Node)) setExtMoreOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [extMoreOpen]);
+  useEffect(() => () => { extFoldRoRef.current?.disconnect(); }, []);
+
   // Upstream #1131: set in the commit that swaps Stop for Compact, before any
   // click can reach it — a second click of a double click on Stop must not land
   // on Compact and wipe the session context.
@@ -6185,7 +6308,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
             BottomModeBar merges into the input row's top-edge notch) — the input row
             becomes the mobile bottom-most persistent element. */}
         {!compact && !isMobile && effectiveBottomMode !== "minimal" && (
-        <div className="chat-input-controls" style={{
+        <div className="chat-input-controls" ref={attachControlsRow} style={{
           marginTop: 8,
           // Above the dormant-session veil (zIndex 40): opening a control here is
           // UI/server work, not agent work, so a cold session must not be woken just
@@ -6201,7 +6324,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }}>
 
           {/* LEFT: attach + model selector (idle) or steer/followup toggle (streaming) */}
-          <div style={{ flex: isMobile ? "1 1 auto" : "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
+          <div ref={attachControlsLeft} style={{ flex: isMobile ? "1 1 auto" : "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
             <button
               onClick={() => anyFileInputRef.current?.click()}
               title={t("chat.attachFile")}
@@ -6305,10 +6428,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
           </div>
 
           {/* spacer */}
-          {!isMobile && <div style={{ flex: 1 }} />}
+          {!isMobile && <div ref={attachControlsSpacer} style={{ flex: 1 }} />}
 
           {/* RIGHT: thinking + tools preset + compact + sound (idle) | Stop + sound (streaming) */}
-          <div style={{
+          <div ref={attachControlsRight} style={{
             flex: "0 0 auto",
             display: "flex",
             alignItems: "center",
@@ -6650,13 +6773,72 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 entry); streaming lets plan chips etc. refresh end-of-turn state.
                 Callbacks are service-backed (pi-web.composer: queueActions/
                 openSessionInfo), so extra carries data only */}
-            <ExtSlot name="composerTools" extra={{
-              sessionId, cwd, streaming: isStreaming,
-              // Context-meter extension seam: context ratio bar + compaction tri-state + session-panel entry
-              context: extSeamContext,
-              compact: extSeamCompact,
-            }} />
+            {/* Inline extension row: items that no longer fit get display:none
+                one by one (the fold check above) — React never unmounts them,
+                so item state and subscriptions survive. display:flex + gap
+                mirrors the host row's spacing. */}
+            <div ref={attachExtToolsWrap} data-ext-tools-wrap="1" style={{ display: "flex", alignItems: "center", gap: 2 }}>
+              <ExtSlot name="composerTools" extra={{
+                sessionId, cwd, streaming: isStreaming,
+                // Context-meter extension seam: context ratio bar + compaction tri-state + session-panel entry
+                context: extSeamContext,
+                compact: extSeamCompact,
+              }} />
             </div>
+            </div>
+            {/* Narrow-window overflow: vertical "⋮ more" (second from the right —
+                just left of the minimize bar), shown only while items are hidden;
+                its popup lists exactly those items. data-input-overlay keeps it
+                off the fold-gesture surface; outside mousedown closes it. */}
+            {extHiddenCount > 0 && (
+              <div ref={extMoreRef} data-input-overlay="1" style={{ position: "relative", flexShrink: 0, display: "flex" }}>
+                <button
+                  type="button"
+                  onClick={() => setExtMoreOpen((v) => !v)}
+                  title={t("chat.extMore")}
+                  aria-label={t("chat.extMore")}
+                  aria-expanded={extMoreOpen}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: controlSize, height: controlSize, padding: 0,
+                    background: extMoreOpen ? "var(--bg-hover)" : "none",
+                    border: "none", borderRadius: 9,
+                    color: "var(--text-muted)",
+                    cursor: "pointer",
+                    transition: "background 0.12s, color 0.12s",
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = extMoreOpen ? "var(--bg-hover)" : "none"; e.currentTarget.style.color = "var(--text-muted)"; }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <circle cx="12" cy="5" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="12" cy="19" r="2" />
+                  </svg>
+                </button>
+                {extMoreOpen && (
+                  <div
+                    data-input-overlay="1"
+                    aria-label={t("chat.extMore")}
+                    className="motion-open-up"
+                    style={{
+                      position: "absolute", bottom: "calc(100% + 6px)", right: 0, zIndex: 100,
+                      background: "var(--bg)", border: "1px solid var(--border)",
+                      borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
+                      padding: 6,
+                      maxWidth: "min(320px, calc(100vw - 32px))",
+                      maxHeight: "min(420px, 60vh)", overflowY: "auto",
+                    }}
+                  >
+                    <div ref={extPopupListRef} data-ext-tools-popup="1" style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 2 }}>
+                      <ExtSlot name="composerTools" extra={{
+                        sessionId, cwd, streaming: isStreaming,
+                        context: extSeamContext,
+                        compact: extSeamCompact,
+                      }} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {/* Desktop cycle: click walks the bottom
                 modes (full → queueHidden → minimal → full, queueHidden skipped
                 when the queue is empty). Collapsing the queue rows themselves

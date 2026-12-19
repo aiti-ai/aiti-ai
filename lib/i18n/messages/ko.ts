@@ -1270,6 +1270,7 @@ export const koLocale: LocalePlugin = {
     "chat.refreshingModels": "Refreshing…",
     "chat.info": "Info",
     "chat.plusPanel": "More",
+    "chat.extMore": "확장 더 보기",
     "chat.camera": "Camera",
     "chat.attachUploaded": "Saved {count} attachment(s) to .pi-attachments/ (hidden from git)",
     "chat.attachAlreadyExists": "Already in the attachments directory and not replaced; the mention points to the existing file: {names}",
