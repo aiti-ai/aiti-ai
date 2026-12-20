@@ -262,7 +262,8 @@ test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + bui
   assert.deepEqual(refreshed.models["bigmodel"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash", "GLM-5-Turbo"]);
   assert.equal(refreshed.models["moonshot-kimi"], undefined, "vendors without a zcode channel are not mapped");
 
-  // stale 5.3-era registry + fresh refreshed copy -> the catalog mirrors the refreshed table (GLM-5.4 listed)
+  // stale 5.3-era registry + fresh refreshed copy -> mirror the desktop per channel kind:
+  // coding-plan renders the refreshed template (GLM-5.4 appears), base keeps the user's enabled set (2026-12-20 correction)
   mkdirSync(join(home, "v2"), { recursive: true });
   writeFileSync(join(home, "v2", "config.json"), JSON.stringify({
     provider: {
@@ -275,9 +276,18 @@ test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + bui
   }));
   core.resetZcodeCatalogCacheForTests();
   const refs = core.buildZcodeCatalogRefs();
-  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.4" && m.label === "GLM-5.4 (bigmodel)"), "refreshed catalog beats the stale registry");
-  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel lists GLM-5.4 too");
-  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5.1"), "refreshed table replaces (not unions) the stale registry/seed: ids absent from the refreshed copy stay absent");
+  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel mirrors the refreshed template (GLM-5.4 appears despite the stale registry)");
+  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5.4"), "base channel mirrors the registry enabled set — vendor tiers the user never enabled stay hidden");
+  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.3") && refs.some((m) => m.id === "bigmodel/GLM-5.3-Flash"), "base channel keeps the registry models");
+  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5-Turbo") && !refs.some((m) => m.id === "bigmodel/GLM-5.1"), "neither the refreshed standard table nor the seed leaks into a registry-covered base channel");
+
+  // headless machine (registry present but empty, e.g. win24): the refreshed standard table fills the base channel
+  core.resetZcodeCatalogCacheForTests();
+  writeFileSync(join(home, "v2", "config.json"), JSON.stringify({ provider: {} }));
+  core.resetZcodeCatalogCacheForTests();
+  const refsHeadless = core.buildZcodeCatalogRefs();
+  assert.ok(refsHeadless.some((m) => m.id === "bigmodel/GLM-5.4"), "no desktop registry -> refreshed standard table fills the base channel");
+  assert.ok(refsHeadless.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel still mirrors the refreshed template");
 
   // refreshed copy absent -> registry behavior unchanged
   rmSync(join(home, "v2", "runtime"), { recursive: true, force: true });

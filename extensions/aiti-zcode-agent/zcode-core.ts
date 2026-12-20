@@ -903,18 +903,28 @@ export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
         continue;
       }
     }
-    // Model table priority: desktop-refreshed remote catalog > v2/config.json registry > static seed.
-    // The desktop downloads the current builtin catalog from the CDN into v2/runtime/provider/<plat>/<ver>/endpoint-<hash>/
-    // (zcode-builtin-refresh.json releaseUrl lease) and never rewrites v2/config.json on catalog refreshes
-    // (field evidence 2026-12-20: rev 52 with GLM-5.4 in the 4.0.0 dir while the registry still held the 5.3-era table),
-    // so the refreshed copy is what the desktop picker actually shows — mirror it first.
+    // Model table per channel kind (desktop mirroring; corrected 2026-12-20 after the refreshed-table roll-out
+    // listed vendor tiers the user never enabled — user feedback: "way too many, disabled ones showed up too"):
+    // - coding-plan channels: the desktop picker renders the refreshed template verbatim (the BigModel personal
+    //   plan provider showed exactly the 3 refreshed ids while v2/config.json still held the older 2) → refreshed > registry > seed;
+    // - base channels: the desktop shows the user's ENABLED set (the v2/config.json models map) — the refreshed
+    //   *-standard-api table is the vendor's full offering and would surface retired/disabled tiers
+    //   (GLM-4.5-Air / charglm / emohaa …) → registry > refreshed > seed (refreshed only fills headless
+    //   machines with no desktop registry at all, e.g. win24).
     const refreshedModels = readRefreshedCatalogModels().models[channel];
     const regModels = registry.get(channel)?.models ?? [];
-    const models = refreshedModels && refreshedModels.length > 0
-      ? refreshedModels
-      : regModels.length > 0
+    const seedModels = ZCODE_MODEL_REFS.filter((m) => m.id.split("/")[0] === channel).map((m) => m.id.split("/")[1]);
+    const models = channel.endsWith("-coding-plan")
+      ? (refreshedModels && refreshedModels.length > 0
+        ? refreshedModels
+        : regModels.length > 0
+          ? regModels
+          : seedModels)
+      : (regModels.length > 0
         ? regModels
-        : ZCODE_MODEL_REFS.filter((m) => m.id.split("/")[0] === channel).map((m) => m.id.split("/")[1]);
+        : refreshedModels && refreshedModels.length > 0
+          ? refreshedModels
+          : seedModels);
     for (const modelId of models) {
       // Label = the zcode channel id verbatim (builtin: namespace prefix stripped by convention); zero normalization, zero invented terms;
       // start-plan channels get a "not yet supported" hint appended (not driveable, see the isStartPlanChannel comment).
