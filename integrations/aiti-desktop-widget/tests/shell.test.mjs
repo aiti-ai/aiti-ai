@@ -277,7 +277,7 @@ function startCapabilityServer() {
     var a = document.getElementById('__aiti_launcher_home');
     if (a || ++tries > 60) {
       clearInterval(timer);
-      fetch('/report?payload=' + encodeURIComponent(JSON.stringify({ home: a ? a.getAttribute('href') : null, text: a ? a.textContent : null }))).catch(function () {});
+      fetch('/report?payload=' + encodeURIComponent(JSON.stringify({ tag: a ? a.tagName : null, label: a ? (a.getAttribute('aria-label') || a.title || null) : null, text: a ? a.textContent : null }))).catch(function () {});
     }
   }, 100);
 })();
@@ -579,7 +579,7 @@ test("--app with a broken app.json explains itself in the fallback page", { skip
   }
 });
 
-test("--app injects a back-to-launcher link into the instance page", { skip: guiSkip }, async (t) => {
+test("--app injects a back-to-launcher pill into the instance page", { skip: guiSkip }, async (t) => {
   const page = await startCapabilityServer();
   t.after(() => page.close());
   const dir = appFixture(page, {
@@ -591,8 +591,11 @@ test("--app injects a back-to-launcher link into the instance page", { skip: gui
   try {
     await widget.wait((event) => event.t === "home-button", "home-button event");
     const report = await page.nextReport();
-    assert.equal(report.home, `http://127.0.0.1:${page.port}/home.html`, "the link goes back to the launcher URL");
-    assert.match(report.text, /启动器/);
+    // The affordance is a draggable icon pill (navigates on click, address kept in the script),
+    // not an <a href>: assert the current contract.
+    assert.equal(report.tag, "BUTTON", "the back-to-launcher pill was injected");
+    assert.ok(report.label, "the pill carries a localized label");
+    assert.equal(report.text, "⌂");
   } finally {
     await widget.close();
   }
