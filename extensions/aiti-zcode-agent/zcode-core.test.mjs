@@ -296,23 +296,30 @@ test("桌面刷新副本: enabled 过滤 + 模板→通道映射 + buildZcodeCat
   assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel mirrors the enabled-filtered refreshed template");
   const planIds = refs.filter((m) => m.id.startsWith("bigmodel-coding-plan/")).map((m) => m.id);
   assert.ok(planIds.indexOf("bigmodel-coding-plan/GLM-Custom") > planIds.indexOf("bigmodel-coding-plan/GLM-5.3-Flash"), "registry ids absent from the template are appended after builtin (personal additions)");
-  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.4"), "base channel = builtin enabled set (GLM-5.4 shows even though the stale registry lacks it — the desktop enables it via builtin rules)");
-  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5-Turbo") && !refs.some((m) => m.id === "bigmodel/GLM-4.5-Air") && !refs.some((m) => m.id === "bigmodel/GLM-5.1"), "disabled vendor tiers (rule enabled:false) and never-listed ids stay hidden — the too-many-entries complaint");
+  assert.ok(!refs.some((m) => /^bigmodel\//.test(m.id)) && !refs.some((m) => /^zai\//.test(m.id)), "base channels are never listed — the desktop's builtin lineup is account providers only (user: the bigmodel rows were never enabled)");
+  assert.ok(!refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5-Turbo") && !refs.some((m) => m.id === "bigmodel/GLM-4.5-Air"), "disabled vendor tiers stay hidden");
 
-  // headless machine (registry present but empty, e.g. win24): the enabled-filtered refreshed table fills the base channel
+  // registry emptied (fresh-desktop shape): the refreshed coding-plan channel is still listed; other families
+  // stay gated by the plan cache (zai has no available plan here), and base channels stay gone
   core.resetZcodeCatalogCacheForTests();
   writeFileSync(join(home, "v2", "config.json"), JSON.stringify({ provider: {} }));
   core.resetZcodeCatalogCacheForTests();
   const refsHeadless = core.buildZcodeCatalogRefs();
-  assert.ok(refsHeadless.some((m) => m.id === "bigmodel/GLM-5.4"), "no desktop registry -> refreshed enabled table fills the base channel");
-  assert.ok(!refsHeadless.some((m) => m.id === "bigmodel/GLM-5-Turbo"), "headless base channel still respects the enabled filter");
-  assert.ok(refsHeadless.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel still mirrors the refreshed template");
+  assert.ok(refsHeadless.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "registry emptied -> refreshed coding-plan channel still listed");
+  assert.ok(!refsHeadless.some((m) => m.id.startsWith("zai-coding-plan/")), "zai family without an available plan stays gated");
+  assert.ok(!refsHeadless.some((m) => /^bigmodel\//.test(m.id)) && !refsHeadless.some((m) => /^zai\//.test(m.id)), "base channels stay gone on registry-emptied machines too");
 
-  // refreshed copy absent -> registry behavior unchanged
+  // refreshed copy absent -> registry plan-channel behavior unchanged (base entries ignored)
+  writeFileSync(join(home, "v2", "config.json"), JSON.stringify({
+    provider: {
+      "builtin:bigmodel": { name: "Bigmodel - API Key", models: { "GLM-5.3": {}, "GLM-5.3-Flash": {} } },
+      "builtin:bigmodel-coding-plan": { name: "BigModel - Coding Plan", models: { "GLM-5.3": {}, "GLM-5.3-Flash": {} } },
+    },
+  }));
   rmSync(join(home, "v2", "runtime"), { recursive: true, force: true });
   core.resetZcodeCatalogCacheForTests();
   const refsFallback = core.buildZcodeCatalogRefs();
-  assert.ok(refsFallback.some((m) => m.id === "bigmodel/GLM-5.3") && !refsFallback.some((m) => m.id === "bigmodel/GLM-5.4"), "no refreshed copy -> registry table as before");
+  assert.ok(refsFallback.some((m) => m.id === "bigmodel-coding-plan/GLM-5.3") && !refsFallback.some((m) => /^bigmodel\//.test(m.id)), "no refreshed copy -> registry plan-channel models as before, base rows still absent");
 
   rmSync(join(home, "v2"), { recursive: true, force: true });
   process.env.AITI_ZCODE_HOME = prevHome;
@@ -869,33 +876,26 @@ test("动态目录: 注册表+套餐缓存（桌面端同款数据源）→ buil
 
   // catalog (no longer excluded as of 2026-09-15): start-plan with desktop-verified available -> listed as usual, label carries a "not yet supported" hint;
   // not entitled (unavailable) or no registry models -> not listed (zai-start-plan's model table is empty -> no entry).
+  // Base channels (bigmodel/zai) are no longer synthesized: the desktop's builtin lineup is account (plan) providers
+  // only (2026-12-20, verified against the 4.2.1 bundle) — registry base entries stay parseable but create no rows.
   const refs = core.buildZcodeCatalogRefs();
   assert.ok(refs.some((m) => m.id === "bigmodel-start-plan/GLM-5.3-Flash" && m.label.includes("desktop only")), "start-plan available -> listed as usual with the 'not yet supported' hint");
   assert.ok(!refs.some((m) => m.id.startsWith("zai-start-plan/")), "zai-start-plan not entitled / no models -> not listed");
+  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.3" && m.label === "GLM-5.3 (bigmodel-coding-plan)"), "coding-plan channel listed from the registry (no refreshed copy on this machine)");
+  assert.ok(!refs.some((m) => /^bigmodel\//.test(m.id)) && !refs.some((m) => /^zai\//.test(m.id)), "base channels are never listed: the desktop has no builtin API-key provider (2026-12-20)");
 
-  // no registry (headless legacy machines) -> fall back to the fixed wording
+  // no refreshed copy + registry emptied: plan channels without models simply produce no rows
   core.resetZcodeCatalogCacheForTests();
   writeFileSync(join(home, "v2", "config.json"), JSON.stringify({ provider: {} }));
   core.resetZcodeCatalogCacheForTests();
   const fallbackRefs = core.buildZcodeCatalogRefs();
-  assert.ok(fallbackRefs.some((m) => m.label.endsWith("(bigmodel)")), "registry missing -> seed channels, label still the raw channel id");
+  assert.ok(!fallbackRefs.some((m) => /^bigmodel\//.test(m.id)) && !fallbackRefs.some((m) => /^zai\//.test(m.id)), "registry missing -> no synthesized base channels (old seed tiers are gone)");
   core.resetZcodeCatalogCacheForTests();
   assert.ok(!refs.some((m) => m.id.startsWith("zai")), "family without entitlement (zai has no available plan) -> not shown");
-  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5-Turbo"), "registry is authoritative: channels present in the registry no longer merge retired seed tiers");
-  // channels displayed independently (zero normalization): base / coding-plan each get entries, label = raw channel id (start-plan with the hint)
-  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.3" && m.label === "GLM-5.3 (bigmodel)"), "base channel: label = raw channel id");
-  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.3" && m.label === "GLM-5.3 (bigmodel-coding-plan)"), "coding-plan channel listed independently");
-  const codingRef = refs.find((m) => m.id === "bigmodel/GLM-5.3");
-  assert.ok(codingRef, "base channel includes registry models");
   assert.ok(new Set(refs.map((m) => m.id)).size === refs.length, "catalog has no duplicate refs");
 
-  // seed fallback: when the registry lacks a channel's models, merge in the static seed (headless legacy machines)
-  core.resetZcodeCatalogCacheForTests();
-  writeFileSync(join(home, "v2", "config.json"), JSON.stringify({
-    provider: { "builtin:bigmodel": { name: "Bigmodel - API Key", models: {} } },
-  }));
-  const refsSeed = core.buildZcodeCatalogRefs();
-  assert.ok(refsSeed.some((m) => m.id === "bigmodel/GLM-5-Turbo"), "registry has no models -> static seed merged as fallback");
+  // old refs stay parseable even though base channels are no longer listed (knownChannels keeps the base ids)
+  assert.ok(core.parseModelRef("bigmodel/GLM-5.3"), "base channel refs remain parseable for old saved sessions");
 
   // restore the full registry (for the ref-parsing/baseUrlFor asserts below)
   core.resetZcodeCatalogCacheForTests();
@@ -948,7 +948,7 @@ test("通道级可用收紧（2026-09-15）：套餐通道自身 unavailable →
   const refs = core.buildZcodeCatalogRefs();
   assert.ok(!refs.some((m) => m.id.startsWith("zai-coding-plan/")), "coding-plan channel itself unavailable -> not listed (family-level pass-through would seed a dead channel that 1113s the moment it is selected)");
   assert.ok(!refs.some((m) => m.id.startsWith("zai-start-plan/")), "start-plan registry has no models (empty models) -> no entry");
-  assert.ok(refs.some((m) => m.id === "zai/GLM-5.3"), "base channel (absent from the plan cache) keeps the family gate: family has an available plan -> still listed");
+  assert.ok(!refs.some((m) => /^zai\//.test(m.id)), "base channels are never listed (2026-12-20): the desktop's builtin lineup is account providers only — the registry's base entry creates no rows");
   assert.equal(core.isChannelDriveable("zai-coding-plan"), false);
   assert.equal(core.isChannelDriveable("zai-start-plan"), false);
   assert.equal(core.isChannelDriveable("zai"), true);

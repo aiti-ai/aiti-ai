@@ -883,10 +883,18 @@ function channelRank(channel: string): number {
  * Returns `channel/modelId` refs, driveable channels first, start-plan last.
  */
 export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
+  const refreshed = readRefreshedCatalogModels();
   const registry = new Map(readProviderRegistry().map((p) => [p.channel, p]));
   const planItems = readPlanStatus();
   const available = new Set(planItems.filter((x) => x.status === "available").map((x) => x.channel));
-  const channels = new Set<string>([...Object.keys(PROVIDER_BASE_URL), ...registry.keys(), ...available.keys()]);
+  // The desktop's builtin lineup is ACCOUNT (plan) providers only — the refreshed copy's providerRules define
+  // individual/team coding-plan + start-plan per family, and there is no builtin standard API-key provider
+  // (verified against the 4.2.1 bundle; field feedback 2026-12-20: the user's desktop shows "BigModel" +
+  // "Start Plan" only, so the synthesized base bigmodel/zai channels were entries their account never had —
+  // those rows are gone; a desktop-registered personal API-key provider is a personal provider, and API-key
+  // usage belongs in pi's own provider system). Base channels stay parseable (knownChannels) for old refs.
+  const channels = new Set<string>([...Object.keys(refreshed.models), ...registry.keys(), ...available.keys()]
+    .filter((ch) => ch !== "bigmodel" && ch !== "zai"));
   const out: Array<{ id: string; label: string }> = [];
   for (const channel of [...channels].sort((a, b) => channelRank(a) - channelRank(b) || a.localeCompare(b))) {
     const isStart = isStartPlanChannel(channel);
@@ -907,14 +915,14 @@ export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
     // the model universe is the builtin ids (enabled-filtered from the refreshed copy) followed by personal additions
     // (registry ids that are not builtin — the desktop appends personalModelIds after builtinModelIds under modelOrder).
     // Registry alone covers machines with no refreshed copy; seed covers machines with neither.
-    const refreshedModels = readRefreshedCatalogModels().models[channel];
+    // Plan-channel models: the refreshed copy's enabled list, followed by registry additions (personal models the
+    // desktop registered that the template lacks). No seed here — the seed tiers were base-channel entries, and base
+    // channels are no longer listed (see the channel-set comment above).
+    const refreshedModels = refreshed.models[channel];
     const regModels = registry.get(channel)?.models ?? [];
-    const seedModels = ZCODE_MODEL_REFS.filter((m) => m.id.split("/")[0] === channel).map((m) => m.id.split("/")[1]);
     const models = refreshedModels && refreshedModels.length > 0
       ? [...refreshedModels, ...regModels.filter((m) => !refreshedModels.includes(m))]
-      : regModels.length > 0
-        ? regModels
-        : seedModels;
+      : regModels;
     for (const modelId of models) {
       // Label = the zcode channel id verbatim (builtin: namespace prefix stripped by convention); zero normalization, zero invented terms;
       // start-plan channels get a "not yet supported" hint appended (not driveable, see the isStartPlanChannel comment).
@@ -1870,14 +1878,12 @@ function refreshedProviderConfig(zcodeHomeDir: string, appVersion?: string): str
  * v2/runtime/provider/<plat>/<ver>/endpoint-<hash>/zcode-builtin.json and keeps it current there, while v2/config.json is
  * only rewritten on provider-upsert events (login/settings) — field evidence 2026-12-20: the refreshed copy carried
  * rev 52 with GLM-5.4 while the registry still held the 5.3-era table, and the desktop picker showed exactly the
- * refreshed set. templateRule → channel mapping: access "zhipu-coding-plan-api-key" → <family>-coding-plan,
- * "api-key" → <family>; family = templateId prefix bigmodel/zai (other vendors have no zcode channel).
- *
- * The template ids are FILTERED by the same file's modelConfigRules.templateModelRules enabled flags — mirroring the
- * desktop resolver (ProviderConfigResolver.resolve): a model is only executable when the composed rules yield
- * enabled === true, and the refreshed file itself carries those per-template flags (rev 53: bigmodel-standard-api lists
- * 25 ids but explicitly disables 22 — glm-5.2/glm-5.1/charglm/emohaa … — so the raw template list must never be shown
- * verbatim, field feedback 2026-12-20). A template with no rules of its own keeps its raw ids (pre-rules revisions).
+ * refreshed set. Channel mapping mirrors the desktop's builtin lineup, which is ACCOUNT (plan) providers only:
+ * providerRules account:<family>-{individual,team}-coding-plan → <family>-coding-plan, account:<family>-start-plan →
+ * <family>-start-plan (offpeak-idle / highspeed-card have no legacy zcode channel equivalent and are skipped), each
+ * provider's model list intersected with its builtinProviderModelRules enabled flags — the exact per-plan list the
+ * desktop's own picker offers. Revisions without providerRules fall back to the template mapping (template ids ×
+ * templateModelRules enabled flags; access "zhipu-coding-plan-api-key" → <family>-coding-plan, "api-key" → <family>).
  * Memoized by stat fingerprint like the registry; unreadable/corrupt → { models: {} } (callers fall through).
  */
 let _refreshedCatalogMemo: { fp: string | null; revision: number; models: Record<string, string[]> } | null = null;
@@ -1902,32 +1908,70 @@ export function readRefreshedCatalogModels(): { revision: number; models: Record
       const j = JSON.parse(readFileSync(file, "utf8")) as {
         revision?: unknown;
         config?: {
-          providerConfigRules?: { templateRules?: Array<{ templateId?: unknown; config?: { access?: { type?: unknown }; builtinModelIds?: unknown } }> };
-          modelConfigRules?: { templateModelRules?: Array<{ templateId?: unknown; modelId?: unknown; config?: { enabled?: unknown } }> };
+          providerConfigRules?: {
+            templateRules?: Array<{ templateId?: unknown; config?: { access?: { type?: unknown }; builtinModelIds?: unknown } }>;
+            providerRules?: Array<{ providerId?: unknown; config?: { builtinModelIds?: unknown } }>;
+          };
+          modelConfigRules?: {
+            templateModelRules?: Array<{ templateId?: unknown; modelId?: unknown; config?: { enabled?: unknown } }>;
+            builtinProviderModelRules?: Array<{ providerId?: unknown; modelId?: unknown; config?: { enabled?: unknown } }>;
+          };
         };
       };
-      const enabledByTemplate = new Map<string, Map<string, boolean>>();
-      for (const r of j.config?.modelConfigRules?.templateModelRules ?? []) {
-        const templateId = typeof r.templateId === "string" ? r.templateId : "";
-        const modelId = typeof r.modelId === "string" ? r.modelId : "";
-        if (!templateId || !modelId) continue;
-        let perModel = enabledByTemplate.get(templateId);
-        if (!perModel) enabledByTemplate.set(templateId, (perModel = new Map()));
-        perModel.set(modelId, r.config?.enabled === true);
-      }
       const models: Record<string, string[]> = {};
-      for (const t of j.config?.providerConfigRules?.templateRules ?? []) {
-        const templateId = typeof t.templateId === "string" ? t.templateId : "";
-        const family = templateId.startsWith("bigmodel") ? "bigmodel" : templateId.startsWith("zai") ? "zai" : "";
-        const ids = Array.isArray(t.config?.builtinModelIds) ? t.config!.builtinModelIds!.map(String) : [];
-        if (!family || ids.length === 0) continue;
-        const rules = enabledByTemplate.get(templateId);
-        // Rule-faithful filter: keep an id only when the template's own rule marks it enabled; without any rules the
-        // raw ids are kept (older revisions predate the flags).
-        const filtered = rules ? ids.filter((id) => rules.get(id) === true) : ids;
-        if (filtered.length === 0) continue;
-        const channel = t.config?.access?.type === "zhipu-coding-plan-api-key" ? `${family}-coding-plan` : family;
-        models[channel] = filtered;
+      const providerRules = j.config?.providerConfigRules?.providerRules ?? [];
+      if (providerRules.length > 0) {
+        // Current revisions: the desktop's builtin lineup = ACCOUNT (plan) providers — map each to its pi channel
+        // (individual/team-coding-plan → -coding-plan, start-plan → -start-plan; offpeak-idle / highspeed-card have
+        // no legacy zcode channel equivalent and are skipped) and intersect the provider's model list with its
+        // builtinProviderModelRules enabled flags — the exact list the desktop's own picker offers for that plan.
+        const enabledByProvider = new Map<string, Map<string, boolean>>();
+        for (const r of j.config?.modelConfigRules?.builtinProviderModelRules ?? []) {
+          const providerId = typeof r.providerId === "string" ? r.providerId : "";
+          const modelId = typeof r.modelId === "string" ? r.modelId : "";
+          if (!providerId || !modelId) continue;
+          let perModel = enabledByProvider.get(providerId);
+          if (!perModel) enabledByProvider.set(providerId, (perModel = new Map()));
+          perModel.set(modelId, r.config?.enabled === true);
+        }
+        for (const p of providerRules) {
+          const providerId = typeof p.providerId === "string" ? p.providerId : "";
+          const family = providerId.startsWith("account:bigmodel") ? "bigmodel" : providerId.startsWith("account:zai") ? "zai" : "";
+          const suffix = /(?:individual|team)-coding-plan$/.test(providerId) ? "coding-plan"
+            : /start-plan$/.test(providerId) ? "start-plan"
+            : "";
+          const ids = Array.isArray(p.config?.builtinModelIds) ? p.config!.builtinModelIds!.map(String) : [];
+          if (!family || !suffix || ids.length === 0) continue;
+          const rules = enabledByProvider.get(providerId);
+          const filtered = rules ? ids.filter((id) => rules.get(id) === true) : ids;
+          if (filtered.length === 0) continue;
+          const channel = `${family}-${suffix}`;
+          const merged = models[channel] ?? [];
+          models[channel] = [...merged, ...filtered.filter((id) => !merged.includes(id))];
+        }
+      } else {
+        // Older revisions without providerRules: fall back to the template mapping (template ids × templateModelRules
+        // enabled flags; access "zhipu-coding-plan-api-key" → <family>-coding-plan, "api-key" → <family>).
+        const enabledByTemplate = new Map<string, Map<string, boolean>>();
+        for (const r of j.config?.modelConfigRules?.templateModelRules ?? []) {
+          const templateId = typeof r.templateId === "string" ? r.templateId : "";
+          const modelId = typeof r.modelId === "string" ? r.modelId : "";
+          if (!templateId || !modelId) continue;
+          let perModel = enabledByTemplate.get(templateId);
+          if (!perModel) enabledByTemplate.set(templateId, (perModel = new Map()));
+          perModel.set(modelId, r.config?.enabled === true);
+        }
+        for (const t of j.config?.providerConfigRules?.templateRules ?? []) {
+          const templateId = typeof t.templateId === "string" ? t.templateId : "";
+          const family = templateId.startsWith("bigmodel") ? "bigmodel" : templateId.startsWith("zai") ? "zai" : "";
+          const ids = Array.isArray(t.config?.builtinModelIds) ? t.config!.builtinModelIds!.map(String) : [];
+          if (!family || ids.length === 0) continue;
+          const rules = enabledByTemplate.get(templateId);
+          const filtered = rules ? ids.filter((id) => rules.get(id) === true) : ids;
+          if (filtered.length === 0) continue;
+          const channel = t.config?.access?.type === "zhipu-coding-plan-api-key" ? `${family}-coding-plan` : family;
+          models[channel] = filtered;
+        }
       }
       out = { revision: typeof j.revision === "number" ? j.revision : -1, models };
     } catch { /* corrupt refreshed copy → fall through to the registry */ }
