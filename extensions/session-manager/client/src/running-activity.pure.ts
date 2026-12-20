@@ -142,6 +142,22 @@ export function needsAttention(
   return awaiting.has(String(id));
 }
 
+/**
+ * Verified current session id from a host session snapshot (pi-web.session).
+ * Only an "active" snapshot counts: while resolving, the URL id is unverified.
+ */
+export function currentSessionId(snap: { phase?: string; sessionId?: string | null } | null | undefined): string | null {
+  if (!snap || snap.phase !== "active") return null;
+  return typeof snap.sessionId === "string" && snap.sessionId ? snap.sessionId : null;
+}
+
+/** Whether a row id is the current session (external "pi:" prefix tolerated). */
+export function isCurrentSession(id: string, currentId: string | null | undefined): boolean {
+  if (!currentId) return false;
+  const bare = (v: unknown) => String(v ?? "").replace(/^pi:/, "");
+  return bare(id) === bare(currentId);
+}
+
 /** Attention count over visible running rows (invisible running ids must not inflate it). */
 export function attentionCount(
   running: Iterable<string>,

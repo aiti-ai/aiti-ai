@@ -156,3 +156,21 @@ test("runExtraLine: pending first, then queue, then last input; empty otherwise"
   assert.equal(mod.runExtraLine({ sessionId: "a", stage: "thinking", input: "hello" }), "› hello");
   assert.equal(mod.runExtraLine(undefined), "");
 });
+
+test("currentSessionId: only a verified active snapshot counts", () => {
+  assert.equal(mod.currentSessionId({ phase: "active", sessionId: "abc" }), "abc");
+  assert.equal(mod.currentSessionId({ phase: "resolving", sessionId: "abc" }), null);
+  assert.equal(mod.currentSessionId({ phase: "none", sessionId: null }), null);
+  assert.equal(mod.currentSessionId({ phase: "active", sessionId: "" }), null);
+  assert.equal(mod.currentSessionId(null), null);
+  assert.equal(mod.currentSessionId(undefined), null);
+});
+
+test("isCurrentSession: exact id, external pi: prefix tolerated, empty never matches", () => {
+  assert.equal(mod.isCurrentSession("abc", "abc"), true);
+  assert.equal(mod.isCurrentSession("pi:abc", "abc"), true);
+  assert.equal(mod.isCurrentSession("abc", "pi:abc"), true);
+  assert.equal(mod.isCurrentSession("abc", "abd"), false);
+  assert.equal(mod.isCurrentSession("abc", null), false);
+  assert.equal(mod.isCurrentSession("abc", ""), false);
+});

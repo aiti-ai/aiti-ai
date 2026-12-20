@@ -12,7 +12,7 @@ const menu = await readFile(new URL("../src/entries.tsx", import.meta.url), "utf
 test("完成段不再按 agent 过滤：外部会话按 modified 计入最近完成", () => {
   assert.match(
     menu,
-    /const completed = sessionsAll[\s\S]*?\.filter\(\(x\) => !s\.running\.has\(x\.id\) && !x\.archived\)/,
+    /const completed = restAll[\s\S]*?\.filter\(\(x\) => !s\.running\.has\(x\.id\) && !x\.archived\)/,
   );
   assert.doesNotMatch(menu, /x\.agent === "pi"\)\s*\)\s*\.sort\(byRecent\)/);
 });

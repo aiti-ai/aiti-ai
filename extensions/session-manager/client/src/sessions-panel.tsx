@@ -1741,9 +1741,11 @@ export function SessionsPanel(props: any) {
         opacity: pending ? 0.45 : 1,
         pointerEvents: pending ? "none" : undefined,
         transition: "opacity .15s, background .15s",
+        // The open session stays marked (aria-current above is the semantic twin).
+        ...(sess.id === props.selectedSessionId ? { background: "var(--bg-selected)", boxShadow: "inset 3px 0 0 var(--accent)" } : null),
       }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; if (!pending) prefetchSessionOnHover(sess.id); }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = "none"; cancelHoverPrefetch(); }}
+      onMouseEnter={(e) => { if (sess.id !== props.selectedSessionId) e.currentTarget.style.background = "var(--bg-hover)"; if (!pending) prefetchSessionOnHover(sess.id); }}
+      onMouseLeave={(e) => { if (sess.id !== props.selectedSessionId) e.currentTarget.style.background = "none"; cancelHoverPrefetch(); }}
     >
       {/* §14.4 batch checkbox (hover-visible) */}
       <span
@@ -1786,6 +1788,11 @@ export function SessionsPanel(props: any) {
               {searchHits
                 ? <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} dangerouslySetInnerHTML={{ __html: highlight(sess.firstMessage, q) }} />
                 : <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sessionTitle(sess)}</span>}
+              {sess.id === props.selectedSessionId && (
+                <span style={{ fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px", borderRadius: 999, flexShrink: 0, whiteSpace: "nowrap", color: "var(--accent)", background: "color-mix(in srgb, var(--accent) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)" }}>
+                  {t("sm.current") ?? "当前"}
+                </span>
+              )}
               {/* 子代理徽标：header.parentSessionId 存在 = 该会话是某父会话的子代理（fork 创建） */}
               {sess.parentSessionId && (
                 <span title={`子代理 · 父会话 ${String(sess.parentSessionId).slice(0, 12)}`} style={{ fontSize: 9, padding: "0 5px", borderRadius: 7, flexShrink: 0, background: "rgba(139,92,246,0.16)", color: ensureReadability("#a78bfa"), border: "1px solid rgba(139,92,246,0.3)", lineHeight: "14px" }}>

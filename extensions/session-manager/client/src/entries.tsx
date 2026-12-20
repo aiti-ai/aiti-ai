@@ -20,6 +20,7 @@ import { sessionTitle, agentBadge, fmtRelative, ensureReadability, SIc } from ".
 import {
   sessionOrigin, rowStage, stageLabel, stageTone, needsAttention, attentionCount,
   pendingHint, pendingExtra, queueTexts, queuedCount, commandPreview,
+  currentSessionId, isCurrentSession,
 } from "./running-activity.pure";
 
 export function SidebarEntry() {
@@ -209,6 +210,17 @@ export function SidebarSessionsMenu(props: {
   const activityMap = useRunActivity();
   // Fresh runtime + activity snapshots on open: one request each, no polling.
   useEffect(() => { void refreshRunning(); void refreshRunActivity(); }, []);
+  // The session open in the page, from the host state service (pi-web.session).
+  // subscribe replays the current snapshot on subscribe and follows switches;
+  // only a verified "active" id counts (see currentSessionId).
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  useEffect(() => {
+    const svc = getExtService<{ get?: () => unknown; subscribe?: (cb: (snap: unknown) => void) => () => void }>("pi-web.session");
+    if (!svc) return;
+    const apply = (snap: unknown) => setCurrentId(currentSessionId(snap as { phase?: string; sessionId?: string | null }));
+    if (svc.subscribe) return svc.subscribe(apply);
+    apply(svc.get?.());
+  }, []);
   // Optimistic removal (2026-11-29): pending rows stay out of the open dropdown (just-archived/deleted sessions are no longer clickable)
   const [, setOptTick] = useState(0);
   useEffect(() => subscribePendingRemovals(() => setOptTick((v) => v + 1)), []);
@@ -258,9 +270,16 @@ export function SidebarSessionsMenu(props: {
   // Running: rows waiting on the person sort first (otherwise the first 12 could hide
   // them), then by last activity. Completed by modified - the same order as the sidebar.
   const sessionsAll = (s.sessions as any[]).filter((x: any) => !hidePendingRow(x));
+  // The open session pins above both segments and is exempt from the batch
+  // limit, so it stays visible however long the list is (it may have scrolled
+  // out of the first page otherwise).
+  const currentRow = currentId
+    ? sessionsAll.find((x: any) => isCurrentSession(String(x.id), currentId))
+    : undefined;
+  const restAll = currentRow ? sessionsAll.filter((x: any) => x !== currentRow) : sessionsAll;
   const byRecent = (a: any, b: any) => String(b.modified ?? "").localeCompare(String(a.modified ?? ""));
   const attentionOf = (x: any) => needsAttention(String(x.id), activityMap.get(String(x.id)), s.awaiting);
-  const running = sessionsAll
+  const running = restAll
     .filter((x) => s.running.has(x.id))
     .sort((a, b) => {
       const aa = attentionOf(a) ? 1 : 0;
@@ -268,13 +287,16 @@ export function SidebarSessionsMenu(props: {
       return aa !== bb ? bb - aa : byRecent(a, b);
     });
   const needsCount = running.filter(attentionOf).length;
-  const completed = sessionsAll
+  const completed = restAll
     .filter((x) => !s.running.has(x.id) && !x.archived)
     .sort(byRecent);
   const runningShown = running.slice(0, limit);
   const completedShown = completed.slice(0, Math.max(0, limit - runningShown.length));
-  const list = [...runningShown, ...completedShown];
-  const hasMore = running.length + completed.length > list.length;
+  const offset = currentRow ? 1 : 0;
+  const list = currentRow ? [currentRow, ...runningShown, ...completedShown] : [...runningShown, ...completedShown];
+  const hasMore = running.length + completed.length > list.length - offset;
+  // The pinned current row still counts as running in the header when it is.
+  const runningTotal = running.length + (currentRow && s.running.has(currentRow.id) ? 1 : 0);
 
   const onListScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -337,7 +359,7 @@ export function SidebarSessionsMenu(props: {
             {t("sm.needsYouCount").replace("{n}", String(needsCount))}
           </span>
         )}
-        <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-dim)" }}>{running.length}{completedShown.length > 0 ? ` +${completedShown.length}` : ""}</span>
+        <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-dim)" }}>{runningTotal}{completedShown.length > 0 ? ` +${completedShown.length}` : ""}</span>
       </div>
       <div ref={listRef} onScroll={onListScroll} style={{ flex: 1, overflowY: "auto", padding: "2px 4px 4px", minHeight: 0 }}>
         {list.length === 0 ? (
@@ -364,18 +386,28 @@ export function SidebarSessionsMenu(props: {
             ...(queue.length ? [queue.map((q) => "↳ " + q).join("\n")] : []),
             ...(activity?.input ? ["› " + activity.input] : []),
           ].join("\n");
+          const isCurrentRow = isCurrentSession(sid, currentId);
+          const rowFinalStyle: React.CSSProperties = {
+            ...rowStyle,
+            ...(isRunning ? { alignItems: "flex-start" as const } : {}),
+            ...(isCurrentRow
+              ? { background: "var(--bg-selected)", boxShadow: "inset 3px 0 0 var(--accent)" }
+              : {}),
+          };
           return (
             <div key={x.id}>
               {/* 运行中 → 最近完成的分段标签（首个已结束项前显示一次） */}
-              {!isRunning && i === runningShown.length && (
+              {!isRunning && i === runningShown.length + offset && (
                 <div style={{ padding: "6px 10px 3px", fontSize: 10, color: "var(--text-dim)", letterSpacing: "0.03em" }}>{t("sm.recent")}</div>
               )}
               <button
                 onClick={() => pick(x)}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
-                style={isRunning ? { ...rowStyle, alignItems: "flex-start" } : rowStyle}
+                onMouseEnter={(e) => { if (!isCurrentRow) e.currentTarget.style.background = "var(--bg-hover)"; }}
+                onMouseLeave={(e) => { if (!isCurrentRow) e.currentTarget.style.background = "none"; }}
+                style={rowFinalStyle}
                 title={tip}
+                aria-current={isCurrentRow ? "true" : undefined}
+                data-sm-current={isCurrentRow ? "1" : undefined}
                 data-sm-run-stage={isRunning ? stage : undefined}
                 data-sm-run-origin={isRunning ? origin?.key : undefined}
               >
@@ -384,6 +416,18 @@ export function SidebarSessionsMenu(props: {
                   <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
                     {agentBadge(x.agent)}
                     <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flex: 1 }}>{sessionTitle(x)}</span>
+                    {isCurrentRow && (
+                      <span
+                        data-sm-current-chip="1"
+                        style={{
+                          flexShrink: 0, fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px",
+                          borderRadius: 999, color: "var(--accent)",
+                          background: "color-mix(in srgb, var(--accent) 10%, transparent)",
+                          border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)",
+                          whiteSpace: "nowrap",
+                        }}
+                      >{t("sm.current") ?? "当前"}</span>
+                    )}
                     {isRunning && (
                       <span
                         data-sm-run-stage-chip={stage}
