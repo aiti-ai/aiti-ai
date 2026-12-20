@@ -241,15 +241,17 @@ function addPkg(pkgDir) {
   try { p = JSON.parse(readFileSync(pjPath, "utf8")); } catch { return; }
   pkgs.push({ dir: basename(pkgDir), pkgDir, pjPath, p });
 }
-for (const d of readdirSync(ROOT)) {
-  const pj = join(ROOT, d, "package.json");
-  if (existsSync(pj)) addPkg(join(ROOT, d));
-}
 // Standalone packages outside extensions/ that ship on their own (the ppt-deck
 // toolkit consumed by aiti-ppt; aiti-ppt itself is a normal extension package).
+// Published FIRST: a consumer in extensions/ is release-audited against npmjs at
+// publish time (D12), so the dependency must already be on the registry.
 for (const rel of STANDALONE_PKG_DIRS) {
   const abs = join(REPO, rel);
   if (existsSync(join(abs, "package.json"))) addPkg(abs);
+}
+for (const d of readdirSync(ROOT)) {
+  const pj = join(ROOT, d, "package.json");
+  if (existsSync(pj)) addPkg(join(ROOT, d));
 }
 for (const rel of PLUGIN_ROOTS) {
   const abs = join(REPO, rel);
