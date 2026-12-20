@@ -8,10 +8,17 @@ import { initCommitPolicyDirs } from "./commit-policy-store.ts";
 import { provideCommitPolicyServices } from "./commit-policy-service.ts";
 
 let store: Store | null = null;
+let storeDirs: { configDir: string; stateDir: string; cacheDir: string } | null = null;
 let servicesCtx: { get?: (key: string) => unknown } | null = null;
 let disposeService: (() => void) | null = null;
 
 export function getStore(): Store {
+  // Hot reload tears this module instance down and loads a fresh one, but live
+  // agent sessions keep the tool closures of the old instance (the host injects
+  // agentTools once, at session creation, and never re-injects them on reload).
+  // Reopen from the last known dirs so those tools keep working instead of
+  // failing every call with "storage is not initialized".
+  if (!store && storeDirs) store = new Store(storeDirs);
   if (!store) throw new Error("aiti-codehub: storage is not initialized");
   return store;
 }
@@ -47,7 +54,8 @@ export function startup(ctx: {
   const configDir = String(ctx.configDir || "");
   const stateDir = String(ctx.stateDir || `${configDir}/state`);
   const cacheDir = String(ctx.cacheDir || `${configDir}/cache`);
-  store = new Store({ configDir, stateDir, cacheDir });
+  storeDirs = { configDir, stateDir, cacheDir };
+  store = new Store(storeDirs);
   // Commit-policy store (rules in config, sessions/projects/pending in state) — §5.1.
   initCommitPolicyDirs(configDir, stateDir);
   // Let the host file API/editor open the read-only remote copies we materialize in cache.
@@ -70,4 +78,5 @@ export function shutdown(): void {
   disposeService = null;
   servicesCtx = null;
   store = null;
+  // storeDirs stays: stale tool closures from live sessions reopen on demand.
 }
