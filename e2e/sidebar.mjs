@@ -56,7 +56,8 @@ export async function checkPanelSizes({ browser, base, project }) {
       await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
     }
     // Let the project open before toggling the right panel: a project switch can close it.
-    await page.locator(".new-session-hero").waitFor();
+    // [fork] the upstream new-session hero is gone; the composer marks the open project.
+    await page.locator("textarea[data-chat-input]").waitFor();
     await page.getByRole("button", { name: "Show file panel", exact: true }).click();
     return page;
   };
@@ -64,9 +65,23 @@ export async function checkPanelSizes({ browser, base, project }) {
     const a = await load();
     const b = await load();
     const initial = await sizes(b);
-    await handle(a, "sidebar-files").press("ArrowUp");
-    await handle(a, "sidebar").press("ArrowRight");
-    await handle(a, "right-panel").press("ArrowLeft");
+    // A panel already at the width this screen allows does not move on its grow key, so try
+    // the shrink key too: the check is that a resize happened, not which direction it went.
+    const nudge = async (target, name, keys) => {
+      const before = await handle(target, name).getAttribute("aria-valuenow");
+      for (const key of keys) {
+        await handle(target, name).press(key);
+        if ((await handle(target, name).getAttribute("aria-valuenow")) !== before) return;
+      }
+      assert.fail(`${name} did not move with ${keys.join("/")}`);
+    };
+    await nudge(a, "sidebar-files", ["ArrowUp", "ArrowDown"]);
+    await nudge(a, "sidebar", ["ArrowLeft", "ArrowRight"]);
+    // A wider sidebar can fold the right panel away at this width: open it again to resize it.
+    if (!(await handle(a, "right-panel").isVisible().catch(() => false))) {
+      await a.getByRole("button", { name: "Show file panel", exact: true }).click();
+    }
+    await nudge(a, "right-panel", ["ArrowRight", "ArrowLeft"]);
     const resized = await sizes(a);
     resized.forEach((size, i) => assert.notEqual(size, initial[i]));
     await load(b);

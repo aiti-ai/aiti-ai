@@ -63,6 +63,14 @@ export async function checkMissingCwdNewSession({ browser, base, artifacts, fixt
     const errors = [];
     const created = [];
     const page = await context.newPage();
+    // [fork] the fixed project-trust notice can cover the sidebar's New button on a phone:
+    // keep it readable for the assertions, but out of the pointer's way (as run.mjs does).
+    await page.addInitScript(() => {
+      const style = document.createElement("style");
+      style.textContent = '[role="alert"][style*="position: fixed"] { pointer-events: none !important; }';
+      document.addEventListener("DOMContentLoaded", () => document.head.append(style));
+      if (document.head) document.head.append(style);
+    });
     page.setDefaultTimeout(30_000);
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("response", (response) => {
@@ -82,8 +90,14 @@ export async function checkMissingCwdNewSession({ browser, base, artifacts, fixt
     const nextFrames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const newButton = page.locator(".sidebar-new-button");
     const picker = page.getByRole("dialog", { name: "Select directory" });
-    const selectedHref = () => page.evaluate(() =>
-      document.querySelector("#session-sidebar-panel-sessions .session-tree-main[aria-current='true']")?.getAttribute("href") ?? null);
+    // [fork] the tree's rows are keyed wrappers (`session:group:<root id>`), not links with an
+    // href: the selected row is the one whose main button is aria-current.
+    const selectedRowKey = () => page.evaluate(() =>
+      document.querySelector("#session-sidebar .session-tree-main[aria-current='true']")?.closest("[data-row-key]")?.getAttribute("data-row-key") ?? null);
+    // [fork] no new-session hero and no cwd in the URL: the new-session page names its
+    // workspace in a select whose value is the cwd it will start in.
+    const newSessionWorkspace = (root) => page.waitForFunction((path) =>
+      [...document.querySelectorAll("select")].some((select) => select.value === path), root);
     const showSessions = async () => {
       const show = page.getByRole("button", { name: "Show sidebar", exact: true });
       if (await show.isVisible()) await show.click();
@@ -130,26 +144,28 @@ export async function checkMissingCwdNewSession({ browser, base, artifacts, fixt
       await picker.waitFor({ state: "detached" });
       assert.equal(page.url(), url, "Cancel leaves the open session alone");
       await page.getByText(session.answer, { exact: true }).waitFor();
-      assert.equal(await selectedHref(), `?session=${session.id}`);
+      assert.equal(await selectedRowKey(), `session:group:${session.id}`);
       if (!mobile && opener) {
         await page.waitForFunction(() => document.activeElement !== document.body);
         assert.ok(await focused(opener), "focus goes back to the control that opened the picker");
       }
-      assert.equal(await page.locator(".new-session-hero").count(), 0);
+      // [fork] no new-session hero: the composer is the page, and the URL check above already
+      // says Cancel left the open session alone.
+      
     };
     try {
       // A removed worktree whose repository is known: New starts there at once.
       await open(fixture.worktree);
-      assert.equal(await newButton.getAttribute("title"), `New session in ${fixture.worktree.root}`);
+      // [fork] the title carries the keybinding suffix after the sentence: compare its start.
+      assert.ok((await newButton.getAttribute("title")).startsWith(`New session in ${fixture.worktree.root}`));
       await newButton.click();
-      await page.waitForURL((url) => url.searchParams.get("cwd") === fixture.worktree.root);
-      await page.locator(".new-session-hero").waitFor({ state: "visible" });
+      await newSessionWorkspace(fixture.worktree.root);
       assert.equal(await picker.count(), 0);
 
       // A removed plain project folder: New asks for a folder instead.
       await open(fixture.plain);
-      assert.equal(await selectedHref(), `?session=${fixture.plain.id}`);
-      assert.equal(await newButton.getAttribute("title"), `${fixture.plain.cwd} no longer exists. Choose a folder for a new session`);
+      assert.equal(await selectedRowKey(), `session:group:${fixture.plain.id}`);
+      assert.ok((await newButton.getAttribute("title")).startsWith(`${fixture.plain.cwd} no longer exists. Choose a folder for a new session`));
       assert.equal(await newButton.isEnabled(), true);
       await newButton.click();
       await picker.waitFor();
@@ -174,8 +190,7 @@ export async function checkMissingCwdNewSession({ browser, base, artifacts, fixt
       // Another project's "+" starts in that project's root at once.
       await showSessions();
       await groupNew(fixture.worktree.root);
-      await page.waitForURL((url) => url.searchParams.get("cwd") === fixture.worktree.root);
-      await page.locator(".new-session-hero").waitFor({ state: "visible" });
+      await newSessionWorkspace(fixture.worktree.root);
       assert.equal(await picker.count(), 0);
 
       // A chosen folder gets the new session, in that folder's project.
@@ -185,18 +200,17 @@ export async function checkMissingCwdNewSession({ browser, base, artifacts, fixt
       await picker.locator("input").first().fill(fixture.chosen);
       await picker.getByRole("button", { name: "Select this folder", exact: true }).click();
       await picker.waitFor({ state: "detached" });
-      await page.waitForURL((url) => url.searchParams.get("cwd") === fixture.chosen);
-      await page.locator(".new-session-hero").waitFor({ state: "visible" });
-      await page.locator(".new-session-workspace-trigger").filter({ hasText: "chosen for new session" }).waitFor();
-      assert.equal(await page.getByRole("alert").filter({ hasText: "Project folder not found" }).count(), 0);
+      await newSessionWorkspace(fixture.chosen);
+      // [fork] the page also keeps a fixed notice with the same title (AppShell's project-trust
+      // notice) until it is closed; only the in-flow composer banner is about this page.
+      assert.equal(await page.locator('[role="alert"]:not([style*="position: fixed"])').filter({ hasText: "Project folder not found" }).count(), 0);
       // A folder that exists: New starts there at once.
       await showSessions();
-      assert.equal(await newButton.getAttribute("title"), `New session in ${fixture.chosen}`);
+      assert.ok((await newButton.getAttribute("title")).startsWith(`New session in ${fixture.chosen}`));
       await newButton.click();
-      await page.locator(".new-session-hero").waitFor({ state: "visible" });
+      await newSessionWorkspace(fixture.chosen);
       await nextFrames();
       assert.equal(await picker.count(), 0);
-      assert.equal(new URL(page.url()).searchParams.get("cwd"), fixture.chosen);
 
       assert.deepEqual(created, [], "no session was created");
       assert.deepEqual((await api("/api/sessions")).sessions.map((session) => session.id).sort(), initialIds);

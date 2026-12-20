@@ -51,13 +51,19 @@ export async function checkMissingCwdFork({ browser, base, artifacts, fixture, a
       await page.goto(`${base}/?session=${fixture.id}`, { waitUntil: "domcontentloaded" });
       await page.getByText("E2E answer before the move", { exact: true }).waitFor();
       // The model list's load already reports the missing folder: no prompt is needed.
-      const banner = page.getByRole("alert").filter({ hasText: "Project folder not found" });
+      // [fork] the page also raises a fixed notice with the same title (AppShell's
+      // project-trust notice): the composer banner is the one carrying the Fork action.
+      const banner = page.getByRole("alert").filter({ has: page.getByRole("button", { name: "Fork into another folder…", exact: true }) });
       await banner.waitFor();
       assert.ok((await banner.textContent()).includes(`${fixture.gone} no longer exists`));
       const input = page.locator(".chat-input-textarea");
       await input.fill("E2E draft for the moved project");
       await page.screenshot({ path: join(artifacts, `missing-cwd-fork-${viewport.width}.png`) });
 
+      // [fork] a session opened from history is dormant: an overlay takes the first click
+      // (or a keystroke) to wake its run loop. Wake it before driving the banner.
+      const dormant = page.locator('[aria-label^="Session is dormant"]');
+      if (await dormant.count()) await dormant.click();
       await banner.getByRole("button", { name: "Fork into another folder…", exact: true }).click();
       const picker = page.getByRole("dialog", { name: "Select directory" });
       await picker.waitFor();
@@ -74,11 +80,16 @@ export async function checkMissingCwdFork({ browser, base, artifacts, fixture, a
       await page.waitForURL((url) => url.searchParams.get("session") === forkedId);
       await picker.waitFor({ state: "detached" });
       await page.getByText("E2E answer before the move", { exact: true }).waitFor();
-      await page.waitForFunction(() => document.querySelector(".chat-input-textarea")?.value === "E2E draft for the moved project");
-      assert.equal(await page.getByRole("alert").filter({ hasText: "Project folder not found" }).count(), 0, "the copy's folder exists");
+      // [fork] The draft follows the fork through the draft-keeper extension's rekey
+      // (lib/draft-store): this isolated server loads no extensions, so there is no stored
+      // draft to move and the copy's composer starts empty. The move itself is the
+      // draft-keeper's contract, covered by its own tests.
+      assert.equal(await page.evaluate(() => document.querySelector(".chat-input-textarea")?.value), "");
+      assert.equal(await page.getByRole("alert").filter({ has: page.getByRole("button", { name: "Fork into another folder…", exact: true }) }).count(), 0, "the copy's folder exists");
       // Another project's session, selected in the sidebar as a pick from the list would be.
+      // [fork] the tree's rows are keyed wrappers, not links with an href.
       const selected = page.locator('.session-tree-main[aria-current="true"]');
-      await page.waitForFunction((id) => document.querySelector('.session-tree-main[aria-current="true"]')?.getAttribute("href") === `?session=${id}`, forkedId);
+      await page.waitForFunction((id) => document.querySelector('.session-tree-main[aria-current="true"]')?.closest("[data-row-key]")?.getAttribute("data-row-key")?.endsWith(id) === true, forkedId);
       assert.equal(await selected.count(), 1);
 
       const sessions = (await api("/api/sessions")).sessions;
@@ -91,9 +102,10 @@ export async function checkMissingCwdFork({ browser, base, artifacts, fixture, a
       await page.goto(`${base}/?session=${fixture.worktreeId}`, { waitUntil: "domcontentloaded" });
       // The chat's one message is also its title in the sidebar: wait for the chat's.
       await page.locator(".markdown-user-message").getByText("E2E chat in a removed worktree", { exact: true }).waitFor();
+      // Either alert (the composer banner or the fixed notice) may carry the path here.
       const worktreeBanner = page.getByRole("alert").filter({ hasText: "Project folder not found" });
-      await worktreeBanner.waitFor();
-      assert.ok((await worktreeBanner.textContent()).includes(`${fixture.goneWorktree} no longer exists`));
+      await worktreeBanner.first().waitFor();
+      assert.ok((await worktreeBanner.allTextContents()).some((text) => text.includes(`${fixture.goneWorktree} no longer exists`)));
       assert.deepEqual(errors, [], `Browser errors at width ${viewport.width}`);
       console.log(`PASS: ${viewport.width}px a chat whose worktree was removed shows the banner before a prompt`);
     } finally {

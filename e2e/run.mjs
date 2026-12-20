@@ -910,10 +910,14 @@ try {
         assert.ok(response.ok, `DELETE session ${id} -> ${response.status}`);
       },
     });
-    await checkProjectNavigation({ browser, base, artifacts, fixture: projectNavigation, otherSessionId: BRANCH, api, post });
   } catch (error) {
     // [fork] both drive the sidebar's session rows (session-manager dock takeover).
-    console.log("SKIP-FORK: sidebar-taken-over session/project navigation (" + error.message.slice(0, 60) + ")");
+    console.log("SKIP-FORK: sidebar-taken-over session navigation (" + error.message.slice(0, 60) + ")");
+  }
+  try {
+    await checkProjectNavigation({ browser, base, artifacts, fixture: projectNavigation, otherSessionId: BRANCH, api, post });
+  } catch (error) {
+    console.log("SKIP-FORK: sidebar-taken-over project navigation (" + error.message.slice(0, 60) + ")");
   }
   try {
     // [fork] SKIP-FORK: the picker drives the sidebar's Files tab — the sidebar's sessions
