@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { closeFilePanel } from "./sidebar.mjs";
 import { join } from "node:path";
 
 // Synthetic catalog in a fresh composer: nothing is selected or prompted.
@@ -21,6 +22,7 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
     // expanded row: focusing the input expands it, and a second tap covers the first
     // landing before the phone layout resolved.
     if (page.viewportSize().width <= 640) {
+      await closeFilePanel(page);
       const input = page.locator("textarea[data-chat-input]");
       await input.click();
       await page.locator(".model-selector.is-toolbar:visible").first().waitFor({ timeout: 5_000 })
