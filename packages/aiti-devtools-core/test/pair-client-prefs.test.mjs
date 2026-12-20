@@ -81,3 +81,11 @@ test("alert center: one instance per base, prefs and unread persisted", () => {
   assert.equal(store.has("__aiti_pair_unread:http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp"), false);
   assert.deepEqual(events.map((x) => x[0]), ["unread", "unread"]);
 });
+
+test("duplicate pair messages alert once (cross-frame marker)", () => {
+  const { api } = load();
+  assert.equal(api.__test.seenRecently("base", "m1"), false, "first sighting");
+  assert.equal(api.__test.seenRecently("base", "m1"), true, "same message in another frame");
+  assert.equal(api.__test.seenRecently("base", "m2"), false, "a new message still alerts");
+  assert.equal(api.__test.seenRecently("other-base", "m1"), false, "markers are per base");
+});

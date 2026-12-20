@@ -241,6 +241,26 @@
   })();
 
   var PAIR_UNREAD_KEY = '__aiti_pair_unread:';
+  var PAIR_SEEN_KEY = '__aiti_pair_seen:';
+  /** Cross-frame duplicate guard: the same pair message can reach more than one
+   *  page frame/window (each dispatches aiti-pair-msg). One shared marker in
+   *  localStorage keeps a 60s window so only the first frame alerts. */
+  function seenRecently(base, id) {
+    if (!id) return false;
+    try {
+      var all = JSON.parse(global.localStorage.getItem(PAIR_SEEN_KEY + base) || '{}') || {};
+      var now = Date.now();
+      if (all[id] && now - all[id] < 60000) return true;
+      all[id] = now;
+      var keys = Object.keys(all);
+      if (keys.length > 50) {
+        keys.sort(function (a, b) { return all[a] - all[b]; });
+        for (var i = 0; i < keys.length - 50; i++) delete all[keys[i]];
+      }
+      global.localStorage.setItem(PAIR_SEEN_KEY + base, JSON.stringify(all));
+      return false;
+    } catch (e) { return false; }
+  }
   function readUnread(base) {
     try { var n = parseInt(global.localStorage.getItem(PAIR_UNREAD_KEY + base), 10); return isFinite(n) && n > 0 ? n : 0; } catch (e) { return 0; }
   }
@@ -319,6 +339,7 @@
     function onMsg(e) {
       var m = (e && e.detail) || {};
       if (!shouldAlertFor(m)) return;
+      if (seenRecently(base, String(m.id || ''))) return; // another frame already alerted for it
       if (prefs.sound) pairAudio.play(prefs.tone, prefs.volume);
       if (!isOpen()) {
         setUnread(unread + 1);
@@ -1654,5 +1675,5 @@
     return p;
   }
 
-  global.AitiPair = { create: createPair, mount: mountWidget, getAlertCenter: getAlertCenter, __test: { normalizePairPrefs: normalizePairPrefs, defaultPairPrefs: defaultPairPrefs, shouldAlertFor: shouldAlertFor } };
+  global.AitiPair = { create: createPair, mount: mountWidget, getAlertCenter: getAlertCenter, __test: { normalizePairPrefs: normalizePairPrefs, defaultPairPrefs: defaultPairPrefs, shouldAlertFor: shouldAlertFor, seenRecently: seenRecently } };
 })(window);
