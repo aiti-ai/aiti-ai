@@ -23,10 +23,22 @@ interface EditPair {
   newText: string;
 }
 
-function isEditPair(value: unknown): value is EditPair {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+/**
+ * The pair's texts under any spelling tools use: pi's `oldText`/`newText`, the
+ * Claude Code-style `old_string`/`new_string` (zcode, many MCP edit tools), or
+ * their camelCase form. Other shapes (a `str_replace_editor`'s `old_str`) are
+ * not guessed at.
+ */
+function asEditPair(value: unknown): EditPair | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const edit = value as Record<string, unknown>;
-  return typeof edit.oldText === "string" && typeof edit.newText === "string";
+  const oldText = typeof edit.oldText === "string" ? edit.oldText
+    : typeof edit.old_string === "string" ? edit.old_string
+    : typeof edit.oldString === "string" ? edit.oldString : null;
+  const newText = typeof edit.newText === "string" ? edit.newText
+    : typeof edit.new_string === "string" ? edit.new_string
+    : typeof edit.newString === "string" ? edit.newString : null;
+  return oldText !== null && newText !== null ? { oldText, newText } : null;
 }
 
 /**
@@ -42,19 +54,21 @@ export function editPreviewEdits(input: unknown): EditPair[] | null {
   if (typeof edits === "string") {
     try {
       const parsed: unknown = JSON.parse(edits);
-      edits = isEditPair(parsed) ? [parsed] : parsed;
+      const one = asEditPair(parsed);
+      edits = one ? [one] : parsed;
     } catch {
       // Left as it was: pi's validation refuses it, unless legacy fields stand in.
     }
-  } else if (isEditPair(edits)) {
-    edits = [edits];
+  } else {
+    const one = asEditPair(edits);
+    if (one) edits = [one];
   }
   const list: unknown[] = Array.isArray(edits) ? [...edits] : [];
-  if (typeof args.oldText === "string" && typeof args.newText === "string") {
-    list.push({ oldText: args.oldText, newText: args.newText });
-  }
-  if (list.length === 0 || !list.every(isEditPair)) return null;
-  return list as EditPair[];
+  const legacy = asEditPair(args);
+  if (legacy) list.push(legacy);
+  const pairs = list.map(asEditPair);
+  if (pairs.length === 0 || pairs.some((pair) => pair === null)) return null;
+  return pairs as EditPair[];
 }
 
 interface TextLines {

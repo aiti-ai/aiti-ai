@@ -1586,11 +1586,15 @@ function ToolCallBlock({ block, result, notRun, duration, startedAt, clock, onOp
   const resultDiffText = resultDiff?.text;
   const resultPatchPath = useMemo(() => singlePatchPath(resultDiffText), [resultDiffText]);
   const patchFiles = getApplyPatchFiles(block, result);
-  // An edit whose arguments are complete and whose result has not arrived yet:
-  // the diff its edits make, until the result's own diff replaces it (#1625).
-  // A call that will never run (its message aborted or failed) gets none: pi's
-  // TUI gives it an error result instead of a preview.
-  const editPreviewInput = expanded && isEditTool && !isStreamingInput && !result && !notRun ? block.input : null;
+  // An edit whose arguments are complete and whose result has no diff of its
+  // own: the diff its edits make, until the result's diff replaces it (#1625).
+  // A result without a diff (external agents like zcode send text only) keeps
+  // the preview rather than hiding both. A call that will never run (its message
+  // aborted or failed) gets none: pi's TUI gives it an error result instead.
+  const editPreviewInput = expanded && isEditTool && !isStreamingInput && !notRun
+    && (!result || (!result.isError && !resultDiff))
+    ? block.input
+    : null;
   const editPreview = useMemo(() => {
     const file = editPreviewInput === null ? null : editPreviewFile(editPreviewInput);
     return file ? [file] : null;

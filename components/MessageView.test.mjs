@@ -439,6 +439,36 @@ test("a pending edit previews its edits as a diff until the result's diff replac
   assert.ok(!error.includes("const a = 2;"));
 });
 
+test("an edit whose result has no diff keeps its input preview (external agents like zcode)", (t) => {
+  const block = {
+    type: "toolCall",
+    toolCallId: "call-edit-no-diff",
+    toolName: "Edit",
+    input: { file_path: "src/a.ts", old_string: "const a = 1;", new_string: "const a = 2;" },
+  };
+  setToolCallExpanded(block.toolCallId, true);
+  t.after(() => setToolCallExpanded(block.toolCallId, false));
+  const message = { role: "assistant", provider: "zcode", model: "glm-test", content: [block] };
+  const result = {
+    role: "toolResult",
+    toolCallId: block.toolCallId,
+    toolName: "Edit",
+    content: [{ type: "text", text: "The file src/a.ts has been updated successfully." }],
+    isError: false,
+  };
+
+  const html = textOf(renderMessage(message, { toolResults: new Map([[block.toolCallId, result]]) }));
+  assert.ok(html.includes("const a = 1;"), "old text from the input preview");
+  assert.ok(html.includes("const a = 2;"), "new text from the input preview");
+  assert.ok(html.includes("has been updated successfully"), "the result text stays too");
+
+  // A result that carries its own diff still replaces the preview.
+  const withDiff = { ...result, details: { patch: "--- src/a.ts\n+++ src/a.ts\n@@ -1,1 +1,1 @@\n-const a = 1;\n+const a = 3;\n" } };
+  const done = textOf(renderMessage(message, { toolResults: new Map([[block.toolCallId, withDiff]]) }));
+  assert.ok(done.includes("const a = 3;"));
+  assert.ok(!done.includes("const a = 2;"), "the preview is gone once the result has a diff");
+});
+
 test("a tool card stays neutral until its call has a final result, as pi's TUI pending box (#2062)", () => {
   const block = { type: "toolCall", toolCallId: "call-bash-state", toolName: "bash", input: { command: "sleep 5" } };
   const message = { role: "assistant", provider: "anthropic", model: "claude-test", content: [block] };
