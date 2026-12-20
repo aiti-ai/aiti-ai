@@ -2,7 +2,7 @@
   "name": "@aiti-ai/aiti-msg-smart",
   "type": "module",
   "devDependencies": {
-    "esbuild": "^0.24.2"
+    "esbuild": "^0.25.12"
   },
   "soul": "AI 说得再好，抄起来也挺费劲。",
   "soulI18n": {

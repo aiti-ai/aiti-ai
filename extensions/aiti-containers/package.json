@@ -38,7 +38,7 @@
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "devDependencies": {
-    "esbuild": "^0.24.2"
+    "esbuild": "^0.25.12"
   },
   "contentHash": "47dae0779cee2237",
   "dependencies": {

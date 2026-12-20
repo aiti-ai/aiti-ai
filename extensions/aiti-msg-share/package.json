@@ -30,7 +30,7 @@
     "@aiti-ai/ext-shared": "^0.1.22"
   },
   "devDependencies": {
-    "esbuild": "^0.24.2"
+    "esbuild": "^0.25.12"
   },
   "scripts": {
     "build:client": "node tools/build-client.mjs",

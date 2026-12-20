@@ -25,7 +25,7 @@
     "test": "node --test server/*.test.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2",
+    "esbuild": "^0.25.12",
     "qrcode": "^1.5.4"
   },
   "soul": "本地服务不该被防火墙关起来——在哪都应该可以安全访问。",

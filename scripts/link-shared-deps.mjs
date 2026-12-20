@@ -13,6 +13,11 @@
  * Semantics:
  *  - Repo-root link: node_modules/@aiti-ai/ext-shared -> extensions/_shared.
  *    Covers host builds (next/tsc) and any consumer without a closer node_modules.
+ *    The same mechanism maintains node_modules/@aiti-ai/secret-mask-core ->
+ *    packages/secret-mask-core: packages/secret-vault-core imports it by name and
+ *    tsc has no other path to the in-repo sources (an npm-installed registry copy
+ *    would shadow them). npm prunes both links on every install — npm run setup
+ *    restores them.
  *  - Per-extension links: for every extensions/<ext> whose package.json declares the
  *    dependency, extensions/<ext>/node_modules/@aiti-ai/ext-shared -> extensions/_shared.
  *    This level is REQUIRED in practice: extensions/node_modules (the shared BUILD
@@ -234,6 +239,11 @@ try {
       if (linkOne(join(rootNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
     } catch (e) {
       console.warn(`[link-shared-deps] repo root link failed: ${e && e.message}`);
+    }
+    try {
+      if (linkOne(join(rootNm, "@aiti-ai", "secret-mask-core"), join(repoReal, "packages", "secret-mask-core"))) linked++;
+    } catch (e) {
+      console.warn(`[link-shared-deps] repo root secret-mask-core link failed: ${e && e.message}`);
     }
   }
 
