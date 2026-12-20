@@ -346,7 +346,6 @@ export async function checkExtensionDialogSizing(page, width) {
     const host = rows?.closest(".xterm")?.parentElement;
     return Boolean(rows && host && rows.getBoundingClientRect().width <= host.clientWidth + 1);
   };
-  const frameText = () => document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? "";
   const panel = await start("panel", null);
   await page.waitForFunction(frameFits);
   const panelWidth = await settledWidth(page, panel);
@@ -355,15 +354,43 @@ export async function checkExtensionDialogSizing(page, width) {
   assert.ok(panelWidth >= Math.min(920, panelAvailable) - 1, "The panel is never narrower than before");
   await close(panel, "panel", "closed");
 
-  // Word-wrapped lines end short of the width. The panel is as wide as its lines, so it must
-  // report the width it could take, not its own: else each render narrows the next.
+  // Word-wrapped lines end short of the width. The panel renders to the columns the page
+  // can show, capped by the width the extension asked for: on a phone (or a runner whose
+  // fallback mono font is wider) that is fewer than 118. It must be the page's count, not the
+  // panel's own shrinking box, or each render narrows the next.
   const wrapped = await start("panel-wrap", null);
   await page.waitForFunction(() => /E2E panel-wrap \d+/.test(document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? ""));
-  await page.waitForTimeout(500);
-  const renderedWidth = Number(/E2E panel-wrap (\d+)/.exec(await page.evaluate(frameText))?.[1]);
+  // The columns the page holds at TerminalFrame's largest font: the overlay's content box
+  // (20px a side) minus the frame's 28px of padding and gutter, at 13px mono.
+  const capacity = await wrapped.evaluate((element) => {
+    const overlay = element.parentElement;
+    if (!overlay) return null;
+    const style = getComputedStyle(overlay);
+    const available = overlay.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 28;
+    const measure = document.createElement("canvas").getContext("2d");
+    if (!measure) return null;
+    const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+    measure.font = `13px ${mono}`;
+    const cell = measure.measureText("0").width;
+    return cell > 0 ? Math.max(20, Math.floor(available / cell)) : null;
+  });
+  const readRendered = () => page.evaluate(() => Number(/E2E panel-wrap (\d+)/.exec(document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? "")?.[1]));
+  let renderedWidth = 0;
+  // Settle first: a loaded runner may still be laying the chat column out when the first
+  // frame arrives, and a width read mid-flight says nothing about the steady state.
+  for (let stable = 0, previous = -1; stable < 4;) {
+    renderedWidth = await readRendered();
+    stable = renderedWidth === previous ? stable + 1 : 0;
+    previous = renderedWidth;
+    if (stable < 4) await page.waitForTimeout(150);
+  }
   await page.waitForFunction(frameFits);
-  if (width > 600) assert.equal(renderedWidth, 118, "A panel with room renders at the width asked for");
-  else assert.ok(renderedWidth < 118, `A phone's panel renders narrower, got ${renderedWidth}`);
+  if (capacity !== null) {
+    assert.equal(renderedWidth, Math.min(118, capacity), `The panel renders the columns the page holds, up to the 118 asked for (capacity ${capacity})`);
+  } else {
+    assert.ok(renderedWidth > 0 && renderedWidth <= 118, `The panel renders within the 118 asked for, got ${renderedWidth}`);
+  }
+  if (width <= 600) assert.ok(renderedWidth < 118, `A phone's panel renders narrower, got ${renderedWidth}`);
   await close(wrapped, "panel-wrap", "closed");
 
   console.log(`PASS: ${width}px extension dialogs fit their content (prose ${Math.round(proseWidth)}px, code ${Math.round(codeWidth)}px, panel ${Math.round(panelWidth)}px of ${Math.round(available)}px)`);
