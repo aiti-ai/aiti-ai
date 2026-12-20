@@ -7,6 +7,13 @@
     "args": ["--home"]
   },
   "fallback": "fallback.html",
+  "i18n": {
+    "lang": "auto",
+    "labels": {
+      "en": { "trayShow": "Show", "trayHide": "Hide", "trayLauncher": "Launcher", "trayQuit": "Quit" },
+      "zh": { "trayShow": "显示", "trayHide": "隐藏", "trayLauncher": "启动器", "trayQuit": "退出" }
+    }
+  },
   "window": {
     "width": 1100,
     "height": 760,

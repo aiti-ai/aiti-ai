@@ -51,12 +51,43 @@ export interface TrayMenuSpec {
   text: string;
 }
 
+export type TrayLang = "zh" | "en";
+
+/** Tray labels per language. Adding a language = one more entry here. */
+const TRAY_LABELS: Record<TrayLang, { show: string; hide: string; quit: string }> = {
+  zh: { show: "显示", hide: "隐藏", quit: "退出" },
+  en: { show: "Show", hide: "Hide", quit: "Quit" },
+};
+
+/** zh* → zh, everything else → en. With no locale given, follow the pi-web UI
+ * language (`pi-locale`), then the document language, then the browser. */
+export function trayLang(locale?: string | null): TrayLang {
+  const explicit = String(locale ?? "").trim().toLowerCase();
+  if (explicit) return explicit.startsWith("zh") ? "zh" : "en";
+  let detected = "";
+  try {
+    detected = localStorage.getItem("pi-locale") || "";
+  } catch {
+    // no storage (tests, restricted pages)
+  }
+  if (!detected) {
+    try {
+      detected = document.documentElement.lang || "";
+    } catch {
+      // no document
+    }
+  }
+  if (!detected && typeof navigator !== "undefined") detected = navigator.language || "";
+  return String(detected).trim().toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
 /** The fixed tray menu. Kept as pure data so it is unit-testable. */
-export function buildTrayMenuSpec(): TrayMenuSpec[] {
+export function buildTrayMenuSpec(locale?: string | null): TrayMenuSpec[] {
+  const labels = TRAY_LABELS[trayLang(locale)];
   return [
-    { id: `${TRAY_ID}-show`, text: "Show" },
-    { id: `${TRAY_ID}-hide`, text: "Hide" },
-    { id: `${TRAY_ID}-quit`, text: "Quit" },
+    { id: `${TRAY_ID}-show`, text: labels.show },
+    { id: `${TRAY_ID}-hide`, text: labels.hide },
+    { id: `${TRAY_ID}-quit`, text: labels.quit },
   ];
 }
 

@@ -52,6 +52,8 @@ Window:
   --width <px> --height <px>   initial size (default 1280x800; later restores win)
   --title <t>              window title (default pi-web; also the geometry and
                            single-instance key)
+  --lang <auto|zh|en>      UI language for the launcher pages (default: the
+                           shell's AITI_DESKTOP_LANG, else the page locale)
   --icon <path>            window/taskbar icon (default the bundled pi-web icon)
   --no-icon                keep the shell's embedded default icon
   --display <i|name|primary> [--x X --y Y] [--center]   explicit placement
@@ -157,6 +159,7 @@ const VALUE_KEYS = new Set([
   "serve",
   "serve-port",
   "runtime",
+  "lang",
   "pi-web-cli",
   "log",
   "install",

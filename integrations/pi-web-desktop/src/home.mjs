@@ -11,6 +11,7 @@
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { instancesFileIn, instanceUrl, readInstances } from "./instances.mjs";
+import { withLang } from "./lang.mjs";
 import { desktopNameFileIn, readDesktopName, withDesktopName, writeDesktopName } from "./desktop-name.mjs";
 import { startHomeServer } from "./home-server.mjs";
 import { createInstallStatus } from "./status-server.mjs";
@@ -208,7 +209,9 @@ export async function runHome(options, {
     },
   });
   log(`[home] ${server.url}`);
-  emit({ t: "launcher", url: server.url, pid: process.pid });
+  // The shell passes its language decision down; the page keeps its own
+  // zh/en dictionary and ?lang= override.
+  emit({ t: "launcher", url: withLang(server.url, options.lang ?? process.env.AITI_DESKTOP_LANG), pid: process.pid });
   await closed;
   await server.close();
   // A server the user started keeps running (that is the desktop contract); the

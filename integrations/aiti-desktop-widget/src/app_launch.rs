@@ -149,11 +149,14 @@ fn fallback_page(app: &ResolvedApp, reason: &str, detail: &str) -> String {
             Some(app.dir.to_str().unwrap_or_default()),
         ) {
             let sep = if page.url.contains('?') { '&' } else { '?' };
+            // The page may localize itself; the shell only forwards the key it resolved.
+            let lang = app.manifest.i18n.resolved_lang(tauri_plugin_os::locale().as_deref());
             return format!(
-                "{}{sep}reason={}&error={}",
+                "{}{sep}reason={}&error={}&lang={}",
                 page.url,
                 urlencode(reason),
-                urlencode(detail)
+                urlencode(detail),
+                urlencode(&lang)
             );
         }
     }
@@ -327,6 +330,14 @@ fn launcher_command(app: &ResolvedApp, runtime: &Runtime) -> Command {
     // launcher (--home without the marker) detach this shell instead of serving
     // a windowless home, so both entry points end up in the same full app.
     cmd.env("PI_WEB_DESKTOP_UNDER_SHELL", "1");
+    // The app's resolved UI language (app.json i18n + system locale): the
+    // launcher localizes its own pages with it. Generic shell -> launcher handoff.
+    cmd.env(
+        "AITI_DESKTOP_LANG",
+        app.manifest
+            .i18n
+            .resolved_lang(tauri_plugin_os::locale().as_deref()),
+    );
     cmd.current_dir(&app.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -402,6 +413,7 @@ pub fn prepare(app_path: &str, dirs: &[PathBuf]) -> AppWindow {
                     },
                     fallback: String::new(),
                     window: None,
+                    i18n: Default::default(),
                 },
                 entry: PathBuf::new(),
                 fallback: None,

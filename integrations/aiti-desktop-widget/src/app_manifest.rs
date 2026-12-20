@@ -40,6 +40,48 @@ pub struct WindowDefaults {
     pub title: Option<String>,
 }
 
+/// UI strings by language key, declared by app.json. The shell knows no
+/// language itself: it resolves the best key for the system locale and looks
+/// the tray labels up here (English defaults when a manifest declares none).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct I18n {
+    /// "auto" (system locale) or one of `labels`' keys.
+    #[serde(default)]
+    pub lang: String,
+    /// language key -> flat label map (trayShow / trayHide / trayLauncher / trayQuit).
+    #[serde(default)]
+    pub labels: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl I18n {
+    /// The language key for this system locale (see `crate::lang::resolve`).
+    pub fn resolved_lang(&self, system: Option<&str>) -> String {
+        let available: Vec<String> = self.labels.keys().cloned().collect();
+        crate::lang::resolve(Some(self.lang.as_str()), system, &available)
+    }
+
+    /// Tray labels for the resolved language; a missing entry keeps the
+    /// shell's English default.
+    pub fn tray_labels(&self, system: Option<&str>) -> crate::lang::TrayLabels {
+        let lang = self.resolved_lang(system);
+        let table = self.labels.get(&lang);
+        let get = |key: &str, default: &str| -> String {
+            table
+                .and_then(|t| t.get(key))
+                .map(|v| v.trim().chars().take(64).collect::<String>())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.to_string())
+        };
+        crate::lang::TrayLabels {
+            show: get("trayShow", "Show"),
+            hide: get("trayHide", "Hide"),
+            launcher: get("trayLauncher", "Launcher"),
+            quit: get("trayQuit", "Quit"),
+            lang,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppManifest {
     #[serde(default = "default_schema")]
@@ -54,6 +96,9 @@ pub struct AppManifest {
     pub fallback: String,
     #[serde(default)]
     pub window: Option<WindowDefaults>,
+    /// UI language and label dictionaries (optional; the shell is English-only without them).
+    #[serde(default)]
+    pub i18n: I18n,
 }
 
 /// A validated manifest with its paths resolved.
@@ -129,6 +174,14 @@ pub fn parse(text: &str, path: &Path) -> Result<ResolvedApp, String> {
             return Err(format!("app.json: launcher.env key {key:?} is not allowed"));
         }
         no_nul("launcher.env value", value)?;
+    }
+    no_nul("i18n.lang", &manifest.i18n.lang)?;
+    for (lang, table) in &manifest.i18n.labels {
+        no_nul("i18n language key", lang)?;
+        for (key, value) in table {
+            no_nul("i18n label key", key)?;
+            no_nul("i18n label", value)?;
+        }
     }
     let entry = existing_file(&dir, manifest.launcher.entry.trim(), "launcher.entry")?;
     let fallback = if manifest.fallback.trim().is_empty() {
@@ -291,6 +344,25 @@ mod tests {
         let err = load(path.to_str().unwrap()).unwrap_err();
         assert!(err.contains("newer than supported"), "{err}");
         assert!(err.contains("update"), "{err}");
+    }
+
+    #[test]
+    fn i18n_labels_resolve_by_locale_and_keep_defaults() {
+        let manifest: AppManifest = serde_json::from_str(
+            r#"{"launcher":{"entry":"x"},"i18n":{"labels":{"en":{"trayShow":"Show"},"zh":{"trayShow":"显示"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.i18n.tray_labels(Some("zh-CN")).show, "显示");
+        assert_eq!(manifest.i18n.tray_labels(Some("zh-CN")).lang, "zh");
+        assert_eq!(manifest.i18n.tray_labels(Some("en-US")).show, "Show");
+        assert_eq!(manifest.i18n.tray_labels(Some("fr-FR")).show, "Show", "English fallback");
+        assert_eq!(manifest.i18n.tray_labels(Some("zh")).hide, "Hide", "missing entry keeps the default");
+        // A pinned language beats the system locale.
+        let pinned: AppManifest = serde_json::from_str(
+            r#"{"launcher":{"entry":"x"},"i18n":{"lang":"zh","labels":{"en":{"trayShow":"Show"},"zh":{"trayShow":"显示"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(pinned.i18n.tray_labels(Some("en-US")).show, "显示");
     }
 
     #[test]

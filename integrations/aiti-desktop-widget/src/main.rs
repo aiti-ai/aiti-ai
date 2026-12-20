@@ -13,6 +13,7 @@ mod app_launch;
 mod app_manifest;
 mod display;
 mod geometry;
+mod lang;
 mod local_server;
 
 use std::io::{BufRead, Write};
@@ -728,6 +729,17 @@ fn run(
     // the AppWindow itself).
     let exit_child = app_window.as_ref().map(|app| app.child.clone());
     let exit_hook_child = exit_child.clone();
+    // All tray text comes from app.json's i18n labels; the shell only resolves
+    // the best key for the system locale (English defaults when undeclared).
+    let tray_labels = app_window
+        .as_ref()
+        .map(|w| {
+            w.app
+                .manifest
+                .i18n
+                .tray_labels(tauri_plugin_os::locale().as_deref())
+        })
+        .unwrap_or_default();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
@@ -859,7 +871,7 @@ fn run(
             }
             if cfg.tray {
                 let home = app_window.as_ref().map(|app| app.launcher_url.clone());
-                if let Err(e) = build_tray(app.handle(), tray_icon.as_ref(), home) {
+                if let Err(e) = build_tray(app.handle(), tray_icon.as_ref(), home, &tray_labels) {
                     eprintln!("aiti-desktop-widget: tray unavailable: {e}");
                 }
             }
@@ -1437,9 +1449,10 @@ fn build_tray(
     app: &tauri::AppHandle,
     icon: Option<&tauri::image::Image<'static>>,
     home_url: Option<Arc<Mutex<Option<String>>>>,
+    labels: &crate::lang::TrayLabels,
 ) -> Result<(), String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        build_tray_inner(app, icon, home_url)
+        build_tray_inner(app, icon, home_url, labels)
     }))
     .unwrap_or_else(|_| {
         Err("tray backend unavailable: libayatana-appindicator3 is not installed".to_string())
@@ -1450,22 +1463,23 @@ fn build_tray_inner(
     app: &tauri::AppHandle,
     icon: Option<&tauri::image::Image<'static>>,
     home_url: Option<Arc<Mutex<Option<String>>>>,
+    labels: &crate::lang::TrayLabels,
 ) -> Result<(), String> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::Manager;
 
-    let show = MenuItem::with_id(app, "widget-tray-show", "Show", true, None::<&str>)
+    let show = MenuItem::with_id(app, "widget-tray-show", labels.show.as_str(), true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let hide = MenuItem::with_id(app, "widget-tray-hide", "Hide", true, None::<&str>)
+    let hide = MenuItem::with_id(app, "widget-tray-hide", labels.hide.as_str(), true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let quit = MenuItem::with_id(app, "widget-tray-quit", "Quit", true, None::<&str>)
+    let quit = MenuItem::with_id(app, "widget-tray-quit", labels.quit.as_str(), true, None::<&str>)
         .map_err(|e| e.to_string())?;
     // In app mode the window turns into the chosen instance: the tray is the way
     // back to the launcher's list.
     let home = match &home_url {
         Some(_) => Some(
-            MenuItem::with_id(app, "widget-tray-home", "Launcher", true, None::<&str>)
+            MenuItem::with_id(app, "widget-tray-home", labels.launcher.as_str(), true, None::<&str>)
                 .map_err(|e| e.to_string())?,
         ),
         None => None,
