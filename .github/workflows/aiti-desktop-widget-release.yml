@@ -247,6 +247,14 @@ jobs:
           pattern: desktop-widget-*
           merge-multiple: true
           path: dist
+      # The release job generates checksums.txt after uploading the build
+      # artifacts, so it never reaches this job; regenerate it here so the
+      # Gitee mirror carries the same <sha256>  <asset> lines as GitHub.
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum aiti-desktop-widget-* > checksums.txt
       - name: Mirror to Gitee
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
