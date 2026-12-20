@@ -264,7 +264,7 @@ jobs:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
           TAG_REF: ${{ github.ref_name }}
         run: |
-          git fetch --no-tags --depth=1 origin "refs/tags/$TAG_REF:refs/tags/$TAG_REF"
+          git fetch --no-tags --depth=1 origin "+refs/tags/$TAG_REF:refs/tags/$TAG_REF"
           git push "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
             "+refs/tags/$TAG_REF:refs/tags/$TAG_REF"
 
