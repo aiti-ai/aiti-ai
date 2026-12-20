@@ -190,7 +190,7 @@ function useFleetState(open: boolean, reloadKey: number): FleetState {
       fetch(apiUrl("/api/extensions/aiti-subagents/fleet/status"))
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => { if (alive && d) setState(d); })
-        .catch(() => {});
+        .catch(() => { });
     };
     load();
     // SSE：事件触发时刷新完整状态（EventSource 规范自动重连，onerror 不手动 close）。
@@ -200,9 +200,9 @@ function useFleetState(open: boolean, reloadKey: number): FleetState {
       es = new EventSource(apiUrl("/api/extensions/aiti-subagents/fleet/events"));
       es.onmessage = (e) => {
         if (!e.data || e.data === "heartbeat") return;
-        try { const ev = JSON.parse(e.data); if (ev && ev.type) load(); } catch {}
+        try { const ev = JSON.parse(e.data); if (ev && ev.type) load(); } catch { }
       };
-    } catch {}
+    } catch { }
     return () => { alive = false; if (es) es.close(); };
   }, [open, reloadKey]);
   return state;
@@ -223,7 +223,7 @@ function useFleetState(open: boolean, reloadKey: number): FleetState {
     });
   } catch { /* 非 DOM 环境 */ }
 })();
-function setMsgGlobal(t: string) { try { window.dispatchEvent(new CustomEvent("aiti-subagents:toast", { detail: t })); } catch {} }
+function setMsgGlobal(t: string) { try { window.dispatchEvent(new CustomEvent("aiti-subagents:toast", { detail: t })); } catch { } }
 
 // ---- 会话跳转（SPA 内打开，面板保持）----
 // 通过 /api/sessions（refresh=1 绕 5s TTL）把 sessionFile/父会话路径解析成会话 id，
@@ -319,7 +319,7 @@ function AgentsManagerBody({ embedded }: { embedded?: boolean }) {
     fetch(apiUrl("/api/extensions/aiti-subagents/agents"))
       .then((r) => (r.ok ? r.json() : []))
       .then((d) => setAgents(Array.isArray(d) ? d : []))
-      .catch(() => {});
+      .catch(() => { });
   };
   // 挂载即加载（浮窗打开 = 挂载；设置页植入版随页签挂载——之后手动「↻ 刷新」）
   useEffect(() => { load(); }, []);
@@ -328,7 +328,7 @@ function AgentsManagerBody({ embedded }: { embedded?: boolean }) {
     fetch(apiUrl("/api/extensions/aiti-subagents/agents/backends"))
       .then((r) => (r.ok ? r.json() : []))
       .then((d) => setBackends(Array.isArray(d) ? d : []))
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // 对齐系统设置表单语言（AgentsConfig controlStyle / config-field-label 同款）
@@ -343,7 +343,7 @@ function AgentsManagerBody({ embedded }: { embedded?: boolean }) {
   // 块内未在表单呈现的字段（promptDelivery/capabilities/未来扩展）零丢失。
   const runnerCurrentLabel = (runner?: AgentDef["runner"]) => !runner || runner.type === "pi" ? t("内置 pi")
     : runner.type === "external-job" ? `${t("pi-web 会话（")}${runner.backend || runner.options?.backend || "pi"}${t("）")}`
-    : `${t("sa.extCli")} ${runner.adapter}${runner.command ? `（${runner.command}）` : ""}`;
+      : `${t("sa.extCli")} ${runner.adapter}${runner.command ? `（${runner.command}）` : ""}`;
   const runnerState = (agent: AgentDef) => ({
     runnerKind: "keep",
     runnerAdapter: agent.runner?.adapter || agent.runner?.backend || "claude-code",
@@ -362,12 +362,14 @@ function AgentsManagerBody({ embedded }: { embedded?: boolean }) {
     setMsg("");
     if (!agent) { setForm({ name: "", description: "", model: "", tools: "", excludeTools: "", systemPrompt: "", runnerKind: "pi", runnerAdapter: "claude-code", runnerCommand: "", runnerCurrent: "" }); return; }
     // 列表项不含 systemPrompt，需拉单个详情回填（否则编辑会把系统提示词清空保存）
-    setForm({ name: agent.name, description: agent.description || "", model: agent.model || "",
-      tools: (agent.tools || []).join(", "), excludeTools: (agent.excludeTools || []).join(", "), systemPrompt: "", ...runnerState(agent) });
+    setForm({
+      name: agent.name, description: agent.description || "", model: agent.model || "",
+      tools: (agent.tools || []).join(", "), excludeTools: (agent.excludeTools || []).join(", "), systemPrompt: "", ...runnerState(agent)
+    });
     fetch(apiUrl(`/api/extensions/aiti-subagents/agents/${encodeURIComponent(agent.name)}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d && d.name === agent.name) applyForm(d); })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   const save = async () => {
@@ -975,7 +977,7 @@ function FleetBody(props?: { dockItemKey?: string }) {
                             fetch(apiUrl("/api/extensions/aiti-subagents/fleet/bridge"), {
                               method: "POST", headers: { "content-type": "application/json" },
                               body: JSON.stringify({ id: run.id, action: "abort" }),
-                            }).then((r) => r.json()).then((r) => { if (!r.ok) void uiAlert({ message: t("中止失败: ") + (r.error || t("未知")), kind: "error" }); }).catch(() => {});
+                            }).then((r) => r.json()).then((r) => { if (!r.ok) void uiAlert({ message: t("中止失败: ") + (r.error || t("未知")), kind: "error" }); }).catch(() => { });
                           }}
                           style={{ background: "none", border: "1px solid var(--border)", color: "var(--danger, #ef4444)", borderRadius: 4, padding: "1px 6px", fontSize: 11, cursor: "pointer", flexShrink: 0 }}
                         >
@@ -1060,9 +1062,11 @@ function FleetGraph({ runs }: { runs: FleetRun[] }) {
           return (
             <div key={"n" + String(run.id ?? i + "-" + p.y)} title={`${run.agent || "subagent"} · ${run.task || ""}`}
               onClick={() => { if (run.sessionFile) void openSessionByFile(run.sessionFile); }}
-              style={{ position: "absolute", left: p.x, top: p.y, width: NODE_W, height: NODE_H, boxSizing: "border-box" as const,
+              style={{
+                position: "absolute", left: p.x, top: p.y, width: NODE_W, height: NODE_H, boxSizing: "border-box" as const,
                 borderRadius: 7, border: `1px solid ${color}`, background: "var(--bg)", cursor: "pointer",
-                padding: "5px 8px", overflow: "hidden" }}>
+                padding: "5px 8px", overflow: "hidden"
+              }}>
               <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                 <span style={{ width: 7, height: 7, borderRadius: 99, background: color, flexShrink: 0, animation: run.status === "running" ? "pi-spin 1s linear infinite" : undefined }} />
                 <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text)", flexShrink: 0 }}>{run.agent || "subagent"}</span>
@@ -1085,7 +1089,7 @@ function FleetDialog() {
   const open = useGate(FLEET_KEY, "float");
   // 打开面板即请求左侧树刷新（子代理 session 落盘晚于父会话消息，sidebar 缓存可能滞后）
   useEffect(() => {
-    if (open) { try { window.dispatchEvent(new Event("sm:sessions-changed")); } catch {} }
+    if (open) { try { window.dispatchEvent(new Event("sm:sessions-changed")); } catch { } }
   }, [open]);
   if (!open) return null;
   return (
@@ -1128,8 +1132,8 @@ function FleetDockLeft() {
   if (!docked) return null;
   const runningCount = typeof hs.runningCount === "number" ? hs.runningCount : 0;
   const actions: DockHeaderAction[] = [
-    { id: "refresh", title: t("刷新"), icon: <RefreshIcon/>, visibility: "always", onClick: () => { requestDockCommand(FLEET_KEY, "refresh"); } },
-    { id: "agents", title: t("Agent 管理"), icon: <AgentsIcon/>, visibility: "always", onClick: () => { requestDockCommand(FLEET_KEY, "agents"); } },
+    { id: "refresh", title: t("刷新"), icon: <RefreshIcon />, visibility: "always", onClick: () => { requestDockCommand(FLEET_KEY, "refresh"); } },
+    { id: "agents", title: t("Agent 管理"), icon: <AgentsIcon />, visibility: "always", onClick: () => { requestDockCommand(FLEET_KEY, "agents"); } },
   ];
   return (
     <DockBody itemKey={FLEET_KEY} title={t("子代理舰队")} icon="bot" chrome="section"
@@ -1221,7 +1225,7 @@ function InspectorDialog() {
       .catch(() => fetch(apiUrl(`/api/extensions/aiti-subagents/runs/${runId}`))
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => { if (alive && d) setRun(d); })
-        .catch(() => {}));
+        .catch(() => { }));
     return () => { alive = false; };
   }, [open, runId]);
 
@@ -1445,7 +1449,6 @@ export default function register(ctx: Record<string, any>) {
     { id: "aiti-subagents-inspector", render: InspectorDialog, meta: { label: t("子代理检查器") } },
     { id: "aiti-subagents-agents", render: AgentsDialog, meta: { label: t("Agent 管理") } },
     { id: "aiti-subagents-concurrency", render: ConcurrencyDialog, meta: { label: t("并发配置") } },
-  ]);
     { id: "aiti-subagents-launch", render: LaunchSubagentDialog, meta: { label: t("启动子代理") } },
   ]);
   // Composer toolbar: human-initiated subagent. Only when the installed pi-subagents fork
@@ -1456,7 +1459,7 @@ export default function register(ctx: Record<string, any>) {
       if (!d || d.available !== true) return;
       reg?.("composerTools", [{ id: "launch-subagent", render: LaunchSubagentButton, meta: { label: t("启动子代理"), title: t("启动子代理（由你发起，父 AI 认领）") } }]);
     })
-    .catch(() => {});
+    .catch(() => { });
   // aiti-float dock v3（P2 批）：Fleet 默认左栏（运行监控窄条驻留），右栏可选；行点击 Inspector 浮窗联动照旧
   // zone 规范值 sidebar:<key>（v4；旧 sidebar-explorer 兼容读，存量偏好不迁移也照常渲染）
   seedDockDefault(FLEET_KEY, sidebarZoneOf(FLEET_KEY));
