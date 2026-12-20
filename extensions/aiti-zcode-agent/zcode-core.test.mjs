@@ -235,7 +235,7 @@ test("providerRuntimeEnv: revision arbitration — desktop-refreshed copy wins w
   rmSync(join(process.env.AITI_ZCODE_HOME, "v2", "runtime"), { recursive: true, force: true });
 });
 
-test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + buildZcodeCatalogRefs 并入（GLM-5.4 上架，2026-12-20）", () => {
+test("桌面刷新副本: enabled 过滤 + 模板→通道映射 + buildZcodeCatalogRefs 并入（桌面 resolver 语义，2026-12-20）", () => {
   const home = join(ROOT, "refresh-home");
   const prevHome = process.env.AITI_ZCODE_HOME;
   process.env.AITI_ZCODE_HOME = home;
@@ -246,12 +246,29 @@ test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + bui
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, JSON.stringify({
     revision: 52,
-    config: { providerConfigRules: { templateRules: [
-      { templateId: "zai-api", config: { access: { type: "zhipu-coding-plan-api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"] } },
-      { templateId: "bigmodel-api", config: { access: { type: "zhipu-coding-plan-api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"] } },
-      { templateId: "bigmodel-standard-api", config: { access: { type: "api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash", "GLM-5-Turbo"] } },
-      { templateId: "moonshot-kimi", config: { access: { type: "api-key" }, builtinModelIds: ["kimi-k3"] } },
-    ] } },
+    config: {
+      providerConfigRules: { templateRules: [
+        { templateId: "zai-api", config: { access: { type: "zhipu-coding-plan-api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"] } },
+        { templateId: "bigmodel-api", config: { access: { type: "zhipu-coding-plan-api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"] } },
+        { templateId: "bigmodel-standard-api", config: { access: { type: "api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash", "GLM-5-Turbo", "GLM-4.5-Air"] } },
+        { templateId: "moonshot-kimi", config: { access: { type: "api-key" }, builtinModelIds: ["kimi-k3"] } },
+      ] },
+      // the desktop's own enabled flags (rev 53 shape): GLM-5-Turbo / GLM-4.5-Air explicitly disabled for the
+      // standard template; moonshot-kimi carries no rules at all (older-revision shape keeps raw ids).
+      modelConfigRules: { templateModelRules: [
+        { templateId: "zai-api", modelId: "GLM-5.4", config: { enabled: true } },
+        { templateId: "zai-api", modelId: "GLM-5.3", config: { enabled: true } },
+        { templateId: "zai-api", modelId: "GLM-5.3-Flash", config: { enabled: true } },
+        { templateId: "bigmodel-api", modelId: "GLM-5.4", config: { enabled: true } },
+        { templateId: "bigmodel-api", modelId: "GLM-5.3", config: { enabled: true } },
+        { templateId: "bigmodel-api", modelId: "GLM-5.3-Flash", config: { enabled: true } },
+        { templateId: "bigmodel-standard-api", modelId: "GLM-5.4", config: { enabled: true } },
+        { templateId: "bigmodel-standard-api", modelId: "GLM-5.3", config: { enabled: true } },
+        { templateId: "bigmodel-standard-api", modelId: "GLM-5.3-Flash", config: { enabled: true } },
+        { templateId: "bigmodel-standard-api", modelId: "GLM-5-Turbo", config: { enabled: false } },
+        { templateId: "bigmodel-standard-api", modelId: "GLM-4.5-Air", config: { enabled: false } },
+      ] },
+    },
   }));
   core.resetZcodeCatalogCacheForTests();
 
@@ -259,16 +276,16 @@ test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + bui
   assert.equal(refreshed.revision, 52);
   assert.deepEqual(refreshed.models["bigmodel-coding-plan"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"]);
   assert.deepEqual(refreshed.models["zai-coding-plan"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"]);
-  assert.deepEqual(refreshed.models["bigmodel"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash", "GLM-5-Turbo"]);
+  assert.deepEqual(refreshed.models["bigmodel"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"], "template ids filtered by the templateModelRules enabled flags (GLM-5-Turbo/GLM-4.5-Air dropped)");
   assert.equal(refreshed.models["moonshot-kimi"], undefined, "vendors without a zcode channel are not mapped");
 
-  // stale 5.3-era registry + fresh refreshed copy -> mirror the desktop per channel kind:
-  // coding-plan renders the refreshed template (GLM-5.4 appears), base keeps the user's enabled set (2026-12-20 correction)
+  // stale 5.3-era registry + fresh refreshed copy -> desktop resolver semantics:
+  // universe = builtin (enabled-filtered) ++ personal additions (registry ids not builtin)
   mkdirSync(join(home, "v2"), { recursive: true });
   writeFileSync(join(home, "v2", "config.json"), JSON.stringify({
     provider: {
       "builtin:bigmodel": { name: "Bigmodel - API Key", models: { "GLM-5.3": {}, "GLM-5.3-Flash": {} } },
-      "builtin:bigmodel-coding-plan": { name: "BigModel - Coding Plan", models: { "GLM-5.3": {}, "GLM-5.3-Flash": {} } },
+      "builtin:bigmodel-coding-plan": { name: "BigModel - Coding Plan", models: { "GLM-Custom": {}, "GLM-5.3": {} } },
     },
   }));
   writeFileSync(join(home, "v2", "coding-plan-cache.json"), JSON.stringify({
@@ -276,17 +293,19 @@ test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + bui
   }));
   core.resetZcodeCatalogCacheForTests();
   const refs = core.buildZcodeCatalogRefs();
-  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel mirrors the refreshed template (GLM-5.4 appears despite the stale registry)");
-  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5.4"), "base channel mirrors the registry enabled set — vendor tiers the user never enabled stay hidden");
-  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.3") && refs.some((m) => m.id === "bigmodel/GLM-5.3-Flash"), "base channel keeps the registry models");
-  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5-Turbo") && !refs.some((m) => m.id === "bigmodel/GLM-5.1"), "neither the refreshed standard table nor the seed leaks into a registry-covered base channel");
+  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel mirrors the enabled-filtered refreshed template");
+  const planIds = refs.filter((m) => m.id.startsWith("bigmodel-coding-plan/")).map((m) => m.id);
+  assert.ok(planIds.indexOf("bigmodel-coding-plan/GLM-Custom") > planIds.indexOf("bigmodel-coding-plan/GLM-5.3-Flash"), "registry ids absent from the template are appended after builtin (personal additions)");
+  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.4"), "base channel = builtin enabled set (GLM-5.4 shows even though the stale registry lacks it — the desktop enables it via builtin rules)");
+  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5-Turbo") && !refs.some((m) => m.id === "bigmodel/GLM-4.5-Air") && !refs.some((m) => m.id === "bigmodel/GLM-5.1"), "disabled vendor tiers (rule enabled:false) and never-listed ids stay hidden — the too-many-entries complaint");
 
-  // headless machine (registry present but empty, e.g. win24): the refreshed standard table fills the base channel
+  // headless machine (registry present but empty, e.g. win24): the enabled-filtered refreshed table fills the base channel
   core.resetZcodeCatalogCacheForTests();
   writeFileSync(join(home, "v2", "config.json"), JSON.stringify({ provider: {} }));
   core.resetZcodeCatalogCacheForTests();
   const refsHeadless = core.buildZcodeCatalogRefs();
-  assert.ok(refsHeadless.some((m) => m.id === "bigmodel/GLM-5.4"), "no desktop registry -> refreshed standard table fills the base channel");
+  assert.ok(refsHeadless.some((m) => m.id === "bigmodel/GLM-5.4"), "no desktop registry -> refreshed enabled table fills the base channel");
+  assert.ok(!refsHeadless.some((m) => m.id === "bigmodel/GLM-5-Turbo"), "headless base channel still respects the enabled filter");
   assert.ok(refsHeadless.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel still mirrors the refreshed template");
 
   // refreshed copy absent -> registry behavior unchanged

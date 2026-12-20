@@ -903,28 +903,18 @@ export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
         continue;
       }
     }
-    // Model table per channel kind (desktop mirroring; corrected 2026-12-20 after the refreshed-table roll-out
-    // listed vendor tiers the user never enabled — user feedback: "way too many, disabled ones showed up too"):
-    // - coding-plan channels: the desktop picker renders the refreshed template verbatim (the BigModel personal
-    //   plan provider showed exactly the 3 refreshed ids while v2/config.json still held the older 2) → refreshed > registry > seed;
-    // - base channels: the desktop shows the user's ENABLED set (the v2/config.json models map) — the refreshed
-    //   *-standard-api table is the vendor's full offering and would surface retired/disabled tiers
-    //   (GLM-4.5-Air / charglm / emohaa …) → registry > refreshed > seed (refreshed only fills headless
-    //   machines with no desktop registry at all, e.g. win24).
+    // Desktop resolver semantics (ProviderConfigResolver.resolve, verified against the 4.2.1 app bundle 2026-12-20):
+    // the model universe is the builtin ids (enabled-filtered from the refreshed copy) followed by personal additions
+    // (registry ids that are not builtin — the desktop appends personalModelIds after builtinModelIds under modelOrder).
+    // Registry alone covers machines with no refreshed copy; seed covers machines with neither.
     const refreshedModels = readRefreshedCatalogModels().models[channel];
     const regModels = registry.get(channel)?.models ?? [];
     const seedModels = ZCODE_MODEL_REFS.filter((m) => m.id.split("/")[0] === channel).map((m) => m.id.split("/")[1]);
-    const models = channel.endsWith("-coding-plan")
-      ? (refreshedModels && refreshedModels.length > 0
-        ? refreshedModels
-        : regModels.length > 0
-          ? regModels
-          : seedModels)
-      : (regModels.length > 0
+    const models = refreshedModels && refreshedModels.length > 0
+      ? [...refreshedModels, ...regModels.filter((m) => !refreshedModels.includes(m))]
+      : regModels.length > 0
         ? regModels
-        : refreshedModels && refreshedModels.length > 0
-          ? refreshedModels
-          : seedModels);
+        : seedModels;
     for (const modelId of models) {
       // Label = the zcode channel id verbatim (builtin: namespace prefix stripped by convention); zero normalization, zero invented terms;
       // start-plan channels get a "not yet supported" hint appended (not driveable, see the isStartPlanChannel comment).
@@ -1882,6 +1872,12 @@ function refreshedProviderConfig(zcodeHomeDir: string, appVersion?: string): str
  * rev 52 with GLM-5.4 while the registry still held the 5.3-era table, and the desktop picker showed exactly the
  * refreshed set. templateRule → channel mapping: access "zhipu-coding-plan-api-key" → <family>-coding-plan,
  * "api-key" → <family>; family = templateId prefix bigmodel/zai (other vendors have no zcode channel).
+ *
+ * The template ids are FILTERED by the same file's modelConfigRules.templateModelRules enabled flags — mirroring the
+ * desktop resolver (ProviderConfigResolver.resolve): a model is only executable when the composed rules yield
+ * enabled === true, and the refreshed file itself carries those per-template flags (rev 53: bigmodel-standard-api lists
+ * 25 ids but explicitly disables 22 — glm-5.2/glm-5.1/charglm/emohaa … — so the raw template list must never be shown
+ * verbatim, field feedback 2026-12-20). A template with no rules of its own keeps its raw ids (pre-rules revisions).
  * Memoized by stat fingerprint like the registry; unreadable/corrupt → { models: {} } (callers fall through).
  */
 let _refreshedCatalogMemo: { fp: string | null; revision: number; models: Record<string, string[]> } | null = null;
@@ -1905,16 +1901,33 @@ export function readRefreshedCatalogModels(): { revision: number; models: Record
     try {
       const j = JSON.parse(readFileSync(file, "utf8")) as {
         revision?: unknown;
-        config?: { providerConfigRules?: { templateRules?: Array<{ templateId?: unknown; config?: { access?: { type?: unknown }; builtinModelIds?: unknown } }> } };
+        config?: {
+          providerConfigRules?: { templateRules?: Array<{ templateId?: unknown; config?: { access?: { type?: unknown }; builtinModelIds?: unknown } }> };
+          modelConfigRules?: { templateModelRules?: Array<{ templateId?: unknown; modelId?: unknown; config?: { enabled?: unknown } }> };
+        };
       };
+      const enabledByTemplate = new Map<string, Map<string, boolean>>();
+      for (const r of j.config?.modelConfigRules?.templateModelRules ?? []) {
+        const templateId = typeof r.templateId === "string" ? r.templateId : "";
+        const modelId = typeof r.modelId === "string" ? r.modelId : "";
+        if (!templateId || !modelId) continue;
+        let perModel = enabledByTemplate.get(templateId);
+        if (!perModel) enabledByTemplate.set(templateId, (perModel = new Map()));
+        perModel.set(modelId, r.config?.enabled === true);
+      }
       const models: Record<string, string[]> = {};
       for (const t of j.config?.providerConfigRules?.templateRules ?? []) {
         const templateId = typeof t.templateId === "string" ? t.templateId : "";
         const family = templateId.startsWith("bigmodel") ? "bigmodel" : templateId.startsWith("zai") ? "zai" : "";
         const ids = Array.isArray(t.config?.builtinModelIds) ? t.config!.builtinModelIds!.map(String) : [];
         if (!family || ids.length === 0) continue;
+        const rules = enabledByTemplate.get(templateId);
+        // Rule-faithful filter: keep an id only when the template's own rule marks it enabled; without any rules the
+        // raw ids are kept (older revisions predate the flags).
+        const filtered = rules ? ids.filter((id) => rules.get(id) === true) : ids;
+        if (filtered.length === 0) continue;
         const channel = t.config?.access?.type === "zhipu-coding-plan-api-key" ? `${family}-coding-plan` : family;
-        models[channel] = ids;
+        models[channel] = filtered;
       }
       out = { revision: typeof j.revision === "number" ? j.revision : -1, models };
     } catch { /* corrupt refreshed copy → fall through to the registry */ }
