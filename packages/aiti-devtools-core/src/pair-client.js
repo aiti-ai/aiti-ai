@@ -366,11 +366,14 @@
       if (!notifyQueue) return;
       var n = notifyQueue, m = lastNotifyMsg || {};
       notifyQueue = 0;
+      // The user came back while it waited: no late popup for an already-read tab.
+      if (global.document.hasFocus && global.document.hasFocus()) return;
       lastNotifyAt = Date.now();
       var body = n > 1
         ? n + pick(' 条新消息', ' new messages')
         : m.type === 'file' ? '📎 ' + ((m.file && m.file.name) || '') : String(m.text || '').slice(0, 120);
-      showSystemNotification(T.notifyTitle, body, 'apair-inbox', function () {
+      var title = n > 1 ? T.notifyTitle : ((m.from && m.from.name) || T.notifyTitle);
+      showSystemNotification(title, body, 'apair-inbox', function () {
         try { global.focus(); } catch (e) {}
         if (onActivate) onActivate();
       });

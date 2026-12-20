@@ -363,8 +363,8 @@
   // launcher passes it to every instance it opens.
   var savedDesktopName = "";
   function saveDesktopName() {
-    var value = $("desktop-name").value.trim();
-    if (!value || value === savedDesktopName) return;
+    var value = $("desktop-name").value.trim() || "desktop";
+    if (value === savedDesktopName) return;
     api("api/desktop-name", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: value }) })
       .then(function (r) { savedDesktopName = r.name || value; $("desktop-name").value = savedDesktopName; say(L.name_saved); })
       .catch(function (e) { say(String(e.message), 5000); });
