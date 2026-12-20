@@ -305,6 +305,9 @@ jobs:
         env:
           ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
           VER: ${{ steps.ver.outputs.version }}
+          # Docker Hub is unreachable from the CN runner; GHCR is the byte-faithful
+          # mirror pushed above (same digests), so it is the copy source here.
+          MIRROR_SRC: ghcr.io/${{ github.repository_owner }}/aiti-ai
         run: |
           printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
             --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
@@ -327,7 +330,7 @@ jobs:
           }
           failed=""
           for ref in "${VER}-core" "${VER}-full" core full next; do
-            mirror_ref "$ref" "${IMAGE}" || failed="$failed $ref"
+            mirror_ref "$ref" "${MIRROR_SRC}" || failed="$failed $ref"
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
           if [ -n "$failed" ]; then echo "::error::ACR mirror failed tags:$failed"; exit 1; fi
@@ -362,11 +365,13 @@ jobs:
         env:
           ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
           VER: ${{ steps.ver.outputs.version }}
+          # Docker Hub is unreachable from the CN runner; GHCR carries the same digests.
+          MIRROR_SRC: ghcr.io/${{ github.repository_owner }}/aiti-ai
         run: |
           printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
             --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
           mirror_ref() {
-            local ref="$1" src="aitiai/pi-web" adigest hdigest attempt
+            local ref="$1" src="$2" adigest hdigest attempt
             adigest=$(docker buildx imagetools inspect "${ACR_IMAGE}:${ref}" --raw 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
             hdigest=$(docker buildx imagetools inspect "${src}:${ref}" --raw 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
             if [ -n "$adigest" ] && [ "$adigest" = "$hdigest" ]; then
@@ -382,7 +387,7 @@ jobs:
           }
           failed=""
           for ref in "${VER}-core" "${VER}-full" core full next; do
-            mirror_ref "$ref" || failed="$failed $ref"
+            mirror_ref "$ref" "${MIRROR_SRC}" || failed="$failed $ref"
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
           if [ -n "$failed" ]; then echo "::error::ACR mirror failed tags:$failed"; exit 1; fi
