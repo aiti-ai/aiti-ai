@@ -8,6 +8,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl, getLocale } from "./host-shim";
+import { ensureBaseRefReady } from "./worktree-base-ref";
 import {
   isTerminalProvisioningState,
   normalizeLocaleKey,
@@ -263,6 +264,8 @@ export async function createWorktreeWithApproval(args: {
   branch: string;
   create: (branch: string, options: CreateOptions) => Promise<CreateResult>;
 }): Promise<CreateResult> {
+  const baseReady = await ensureBaseRefReady(args.projectRoot, args.branch);
+  if (!baseReady.ok) return { error: baseReady.error };
   const hooks = await fetchWorktreeHooks(args.projectRoot);
   let setup: "run" | "skip" = "skip";
   let approvedSetupHash: string | undefined;

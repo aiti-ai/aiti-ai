@@ -559,3 +559,6 @@ function extractGitError(error: unknown): string {
   if (typeof stderr === "string" && stderr.trim()) return stderr.trim();
   return errorMessage(error);
 }
+
+/** Shared git runner for worktree-adjacent modules (same env and timeout policy). */
+export { git as runGit };

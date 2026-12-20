@@ -25,6 +25,7 @@ import {
   removeWorktreeWithApproval,
   WorktreeProvisioningOverlay,
 } from "./worktree-provisioning";
+import { WorktreeBaseRefOverlay } from "./worktree-base-ref";
 import { resolvePickerAction, effectiveMode, shortBranchName } from "./new-session-picker.pure";
 import type { PickerIntent, PickerSelection } from "./new-session-picker.pure";
 
@@ -516,6 +517,7 @@ export function NewSessionPicker(props: PickerProps) {
       {open && createPortal(popup, document.body)}
       {createPortal(conflictCard, document.body)}
       <WorktreeProvisioningOverlay />
+      <WorktreeBaseRefOverlay />
       {createPortal(
         <BranchPanel
           apiUrl={apiUrl}
