@@ -127,7 +127,11 @@ function onPopState(event: PopStateEvent): void {
     return;
   }
   let closed = false;
-  const idx = from === null ? -1 : layers.findIndex((l) => l.token === from);
+  // A pop from an entry marked with our token to another entry marked with the SAME token
+  // is not leaving the overlay: a transient entry (a phone Settings level) copies the current
+  // history state when it is pushed, marker included, and backing out of it must only undo
+  // that level, not close the overlay underneath.
+  const idx = from === null || to.token === from ? -1 : layers.findIndex((l) => l.token === from);
   if (idx >= 0) {
     const [layer] = layers.splice(idx, 1);
     closed = true;
