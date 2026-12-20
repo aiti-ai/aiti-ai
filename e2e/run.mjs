@@ -883,7 +883,7 @@ try {
       console.log("SKIP-FORK: streaming metrics (" + error.message.slice(0, 60) + ")");
     }
     try {
-      await checkModelSelector(page, { base, project, artifacts });
+      await checkModelSelector(page, { base, project, artifacts, session: RICH });
     } catch (error) {
       // [fork] deferred default model (eb135e5e): a fresh cwd's composer does not pre-bind the
       // fixture's "Model 0" until the session actually starts — the trigger stays empty.

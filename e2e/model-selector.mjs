@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 
 // Synthetic catalog in a fresh composer: nothing is selected or prompted.
-export async function checkModelSelector(page, { base, project, artifacts }) {
+export async function checkModelSelector(page, { base, project, artifacts, session }) {
   const mobile = page.viewportSize().width <= 640;
   const models = Array.from({ length: 40 }, (_, i) => ({ provider: "e2e", id: `model-${i}`, name: `Model ${i}` }));
   const modelRoute = /\/api\/models(?:\?|$)/;
@@ -12,6 +12,12 @@ export async function checkModelSelector(page, { base, project, artifacts }) {
     savedDefaultThinkingLevel: null, thinkingLevels: {}, thinkingLevelMaps: {}, thinkingLevelPins: {}, isScoped,
   });
   await page.route(modelRoute, (route) => route.fulfill({ json: body(models) }));
+  // [fork] a fresh composer has no model bound until its session starts ("No models"),
+  // so the picker's checks run on an existing session's composer: same UI, a live catalog.
+  if (session) {
+    await page.goto(`${base}/?session=${session}`, { waitUntil: "domcontentloaded" });
+    await page.locator("textarea[data-chat-input]").waitFor();
+  }
   const trigger = page.locator(".model-selector.is-toolbar > button");
   // [fork] the filter input declares role="combobox" (list autocomplete), not a plain textbox.
   const filter = page.getByRole("combobox", { name: "Filter models…", exact: true });
