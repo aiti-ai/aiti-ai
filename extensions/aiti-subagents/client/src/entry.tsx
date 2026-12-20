@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { __setCtx, apiUrl, createElement, t } from "./host-shim";
 import { SidebarTasksSection } from "./sidebar-tasks";
-import { buildLaunchCommand } from "./launch-command.mjs";
+import { buildLaunchCommand, canLaunchSubagent } from "./launch-command.mjs";
 
 type RunStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | string;
 type FleetRun = {
@@ -570,9 +570,9 @@ function AgentsDialog() {
 }
 
 // ---- Launch-subagent dialog (human-initiated; runs the /subagent-launch extension command, so the run belongs to the parent AI) ----
-function LaunchSubagentButton(props: { sessionId?: string | null; currentSession?: { id?: string } | null; isMobile?: boolean }) {
+function LaunchSubagentButton(props: { sessionId?: string | null; currentSession?: { id?: string; agent?: string } | null; isMobile?: boolean }) {
   const sessionId = typeof props.sessionId === "string" ? props.sessionId : (typeof props.currentSession?.id === "string" ? props.currentSession.id : null);
-  if (!sessionId) return null;
+  if (!sessionId || !canLaunchSubagent(props.currentSession)) return null;
   const title = t("启动子代理（由你发起，父 AI 认领）");
   return (
     <button

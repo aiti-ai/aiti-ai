@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildLaunchCommand } from "./client/src/launch-command.mjs";
+import { buildLaunchCommand, canLaunchSubagent } from "./client/src/launch-command.mjs";
 
 test("launch command: JSON payload round-trips plain fields", () => {
   const cmd = buildLaunchCommand({ agent: "scout", task: "look around", context: "fork" });
@@ -15,6 +15,14 @@ test("launch command: task text cannot break out into flags", () => {
   assert.equal(payload.task, task);
   assert.equal(payload.context, "fresh");
   assert.equal(cmd.includes("\n"), false); // JSON escapes the task's newlines: the command stays one line
+});
+
+test("launch command: only pi-backed sessions offer it", () => {
+  assert.equal(canLaunchSubagent({ id: "a" }), true);
+  assert.equal(canLaunchSubagent({ id: "a", agent: "pi" }), true);
+  assert.equal(canLaunchSubagent({ id: "a", agent: "zcode" }), false);
+  assert.equal(canLaunchSubagent({ id: "a", agent: "claude-code" }), false);
+  assert.equal(canLaunchSubagent(null), true);
 });
 
 test("launch command: empty task still produces a parseable payload", () => {
