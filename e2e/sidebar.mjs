@@ -7,6 +7,14 @@ import assert from "node:assert/strict";
  * "Separate tab" show one tab at a time. Both panels keep their ids in both.
  */
 
+/** The harness hides the phone's sidebar drawer so it cannot cover what a check clicks; a
+ *  check that drives the sidebar itself lifts that for its run and puts it back. */
+export async function revealSidebar(page) {
+  if (page.viewportSize().width > 640) return async () => {};
+  const style = await page.addStyleTag({ content: "#session-sidebar { display: flex !important; }" });
+  return async () => { await style.evaluate((element) => element.remove()).catch(() => {}); };
+}
+
 /** Shows the explorer: the Files tab, or the files section opened. */
 export async function showSidebarFiles(page) {
   const files = page.locator("#session-sidebar-panel-files");
