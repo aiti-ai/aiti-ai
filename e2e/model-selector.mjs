@@ -13,7 +13,8 @@ export async function checkModelSelector(page, { base, project, artifacts }) {
   });
   await page.route(modelRoute, (route) => route.fulfill({ json: body(models) }));
   const trigger = page.locator(".model-selector.is-toolbar > button");
-  const filter = page.getByRole("textbox", { name: "Filter models…", exact: true });
+  // [fork] the filter input declares role="combobox" (list autocomplete), not a plain textbox.
+  const filter = page.getByRole("combobox", { name: "Filter models…", exact: true });
   // A simulated keyboard: the visual viewport shrinks (and may pan) while the
   // layout viewport, and with it fixed coordinates, keeps its full height.
   const setViewport = (next, notify = true) => page.evaluate(({ next, notify }) => {
@@ -73,8 +74,14 @@ export async function checkModelSelector(page, { base, project, artifacts }) {
     await page.unroute(modelRoute);
     const allRequests = [];
     await page.route(modelRoute, (route) => {
-      const all = new URL(route.request().url()).searchParams.get("scope") === "all";
-      if (all) allRequests.push(route.request().url());
+      // [fork] the full list is asked for with POST /api/models and scope in the JSON body
+      // (a query string would land in access logs); the scoped read keeps the query form.
+      const request = route.request();
+      const scope = request.method() === "POST"
+        ? (() => { try { return request.postDataJSON()?.scope ?? null; } catch { return null; } })()
+        : new URL(request.url()).searchParams.get("scope");
+      const all = scope === "all";
+      if (all) allRequests.push(request.url());
       route.fulfill({ json: all ? body([...models.slice(0, 2), { provider: "other", id: "x-1", name: "Other X" }]) : body(models.slice(0, 2), true) });
     });
   // url-path-ok-next — the page URL restores a project by design (plan §7 exception).

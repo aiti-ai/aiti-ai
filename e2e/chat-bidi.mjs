@@ -8,7 +8,9 @@ const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconf
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { MarkdownBody } = await jiti.import("../components/MarkdownBody.tsx");
-const { I18nProvider } = await jiti.import("../hooks/useI18n.tsx");
+// Through the same alias MarkdownBody imports it by: a relative specifier would load a
+// second copy of the module (and so a second React context) under jiti.
+const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 const examples = [
   "پیاده‌سازی درسته. خلاصه: **defect قطعی پیدا نکردم**.",
