@@ -227,7 +227,9 @@ jobs:
   merge-manifests:
     needs: build-push
     if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
-    runs-on: ubuntu-latest
+    # Self-hosted: the ACR mirror below streams multi-GB blobs across the border, which
+    # stalls on GitHub's hosted runners. The runner has the host docker socket mounted.
+    runs-on: [self-hosted, Linux, X64]
     permissions:
       packages: write # GHCR mirror push
     steps:
@@ -344,7 +346,8 @@ jobs:
   # version — e.g. versions published before the ACR mirror existed.
   mirror-acr:
     if: ${{ inputs.mirror_only == true }}
-    runs-on: ubuntu-latest
+    # Self-hosted: same ACR streaming reason as merge-manifests.
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 120
     steps:
       - name: Resolve version
