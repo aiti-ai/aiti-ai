@@ -213,7 +213,7 @@ export function useBranchChip(opts: {
       }}
       pty={ptyOk ? { available: true, stashInteractive } : { available: false, stashInteractive }}
     />
-    <WorktreeProvisioningOverlay />
+    {open && <WorktreeProvisioningOverlay />}
     </>,
     document.body,
   );
