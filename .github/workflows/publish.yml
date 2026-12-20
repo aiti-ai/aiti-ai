@@ -241,7 +241,13 @@ jobs:
         # link-shared-deps materializes extensions/node_modules as a real directory
         # (per-package symlinks into the shared build root) — rm -f alone can't take it down.
         run: rm -rf extensions/node_modules extensions/.build-root
-      - run: npm publish --provenance --tag next --access public
+      - name: Publish to npm (trusted publishing)
+        run: |
+          # setup-node writes an _authToken line even when NODE_AUTH_TOKEN is unset;
+          # with it present npm sends an anonymous PUT and npmjs answers 404 instead of
+          # doing the OIDC exchange. Trusted publishing needs the line gone.
+          npm config delete //registry.npmjs.org/:_authToken || true
+          npm publish --provenance --tag next --access public
 
   container:
     # Step ② of the release order publishes npm only: the thin image is built FROM
