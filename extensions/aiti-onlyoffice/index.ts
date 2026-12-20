@@ -38,8 +38,12 @@ function featureString(ctx: any, id: string, dflt: string): string {
 }
 
 // ── JWT secret（configDir/jwt-secret，自动生成；容器侧由 onlyoffice-up.sh 读同一份）──
+// No configDir (degraded host): keep a per-process random secret instead of a hardcoded
+// constant anyone could forge download/callback/JWT tokens with. The DocumentServer cannot
+// share it, so the editor just fails to authenticate in that mode — the secure failure mode.
+let ephemeralSecret: string | null = null;
 function loadSecret(configDir: string | undefined): string {
-  if (!configDir) return "aiti-onlyoffice-insecure-dev-secret";
+  if (!configDir) return (ephemeralSecret ??= randomBytes(32).toString("hex"));
   const p = join(configDir, "jwt-secret");
   try { return readFileSync(p, "utf8").trim(); } catch { /* 首次生成 */ }
   const secret = randomBytes(32).toString("hex");
@@ -459,8 +463,15 @@ export default {
         if (status !== 2 && status !== 6) return respond({ error: 0 }); // 1=编辑中 4=无更改关闭
         const saveUrl = payload?.url;
         if (typeof saveUrl !== "string" || !/^https?:\/\//.test(saveUrl)) return respond({ error: 1 });
+        // SSRF guard: DocumentServer serves saved files from its own origin. The callback body (and
+        // its unsigned token payload) must never make this server fetch an arbitrary URL.
+        const sameOrigin = (a: string, b: string) => {
+          try { return new URL(a).origin === new URL(b).origin; } catch { return false; }
+        };
+        if (!sameOrigin(saveUrl, dsUrl) && !sameOrigin(saveUrl, publicUrl)) return respond({ error: 1 });
         try {
-          const r = await fetch(saveUrl, { signal: AbortSignal.timeout(30000) });
+          // redirect: manual — a 3xx would otherwise turn the origin check into a hop to anywhere.
+          const r = await fetch(saveUrl, { signal: AbortSignal.timeout(30000), redirect: "manual" });
           if (!r.ok) return respond({ error: 1 });
           const buf = Buffer.from(await r.arrayBuffer());
           if (buf.length === 0) return respond({ error: 1 });

@@ -310,10 +310,11 @@ function depsFingerprint(deps, reuse, pkgVersion) {
 // Asynchronous counterpart of the old spawnSync: bin/pi-web.js runs the
 // reconcile in the background while the server is already serving traffic —
 // a synchronous spawn would freeze the event loop for the whole install.
-function spawnShell(cmdLine, timeoutMs) {
+function spawnShell(cmdLine, timeoutMs, cwd) {
   return new Promise((resolve) => {
     const child = spawn(cmdLine, {
       shell: true,
+      cwd,
       windowsHide: true, // console-less parents (mintty, GUI launch) would otherwise pop a cmd.exe window per install
       env: { ...process.env, npm_config_update_notifier: "false" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -718,11 +719,22 @@ async function reconcileBundledExtensions(pkgDir) {
   if (picked.source !== "user-config") {
     process.stderr.write(`[pi-web] bundled 扩展依赖装包源: ${picked.registry} (${picked.source})\n`);
   }
+  // The registry is interpolated into a shell command line (a project .npmrc can set
+  // npm_config_registry): only a plain http(s) URL without shell metacharacters is accepted.
+  // Anything else falls back to the default registry instead of reaching the shell.
+  const SAFE_REGISTRY = /^https?:\/\/[A-Za-z0-9._:\/@-]+\/?$/;
+  const registry = SAFE_REGISTRY.test(picked.registry) ? picked.registry : NPMJS;
+  if (registry !== picked.registry) {
+    process.stderr.write(`[pi-web] 忽略含 shell 元字符的 registry 配置: ${picked.registry}\n`);
+  }
+  // Install into the shared root through the child's cwd, not a --prefix/--cwd argument:
+  // the path then never reaches the shell command line.
+  const installCwd = path.dirname(sharedRoot);
   const cmdLine = installer.manager === "bun"
     // bun reads the same <prefix>/package.json manifest; --production is npm's
     // --omit=dev. It also writes its own bun.lock next to the manifest.
-    ? `${installer.command} install --cwd "${path.dirname(sharedRoot)}" --production --registry "${picked.registry}"`
-    : `npm install --prefix "${path.dirname(sharedRoot)}" --registry "${picked.registry}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
+    ? `${installer.command} install --production --registry "${registry}"`
+    : `npm install --registry "${registry}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
   const progressPath = path.join(sharedRoot, PROGRESS);
   writeMarker(progressPath, {
     state: "running",
@@ -743,7 +755,7 @@ async function reconcileBundledExtensions(pkgDir) {
     installer: installer.manager,
   });
   const clearProgress = () => { try { fs.unlinkSync(progressPath); } catch { /* absent */ } };
-  const shell = await spawnShell(cmdLine, 10 * 60_000);
+  const shell = await spawnShell(cmdLine, 10 * 60_000, installCwd);
   if (shell.status !== 0) {
     const tail = (shell.stderr || shell.stdout || "").trim().split("\n").slice(-12).join("\n").slice(-1200);
     process.stderr.write(`[pi-web] bundled 扩展依赖 reconcile 失败（扩展将按缺失依赖降级）:\n${tail}\n`);

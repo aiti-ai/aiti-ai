@@ -1028,5 +1028,25 @@ export function initRouting(ctx) {
       if (ctx.root && ctx.root.parentNode) ctx.root.parentNode.removeChild(ctx.root);
       }
 
-  ctx.onHostMessage = function (e) { ctx.handleClientMessage(e.data, e.source); }
+  // Origin boundary for the privileged __dbg command channel: the page itself (same origin,
+  // including injected same-origin iframes) plus the configured AI window (cross-origin by
+  // design: pi-web may live on another port/host). A third-party iframe or opener is dropped.
+  ctx.trustedOrigins = function () {
+    var list = [location.origin];
+    var candidates = [ctx.cfg && ctx.cfg.aiUrl];
+    try { if (ctx.loadCustomAiUrl) candidates.push(ctx.loadCustomAiUrl()); } catch (e) {}
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        if (!candidates[i]) continue;
+        var o = new URL(candidates[i], location.href).origin;
+        if (list.indexOf(o) < 0) list.push(o);
+      } catch (e) {}
+    }
+    return list;
+  };
+
+  ctx.onHostMessage = function (e) {
+    if (ctx.trustedOrigins().indexOf(e.origin) < 0) return;
+    ctx.handleClientMessage(e.data, e.source);
+  }
 }

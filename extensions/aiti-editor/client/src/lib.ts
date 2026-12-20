@@ -284,6 +284,15 @@ export function stepIndex(n: number, found: number, insert: number, delta: numbe
 // Controlled execution shadows exports/module/define, forcing the globalThis mount branch.
 const _vendorPromises: Record<string, Promise<any>> = {};
 export function loadVendorGlobal(url: string, globalName: string, factory?: (g: any) => any): Promise<any> {
+  // Vendor bundles are first-party assets served from this origin: refuse anything else so a
+  // mis-set/compromised caller cannot turn this into a cross-origin remote-code loader.
+  try {
+    if (new URL(url, window.location.href).origin !== window.location.origin) {
+      return Promise.reject(new Error(t("vendor 加载失败：{url}", { url })));
+    }
+  } catch {
+    return Promise.reject(new Error(t("vendor 加载失败：{url}", { url })));
+  }
   const w = window as any;
   if (w[globalName]) return Promise.resolve(w[globalName]);
   const key = globalName + '|' + url;

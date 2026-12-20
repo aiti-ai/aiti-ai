@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, existsSync, readdirSync, statSync, writeFileSync } from "fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, existsSync, readdirSync, statSync, writeFileSync, symlinkSync } from "fs";
 import { spawnSync } from "child_process";
 import { tmpdir as osTmpdir } from "os";
 // macOS /var → /private/var 符号链接：服务端落位路径走 realpath，断言基准须同口径
@@ -199,6 +199,30 @@ test("恶意路径 zip（../）：拒绝解压且不落任何文件", async () =
     assert.deepEqual(readdirSync(target).filter((n) => n.startsWith(".sm-upload-")), [], "staging 已清理");
   } finally {
     rmRf(target);
+  }
+});
+
+test("tar 含越界符号链接：整包拒绝且零落盘", async () => {
+  const target = mkdtempSync(join(tmpdir(), "wsu-e2e-"));
+  const outside = mkdtempSync(join(tmpdir(), "wsu-out-"));
+  const src = mkdtempSync(join(tmpdir(), "wsu-src-"));
+  try {
+    mkdirSync(join(src, "proj"));
+    writeFileSync(join(src, "proj", "ok.txt"), "ok");
+    writeFileSync(join(outside, "keep.txt"), "keep");
+    try { symlinkSync(outside, join(src, "proj", "link"), "dir"); } catch { return; } // no symlink privilege: skip
+    const tarFile = join(src, "evil.tar.gz");
+    const packed = spawnSync("tar", ["czf", tarFile, "-C", src, "proj"]);
+    if (packed.status !== 0) return; // no tar: skip
+    const { status, body } = await upload("evil.tar.gz", target, readFileSync(tarFile));
+    assert.equal(status, 400);
+    assert.match(body.error, /越界符号链接/);
+    assert.deepEqual(readdirSync(target), [], "整包拒绝，staging 已清理");
+    assert.equal(existsSync(join(outside, "keep.txt")), true);
+  } finally {
+    rmRf(target);
+    rmRf(outside);
+    rmRf(src);
   }
 });
 

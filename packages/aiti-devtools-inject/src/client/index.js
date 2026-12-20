@@ -2820,6 +2820,10 @@
     }, true);
 
     window.addEventListener('message', function (e) {
+      // Privileged command channel: only same-origin peers (the launcher in this document or an
+      // injected same-origin iframe) may drive it. Cross-origin frames/opener get no commands;
+      // the AI window is cross-origin and talks to the launcher, which forwards what the page needs.
+      if (e.origin !== window.location.origin) return;
       var m = e.data;
       if (!m || m.__dbg !== 1) return;
       switch (m.type) {

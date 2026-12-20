@@ -27,7 +27,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { basename, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { platform } from "node:os";
 
 // yauzl（CJS）双环境可解析：jiti 运行时与 node strip-types 测试都走这里，walk-up 命中
@@ -255,6 +255,38 @@ function extractZip(file: string, dest: string): Promise<{ entries: number; byte
   });
 }
 
+/** Post-extraction containment check for the system-tool channels (tar/unrar/7z): the tools
+ *  have their own path defenses, but not every version refuses archive-created links that point
+ *  outside the destination. Reject the whole upload when the extracted tree contains an escaping
+ *  symlink or a special file (fifo/socket/device). Regular files and directories are fine.
+ *  The archive is extracted into an empty staging dir, so anything found here came from it. */
+async function assertExtractedTreeSafe(dir: string): Promise<void> {
+  const rootReal = await fsp.realpath(dir);
+  const stack = [dir];
+  while (stack.length > 0) {
+    const d = stack.pop()!;
+    let items: fs.Dirent[];
+    try { items = await fsp.readdir(d, { withFileTypes: true }); } catch { continue; }
+    for (const it of items) {
+      const p = join(d, it.name);
+      let st: fs.Stats;
+      try { st = await fsp.lstat(p); } catch { continue; }
+      if (st.isSymbolicLink()) {
+        const target = await fsp.readlink(p);
+        let real = resolve(dirname(p), target);
+        try { real = await fsp.realpath(real); } catch { /* broken link: keep the lexical target */ }
+        if (real !== rootReal && !real.startsWith(rootReal + sep)) {
+          throw new UploadError(`压缩包含越界符号链接（拒绝解压）：${p.slice(dir.length + 1)} -> ${target}`, 400);
+        }
+      } else if (st.isDirectory()) {
+        stack.push(p);
+      } else if (!st.isFile()) {
+        throw new UploadError(`压缩包含特殊文件（拒绝解压）：${p.slice(dir.length + 1)}`, 400);
+      }
+    }
+  }
+}
+
 /** 按能力分发解压。返回文件条目数（zip 有精确值，其余 null——仅展示用）。 */
 async function extractArchive(
   file: string, kind: ArchiveKind, dest: string, caps: ArchiveCapabilities,
@@ -468,6 +500,8 @@ export async function handleWorkspaceUpload(req: Request, ctx: MinimalCtx): Prom
     let extracted: { entries: number | null };
     try {
       extracted = await extractArchive(archivePath, cls.kind, extractDir, caps);
+      // Link/type containment for the tool channels (no-op for zip: it already sanitizes entries)
+      await assertExtractedTreeSafe(extractDir);
     } catch (e) {
       if (e instanceof UploadError) throw e;
       console.error("[workspace-upload] extract failed:", e);

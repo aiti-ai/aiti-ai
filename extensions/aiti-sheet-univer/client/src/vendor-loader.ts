@@ -9,6 +9,15 @@
 const _vendorPromises: Record<string, Promise<any>> = {};
 
 export function loadVendorGlobal(url: string, globalName: string, factory?: (g: any) => any): Promise<any> {
+  // Vendor bundles are first-party assets served from this origin: refuse anything else so a
+  // mis-set/compromised caller cannot turn this into a cross-origin remote-code loader.
+  try {
+    if (new URL(url, window.location.href).origin !== window.location.origin) {
+      return Promise.reject(new Error("vendor 加载仅允许同源: " + url));
+    }
+  } catch {
+    return Promise.reject(new Error("vendor 加载地址无效: " + url));
+  }
   const w = window as any;
   if (w[globalName]) return Promise.resolve(w[globalName]);
   const key = globalName + "|" + url;
