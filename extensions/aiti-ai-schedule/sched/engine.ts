@@ -337,8 +337,8 @@ export class Engine {
   }
 
   /**
-   * The prompt for one plan run: task identity + memory + workspace + optional
-   * self-management block, followed by the user's task prompt. All three
+   * The prompt for one plan run: the user's task prompt first, then task
+   * identity + memory + workspace + optional self-management block. All three
    * execution modes go through here.
    */
   buildRunPrompt(e: Entry, runId: string, opts: { manual?: boolean; triggerSource?: string } = {}): string {

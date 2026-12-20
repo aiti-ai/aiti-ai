@@ -74,7 +74,8 @@ test("buildRunContext：带任务编号/记忆/统计/工作区/自管理入口"
   assert.match(text, /scripts\/stats\.mjs/);
   assert.match(text, /task-self\.mjs/);
   assert.match(text, /task-self-manage\/SKILL\.md/);
-  assert.match(text, /\[任务内容\]\ndo the thing$/);
+  assert.ok(text.startsWith("do the thing\n"));
+  assert.ok(text.indexOf("[aiti-schedule 任务上下文]") > text.indexOf("do the thing"));
 });
 
 test("buildRunContext：invokeAI 无工作区/自管理段；selfEvolve=false 只去掉自管理段", () => {
@@ -340,7 +341,7 @@ test("端到端：执行写 self.json，/self 读改任务（API 路由）", asy
     assert.match(posts[0].message, /\[aiti-schedule 任务上下文\]/);
     assert.match(posts[0].message, new RegExp("id=" + id));
     assert.match(posts[0].message, /task-self\.mjs/);
-    assert.match(posts[0].message, /\[任务内容\]\noriginal prompt$/);
+    assert.ok(posts[0].message.startsWith("original prompt"));
 
     const got = await call("GET", "/self?token=" + encodeURIComponent(state.token));
     assert.equal(got.status, 200);

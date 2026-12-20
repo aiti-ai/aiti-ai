@@ -124,13 +124,18 @@ export interface RunContextOptions {
   now?: Date;
 }
 
-/** Build the text prepended to plan.prompt for one execution. */
+/** Build the text appended after plan.prompt for one execution. */
 export function buildRunContext(o: RunContextOptions): string {
   const p = o.plan;
   const now = o.now || new Date();
   const stats = runStats((o.statsRuns || o.recentRuns).slice(0, 100));
   const lines: string[] = [];
 
+  // The task content leads the message: it is the first line the user sees as
+  // the session title. The run context below is reference material, so it
+  // trails the prompt instead of pushing it out of view.
+  lines.push(p.prompt || "");
+  lines.push("");
   lines.push("[aiti-schedule 任务上下文]");
   lines.push(`- 任务：${p.name || "(未命名)"} · id=${p.id}`);
   lines.push(`- 调度：${describeSchedule(o.specs)}${p.timezone ? `（时区 ${p.timezone}）` : ""} · 模式 ${p.mode} · 第 ${o.runCount + 1} 次自动执行`);
@@ -179,7 +184,5 @@ export function buildRunContext(o: RunContextOptions): string {
     lines.push(`详细纪律：${pathJoin(o.self.extDir, "skills", "task-self-manage", "SKILL.md")}`);
   }
 
-  lines.push("[任务内容]");
-  lines.push(p.prompt || "");
   return lines.join("\n");
 }
