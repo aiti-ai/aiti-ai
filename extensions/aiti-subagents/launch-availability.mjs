@@ -11,6 +11,9 @@ import path from "node:path";
 const COMMAND_FILES = ["launch-command.js", "launch-command.ts"];
 const NON_PATH_SPEC = /^(npm:|git:|https?:|ssh:)/i;
 
+/**
+ * @param {{ agentDir?: string, packageDir?: string, settings?: { packages?: unknown } }} [opts]
+ */
 export function launchCommandDirs({ agentDir, packageDir, settings } = {}) {
   const dirs = [];
   if (packageDir) dirs.push(path.join(packageDir, "src", "slash"));
@@ -27,6 +30,9 @@ export function launchCommandDirs({ agentDir, packageDir, settings } = {}) {
   return [...new Set(dirs)];
 }
 
+/**
+ * @param {{ agentDir?: string, packageDir?: string, settings?: { packages?: unknown }, exists?: (path: import("node:fs").PathLike) => boolean }} [opts]
+ */
 export function launchCommandAvailable({ agentDir, packageDir, settings, exists = existsSync } = {}) {
   return launchCommandDirs({ agentDir, packageDir, settings })
     .some((dir) => COMMAND_FILES.some((file) => exists(path.join(dir, file))));
