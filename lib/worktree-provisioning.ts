@@ -668,7 +668,7 @@ async function runJob(job: Job): Promise<void> {
 // Public job API
 // ---------------------------------------------------------------------------
 
-export interface StartProvisioningArgs extends JobArgs {}
+export type StartProvisioningArgs = JobArgs;
 
 /** Start a provisioning job; the returned snapshot is the state at call time. */
 export function startProvisioning(args: StartProvisioningArgs): ProvisioningSnapshot {
