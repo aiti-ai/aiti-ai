@@ -1010,7 +1010,7 @@ test("applies the running eye-room padding in the same commit as the send jump",
     source.indexOf("const markUserScrollIntent"),
   );
   // (1) render-time derivation (do not regress to effect+state — that would reintroduce the race)
-  assert.match(chatWindowSource, /const bottomEyeRoom = agentRunning\s*\?\s*Math\.max\(0, scrollViewportH - STEP_FOLLOW_TOP_OFFSET - bottomComposerHeight\)\s*:\s*0;/);
+  assert.match(chatWindowSource, /const bottomEyeRoom = agentRunning && !awaitingUserInput\s*\?\s*Math\.max\(0, scrollViewportH - STEP_FOLLOW_TOP_OFFSET - bottomComposerHeight\)\s*:\s*0;/);
   // Both sides of the geometry read the one constant from lib/chat-lazy-load: a literal
   // on either side drifts and silently makes the step target unreachable.
   assert.match(source, /const target = Math\.max\(0, lastMsgAbs - STEP_FOLLOW_TOP_OFFSET\);/);
@@ -1080,10 +1080,14 @@ test("freezes passive chat scrolling while composing on a small screen", () => {
   assert.match(source, /const COMPOSING_EVENTS = \["beforeinput", "input", "keydown", "compositionstart"\]/);
   assert.match(followStepSource, /if \(isChatScrollFrozen\(\)\) return;/);
   assert.match(scrollToBottomSource, /if \(!opts\?\.force && isChatScrollFrozen\(\)\) return;/);
-  assert.match(followStepSource, /\[isChatScrollFrozen, opts\.promptAnchorSpacerHeightRef/);
+  assert.match(followStepSource, /\[awaitingUserInputRef, isChatScrollFrozen, opts\.promptAnchorSpacerHeightRef/);
   // Tail pinning uses in-container scrollTo, never scrollIntoView (that also scrolls html/body; with the keyboard up the whole page gets shoved away)
   assert.doesNotMatch(scrollToBottomSource, /scrollIntoView\(\{/);
-  assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, target\), behavior \}\)/);
+  assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, target - container\.clientHeight\), behavior \}\)/);
+  // A pending request card freezes step-follow (the person is being asked; no output to follow).
+  assert.match(followStepSource, /if \(awaitingUserInputRef\.current\) \{\s*if \(endTop > container\.clientHeight\) scrollToBottom\("auto"\);\s*return;\s*\}/);
+  assert.match(source, /const awaitingUserInput = sessionRequest != null \|\| extensionDialog != null \|\| extensionCustomUi != null;/);
+  assert.match(source, /awaitingUserInputRef\.current = awaitingUserInput;/);
   // First-paint tail snap is exempt from the freeze
   assert.match(layoutScrollSource, /scrollToBottom\("instant", \{ force: true \}\)/);
   // On blur, hand the view back: while running, schedule one step; when idle, scroll to bottom under the original settle conditions (event-driven, no polling)

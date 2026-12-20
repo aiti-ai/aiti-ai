@@ -620,7 +620,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
     switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
-    sessionRequest, respondToSessionRequest,
+    sessionRequest, respondToSessionRequest, awaitingUserInput,
     isAutoModelSelection,
     isAutoThinkingSelection,
     defaultModel,
@@ -1163,7 +1163,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // the padding.
   // Loop guard: the padding does not change the flex-fixed clientHeight (the RO reads
   // it; unchanged value → setState bails).
-  const bottomEyeRoom = agentRunning
+  // A pending request (interaction card, blocking dialog, custom UI panel) waits on the
+  // person: no output is arriving to step-follow, and the eye-room padding would only scroll
+  // the transcript they need to read out of sight.
+  const bottomEyeRoom = agentRunning && !awaitingUserInput
     ? Math.max(0, scrollViewportH - STEP_FOLLOW_TOP_OFFSET - bottomComposerHeight)
     : 0;
 

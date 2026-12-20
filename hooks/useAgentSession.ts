@@ -1081,6 +1081,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Throttle stamp for immediate reconciliation: the disconnect retry loop (~1s per failed attempt) fires onTrouble repeatedly; cap the storm.
   const lastReconcileAtRef = useRef(0);
   const initialScrollDoneRef = useRef(Boolean(opts.deferInitialScroll));
+  // A request card is pending (ask_user / tool auth / provider headers): the person is being
+  // asked, so step-follow must stand still until they answer.
+  const awaitingUserInputRef = useRef(false);
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
   const isNearBottomRef = useRef(true);
@@ -1280,7 +1283,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const target = end
       ? end.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
       : container.scrollHeight;
-    container.scrollTo({ top: Math.max(0, target), behavior });
+    // Land the sentinel at the viewport's bottom edge explicitly. Relying on the
+    // browser's clamp (scrollTop = target) only reaches the bottom when nothing
+    // scrolls after the sentinel; with the step-follow eye-room padding below the
+    // tail the clamp never engages and the sentinel ends up at the TOP of the
+    // viewport, scrolling the whole transcript out of sight above a blank screen
+    // (an opened run waiting on ask_user has no output to ever bring it back).
+    container.scrollTo({ top: Math.max(0, target - container.clientHeight), behavior });
     previousScrollTopRef.current = container.scrollTop;
   }, [isChatScrollFrozen, messagesEndRef, scrollContainerRef, setUserScrolledAway]);
 
@@ -1314,6 +1323,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // programmatic scrollTop decreases — content growth never fires scroll
     // events). Returning to the tail re-arms follow automatically.
     if (userScrolledAwayRef.current) return;
+    // A request waits on the person (ask_user / auth card / dialog / custom UI): keep the
+    // tail in view instead of stepping it to the top — the request and the context it is
+    // about are what they need to read, and nothing new is arriving to justify the step
+    // posture. The check uses the sentinel, not the last message's bottom: the request card
+    // renders below the transcript and can still be cut off.
+    if (awaitingUserInputRef.current) {
+      if (endTop > container.clientHeight) scrollToBottom("auto");
+      return;
+    }
     // Step when the output has filled the chat down to ~1 line (16px) from
     // the viewport bottom. The old 40px keep-out read as "4-5 lines short of
     // the bottom" on small screens, so the view rolled back before the
@@ -1328,7 +1346,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ignoreProgrammaticScrollUntilRef.current = Date.now() + 1200;
       container.scrollTo({ top: target, behavior: "instant" });
     }
-  }, [isChatScrollFrozen, opts.promptAnchorSpacerHeightRef, opts.bottomComposerHeightRef, scrollContainerRef, messagesEndRef]);
+  }, [awaitingUserInputRef, isChatScrollFrozen, opts.promptAnchorSpacerHeightRef, opts.bottomComposerHeightRef, scrollContainerRef, messagesEndRef, scrollToBottom]);
 
   // T-5: rAF-coalesced step-follow. Streaming drives the follow effect via
   // streamState, whose reference changes on EVERY delta — without coalescing,
@@ -3565,6 +3583,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     return null;
   }, [interactionRequest, providerHeadersRequest, permissionSurface]);
+  // A request waits on the person: an interaction/permission card, a blocking dialog, or a
+  // custom UI panel (ask_user's iframe). Step-follow and the eye-room padding stand down
+  // meanwhile (see smartFollowStep / ChatWindow's bottomEyeRoom): nothing is arriving to
+  // follow, and stepping the transcript out from under the request loses the context it is
+  // about.
+  const awaitingUserInput = sessionRequest != null || extensionDialog != null || extensionCustomUi != null;
+  awaitingUserInputRef.current = awaitingUserInput;
 
   /**
    * Unified answer dispatch (shared entry for the extension card and the
@@ -5662,7 +5687,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     providerHeadersRequest, respondToProviderHeaders,
     interactionRequest, respondToInteraction,
-    sessionRequest, respondToSessionRequest,
+    sessionRequest, respondToSessionRequest, awaitingUserInput,
     isAutoModelSelection: isNew && newSessionModel === null,
     isAutoThinkingSelection: isNew && newSessionThinkingLevel === null,
     defaultModel: newSessionDefaultModel,
