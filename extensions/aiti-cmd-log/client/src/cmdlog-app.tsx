@@ -11,7 +11,7 @@
  *     aiti-cmd's running rows carry the open button only when this service
  *     exists (no extension, no button). Never auto-opens.
  */
-import { useState, useEffect, useRef, apiUrl, appendComposerText, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
+import { useState, useEffect, useLayoutEffect, useRef, apiUrl, appendComposerText, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
 import {
   declareDockZones, isSidebarDockState, onPresentChange, present, presentState, readBlockDismissed,
   seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
@@ -350,6 +350,8 @@ const S: Record<string, any> = {
   winBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6, padding: "6px 10px 10px", overflow: "hidden" },
   winHeader: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0, fontSize: 12 },
   winPre: { flex: 1, minHeight: 0, margin: 0, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 8, borderRadius: 6, fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  logScroll: { flex: 1, minWidth: 0, overflow: "auto", background: "var(--bg-code, rgba(128,128,128,0.08))", borderRadius: 6 },
+  winBlock: { margin: 0, padding: "0 8px", whiteSpace: "pre-wrap", wordBreak: "break-all", fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
   jumpWrap: { position: "absolute", right: 10, bottom: 10, display: "flex", gap: 6, alignItems: "center" },
   jumpBtn: { background: "color-mix(in srgb, var(--bg-panel, #1e1e1e) 82%, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 999, padding: "3px 10px", fontSize: 11, cursor: "pointer", fontFamily: "inherit", backdropFilter: "blur(4px)", boxShadow: "0 2px 8px rgba(0,0,0,0.25)" },
   settingsCard: { border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 8, padding: 8, display: "flex", flexDirection: "column", gap: 6, background: "var(--bg-hover, rgba(128,128,128,0.06))" },
@@ -1193,20 +1195,28 @@ export function TimingWindowSlot() {
   );
 }
 
-const FOLLOW_WINDOW_BYTES = 262144;
-const BUFFER_CAP_CHARS = 8 * 1024 * 1024;
+const WIN_BYTES = 16384;      // bytes per rendered log window
+const WIN_OVERSCAN = 2;       // extra windows mounted on each side of the viewport
+const WIN_CACHE_MAX = 120;    // loaded windows kept per file (~2MB of text)
+const WIN_DEFAULT_H = 2400;   // estimated height of a never-measured window (px)
+const WIN_EDGE_PAD = 8;       // breathing room above the first / below the last window
 const byteLenOf = (s: string) => new TextEncoder().encode(s).length;
 const baseNameOf = (p: string) => p.split(/[\\/]/).pop() || p;
-
-interface LogFile {
-  path: string;
-  bytes: number;
-  content: string;
-  /** Original redirect target, when path is our persisted copy. */
-  source?: string;
-  /** Byte offset of content[0] in the file; line numbers are exact only at 0. */
-  start: number;
+const countNl = (s: string) => { let n = 0; for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) n++; return n; };
+/** Decode the part of `data` past `skip` bytes (multibyte-safe). */
+function suffixAfterBytes(data: string, skip: number): string {
+  if (skip <= 0) return data;
+  return new TextDecoder().decode(new TextEncoder().encode(data).subarray(skip));
 }
+
+interface WinEntry {
+  text: string | null;   // loaded text (null = not loaded yet)
+  start: number;         // byte start in the file
+  end: number;           // byte end in the file
+  h: number;             // measured height (px; 0 = never mounted)
+  loading: boolean;
+}
+interface LogFileState { path: string; bytes: number; source?: string }
 
 /**
  * Unified command-matching rule (keep in sync with lookup.ts and aiti-cmd's
@@ -1218,134 +1228,114 @@ function appendCmd(qs: URLSearchParams, command?: string | null): void {
   if (command) qs.set("cmd", command.slice(0, CMD_MATCH_CHARS));
 }
 
+/**
+ * Full-log follower, virtualized by byte windows: only the windows around the
+ * viewport are mounted, the rest is spacer height (measured once seen,
+ * estimated before). Scrolling mounts new windows and drops far ones; the
+ * scroll position is re-anchored to the first visible window whenever heights
+ * above it change, so reading never jumps.
+ */
 function FollowView(props: { cmdId: string; sessionId?: string | null; command?: string | null }) {
   ensureCss();
   const [meta, setMeta] = useState<any>(null);
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [active, setActive] = useState(0);
   const [tabs, setTabs] = useState<{ path: string; bytes: number; source?: string }[]>([]);
-  const [paused, setPaused] = useState(false);
-  const preRef = useRef<HTMLPreElement | null>(null);
-  const ref = useRef({ head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
-  const pausedRef = useRef(false); // jumped to the head window: live frames ignored until "last"
-  const filesRef = useRef<LogFile[]>([]);
-  const offsetsRef = useRef(new Map<string, number>());
-  const activeRef = useRef(0);
-  // msg-smart card layer + line cache (see the popover adapter above).
+  const [activePath, setActivePath] = useState("");
+  const [range, setRange] = useState({ lo: 0, hi: -1 });
+  const [, bump] = useState(0);
+  const [fetchTick, setFetchTick] = useState(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const winElsRef = useRef(new Map<number, HTMLElement>());
+  const scrollRafRef = useRef(0);
+  const renderRafRef = useRef(0);
+  const activePathRef = useRef("");
   const smartLayerRef = useRef<HTMLDivElement | null>(null);
-  const lineCacheRef = useRef<{ text: string; lines: string[] }>({ text: "", lines: [] });
-  const trimmedRef = useRef(false); // DOM buffer dropped leading text → rows no longer map to file lines
   const metaRef = useRef<any>(null);
   metaRef.current = meta;
+  const logRef = useRef({
+    total: 0,
+    mode: "live" as "archive" | "live",
+    seq: 0,
+    files: [] as LogFileState[],
+    wins: new Map<string, Map<number, WinEntry>>(),
+    order: [] as string[],
+    sizes: new Map<string, number>(),
+    range: { lo: 0, hi: -1 },
+    anchor: null as { i: number; delta: number } | null,
+    stickBottom: true,
+    pendingTop: false,
+  });
+  const L = () => logRef.current;
 
-  // ── msg-smart popover + @ mention (adapter helpers live above FollowView) ──
-  const currentLogFile = () => filesRef.current[activeRef.current] ?? null;
-  const currentLogPath = () => currentLogFile()?.path || "";
-  const logCwd = () => {
-    const c = metaRef.current?.entry?.cwd;
-    if (typeof c === "string" && c) return c;
-    return typeof window !== "undefined" ? (window as any).__piWebCwd || undefined : undefined;
+  const applyRange = (r: { lo: number; hi: number }) => { L().range = r; setRange({ ...r }); };
+
+  // ── file / window bookkeeping ─────────────────────────────────────────────
+  const winsOf = (path: string) => {
+    let m = L().wins.get(path);
+    if (!m) { m = new Map(); L().wins.set(path, m); }
+    return m;
   };
-  const cachedLines = (pre: HTMLElement): string[] => {
-    const text = pre.textContent || "";
-    if (lineCacheRef.current.text === text) return lineCacheRef.current.lines;
-    const lines = text.split("\n");
-    lineCacheRef.current = { text, lines };
-    return lines;
+  const fileSize = (path: string) => L().sizes.get(path) ?? L().files.find((f) => f.path === path)?.bytes ?? 0;
+  const winCount = (path: string) => Math.max(0, Math.ceil(fileSize(path) / WIN_BYTES));
+  const activeFile = () => L().files.find((f) => f.path === activePathRef.current) ?? L().files[0] ?? null;
+  const streamStart = (path: string) => {
+    let s = 0;
+    const order = L().order.length ? L().order : L().files.map((f) => f.path);
+    for (const p of order) { if (p === path) return s; s += L().sizes.get(p) ?? 0; }
+    return 0;
   };
-  /** 1-based file line of row 0, only when the shown content starts at byte 0. */
-  const shownLineBase = (): number | null => {
-    const f = currentLogFile();
-    return f && !trimmedRef.current ? fileLineOf(f.start, 0) : null;
-  };
-  const closeSmart = () => {
-    const layer = smartLayerRef.current;
-    if (layer) { layer.remove(); smartLayerRef.current = null; }
-  };
-  const smartSetInline = (node: unknown) => {
-    let layer = smartLayerRef.current;
-    if (!layer || !layer.isConnected) {
-      layer = document.createElement("div");
-      // Mount inside the follow window when it is one: aiti-float raises that panel
-      // far above any fixed z-index a body-level card could use, so only a card in
-      // its stacking context stays visible on top of it.
-      (preRef.current?.closest("[data-ext-float]") || document.body).appendChild(layer);
-      smartLayerRef.current = layer;
+  const entryOf = (path: string, i: number) => {
+    const m = winsOf(path);
+    let e = m.get(i);
+    if (!e) {
+      e = { text: null, start: i * WIN_BYTES, end: Math.min((i + 1) * WIN_BYTES, fileSize(path)), h: 0, loading: false };
+      m.set(i, e);
     }
-    layer.innerHTML = "";
-    const api = msgSmartPopover();
-    const dom = api && typeof api.toDom === "function" ? api.toDom(node) : null;
-    if (dom) layer.appendChild(dom);
+    return e;
   };
-  const onPreClick = (e: any) => {
-    const pre = preRef.current;
-    if (!pre || nonCollapsedSelection()) return;
-    const api = msgSmartPopover();
-    if (!api) return;
-    const { row, offset } = clickedLineInfo(pre, e.clientX, e.clientY);
-    if (row < 0) return;
-    const lineText = (cachedLines(pre)[row] || "").trim();
-    if (!lineText) return;
-    if (offset >= 0) (pre as any).__aitiClickedOffset = offset;
-    else delete (pre as any).__aitiClickedOffset;
-    api.open({
-      text: lineText,
-      cwd: logCwd(),
-      element: pre,
-      rowIndex: row,
-      paragraphId: `cmdlog:${props.cmdId}:${currentLogPath()}:${row}`,
-      float: true,
-      click: { x: e.clientX, y: e.clientY },
-      setInline: smartSetInline,
-      close: closeSmart,
-    });
+  const avgHeight = (path: string) => {
+    let sum = 0, n = 0;
+    for (const e of winsOf(path).values()) if (e.h > 0) { sum += e.h; n++; }
+    return n ? sum / n : WIN_DEFAULT_H;
   };
-  const visibleRows = (): { start: number; end: number } | null => {
-    const pre = preRef.current;
-    if (!pre) return null;
-    const rect = pre.getBoundingClientRect();
-    if (!rect.height) return null;
-    const top = clickedLineInfo(pre, rect.left + 4, rect.top + 4);
-    const bottom = clickedLineInfo(pre, rect.left + 4, rect.bottom - 4);
-    if (top.row < 0 || bottom.row < 0) return null;
-    return rowRange(top.row, bottom.row);
-  };
-  /** Rows under the selection, else the visible window (for the @ mention's line range). */
-  const rowsForMention = (): { start: number; end: number } | null => {
-    const pre = preRef.current;
-    const range = pre ? selectionInside(pre) : null;
-    if (pre && range) {
-      const text = pre.textContent || "";
-      const a = charOffsetInElement(pre, range.startContainer, range.startOffset);
-      const b = charOffsetInElement(pre, range.endContainer, range.endOffset);
-      if (a >= 0 && b >= 0) return rowRange(rowAtOffset(text, a), rowAtOffset(text, b));
-    }
-    return visibleRows();
-  };
-  const mentionLog = () => {
-    const path = currentLogPath();
-    if (!path) return;
-    const base = shownLineBase();
-    const rows = base != null ? rowsForMention() : null;
-    const text = buildLogAtText(
-      path,
-      rows && base != null ? base + rows.start : null,
-      rows && base != null ? base + rows.end : null,
-    );
-    if (!text) return;
-    if (appendComposerText(text)) return;
-    // Old host without ctx.appendText: write through the composer service.
-    const svc = getExtService<{ get?: (n: string) => unknown }>("pi-web.composer");
-    const setInputValue = svc?.get?.("setInputValue") as ((value: string) => void) | undefined;
-    if (typeof setInputValue !== "function") return;
-    const ta = (svc?.get?.("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
-    const prev = ta ? ta.value : "";
-    setInputValue(prev.trim() ? `${prev.trimEnd()}\n${text}` : text);
-    const focus = svc?.get?.("focusComposer") as (() => void) | undefined;
-    if (focus) focus();
+  const winHeight = (path: string, i: number, est: number) => {
+    const e = winsOf(path).get(i);
+    return e && e.h > 0 ? e.h : est;
   };
 
+  // ── meta from any full-log response (files, sizes, total) ─────────────────
+  const sourceOf = (d: any, path: string) => {
+    for (const s of Array.isArray(d?.segments) ? d.segments : []) if (String(s.path ?? "") === path && typeof s.source === "string") return s.source;
+    return undefined;
+  };
+  const applyMeta = (d: any) => {
+    if (!d) return;
+    if (typeof d.total === "number") L().total = d.total;
+    const paths = Array.isArray(d.paths) ? d.paths.map(String) : [];
+    if (paths.length) L().order = paths;
+    const offsets = d.offsets && typeof d.offsets === "object" ? d.offsets : {};
+    for (const [p, n] of Object.entries(offsets)) if (typeof n === "number") L().sizes.set(p, n as number);
+    // Archive / preview responses may carry no offsets map: the window's
+    // segments still name their file and its full size.
+    for (const s of Array.isArray(d.segments) ? d.segments : []) {
+      const p = String(s.path ?? "");
+      if (!p) continue;
+      if (!L().order.includes(p)) L().order.push(p);
+      if (!(p in offsets) && typeof s.bytes === "number") L().sizes.set(p, s.bytes);
+    }
+    if (!L().order.length) L().order = [...L().sizes.keys()];
+    const next: LogFileState[] = [];
+    for (const p of L().order) {
+      const prev = L().files.find((f) => f.path === p);
+      next.push({ path: p, bytes: L().sizes.get(p) ?? prev?.bytes ?? 0, source: prev?.source ?? sourceOf(d, p) });
+    }
+    L().files = next;
+    setTabs(next.map((f) => ({ path: f.path, bytes: f.bytes, source: f.source })));
+    setMeta((prev: any) => ({ ...(prev || {}), source: d.source ?? prev?.source, total: d.total, status: d.status, entry: d.entry ?? prev?.entry }));
+  };
+
+  // ── window sources ───────────────────────────────────────────────────────
   function getJsonUrl(url: string): Promise<any> {
     return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
       const body = await res.json().catch(() => null);
@@ -1384,134 +1374,222 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     return `/api/extensions/aiti-cmd/pi-commands/${encodeURIComponent(props.cmdId)}/full-log/download${suffix ? `?${suffix}` : ""}`;
   };
 
-  const appendText = (s: string) => {
-    const pre = preRef.current;
-    if (!pre || !s) return;
-    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
-    pre.appendChild(document.createTextNode(s));
-    let overflow = pre.textContent.length - BUFFER_CAP_CHARS;
-    if (overflow > 0) trimmedRef.current = true; // rows no longer start at the file's first line
-    while (overflow > 0 && pre.firstChild) {
-      const node = pre.firstChild;
-      const len = node.textContent?.length ?? 0;
-      if (len <= overflow) { pre.removeChild(node); overflow -= len; } else if (len > 0) { node.textContent = node.textContent!.slice(overflow); overflow = 0; }
-    }
-    if (atBottom) pre.scrollTop = pre.scrollHeight;
-  };
-  const prependText = (s: string) => {
-    const pre = preRef.current;
-    if (!pre || !s) return;
-    const before = pre.scrollHeight - pre.scrollTop;
-    pre.insertBefore(document.createTextNode(s), pre.firstChild);
-    pre.scrollTop = pre.scrollHeight - before;
+  // ── window fetch (per file, by file-local byte offset) ────────────────────
+  const fetchWin = (path: string, i: number) => {
+    if (i < 0 || i >= winCount(path)) return;
+    const e = entryOf(path, i);
+    if (e.loading || e.text != null) return;
+    e.loading = true;
+    const off = streamStart(path) + i * WIN_BYTES;
+    const req = L().mode === "archive" ? getArchive(off, WIN_BYTES) : getLive(off, WIN_BYTES);
+    req.then((d) => {
+      applyMeta(d);
+      const segs = (Array.isArray(d.segments) ? d.segments : []).filter((s: any) => String(s.path ?? "") === path);
+      const text = segs.map((s: any) => String(s.content ?? "")).join("");
+      const start = segs.length ? Number(segs[0].start ?? i * WIN_BYTES) : i * WIN_BYTES;
+      const wi = Math.floor(start / WIN_BYTES);
+      const w = entryOf(path, wi);
+      w.text = text;
+      w.start = start;
+      w.end = start + byteLenOf(text);
+      if (wi !== i) {
+        const other = winsOf(path).get(i);
+        if (other && other !== w) { other.text = null; other.h = 0; }
+      }
+    })
+      .catch(() => { e.text = ""; e.end = e.start; }) // beyond EOF / not found: an empty block
+      .finally(() => { e.loading = false; bump((x) => x + 1); });
   };
 
-  const syncTabs = () => setTabs(filesRef.current.map((f) => ({ path: f.path, bytes: f.bytes, source: f.source })));
-  const renderActive = () => {
-    const pre = preRef.current;
-    if (pre) pre.textContent = filesRef.current[activeRef.current]?.content ?? "";
-    trimmedRef.current = false;
-    lineCacheRef.current = { text: "", lines: [] };
+  // ── keep a bounded cache: drop loaded windows farthest from the viewport ──
+  const evict = (path: string) => {
+    const m = winsOf(path);
+    if (m.size <= WIN_CACHE_MAX) return;
+    const { lo, hi } = L().range;
+    const mid = (lo + hi) / 2;
+    const outside = [...m.entries()].filter(([i, e]) => (i < lo || i > hi) && !e.loading);
+    outside.sort((a, b) => Math.abs(b[0] - mid) - Math.abs(a[0] - mid));
+    for (const [i] of outside) {
+      if (m.size <= WIN_CACHE_MAX) break;
+      m.delete(i);
+    }
+  };
+
+  // ── viewport → mounted range ──────────────────────────────────────────────
+  const syncRange = () => {
+    const el = scrollRef.current;
+    const f = activeFile();
+    if (!el || !f) return;
+    const n = winCount(f.path);
+    if (n <= 0) return;
+    const est = avgHeight(f.path);
+    const top = el.scrollTop;
+    const vh = el.clientHeight;
+    let acc = 0;
+    let first = 0;
+    while (first < n - 1 && acc + winHeight(f.path, first, est) <= top) { acc += winHeight(f.path, first, est); first++; }
+    let last = first;
+    let bottom = acc + winHeight(f.path, first, est);
+    while (last < n - 1 && bottom < top + vh) { last++; bottom += winHeight(f.path, last, est); }
+    const lo = Math.max(0, first - WIN_OVERSCAN);
+    const hi = Math.min(n - 1, last + WIN_OVERSCAN);
+    const cur = L().range;
+    if (lo !== cur.lo || hi !== cur.hi) {
+      L().anchor = { i: first, delta: top - acc };
+      applyRange({ lo, hi });
+    }
+  };
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    L().stickBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    if (!scrollRafRef.current) scrollRafRef.current = requestAnimationFrame(() => { scrollRafRef.current = 0; syncRange(); });
+  };
+  const scheduleRender = () => {
+    if (renderRafRef.current) return;
+    renderRafRef.current = requestAnimationFrame(() => { renderRafRef.current = 0; bump((x) => x + 1); });
+  };
+
+  // ── initial load: probe live/archive, then mount the tail ─────────────────
+  const probeWindow = async (): Promise<any> => {
+    let live: any = null;
+    try { live = { ...(await getLive(0, 2)), mode: "live" }; } catch { /* no live source */ }
+    if (live && live.status === "running") return live;
+    if (props.sessionId) {
+      try { return { ...(await getArchive(0, 2)), mode: "archive" }; } catch { /* fall back to live */ }
+    }
+    if (live) return live;
+    throw new Error("unknown pi-command");
+  };
+  const loadTail = () => {
+    const Lx = L();
+    const seq = ++Lx.seq;
+    probeWindow().then((d) => {
+      if (seq !== Lx.seq) return;
+      setError(null);
+      Lx.mode = d.mode;
+      applyMeta(d);
+      if (d.mode === "archive" || d.status === "done") setEnded(true);
+      const last = Lx.files[Lx.files.length - 1];
+      if (!last) return;
+      activePathRef.current = last.path;
+      setActivePath(last.path);
+      const n = winCount(last.path);
+      Lx.stickBottom = true;
+      applyRange({ lo: Math.max(0, n - 1 - WIN_OVERSCAN), hi: Math.max(-1, n - 1) });
+    }).catch((e) => {
+      if (seq !== Lx.seq) return;
+      setError(/unknown pi-command|not found|entry not found/i.test(String((e && e.message) || e)) ? tr("cl.full.apiMissing") : String((e && e.message) || e));
+    });
+  };
+
+  // ── jump to the head / tail of the whole log ──────────────────────────────
+  const jumpFirst = () => {
+    const f = L().files[0];
+    if (!f) return;
+    activePathRef.current = f.path;
+    setActivePath(f.path);
+    winElsRef.current.clear();
+    L().stickBottom = false;
+    L().pendingTop = true;
+    applyRange({ lo: 0, hi: WIN_OVERSCAN });
+    bump((x) => x + 1);
+  };
+  const jumpLast = () => {
+    const files = L().files;
+    const f = files[files.length - 1];
+    if (!f) return;
+    activePathRef.current = f.path;
+    setActivePath(f.path);
+    winElsRef.current.clear();
+    const n = winCount(f.path);
+    L().stickBottom = true;
+    applyRange({ lo: Math.max(0, n - 1 - WIN_OVERSCAN), hi: Math.max(-1, n - 1) });
+    bump((x) => x + 1);
   };
   const pickTab = (i: number) => {
-    activeRef.current = i;
-    setActive(i);
-    renderActive();
+    const f = L().files[i];
+    if (!f) return;
+    if (f.path === activePathRef.current) { const el = scrollRef.current; if (el) el.scrollTop = 0; return; }
+    activePathRef.current = f.path;
+    setActivePath(f.path);
+    winElsRef.current.clear();
+    L().stickBottom = false;
+    L().pendingTop = true;
+    applyRange({ lo: 0, hi: WIN_OVERSCAN });
+    bump((x) => x + 1);
     try { msgSmartPopover()?.close(); } catch { /* ignore */ }
   };
-  /** Replace the view with one window's per-file content (tail load / re-sync). */
-  const initFrom = (d: any) => {
-    const segs = Array.isArray(d.segments) && d.segments.length
-      ? d.segments
-      : [{ path: "", bytes: byteLenOf(d.content || ""), start: 0, content: d.content || "" }];
-    filesRef.current = segs.map((s: any) => ({ path: String(s.path ?? ""), bytes: Number(s.bytes ?? 0), content: String(s.content ?? ""), source: typeof s.source === "string" ? s.source : undefined, start: Number(s.start ?? 0) }));
-    offsetsRef.current = new Map(segs.map((s: any) => [String(s.path ?? ""), Number(s.start ?? 0) + byteLenOf(String(s.content ?? ""))] as [string, number]));
-    activeRef.current = 0;
-    setActive(0);
-    syncTabs();
-    renderActive();
+  /** Drop the cached tail windows so the next mount refetches the final bytes. */
+  const markTailDirty = () => {
+    const Lx = L();
+    for (const f of Lx.files) {
+      const m = winsOf(f.path);
+      const n = winCount(f.path);
+      for (const [i, w] of [...m]) if (i >= n - 2 && w.text != null && !w.loading) m.delete(i);
+    }
+    setFetchTick((t) => t + 1);
   };
 
-  const tailOf = (d: any) => {
-    const st = ref.current;
-    const seq = ++st.seq;
-    st.busy = true;
-    st.total = d.total || 0;
-    st.source = d.source;
-    setMeta(d);
-    const start = Math.max(0, st.total - FOLLOW_WINDOW_BYTES);
-    const next = d.mode === "archive"
-      ? getArchive(start, FOLLOW_WINDOW_BYTES)
-      : getLive(start, FOLLOW_WINDOW_BYTES);
-    return next.then((d1) => {
-      if (seq !== st.seq) return;
-      st.head = start;
-      initFrom(d1);
-      setError(null);
-      if (d.mode === "archive" || d.status === "done") setEnded(true);
-    }).finally(() => { st.busy = false; });
-  };
+  // ── post-render: measure windows, keep the reading position, stick to tail ─
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const f = activeFile();
+    const prevTop = el.scrollTop;
+    let measured = false;
+    let shift = 0;
+    if (f) {
+      const m = winsOf(f.path);
+      const est = avgHeight(f.path);
+      const ids = [...winElsRef.current.keys()].sort((a, b) => a - b);
+      let prefix = 0;
+      for (let j = 0; j < (ids[0] ?? 0); j++) prefix += winHeight(f.path, j, est);
+      for (const i of ids) {
+        const node = winElsRef.current.get(i);
+        const e = m.get(i);
+        if (!node || !e) continue;
+        const h = node.offsetHeight;
+        if (h > 0 && Math.abs(e.h - h) >= 1) {
+          const oldH = e.h > 0 ? e.h : est;
+          if (prefix < prevTop) shift += h - oldH; // window starts above the viewport
+          e.h = h;
+          measured = true;
+        }
+        prefix += e.h > 0 ? e.h : est;
+      }
+    }
+    if (L().pendingTop) {
+      L().pendingTop = false;
+      el.scrollTop = 0;
+    } else if (L().stickBottom) {
+      // Following wins over anchoring: a drag to the very bottom resumes follow.
+      el.scrollTop = el.scrollHeight;
+    } else if (L().anchor) {
+      const a = L().anchor!;
+      L().anchor = null;
+      if (f) {
+        const est = avgHeight(f.path);
+        let acc = 0;
+        for (let j = 0; j < a.i; j++) acc += winHeight(f.path, j, est);
+        el.scrollTop = Math.max(0, acc + a.delta);
+      }
+    } else if (shift) {
+      el.scrollTop = prevTop + shift;
+    }
+    if (measured) bump((x) => x + 1);
+  });
 
-  const loadTail = () => {
-    const st = ref.current;
-    const seq = ++st.seq;
-    st.busy = true;
-    // A RUNNING command must follow its live source: archive-first would latch
-    // onto an EARLIER run of the same command text (id recovery in resolveEntry)
-    // and freeze the window on a finished log. Probe the live API first; a
-    // finished command keeps archive-first (any age, complete).
-    const live = (offset: number, maxChars: number) => getLive(offset, maxChars).then((d) => ({ ...d, mode: "live" as const }));
-    const archive = (offset: number, maxChars: number) => getArchive(offset, maxChars).then((d) => ({ ...d, mode: "archive" as const }));
-    const first = live(0, 2)
-      .then((d) => (d.status === "running" ? d : props.sessionId ? archive(0, 2).catch(() => d) : d))
-      .catch(() => (props.sessionId ? archive(0, 2) : Promise.reject(new Error("unknown pi-command"))));
-    first.then((d) => { if (seq !== st.seq) return; st.mode = d.mode; tailOf(d); })
-      .catch((e) => {
-        if (seq !== st.seq) return;
-        setError(/unknown pi-command|not found|entry not found/i.test(String((e && e.message) || e))
-          ? tr("cl.full.apiMissing")
-          : String((e && e.message) || e));
-      })
-      .finally(() => { st.busy = false; });
-  };
+  // ── fetch the mounted windows ────────────────────────────────────────────
+  useEffect(() => {
+    const f = activeFile();
+    if (!f) return;
+    for (let i = range.lo; i <= range.hi; i++) fetchWin(f.path, i);
+    evict(f.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range, activePath, fetchTick]);
 
-  /** Jump to the very first bytes: show the head window and pause following. */
-  const jumpFirst = () => {
-    const st = ref.current;
-    const pre = preRef.current;
-    if (st.head <= 0) { if (pre) pre.scrollTop = 0; return; }
-    if (st.busy) return;
-    st.busy = true;
-    const seq = ++st.seq;
-    pausedRef.current = true;
-    setPaused(true);
-    const fetcher = st.mode === "archive" ? getArchive(0, FOLLOW_WINDOW_BYTES) : getLive(0, FOLLOW_WINDOW_BYTES);
-    fetcher.then((d) => {
-      if (seq !== st.seq) return;
-      st.head = 0;
-      initFrom(d);
-      setError(null);
-      const p = preRef.current;
-      if (p) p.scrollTop = 0;
-    })
-      .catch((e) => {
-        if (seq !== st.seq) return;
-        // The jump failed: stay where we are and resume following.
-        pausedRef.current = false;
-        setPaused(false);
-        setError(String((e && e.message) || e));
-      })
-      .finally(() => { st.busy = false; });
-  };
-  /** Jump to the newest bytes: reload the tail window and resume following. */
-  const jumpLast = () => {
-    pausedRef.current = false;
-    setPaused(false);
-    loadTail();
-    const pre = preRef.current;
-    if (pre) pre.scrollTop = pre.scrollHeight;
-  };
-
+  // ── follow the live log: append increments, track sizes ──────────────────
   useEffect(() => {
     loadTail();
     // Ask this extension's own server to pump increments: it runs in the
@@ -1527,47 +1605,53 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     let off: (() => void) | null = null;
     if (sub) {
       const s = sub((f: any) => {
-        const st = ref.current;
+        const Lx = L();
         if (f.evt === "fulllog-end") {
-          // The server saw the command finish: settle and switch to the archive.
           setEnded(true);
-          if (!st.busy && !pausedRef.current) loadTail();
+          markTailDirty();
           return;
         }
-        if (st.mode === "archive") return; // finished entry — static content
-        if (pausedRef.current) return; // head window shown: live frames are ignored until "last" re-syncs
+        if (Lx.mode === "archive") return; // finished entry — static content
         if (f.evt === "fulllog") {
           const path = String(f.path ?? "");
           const offset = typeof f.offset === "number" ? f.offset : 0;
           const data = String(f.data ?? "");
-          if (!data) return;
+          if (!path || !data) return;
           // bytes = raw bytes the server read (exact even for invalid UTF-8);
           // older publishers only send data, so fall back to its encoded size.
           const dataBytes = typeof f.bytes === "number" ? f.bytes : byteLenOf(data);
-          let file = filesRef.current.find((x) => x.path === path);
-          if (!file) {
-            // A file the initial window did not cover: start its cursor at the
-            // frame's own offset so the first append is exact.
-            file = { path, bytes: 0, content: "", start: offset };
-            filesRef.current.push(file);
-            offsetsRef.current.set(path, offset);
+          Lx.sizes.set(path, Math.max(Lx.sizes.get(path) ?? 0, offset + dataBytes));
+          if (!Lx.order.includes(path)) Lx.order.push(path);
+          const wi = Math.floor(offset / WIN_BYTES);
+          const m = winsOf(path);
+          const e = m.get(wi);
+          let dropped = false;
+          if (e && e.text != null) {
+            const end = e.start + byteLenOf(e.text);
+            if (offset > end) {
+              m.delete(wi); // gap since the cached text: refetch this window
+              dropped = true;
+            } else if (offset + dataBytes > end) {
+              // Cursor and frame offsets are BYTES; skip the already-shown prefix
+              // in byte space so multibyte output is not cut mid-character.
+              e.text += suffixAfterBytes(data, Math.max(0, end - offset));
+              e.end = offset + dataBytes;
+            }
           }
-          const shown = offsetsRef.current.get(path) ?? 0;
-          if (offset > shown) { if (!st.busy) loadTail(); return; }
-          if (offset + dataBytes <= shown) return;
-          // Cursor and frame offsets are BYTES; skip the already-shown prefix in
-          // byte space so multibyte output is not cut mid-character.
-          const skip = Math.max(0, shown - offset);
-          const piece = skip > 0 ? new TextDecoder().decode(new TextEncoder().encode(data).subarray(skip)) : data;
-          if (!piece) return;
-          file.content += piece;
-          offsetsRef.current.set(path, offset + dataBytes);
-          file.bytes = Math.max(file.bytes, offset + dataBytes);
-          if (filesRef.current[activeRef.current] === file) appendText(piece);
-          syncTabs();
+          // Windows past the carried one may have been partial tails: refetch.
+          for (const [i, w] of [...m]) if (i > wi && w.text != null && !w.loading) { m.delete(i); dropped = true; }
+          if (dropped) setFetchTick((t) => t + 1);
+          if (Lx.stickBottom) {
+            const n = winCount(path);
+            if (n - 1 > Lx.range.hi) {
+              const span = Lx.range.hi - Lx.range.lo;
+              applyRange({ lo: Math.max(0, n - 1 - Math.max(span, WIN_OVERSCAN)), hi: n - 1 });
+            }
+          }
+          scheduleRender();
         } else if (f.evt === "exit") {
           setEnded(true);
-          if (!st.busy && !pausedRef.current) loadTail(); // switch to the archive copy after exit
+          markTailDirty();
         }
       }, [topic]);
       off = () => { try { s.off?.(); } catch { /* already gone */ } };
@@ -1583,20 +1667,172 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.cmdId]);
 
-  // Selection inside the log → msg-smart's selection card (copy / quote / fill / new session).
+  // ── width changes invalidate measured heights ────────────────────────────
+  useEffect(() => {
+    const onResize = () => {
+      for (const f of L().files) for (const e of winsOf(f.path).values()) e.h = 0;
+      syncRange();
+      bump((x) => x + 1);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Unmount: cancel pending frame work.
+  useEffect(() => () => {
+    if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+    if (renderRafRef.current) cancelAnimationFrame(renderRafRef.current);
+  }, []);
+
+  // ── msg-smart popover + @ mention ────────────────────────────────────────
+  const currentLogPath = () => activeFile()?.path || "";
+  const logCwd = () => {
+    const c = metaRef.current?.entry?.cwd;
+    if (typeof c === "string" && c) return c;
+    return typeof window !== "undefined" ? (window as any).__piWebCwd || undefined : undefined;
+  };
+  const closeSmart = () => {
+    const layer = smartLayerRef.current;
+    if (layer) { layer.remove(); smartLayerRef.current = null; }
+  };
+  const smartSetInline = (node: unknown) => {
+    let layer = smartLayerRef.current;
+    if (!layer || !layer.isConnected) {
+      layer = document.createElement("div");
+      // Mount inside the follow window when it is one: aiti-float raises that panel
+      // far above any fixed z-index a body-level card could use, so only a card in
+      // its stacking context stays visible on top of it.
+      (scrollRef.current?.closest("[data-ext-float]") || document.body).appendChild(layer);
+      smartLayerRef.current = layer;
+    }
+    layer.innerHTML = "";
+    const api = msgSmartPopover();
+    const dom = api && typeof api.toDom === "function" ? api.toDom(node) : null;
+    if (dom) layer.appendChild(dom);
+  };
+  const cachedLines = (el: HTMLElement): string[] => (el.textContent || "").split("\n");
+  const winOfNode = (node: Node): HTMLElement | null => {
+    const el = node.nodeType === 3 ? node.parentElement : (node as Element);
+    const win = el?.closest?.("[data-win]");
+    return win instanceof HTMLElement ? win : null;
+  };
+  /** 1-based file line of window row 0, only when every earlier window is loaded. */
+  const lineBaseOf = (wi: number): number | null => {
+    const f = activeFile();
+    if (!f) return null;
+    if (wi === 0) return (winsOf(f.path).get(0)?.start ?? 0) === 0 ? 0 : null;
+    let base = 0;
+    for (let j = 0; j < wi; j++) {
+      const w = winsOf(f.path).get(j);
+      if (!w || w.text == null || w.start !== j * WIN_BYTES) return null;
+      base += countNl(w.text);
+    }
+    return base;
+  };
+  const onWinClick = (e: any, wi: number) => {
+    const node = e.currentTarget as HTMLElement;
+    if (nonCollapsedSelection()) return;
+    const api = msgSmartPopover();
+    if (!api) return;
+    const { row, offset } = clickedLineInfo(node, e.clientX, e.clientY);
+    if (row < 0) return;
+    const lineText = (cachedLines(node)[row] || "").trim();
+    if (!lineText) return;
+    if (offset >= 0) (node as any).__aitiClickedOffset = offset;
+    else delete (node as any).__aitiClickedOffset;
+    const base = lineBaseOf(wi);
+    api.open({
+      text: lineText,
+      cwd: logCwd(),
+      element: node,
+      rowIndex: row,
+      paragraphId: `cmdlog:${props.cmdId}:${currentLogPath()}:${base != null ? base + row : `${wi}:${row}`}`,
+      float: true,
+      click: { x: e.clientX, y: e.clientY },
+      setInline: smartSetInline,
+      close: closeSmart,
+    });
+  };
+  const rowAtPoint = (node: HTMLElement, y: number): number => {
+    const r = node.getBoundingClientRect();
+    const info = clickedLineInfo(node, r.left + 4, Math.min(Math.max(y, r.top + 2), r.bottom - 2));
+    return info.row;
+  };
+  /** Rows under the viewport, in file line space when the bases are known. */
+  const visibleRows = (): { start: number; end: number } | null => {
+    const host = scrollRef.current;
+    if (!host) return null;
+    const box = host.getBoundingClientRect();
+    if (!box.height) return null;
+    const entries = [...winElsRef.current.entries()].sort((a, b) => a[0] - b[0]);
+    let start: { wi: number; row: number } | null = null;
+    let end: { wi: number; row: number } | null = null;
+    for (const [wi, node] of entries) {
+      const r = node.getBoundingClientRect();
+      if (r.bottom <= box.top + 2) continue;
+      if (r.top >= box.bottom - 2) break;
+      if (!start) start = { wi, row: rowAtPoint(node, Math.max(box.top + 2, r.top + 2)) };
+      end = { wi, row: rowAtPoint(node, Math.min(box.bottom - 2, r.bottom - 2)) };
+    }
+    if (!start || !end) return null;
+    const b1 = lineBaseOf(start.wi);
+    const b2 = lineBaseOf(end.wi);
+    if (b1 == null || b2 == null) return null;
+    return rowRange(b1 + start.row, b2 + end.row);
+  };
+  /** Rows under the selection, else the visible window (for the @ mention's line range). */
+  const rowsForMention = (): { start: number; end: number } | null => {
+    const host = scrollRef.current;
+    const sel = host ? selectionInside(host) : null;
+    if (host && sel) {
+      const sw = winOfNode(sel.startContainer);
+      const ew = winOfNode(sel.endContainer);
+      if (sw && ew) {
+        const swi = Number(sw.dataset.win);
+        const ewi = Number(ew.dataset.win);
+        const so = charOffsetWithin(sw, sel.startContainer, sel.startOffset);
+        const eo = charOffsetWithin(ew, sel.endContainer, sel.endOffset);
+        const sb = lineBaseOf(swi);
+        const eb = lineBaseOf(ewi);
+        if (so >= 0 && eo >= 0 && sb != null && eb != null) {
+          return rowRange(sb + rowAtOffset(sw.textContent || "", so), eb + rowAtOffset(ew.textContent || "", eo));
+        }
+      }
+    }
+    return visibleRows();
+  };
+  const mentionLog = () => {
+    const path = currentLogPath();
+    if (!path) return;
+    const rows = rowsForMention();
+    const text = buildLogAtText(path, rows ? rows.start + 1 : null, rows ? rows.end + 1 : null);
+    if (!text) return;
+    if (appendComposerText(text)) return;
+    // Old host without ctx.appendText: write through the composer service.
+    const svc = getExtService<{ get?: (n: string) => unknown }>("pi-web.composer");
+    const setInputValue = svc?.get?.("setInputValue") as ((value: string) => void) | undefined;
+    if (typeof setInputValue !== "function") return;
+    const ta = (svc?.get?.("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
+    const prev = ta ? ta.value : "";
+    setInputValue(prev.trim() ? `${prev.trimEnd()}\n${text}` : text);
+    const focus = svc?.get?.("focusComposer") as (() => void) | undefined;
+    if (focus) focus();
+  };
+
+  // ── selection inside the log → msg-smart's selection card ────────────────
   useEffect(() => {
     const onPointerUp = (e: PointerEvent) => {
-      const pre = preRef.current;
-      if (!pre) return;
-      const range = selectionInside(pre);
+      const host = scrollRef.current;
+      if (!host) return;
+      const range = selectionInside(host);
       if (!range) return;
       const api = msgSmartPopover();
       if (!api) return;
       const text = (window.getSelection()?.toString() || "").replace(/\u00a0/g, " ").trim();
       if (!text) return;
       api.open({
-        isSelection: true, text, range, element: pre, doc: document, win: window,
-        cwd: logCwd(), layerHost: pre.closest("[data-ext-float]") || undefined,
+        isSelection: true, text, range, element: host, doc: document, win: window,
+        cwd: logCwd(), layerHost: host.closest("[data-ext-float]") || undefined,
         click: { x: e.clientX, y: e.clientY },
       });
     };
@@ -1612,8 +1848,17 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const st = ref.current;
-  const activeTab = tabs[Math.min(active, Math.max(0, tabs.length - 1))];
+  // ── render ───────────────────────────────────────────────────────────────
+  const file = activeFile();
+  const n = file ? winCount(file.path) : 0;
+  const est = file ? avgHeight(file.path) : WIN_DEFAULT_H;
+  let topH = WIN_EDGE_PAD;
+  for (let j = 0; j < range.lo && file; j++) topH += winHeight(file.path, j, est);
+  let bottomH = WIN_EDGE_PAD;
+  for (let j = range.hi + 1; file && j < n; j++) bottomH += winHeight(file.path, j, est);
+  const mounted: number[] = [];
+  for (let i = Math.max(0, range.lo); i <= Math.min(n - 1, range.hi); i++) mounted.push(i);
+  const activeTab = tabs.find((t) => t.path === activePath);
   const sourceLabel = meta
     ? meta.source === "redirect" ? "" // the file path below says what it is
       : meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
@@ -1627,49 +1872,10 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
         {meta ? <span style={S.dim}>{fmtBytes(meta.total || 0)}</span> : null}
         {ended
           ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
-          : paused
-            ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.paused")}</span>
-            : meta?.source === "memory"
-              ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.noFollow", "no disk log to follow")}</span>
-              : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
+          : meta?.source === "memory"
+            ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.noFollow", "no disk log to follow")}</span>
+            : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
         <div style={{ flex: 1 }} />
-        {st.head > 0
-          ? <button className="cmdlog-btn" style={S.btn} onClick={() => {
-              const s = ref.current;
-              if (s.busy) return;
-              s.busy = true;
-              const seq = ++s.seq;
-              const start = Math.max(0, s.head - FOLLOW_WINDOW_BYTES);
-              const fetcher = s.mode === "archive" ? getArchive(start, s.head - start) : getLive(start, s.head - start);
-              fetcher.then((d) => {
-                if (seq !== s.seq) return;
-                const segs = Array.isArray(d.segments) && d.segments.length
-                  ? d.segments
-                  : [{ path: "", bytes: 0, start: 0, content: d.content || "" }];
-                const activePath = filesRef.current[activeRef.current]?.path;
-                let activeAdded = "";
-                const missing: LogFile[] = [];
-                for (const seg of segs) {
-                  const path = String(seg.path ?? "");
-                  const content = String(seg.content ?? "");
-                  const file = filesRef.current.find((f) => f.path === path);
-                  if (file) { file.content = content + file.content; file.start = Number(seg.start ?? file.start); }
-                  else missing.push({ path, bytes: Number(seg.bytes ?? 0), content, source: typeof seg.source === "string" ? seg.source : undefined, start: Number(seg.start ?? 0) });
-                  if (path === activePath) activeAdded = content + activeAdded;
-                }
-                if (missing.length) {
-                  filesRef.current = [...missing, ...filesRef.current];
-                  activeRef.current += missing.length;
-                  setActive(activeRef.current);
-                }
-                syncTabs();
-                if (activeAdded) prependText(activeAdded);
-                s.head = start;
-              })
-                .catch((e) => setError(String((e && e.message) || e)))
-                .finally(() => { s.busy = false; });
-            }}>{tr("cl.full.moreEarlier")}</button>
-          : null}
         {activeTab?.path
           // Keep the log's text selection alive through the button press: the default
           // mousedown would collapse it before onClick reads the selected rows.
@@ -1679,7 +1885,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
               aria-label={tr("cl.full.at", "@ to session")}>@</button>
           : null}
         <a className="cmdlog-btn" download=""
-          href={apiUrl(downloadHref(st.mode === "archive"))}
+          href={apiUrl(downloadHref(L().mode === "archive"))}
           title={tr("cl.full.download")} style={{ ...S.btn, textDecoration: "none" }}>⤓</a>
       </div>
       {error ? <div style={S.err}>{error}</div> : null}
@@ -1687,7 +1893,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
         ? <div style={S.tabs}>
             {tabs.map((t, i) => (
               <button key={`${t.path}-${i}`} className="cmdlog-btn" title={t.path}
-                style={{ ...S.tab, ...(i === active ? S.tabActive : {}) }}
+                style={{ ...S.tab, ...(t.path === activePath ? S.tabActive : {}) }}
                 onClick={() => pickTab(i)}>{`#${i} ${baseNameOf(t.path) || "output"}`}</button>
             ))}
           </div>
@@ -1699,7 +1905,20 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
         </div>
       ) : null}
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex" }}>
-        <pre ref={preRef} style={S.winPre} onClick={onPreClick} />
+        <div ref={scrollRef} onScroll={onScroll} style={S.logScroll}>
+          <div style={{ height: topH }} />
+          {mounted.map((i) => {
+            const w = winsOf(file!.path).get(i);
+            const text = w?.text;
+            return text == null
+              ? <div key={i} style={{ height: winHeight(file!.path, i, est) }} />
+              : <pre key={i} data-win={i}
+                  ref={(node: HTMLElement | null) => { if (node) winElsRef.current.set(i, node); else winElsRef.current.delete(i); }}
+                  onClick={(e: any) => onWinClick(e, i)}
+                  style={S.winBlock}>{text}</pre>;
+          })}
+          <div style={{ height: bottomH }} />
+        </div>
         <div style={S.jumpWrap}>
           <button className="cmdlog-btn" style={S.jumpBtn} onClick={jumpFirst}
             title={tr("cl.full.firstTip")}>{tr("cl.full.first")}</button>

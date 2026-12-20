@@ -105,12 +105,16 @@ async function readWindow(paths: string[], offset: number, maxChars: number) {
   let budget = maxChars;
   let total = 0;
   const used: string[] = [];
+  const allPaths: string[] = [];
+  const offsets: Record<string, number> = {};
   let readBytes = 0;
   for (const path of paths) {
     const st = await fsp.stat(path).catch(() => null);
     if (!st?.isFile()) continue;
     const size = st.size;
     total += size;
+    allPaths.push(path);
+    offsets[path] = size;
     if (skipped >= size) {
       skipped -= size;
       continue;
@@ -133,7 +137,7 @@ async function readWindow(paths: string[], offset: number, maxChars: number) {
       await fh.close();
     }
   }
-  return { content: parts.join(""), total, paths: used, segments, readBytes };
+  return { content: parts.join(""), total, paths: allPaths, offsets, segments, readBytes };
 }
 
 async function readOutput(sessionId: string, toolCallId: string, offset: number, maxChars: number, command?: string) {
@@ -158,6 +162,8 @@ async function readOutput(sessionId: string, toolCallId: string, offset: number,
       ok: true as const,
       source,
       content: win.content,
+      paths: win.paths,
+      offsets: win.offsets,
       segments: win.segments.map((seg) => (redirectSource.has(seg.path) ? { ...seg, source: redirectSource.get(seg.path) } : seg)),
       total: win.total,
       offset,
@@ -264,9 +270,8 @@ export default {
         "cl.full.moreEarlier": "Load earlier",
         "cl.full.first": "First",
         "cl.full.last": "Last",
-        "cl.full.firstTip": "Jump to the very beginning (pauses following)",
-        "cl.full.lastTip": "Jump to the newest output and resume following",
-        "cl.full.paused": "follow paused (viewing earlier output)",
+        "cl.full.firstTip": "Jump to the very beginning",
+        "cl.full.lastTip": "Jump to the newest output",
         "cl.full.download": "Download the full log",
         "cl.log.button": "Log",
         "cl.log.open": "Open the full output",
@@ -357,9 +362,8 @@ export default {
         "cl.full.moreEarlier": "加载较早内容",
         "cl.full.first": "最前",
         "cl.full.last": "最后",
-        "cl.full.firstTip": "跳到最前面（暂停跟随）",
-        "cl.full.lastTip": "跳到最后面并恢复跟随",
-        "cl.full.paused": "跟随已暂停（浏览较早内容）",
+        "cl.full.firstTip": "跳到最前面",
+        "cl.full.lastTip": "跳到最后面",
         "cl.full.download": "下载完整日志",
         "cl.log.button": "日志",
         "cl.log.open": "打开完整输出",
