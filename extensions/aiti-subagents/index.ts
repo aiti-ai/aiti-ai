@@ -1042,11 +1042,10 @@ export default {
       // The web button stays hidden until it does (engine and UI can ship separately).
       if (p[0] === "launch" && p[1] === "available" && (req.method === "GET" || req.method === undefined)) {
         const agentDir = agentDirInline();
-        const roots = [
-          ...(process.env.PI_SUBAGENTS_PACKAGE_DIR ? [path.join(process.env.PI_SUBAGENTS_PACKAGE_DIR, "src", "slash")] : []),
-          path.join(agentDir, "npm", "node_modules", "@aiti-ai", "pi-subagents", "src", "slash"),
-        ];
-        const available = roots.some((dir) => ["launch-command.js", "launch-command.ts"].some((f) => fs.existsSync(path.join(dir, f))));
+        let settings = null;
+        try { settings = JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf8")); } catch { /* unreadable settings → package roots only */ }
+        const { launchCommandAvailable } = await import("./launch-availability.mjs");
+        const available = launchCommandAvailable({ agentDir, packageDir: process.env.PI_SUBAGENTS_PACKAGE_DIR, settings });
         return new Response(JSON.stringify({ available, command: "subagent-launch" }), {
           headers: { "content-type": "application/json", "cache-control": "no-store" },
         });
