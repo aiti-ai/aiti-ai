@@ -530,6 +530,16 @@ export async function removeWorktree(cwd: string, worktreePath: string, force = 
   invalidateProjectCache();
 }
 
+/** True when the worktree has modified or untracked (non-ignored) files. */
+export async function isWorktreeDirty(worktreePath: string): Promise<boolean> {
+  try {
+    return (await git(worktreePath, ["status", "--porcelain"])).trim().length > 0;
+  } catch {
+    // An unreadable worktree is left to git's own removal refusal.
+    return false;
+  }
+}
+
 /**
  * Git refuses to remove a dirty worktree, or one containing initialized
  * submodules, without --force. A locked worktree needs a double force and is

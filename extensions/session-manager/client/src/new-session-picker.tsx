@@ -20,6 +20,11 @@ import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { makeT } from "@aiti-ai/ext-shared/git-ops-client/i18n";
 import { clampToViewport } from "@aiti-ai/ext-shared/popup-anchor";
 import { useWorktree, type WorktreeEntry } from "./sidebar/use-worktree";
+import {
+  createWorktreeWithApproval,
+  removeWorktreeWithApproval,
+  WorktreeProvisioningOverlay,
+} from "./worktree-provisioning";
 import { resolvePickerAction, effectiveMode, shortBranchName } from "./new-session-picker.pure";
 import type { PickerIntent, PickerSelection } from "./new-session-picker.pure";
 
@@ -82,14 +87,26 @@ async function queryWorktreeState(cwd: string): Promise<WtQuery | null> {
 /* ── preparer：发送首条消息时的单一执行路径 ── */
 
 async function ensureWorktreeFor(root: string, branch: string, t: (k: string, ...a: unknown[]) => string): Promise<string> {
-  const res = await fetch(apiUrl("/api/worktrees"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd: root, branch }),
+  const result = await createWorktreeWithApproval({
+    projectRoot: root,
+    branch,
+    create: async (name, options) => {
+      const res = await fetch(apiUrl("/api/worktrees"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: root, branch: name, ...options }),
+      });
+      const d = await res.json().catch(() => ({})) as {
+        path?: string;
+        error?: string;
+        provisioning?: { id: string; state: string };
+      };
+      if (!res.ok || !d.path) return { error: d.error ?? `HTTP ${res.status} · ${t("pickerQueryFail")}` };
+      return { path: d.path, provisioning: d.provisioning };
+    },
   });
-  const d = await res.json().catch(() => ({})) as { path?: string; error?: string };
-  if (!res.ok || !d.path) throw new Error(d.error ?? `HTTP ${res.status} · ${t("pickerQueryFail")}`);
-  return d.path;
+  if (!result.path) throw new Error(result.error ?? t("pickerQueryFail"));
+  return result.path;
 }
 
 /** newSessionPreparers 注册面执行体：意图 → 动作矩阵 → 写操作 → {cwd} 改写/abort。 */
@@ -498,6 +515,7 @@ export function NewSessionPicker(props: PickerProps) {
       {intentBar}
       {open && createPortal(popup, document.body)}
       {createPortal(conflictCard, document.body)}
+      <WorktreeProvisioningOverlay />
       {createPortal(
         <BranchPanel
           apiUrl={apiUrl}
@@ -512,11 +530,28 @@ export function NewSessionPicker(props: PickerProps) {
           currentWorktreePath={worktree.currentWorktreePath}
           onSelectWorktree={(path) => { setIntent({ mode: wtMode, selection: { kind: "worktree", path } }); setPanelOpen(false); }}
           onCreateWorktree={async (b) => {
-            const r = await worktree.create(b);
+            const projectRoot = worktree.state?.projectRoot;
+            const r = projectRoot
+              ? await createWorktreeWithApproval({
+                  projectRoot,
+                  branch: b,
+                  create: (branch, options) => worktree.create(branch, options),
+                })
+              : await worktree.create(b);
             if (r.path) setIntent({ mode: wtMode, selection: { kind: "worktree", path: r.path } });
             return r;
           }}
-          onRemoveWorktree={(path, force) => worktree.remove(path, force)}
+          onRemoveWorktree={(path, force) => {
+            const projectRoot = worktree.state?.projectRoot;
+            return projectRoot
+              ? removeWorktreeWithApproval({
+                  projectRoot,
+                  path,
+                  force,
+                  remove: (worktreePath, forceDelete, options) => worktree.remove(worktreePath, forceDelete, options),
+                })
+              : worktree.remove(path, force);
+          }}
           onWorktreeChanged={() => worktree.refresh()}
           onChanged={() => {
             api.refs(cwd).then((r) => {

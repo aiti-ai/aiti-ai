@@ -39,10 +39,17 @@ export interface WorktreeRuntime {
   refresh: () => void;
   /** Switch to a worktree path through the consumer's cwd-change chain. */
   select: (path: string) => void;
-  /** Host-side create (switches to the new path on success). */
-  create: (branch: string) => Promise<{ path?: string; error?: string }>;
+  /** Host-side create (switches to the new path on success); options drive setup approval. */
+  create: (
+    branch: string,
+    options?: { setup?: "inherit" | "run" | "skip"; approvedSetupHash?: string },
+  ) => Promise<{ path?: string; error?: string; provisioning?: { id: string; state: string } }>;
   /** Host-side remove (a dirty checkout without force answers { dirty: true } for the panel's confirm flow). */
-  remove: (path: string, force: boolean) => Promise<{ dirty?: boolean; error?: string }>;
+  remove: (
+    path: string,
+    force: boolean,
+    options?: { runArchiveHook?: boolean; approvedArchiveHash?: string },
+  ) => Promise<{ dirty?: boolean; error?: string }>;
 }
 
 export function useWorktree(opts: {
@@ -127,16 +134,28 @@ export function useWorktree(opts: {
     onCwdChange?.(path);
   }, [onCwdChange]);
 
-  const create = useCallback(async (branch: string): Promise<{ path?: string; error?: string }> => {
+  const create = useCallback(async (
+    branch: string,
+    options?: { setup?: "inherit" | "run" | "skip"; approvedSetupHash?: string },
+  ): Promise<{ path?: string; error?: string; provisioning?: { id: string; state: string } }> => {
     const name = branch.trim();
     if (!name || !state) return { error: state ? "branch required" : "no project" };
     try {
       const res = await fetch(apiUrl("/api/worktrees"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: state.projectRoot, branch: name }),
+        body: JSON.stringify({
+          cwd: state.projectRoot,
+          branch: name,
+          ...(options?.setup ? { setup: options.setup } : {}),
+          ...(options?.approvedSetupHash ? { approvedSetupHash: options.approvedSetupHash } : {}),
+        }),
       });
-      const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
+      const data = await res.json().catch(() => ({})) as {
+        path?: string;
+        error?: string;
+        provisioning?: { id: string; state: string };
+      };
       if (!res.ok || data.error || !data.path) return { error: data.error ?? `HTTP ${res.status}` };
       setState((prev) => prev ? {
         ...prev,
@@ -145,19 +164,29 @@ export function useWorktree(opts: {
         worktrees: [...prev.worktrees, { path: data.path!, branch: name, isMain: false }],
       } : prev);
       onCwdChange?.(data.path);
-      return { path: data.path };
+      return { path: data.path, ...(data.provisioning ? { provisioning: data.provisioning } : {}) };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
   }, [state, apiUrl, onCwdChange]);
 
-  const remove = useCallback(async (path: string, force: boolean): Promise<{ dirty?: boolean; error?: string }> => {
+  const remove = useCallback(async (
+    path: string,
+    force: boolean,
+    options?: { runArchiveHook?: boolean; approvedArchiveHash?: string },
+  ): Promise<{ dirty?: boolean; error?: string }> => {
     if (!state) return { error: "no project" };
     try {
       const res = await fetch(apiUrl("/api/worktrees"), {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd: state.projectRoot, path, force }),
+        body: JSON.stringify({
+          cwd: state.projectRoot,
+          path,
+          force,
+          ...(options?.runArchiveHook ? { runArchiveHook: true } : {}),
+          ...(options?.approvedArchiveHash ? { approvedArchiveHash: options.approvedArchiveHash } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({})) as { error?: string; dirty?: boolean };
       if (!res.ok) {
