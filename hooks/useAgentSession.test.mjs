@@ -834,7 +834,7 @@ test("suppresses sounds and browser attention for the active subagent session", 
   assert.match(chatWindowSource, /completionNotificationsEnabled && soundEnabledRef\.current/);
   assert.match(chatWindowSource, /!completionNotificationsEnabled \|\| !surfaced/);
   // 合并注：上游泛化后由 completionNotificationsEnabled 门控（isHiddenRelation 超集）。
-    // 合并注：上游 #1484 的完成门控就是 isHiddenRelation（fork 原语的超集）。
+  // Merge note: upstream #1484's completion gate IS isHiddenRelation (superset of the fork primitive).
   assert.match(completionSource, /(?:selectedSession\?\.relation\?\.kind === "subagent"|isHiddenRelation\(selectedSession\?\.relation\))\) return/);
     assert.match(attentionSource, /(?:isHiddenRelation\(session\?\.relation\)|isHiddenRelation\(selectedSession\?\.relation\))\) return/);
 });

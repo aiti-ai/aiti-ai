@@ -1626,7 +1626,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // window — the revision-unchanged branch keeps the wider cached window,
       // so the settle compares against what the view actually shows.
       if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
-        // 服务端真值（不含乐观气泡）：settle 的"已到达"判定以读回的上下文为准。
+          // Server truth (optimistic bubbles excluded): the settle "arrived" check goes by the read-back context.
         lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
       }
       if (revisionUnchanged) {
