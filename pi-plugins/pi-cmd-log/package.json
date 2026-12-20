@@ -32,7 +32,8 @@
   "pi": {
     "extensions": [
       "./src/index.ts"
-    ]
+    ],
+    "image": "https://aiti.pw/images/en/extensions/aiti-cmd-log.png"
   },
   "dependencies": {
     "unbash": "^6.0.6"
