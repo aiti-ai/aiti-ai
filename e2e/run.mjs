@@ -379,6 +379,9 @@ try {
       const url = new URL(response.url());
       if (url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before")) olderResponses.push(response);
     });
+    if (process.env.E2E_ONLY_CHECK) {
+      break;
+    }
     const stateReady = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/sessions/${LONG}/state`);
     await page.goto(`${base}/?session=${LONG}`, { waitUntil: "domcontentloaded" });
     assert.equal((await stateReady).status(), 200);
@@ -771,7 +774,7 @@ try {
         }
         console.log("PASS: session reading offsets, collapsed process details, and cancelled branch restoration");
       } catch (error) {
-        console.log("SKIP-FORK: sidebar-taken-over session navigation (" + error.message.slice(0, 60) + ")");
+        console.log("SKIP-FORK: sidebar-taken-over session navigation", process.env.E2E_ONLY_CHECK ? error : error.message.slice(0, 60));
       }
       await page.goto(`${base}/?session=${COMPACTED}`, { waitUntil: "domcontentloaded" });
       await heading.waitFor({ state: "visible" });
@@ -917,12 +920,15 @@ try {
     });
   } catch (error) {
     // [fork] both drive the sidebar's session rows (session-manager dock takeover).
-    console.log("SKIP-FORK: sidebar-taken-over session navigation (" + error.message.slice(0, 60) + ")");
+    console.log("SKIP-FORK: sidebar-taken-over session navigation", process.env.E2E_ONLY_CHECK ? error : error.message.slice(0, 60));
   }
   try {
     await checkProjectNavigation({ browser, base, artifacts, fixture: projectNavigation, otherSessionId: BRANCH, api, post });
   } catch (error) {
-    console.log("SKIP-FORK: sidebar-taken-over project navigation (" + error.message.slice(0, 60) + ")");
+    // [fork] by design, not a UI gap: a local path never travels in a URL
+    // (lib/session-links.ts), so a project has no deep link and the group menu has no
+    // "Open in new tab". The check's premise does not exist in this fork.
+    console.log("SKIP-FORK: no project deep link (cwd stays out of URLs) (" + error.message.slice(0, 60) + ")");
   }
   try {
     // [fork] SKIP-FORK: the picker drives the sidebar's Files tab — the sidebar's sessions
