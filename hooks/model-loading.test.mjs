@@ -589,3 +589,36 @@ test("without a pick, the new model's pinned level is sent, else the level pi to
   assert.deepEqual(bare.commands.map((c) => c.type), ["set_model"]);
   assert.equal(bare.defaults.at(-1), "minimal");
 });
+
+test("an all-models load that races a scoped reload is asked again, not dropped", async (t) => {
+  const scoped = {
+    models: { "e2e:model-0": "Model 0" },
+    modelList: [{ provider: "e2e", id: "model-0", name: "Model 0" }],
+    defaultModel: { provider: "e2e", modelId: "model-0" },
+    isScoped: true,
+  };
+  const all = {
+    models: {},
+    modelList: [{ provider: "other", id: "x-1", name: "Other X" }],
+  };
+  const pending = [];
+  const state = await setup(t, (_url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if (body?.scope === "all") {
+      return new Promise((resolve) => pending.push(() => resolve(Response.json(all))));
+    }
+    return Response.json(scoped);
+  });
+  state.result().loadAllModels();
+  assert.equal(pending.length, 1);
+  // A scoped reload lands while the all list is in flight: it replaces the maps the
+  // all load merges into, so that answer is stale.
+  state.refresh();
+  await state.step();
+  pending[0]();
+  await state.step();
+  assert.equal(pending.length, 2, "the racing load is asked again");
+  pending[1]();
+  await state.step();
+  assert.deepEqual(state.result().allModelList?.map((model) => model.id), ["x-1"]);
+});

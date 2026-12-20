@@ -411,7 +411,11 @@ export function useSessionModels(options: SessionModelsOptions) {
     setIsModelScopeActive(Boolean(d.isScoped));
     // The maps below replace the ones loadAllModels merged into: load that list again.
     setAllModelList(null);
+    const allLoadWasInFlight = allModelsLoadRef.current !== null;
     allModelsLoadRef.current = null;
+    // Its answer is stale now and would be dropped, leaving the all scope on "Loading
+    // models…": ask again once this response has been applied.
+    if (allLoadWasInFlight) queueMicrotask(() => loadAllModelsRef.current());
     setModelThinkingLevels(d.thinkingLevels ?? {});
     setModelThinkingLevelMaps(d.thinkingLevelMaps ?? {});
     const nextModelList = d.modelList ?? [];
@@ -618,6 +622,9 @@ export function useSessionModels(options: SessionModelsOptions) {
 
   // pi's /model "all" scope: names and reasoning levels of models outside
   // `enabledModels` join the maps, so a picked unscoped model shows them too.
+  // The ref lets an applied scoped response restart a load that raced it (see
+  // applyModelsResponse), without depending on that effect's conditions re-running.
+  const loadAllModelsRef = useRef<() => void>(() => {});
   const loadAllModels = useCallback(() => {
     if (allModelsLoadRef.current) return;
     const load = {};
@@ -644,6 +651,7 @@ export function useSessionModels(options: SessionModelsOptions) {
         addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
       });
   }, [addNotice, newSessionCwd, session?.cwd]);
+  loadAllModelsRef.current = loadAllModels;
 
   useEffect(() => {
     if (!isModelScopeActive || !displayModel || allModelList) return;

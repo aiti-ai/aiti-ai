@@ -3346,6 +3346,12 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // rendered ModelSelector unmounts → the open panel (rendered inside it) vanishes
   // together with its open state. The selector mirrors its open state back here so
   // expansion is pinned for the panel's lifetime.
+  // The full catalog for pi /model's "all" scope, shaped like `options`: both the desktop
+  // row and the phone's expanded row show it.
+  const allModelOptions = useMemo(
+    () => allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, ...(m.note ? { note: m.note } : {}) })),
+    [allModelList],
+  );
   const [modelPanelOpen, setModelPanelOpen] = useState(false);
   const mobileExpanded = !isMobile || inputFocused || hasContent || isStreaming || modelPanelOpen;
   // Opening the ⓘ sheet: first close other popups + cancel recording (S28
@@ -5988,6 +5994,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     onSetDefault={onSetDefaultModel}
                     onOpenChange={setModelPanelOpen}
                     openRequest={modelSelectorOpenRequest}
+                    // The same scoped/all switch and full catalog the desktop row offers
+                    // (pi /model's "scoped | all"): the phone's sheet lists models too.
+                    onShowAll={onLoadAllModels}
+                    allOptions={allModelOptions}
                   />
                 </div>
               )}
@@ -6434,7 +6444,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   shortcutCommand="composer.openModelSelector"
                   onSetDefault={onSetDefaultModel}
                   onReselect={onModelChange}
-                  allOptions={allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, ...(m.note ? { note: m.note } : {}) }))}
+                  allOptions={allModelOptions}
                   onShowAll={onLoadAllModels}
                   openRequest={modelSelectorOpenRequest}
                 />
