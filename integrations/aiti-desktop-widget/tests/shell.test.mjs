@@ -234,6 +234,12 @@ const CAPABILITY_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title
   await call("trayGet", async () => typeof (await api.tray.TrayIcon.getById("capability-probe")));
   await call("osHostname", () => api.core.invoke("plugin:os|hostname"));
   await call("osPlatform", () => (window.__TAURI_OS_PLUGIN_INTERNALS__ || {}).platform);
+  await call("appHome", async () => {
+    // No launcher URL in this test run: the command is registered when it
+    // answers with its own error instead of "command not found".
+    try { await api.core.invoke("app_home"); return "navigated"; }
+    catch (error) { return /no launcher home/.test(String((error && error.message) || error)) ? "registered" : "unexpected"; }
+  });
   report.modules.dialog = typeof (api.dialog && api.dialog.open);
   await fetch("/report?payload=" + encodeURIComponent(JSON.stringify(report))).catch(() => {});
 })();
@@ -443,6 +449,7 @@ test("loopback pages get the full page-control capability", { skip: guiSkip }, a
     assert.equal(report.calls.trayGet, "object");
     assert.match(report.calls.osHostname, /\S/);
     assert.match(report.calls.osPlatform, /\S/);
+    assert.equal(report.calls.appHome, "registered");
     assert.equal(report.modules.dialog, "function");
   } finally {
     await widget.close();

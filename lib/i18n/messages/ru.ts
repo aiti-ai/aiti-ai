@@ -6,6 +6,10 @@ export const ruLocale: LocalePlugin = {
   label: "Русский",
   messages: {
     "common.ok": "ОК",
+  "tray.show": "Показать",
+  "tray.hide": "Скрыть",
+  "tray.home": "Лаунчер",
+  "tray.quit": "Выход",
     "common.language": "Язык",
     "common.models": "Модели",
     "common.skills": "Навыки",

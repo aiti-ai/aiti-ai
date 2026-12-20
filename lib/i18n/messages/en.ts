@@ -6,6 +6,10 @@ import type { LocalePlugin } from "../types.ts";
  */
 export const enMessages = {
   "common.ok": "OK",
+  "tray.show": "Show",
+  "tray.hide": "Hide",
+  "tray.home": "Launcher",
+  "tray.quit": "Quit",
   "common.confirm": "Confirm",
   "common.discard": "Discard",
   "common.confirmTitle": "Please confirm",

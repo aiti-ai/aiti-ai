@@ -6,6 +6,10 @@ export const koLocale: LocalePlugin = {
   label: "한국어",
   messages: {
     "common.ok": "확인",
+  "tray.show": "표시",
+  "tray.hide": "숨기기",
+  "tray.home": "런처",
+  "tray.quit": "종료",
     "common.confirm": "확인",
     "common.discard": "버리기",
     "common.confirmTitle": "확인해 주세요",

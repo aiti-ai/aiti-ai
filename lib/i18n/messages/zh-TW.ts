@@ -6,6 +6,10 @@ export const zhTWLocale: LocalePlugin = {
   label: "繁體中文",
   messages: {
     "common.ok": "確定",
+  "tray.show": "顯示",
+  "tray.hide": "隱藏",
+  "tray.home": "啟動器",
+  "tray.quit": "退出",
     "common.confirm": "確認",
     "common.discard": "捨棄",
     "common.confirmTitle": "請確認",

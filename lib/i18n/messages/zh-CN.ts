@@ -6,6 +6,10 @@ export const zhCNLocale: LocalePlugin = {
   label: "简体中文",
   messages: {
     "common.ok": "确定",
+  "tray.show": "显示",
+  "tray.hide": "隐藏",
+  "tray.home": "启动器",
+  "tray.quit": "退出",
     "common.confirm": "确认",
     "common.discard": "放弃",
     "common.confirmTitle": "请确认",

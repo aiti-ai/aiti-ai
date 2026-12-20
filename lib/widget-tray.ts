@@ -8,6 +8,10 @@
 // __TAURI__ is absent and this module is a strict no-op; every failure degrades to
 // a single debug line — the tray must never break the page.
 
+import { getLocalePlugin, resolveBrowserLocale } from "./i18n/registry.ts";
+import { translateMessage } from "./i18n/format.ts";
+import type { Locale } from "./i18n/types.ts";
+
 // Loose structural types for the Tauri global API surface we use. pi-web does not
 // depend on @tauri-apps/api; the shell injects window.__TAURI__ at runtime.
 interface TauriWindowLike {
@@ -23,6 +27,7 @@ interface TauriTrayLike {
   on(event: string, handler: (event: { button?: number; buttonState?: string }) => void): Promise<void>;
 }
 interface TauriGlobal {
+  core?: { invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown> };
   app: { exit(code?: number): Promise<void>; getVersion(): Promise<string> };
   window: { getCurrentWindow(): TauriWindowLike };
   image: { Image: { fromBytes(bytes: Uint8Array): Promise<unknown> } };
@@ -51,19 +56,11 @@ export interface TrayMenuSpec {
   text: string;
 }
 
-export type TrayLang = "zh" | "en";
-
-/** Tray labels per language. Adding a language = one more entry here. */
-const TRAY_LABELS: Record<TrayLang, { show: string; hide: string; quit: string }> = {
-  zh: { show: "显示", hide: "隐藏", quit: "退出" },
-  en: { show: "Show", hide: "Hide", quit: "Quit" },
-};
-
-/** zh* → zh, everything else → en. With no locale given, follow the pi-web UI
- * language (`pi-locale`), then the document language, then the browser. */
-export function trayLang(locale?: string | null): TrayLang {
-  const explicit = String(locale ?? "").trim().toLowerCase();
-  if (explicit) return explicit.startsWith("zh") ? "zh" : "en";
+/** The page locale for tray labels: an explicit value wins, else the pi-web UI
+ * language (`pi-locale`), the document language, the browser. */
+function trayLocale(explicit?: string | null): Locale {
+  const value = String(explicit ?? "").trim();
+  if (value) return resolveBrowserLocale([value]);
   let detected = "";
   try {
     detected = localStorage.getItem("pi-locale") || "";
@@ -78,16 +75,27 @@ export function trayLang(locale?: string | null): TrayLang {
     }
   }
   if (!detected && typeof navigator !== "undefined") detected = navigator.language || "";
-  return String(detected).trim().toLowerCase().startsWith("zh") ? "zh" : "en";
+  return resolveBrowserLocale(detected ? [detected] : []);
+}
+
+/** One label through the shared pi-web i18n packs (English fallback). */
+function trayText(key: "tray.show" | "tray.hide" | "tray.home" | "tray.quit", locale?: string | null): string {
+  const current = trayLocale(locale);
+  const dictionaries: Record<string, Record<string, string>> = {};
+  for (const id of [current, "en"]) {
+    const plugin = getLocalePlugin(id);
+    if (plugin) dictionaries[id] = plugin.messages as unknown as Record<string, string>;
+  }
+  return translateMessage(current, key, dictionaries);
 }
 
 /** The fixed tray menu. Kept as pure data so it is unit-testable. */
 export function buildTrayMenuSpec(locale?: string | null): TrayMenuSpec[] {
-  const labels = TRAY_LABELS[trayLang(locale)];
   return [
-    { id: `${TRAY_ID}-show`, text: labels.show },
-    { id: `${TRAY_ID}-hide`, text: labels.hide },
-    { id: `${TRAY_ID}-quit`, text: labels.quit },
+    { id: `${TRAY_ID}-show`, text: trayText("tray.show", locale) },
+    { id: `${TRAY_ID}-hide`, text: trayText("tray.hide", locale) },
+    { id: `${TRAY_ID}-home`, text: trayText("tray.home", locale) },
+    { id: `${TRAY_ID}-quit`, text: trayText("tray.quit", locale) },
   ];
 }
 
@@ -116,6 +124,13 @@ async function handleMenuAction(
     await windowApi.setFocus();
   } else if (spec.id.endsWith("-hide")) {
     await windowApi.hide();
+  } else if (spec.id.endsWith("-home")) {
+    // The shell knows the launcher address; the page only asks to go home.
+    try {
+      await tauri.core?.invoke?.("app_home");
+    } catch (error) {
+      console.debug("[widget-tray] home unavailable:", error);
+    }
   } else if (spec.id.endsWith("-quit")) {
     await tauri.app.exit(0);
   }

@@ -141,6 +141,75 @@ fn die(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+/// The launcher's home URL, kept in app state so a page can ask to go home
+/// (`app_home`) without ever being handed the address.
+struct AppHome(Arc<Mutex<Option<String>>>);
+
+/// The launcher URL with an optional fragment. The address stays in the shell:
+/// a page can only choose a hash (`app_home({ hash: "#instances" })`).
+fn home_target(home: &str, hash: Option<&str>) -> Result<Url, String> {
+    let mut url = Url::parse(home).map_err(|e| e.to_string())?;
+    if let Some(fragment) = hash {
+        let fragment = fragment.trim().trim_start_matches('#');
+        if !fragment.is_empty() {
+            url.set_fragment(Some(fragment));
+        }
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+fn app_home(
+    window: tauri::WebviewWindow,
+    home: tauri::State<'_, AppHome>,
+    hash: Option<String>,
+) -> Result<(), String> {
+    let target = home
+        .0
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .ok_or_else(|| "no launcher home".to_string())?;
+    let url = home_target(&target, hash.as_deref())?;
+    window.navigate(url).map_err(|e| e.to_string())?;
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn home_target_keeps_the_address_and_only_applies_a_hash() {
+        assert_eq!(
+            home_target("http://127.0.0.1:1/t/tok/", None).unwrap().as_str(),
+            "http://127.0.0.1:1/t/tok/"
+        );
+        assert_eq!(
+            home_target("http://127.0.0.1:1/t/tok/", Some("#instances"))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:1/t/tok/#instances"
+        );
+        assert_eq!(
+            home_target("http://127.0.0.1:1/t/tok/?x=1", Some("settings"))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:1/t/tok/?x=1#settings"
+        );
+        assert_eq!(
+            home_target("http://127.0.0.1:1/t/tok/#old", Some("  "))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:1/t/tok/#old",
+            "an empty hash keeps the manifest URL untouched"
+        );
+        assert!(home_target("not a url", None).is_err());
+    }
+}
+
 fn emit(value: Value) {
     let line = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
     let mut out = std::io::stdout().lock();
@@ -729,6 +798,18 @@ fn run(
     // the AppWindow itself).
     let exit_child = app_window.as_ref().map(|app| app.child.clone());
     let exit_hook_child = exit_child.clone();
+    // The page may ask to go back to the launcher; the address stays here.
+    let home_state = app_window
+        .as_ref()
+        .map(|app| app.launcher_url.clone())
+        .unwrap_or_else(|| Arc::new(Mutex::new(None)));
+    if !cfg.launcher_url.trim().is_empty() {
+        if let Ok(mut slot) = home_state.lock() {
+            if slot.is_none() {
+                *slot = Some(cfg.launcher_url.clone());
+            }
+        }
+    }
     // All tray text comes from app.json's i18n labels; the shell only resolves
     // the best key for the system locale (English defaults when undeclared).
     let tray_labels = app_window
@@ -743,6 +824,8 @@ fn run(
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
+        .manage(AppHome(home_state))
+        .invoke_handler(tauri::generate_handler![app_home])
         .setup(move |app| {
             // Entry-point mode: the app manifest's icon feeds the window AND
             // the tray (the CLI --icon from the window path is absent here).
