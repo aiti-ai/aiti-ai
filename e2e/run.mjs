@@ -369,7 +369,12 @@ try {
       // (POST bridge/self/page); the e2e fixture has no bridge, so the probe 404s
       // — environmental noise, same class as the bus subscribe race above.
       const isBridgeSelfProbe = response.url().includes("/api/extensions/aiti-devtools/mcp/bridge/self/");
-      if (response.url().startsWith(base) && response.status() === 404 && !response.url().includes("/api/files/..") && !isBusSubscribeRace && !isBridgeSelfProbe) errors.push(`404 ${new URL(response.url()).pathname}`);
+      // [fork] isolated-extension noise: the e2e server loads no deployed extensions, so the
+      // update center's extman probe 404s; a srcDoc HTML preview cannot resolve a fixture's
+      // sibling asset (/preview.css) the way the preview route did.
+      const isIsolatedExtensionNoise = new URL(response.url()).pathname === "/api/extensions/aiti-extman/updates";
+      const isSrcDocPreviewAsset = new URL(response.url()).pathname === "/preview.css";
+      if (response.url().startsWith(base) && response.status() === 404 && !response.url().includes("/api/files/..") && !isBusSubscribeRace && !isBridgeSelfProbe && !isIsolatedExtensionNoise && !isSrcDocPreviewAsset) errors.push(`404 ${new URL(response.url()).pathname}`);
       if (response.url().startsWith(base) && response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
       const url = new URL(response.url());
       if (url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before")) olderResponses.push(response);
