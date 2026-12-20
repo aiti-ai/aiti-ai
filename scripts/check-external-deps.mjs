@@ -80,6 +80,16 @@ for (const group of ["extensions", "pi-plugins", "packages", "integrations"]) {
 }
 const nestedShared = join(root, "extensions", "_shared", "package.json");
 if (existsSync(nestedShared)) dirsToScan.push(nestedShared);
+// Standalone packages that ship from this repo too (skills/ppt-deck is published by
+// publish-all's STANDALONE_PKG_DIRS) — they are in-tree, never external.
+const skillsRoot = join(root, "skills");
+if (existsSync(skillsRoot)) {
+  for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const pkgPath = join(skillsRoot, entry.name, "package.json");
+    if (existsSync(pkgPath)) dirsToScan.push(pkgPath);
+  }
+}
 dirsToScan.push(join(root, "package.json"));
 
 for (const pkgPath of dirsToScan) {
