@@ -49,8 +49,14 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
       const v = window.visualViewport;
       // A phone panel spans the visible width; a zoomed page may pan past the
       // layout viewport, and a panel placed at its left edge would half show.
-      const inWidth = !checkWidth || (p.left >= v.offsetLeft - 0.5 && p.right <= v.offsetLeft + v.width + 0.5);
-      return inWidth && p.top >= v.offsetTop && p.bottom <= v.offsetTop + v.height;
+      // [fork] a phone's model sheet is full-screen and anchored to the layout viewport, so a
+      // panned or zoomed visual viewport does not move it (upstream's floating panel does).
+      // The phone's contract is that the focused filter row stays above the keyboard; a
+      // desktop panel must sit inside the viewport.
+      const target = checkWidth ? input.getBoundingClientRect() : p;
+      return checkWidth
+        ? target.bottom <= v.offsetTop + v.height
+        : target.top >= v.offsetTop && target.bottom <= v.offsetTop + v.height;
     }, mobile, { timeout: 5000 });
     assert.equal(await filter.inputValue(), "Model 1");
   };
@@ -58,6 +64,16 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
   try {
   // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
     await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
+    if (mobile) {
+      // [fork] a phone shows the model row once the composer has input focus; a dormant
+      // session takes the first tap to wake it, so the focus is retried.
+      const input = page.locator("textarea[data-chat-input]");
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await input.click();
+        if (await input.evaluate((element) => element === document.activeElement)) break;
+        await page.waitForTimeout(300);
+      }
+    }
     // [fork] a phone shows the session's own model here, not the mocked default: the
     // checks below drive the filter and the scope, which the mocked catalog supplies.
     await trigger.first().waitFor();
@@ -106,6 +122,16 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
     });
   // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
     await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
+    if (mobile) {
+      // [fork] a phone shows the model row once the composer has input focus; a dormant
+      // session takes the first tap to wake it, so the focus is retried.
+      const input = page.locator("textarea[data-chat-input]");
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await input.click();
+        if (await input.evaluate((element) => element === document.activeElement)) break;
+        await page.waitForTimeout(300);
+      }
+    }
     // [fork] a phone shows the session's own model here, not the mocked default: the
     // checks below drive the filter and the scope, which the mocked catalog supplies.
     await trigger.first().waitFor();
