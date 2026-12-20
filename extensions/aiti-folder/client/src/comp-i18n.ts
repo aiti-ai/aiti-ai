@@ -58,6 +58,7 @@ const COMPONENT_DICT: Record<string, Record<string, string>> = {
     "files.ignoredByRulesTip": "{path} (ignored by .gitignore/.aitignore)",
 
     "git.branchPanelTitle": "Branch panel (branch / tag / stash)",
+    "git.worktreePanelTitle": "Worktrees (list / create / remove / switch)",
     "git.pushTitle": "Push commits",
     "git.pullTitle": "Pull (ff-only)",
     "git.pushConfirm": "Push {count} commit(s) to upstream?",
@@ -214,6 +215,7 @@ const COMPONENT_DICT: Record<string, Record<string, string>> = {
     "files.ignoredByRulesTip": "{path}（已被 .gitignore/.aitignore 忽略）",
 
     "git.branchPanelTitle": "分支面板（分支 / tag / stash）",
+    "git.worktreePanelTitle": "Worktree（列表 / 新建 / 删除 / 切换）",
     "git.pushTitle": "推送提交",
     "git.pullTitle": "拉取（ff-only）",
     "git.pushConfirm": "推送 {count} 个提交到上游？",

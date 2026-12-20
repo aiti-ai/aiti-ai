@@ -34,6 +34,7 @@ import type { FolderGit } from "./git-toolbar";
 import { CommitPlanDialog } from "./git-plan";
 import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { BranchChipBadge, BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
+import { useWorktree } from "@aiti-ai/ext-shared/git-ops-client/use-worktree";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
@@ -1092,6 +1093,8 @@ function NestedGitBar(p: {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
+  /** Tab for the next panel opening (the wt quick button forces Worktrees; the menu keeps the persisted tab). */
+  const [panelTab, setPanelTab] = useState<string | undefined>(undefined);
   const [panelAnchor, setPanelAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [commitOpen, setCommitOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
@@ -1102,6 +1105,11 @@ function NestedGitBar(p: {
   const branch = git.refs?.current || "";
   const count = p.count;
   const ab = git.refs?.aheadBehind ?? null;
+  // Worktree surface for this nested repo's branch panel (host /api/worktrees*; a nested repo
+  // resolves to its own root server-side). Picking/creating a worktree opens that folder.
+  const worktree = useWorktree({ cwd: dir, apiUrl, onCwdChange: (path) => p.onOpenFolder?.(path, lastSeg(path) || path) });
+  const ensureWorktree = worktree.ensure;
+  useEffect(() => { if (panelOpen) ensureWorktree(); }, [panelOpen, dir, ensureWorktree]);
   const chipTitle = ct("git.nestedRepoTip") + " · " + branch + (count ? " · " + count : "");
   const busy = syncBusy;
   const visible = hovered || menuOpen || busy || panelOpen;
@@ -1194,6 +1202,19 @@ function NestedGitBar(p: {
       {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => setSyncTarget({}), children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
       {open && engine && ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", flexShrink: 0 }}>✓</span> : null}
       <span style={{ flex: 1, minWidth: 0 }} />
+      {/* Worktree quick entry: opens the shared panel straight on its Worktrees tab */}
+      <button type="button" title={ct("git.worktreePanelTitle")}
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          setPanelAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setPanelTab("worktree");
+          setPanelOpen(true);
+        }}
+        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", height: 18, padding: "0 4px",
+          border: "1px solid var(--border)", background: panelOpen && panelTab === "worktree" ? "color-mix(in srgb, var(--accent) 12%, transparent)" : "none",
+          color: panelOpen && panelTab === "worktree" ? "var(--accent)" : "var(--text-dim)",
+          cursor: "pointer", borderRadius: 4, fontSize: 9.5, fontWeight: 700, lineHeight: 1, fontFamily: "var(--font-mono)", flexShrink: 0 }}>wt</button>
       {/* ⋯ unified git menu (menu-unify plan M1): the hover strip (Group/☰/Commit) moved into the
           vertical menu; the trigger is always visible (no hover-reveal) and identical to the root GitBar */}
       <button type="button" title={ct("git.moreActions")} aria-label={ct("git.moreActions")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={toggleMenu}
@@ -1220,7 +1241,7 @@ function NestedGitBar(p: {
           <GitMenu open={menuOpen} onClose={() => setMenuOpen(false)} anchor={menuAnchor} engine={engine}
             changesOpen={open} locale={getLocale()}
             onGraph={() => { setGraphAnchor(menuRect()); setGraphOpen(true); }}
-            onBranchPanel={() => { setPanelAnchor(menuRect()); setPanelOpen(true); }}
+            onBranchPanel={() => { setPanelAnchor(menuRect()); setPanelTab(undefined); setPanelOpen(true); }}
             onPlan={() => { git.refresh(); setPlanOpen(true); }}
             onChanges={() => p.onToggleOpen()}
             onCommit={() => { git.refresh(); setCommitOpen(true); }}
@@ -1245,7 +1266,17 @@ function NestedGitBar(p: {
       {panelOpen ? (
         <BranchPanel apiUrl={apiUrl} cwd={dir} floatKey="folder-nested-branch-panel" locale={getLocale()} createPortal={createPortal}
           open={panelOpen} onClose={() => setPanelOpen(false)} anchor={panelAnchor} extSvc={extSvc}
+          initialTab={panelTab}
           ensureMaterialized={extEnsureMaterialized} onExtServiceChange={extOnSvcChange}
+          projectRoot={worktree.state?.projectRoot ?? null}
+          worktrees={worktree.state?.worktrees ?? []}
+          currentWorktreePath={worktree.currentWorktreePath}
+          onSelectWorktree={(path) => worktree.select(path)}
+          onCreateWorktree={(b) => worktree.create(b)}
+          onRemoveWorktree={(path, force) => worktree.remove(path, force)}
+          onWorktreeChanged={() => worktree.refresh()}
+          worktreesLoading={worktree.loading}
+          worktreesError={worktree.error}
           openFile={(fp) => openFile(fp, fp.split("/").pop())}
           onChanged={() => { git.refresh(); p.onChanged(); }} />
       ) : null}
@@ -2793,7 +2824,7 @@ export function FolderBrowser(props: any) {
           </div>
         ) : null}
         {/* git 工具条（引擎在位才渲染；⎇ 分支面板 / ↑↓ 同步 / ✎ 提交——git-ops M3） */}
-        <GitBar root={root} git={folderGit} cwd={cwd} onChanged={doRefresh} changesOpen={changesOpen} onToggleChanges={() => setChangesOpen((v: boolean) => !v)} />
+        <GitBar root={root} git={folderGit} cwd={cwd} onChanged={doRefresh} changesOpen={changesOpen} onToggleChanges={() => setChangesOpen((v: boolean) => !v)} onCwdChange={switchRoot} />
         {/* Changes section (open on purpose; shares ChangesList with nested-repo inline sections) */}
         {(changesOpen && gitFiles.length>0) ? (
           <ChangesList root={root} cwd={cwd || root} git={folderGit} files={gitFiles} stats={gitStats}

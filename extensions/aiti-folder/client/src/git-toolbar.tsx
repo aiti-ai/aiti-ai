@@ -20,6 +20,7 @@ import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // folder-browser → git-toolbar cycle a module-level const hits the TDZ "Cannot access before
 // initialization", measured 2026-11-24).
 import { BranchPanel, BranchChipBadge } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
+import { useWorktree } from "@aiti-ai/ext-shared/git-ops-client/use-worktree";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
@@ -157,9 +158,14 @@ export function GitBar(p: {
   onToggleChanges?: () => void;
   /** Workspace cwd (session cwd or folder root) — passed through to the commit dialog's repo switcher. */
   cwd?: string;
+  /** Switch the explorer to another directory (a worktree picked in the branch panel's Worktrees tab
+   *  or created from it). Absent → the panel's worktree rows still list, but selecting does nothing. */
+  onCwdChange?: (cwd: string) => void;
 }) {
   const { git, root } = p;
   const [panelOpen, setPanelOpen] = useState(false);
+  /** Which tab the next panel opening lands on (the worktree button forces its tab; the chip keeps the persisted one). */
+  const [panelTab, setPanelTab] = useState<string | undefined>(undefined);
   const [anchor, setAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [commitOpen, setCommitOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
@@ -179,6 +185,11 @@ export function GitBar(p: {
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const ab = git.refs?.aheadBehind ?? null;
+  // Worktree surface for the shared branch panel (Worktrees tab + wt mode): host /api/worktrees*,
+  // lazily loaded the first time the panel opens.
+  const worktree = useWorktree({ cwd: root, apiUrl, onCwdChange: p.onCwdChange });
+  const ensureWorktree = worktree.ensure;
+  useEffect(() => { if (panelOpen) ensureWorktree(); }, [panelOpen, root, ensureWorktree]);
 
   /** Git Init: the only entry point for a non-repository root (user decision: root GitBar only). */
   const doInit = useCallback(async () => {
@@ -318,6 +329,7 @@ export function GitBar(p: {
         onClick={(e) => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           setAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setPanelTab(undefined);
           setPanelOpen((v) => !v);
         }}
         style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "1px 6px", borderRadius: 5, cursor: "pointer",
@@ -342,6 +354,21 @@ export function GitBar(p: {
       ) : null}
       {ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}>✓</span> : null}
       <span style={{ flex: 1 }} />
+      {/* Worktree quick entry: opens the shared panel straight on its Worktrees tab */}
+      <button type="button" title={ct("git.worktreePanelTitle")}
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          setAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setPanelTab("worktree");
+          setPanelOpen(true);
+        }}
+        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", border: "1px solid var(--border)",
+          background: panelOpen && panelTab === "worktree" ? "color-mix(in srgb, var(--accent) 12%, transparent)" : "none",
+          color: panelOpen && panelTab === "worktree" ? "var(--accent)" : "var(--text-dim)",
+          cursor: "pointer", fontSize: 9.5, fontWeight: 700, padding: "1px 5px", borderRadius: 4, fontFamily: "var(--font-mono)", flexShrink: 0 }}>
+        wt
+      </button>
       {/* ⋯ unified git menu (menu-unify plan M1): the horizontal strip (Group/☰/Commit) moved
           into one always-visible vertical menu — same surface as the nested bar's menu */}
       <button type="button" title={ct("git.moreActions")} aria-haspopup="menu" aria-expanded={menuOpen}
@@ -381,6 +408,7 @@ export function GitBar(p: {
           const el = document.querySelector('[data-git-menu="1"]');
           const r = (el ? el.getBoundingClientRect() : null) ?? menuAnchor;
           if (r) setAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setPanelTab(undefined);
           setPanelOpen(true);
         }}
         onPlan={() => { git.refresh(); setPlanOpen(true); }}
@@ -405,7 +433,7 @@ export function GitBar(p: {
         openFile={(fp) => openFile(fp, fp.split("/").pop())}
       />
 
-      {/* Shared BranchPanel (folder has no worktree surface → the panel hides that section) */}
+      {/* Shared BranchPanel (worktree surface injected: Worktrees tab + wt mode via /api/worktrees*) */}
       <BranchPanel
         apiUrl={apiUrl}
         cwd={root}
@@ -415,9 +443,19 @@ export function GitBar(p: {
         open={panelOpen}
         onClose={() => setPanelOpen(false)}
         anchor={anchor}
+        initialTab={panelTab}
         extSvc={extSvc}
         ensureMaterialized={extEnsureMaterialized}
         onExtServiceChange={extOnSvcChange}
+        projectRoot={worktree.state?.projectRoot ?? null}
+        worktrees={worktree.state?.worktrees ?? []}
+        currentWorktreePath={worktree.currentWorktreePath}
+        onSelectWorktree={(path) => worktree.select(path)}
+        onCreateWorktree={(b) => worktree.create(b)}
+        onRemoveWorktree={(path, force) => worktree.remove(path, force)}
+        onWorktreeChanged={() => worktree.refresh()}
+        worktreesLoading={worktree.loading}
+        worktreesError={worktree.error}
         openFile={(fp) => openFile(fp, fp.split("/").pop())}
         onChanged={() => { git.refresh(); p.onChanged?.(); }}
       />

@@ -8,9 +8,9 @@ export interface ApiResult {
 }
 
 export interface GitOpsApi {
-  refs(cwd: string): Promise<ApiResult>;
-  log(cwd: string, cursor?: number, opts?: { ref?: string }): Promise<ApiResult>;
-  stashList(cwd: string): Promise<ApiResult>;
+  refs(cwd: string, opts?: { signal?: AbortSignal }): Promise<ApiResult>;
+  log(cwd: string, cursor?: number, opts?: { ref?: string; signal?: AbortSignal }): Promise<ApiResult>;
+  stashList(cwd: string, opts?: { signal?: AbortSignal }): Promise<ApiResult>;
   checkout(cwd: string, ref: string): Promise<ApiResult>;
   branchCreate(cwd: string, name: string, from?: string, force?: boolean): Promise<ApiResult>;
   // Every method is a `call()` wrapper: always resolves to { status, data }, never throws.

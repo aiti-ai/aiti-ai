@@ -86,6 +86,7 @@
     "./git-ops-client/graph-view": "./git-ops-client/graph-view.tsx",
     "./git-ops-client/i18n": "./git-ops-client/i18n.mjs",
     "./git-ops-client/remote-dialog": "./git-ops-client/remote-dialog.tsx",
+    "./git-ops-client/use-worktree": "./git-ops-client/use-worktree.ts",
     "./pty-bun": "./pty-bun.ts",
     "./docx-to-markdown": "./docx-to-markdown.ts"
   },

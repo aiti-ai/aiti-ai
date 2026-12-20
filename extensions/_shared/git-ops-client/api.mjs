@@ -10,22 +10,37 @@
 const BASE = "/api/extensions/aiti-git-ops/git";
 
 export function createGitOpsApi({ apiUrl = (p) => p, fetchImpl = (...a) => fetch(a[0], a[1]) } = {}) {
-  const call = async (path, body) => {
+  /**
+   * One POST + JSON round trip. Never throws: network failure → status 0, and a caller abort
+   * (timeout / panel closed) → status 0 with data.aborted, so the UI can tell "gave up" from
+   * "the request itself failed".
+   * @param {string} path
+   * @param {object} [body]
+   * @param {{signal?: AbortSignal}} [opts]
+   */
+  const call = async (path, body, opts) => {
     try {
       const res = await fetchImpl(apiUrl(BASE + path), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body ?? {}),
+        ...(opts?.signal ? { signal: opts.signal } : {}),
       });
       const data = await res.json().catch(() => ({ ok: false, error: "HTTP " + res.status }));
       return { status: res.status, data };
     } catch (e) {
+      if (e && typeof e === "object" && e.name === "AbortError") {
+        return { status: 0, data: { ok: false, aborted: true, error: "aborted" } };
+      }
       return { status: 0, data: { ok: false, error: e instanceof Error ? e.message : String(e) } };
     }
   };
   return {
-    refs: (cwd) => call("/refs", { cwd }),
-    log: (cwd, cursor, opts) => call("/log", { cwd, cursor: cursor || 0, ...(opts && typeof opts === "object" ? opts : {}) }),
+    refs: (cwd, opts) => call("/refs", { cwd }, opts),
+    log: (cwd, cursor, opts) => {
+      const { signal, ...rest } = opts ?? {};
+      return call("/log", { cwd, cursor: cursor || 0, ...rest }, { signal });
+    },
     tags: (cwd) => call("/tags", { cwd }),
     checkout: (cwd, ref, mode) => call("/checkout", { cwd, ref, mode }),
     branchCreate: (cwd, name, from, checkout = true) => call("/branch-create", { cwd, name, from, checkout }),
@@ -50,7 +65,7 @@ export function createGitOpsApi({ apiUrl = (p) => p, fetchImpl = (...a) => fetch
     commit: (cwd, message, amend) => call("/commit", { cwd, message, amend }),
     planExecute: (cwd, groups) => call("/plan/execute", { cwd, groups }),
     planRollback: (cwd, baseHEAD) => call("/plan/rollback", { cwd, baseHEAD }),
-    stashList: (cwd) => call("/stash/list", { cwd }),
+    stashList: (cwd, opts) => call("/stash/list", { cwd }, opts),
     stashFiles: (cwd, index) => call("/stash/files", { cwd, index }),
     stashPush: (cwd, opts) => call("/stash/push", { cwd, ...opts }),
     stashApply: (cwd, index, opts) => call("/stash/apply", { cwd, index, ...opts }),

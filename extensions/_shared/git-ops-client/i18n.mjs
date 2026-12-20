@@ -94,6 +94,8 @@ const DICT = {
     detachHint: "detached",
     noRepo: "非 git 目录",
     loading: "加载中…",
+    loadTimeout: "加载超时：网络或服务无响应",
+    retry: "重试",
     errPrefix: "操作失败",
     // ── 新建会话「分支 / Worktree」选择器（docs/pi-web-new-session-branch-worktree-plan.md）──
     pickerLabel: "分支 / Worktree",
@@ -268,6 +270,8 @@ const DICT = {
     detachHint: "detached",
     noRepo: "Not a git repo",
     loading: "Loading…",
+    loadTimeout: "Loading timed out: no response from the network or server",
+    retry: "Retry",
     errPrefix: "Operation failed",
     // ── New-session branch / worktree picker ──
     pickerLabel: "Branch / Worktree",
@@ -442,6 +446,8 @@ const DICT = {
     detachHint: "detached",
     noRepo: "非 git 目錄",
     loading: "載入中…",
+    loadTimeout: "載入逾時：網路或服務無回應",
+    retry: "重試",
     errPrefix: "操作失敗",
     // ── 新建會話「分支 / Worktree」選擇器 ──
     pickerLabel: "分支 / Worktree",

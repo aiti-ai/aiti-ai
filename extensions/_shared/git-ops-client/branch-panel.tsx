@@ -76,6 +76,9 @@ export interface BranchPanelProps {
   onClose: () => void;
   /** chip 按钮视口矩形（getBoundingClientRect；面板右对齐其右缘、展开其下） */
   anchor: { left: number; top: number; right: number; bottom: number } | null;
+  /** Open on this tab the first time the panel shows (e.g. a toolbar worktree button opens the
+   *  Worktrees tab). Later tab choices persist per floatKey as before. */
+  initialTab?: string;
   /** worktree 例外（宿主 /api/worktrees* 数据与操作，消费方注入） */
   projectRoot?: string | null;
   worktrees?: { path: string; branch?: string; isMain?: boolean }[];
@@ -84,6 +87,9 @@ export interface BranchPanelProps {
   onCreateWorktree?: (branch: string) => Promise<{ path?: string; error?: string } | void>;
   onRemoveWorktree?: (path: string, force: boolean) => Promise<{ dirty?: boolean; error?: string } | void>;
   onWorktreeChanged?: () => void;
+  /** Worktree list load state: an empty list reads as loading / failed instead of "no worktrees". */
+  worktreesLoading?: boolean;
+  worktreesError?: string | null;
   /** 块级 -p（aiti-cmd PTY；缺席不渲染按钮） */
   pty?: {
     available: boolean;
@@ -111,6 +117,9 @@ export interface BranchPanelProps {
 }
 
 const PANEL_W = 330;
+
+/** A load that never settles (dropped mobile connection, stalled request) is given up after this. */
+const LOAD_TIMEOUT_MS = 15000;
 
 /** Tab persistence key, scoped per floatKey so the four mounts remember independently. */
 const tabStorageKey = (floatKey?: string) => "gitops.panel.tab:" + (floatKey || "default");
@@ -153,6 +162,9 @@ export function BranchPanel(p: BranchPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  // In-flight load: aborted on timeout, close, cwd change or a newer refresh, so a hung fetch
+  // can never leave the panel on "Loading…" forever.
+  const loadAbort = useRef<AbortController | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   // ── tabs (menu-unify plan M3): persisted per floatKey; worktree tab only when injected ──
   const [tab, setTabState] = useState<string>(() => {
@@ -164,27 +176,59 @@ export function BranchPanel(p: BranchPanelProps) {
   }, [p.floatKey]);
   const activeTab = tab === "worktree" && !p.onCreateWorktree ? "branches" : tab;
 
-  const refreshData = useCallback(async () => {
-    if (!p.cwd) return;
-    setLoadError(null);
-    const [r, g, s] = await Promise.all([
-      api.refs(p.cwd),
-      api.log(p.cwd, 0, { ref: logRef }),
-      api.stashList(p.cwd),
-    ]);
-    if (r.status === 404 || r.status === 0) { setLoadError(r.data?.error || "HTTP " + r.status); return; }
-    if (r.status !== 200) { setLoadError(r.data?.error || "HTTP " + r.status); setRefsData(null); return; }
-    setRefsData(r.data);
-    setLog({ lines: g.data?.lines ?? [], nextCursor: g.data?.nextCursor ?? null });
-    setLogCursor(0);
-    setStash(s.data?.items ?? []);
-  }, [api, p.cwd, logRef]);
-
-  // Fetch once on open (refetch when cwd changes)
+  // An explicit opener (toolbar worktree button) wins over the persisted tab for that opening;
+  // the user's own tab clicks afterwards behave as usual.
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (!p.open || !p.cwd) return;
+    if (p.open && !wasOpen.current && p.initialTab) setTabState(p.initialTab);
+    wasOpen.current = p.open;
+  }, [p.open, p.initialTab]);
+
+  const refreshData = useCallback(async () => {
+    loadAbort.current?.abort();
+    if (!p.cwd) { setLoadError(t("noRepo")); return; }
+    const ac = new AbortController();
+    loadAbort.current = ac;
+    const timer = setTimeout(() => ac.abort(), LOAD_TIMEOUT_MS);
+    setLoadError(null);
+    try {
+      const [r, g, s] = await Promise.all([
+        api.refs(p.cwd, { signal: ac.signal }),
+        api.log(p.cwd, 0, { ref: logRef, signal: ac.signal }),
+        api.stashList(p.cwd, { signal: ac.signal }),
+      ]);
+      if (loadAbort.current !== ac) return; // superseded by a newer load or a close
+      if (r.data?.aborted) { setLoadError(t("loadTimeout")); return; }
+      if (r.status === 404 || r.status === 0) { setLoadError(r.data?.error || "HTTP " + r.status); return; }
+      if (r.status !== 200) { setLoadError(r.data?.error || "HTTP " + r.status); setRefsData(null); return; }
+      setRefsData(r.data);
+      setLog({ lines: g.data?.lines ?? [], nextCursor: g.data?.nextCursor ?? null });
+      setLogCursor(0);
+      setStash(s.data?.items ?? []);
+    } catch (e) {
+      if (loadAbort.current !== ac) return;
+      setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      clearTimeout(timer);
+      if (loadAbort.current === ac) loadAbort.current = null;
+    }
+  }, [api, p.cwd, logRef, t]);
+
+  // Fetch once on open (refetch when cwd changes); no cwd at all is a visible state, not a spinner.
+  useEffect(() => {
+    if (!p.open) return;
+    if (!p.cwd) { setLoadError(t("noRepo")); return; }
     void refreshData();
-  }, [p.open, p.cwd, refreshData]);
+  }, [p.open, p.cwd, refreshData, t]);
+
+  // Closing the panel or unmounting drops the in-flight load: its late answer must not land
+  // on a stale panel.
+  useEffect(() => {
+    if (p.open) return;
+    loadAbort.current?.abort();
+    loadAbort.current = null;
+  }, [p.open]);
+  useEffect(() => () => { loadAbort.current?.abort(); }, []);
 
   const loadMoreLog = useCallback(async () => {
     if (!p.cwd || log.nextCursor == null) return;
@@ -671,7 +715,11 @@ export function BranchPanel(p: BranchPanelProps) {
       </div>
 
       {loadError ? (
-        <div style={{ padding: "14px 12px", fontSize: 11.5, color: "var(--text-muted)" }}>{loadError}</div>
+        <div style={{ padding: "14px 12px", fontSize: 11.5, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" as const }}>{loadError}</span>
+          <button type="button" onClick={() => void refreshData()}
+            style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer", flexShrink: 0 }}>{t("retry")}</button>
+        </div>
       ) : !refsData ? (
         <div style={{ padding: "14px 12px", fontSize: 11.5, color: "var(--text-muted)" }}>{t("loading")}</div>
       ) : (
@@ -973,6 +1021,14 @@ export function BranchPanel(p: BranchPanelProps) {
             ) : (
               /* worktree tab: renders only when the consumer provides the host worktree callbacks (folder has no such side) */
               <div style={{ paddingBottom: 2 }}>
+                {(p.worktrees ?? []).length === 0 && p.worktreesError ? (
+                  <div style={{ padding: "6px 12px", fontSize: 11, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" as const }}>{p.worktreesError === "timeout" ? t("loadTimeout") : p.worktreesError}</span>
+                    <button type="button" onClick={() => p.onWorktreeChanged?.()} style={miniBtn()}>{t("retry")}</button>
+                  </div>
+                ) : (p.worktrees ?? []).length === 0 && p.worktreesLoading ? (
+                  <div style={{ padding: "6px 12px", fontSize: 11, color: "var(--text-muted)" }}>{t("loading")}</div>
+                ) : null}
                 {(p.worktrees ?? []).map((w) => {
                   const isCur = w.path === p.currentWorktreePath;
                   if (wtForceRemove === w.path) {
