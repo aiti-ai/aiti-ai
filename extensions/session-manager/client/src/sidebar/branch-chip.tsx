@@ -12,6 +12,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl, getExtService, onExtServiceChange, ensureMaterialized, getLocale, createPortal } from "../host-shim";
 import { BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
+import {
+  createWorktreeWithApproval,
+  removeWorktreeWithApproval,
+  WorktreeProvisioningOverlay,
+} from "../worktree-provisioning";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import type { WorktreeRuntime } from "./use-worktree";
 
@@ -160,6 +165,7 @@ export function useBranchChip(opts: {
   );
 
   const overlay = createPortal(
+    <>
     <BranchPanel
       apiUrl={apiUrl}
       cwd={cwd}
@@ -177,8 +183,27 @@ export function useBranchChip(opts: {
       worktrees={worktree.state?.worktrees ?? []}
       currentWorktreePath={worktree.currentWorktreePath}
       onSelectWorktree={(path) => worktree.select(path)}
-      onCreateWorktree={(b) => worktree.create(b)}
-      onRemoveWorktree={(path, force) => worktree.remove(path, force)}
+      onCreateWorktree={(b) => {
+        const projectRoot = worktree.state?.projectRoot;
+        return projectRoot
+          ? createWorktreeWithApproval({
+              projectRoot,
+              branch: b,
+              create: (branch, options) => worktree.create(branch, options),
+            })
+          : worktree.create(b);
+      }}
+      onRemoveWorktree={(path, force) => {
+        const projectRoot = worktree.state?.projectRoot;
+        return projectRoot
+          ? removeWorktreeWithApproval({
+              projectRoot,
+              path,
+              force,
+              remove: (worktreePath, forceDelete, options) => worktree.remove(worktreePath, forceDelete, options),
+            })
+          : worktree.remove(path, force);
+      }}
       onWorktreeChanged={() => worktree.refresh()}
       onChanged={() => {
         // checkout/stash 后 chip 分支名即时刷新
@@ -187,7 +212,9 @@ export function useBranchChip(opts: {
         }).catch(() => {});
       }}
       pty={ptyOk ? { available: true, stashInteractive } : { available: false, stashInteractive }}
-    />,
+    />
+    <WorktreeProvisioningOverlay />
+    </>,
     document.body,
   );
 
