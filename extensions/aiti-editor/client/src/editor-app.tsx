@@ -2759,25 +2759,27 @@ export function EditorApp(props: Record<string, any>) {
       })
     : "";
   const gitBadgeTone = gitIsNewFile ? "new" : (eolOnly && dmpComputed ? "eol" : "change");
+  // Badge tone shared by the full cluster and the compact one-icon entry (new=green, eol=dim,
+  // change=purple) + the status label both titles use.
+  const gitTone = gitBadgeTone === "new"
+    ? { color: "#16a34a", border: "rgba(22,163,74,.35)", bg: "rgba(22,163,74,.12)" }
+    : gitBadgeTone === "eol"
+      ? { color: "var(--text-dim,#6b7280)", border: "var(--border,#d0d0d0)", bg: "transparent" }
+      : { color: "#7c3aed", border: "rgba(124,58,237,.35)", bg: "rgba(124,58,237,.12)" };
+  const stLabel = (gitInfo && gitInfo.label) || t("有变更");
   const gitLeading = gitHasDelta ? (() => {
-    const stLabel = (gitInfo && gitInfo.label) || t("有变更");
     const baseTitle = gitIsNewFile
       ? t("新文件（相对 HEAD 无基线，整篇均为新增{dirty}）；点击在 最新/左右 视图间切换", { dirty: dirty ? t("，含未保存编辑") : "" })
       : t("工作区 vs HEAD 有未提交变更（{label}{dirty}）；点击在 最新/左右 视图间切换", { label: stLabel, dirty: dirty ? t("，含未保存编辑") : "" });
     const badgeTitle = [baseTitle, gitDiagnostic, eolOnly && dmpComputed ? t("仅行尾差异（CRLF/LF），内容一致") : ""]
       .filter(Boolean).join("\n");
-    const tone = gitBadgeTone === "new"
-      ? { color: "#16a34a", border: "rgba(22,163,74,.35)", bg: "rgba(22,163,74,.12)" }
-      : gitBadgeTone === "eol"
-        ? { color: "var(--text-dim,#6b7280)", border: "var(--border,#d0d0d0)", bg: "transparent" }
-        : { color: "#7c3aed", border: "rgba(124,58,237,.35)", bg: "rgba(124,58,237,.12)" };
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
         <button type="button" title={badgeTitle}
           onClick={() => { if (gitState.selectVisible) setGitView(gitView === "latest" ? "side" : "latest"); }}
-          style={{ fontSize: 10, fontFamily: "var(--font-mono, ui-monospace, monospace)", color: tone.color,
-            border: "1px solid " + tone.border, borderRadius: 4, padding: "1px 6px",
-            background: gitState.diffActive ? tone.bg : "transparent",
+          style={{ fontSize: 10, fontFamily: "var(--font-mono, ui-monospace, monospace)", color: gitTone.color,
+            border: "1px solid " + gitTone.border, borderRadius: 4, padding: "1px 6px",
+            background: gitState.diffActive ? gitTone.bg : "transparent",
             cursor: gitState.selectVisible ? "pointer" : "default", whiteSpace: "nowrap" }}>
           {gitIsNewFile ? t("新文件") : (eolOnly && dmpComputed ? t("行尾差异") : "⇋ HEAD" + (gitCountText ? " " + gitCountText : ""))}
         </button>
@@ -2809,6 +2811,32 @@ export function EditorApp(props: Record<string, any>) {
           </span>
         )}
       </div>
+    );
+  })() : undefined;
+  // One-icon compare entry for the narrow (compact) toolbar face: the full cluster (badge +
+  // view select + outline) moves into the ⋯ menu (file-toolbar mirrors leading there at every
+  // width), so the bar keeps a single ⇋ button cycling the view Latest → Side-by-side →
+  // Inline → Latest. Hidden for new files (the view select is hidden there too — a dead button
+  // would be worse); the menu row still carries the badge with its full title.
+  const gitLeadingCompact = gitHasDelta && gitState.selectVisible ? (() => {
+    const nextLabel = gitView === "latest" ? t("左右") : gitView === "side" ? t("合并") : t("最新");
+    const iconTitle = [
+      t("工作区 vs HEAD 有未提交变更（{label}{dirty}）", { label: stLabel, dirty: dirty ? t("，含未保存编辑") : "" }),
+      gitDiagnostic,
+      eolOnly && dmpComputed ? t("仅行尾差异（CRLF/LF），内容一致") : "",
+      t("点击循环视图：最新 → 左右 → 合并（下一个：{next}）", { next: nextLabel }),
+      gitState.autoInlined ? t("宽度不足，当前自动使用合并视图") : "",
+    ].filter(Boolean).join("\n");
+    return (
+      <button type="button" title={iconTitle}
+        onClick={() => setGitView(gitView === "latest" ? "side" : gitView === "side" ? "inline" : "latest")}
+        style={{ fontSize: 13, lineHeight: 1, minWidth: 24, height: 24, padding: "0 5px",
+          display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
+          fontFamily: "var(--font-mono, ui-monospace, monospace)",
+          border: "1px solid " + gitTone.border, borderRadius: 6,
+          background: gitState.diffActive ? gitTone.bg : "transparent",
+          color: gitTone.color, cursor: "pointer" }}
+      >⇋</button>
     );
   })() : undefined;
 
@@ -3123,6 +3151,7 @@ export function EditorApp(props: Record<string, any>) {
         closeActions={closeActions}
         notice={notice}
         leading={gitLeading}
+        leadingCompact={gitLeadingCompact}
         modes={canPreview ? {
           items: previewModeItems(previewKind),
           value: viewMode,

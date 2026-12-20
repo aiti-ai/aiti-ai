@@ -18,12 +18,15 @@
  * (≥ RESTORE_SLACK, larger than any single group) — resize dragging won't oscillate.
  * modes 模式切换（编辑/分栏/预览）默认内联 tabs；空间不够时才变下拉——判据用弹性占位的实测宽度
  * （= 顶栏剩余空间，天然涵盖 git 徽标/保存按钮/信息位等真实占用），带滞回防抖。
- * Narrow screens (compact): the leading slot (git change badge + view select, up to ~210px) is
- * moved into the ⋯ menu so the tail (⋯ itself) can never be clipped; the bar also allows
- * wrapping as a last-resort guard so no button is ever pushed out of the viewport. The filename
- * flex basis drops to 40px in compact so line-breaking sees a tiny item and wrap only kicks in
- * below ~300px (a wrapping flex container sizes lines BEFORE shrinking, so a content-sized
- * filename would otherwise force the tail onto a second row on ordinary phones).
+ * Leading slot: the ⋯ menu mirrors the full cluster (git badge + view select + outline) at every
+ * width (dual entry); buttons and the view select inside that row close the menu once they act
+ * (the click that opens the select's native dropdown does not). Narrow screens (compact): the
+ * full leading cluster moves into the ⋯ menu while the bar keeps the one-icon leadingCompact
+ * form (aiti-editor passes a ⇋ cycle entry) so the tail (⋯ itself) can never be clipped; the bar
+ * also allows wrapping as a last-resort guard so no button is ever pushed out of the viewport.
+ * The filename flex basis drops to 40px in compact so line-breaking sees a tiny item and wrap
+ * only kicks in below ~300px (a wrapping flex container sizes lines BEFORE shrinking, so a
+ * content-sized filename would otherwise force the tail onto a second row on ordinary phones).
  * Dropdown panels (⋯ / open-with / mode select) are viewport-clamped fixed-position: absolute
  * left/right:0 anchoring renders almost entirely off-screen when the trigger sits near the
  * opposite viewport edge (wrapped row, narrow split pane, mobile) — see clampedMenuPos().
@@ -140,6 +143,10 @@ export function FileToolbar(props: {
   notice?: { kind: string; text: string } | null;
   /** 左侧插槽：静态自定义元素（模式切换请用 modes——小屏自动变下拉） */
   leading?: any;
+  /** leading's compact face (optional; aiti-editor passes the one-icon ⇋ compare entry): on the
+   *  compact toolbar it replaces leading (whose full cluster lives in the ⋯ menu's top row —
+   *  that row is kept at every width, dual entry); when absent the compact bar has no leading. */
+  leadingCompact?: any;
   /** 模式切换（markdown 编辑/分栏/预览等）：空间足够时渲染内联 tabs，不够时自动变下拉（当前项 ✓）。
    *  item.disabled = 禁用态（如无 edit 能力时「编辑」项），disabledTitle 替代 title 说明禁用原因。 */
   modes?: { items: { label: string; value: string; title?: string; disabled?: boolean; disabledTitle?: string }[]; value: string; onChange: (v: string) => void };
@@ -210,7 +217,7 @@ export function FileToolbar(props: {
    *  null/缺省 = 不渲染钉住钮（dock face 态无宿主 tab 钉住语义）。 */
   pin?: { isPinned: () => boolean; toggle: () => void } | null;
 }) {
-  const { filePath, dot, nav, notice, leading, modes, openWith, about, onSave, onSaveAs, onMention, mentionTitle, onMentionNewSession, onFileInfo, rightExtra, trailing, menuTop, exportActions, infoAfterNav } = props;
+  const { filePath, dot, nav, notice, leading, leadingCompact, modes, openWith, about, onSave, onSaveAs, onMention, mentionTitle, onMentionNewSession, onFileInfo, rightExtra, trailing, menuTop, exportActions, infoAfterNav } = props;
   const closeActions = props.closeActions;
   const pin = props.pin;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -400,11 +407,17 @@ export function FileToolbar(props: {
        *    浏览/窗口排为「label+图标排」形态（同关闭排规格）；全部项条件渲染保持现状语义。── */}
       {(menuTop || []).map((a, i) => menuItem(a, "menuTop-" + i))}
       {(menuTop || []).length > 0 && divider}
-      {/* Leading slot relocated here on narrow screens (git badge + change-view select): keeps
-          the view switch reachable while the toolbar tail stays inside the viewport. */}
-      {compact && leading ? (
+      {/* Leading slot (git badge + change-view select) mirrored into the menu at every width
+          (2026-12-20: narrow screens keep a one-icon ⇋ entry on the bar too, and the full
+          cluster stays reachable here). Buttons and the view select close the menu once they
+          act; the click that merely opens the select's native dropdown must NOT close it,
+          hence the button-only click check plus a separate change handler. */}
+      {leading ? (
         <>
-          <div data-ext-leading-menu-row="1" style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, padding: "5px 10px" }}>{leading}</div>
+          <div data-ext-leading-menu-row="1"
+            onClick={(e: any) => { const el = e.target as Element; if (el && el.closest && el.closest("button")) setMenuOpen(false); }}
+            onChange={() => setMenuOpen(false)}
+            style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, padding: "5px 10px" }}>{leading}</div>
           {divider}
         </>
       ) : null}
@@ -543,10 +556,12 @@ export function FileToolbar(props: {
           )}
         </div>
       )}
-      {/* left slot (static custom elements); narrow screens move it into the ⋯ menu (see menu).
+      {/* left slot (static custom elements); narrow screens move the full cluster into the ⋯ menu
+          and keep a one-icon compact form (leadingCompact, e.g. aiti-editor's ⇋ cycle button) on
+          the bar so the compare entry stays one click away without opening the menu.
           Must be a ternary: `leading && !compact` evaluates to the boolean true when leading is an
           element (React then renders nothing) — the desktop badge vanished because of that. */}
-      {!compact ? leading : null}
+      {!compact ? leading : (leadingCompact ? leadingCompact : null)}
       {/* 打开方式（▦，M0 多编辑器仲裁；多 provider 命中时才出现）：行点击=仅本次，★=设为默认 */}
       {openWith && openWith.items.length > 1 && (
         <div data-openwith-dd="1" ref={owAnchorRef} style={{ position: "relative", flexShrink: 0 }}>
