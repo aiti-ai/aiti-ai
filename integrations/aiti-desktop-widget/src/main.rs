@@ -184,7 +184,9 @@ mod home_tests {
     #[test]
     fn home_target_keeps_the_address_and_only_applies_a_hash() {
         assert_eq!(
-            home_target("http://127.0.0.1:1/t/tok/", None).unwrap().as_str(),
+            home_target("http://127.0.0.1:1/t/tok/", None)
+                .unwrap()
+                .as_str(),
             "http://127.0.0.1:1/t/tok/"
         );
         assert_eq!(
@@ -1552,18 +1554,42 @@ fn build_tray_inner(
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::Manager;
 
-    let show = MenuItem::with_id(app, "widget-tray-show", labels.show.as_str(), true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let hide = MenuItem::with_id(app, "widget-tray-hide", labels.hide.as_str(), true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let quit = MenuItem::with_id(app, "widget-tray-quit", labels.quit.as_str(), true, None::<&str>)
-        .map_err(|e| e.to_string())?;
+    let show = MenuItem::with_id(
+        app,
+        "widget-tray-show",
+        labels.show.as_str(),
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let hide = MenuItem::with_id(
+        app,
+        "widget-tray-hide",
+        labels.hide.as_str(),
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(
+        app,
+        "widget-tray-quit",
+        labels.quit.as_str(),
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     // In app mode the window turns into the chosen instance: the tray is the way
     // back to the launcher's list.
     let home = match &home_url {
         Some(_) => Some(
-            MenuItem::with_id(app, "widget-tray-home", labels.launcher.as_str(), true, None::<&str>)
-                .map_err(|e| e.to_string())?,
+            MenuItem::with_id(
+                app,
+                "widget-tray-home",
+                labels.launcher.as_str(),
+                true,
+                None::<&str>,
+            )
+            .map_err(|e| e.to_string())?,
         ),
         None => None,
     };

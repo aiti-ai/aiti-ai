@@ -150,7 +150,10 @@ fn fallback_page(app: &ResolvedApp, reason: &str, detail: &str) -> String {
         ) {
             let sep = if page.url.contains('?') { '&' } else { '?' };
             // The page may localize itself; the shell only forwards the key it resolved.
-            let lang = app.manifest.i18n.resolved_lang(tauri_plugin_os::locale().as_deref());
+            let lang = app
+                .manifest
+                .i18n
+                .resolved_lang(tauri_plugin_os::locale().as_deref());
             return format!(
                 "{}{sep}reason={}&error={}&lang={}",
                 page.url,

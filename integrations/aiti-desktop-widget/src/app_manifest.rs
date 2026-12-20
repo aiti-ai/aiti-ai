@@ -355,8 +355,16 @@ mod tests {
         assert_eq!(manifest.i18n.tray_labels(Some("zh-CN")).show, "显示");
         assert_eq!(manifest.i18n.tray_labels(Some("zh-CN")).lang, "zh");
         assert_eq!(manifest.i18n.tray_labels(Some("en-US")).show, "Show");
-        assert_eq!(manifest.i18n.tray_labels(Some("fr-FR")).show, "Show", "English fallback");
-        assert_eq!(manifest.i18n.tray_labels(Some("zh")).hide, "Hide", "missing entry keeps the default");
+        assert_eq!(
+            manifest.i18n.tray_labels(Some("fr-FR")).show,
+            "Show",
+            "English fallback"
+        );
+        assert_eq!(
+            manifest.i18n.tray_labels(Some("zh")).hide,
+            "Hide",
+            "missing entry keeps the default"
+        );
         // A pinned language beats the system locale.
         let pinned: AppManifest = serde_json::from_str(
             r#"{"launcher":{"entry":"x"},"i18n":{"lang":"zh","labels":{"en":{"trayShow":"Show"},"zh":{"trayShow":"显示"}}}}"#,

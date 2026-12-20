@@ -62,7 +62,10 @@ pub fn resolve(requested: Option<&str>, system: Option<&str>, available: &[Strin
             return hit.clone();
         }
     }
-    available.first().cloned().unwrap_or_else(|| "en".to_string())
+    available
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "en".to_string())
 }
 
 #[cfg(test)]
@@ -93,9 +96,17 @@ mod tests {
 
     #[test]
     fn unavailable_languages_fall_back_to_english_then_to_any_key() {
-        assert_eq!(resolve(Some("fr"), Some("fr-FR"), &keys()), "en", "English fallback");
+        assert_eq!(
+            resolve(Some("fr"), Some("fr-FR"), &keys()),
+            "en",
+            "English fallback"
+        );
         let only_zh = ["zh".to_string()];
-        assert_eq!(resolve(Some("en"), Some("en-US"), &only_zh), "zh", "the only available key");
+        assert_eq!(
+            resolve(Some("en"), Some("en-US"), &only_zh),
+            "zh",
+            "the only available key"
+        );
         assert_eq!(resolve(None, None, &[]), "en", "no manifest labels");
     }
 
