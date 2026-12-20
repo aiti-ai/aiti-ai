@@ -81,10 +81,6 @@ const STRINGS = {
     progressLog: "Output",
     progressNoOutput: "No output yet.",
     helperAsk: "Ask AI",
-    helperSetupMsg: "Is this setup script safe? What does it do?",
-    helperArchiveMsg: "What does this archive script do? Should it run before deletion?",
-    helperProgressMsg: "Look at this provisioning log — is anything wrong?",
-    helperPlaceholder: "Ask about this script…",
   },
   "zh-CN": {
     setupTitle: "仓库 setup 脚本",
@@ -113,10 +109,6 @@ const STRINGS = {
     progressLog: "输出",
     progressNoOutput: "暂无输出。",
     helperAsk: "问 AI",
-    helperSetupMsg: "这个 setup 脚本安全吗？它在做什么？",
-    helperArchiveMsg: "这个 archive 脚本会做什么？删除前应该运行吗？",
-    helperProgressMsg: "看一下这段 provisioning 日志，有什么问题吗？",
-    helperPlaceholder: "针对这段脚本提问…",
   },
   "zh-TW": {
     setupTitle: "儲存庫 setup 腳本",
@@ -145,10 +137,6 @@ const STRINGS = {
     progressLog: "輸出",
     progressNoOutput: "尚無輸出。",
     helperAsk: "問 AI",
-    helperSetupMsg: "這個 setup 腳本安全嗎？它在做什麼？",
-    helperArchiveMsg: "這個 archive 腳本會做什麼？刪除前應該執行嗎？",
-    helperProgressMsg: "看一下這段 provisioning 日誌，有什麼問題嗎？",
-    helperPlaceholder: "針對這段腳本提問…",
   },
 } as const;
 
@@ -471,28 +459,24 @@ const ghostButtonStyle = {
   border: "none",
 } as const;
 
-/* ── AI helper (aiti-helper.invoke service; no skill file) ── */
+/* ── AI helper (aiti-helper.invoke service; the skill is declared in this extension) ── */
 
-interface HelperPrompt {
-  system: string;
-  message: string;
-  placeholder: string;
+interface HelperInvocation {
+  helperId: string;
   contextLabel: string;
   dialogEl?: HTMLElement | null;
 }
 
-function invokeAiHelper(prompt: HelperPrompt): boolean {
+function invokeAiHelper(invocation: HelperInvocation): boolean {
   const invoke = getExtService<((opts: Record<string, unknown>) => unknown) | undefined>("aiti-helper.invoke");
   if (typeof invoke !== "function") return false;
   try {
     invoke({
       extId: "session-manager",
       extName: "Session Manager",
-      system: prompt.system,
-      message: prompt.message,
-      placeholder: prompt.placeholder,
-      contextLabel: prompt.contextLabel,
-      dialogEl: prompt.dialogEl ?? null,
+      helperId: invocation.helperId,
+      contextLabel: invocation.contextLabel,
+      dialogEl: invocation.dialogEl ?? null,
       dockRight: true,
     });
     return true;
@@ -552,18 +536,7 @@ function ApprovalCard({ request }: { request: ApprovalState }) {
   const askHelper = () => {
     const repo = repoLabel(request.repoRoot);
     invokeAiHelper({
-      system: [
-        archive
-          ? "The user is deciding whether to run a repository archive script before deleting a git worktree."
-          : "The user is deciding whether to run a repository setup script in a new git worktree.",
-        request.repoRoot ? `Repository: ${request.repoRoot}` : "",
-        `${archive ? "Archive" : "Setup"} script (from aiti.yaml):`,
-        request.script.script,
-        `sha256: ${request.script.hash}`,
-        "The script runs with the pi-web service account's permissions. Explain what it does and flag risks (file deletion or overwrite, network access, credential use, package installation, external commands). End with a clear recommendation to run or skip. Do not execute anything and do not claim you did.",
-      ].filter(Boolean).join("\n"),
-      message: tr(archive ? "helperArchiveMsg" : "helperSetupMsg"),
-      placeholder: tr("helperPlaceholder"),
+      helperId: "worktree-provisioning",
       contextLabel: `${archive ? "Worktree archive" : "Worktree setup"}${repo ? ` · ${repo}` : ""} · ${shortHash(request.script.hash)}`,
       dialogEl: cardRef.current,
     });
@@ -626,19 +599,7 @@ function ProgressCard({ request }: { request: WaitState }) {
   const logTail = (output || snapshot?.logTail || "").split(/\r?\n/).slice(-14).join("\n");
   const askHelper = () => {
     invokeAiHelper({
-      system: [
-        "A worktree provisioning job is running: it links shared directories, copies ignored files, then runs the repository setup script.",
-        `Worktree: ${snapshot?.worktreePath ?? ""}`,
-        `Branch: ${snapshot?.branch ?? ""}`,
-        `State: ${state}`,
-        snapshot?.exitCode !== null && snapshot?.exitCode !== undefined ? `Exit code: ${snapshot.exitCode}` : "",
-        snapshot?.error ? `Error: ${snapshot.error}` : "",
-        "Log tail:",
-        logTail || "(no output)",
-        "Explain what the log shows, diagnose any failure, and suggest a concrete next step. Do not execute commands.",
-      ].filter(Boolean).join("\n"),
-      message: tr("helperProgressMsg"),
-      placeholder: tr("helperPlaceholder"),
+      helperId: "worktree-provisioning",
       contextLabel: `Worktree provisioning · ${state}`,
       dialogEl: cardRef.current,
     });
