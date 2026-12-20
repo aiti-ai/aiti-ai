@@ -770,9 +770,24 @@ try {
         try {
           const pendingHistory = page.waitForRequest((request) => request.url().includes(`/api/sessions/${LONG}/context?`) && new URL(request.url()).searchParams.has("before"));
           await clickSessionRow(text(0));
+          // Selecting the row that is already open loads nothing on its own: bring the
+          // sentinel into view so the pagination request this check holds actually starts.
+          await page.getByText("Scroll up to load earlier messages", { exact: true })
+            .evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }))
+            .catch(() => {});
           await pendingHistory;
           await page.getByRole("button", { name: "Branches", exact: true }).click();
-          await page.getByText("E2E alternate history branch", { exact: true }).click();
+          // The branch tree's rows are plain divs and the transcript can show the same
+          // text: click the span that is not inside a transcript entry.
+          const branchPoint = await page.evaluate(() => {
+            const spans = [...document.querySelectorAll("span")]
+              .filter((element) => element.textContent?.trim() === "E2E alternate history branch");
+            const target = spans.find((element) => !element.closest("[data-entry-id]"));
+            const rect = target?.getBoundingClientRect();
+            return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null;
+          });
+          assert.ok(branchPoint, "the branch entry is listed");
+          await page.mouse.click(branchPoint.x, branchPoint.y);
           await page.locator("[data-entry-id='alternate']:not([data-message-role])").waitFor({ state: "visible" });
           await page.screenshot({ path: join(artifacts, "scroll-restore-branch.png") });
         } finally {
