@@ -202,6 +202,9 @@ jobs:
           # pi-cmd-log is a pi-plugin published by this same workflow; aiti-cmd-log's floor can
           # point at its newest version before it reaches npmjs — vendor it like the cores above.
           (cd pi-plugins/pi-cmd-log && npm pack --pack-destination "$PKGS")
+          # ppt-deck ships from skills/ in this repo (publish-all STANDALONE_PKG_DIRS) and is a
+          # dependency of aiti-ppt; a first publish has nothing on npmjs yet, so vendor it.
+          (cd skills/ppt-deck && npm pack --pack-destination "$PKGS")
           SHARED_TGZ=$(ls "$PKGS"/aiti-ai-ext-shared-*.tgz | head -1)
           BRIDGE_TGZ=$(ls "$PKGS"/aiti-ai-aiti-bridge-*.tgz | head -1)
           CORE_TGZ=$(ls "$PKGS"/aiti-ai-aiti-devtools-core-*.tgz | head -1)
@@ -209,6 +212,7 @@ jobs:
           SECRET_VAULT_TGZ=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)
           TTS_TGZ=$(ls "$PKGS"/aiti-ai-tts-polyphone-*.tgz | head -1)
           PI_CMD_LOG_TGZ=$(ls "$PKGS"/aiti-ai-pi-cmd-log-*.tgz | head -1)
+          PPT_DECK_TGZ=$(ls "$PKGS"/aiti-ai-ppt-deck-*.tgz | head -1)
           node scripts/collect-extension-deps.mjs --out "$BUILD/package.json" \
             --override "@superdoc/docx-engine@0.31.0" \
             --file "@aiti-ai/ext-shared=$SHARED_TGZ" \
@@ -218,6 +222,7 @@ jobs:
             --file "@aiti-ai/secret-vault-core=$SECRET_VAULT_TGZ" \
             --file "@aiti-ai/tts-polyphone=$TTS_TGZ" \
             --file "@aiti-ai/pi-cmd-log=$PI_CMD_LOG_TGZ" \
+            --file "@aiti-ai/ppt-deck=$PPT_DECK_TGZ" \
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
           # 仓根 postcss.config.mjs（tailwind v4）被扩展 vite 向上搜索命中；PostCSS 从 config
