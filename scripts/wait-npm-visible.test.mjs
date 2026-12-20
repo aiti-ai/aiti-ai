@@ -48,16 +48,14 @@ test("parseSpec: scoped and plain names, optional version", () => {
   assert.throws(() => parseSpec("   "), /empty/);
 });
 
-test("nextDelay: short first, widens, then flat 300s", () => {
+test("nextDelay: short first, widens, then flat 60s", () => {
   assert.equal(nextDelay(0), 15000);
   assert.equal(nextDelay(1), 15000);
   assert.equal(nextDelay(2), 30000);
   assert.equal(nextDelay(3), 30000);
   assert.equal(nextDelay(4), 60000);
-  assert.equal(nextDelay(5), 120000);
-  assert.equal(nextDelay(6), 180000);
-  assert.equal(nextDelay(7), 300000);
-  assert.equal(nextDelay(50), 300000);
+  assert.equal(nextDelay(5), 60000);
+  assert.equal(nextDelay(50), 60000);
 });
 
 test("URL builders: scoped names keep @ and encode the slash", () => {

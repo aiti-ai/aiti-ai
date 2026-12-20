@@ -40,8 +40,9 @@ const DEFAULTS = {
   registry: "https://registry.npmjs.org",
   timeoutSec: 2400, // 40 minutes: measured 23 min here, 25+ min reported upstream
   // Backoff in seconds; the last value repeats. Starts short so a fast publish moves on
-  // in seconds, widens so a slow one does not hammer the registry.
-  backoff: [15, 15, 30, 30, 60, 120, 180, 300],
+  // in seconds, then caps at 60s: a slow publish can stay 404 for 20+ minutes, and a
+  // longer interval only delays noticing it without saving meaningful registry load.
+  backoff: [15, 15, 30, 30, 60],
 };
 
 export function parseSpec(raw) {
