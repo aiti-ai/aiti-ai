@@ -23,7 +23,8 @@ interface SpaceAnalysis {
   scannedWorktreeCount: number; unavailableWorktreeCount: number; truncated: boolean;
   worktrees: SpaceEntry[];
 }
-interface CleanupCandidate { path: string; branch: string | null; bytes: number; eligible: boolean; holds: string[] }
+interface CleanupHold { code: string; count?: number; days?: number; detail?: string }
+interface CleanupCandidate { path: string; branch: string | null; bytes: number; eligible: boolean; holds: CleanupHold[] }
 interface CleanupPlan {
   id: string; repoRoot: string; createdAt: string; expiresAt: string; rulesHash: string;
   planHash: string; rules: { minAgeDays: number; requireMerged: boolean; requireClean: boolean; includeSavedSessions: boolean };
@@ -32,7 +33,7 @@ interface CleanupPlan {
 interface CleanupApplyResult {
   planId: string;
   removed: Array<{ path: string; bytes: number }>;
-  kept: Array<{ path: string; reason: string }>;
+  kept: Array<{ path: string; holds: CleanupHold[] }>;
   failed: Array<{ path: string; error: string }>;
   reclaimedBytes: number;
 }
@@ -160,6 +161,80 @@ function localeKey(): LocaleKey {
 }
 function tr<K extends keyof (typeof STRINGS)["en"]>(key: K): (typeof STRINGS)["en"][K] {
   return STRINGS[localeKey()][key] as (typeof STRINGS)["en"][K];
+}
+
+type HoldCode =
+  | "main_worktree"
+  | "current_worktree"
+  | "detached_head"
+  | "scan_error"
+  | "scan_truncated"
+  | "provisioning"
+  | "active_session"
+  | "saved_session"
+  | "dirty"
+  | "unmerged"
+  | "merge_unknown"
+  | "last_commit_unknown"
+  | "younger_than"
+  | "no_longer_registered";
+
+/** Host holds are stable codes; the wording belongs to this client. */
+const HOLD_LABELS: Record<LocaleKey, Record<HoldCode, string | ((hold: CleanupHold) => string)>> = {
+  en: {
+    main_worktree: "main worktree",
+    current_worktree: "current worktree",
+    detached_head: "detached HEAD",
+    scan_error: (hold) => `scan error: ${hold.detail ?? "unknown"}`,
+    scan_truncated: "size is a lower bound (scan truncated)",
+    provisioning: "provisioning in progress",
+    active_session: (hold) => `active session (${hold.count ?? 0})`,
+    saved_session: (hold) => `saved session (${hold.count ?? 0})`,
+    dirty: "dirty worktree",
+    unmerged: "branch is not merged",
+    merge_unknown: "merge state unknown",
+    last_commit_unknown: "last commit time unknown",
+    younger_than: (hold) => `younger than ${hold.days ?? 0} day(s)`,
+    no_longer_registered: "worktree no longer registered",
+  },
+  "zh-CN": {
+    main_worktree: "主工作树",
+    current_worktree: "当前工作树",
+    detached_head: "detached HEAD（无分支可回）",
+    scan_error: (hold) => `扫描错误：${hold.detail ?? "未知"}`,
+    scan_truncated: "大小是下限（扫描截断）",
+    provisioning: "provisioning 进行中",
+    active_session: (hold) => `活跃会话（${hold.count ?? 0}）`,
+    saved_session: (hold) => `已保存会话（${hold.count ?? 0}）`,
+    dirty: "有未提交改动",
+    unmerged: "分支未合并",
+    merge_unknown: "合并状态未知",
+    last_commit_unknown: "最后提交时间未知",
+    younger_than: (hold) => `不足 ${hold.days ?? 0} 天`,
+    no_longer_registered: "worktree 已不在注册表",
+  },
+  "zh-TW": {
+    main_worktree: "主工作樹",
+    current_worktree: "目前工作樹",
+    detached_head: "detached HEAD（無分支可回）",
+    scan_error: (hold) => `掃描錯誤：${hold.detail ?? "未知"}`,
+    scan_truncated: "大小是下限（掃描截斷）",
+    provisioning: "provisioning 進行中",
+    active_session: (hold) => `活躍會話（${hold.count ?? 0}）`,
+    saved_session: (hold) => `已儲存會話（${hold.count ?? 0}）`,
+    dirty: "有未提交改動",
+    unmerged: "分支未合併",
+    merge_unknown: "合併狀態未知",
+    last_commit_unknown: "最後提交時間未知",
+    younger_than: (hold) => `不足 ${hold.days ?? 0} 天`,
+    no_longer_registered: "worktree 已不在註冊表",
+  },
+};
+
+function holdLabel(hold: CleanupHold): string {
+  const entry = HOLD_LABELS[localeKey()][hold.code as HoldCode];
+  if (!entry) return hold.code;
+  return typeof entry === "function" ? entry(hold) : entry;
 }
 
 function formatBytes(bytes: number): string {
@@ -363,7 +438,7 @@ export function WorktreeCleanupDialog({ cwd, onClose }: { cwd: string; onClose: 
                   <div style={{ display: "flex", gap: 4, marginTop: 3, flexWrap: "wrap" }}>
                     {entryChips(entry).map((chip, index) => <span key={`${chip}-${index}`} style={chipStyle}>{chip}</span>)}
                     {candidate?.holds.map((hold, index) => (
-                      <span key={`hold-${index}`} style={{ ...chipStyle, color: "var(--warn, #d97706)", borderColor: "color-mix(in srgb, var(--warn, #d97706) 40%, transparent)" }}>{hold}</span>
+                      <span key={`hold-${index}`} style={{ ...chipStyle, color: "var(--warn, #d97706)", borderColor: "color-mix(in srgb, var(--warn, #d97706) 40%, transparent)" }}>{holdLabel(hold)}</span>
                     ))}
                   </div>
                 </div>
@@ -390,7 +465,7 @@ export function WorktreeCleanupDialog({ cwd, onClose }: { cwd: string; onClose: 
             <div style={{ marginTop: 10, padding: "8px 10px", border: "1px solid var(--border)", borderRadius: 8 }}>
               <div style={{ fontSize: 11.5, fontWeight: 600 }}>{tr("reclaimed")}: {formatBytes(result.reclaimedBytes)}</div>
               {result.removed.length > 0 && <div style={{ fontSize: 10.5, color: "var(--ok, #10b981)", marginTop: 4 }}>{tr("removed")}: {result.removed.map((entry) => entry.path).join(", ")}</div>}
-              {result.kept.length > 0 && <div style={{ fontSize: 10.5, color: "var(--text-dim)", marginTop: 2 }}>{tr("kept")}: {result.kept.map((entry) => `${entry.path} (${entry.reason})`).join(", ")}</div>}
+              {result.kept.length > 0 && <div style={{ fontSize: 10.5, color: "var(--text-dim)", marginTop: 2 }}>{tr("kept")}: {result.kept.map((entry) => `${entry.path} (${entry.holds.map(holdLabel).join(", ")})`).join(", ")}</div>}
               {result.failed.length > 0 && <div style={{ fontSize: 10.5, color: "var(--danger, #ef4444)", marginTop: 2 }}>{tr("failed")}: {result.failed.map((entry) => `${entry.path} (${entry.error})`).join(", ")}</div>}
             </div>
           )}

@@ -20,12 +20,39 @@ export interface CleanupRules {
   includeSavedSessions: boolean;
 }
 
+/** Why a worktree is held, as a stable code the client localizes. */
+export type CleanupHoldCode =
+  | "main_worktree"
+  | "current_worktree"
+  | "detached_head"
+  | "scan_error"
+  | "scan_truncated"
+  | "provisioning"
+  | "active_session"
+  | "saved_session"
+  | "dirty"
+  | "unmerged"
+  | "merge_unknown"
+  | "last_commit_unknown"
+  | "younger_than"
+  | "no_longer_registered";
+
+export interface CleanupHold {
+  code: CleanupHoldCode;
+  /** Session count for active/saved-session holds. */
+  count?: number;
+  /** Configured age for younger_than. */
+  days?: number;
+  /** Human-readable detail for scan_error (the only free-text field). */
+  detail?: string;
+}
+
 export interface CleanupCandidate {
   path: string;
   branch: string | null;
   bytes: number;
   eligible: boolean;
-  holds: string[];
+  holds: CleanupHold[];
 }
 
 export interface CleanupPlan {
@@ -45,7 +72,7 @@ export interface CleanupPlan {
 export interface CleanupApplyResult {
   planId: string;
   removed: Array<{ path: string; bytes: number }>;
-  kept: Array<{ path: string; reason: string }>;
+  kept: Array<{ path: string; holds: CleanupHold[] }>;
   failed: Array<{ path: string; error: string }>;
   reclaimedBytes: number;
 }
@@ -83,27 +110,27 @@ export function normalizeCleanupRules(input?: Partial<CleanupRules> | null): Cle
  * Everything that keeps a worktree out of a cleanup, in display order.
  * Fail-safe by design: unknown state holds.
  */
-export function cleanupHolds(entry: WorktreeSpaceEntry, rules: CleanupRules, now = Date.now()): string[] {
-  const holds: string[] = [];
-  if (entry.isMain) holds.push("main worktree");
-  if (entry.isCurrent) holds.push("current worktree");
-  if (!entry.branch) holds.push("detached HEAD (no branch to return to)");
-  if (entry.error) holds.push(`scan error: ${entry.error}`);
-  if (entry.truncated) holds.push("size is a lower bound (scan truncated)");
-  if (entry.provisioning) holds.push("provisioning in progress");
-  if (entry.activeSessions > 0) holds.push(`active session (${entry.activeSessions})`);
+export function cleanupHolds(entry: WorktreeSpaceEntry, rules: CleanupRules, now = Date.now()): CleanupHold[] {
+  const holds: CleanupHold[] = [];
+  if (entry.isMain) holds.push({ code: "main_worktree" });
+  if (entry.isCurrent) holds.push({ code: "current_worktree" });
+  if (!entry.branch) holds.push({ code: "detached_head" });
+  if (entry.error) holds.push({ code: "scan_error", detail: entry.error });
+  if (entry.truncated) holds.push({ code: "scan_truncated" });
+  if (entry.provisioning) holds.push({ code: "provisioning" });
+  if (entry.activeSessions > 0) holds.push({ code: "active_session", count: entry.activeSessions });
   if (entry.savedSessions > 0 && !rules.includeSavedSessions) {
-    holds.push(`saved session (${entry.savedSessions})`);
+    holds.push({ code: "saved_session", count: entry.savedSessions });
   }
-  if (rules.requireClean && entry.dirty) holds.push("dirty worktree");
+  if (rules.requireClean && entry.dirty) holds.push({ code: "dirty" });
   if (rules.requireMerged) {
-    if (entry.merged === false) holds.push("branch is not merged");
-    else if (entry.merged === null) holds.push("merge state unknown");
+    if (entry.merged === false) holds.push({ code: "unmerged" });
+    else if (entry.merged === null) holds.push({ code: "merge_unknown" });
   }
   if (rules.minAgeDays > 0) {
     const last = entry.lastCommitAt ? Date.parse(entry.lastCommitAt) : Number.NaN;
-    if (!Number.isFinite(last)) holds.push("last commit time unknown");
-    else if (now - last < rules.minAgeDays * 86_400_000) holds.push(`younger than ${rules.minAgeDays} day(s)`);
+    if (!Number.isFinite(last)) holds.push({ code: "last_commit_unknown" });
+    else if (now - last < rules.minAgeDays * 86_400_000) holds.push({ code: "younger_than", days: rules.minAgeDays });
   }
   return holds;
 }
@@ -256,12 +283,12 @@ export async function applyWorktreeCleanup(args: {
       if (!candidate.eligible) continue;
       const fresh = analysis.worktrees.find((entry) => samePath(entry.path, candidate.path));
       if (!fresh) {
-        result.kept.push({ path: candidate.path, reason: "worktree no longer registered" });
+        result.kept.push({ path: candidate.path, holds: [{ code: "no_longer_registered" }] });
         continue;
       }
       const holds = cleanupHolds(fresh, plan.rules);
       if (holds.length > 0) {
-        result.kept.push({ path: candidate.path, reason: holds.join(", ") });
+        result.kept.push({ path: candidate.path, holds });
         continue;
       }
       try {
