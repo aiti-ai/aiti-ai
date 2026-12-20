@@ -671,6 +671,43 @@ export default {
       return json({ ok: true, text: r.text, hits: r.hits });
     }
 
+    // POST /file-text — a file-kind share carries only a path, so the dialog has no
+    // body text and local sinks (copy/command/prompt/create-work-item) refuse it.
+    // Pull text-file content through the same allowed-roots guard as /share.
+    if (p[0] === "file-text" && req.method === "POST") {
+      const body = await req.json();
+      const filePath = String(body?.filePath || "");
+      const name = String(body?.filename || filePath.split("/").pop() || "file");
+      if (!filePath) return json({ ok: false, errorCode: "badRequest", error: "filePath required" }, 400);
+      if (classifyFile(name).kind !== "text") {
+        return json({ ok: false, errorCode: "kind", error: "not a text file", detail: name }, 400);
+      }
+      const fa = ctx.core?.fileAccess;
+      if (fa?.isAllowed) {
+        let allowed = false;
+        try { allowed = await fa.isAllowed(filePath); } catch { allowed = false; }
+        if (!allowed) return json({ ok: false, errorCode: "forbidden",
+          error: "path is outside the allowed roots", detail: filePath }, 403);
+      }
+      const { readFile, stat, open } = await import("node:fs/promises");
+      const st = await stat(filePath).catch(() => null);
+      if (!st?.isFile()) return json({ ok: false, errorCode: "badRequest", error: "file not found", detail: filePath }, 400);
+      // Dialog preview cap: a textarea cannot carry what the upload path allows,
+      // so truncate instead of the upload limit.
+      const cap = 1024 * 1024;
+      if (st.size > cap) {
+        const fh = await open(filePath, "r");
+        try {
+          const { buffer, bytesRead } = await fh.read(Buffer.alloc(cap), 0, cap, 0);
+          return json({ ok: true, text: buffer.subarray(0, bytesRead).toString("utf8"), filename: name, truncated: true });
+        } finally {
+          await fh.close().catch(() => {});
+        }
+      }
+      const buffer = await readFile(filePath);
+      return json({ ok: true, text: buffer.toString("utf8"), filename: name, truncated: false });
+    }
+
     // GET /history
     if (p[0] === "history" && req.method === "GET") {
       return json({ ok: true, items: store.readHistory() });

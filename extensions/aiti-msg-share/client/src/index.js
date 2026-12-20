@@ -258,7 +258,25 @@ function openShare(payload = {}) {
   void refresh();
   // Compose from scratch so the page-info stamp reflects this dialog's context.
   void refreshPreview();
+  // File shares start stamp-only; pull the text body in so the preview and every
+  // local sink (copy/command/prompt/create-work-item) have content to act on.
+  void loadFileBody(payload);
   return true;
+}
+
+/** Fetch the shared file's text so file-kind shares carry a body like message shares. */
+async function loadFileBody(payload) {
+  if (!payload?.filePath || contentKind() !== "text") return;
+  try {
+    const r = await getJSON("file-text", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ filePath: payload.filePath, filename: payload.filename }) });
+    if (!r?.ok || typeof r.text !== "string" || !r.text) return;
+    // Stale guards: dialog closed, another share opened, or the user already typed.
+    if (!state.open || state.payload !== payload || state.baseText) return;
+    set({ baseText: r.text, title: state.title || payload.filename || "" });
+    await refreshPreview();
+  } catch (e) { /* server refused (binary/forbidden/missing) — keep the stamp-only dialog */ }
 }
 
 async function refresh(force = false) {
