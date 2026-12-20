@@ -5,9 +5,9 @@
  * The host owns parsing, trust hashes and execution; this module only asks the
  * user, calls /api/worktrees*, and streams job progress over SSE (no polling).
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { apiUrl, getLocale } from "./host-shim";
+import { apiUrl, getExtService, getLocale, onExtServiceChange } from "./host-shim";
 import { ensureBaseRefReady } from "./worktree-base-ref";
 import {
   isTerminalProvisioningState,
@@ -80,6 +80,11 @@ const STRINGS = {
     progressInterrupted: "Interrupted",
     progressLog: "Output",
     progressNoOutput: "No output yet.",
+    helperAsk: "Ask AI",
+    helperSetupMsg: "Is this setup script safe? What does it do?",
+    helperArchiveMsg: "What does this archive script do? Should it run before deletion?",
+    helperProgressMsg: "Look at this provisioning log — is anything wrong?",
+    helperPlaceholder: "Ask about this script…",
   },
   "zh-CN": {
     setupTitle: "仓库 setup 脚本",
@@ -107,6 +112,11 @@ const STRINGS = {
     progressInterrupted: "已中断",
     progressLog: "输出",
     progressNoOutput: "暂无输出。",
+    helperAsk: "问 AI",
+    helperSetupMsg: "这个 setup 脚本安全吗？它在做什么？",
+    helperArchiveMsg: "这个 archive 脚本会做什么？删除前应该运行吗？",
+    helperProgressMsg: "看一下这段 provisioning 日志，有什么问题吗？",
+    helperPlaceholder: "针对这段脚本提问…",
   },
   "zh-TW": {
     setupTitle: "儲存庫 setup 腳本",
@@ -134,6 +144,11 @@ const STRINGS = {
     progressInterrupted: "已中斷",
     progressLog: "輸出",
     progressNoOutput: "尚無輸出。",
+    helperAsk: "問 AI",
+    helperSetupMsg: "這個 setup 腳本安全嗎？它在做什麼？",
+    helperArchiveMsg: "這個 archive 腳本會做什麼？刪除前應該執行嗎？",
+    helperProgressMsg: "看一下這段 provisioning 日誌，有什麼問題嗎？",
+    helperPlaceholder: "針對這段腳本提問…",
   },
 } as const;
 
@@ -170,6 +185,7 @@ export type ApprovalChoice = "run" | "skip" | "cancel";
 interface ApprovalState {
   kind: "setup" | "archive";
   script: HookScript;
+  repoRoot?: string;
   resolve: (choice: ApprovalChoice) => void;
 }
 
@@ -192,8 +208,12 @@ function subscribeApproval(listener: () => void): () => void {
   return () => approvalListeners.delete(listener);
 }
 
-export function requestHookApproval(kind: "setup" | "archive", script: HookScript): Promise<ApprovalChoice> {
-  return new Promise((resolve) => setApproval({ kind, script, resolve }));
+export function requestHookApproval(
+  kind: "setup" | "archive",
+  script: HookScript,
+  repoRoot?: string,
+): Promise<ApprovalChoice> {
+  return new Promise((resolve) => setApproval({ kind, script, repoRoot, resolve }));
 }
 
 function settleApproval(choice: ApprovalChoice): void {
@@ -274,7 +294,7 @@ export async function createWorktreeWithApproval(args: {
       setup = "run";
       approvedSetupHash = hooks.config.setup.hash;
     } else {
-      const choice = await requestHookApproval("setup", hooks.config.setup);
+      const choice = await requestHookApproval("setup", hooks.config.setup, args.projectRoot);
       if (choice === "cancel") return { error: tr("setupCancelled") };
       if (choice === "run") {
         setup = "run";
@@ -317,7 +337,7 @@ export async function removeWorktreeWithApproval(args: {
       runArchiveHook = true;
       approvedArchiveHash = hash;
     } else {
-      const choice = await requestHookApproval("archive", hooks.config.archive);
+      const choice = await requestHookApproval("archive", hooks.config.archive, args.projectRoot);
       if (choice === "cancel") return { error: tr("archiveCancelled") };
       if (choice === "run") {
         runArchiveHook = true;
@@ -451,11 +471,109 @@ const ghostButtonStyle = {
   border: "none",
 } as const;
 
+/* ── AI helper (aiti-helper.invoke service; no skill file) ── */
+
+interface HelperPrompt {
+  system: string;
+  message: string;
+  placeholder: string;
+  contextLabel: string;
+  dialogEl?: HTMLElement | null;
+}
+
+function invokeAiHelper(prompt: HelperPrompt): boolean {
+  const invoke = getExtService<((opts: Record<string, unknown>) => unknown) | undefined>("aiti-helper.invoke");
+  if (typeof invoke !== "function") return false;
+  try {
+    invoke({
+      extId: "session-manager",
+      extName: "Session Manager",
+      system: prompt.system,
+      message: prompt.message,
+      placeholder: prompt.placeholder,
+      contextLabel: prompt.contextLabel,
+      dialogEl: prompt.dialogEl ?? null,
+      dockRight: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function useHelperAvailable(): boolean {
+  const [available, setAvailable] = useState(() => typeof getExtService("aiti-helper.invoke") === "function");
+  useEffect(() => onExtServiceChange((key, phase) => {
+    if (key === "aiti-helper.invoke") setAvailable(phase === "up");
+  }), []);
+  return available;
+}
+
+function SparkIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M8 1.8 9.5 6l4.2 1.5L9.5 9 8 13.2 6.5 9 2.3 7.5 6.5 6 8 1.8Z" />
+    </svg>
+  );
+}
+
+function HelperButton({ onClick, label }: { onClick: () => void; label: string }) {
+  const available = useHelperAvailable();
+  if (!available) return null;
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={onClick}
+      style={{
+        border: "none",
+        background: "none",
+        color: "var(--text-muted)",
+        cursor: "pointer",
+        padding: "2px 4px",
+        lineHeight: 1,
+        display: "inline-flex",
+        alignItems: "center",
+      }}
+    >
+      <SparkIcon />
+    </button>
+  );
+}
+
+function repoLabel(repoRoot: string | undefined): string {
+  return repoRoot ? repoRoot.split(/[\\/]/).filter(Boolean).pop() ?? "" : "";
+}
+
 function ApprovalCard({ request }: { request: ApprovalState }) {
   const archive = request.kind === "archive";
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const askHelper = () => {
+    const repo = repoLabel(request.repoRoot);
+    invokeAiHelper({
+      system: [
+        archive
+          ? "The user is deciding whether to run a repository archive script before deleting a git worktree."
+          : "The user is deciding whether to run a repository setup script in a new git worktree.",
+        request.repoRoot ? `Repository: ${request.repoRoot}` : "",
+        `${archive ? "Archive" : "Setup"} script (from aiti.yaml):`,
+        request.script.script,
+        `sha256: ${request.script.hash}`,
+        "The script runs with the pi-web service account's permissions. Explain what it does and flag risks (file deletion or overwrite, network access, credential use, package installation, external commands). End with a clear recommendation to run or skip. Do not execute anything and do not claim you did.",
+      ].filter(Boolean).join("\n"),
+      message: tr(archive ? "helperArchiveMsg" : "helperSetupMsg"),
+      placeholder: tr("helperPlaceholder"),
+      contextLabel: `${archive ? "Worktree archive" : "Worktree setup"}${repo ? ` · ${repo}` : ""} · ${shortHash(request.script.hash)}`,
+      dialogEl: cardRef.current,
+    });
+  };
   return (
-    <div style={cardStyle}>
-      <div style={{ fontSize: 12, fontWeight: 600 }}>{tr(archive ? "archiveTitle" : "setupTitle")}</div>
+    <div ref={cardRef} style={cardStyle}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{tr(archive ? "archiveTitle" : "setupTitle")}</div>
+        <HelperButton onClick={askHelper} label={tr("helperAsk")} />
+      </div>
       <div style={{ fontSize: 10.5, color: "var(--text-muted)", margin: "2px 0 7px", fontFamily: "var(--font-mono)" }}>
         {tr(archive ? "archiveSource" : "setupSource")}
       </div>
@@ -504,6 +622,27 @@ function ProgressCard({ request }: { request: WaitState }) {
   const { snapshot, output } = useProvisioning(jobId);
   const state = snapshot?.state ?? "queued";
   const terminal = isTerminalProvisioningState(state);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const logTail = (output || snapshot?.logTail || "").split(/\r?\n/).slice(-14).join("\n");
+  const askHelper = () => {
+    invokeAiHelper({
+      system: [
+        "A worktree provisioning job is running: it links shared directories, copies ignored files, then runs the repository setup script.",
+        `Worktree: ${snapshot?.worktreePath ?? ""}`,
+        `Branch: ${snapshot?.branch ?? ""}`,
+        `State: ${state}`,
+        snapshot?.exitCode !== null && snapshot?.exitCode !== undefined ? `Exit code: ${snapshot.exitCode}` : "",
+        snapshot?.error ? `Error: ${snapshot.error}` : "",
+        "Log tail:",
+        logTail || "(no output)",
+        "Explain what the log shows, diagnose any failure, and suggest a concrete next step. Do not execute commands.",
+      ].filter(Boolean).join("\n"),
+      message: tr("helperProgressMsg"),
+      placeholder: tr("helperPlaceholder"),
+      contextLabel: `Worktree provisioning · ${state}`,
+      dialogEl: cardRef.current,
+    });
+  };
 
   useEffect(() => {
     if (state === "ready") settleWait("ready");
@@ -527,15 +666,15 @@ function ProgressCard({ request }: { request: WaitState }) {
     const next = await res.json().catch(() => null) as { id?: string } | null;
     if (next?.id) setJobId(next.id);
   };
-  const tail = (output || snapshot?.logTail || "").split(/\r?\n/).slice(-14).join("\n");
-
   return (
-    <div style={cardStyle}>
+    <div ref={cardRef} style={cardStyle}>
       <div style={{ fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 7 }}>
         {tr("progressTitle")}
         <span style={{ fontSize: 10.5, fontWeight: 500, color: terminal ? "var(--text-muted)" : "var(--accent)" }}>
           {stateLabel(state)}
         </span>
+        <span style={{ flex: 1 }} />
+        <HelperButton onClick={askHelper} label={tr("helperAsk")} />
       </div>
       <div style={{ fontSize: 10.5, color: "var(--text-muted)", margin: "2px 0 7px", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         {snapshot?.branch ?? ""} · {snapshot?.worktreePath ?? ""}
@@ -555,7 +694,7 @@ function ProgressCard({ request }: { request: WaitState }) {
         wordBreak: "break-word",
         height: 140,
         overflow: "auto",
-      }}>{tail || tr("progressNoOutput")}</pre>
+      }}>{logTail || tr("progressNoOutput")}</pre>
       {snapshot?.error && (
         <div style={{ fontSize: 10.5, color: "var(--danger, #ef4444)", marginTop: 6 }}>{snapshot.error}</div>
       )}
