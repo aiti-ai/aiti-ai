@@ -12,6 +12,7 @@
  *
  * Data: <pi agent dir>/cmd-logs (see paths.ts), 0700 dirs / 0600 files.
  */
+import { existsSync, watch } from "node:fs";
 import { wrapCommand, type TeeCapture } from "./wrap.ts";
 import { checkDuplicateRegistration } from "./registration-guard.ts";
 import { redirectTargets, rewriteDevNullRedirects } from "./redirect.ts";
@@ -25,12 +26,24 @@ import {
   newTeePath,
   persistRedirectLogs,
   plannedPersistPath,
-  readIndex,
-  readLiveEntries,
   seedTeeLog,
   statTeeLogs,
   writeLive,
 } from "./store.ts";
+import {
+  clipToWidth,
+  collectRows,
+  editorContent,
+  formatRowLabel,
+  formatRowList,
+  orderedLogs,
+  readTailView,
+  resolveRow,
+  tailLines,
+  TAIL_VIEW_MAX_BYTES,
+  type LogRow,
+  type TailView,
+} from "./view.ts";
 
 interface PendingCall {
   command: string;
@@ -314,40 +327,299 @@ export default function piCmdLog(pi: any) {
       }
       const sid = String(sessionId);
       const limit = Math.min(500, Math.max(1, Number(params?.limit ?? 50) || 50));
-      const entries = await readIndex(sid);
-      const indexed = new Set(entries.map((e) => String(e.toolCallId)));
-      const running = (await readLiveEntries(sid)).filter((live) => !indexed.has(String(live.toolCallId)));
-      const rows: any[] = [
-        ...entries.map((entry, i) => ({ ...entry, index: i + 1, running: false })),
-        ...running.map((entry) => ({ ...entry, index: null, running: true })),
-      ]
-        .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
-        .slice(0, limit);
+      const all = await collectRows(sid, 500000);
+      const rows = all.slice(0, limit);
       if (!rows.length) {
         return { content: [{ type: "text", text: "cmd_log_list: no captured bash outputs in this session yet" }] };
       }
       const oneLine = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
       const lines = [
-        `captured bash outputs · session ${sid} · ${rows.length} of ${entries.length + running.length} (newest first)`,
+        `captured bash outputs · session ${sid} · ${rows.length} of ${all.length} (newest first)`,
         "Each log begins with a '#' header; everything after its `---` separator line is the raw output.",
         "",
       ];
       for (const row of rows) {
-        const teePaths: string[] = row.running
-          ? (row.teePaths ?? [])
-          : (row.teeLogs ?? []).map((tee: { path: string; bytes?: number }) => `${tee.path} (${tee.bytes ?? 0} B)`);
-        const bytes = row.running ? undefined : (row.teeLogs ?? []).reduce((sum: number, tee: { bytes?: number }) => sum + (tee.bytes || 0), 0);
+        const teeBytes = row.logs
+          .filter((log) => log.kind === "tee")
+          .reduce((sum, log) => sum + (log.bytes ?? 0), 0);
         lines.push(
-          `#${row.index ?? "-"}  ${String(row.toolCallId ?? "").slice(0, 32)}  ${row.ts ?? ""}  ${row.running ? "running" : `exit ${row.exitCode ?? "?"}`}${bytes !== undefined ? `  ${bytes} B` : ""}  ${oneLine(row.command).slice(0, 200)}`,
+          `#${row.index ?? "-"}  ${String(row.toolCallId ?? "").slice(0, 32)}  ${row.ts ?? ""}  ${row.running ? "running" : `exit ${row.exitCode ?? "?"}`}${row.running ? "" : `  ${teeBytes} B`}  ${oneLine(row.command).slice(0, 200)}`,
         );
-        for (const tee of teePaths) lines.push(`    tee: ${tee}`);
-        if (row.running) for (const r of row.redirectPaths ?? []) lines.push(`    redirect: ${r}`);
-        if (!row.running) for (const r of row.redirectLogs ?? []) lines.push(`    redirect: ${r.path} (${r.bytes ?? 0} B) from ${r.source}`);
-        if (!row.running && row.savedOutput) lines.push(`    saved: ${row.savedOutput}`);
-        else if (!row.running && row.piTempFile) lines.push(`    pi-temp: ${row.piTempFile}`);
+        for (const log of row.logs) {
+          const size = log.bytes !== undefined ? ` (${log.bytes} B)` : "";
+          if (log.kind === "tee") lines.push(`    tee: ${log.path}${size}`);
+          else if (log.kind === "redirect") lines.push(`    redirect: ${log.path}${size}${log.source ? ` from ${log.source}` : ""}`);
+          else if (log.kind === "saved") lines.push(`    saved: ${log.path}`);
+          else lines.push(`    pi-temp: ${log.path}`);
+        }
         lines.push("");
       }
       return { content: [{ type: "text", text: lines.join("\n") }] };
     },
   });
+
+  // ── Human channel: /cmd-log in the TUI ──────────────────────────────────
+  // Mirrors the AI tool for the person at the terminal: browse, live-follow
+  // and open captured logs without leaving the session. The follow view is
+  // event-driven: it reloads on fs.watch change events (plus manual `r`) —
+  // no polling timers anywhere.
+
+  pi.registerCommand("cmd-log", {
+    description: "Browse captured bash outputs (list / tail / open / path)",
+    getArgumentCompletions: (prefix: string) => argumentCompletions(CMD_LOG_ARGUMENTS, prefix),
+    handler: async (args: string | undefined, ctx: any) => {
+      try {
+        await runCmdLog(args, ctx);
+      } catch (e) {
+        ctx?.ui?.notify?.(`cmd-log failed: ${e instanceof Error ? e.message : String(e)}`, "error");
+      }
+    },
+  });
+
+  // If the host tears the follow view down without the component's own q path
+  // (session switch, shutdown), the fs.watch handles are reclaimed here.
+  pi.on?.("session_shutdown", () => {
+    for (const watcher of followWatchers) {
+      try { watcher.close(); } catch { /* already gone */ }
+    }
+    followWatchers.clear();
+  });
+}
+
+const CMD_LOG_USAGE =
+  "Usage: /cmd-log                 interactive browse (pick entry, then action)\n" +
+  "       /cmd-log list [n]        newest n entries as plain text (default 20)\n" +
+  "       /cmd-log tail [n]        live-follow a log (fs.watch, r reload, q close)\n" +
+  "       /cmd-log open [n]        open the log in $EDITOR\n" +
+  "       /cmd-log path [n]        show on-disk log paths\n" +
+  "       /cmd-log help            this text\n" +
+  "       <n> = #index from the list; omitted = newest entry";
+
+/**
+ * Arguments of /cmd-log, offered while typing: pi calls getArgumentCompletions()
+ * and never the handler, so the menu costs no side effect. Kept beside the
+ * command so a new verb lands in the menu too.
+ */
+const CMD_LOG_ARGUMENTS: ReadonlyArray<{ value: string; description: string }> = [
+  { value: "list", description: "newest n entries as plain text (default 20)" },
+  { value: "tail", description: "live-follow a log (fs.watch, r reload, q close)" },
+  { value: "open", description: "open the log in $EDITOR" },
+  { value: "path", description: "show on-disk log paths" },
+  { value: "help", description: "the usage text" },
+];
+
+/** The argument menu for a typed prefix (what follows the command name). */
+function argumentCompletions(
+  commands: ReadonlyArray<{ value: string; description: string }>,
+  prefix: string,
+): Array<{ value: string; label: string; description: string }> | null {
+  const raw = prefix.replace(/^\s+/, "");
+  // Past the verb the only argument is an entry number: nothing static to offer.
+  if (/\s/.test(raw)) return null;
+  const query = raw.toLowerCase();
+  const items = commands
+    .filter((command) => command.value.startsWith(query))
+    .map((command) => ({
+      value: command.value,
+      label: `${command.value} — ${command.description}`,
+      description: command.description,
+    }));
+  return items.length > 0 ? items : null;
+}
+
+const TAIL_VIEWPORT = 20;
+const SCROLL_STEP = 10;
+
+/** Live fs.watch handles of open follow views (reclaimed on session shutdown). */
+const followWatchers = new Set<{ close(): void }>();
+
+/** Ask which of an entry's log files to act on (skipped when there is exactly one). */
+async function pickLogPath(ctx: any, row: LogRow): Promise<string | undefined> {
+  const ordered = orderedLogs(row);
+  // A copy reclaimed by the TTL cleanup must not reach the menu; if nothing
+  // exists anymore, offer the recorded paths so the error message names them.
+  const onDisk = ordered.filter((log) => existsSync(log.path));
+  const existing = onDisk.length ? onDisk : ordered;
+  if (!existing.length) {
+    ctx?.ui?.notify?.("cmd-log: no log file recorded for this entry", "warning");
+    return undefined;
+  }
+  if (existing.length === 1) return existing[0].path;
+  const labels = existing.map((log) => `${log.kind}${log.bytes !== undefined ? ` (${log.bytes} B)` : ""}  ${log.path}`);
+  const choice = await ctx.ui.select("cmd-log: which log?", labels);
+  if (!choice) return undefined;
+  return existing.find((log, i) => labels[i] === choice)?.path;
+}
+
+/** Full-screen follow view for one log file; resolves when the user closes it. */
+function followView(ctx: any, path: string): Promise<void> {
+  return ctx.ui.custom((tui: any, theme: any, keybindings: any, done: () => void) => {
+    let view: TailView | null = null;
+    let readError = "";
+    let offset = 0; // lines scrolled back from the end (0 = follow)
+    let cached: { width: number; lines: string[] } | null = null;
+    let watcher: { close(): void } | null = null;
+    const reload = async () => {
+      try {
+        view = await readTailView(path);
+        readError = "";
+      } catch (e) {
+        readError = e instanceof Error ? e.message : String(e);
+      }
+      cached = null;
+      tui.requestRender();
+    };
+    try {
+      const w = watch(path, () => { void reload(); });
+      w.on("error", () => { /* platform limitation: manual r still reloads */ });
+      followWatchers.add(w);
+      watcher = w;
+    } catch { /* no fs.watch on this platform: manual reload only */ }
+    void reload();
+    return {
+      render(width: number) {
+        if (cached && cached.width === width) return cached.lines;
+        const head = [theme.fg("accent", clipToWidth(`pi-cmd-log · tail ${path}${view ? ` · ${view.totalBytes} B` : ""}`, width))];
+        if (readError) head.push(theme.fg("error", clipToWidth(`read failed: ${readError}`, width)));
+        else if (!view) head.push(theme.fg("dim", clipToWidth("loading…", width)));
+        else if (view.truncated) head.push(theme.fg("dim", clipToWidth(`(head cut, showing last ${TAIL_VIEW_MAX_BYTES} B)`, width)));
+        const body = view ? tailLines(view, { width, viewport: TAIL_VIEWPORT, offset }) : { lines: [], atEnd: true };
+        const foot = theme.fg("dim", clipToWidth(
+          `${body.atEnd ? "following" : `scrolled back ${offset}L`} · up/down scroll · r reload · q/esc close`,
+          width,
+        ));
+        const lines = [...head, ...body.lines, foot];
+        cached = { width, lines };
+        return lines;
+      },
+      handleInput(data: string) {
+        if (keybindings.matches(data, "tui.select.cancel") || data === "q") {
+          if (watcher) {
+            watcher.close();
+            followWatchers.delete(watcher);
+          }
+          done();
+          return;
+        }
+        if (data === "r") {
+          void reload();
+          return;
+        }
+        if (keybindings.matches(data, "tui.select.up")) {
+          offset += SCROLL_STEP;
+        } else if (keybindings.matches(data, "tui.select.down")) {
+          offset = Math.max(0, offset - SCROLL_STEP);
+        } else {
+          return;
+        }
+        cached = null;
+        tui.requestRender();
+      },
+      invalidate() {
+        cached = null;
+      },
+    };
+  });
+}
+
+async function followRow(ctx: any, row: LogRow): Promise<void> {
+  if (ctx.mode !== "tui") {
+    ctx?.ui?.notify?.("cmd-log tail requires the interactive TUI", "error");
+    return;
+  }
+  const path = await pickLogPath(ctx, row);
+  if (!path) return;
+  await followView(ctx, path);
+}
+
+async function openRow(ctx: any, row: LogRow): Promise<void> {
+  if (!ctx.hasUI) {
+    ctx?.ui?.notify?.("cmd-log open requires an interactive host (TUI/RPC)", "error");
+    return;
+  }
+  const path = await pickLogPath(ctx, row);
+  if (!path) return;
+  try {
+    const text = await editorContent(path);
+    await ctx.ui.editor(`pi-cmd-log · ${path}`, text);
+  } catch (e) {
+    ctx?.ui?.notify?.(`cmd-log open failed: ${e instanceof Error ? e.message : String(e)}`, "error");
+  }
+}
+
+function pathRow(ctx: any, row: LogRow): void {
+  const lines = row.logs.map((log) => `${log.kind}${log.source ? ` from ${log.source}` : ""}: ${log.path}`);
+  ctx?.ui?.notify?.(
+    lines.length ? lines.join("\n") : "cmd-log: no log files recorded for this entry",
+    "info",
+  );
+}
+
+/** `/cmd-log` entry point: verb dispatch plus the interactive pick flow. */
+async function runCmdLog(args: string | undefined, ctx: any): Promise<void> {
+  const sessionId = ctx?.sessionManager?.getSessionId?.();
+  if (!sessionId) {
+    ctx?.ui?.notify?.("cmd-log: no active session id", "error");
+    return;
+  }
+  const parts = (args ?? "").trim().split(/\s+/).filter(Boolean);
+  let verb = (parts[0] ?? "").toLowerCase();
+  let ref = parts[1];
+  if (/^\d+$/.test(verb)) {
+    ref = parts[0]; // `/cmd-log 3` presets the entry, then opens the action menu
+    verb = "";
+  }
+  if (verb === "help") {
+    ctx?.ui?.notify?.(CMD_LOG_USAGE, "info");
+    return;
+  }
+  const rows = await collectRows(String(sessionId), 500);
+  if (!rows.length) {
+    ctx?.ui?.notify?.("cmd-log: no captured bash outputs in this session yet", "info");
+    return;
+  }
+
+  if (verb === "list") {
+    const limit = Math.max(1, Math.min(100, Number(ref ?? 20) || 20));
+    const shown = rows.slice(0, limit);
+    ctx?.ui?.notify?.(
+      `cmd-log · ${shown.length} of ${rows.length} (newest first)\n${formatRowList(shown)}`,
+      "info",
+    );
+    return;
+  }
+
+  if (!verb) {
+    // Interactive browse: pick an entry, then an action. Non-TUI hosts get the
+    // plain list instead (dialogs need TUI).
+    if (ctx.mode !== "tui") {
+      ctx?.ui?.notify?.(`cmd-log · ${rows.length} entries (newest first)\n${formatRowList(rows.slice(0, 20))}`, "info");
+      return;
+    }
+    // `/cmd-log 3` presets the entry when it resolves: straight to its action menu.
+    const preset = ref ? resolveRow(ref, rows) : undefined;
+    let row = preset;
+    if (!row) {
+      const candidates = rows.slice(0, 30);
+      const picked = await ctx.ui.select("cmd-log: pick an entry", candidates.map((candidate) => formatRowLabel(candidate)));
+      if (!picked) return;
+      row = candidates.find((candidate) => formatRowLabel(candidate) === picked);
+      if (!row) return;
+    }
+    const action = await ctx.ui.select("cmd-log: action", ["Tail (follow)", "Open in editor", "Show paths"]);
+    if (action === "Tail (follow)") return followRow(ctx, row);
+    if (action === "Open in editor") return openRow(ctx, row);
+    if (action === "Show paths") return pathRow(ctx, row);
+    return;
+  }
+
+  const target = resolveRow(ref, rows);
+  if (!target) {
+    ctx?.ui?.notify?.(`cmd-log: no entry ${ref ? `#${ref}` : "(latest)"} — see /cmd-log list`, "warning");
+    return;
+  }
+  if (verb === "tail") return followRow(ctx, target);
+  if (verb === "open") return openRow(ctx, target);
+  if (verb === "path") return pathRow(ctx, target);
+  ctx?.ui?.notify?.(CMD_LOG_USAGE, "info");
 }

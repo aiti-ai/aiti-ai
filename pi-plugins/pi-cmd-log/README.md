@@ -2,6 +2,22 @@
 
 Full command output logging for pi bash tool calls.
 
+English · [简体中文](./README.zh-CN.md)
+
+## About aiti
+
+This package comes from [aiti](https://aiti.pw/) (GitHub org [aiti-ai](https://github.com/aiti-ai)) — a personal AI development workbench ecosystem powered by [pi](https://pi.dev): the **aiti-agent** web workbench (built on open-source [pi-web](https://github.com/aiti-ai/aiti-ai)), debug injection into dev tools (aiti-devtools), and a library of extensions.
+
+- Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
+- Site: <https://aiti.pw>
+
+**Works standalone**: any pi (coding agent) user can `pi install npm:@aiti-ai/pi-cmd-log` to get every capability on its own — tee capture, redirect capture, `/dev/null` capture, persisted truncation, the per-session index, the `cmd_log_list` AI tool and the `/cmd-log` TUI command — with no dependency on any other aiti component.
+
+**Also works with aiti-agent** (self-hosted web workbench, browser-first): the
+[aiti-cmd-log](https://aiti.pw/extensions/aiti-cmd-log.html) pi-web extension
+auto-provisions this plugin and adds a visual viewer (sidebar panel + live
+follow window) on top of the captured logs.
+
 When a command pipes into a filtering command (`tail`, `head`, `grep`, …),
 the discarded part of the stream never reaches the terminal, the session
 transcript, or pi's truncation temp file; when it redirects its own output
@@ -49,16 +65,32 @@ tool at all. This extension preserves all of it:
   separator line starting with `---- full output from:`: everything after it is
   the raw output, so the AI knows how to parse it without another tool.
 
+## TUI command
+
+`/cmd-log` is the human counterpart of the `cmd_log_list` tool — browse the
+captured logs without leaving the session:
+
+- `/cmd-log` — pick an entry, then tail (follow), open in `$EDITOR`, or show paths
+- `/cmd-log list [n]` — newest entries as plain text
+- `/cmd-log tail [n]` — full-screen follow view: reloads on file change events
+  (fs.watch — no polling timers), `up`/`down` scroll back, `r` reload, `q` close
+- `/cmd-log open [n]` — opens the log in `$EDITOR` (last 2 MiB when larger)
+- `/cmd-log path [n]` — on-disk log paths
+
+`<n>` is the `#index` shown by the list (omitted = newest entry). In pi-web
+sessions the same data feeds the aiti-cmd-log viewer; the TUI command works
+anywhere pi runs, including plain SSH sessions.
+
 ## Install
 
 Three paths — pick one:
 
 1. **Automatic (recommended)** — install the
-   [`aiti-cmd-log`](https://aiti.pw/extensions/) pi-web extension: its startup
-   declares this plugin in `settings.json` packages, and pi's own package
-   manager installs + reconciles it on every session start (opt out via
-   `<aiti-cmd-log configDir>/plugin-provision.json` → `{"disabled": true}`,
-   or `AITI_CMD_LOG_NO_PLUGIN=1`).
+   [`aiti-cmd-log`](https://aiti.pw/extensions/aiti-cmd-log.html) pi-web
+   extension: its startup declares this plugin in `settings.json` packages, and
+   pi's own package manager installs + reconciles it on every session start
+   (opt out via `<aiti-cmd-log configDir>/plugin-provision.json` →
+   `{"disabled": true}`, or `AITI_CMD_LOG_NO_PLUGIN=1`).
 2. **Manual** — `pi install npm:@aiti-ai/pi-cmd-log` (the npm manifest ships it
    with `auto: false`, so pi-web never installs it on its own).
 3. **Try it for one run** — `pi -e ./path/to/pi-cmd-log`.
@@ -184,3 +216,13 @@ draining, and the command never sees SIGPIPE.
 ```sh
 npm install && npm test
 ```
+
+## Documentation
+
+- Documentation (English): <https://aiti.pw/en/extensions/pi-cmd-log.html>
+- 文档（中文）: <https://aiti.pw/extensions/pi-cmd-log.html>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
+
+## License
+
+MIT

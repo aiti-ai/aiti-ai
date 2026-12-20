@@ -239,7 +239,7 @@ test("cmd_log_list: lists finished and running captures with their paths", async
     const store = await import("../src/store.ts");
     const ext = (await import("../src/index.ts")).default;
     const tools = {};
-    ext({ on() {}, registerTool(t) { tools[t.name] = t; } });
+    ext({ on() {}, registerTool(t) { tools[t.name] = t; }, registerCommand() {} });
     assert.ok(tools.cmd_log_list, "list tool registered");
     assert.equal(tools.cmd_log_read, undefined, "the read tool is gone");
     await store.ensureDirs();
@@ -291,7 +291,7 @@ test("tool_call: tee logs start with a comment header and a separator", async ()
   try {
     const ext = (await import("../src/index.ts")).default;
     const handlers = {};
-    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {}, registerCommand() {} });
     const ctx = { sessionManager: { getSessionId: () => "sess1" }, cwd: "/tmp" };
     const ev = { toolName: "bash", toolCallId: "call_hdr", input: { command: "seq 100|grep 1|tail -5" } };
     await handlers.tool_call[0](ev, ctx);
@@ -420,7 +420,7 @@ test("tool hooks: a redirected command is indexed with a persisted redirect log"
   try {
     const ext = (await import("../src/index.ts")).default;
     const handlers = {};
-    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {}, registerCommand() {} });
     const ctx = { sessionManager: { getSessionId: () => "sess-rd" }, cwd: dir };
     const ev = { toolName: "bash", toolCallId: "call_rd2", input: { command: "make > build.log 2>&1" } };
     await handlers.tool_call[0](ev, ctx);
@@ -528,7 +528,7 @@ test("tool hooks: /dev/null output is captured into a managed log and indexed", 
   try {
     const ext = (await import("../src/index.ts")).default;
     const handlers = {};
-    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {} });
+    ext({ on(n, f) { (handlers[n] ??= []).push(f); }, registerTool() {}, registerCommand() {} });
     const ctx = { sessionManager: { getSessionId: () => "sess-dn" }, cwd: dir };
     const original = "for i in $(seq 1 20); do echo $i > /dev/null; done";
     const ev = { toolName: "bash", toolCallId: "call_dn", input: { command: original } };
