@@ -23,8 +23,16 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { findTightVnc, winExec, winPwsh, winPwshFile, winServiceState } from "./win.js";
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { findTightVnc, winExec, winPortListening, winPwsh, winPwshFile, winServiceState, winTightVncSetAppPassword, winVncPassword } from "./win.js";
 import { downloadArtifact } from "./artifact-download.js";
+
+/** Extension install root (the deployed tree carries assets/ next to lib/).
+ *  It is not derivable from the data dir: <dataRoot>/config and <dataRoot>/cache
+ *  live under ~/.pi/web/data/<ext>, while the assets live in the install tree. */
+const EXT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // ─────────────────────────── types ───────────────────────────
 
@@ -68,16 +76,16 @@ export function invalidateWinDisplayCache(): void { listCache = null; }
 
 // ─────────────────────────── C# helper script ───────────────────────────
 
-const HELPER_VERSION = "11";
+const HELPER_VERSION = "12";
 
 /** Static PowerShell helper (C# via Add-Type). Written once to the cache dir;
  *  each action re-runs it (compile cost is per process, the file avoids
  *  re-quoting a large here-string on every call). */
-const HELPER_PS = String.raw`param([string]$Action = "list", [string]$Mode = "", [string]$ProcIds = "", [int]$X = 0, [int]$Y = 0, [int]$W = 0, [int]$H = 0, [switch]$Maximize)
+const HELPER_PS = String.raw`param([string]$Action = "list", [string]$Mode = "", [string]$ProcIds = "", [string]$Spec = "", [int]$X = 0, [int]$Y = 0, [int]$W = 0, [int]$H = 0, [switch]$Maximize)
 $ErrorActionPreference = "Stop"
 # Compile the C# helper once into a DLL next to this script and load it from
 # there afterwards: Add-Type compilation is the dominant cost of a cold call.
-$dll = Join-Path $PSScriptRoot "AitiDisplay-v6.dll"
+$dll = Join-Path $PSScriptRoot "AitiDisplay-v7.dll"
 $src = @'
 using System;
 using System.Collections.Generic;
@@ -296,6 +304,58 @@ public class AitiDisplay {
 
   // ---- desktop topology (extend/clone/...) ----
   [DllImport("user32.dll")] static extern int SetDisplayConfig(uint numPath, IntPtr paths, uint numModes, IntPtr modes, uint flags);
+  [DllImport("user32.dll")] static extern int SetDisplayConfig(uint numPath, [In] PATH_INFO[] paths, uint numModes, [In] MODE_INFO[] modes, uint flags);
+
+  [StructLayout(LayoutKind.Sequential)] public struct POINTL { public int x; public int y; }
+  [StructLayout(LayoutKind.Sequential)] public struct SOURCE_MODE {
+    public uint infoType; public uint id; public LUID adapterId;
+    public uint width; public uint height; public uint pixelFormat; public POINTL position; }
+
+  /** Move active display sources to the given positions (spec = "gdi,x,y;...").
+   *  QueryDisplayConfig gives the live paths and their source modes; only the
+   *  source mode positions change, resolution and target modes are preserved.
+   *  Returns "rc=<win32> changed=<n>". */
+  public static string ApplyLayout(string spec) {
+    uint nPath, nMode;
+    int rc = GetDisplayConfigBufferSizes(2, out nPath, out nMode);
+    if (rc != 0) return "rc=" + rc + " changed=0";
+    var paths = new PATH_INFO[nPath]; var modes = new MODE_INFO[nMode];
+    rc = QueryDisplayConfig(2, ref nPath, paths, ref nMode, modes, IntPtr.Zero);
+    if (rc != 0) return "rc=" + rc + " changed=0";
+    var wanted = new Dictionary<string, POINTL>();
+    foreach (var row in spec.Split(';')) {
+      var p = row.Split(',');
+      if (p.Length != 3) continue;
+      int x, y;
+      if (!int.TryParse(p[1], out x) || !int.TryParse(p[2], out y)) continue;
+      wanted[p[0]] = new POINTL { x = x, y = y };
+    }
+    int modeSize = Marshal.SizeOf(typeof(MODE_INFO));
+    IntPtr buf = Marshal.AllocHGlobal(modeSize * (int)nMode);
+    try {
+      for (int i = 0; i < nMode; i++) Marshal.StructureToPtr(modes[i], buf + i * modeSize, false);
+      int changed = 0;
+      for (int i = 0; i < nPath; i++) {
+        var sn = new SOURCE_NAME(); sn.type = 1; sn.size = (uint)Marshal.SizeOf(typeof(SOURCE_NAME));
+        sn.adapterId = paths[i].sourceInfo.adapterId; sn.id = paths[i].sourceInfo.id;
+        DisplayConfigGetDeviceInfo(ref sn);
+        POINTL pos;
+        if (!wanted.TryGetValue(sn.gdiName, out pos)) continue;
+        uint idx = paths[i].sourceInfo.modeInfoIdx;
+        if (idx == 0xFFFFFFFF) continue;
+        IntPtr at = buf + (int)idx * modeSize;
+        var sm = (SOURCE_MODE)Marshal.PtrToStructure(at, typeof(SOURCE_MODE));
+        if (sm.infoType != 1) continue;
+        sm.position = pos;
+        Marshal.StructureToPtr(sm, at, false);
+        changed++;
+      }
+      for (int i = 0; i < nMode; i++) modes[i] = (MODE_INFO)Marshal.PtrToStructure(buf + i * modeSize, typeof(MODE_INFO));
+      // SDC_USE_SUPPLIED_DISPLAY_CONFIG(0x20) | SDC_SAVE_TO_DATABASE(0x200) | SDC_APPLY(0x80) | SDC_ALLOW_CHANGES(0x400)
+      int apply = SetDisplayConfig(nPath, paths, nMode, modes, 0x20 | 0x200 | 0x80 | 0x400);
+      return "rc=" + apply + " changed=" + changed;
+    } finally { Marshal.FreeHGlobal(buf); }
+  }
 
   /** Apply a standard topology: extend=4, clone=2, internal=1, external=8 (+SDC_APPLY). */
   public static int SetTopology(string mode) {
@@ -357,6 +417,10 @@ switch ($Action) {
   "topology" {
     $rc = [AitiDisplay]::SetTopology($Mode)
     [pscustomobject]@{ ok = ($rc -eq 0); mode = $Mode; result = $rc } | ConvertTo-Json -Compress
+  }
+  "layout" {
+    $r = [AitiDisplay]::ApplyLayout($Spec)
+    [pscustomobject]@{ ok = ($r -match 'rc=0 '); result = $r } | ConvertTo-Json -Compress
   }
   "place" {
     # Include child processes: a shell (cmd.exe) spawns the real GUI app, and
@@ -712,7 +776,7 @@ Write-Output ("SIG=" + $sig.Status + " " + $sig.SignerCertificate.Subject)`, 600
   // Materialize the helper DLL first: the elevated script loads it and would
   // otherwise fail on a cold cache (nothing else may have run a list yet).
   await winMonitors(cacheDir, true);
-  const dll = path.join(cacheDir, "AitiDisplay-v6.dll");
+  const dll = path.join(cacheDir, "AitiDisplay-v7.dll");
   const script = `$ErrorActionPreference = "Stop"
 pnputil /add-driver '${infPath.replace(/'/g, "''")}' /install
 Write-Output ("PNPUTIL:" + $LASTEXITCODE)
@@ -921,16 +985,135 @@ export async function winSetTopology(cacheDir: string, mode: "extend" | "clone" 
   return { ok: data.ok === true, result: data.result };
 }
 
+// ─────────────────────────── screen layout ───────────────────────────
+
+export type WinLayoutKind = "side-by-side-h" | "side-by-side-v" | "diagonal";
+
+/** Pure layout math: the primary monitor stays at (0,0) and the others are
+ *  packed from its top-left corner. `diagonal` walks a staircase so two
+ *  neighbours touch in a single corner -- the pointer cannot slide from one
+ *  screen to the next across a shared edge. */
+export function computeMonitorLayout(
+  monitors: { id: string; rect: WinRect; primary?: boolean }[],
+  kind: WinLayoutKind,
+): Record<string, { x: number; y: number }> {
+  const primary = monitors.find((m) => m.primary) ?? monitors[0];
+  const rest = monitors.filter((m) => m !== primary).sort((a, b) => a.id.localeCompare(b.id));
+  const out: Record<string, { x: number; y: number }> = {};
+  if (!primary) return out;
+  let cursorX = 0;
+  let cursorY = 0;
+  for (const m of [primary, ...rest]) {
+    if (kind === "side-by-side-h") {
+      out[m.id] = { x: cursorX, y: 0 };
+      cursorX += m.rect.w;
+    } else if (kind === "side-by-side-v") {
+      out[m.id] = { x: 0, y: cursorY };
+      cursorY += m.rect.h;
+    } else {
+      out[m.id] = { x: cursorX, y: cursorY };
+      cursorX += m.rect.w;
+      cursorY += m.rect.h;
+    }
+  }
+  return out;
+}
+
+/** `gdi,x,y;...` -- the spec consumed by the helper's layout action. */
+export function winLayoutSpec(positions: Record<string, { x: number; y: number }>): string {
+  return Object.entries(positions).map(([id, p]) => `${id},${p.x},${p.y}`).join(";");
+}
+
+interface LayoutBackup { savedAt: string; monitors: { id: string; rect: WinRect }[] }
+
+function layoutBackupFile(cacheDir: string): string { return path.join(cacheDir, "win-layout-backup.json"); }
+
+export function loadLayoutBackup(cacheDir: string): LayoutBackup | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(layoutBackupFile(cacheDir), "utf8")) as LayoutBackup;
+    return Array.isArray(raw?.monitors) ? raw : null;
+  } catch { return null; }
+}
+
+function saveLayoutBackup(cacheDir: string, monitors: WinMonitor[]): void {
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const file = layoutBackupFile(cacheDir);
+    const data: LayoutBackup = { savedAt: new Date().toISOString(), monitors: monitors.map((m) => ({ id: m.id, rect: m.rect })) };
+    fs.writeFileSync(file + ".tmp", JSON.stringify(data, null, 2));
+    fs.renameSync(file + ".tmp", file);
+  } catch { /* best effort: the layout still applies */ }
+}
+
+/** Rearrange the live monitors (or restore the layout saved before the first
+ *  change). Only source positions move: resolution, refresh and primary stay.
+ *  No elevation: display configuration belongs to the interactive user. */
+export async function winApplyLayout(cacheDir: string, kind: WinLayoutKind | "restore"): Promise<{
+  ok: boolean; kind: string; applied?: Record<string, { x: number; y: number }>;
+  skipped?: string[]; result?: string; error?: string;
+}> {
+  const monitors = await winMonitors(cacheDir, true);
+  if (!monitors.length) return { ok: false, kind, error: "no monitors" };
+  let applied: Record<string, { x: number; y: number }>;
+  const skipped: string[] = [];
+  if (kind === "restore") {
+    const backup = loadLayoutBackup(cacheDir);
+    if (!backup) return { ok: false, kind, error: "no saved layout to restore" };
+    applied = {};
+    for (const row of backup.monitors) {
+      if (monitors.some((m) => m.id === row.id)) applied[row.id] = { x: row.rect.x, y: row.rect.y };
+      else skipped.push(row.id);
+    }
+    if (!Object.keys(applied).length) return { ok: false, kind, error: "the saved monitors are gone", skipped };
+  } else {
+    if (!loadLayoutBackup(cacheDir)) saveLayoutBackup(cacheDir, monitors);
+    applied = computeMonitorLayout(monitors, kind);
+  }
+  const script = ensureHelper(cacheDir);
+  const out = await winPwshFile(script, ["-Action", "layout", "-Spec", winLayoutSpec(applied)], 20000);
+  const data = parseJson<{ ok?: boolean; result?: string }>(out);
+  invalidateWinDisplayCache();
+  if (!data) return { ok: false, kind, error: out.trim().slice(-200) || "no output", applied, skipped };
+  if (kind === "restore" && data.ok) {
+    try { fs.rmSync(layoutBackupFile(cacheDir), { force: true }); } catch { /* ignore */ }
+  }
+  return { ok: data.ok === true, kind, applied, skipped, result: data.result };
+}
+
+/** Open the Windows display settings page (no elevation needed). */
+export async function winOpenDisplaySettings(): Promise<{ ok: boolean; error?: string }> {
+  const r = await winExec("cmd", ["/c", "start", "ms-settings:display"], 8000);
+  return r.code === 0 ? { ok: true } : { ok: false, error: r.out.trim() || `cmd exited ${r.code}` };
+}
+
 // ─────────────────────────── TightVNC ExtraPorts (per-monitor ports) ───────────────────────────
 
-/** First RFB port used for per-monitor endpoints (5900 stays the console). */
+/** First RFB port used for the per-monitor endpoints (5900 stays the console). */
 export const VNC_EXTRA_PORT_BASE = Number(process.env.UI_ENV_VNC_EXTRA_BASE || 5901);
+/** Main RFB port of the patched app-mode server this module manages. The
+ *  TightVNC service keeps 5900, so the app instance must not fight it for it. */
+export const VNC_MAIN_PORT = Number(process.env.UI_ENV_VNC_MAIN_PORT || 5960);
+
+/** Pinned patched TightVNC build: negative coordinates round-trip and an extra
+ *  server keeps its fixed view port (no cropping by the main server's dynamic
+ *  view port). Built from the fork; see assets/README.md. */
+export const PATCHED_TVNSERVER = {
+  version: "2.7.10-aiti1",
+  file: "tvnserver-2.7.10-aiti1.exe",
+  sha256: "5f4b88b31cc33fe59bbee22e9e4a4b434b67050ac1b393abaa0c32857eb2f4a4",
+} as const;
 
 export interface VncPortMapping { port: number; index: number; id: string; rect: WinRect }
 
+function sleepMs(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }
+
+function fileSha256(file: string): string | null {
+  try { return createHash("sha256").update(fs.readFileSync(file)).digest("hex"); } catch { return null; }
+}
+
 function vncPortFile(cacheDir: string): string { return path.join(cacheDir, "win-vnc-ports.json"); }
 
-/** Last written mapping (the registry itself is admin-only to read). */
+/** Last written mapping (the registry is shared with every TightVNC instance). */
 export function loadVncPortMap(cacheDir: string): VncPortMapping[] {
   try {
     const raw = JSON.parse(fs.readFileSync(vncPortFile(cacheDir), "utf8")) as { entries?: VncPortMapping[] };
@@ -947,36 +1130,291 @@ export function saveVncPortMap(cacheDir: string, entries: VncPortMapping[]): voi
   } catch { /* best effort: regenerable state */ }
 }
 
-/** One RFB port per monitor, mapped to its rectangle. */
+/** TightVNC's ExtraPorts string: `port:WxH+X+Y,...` (PortMapping::toString).
+ *  Negative origins keep their sign (`1920x1080-1920+1440`): the stock parser
+ *  only accepts `+`, the pinned build accepts either. */
+export function vncExtraPortsString(entries: VncPortMapping[]): string {
+  const signed = (n: number) => (n < 0 ? String(n) : "+" + n);
+  return entries.map((e) => `${e.port}:${e.rect.w}x${e.rect.h}${signed(e.rect.x)}${signed(e.rect.y)}`).join(",");
+}
+
+/** Stable per-monitor assignment: a monitor keeps its previous port, ports held
+ *  by something else are skipped. Pure so the mapping rules are testable. */
+export function assignVncPorts(
+  monitors: { index: number; id: string; rect: WinRect }[],
+  previous: VncPortMapping[],
+  opts: { base?: number; reserved?: Iterable<number> } = {},
+): VncPortMapping[] {
+  const base = opts.base ?? VNC_EXTRA_PORT_BASE;
+  const used = new Set<number>([...opts.reserved ?? []].filter((n) => Number.isFinite(n) && n > 0));
+  const byId = new Map(previous.map((e) => [e.id, e.port]));
+  const out: VncPortMapping[] = monitors.map((m) => ({ port: 0, index: m.index, id: m.id, rect: m.rect }));
+  for (const e of out) {
+    const keep = byId.get(e.id);
+    if (keep && !used.has(keep)) { e.port = keep; used.add(keep); }
+  }
+  let next = base;
+  for (const e of out) {
+    if (e.port) continue;
+    while (used.has(next)) next++;
+    e.port = next;
+    used.add(next);
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** Listening TCP ports in [from, to] (one netstat call, not one per port). */
+export async function winListeningPorts(from: number, to: number): Promise<number[]> {
+  const { out } = await winExec("netstat", ["-an"], 6000);
+  const set = new Set<number>();
+  for (const line of out.split(/\r?\n/)) {
+    const m = /:(\d+)\s+\S+\s+LISTENING/i.exec(line);
+    if (!m) continue;
+    const p = Number(m[1]);
+    if (p >= from && p <= to) set.add(p);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+/** One RFB port per monitor, mapped to its rectangle. Ports already served by
+ *  the previous mapping are kept (they are ours), everything else listening in
+ *  the range is skipped. */
 export async function winBuildVncPortMap(cacheDir: string): Promise<VncPortMapping[]> {
   const monitors = await winMonitors(cacheDir, true);
-  return monitors.map((m, i) => ({ port: VNC_EXTRA_PORT_BASE + i, index: m.index, id: m.id, rect: m.rect }));
+  const previous = loadVncPortMap(cacheDir);
+  const previousPorts = new Set(previous.map((e) => e.port));
+  const span = Math.max(64, monitors.length * 4);
+  const occupied = (await winListeningPorts(VNC_EXTRA_PORT_BASE, VNC_EXTRA_PORT_BASE + span))
+    .filter((p) => !previousPorts.has(p));
+  return assignVncPorts(monitors, previous, { reserved: [5900, VNC_MAIN_PORT, ...occupied] });
 }
 
-/** TightVNC's ExtraPorts string: `port:WxH+X+Y,...` (PortMapping::toString). */
-export function vncExtraPortsString(entries: VncPortMapping[]): string {
-  return entries.map((e) => `${e.port}:${e.rect.w}x${e.rect.h}+${e.rect.x}+${e.rect.y}`).join(",");
+/** `id + rect + primary` digest: any layout change (move, resize, hotplug,
+ *  primary flip) produces a new signature. */
+export function monitorSignature(monitors: { id: string; rect: WinRect; primary?: boolean }[]): string {
+  const rows = monitors
+    .map((m) => `${m.id}|${m.rect.x},${m.rect.y},${m.rect.w},${m.rect.h}|${m.primary ? 1 : 0}`)
+    .sort();
+  return createHash("sha256").update(rows.join("\n")).digest("hex").slice(0, 16);
 }
 
-/** Persist the mapping, then (elevated) write HKLM TightVNC ExtraPorts and ask the
- *  service to reload its extra RFB servers. */
-export async function winApplyVncPorts(
-  cacheDir: string,
-  opts: { elevate?: boolean } = {},
-): Promise<{ ok: boolean; raw: string; entries: VncPortMapping[]; needsAdmin?: boolean; error?: string; log?: string }> {
+function signatureFile(cacheDir: string): string { return path.join(cacheDir, "win-monitor-signature"); }
+
+export function loadMonitorSignature(cacheDir: string): string | null {
+  try { return fs.readFileSync(signatureFile(cacheDir), "utf8").trim() || null; } catch { return null; }
+}
+
+export function saveMonitorSignature(cacheDir: string, sig: string): void {
+  try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(signatureFile(cacheDir), sig); } catch { /* best effort */ }
+}
+
+// ── the pinned patched server binary ──
+
+export interface PatchedTvn { path: string; source: "env" | "asset" | "cache"; verified: boolean; sha256: string; error?: string }
+
+function patchedRunPath(cacheDir: string): string { return path.join(cacheDir, "tightvnc-aiti", "tvnserver.exe"); }
+
+/** Locate the pinned build: explicit env override → the extension asset →
+ *  the private runtime copy. Only the pinned sha256 counts as verified. */
+export function findPatchedTvnServer(cacheDir: string): PatchedTvn | null {
+  const candidates: { p: string; source: PatchedTvn["source"] }[] = [
+    { p: (process.env.UI_ENV_TVNSERVER_EXE || "").trim(), source: "env" },
+    { p: path.join(EXT_ROOT, "assets", PATCHED_TVNSERVER.file), source: "asset" },
+    { p: patchedRunPath(cacheDir), source: "cache" },
+  ];
+  for (const c of candidates) {
+    if (!c.p) continue;
+    const sha = fileSha256(c.p);
+    if (!sha) continue;
+    const verified = sha.toLowerCase() === PATCHED_TVNSERVER.sha256;
+    if (!verified && c.source !== "env") continue; // a corrupt asset/copy is not a candidate
+    return { path: c.p, source: c.source, verified, sha256: sha, error: verified ? undefined : `sha256 ${sha} differs from the pinned ${PATCHED_TVNSERVER.sha256}` };
+  }
+  return null;
+}
+
+/** Copy the pinned build into a private run directory (never the system
+ *  install) and return the path to execute. */
+export function ensurePatchedTvnServer(cacheDir: string): { ok: boolean; path?: string; error?: string } {
+  const found = findPatchedTvnServer(cacheDir);
+  if (!found) return { ok: false, error: "patched tvnserver is missing (assets/" + PATCHED_TVNSERVER.file + ")" };
+  if (!found.verified) return { ok: false, error: found.error };
+  const run = patchedRunPath(cacheDir);
+  try {
+    fs.mkdirSync(path.dirname(run), { recursive: true });
+    if ((fileSha256(run) || "").toLowerCase() !== PATCHED_TVNSERVER.sha256) {
+      fs.copyFileSync(found.path, run + ".tmp");
+      fs.renameSync(run + ".tmp", run);
+    }
+    return { ok: true, path: run };
+  } catch (e) {
+    return { ok: false, error: String((e as Error).message) };
+  }
+}
+
+// ── app-mode instance (HKCU config, no elevation) ──
+
+export interface WinTvnProcess { pid: number; session: number; exe: string; cmd: string; kind: "server" | "control" | "service" }
+
+export async function winTvnProcesses(): Promise<WinTvnProcess[]> {
+  const out = await winPwsh(
+    `Get-CimInstance Win32_Process -Filter "Name='tvnserver.exe'" | ForEach-Object { "$($_.ProcessId)|$($_.SessionId)|$($_.ExecutablePath)|$($_.CommandLine)" }`,
+    10000,
+  );
+  return out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line) => {
+    const [pid, session, exe, ...cmd] = line.split("|");
+    const command = cmd.join("|");
+    const kind: WinTvnProcess["kind"] = /-controlapp/i.test(command) ? "control"
+      : /-service/i.test(command) || (!exe && Number(session) === 0) || Number(session) === 0 ? "service"
+        : "server";
+    return { pid: Number(pid), session: Number(session), exe: exe || "", cmd: command, kind };
+  }).filter((p) => Number.isFinite(p.pid) && p.pid > 0);
+}
+
+export interface WinAppVncState {
+  running: boolean;
+  ours: boolean;
+  pid?: number;
+  exe?: string;
+  foreign: { pid: number; exe: string }[];
+  mainPort: number;
+  mainListening: boolean;
+}
+
+export async function winAppVncState(cacheDir: string): Promise<WinAppVncState> {
+  const oursPath = patchedRunPath(cacheDir);
+  const servers = (await winTvnProcesses()).filter((p) => p.kind === "server");
+  const same = (a: string, b: string) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  const mine = servers.find((p) => same(p.exe, oursPath));
+  const foreign = servers.filter((p) => p !== mine && p.exe).map((p) => ({ pid: p.pid, exe: p.exe }));
+  const first = mine ?? servers[0];
+  return {
+    running: servers.length > 0,
+    ours: !!mine,
+    pid: first?.pid,
+    exe: first?.exe,
+    foreign,
+    mainPort: VNC_MAIN_PORT,
+    mainListening: await winPortListening(VNC_MAIN_PORT),
+  };
+}
+
+async function winWriteHkcuVnc(strings: Record<string, string>, dwords: Record<string, number> = {}): Promise<{ ok: boolean; out: string }> {
+  const lines = ["$ErrorActionPreference='Stop'", "$p='HKCU:\\SOFTWARE\\TightVNC\\Server'", "if(-not (Test-Path $p)){ New-Item -Path $p -Force | Out-Null }"];
+  for (const [k, v] of Object.entries(strings)) lines.push(`Set-ItemProperty -Path $p -Name '${k}' -Value '${String(v).replace(/'/g, "''")}' -Type String`);
+  for (const [k, v] of Object.entries(dwords)) lines.push(`Set-ItemProperty -Path $p -Name '${k}' -Value ${Math.floor(v)} -Type DWord`);
+  lines.push("Write-Output DONE");
+  const out = await winPwsh(lines.join("; "), 10000);
+  return { ok: out.includes("DONE"), out: out.trim().slice(-300) };
+}
+
+export interface AppVncEnsure { ok: boolean; started?: boolean; pid?: number; exe?: string; error?: string; hint?: string }
+
+/** Make sure the pinned patched server runs in app mode. A TightVNC server
+ *  refuses to start twice (single-instance mutex), so a foreign app instance
+ *  is reported, never killed. */
+export async function winEnsureAppVnc(cacheDir: string, configDir: string): Promise<AppVncEnsure> {
+  const state = await winAppVncState(cacheDir);
+  if (state.ours) return { ok: true, started: false, pid: state.pid, exe: state.exe };
+  if (state.running) {
+    return {
+      ok: false, pid: state.pid, exe: state.exe,
+      error: "another TightVNC app instance is running",
+      hint: "stop it first (tvnserver -controlapp -shutdown) or let this extension manage it",
+    };
+  }
+  const mat = ensurePatchedTvnServer(cacheDir);
+  if (!mat.ok || !mat.path) return { ok: false, error: mat.error || "patched tvnserver unavailable" };
+  const pw = winVncPassword(configDir);
+  if (pw) await winTightVncSetAppPassword(pw);
+  // The service owns 5900; the app instance gets its own main port.
+  let mainPort = VNC_MAIN_PORT;
+  const listening = await winListeningPorts(mainPort, mainPort + 8);
+  while (listening.includes(mainPort)) mainPort++;
+  const reg = await winWriteHkcuVnc(
+    { ExtraPorts: "" },
+    { RfbPort: mainPort, LoopbackOnly: 1, AllowLoopback: 1, AcceptRfbConnections: 1 },
+  );
+  if (!reg.ok) return { ok: false, error: "cannot write HKCU TightVNC settings: " + reg.out };
+  try {
+    const child = spawn(mat.path, ["-run"], { cwd: path.dirname(mat.path), detached: true, stdio: "ignore", windowsHide: true });
+    child.unref();
+    for (let i = 0; i < 24; i++) {
+      await sleepMs(500);
+      if (await winPortListening(mainPort)) return { ok: true, started: true, pid: child.pid, exe: mat.path };
+    }
+    return { ok: false, started: true, pid: child.pid, exe: mat.path, error: `the patched server did not listen on ${mainPort}` };
+  } catch (e) {
+    return { ok: false, error: "cannot start " + mat.path + ": " + String((e as Error).message) };
+  }
+}
+
+// ── apply + state ──
+
+export interface VncPortsApply {
+  ok: boolean;
+  skipped?: boolean;
+  entries: VncPortMapping[];
+  raw: string;
+  signature: string;
+  error?: string;
+  hint?: string;
+  pid?: number;
+  app?: WinAppVncState;
+}
+
+/** Compute the mapping for the live layout, (re)write HKCU ExtraPorts and ask
+ *  the app instance to reload its extra RFB servers. No-op when the layout and
+ *  mapping are unchanged (unless forced). */
+export async function winApplyVncPorts(cacheDir: string, opts: { elevate?: boolean; force?: boolean } = {}): Promise<VncPortsApply> {
+  const monitors = await winMonitors(cacheDir, true);
   const entries = await winBuildVncPortMap(cacheDir);
-  saveVncPortMap(cacheDir, entries);
   const raw = vncExtraPortsString(entries);
-  const exe = findTightVnc();
-  if (!exe) return { ok: false, entries, raw, error: "TightVNC server is not installed" };
-  if (!opts.elevate) return { ok: false, entries, raw, needsAdmin: true, log: `would set ExtraPorts=${raw}` };
-  const script = `$ErrorActionPreference = "Stop"
-Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\TightVNC\\Server' -Name 'ExtraPorts' -Value '${raw.replace(/'/g, "''")}' -Type String
-& '${exe.replace(/'/g, "''")}' -controlservice -reload
-Write-Output ("EXTRAPORTS=" + (Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\TightVNC\\Server').ExtraPorts)
-Write-Output "DONE"`;
-  const r = await winRunElevated(script, cacheDir, 150000);
-  if (!r.ok) return { ok: false, entries, raw, error: r.error, log: r.out };
-  const applied = /EXTRAPORTS=(.*)/.exec(r.out)?.[1]?.trim();
-  return { ok: r.out.includes("DONE"), entries, raw: applied || raw, log: r.out.slice(-400) };
+  const signature = monitorSignature(monitors);
+  const savedRaw = vncExtraPortsString(loadVncPortMap(cacheDir));
+  if (!opts.force && loadMonitorSignature(cacheDir) === signature && savedRaw === raw) {
+    return { ok: true, skipped: true, entries, raw, signature };
+  }
+  const configDir = path.join(path.dirname(cacheDir), "config");
+  const app = await winEnsureAppVnc(cacheDir, configDir);
+  if (!app.ok) {
+    return { ok: false, entries, raw, signature, error: app.error, hint: app.hint, pid: app.pid, app: await winAppVncState(cacheDir) };
+  }
+  const reg = await winWriteHkcuVnc({ ExtraPorts: raw });
+  if (!reg.ok) return { ok: false, entries, raw, signature, error: "cannot write ExtraPorts: " + reg.out };
+  const exe = patchedRunPath(cacheDir);
+  const reload = await winExec(exe, ["-controlapp", "-reload"], 20000);
+  if (reload.code !== 0) {
+    return { ok: false, entries, raw, signature, error: reload.out.trim() || `tvnserver -controlapp -reload exited ${reload.code}` };
+  }
+  saveVncPortMap(cacheDir, entries);
+  saveMonitorSignature(cacheDir, signature);
+  return { ok: true, entries, raw, signature, pid: app.pid, app: await winAppVncState(cacheDir) };
+}
+
+/** Read-only view for the panel: current layout vs the last applied mapping. */
+export async function winVncPortsState(cacheDir: string): Promise<{
+  entries: VncPortMapping[];
+  savedEntries: VncPortMapping[];
+  raw: string;
+  savedRaw: string;
+  signature: string;
+  savedSignature: string | null;
+  inSync: boolean;
+  app: WinAppVncState;
+  patched: PatchedTvn | null;
+}> {
+  const monitors = await winMonitors(cacheDir, true);
+  const entries = await winBuildVncPortMap(cacheDir);
+  const savedEntries = loadVncPortMap(cacheDir);
+  const raw = vncExtraPortsString(entries);
+  const savedRaw = vncExtraPortsString(savedEntries);
+  const signature = monitorSignature(monitors);
+  const savedSignature = loadMonitorSignature(cacheDir);
+  return {
+    entries, savedEntries, raw, savedRaw, signature, savedSignature,
+    inSync: savedSignature === signature && savedRaw === raw,
+    app: await winAppVncState(cacheDir),
+    patched: findPatchedTvnServer(cacheDir),
+  };
 }

@@ -897,6 +897,7 @@ function renderUiEnvDialog(face?: string) {
             const vdd: any = (data as any)?.vdd || {};
             const monitors = displayRows;
             const vncPorts: any[] = Array.isArray((data as any)?.vncPorts) ? (data as any).vncPorts : [];
+            const vncSync: any = (data as any)?.vncSync || {};
             const virtualCount = monitors.filter((x: any) => x.virtual).length;
             return (
               <div style={card({})}>
@@ -909,9 +910,26 @@ function renderUiEnvDialog(face?: string) {
                     {!vdd.installed ? <button style={btn()} onClick={() => void installDriver()} disabled={busy}>{t("安装虚拟显示驱动")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "config", count: virtualCount + 1, elevate: true })} disabled={busy}>{t("+ 虚拟显示器")}</button> : null}
                     {vdd.installed ? <button style={btn()} onClick={() => void monitorAction({ action: "restart", elevate: true })} disabled={busy}>{t("重启驱动")}</button> : null}
-                    <button style={btn()} onClick={() => void monitorAction({ action: "vnc-ports", elevate: true })} disabled={busy}>{t("同步 VNC 端口")}</button>
+                    <button style={btn()} onClick={() => void monitorAction({ action: "vnc-ports", force: vncSync.inSync === false })} disabled={busy}>{t("同步 VNC 端口")}</button>
                     <button style={btn()} onClick={() => void shareVnc({ mode: "full" })} disabled={busy}>{t("全部屏")}</button>
                     <button style={btn()} onClick={() => void shareVnc({ mode: "primary" })} disabled={busy}>{t("仅主屏")}</button>
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+                  <span style={chip(vncSync.inSync ? C.ok : C.warn)}>{vncSync.inSync ? t("VNC 端口已同步") : t("VNC 端口待同步")}</span>
+                  {vncSync.app?.ours ? <span style={chip(C.ok)}>{"server pid " + vncSync.app.pid}</span> : null}
+                  {vncSync.app?.running && !vncSync.app?.ours ? <span style={chip(C.warn)}>{t("其它 TightVNC 实例在运行")}</span> : null}
+                  {vncSync.app?.running && !vncSync.app?.ours ? <button style={btn()} disabled={busy} onClick={async () => {
+                    if (!(await uiConfirm({ message: t("停止其它 TightVNC 实例？这会中断正在使用它的 VNC 会话。"), danger: true }))) return;
+                    await monitorAction({ action: "vnc-app", sub: "stop" });
+                  }}>{t("停止其它实例")}</button> : null}
+                  <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+                    <span style={{ fontSize: 10, color: C.dim }}>{t("快速布局")}</span>
+                    <button style={btn()} onClick={() => void monitorAction({ action: "layout", kind: "side-by-side-h" })} disabled={busy}>{t("并排（横）")}</button>
+                    <button style={btn()} onClick={() => void monitorAction({ action: "layout", kind: "side-by-side-v" })} disabled={busy}>{t("并排（竖）")}</button>
+                    <button style={btn()} onClick={() => void monitorAction({ action: "layout", kind: "diagonal" })} disabled={busy}>{t("对角线")}</button>
+                    <button style={btn()} onClick={() => void monitorAction({ action: "layout", kind: "restore" })} disabled={busy}>{t("还原布局")}</button>
+                    <button style={btn()} onClick={() => void monitorAction({ action: "open-display-settings" })} disabled={busy}>{t("显示设置")}</button>
                   </span>
                 </div>
                 {installHint ? <div style={{ fontSize: 10, color: C.warn, marginBottom: 6, lineHeight: 1.45 }}>{installHint}</div> : null}

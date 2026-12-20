@@ -27,7 +27,7 @@ import * as winDisplay from "./win-display.js";
 import * as mac from "./mac.js";
 import { probeErrorText, probeFail, tr, trOr } from "./i18n.js";
 
-export const LIB_VERSION = "0.3.3"; // singleton key: bump when lib logic changes; reload swaps in a fresh instance
+export const LIB_VERSION = "0.3.4"; // singleton key: bump when lib logic changes; reload swaps in a fresh instance
 
 /** 平台分派：Windows/macOS 语义映射见 docs/aiti-ui-env-{windows-support,macos-support}-plan.md */
 export const IS_WIN = process.platform === "win32";
@@ -2642,12 +2642,23 @@ export async function vncCreate(id: string | undefined, displayNum = envDisplayN
       if (IS_WIN) {
         // TightVNC's ExtraPorts gives every monitor its own RFB port (one
         // server, many endpoints) -- the Windows equivalent of one x11vnc per
-        // Xvfb screen. The mapping is written by the "sync VNC ports" action;
-        // without it the main port serves the primary screen.
+        // Xvfb screen. The patched app-mode server managed by win-display.ts
+        // owns that mapping; the console service stays on 5900.
         const map = winDisplay.loadVncPortMap(cachePath());
         const entry = map.find((x) => x.index === displayNum);
-        rfbPort = entry ? entry.port : envNumber("UI_ENV_VNC_PORT", 5900);
-        await win.winVncEnsure(configDir); // idempotent: keeps the console VNC alive
+        if (entry) {
+          rfbPort = entry.port;
+          const ensured = await winDisplay.winEnsureAppVnc(cachePath(), configDir);
+          // A foreign TightVNC instance may already serve the port; only fall
+          // back to the console server when nothing answers on it.
+          if (!ensured.ok && !(await portListening(entry.port))) {
+            rfbPort = envNumber("UI_ENV_VNC_PORT", 5900);
+            await win.winVncEnsure(configDir);
+          }
+        } else {
+          rfbPort = envNumber("UI_ENV_VNC_PORT", 5900);
+          await win.winVncEnsure(configDir); // idempotent: keeps the console VNC alive
+        }
       } else {
         if (!findSocket(displayNum)) await ensureHeadless({ num: displayNum });
         // 随机 RFB 端口（5901-5999，避开 5900 gdm/桌面 x11vnc；portListening 防撞车）。

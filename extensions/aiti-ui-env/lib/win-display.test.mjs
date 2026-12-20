@@ -91,3 +91,75 @@ test("the VNC port map round-trips through the cache file", async () => {
   assert.deepEqual(wd.loadVncPortMap(dir), entries);
   assert.deepEqual(wd.loadVncPortMap(join(dir, "missing")), []);
 });
+
+test("computeMonitorLayout keeps the primary at the origin and packs the rest", () => {
+  const monitors = [
+    { id: "DISPLAY1", rect: { x: 0, y: 0, w: 2160, h: 1440 }, primary: true },
+    { id: "DISPLAY36", rect: { x: -1920, y: 1440, w: 1920, h: 1080 } },
+    { id: "DISPLAY37", rect: { x: -3840, y: 2520, w: 1920, h: 1080 } },
+  ];
+  assert.deepEqual(wd.computeMonitorLayout(monitors, "side-by-side-h"), {
+    DISPLAY1: { x: 0, y: 0 }, DISPLAY36: { x: 2160, y: 0 }, DISPLAY37: { x: 4080, y: 0 },
+  });
+  assert.deepEqual(wd.computeMonitorLayout(monitors, "side-by-side-v"), {
+    DISPLAY1: { x: 0, y: 0 }, DISPLAY36: { x: 0, y: 1440 }, DISPLAY37: { x: 0, y: 2520 },
+  });
+});
+
+test("diagonal layout touches neighbours in a single corner only", () => {
+  const monitors = [
+    { id: "A", rect: { x: 0, y: 0, w: 2160, h: 1440 }, primary: true },
+    { id: "B", rect: { x: 100, y: 100, w: 1920, h: 1080 } },
+    { id: "C", rect: { x: 200, y: 200, w: 1920, h: 1080 } },
+  ];
+  const pos = wd.computeMonitorLayout(monitors, "diagonal");
+  assert.deepEqual(pos, { A: { x: 0, y: 0 }, B: { x: 2160, y: 1440 }, C: { x: 4080, y: 2520 } });
+  // Overlap area of each pair is empty: corner contact, no shared edge.
+  const rects = monitors.map((m) => ({ ...pos[m.id], w: m.rect.w, h: m.rect.h }));
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i], b = rects[j];
+      const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      assert.ok(ox <= 0 || oy <= 0, `screens ${i}/${j} share an edge (${ox}x${oy})`);
+    }
+  }
+});
+
+test("winLayoutSpec serialises gdi positions for the helper", () => {
+  assert.equal(wd.winLayoutSpec({ "\\\\.\\DISPLAY1": { x: 0, y: 0 }, "\\\\.\\DISPLAY36": { x: 2160, y: 0 } }),
+    "\\\\.\\DISPLAY1,0,0;\\\\.\\DISPLAY36,2160,0");
+});
+
+test("vnc extra-port mapping keeps negative origins (patched parser)", () => {
+  const entries = [
+    { port: 5901, index: 1, id: "\\\\.\\DISPLAY1", rect: { x: 0, y: 0, w: 2160, h: 1440 } },
+    { port: 5902, index: 36, id: "\\\\.\\DISPLAY36", rect: { x: -1920, y: 1440, w: 1920, h: 1080 } },
+  ];
+  assert.equal(wd.vncExtraPortsString(entries), "5901:2160x1440+0+0,5902:1920x1080-1920+1440");
+});
+
+test("port assignment is stable and skips reserved ports", () => {
+  const rect = { x: 0, y: 0, w: 1920, h: 1080 };
+  const monitors = [{ index: 1, id: "A", rect }, { index: 2, id: "B", rect }];
+  const first = wd.assignVncPorts(monitors, [], { base: 5901 });
+  assert.deepEqual(first.map((e) => e.port), [5901, 5902]);
+  // Same monitors keep their ports.
+  assert.deepEqual(wd.assignVncPorts(monitors, first, { base: 5901 }).map((e) => e.port), [5901, 5902]);
+  // 5901 taken by something else: only the conflicting monitor moves.
+  assert.deepEqual(wd.assignVncPorts(monitors, first, { base: 5901, reserved: [5901] }).map((e) => e.port), [5903, 5902]);
+  // A new monitor gets the next free port; the others keep theirs.
+  const withNew = [{ index: 0, id: "Z", rect }, ...monitors];
+  assert.deepEqual(wd.assignVncPorts(withNew, first, { base: 5901 }).map((e) => e.port), [5903, 5901, 5902]);
+});
+
+test("monitor signature follows the layout and is stable otherwise", () => {
+  const a = [{ id: "A", rect: { x: 0, y: 0, w: 100, h: 100 }, primary: true }];
+  const b = [{ id: "A", rect: { x: 0, y: 0, w: 100, h: 100 }, primary: true }];
+  const moved = [{ id: "A", rect: { x: 10, y: 0, w: 100, h: 100 }, primary: true }];
+  const resized = [{ id: "A", rect: { x: 0, y: 0, w: 120, h: 100 }, primary: true }];
+  assert.match(wd.monitorSignature(a), /^[0-9a-f]{16}$/);
+  assert.equal(wd.monitorSignature(a), wd.monitorSignature(b));
+  assert.notEqual(wd.monitorSignature(a), wd.monitorSignature(moved));
+  assert.notEqual(wd.monitorSignature(a), wd.monitorSignature(resized));
+});
