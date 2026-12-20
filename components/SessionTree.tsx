@@ -120,6 +120,9 @@ export interface SessionTreeProps {
    */
   visible?: boolean;
   onSelectFamily(family: SessionFamily): void;
+  /** Opens a session in a tab of its own (Ctrl/Cmd+click, middle click): the row is a button,
+   *  not a link, so the browser's own new-tab gestures have to be forwarded. */
+  onOpenFamilyInNewTab(family: SessionFamily): void;
   /** The pointer rests on (`immediate` false) or presses a row: read its session ahead. */
   onPrefetchFamily(family: SessionFamily, immediate: boolean): void;
   onPrefetchCancel(): void;
@@ -690,7 +693,20 @@ const SessionRowView = memo(function SessionRowView({
       style={rowStyle(top, height)}
       data-row-key={row.key}
       data-ctx-surface="session-row"
-      onClick={() => handlers.current.onSelectFamily(family)}
+      onClick={(event) => {
+        // A modified click opens the session in a tab of its own, as a link would (the row's
+        // menu offers the same): the row is a button, so the browser cannot do it itself.
+        if (event.metaKey || event.ctrlKey) {
+          handlers.current.onOpenFamilyInNewTab(family);
+          return;
+        }
+        handlers.current.onSelectFamily(family);
+      }}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        handlers.current.onOpenFamilyInNewTab(family);
+      }}
       onContextMenu={(event) => handlers.current.onRowContextMenu(row, event)}
       // Read ahead for a mouse or pen only: a finger lands on a row at the
       // start of every scroll, and its tap still reads before switching.

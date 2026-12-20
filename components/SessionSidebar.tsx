@@ -2588,6 +2588,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     confirmDeleteRootId,
     activeMenuRowKey,
     onSelectFamily: handleSelectFamily,
+    onOpenFamilyInNewTab: openFamilyInNewTab,
     onPrefetchFamily: handlePrefetchFamily,
     onPrefetchCancel: cancelHoverPrefetch,
     onToggleGroup: handleToggleGroup,
