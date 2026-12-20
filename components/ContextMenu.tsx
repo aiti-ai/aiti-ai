@@ -124,13 +124,33 @@ export interface ContextMenuTriggerTarget {
   opts: ContextMenuOpenOptions;
 }
 
+export interface ContextMenuTriggerOptions {
+  /**
+   * Whether a touch/pen long press opens the menu (default true). Off leaves
+   * that gesture to the browser (a phone's native text selection); mouse
+   * right-click and the keyboard still open the menu.
+   */
+  touchLongPress?: boolean;
+}
+
+/**
+ * Whether a contextmenu event came from a touch long press rather than a mouse
+ * right-click or the keyboard. Chrome says so on sourceCapabilities; elsewhere
+ * the pointer type of the press in flight is the fallback.
+ */
+export function isTouchContextMenu(event: MouseEvent, pressPointerType: string | null): boolean {
+  const source = (event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
+  if (source && typeof source.firesTouchEvents === "boolean") return source.firesTouchEvents;
+  return pressPointerType !== null && pressPointerType !== "mouse";
+}
+
 /**
  * The trigger props for an element: mouse right-click, the keyboard's
  * Shift+F10 / context-menu key (a contextmenu event at 0,0) and a 500 ms touch
  * long press all open the same menu. `build` runs at trigger time, so it reads
  * the render's current state; null leaves the browser's own menu alone.
  */
-export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => ContextMenuTriggerTarget | null): {
+export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => ContextMenuTriggerTarget | null, options: ContextMenuTriggerOptions = {}): {
   onContextMenu(event: ReactMouseEvent<HTMLElement>): void;
   onPointerDown(event: ReactPointerEvent<HTMLElement>): void;
   onPointerMove(event: ReactPointerEvent<HTMLElement>): void;
@@ -141,6 +161,11 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
   buildRef.current = build;
   const openRef = useRef(open);
   openRef.current = open;
+  const touchLongPressRef = useRef(options.touchLongPress ?? true);
+  touchLongPressRef.current = options.touchLongPress ?? true;
+  // Pointer type of the press in flight: a touch long press also fires contextmenu,
+  // which must not open the menu when the long press is left to the browser.
+  const lastPointerType = useRef<string | null>(null);
   const pressRef = useRef<{ x: number; y: number; element: HTMLElement; removeScroll: () => void } | null>(null);
 
   const press = useRef(createLongPress({
@@ -163,7 +188,16 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
     pressRef.current = null;
   }, []);
 
+  // pointerup ends the press for good. pointercancel can be the browser taking the
+  // gesture over for text selection (the contextmenu then follows), so it keeps the
+  // pointer type for that one decision; the next pointerdown replaces it.
+  const onPointerUp = useCallback(() => {
+    lastPointerType.current = null;
+    cancelPress();
+  }, [cancelPress]);
+
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+    if (!touchLongPressRef.current && isTouchContextMenu(event.nativeEvent, lastPointerType.current)) return;
     const target = buildRef.current();
     if (!target) return;
     event.preventDefault();
@@ -172,7 +206,9 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
   }, []);
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    lastPointerType.current = event.pointerType;
     if (event.pointerType === "mouse" || event.button !== 0) return;
+    if (!touchLongPressRef.current) return;
     if (isTextEntryTarget(event.target as HTMLElement) || hasTextSelection()) return;
     const element = event.currentTarget;
     const doc = element.ownerDocument;
@@ -194,7 +230,7 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
     onContextMenu,
     onPointerDown,
     onPointerMove,
-    onPointerUp: cancelPress,
+    onPointerUp,
     onPointerCancel: cancelPress,
-  }), [onContextMenu, onPointerDown, onPointerMove, cancelPress]);
+  }), [onContextMenu, onPointerDown, onPointerMove, onPointerUp, cancelPress]);
 }

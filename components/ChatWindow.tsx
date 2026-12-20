@@ -1039,7 +1039,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (items.length === 0) return null;
     return { items, opts: { ariaLabel: t("ctx.aria.message"), surface: "message", element } };
   }, [t, chatInputRef, sessionIdRef, session?.id, onAskInNewChat, isNew, sessionCap, forkFromMessage, runColdAction, handleFork]);
-  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu);
+  // On a phone the long press belongs to the browser: it starts text selection there,
+  // and a menu popping up on top of it blocks the selection handles. Mouse right-click
+  // and the keyboard still open the menu.
+  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu, { touchLongPress: !isMobile });
 
   // Send: with a pending marker, rewind the session first (the point where it actually
   // takes effect), then send the edited message.

@@ -9,7 +9,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { ContextMenu } = await jiti.import("./ContextMenu.tsx");
+const { ContextMenu, isTouchContextMenu } = await jiti.import("./ContextMenu.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const source = await readFile(new URL("./ContextMenu.tsx", import.meta.url), "utf8");
 const h = React.createElement;
@@ -48,4 +48,21 @@ test("the trigger covers mouse right-click, keyboard and touch long press", () =
   assert.match(source, /createLongPress\(\{/);
   assert.match(source, /swallowNextClick\(current\.element\.ownerDocument, current\.element\)/);
   assert.match(source, /doc\.addEventListener\("scroll", onScroll, true\)/);
+});
+
+test("touch long press can be left to the browser's own text selection", () => {
+  assert.match(source, /touchLongPress\?: boolean;/);
+  assert.match(source, /if \(!touchLongPressRef\.current\) return;/);
+  // The contextmenu a touch long press fires is ignored too, or the menu would pop
+  // anyway on Android.
+  assert.match(source, /if \(!touchLongPressRef\.current && isTouchContextMenu\(event\.nativeEvent, lastPointerType\.current\)\) return;/);
+});
+
+test("isTouchContextMenu tells a touch long press from a right-click or the keyboard", () => {
+  assert.equal(isTouchContextMenu({ sourceCapabilities: { firesTouchEvents: true } }, "mouse"), true);
+  assert.equal(isTouchContextMenu({ sourceCapabilities: { firesTouchEvents: false } }, "touch"), false);
+  assert.equal(isTouchContextMenu({}, "touch"), true);
+  assert.equal(isTouchContextMenu({}, "pen"), true);
+  assert.equal(isTouchContextMenu({}, "mouse"), false);
+  assert.equal(isTouchContextMenu({}, null), false);
 });
