@@ -10,6 +10,11 @@ import assert from "node:assert/strict";
 /** Closes the file panel if an earlier check left it open: a phone shows it full-screen
  *  over the chat, where the composer and the Settings button are then out of reach. */
 export async function closeFilePanel(page) {
+  const panel = page.locator("#file-panel");
+  // The panel stays mounted when closed (width 0, header clipped): its hide button is
+  // still "visible" to the DOM then, and clicking it would just time out.
+  const width = await panel.evaluate((element) => element.getBoundingClientRect().width).catch(() => 0);
+  if (width <= 0) return;
   const hide = page.getByRole("button", { name: "Hide file panel", exact: true });
   if (await hide.isVisible().catch(() => false)) await hide.click();
 }

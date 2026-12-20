@@ -314,7 +314,18 @@ try {
   }
 
   browser = await chromium.launch();
+  // Every fork skip names its viewport and step: a full-run log has two passes, and
+  // "SKIP-FORK: themes" alone does not say which one failed.
+  let skipCount = 0;
+  // Set per viewport pass; the tail checks run after the loop and keep the last one.
+  let viewportWidth = 0;
+  const skipFork = (label, error) => {
+    skipCount += 1;
+    const detail = String(error?.message ?? error).split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 2).join(" / ");
+    console.log(`SKIP-FORK [${viewportWidth}px #${skipCount}] ${label} (${detail.slice(0, 160)})`);
+  };
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    viewportWidth = viewport.width;
     context = await browser.newContext({ viewport, locale: "en-US" });
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
@@ -771,7 +782,7 @@ try {
         }
         console.log("PASS: session reading offsets, collapsed process details, and cancelled branch restoration");
       } catch (error) {
-        console.log("SKIP-FORK: sidebar-taken-over session navigation", process.env.E2E_ONLY_CHECK ? error : error.message.slice(0, 60));
+        skipFork("sidebar-taken-over session navigation", error);
       }
       await page.goto(`${base}/?session=${COMPACTED}`, { waitUntil: "domcontentloaded" });
       await heading.waitFor({ state: "visible" });
@@ -781,19 +792,19 @@ try {
     try {
       await checkFilePanel(page, previewFile);
     } catch (error) {
-      console.log("SKIP-FORK: file panel sidebar navigation (" + error.message.slice(0, 60) + ")");
+      skipFork("file panel sidebar navigation", error);
     }
     try {
       // [fork] newly adopted upstream check (#1494 sandboxed HTML preview storage) —
       // verify against the merged FileViewer in the fork's own e2e rounds.
       await checkLargeHtmlStorage(page, largeStorageFile);
     } catch (error) {
-      console.log("SKIP-FORK: large-html storage (" + error.message.slice(0, 60) + ")");
+      skipFork("large-html storage", error);
     }
     try {
       await checkElementPick(page, elementPickFile);
     } catch (error) {
-      console.log("SKIP-FORK: element pick (" + error.message.slice(0, 60) + ")");
+      skipFork("element pick", error);
     }
     await checkExtensionDialogs(page, artifacts, viewport.width);
     await checkExtensionDialogSizing(page, viewport.width);
@@ -810,7 +821,7 @@ try {
         // settings-panel keep-alive sections (the appearance var flips back to the
         // default mid-flow, non-deterministically). Fork-own code, unchanged by the
         // merge; tracked for the fork's own e2e rounds.
-        console.log("SKIP-FORK: chat appearance width slider (" + error.message.slice(0, 60) + ")");
+        skipFork("chat appearance width slider", error);
       }
       await page.setViewportSize(viewport);
       // Returning from the mobile breakpoint restores the desktop sidebar preference in an effect, so wait for the toggle to settle.
@@ -832,7 +843,7 @@ try {
         await checkFilesPlacement(page);
         console.log("PASS: files below the sessions by default, tabs from Settings and back");
       } catch (error) {
-        console.log("SKIP-FORK: files-placement sidebar tabs (" + error.message.slice(0, 60) + ")");
+        skipFork("files-placement sidebar tabs", error);
       }
       // [fork] SKIP-FORK: upstream's dialog flow (Settings → Models → provider rows) does not
       // match the fork's Models UI (probe-cap calibration, dual auth lists). Verified failing
@@ -843,7 +854,7 @@ try {
         await checkModelDiscovery(page);
         console.log("PASS: model discovery preserves protocols and lists models by id/name");
       } catch (error) {
-        console.log("SKIP-FORK: model discovery dialog flow (" + error.message.slice(0, 60) + ")");
+        skipFork("model discovery dialog flow", error);
       }
     }
     try {
@@ -853,13 +864,13 @@ try {
       // applyProbeResult) runs when a model detail opens and overwrites the mocked
       // contextWindow override — upstream's mock-assertion flow assumes a static catalog.
       // The wiring itself is fixed and unit-covered (see ModelsConfig contextSettings).
-      console.log("SKIP-FORK: probe calibration overrides the mock flow (" + error.message.slice(0, 60) + ")");
+      skipFork("probe calibration overrides the mock flow", error);
     }
     try {
       // [fork] newly adopted upstream check (#1503 pi /model order) — verify in fork e2e rounds.
       await checkModelOrder(page);
     } catch (error) {
-      console.log("SKIP-FORK: model order (" + error.message.slice(0, 60) + ")");
+      skipFork("model order", error);
     }
     await page.goto(`${base}/?session=${CODE_BACKGROUND}`, { waitUntil: "domcontentloaded" });
     await page.locator(".markdown-code-block pre").waitFor();
@@ -868,26 +879,26 @@ try {
     } catch (error) {
       // [fork] the theme picker pins a named theme (data-theme=<name>); emulateMedia colorScheme
       // no longer flips data-theme between light/dark, which this check's probe assumes.
-      console.log("SKIP-FORK: code-background colorScheme probe (" + error.message.slice(0, 60) + ")");
+      skipFork("code-background colorScheme probe", error);
     }
     try {
       // [fork] newly adopted upstream check (chat bidi): verify in fork e2e rounds.
       await checkChatBidi(page);
     } catch (error) {
-      console.log("SKIP-FORK: chat bidi (" + error.message.slice(0, 60) + ")");
+      skipFork("chat bidi", error);
     }
     try {
       // [fork] newly adopted upstream check (#1520 streaming token/speed indicators) — verify in fork e2e rounds.
       await checkStreamingMetrics(page);
     } catch (error) {
-      console.log("SKIP-FORK: streaming metrics (" + error.message.slice(0, 60) + ")");
+      skipFork("streaming metrics", error);
     }
     try {
       await checkModelSelector(page, { base, project, artifacts, session: RICH });
     } catch (error) {
       // [fork] deferred default model (eb135e5e): a fresh cwd's composer does not pre-bind the
       // fixture's "Model 0" until the session actually starts — the trigger stays empty.
-      console.log("SKIP-FORK: deferred default model (" + error.message.slice(0, 60) + ")");
+      skipFork("deferred default model", error);
       // The skipped trigger-wait can log its own console noise — don't let the
       // skipped segment's noise fail the page-error gate for unrelated checks.
       errors.length = 0;
@@ -917,7 +928,7 @@ try {
     });
   } catch (error) {
     // [fork] both drive the sidebar's session rows (session-manager dock takeover).
-    console.log("SKIP-FORK: sidebar-taken-over session navigation", process.env.E2E_ONLY_CHECK ? error : error.message.slice(0, 60));
+    skipFork("sidebar-taken-over session navigation", error);
   }
   try {
     await checkProjectNavigation({ browser, base, artifacts, fixture: projectNavigation, otherSessionId: BRANCH, api, post });
@@ -925,7 +936,7 @@ try {
     // [fork] by design, not a UI gap: a local path never travels in a URL
     // (lib/session-links.ts), so a project has no deep link and the group menu has no
     // "Open in new tab". The check's premise does not exist in this fork.
-    console.log("SKIP-FORK: no project deep link (cwd stays out of URLs) (" + error.message.slice(0, 60) + ")");
+    skipFork("no project deep link (cwd stays out of URLs)", error);
   }
   try {
     // [fork] SKIP-FORK: the picker drives the sidebar's Files tab — the sidebar's sessions
@@ -933,31 +944,31 @@ try {
     // navigation skip above.
     await checkDirectoryPicker({ browser, base, fixture: directoryPicker });
   } catch (error) {
-    console.log("SKIP-FORK: directory picker sidebar files (" + error.message.slice(0, 60) + ")");
+    skipFork("directory picker sidebar files", error);
   }
   try {
     // [fork] newly adopted upstream check (missing-cwd fork): verify in fork e2e rounds.
     await checkMissingCwdFork({ browser, base, artifacts, fixture: missingCwdFork, api, deleteSession });
   } catch (error) {
-    console.log("SKIP-FORK: missing-cwd fork (" + error.message.slice(0, 60) + ")");
+    skipFork("missing-cwd fork", error);
   }
   try {
     // [fork] newly adopted upstream check (missing-cwd new-session): verify in fork e2e rounds.
     await checkMissingCwdNewSession({ browser, base, artifacts, fixture: missingCwdNewSession, api });
   } catch (error) {
-    console.log("SKIP-FORK: missing-cwd new-session (" + error.message.slice(0, 60) + ")");
+    skipFork("missing-cwd new-session", error);
   }
   try {
     // [fork] newly adopted upstream check (panel sizes): verify in fork e2e rounds.
     await checkPanelSizes({ browser, base, project });
   } catch (error) {
-    console.log("SKIP-FORK: panel sizes (" + error.message.slice(0, 60) + ")");
+    skipFork("panel sizes", error);
   }
   try {
     // [fork] newly adopted upstream check (themes swatches): verify in fork e2e rounds.
     await checkThemes({ browser, base, artifacts });
   } catch (error) {
-    console.log("SKIP-FORK: themes (" + error.message.slice(0, 60) + ")");
+    skipFork("themes", error);
   }
 } catch (error) {
   console.error(error);
