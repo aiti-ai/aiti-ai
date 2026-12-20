@@ -143,7 +143,7 @@ export default function register(ctx: Record<string, any>) {
     ctx.registerItems?.("composerTools", [{
       id: "commit-workitems",
       render: ComposerRuleButton,
-      meta: { label: "#", title: t("ch.rule.buttonTitle", { count: 0 }) },
+      meta: { label: "i18n:ch.rule.buttonLabel", title: t("ch.rule.buttonTitle", { count: 0 }) },
     }]);
   } catch { /* old host */ }
   try {
