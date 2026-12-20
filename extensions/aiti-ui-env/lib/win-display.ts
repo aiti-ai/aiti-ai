@@ -1418,3 +1418,14 @@ export async function winVncPortsState(cacheDir: string): Promise<{
     patched: findPatchedTvnServer(cacheDir),
   };
 }
+
+/** Auto-sync entry for read paths (/monitors, VNC start): applies only when the
+ *  layout signature or the mapping changed, and at most once per 15 s so a
+ *  repeatedly failing server (foreign instance) cannot make every refresh pay
+ *  for a spawn attempt. Returns null when throttled. */
+export async function winAutoSyncVncPorts(cacheDir: string): Promise<VncPortsApply | null> {
+  const stamp = path.join(cacheDir, "win-vnc-autosync");
+  try { if (Date.now() - fs.statSync(stamp).mtimeMs < 15000) return null; } catch { /* no stamp yet */ }
+  try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(stamp, String(Date.now())); } catch { /* best effort */ }
+  return winApplyVncPorts(cacheDir);
+}

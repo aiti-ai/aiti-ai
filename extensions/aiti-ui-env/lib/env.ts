@@ -2644,6 +2644,9 @@ export async function vncCreate(id: string | undefined, displayNum = envDisplayN
         // server, many endpoints) -- the Windows equivalent of one x11vnc per
         // Xvfb screen. The patched app-mode server managed by win-display.ts
         // owns that mapping; the console service stays on 5900.
+        // Sync first when the layout changed: the mapping then reflects the
+        // live monitor rectangles (a no-op costs one enumeration).
+        await winDisplay.winAutoSyncVncPorts(cachePath()).catch(() => null);
         const map = winDisplay.loadVncPortMap(cachePath());
         const entry = map.find((x) => x.index === displayNum);
         if (entry) {

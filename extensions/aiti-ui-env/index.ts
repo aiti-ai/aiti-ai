@@ -1218,6 +1218,7 @@ export default {
         const body = req.method === "POST" ? await parseBody(req) : {};
         const act = String(body.action || "list");
         if (act === "list") {
+          if (env.IS_WIN) await winDisplay.winAutoSyncVncPorts(cache).catch(() => null);
           const ports = env.IS_WIN ? await winDisplay.winVncPortsState(cache).catch(() => null) : null;
           return json({
             ok: true,
