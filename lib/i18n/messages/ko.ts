@@ -663,6 +663,7 @@ export const koLocale: LocalePlugin = {
     "viewer.missingPath": "Missing file path. Usage: /viewer?path=<absolute path>&kind=file|folder&cwd=<working dir>",
     "workspace.project": "프로젝트",
     "files.copyPath": "절대 경로 복사",
+    "files.pickElement": "요소 선택",
     "files.copiedPath": "경로가 복사되었습니다",
     "files.hidePanel": "파일 패널 숨기기",
     "files.detachHint": "Double-click to detach into a window",

@@ -657,6 +657,7 @@ export const zhCNLocale: LocalePlugin = {
     "viewer.missingPath": "缺少文件路径。用法：/viewer?path=<绝对路径>&kind=file|folder&cwd=<工作目录>",
     "workspace.project": "项目",
     "files.copyPath": "复制绝对路径",
+    "files.pickElement": "点选元素",
     "files.copiedPath": "已复制路径",
     "files.hidePanel": "隐藏文件面板",
     "files.detachHint": "双击拆出为窗口",

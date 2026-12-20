@@ -665,6 +665,7 @@ export const enMessages = {
   "viewer.missingPath": "Missing file path. Usage: /viewer?path=<absolute path>&kind=file|folder&cwd=<working dir>",
   "workspace.project": "Project",
   "files.copyPath": "Copy absolute path",
+  "files.pickElement": "Pick an element",
   "files.copiedPath": "Copied path",
   "files.hidePanel": "Hide file panel",
   "files.detachHint": "Double-click to detach into a window",

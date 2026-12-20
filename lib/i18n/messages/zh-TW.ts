@@ -618,6 +618,7 @@ export const zhTWLocale: LocalePlugin = {
     "viewer.missingPath": "缺少檔案路徑。用法：/viewer?path=<絕對路徑>&kind=file|folder&cwd=<工作目錄>",
     "workspace.project": "專案",
     "files.copyPath": "複製絕對路徑",
+    "files.pickElement": "點選元素",
     "files.copiedPath": "已複製路徑",
     "files.hidePanel": "隱藏檔案面板",
     "files.detachHint": "雙擊拆出為視窗",

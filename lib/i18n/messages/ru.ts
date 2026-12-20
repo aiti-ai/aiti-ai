@@ -525,6 +525,7 @@ export const ruLocale: LocalePlugin = {
     "workspace.addModels": "Откройте «Настройки» внизу, затем выберите «Модели».",
     "workspace.project": "Проект",
     "files.copyPath": "Копировать абсолютный путь",
+    "files.pickElement": "Выбрать элемент",
     "files.copiedPath": "Путь скопирован",
     "files.hidePanel": "Скрыть панель файлов",
     "files.expandPanel": "Развернуть панель файлов",

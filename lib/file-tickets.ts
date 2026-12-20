@@ -14,7 +14,7 @@ import { resolveMediaUrl } from "@/lib/demo-seam";
 // log the path is exposed forever; short tickets expire, and an EventSource reconnect
 // simply exchanges for a fresh one.
 
-export type FileGetType = "list" | "read" | "meta" | "preview" | "download";
+export type FileGetType = "list" | "read" | "meta" | "preview" | "download" | "html-preview";
 export type FileTicketType = "read" | "download" | "preview" | "watch" | "list" | "meta";
 
 /** Exchanges for a short-lived ticket (reusable within its TTL). Revision ref/gitDir ride the POST body and are stored in the ticket payload (same channel as path — never in a URL/access log). Throws on failure. */

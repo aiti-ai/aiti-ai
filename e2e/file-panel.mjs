@@ -91,7 +91,15 @@ export async function checkFilePanel(page, filePath) {
   const storedWidths = () => page.evaluate(() => [
     localStorage.getItem("pi-sidebar-width"), localStorage.getItem("pi-right-panel-width"),
   ]);
-  const toggle = panel.getByRole("button", { name: "Expand file panel", exact: true });
+  // [fork] the expand button is tri-state (dock → wide → full → dock): the first press folds
+  // the sidebar into the panel, the second takes the whole window. Its label changes with the
+  // step, so it is found by its class, and "expanded" means it reached the full window.
+  const toggle = panel.locator("button.file-panel-expand-button");
+  const restore = panel.getByRole("button", { name: "Restore file panel width", exact: true });
+  const expandToFull = async () => {
+    await toggle.click();
+    if (Math.round(await width()) !== page.viewportSize().width) await toggle.click();
+  };
   if (page.viewportSize().width <= 640) {
     assert.equal(await toggle.isVisible(), false, "Mobile already uses full width");
   } else {
@@ -105,16 +113,16 @@ export async function checkFilePanel(page, filePath) {
     for (let i = 0; i < 2; i++) {
       await sessionInfo.click();
       await sessionPopover.waitFor();
-      await toggle.click();
+      await expandToFull();
       assert.equal(await sessionPopover.count(), 0, "Full-width mode dismisses inert top-bar menus");
-      assert.equal(await panel.getByRole("button", { name: "Restore file panel width", exact: true }).getAttribute("aria-pressed"), "true");
+      assert.equal(await restore.getAttribute("aria-pressed"), "true");
       assert.equal(Math.round(await width()), page.viewportSize().width);
       assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), true);
       assert.equal(await frame.evaluate(() => window.previewInstance), instance);
       assert.equal(await frame.evaluate(() => scrollY), 120);
       assert.equal(await frame.locator("#notes").inputValue(), "Keep this note");
       assert.equal(await frame.locator("#filter").inputValue(), "Pending");
-      await panel.getByRole("button", { name: "Restore file panel width", exact: true }).press("Enter");
+      await restore.press("Enter");
       assert.equal(await width(), originalWidth);
       assert.deepEqual(await storedWidths(), originalStored);
       assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), false);
