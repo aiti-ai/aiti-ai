@@ -137,13 +137,17 @@ this file (gear in the dock toolbar).
 
 ## Safety
 
-The rewrite is conservative: commands with heredocs, process substitution,
+The rewrite is conservative: commands with process substitution,
 `|&` pipelines, a filter as the pipeline head, assignment-prefixed or
 path-qualified filter stages, and anything unbash reports errors for are left
-untouched (they are still indexed; `wrapped === command` marks them). Command
-substitution and backticks are supported: unbash reports absolute positions,
-so the tee lands at the right offset inside `$(...)` / backticks. Output can
-contain secrets; the store is readable by the local user only.
+untouched (they are still indexed; `wrapped === command` marks them). Heredocs
+are supported: a tee is inserted only when its position is outside the heredoc
+stream (before the first body or after the last closing delimiter), so a filter
+running after `EOF` is captured while an insertion that would land in the
+heredoc content is skipped. Command substitution and backticks are supported:
+unbash reports absolute positions, so the tee lands at the right offset inside
+`$(...)` / backticks. Output can contain secrets; the store is readable by the
+local user only.
 
 ## Known capture gaps
 

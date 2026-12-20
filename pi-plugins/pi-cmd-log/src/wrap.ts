@@ -6,10 +6,12 @@
  * The rewrite is conservative by design: it either produces a command with
  * identical semantics (tee only copies the stream) or leaves the command
  * untouched. Only one tee is inserted per pipeline: a second filter's input is
- * a subset of the first tee's capture. Skipped forms: heredocs, process
- * substitution, `|&` pipelines, a pipeline whose head is itself a filter (no
- * upstream stream to capture), and filter stages carrying an assignment or
- * redirect prefix (a tee inserted there would steal the prefix). Command
+ * a subset of the first tee's capture. Skipped forms: process substitution,
+ * `|&` pipelines, a pipeline whose head is itself a filter (no upstream stream
+ * to capture), filter stages carrying an assignment or redirect prefix (a tee
+ * inserted there would steal the prefix), and any insertion that would land
+ * inside a heredoc stream (its body or closing delimiter line) -- a heredoc
+ * elsewhere in the command no longer blocks a tee outside it. Command
  * substitution / backticks are supported: unbash reports absolute positions
  * for the nested pipeline, so the insertion lands at the right offset.
  *
@@ -47,7 +49,7 @@ interface Insertion {
 }
 
 /** Node types whose presence anywhere in the command disables the rewrite. */
-const UNSAFE_TYPES = new Set(["HereDoc", "ProcessSubstitution"]);
+const UNSAFE_TYPES = new Set(["ProcessSubstitution"]);
 
 function walk(node: unknown, visit: (n: any) => void, seen = new WeakSet<object>()): void {
   if (!node || typeof node !== "object") return;
@@ -74,6 +76,29 @@ function walk(node: unknown, visit: (n: any) => void, seen = new WeakSet<object>
       if (value && typeof value === "object") walk(value, visit, seen);
     }
   }
+}
+
+/**
+ * Span of the heredoc stream: from the first here-document body to the end of
+ * the last closing delimiter. Text inserted inside it is consumed as heredoc
+ * content (or appended to a delimiter line) instead of running as shell code,
+ * so an insertion there skips the rewrite. Deliberately one span across every
+ * heredoc: with several heredocs in one command a tee between two of them can
+ * be lost, which is the conservative side. null when there is no heredoc.
+ */
+function heredocSpan(ast: any): { start: number; end: number } | null {
+  let start = Number.POSITIVE_INFINITY;
+  let end = Number.NEGATIVE_INFINITY;
+  walk(ast, (n) => {
+    if (n.type !== "HereDoc") return;
+    const bodyPos = typeof n.body?.pos === "number" ? n.body.pos : undefined;
+    if (bodyPos === undefined) return;
+    const bodyEnd = typeof n.body?.end === "number" ? n.body.end : bodyPos;
+    const closingEnd = typeof n.closing?.end === "number" ? n.closing.end : bodyEnd;
+    start = Math.min(start, bodyPos);
+    end = Math.max(end, closingEnd);
+  });
+  return start === Number.POSITIVE_INFINITY ? null : { start, end };
 }
 
 function commandName(cmd: any): string | undefined {
@@ -156,6 +181,9 @@ export function wrapCommand(
     }
   }
   if (!insertions.length) return null;
+  // An insertion inside the heredoc stream would become heredoc content: skip.
+  const heredoc = heredocSpan(ast);
+  if (heredoc && insertions.some((ins) => ins.pos >= heredoc.start && ins.pos <= heredoc.end)) return null;
 
   insertions.sort((a, b) => b.pos - a.pos);
   let wrapped = command;

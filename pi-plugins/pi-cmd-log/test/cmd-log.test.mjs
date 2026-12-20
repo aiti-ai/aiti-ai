@@ -75,10 +75,34 @@ test("wrap: command substitution and backticks are rewritten at absolute positio
   assert.equal(wrapped("echo $(echo $(seq 1 9 | tail -1))"), "echo $(echo $(seq 1 9 | tee '/logs/0.log' | tail -1))");
 });
 
-test("wrap: process substitution, heredoc and |& still skip the whole rewrite", () => {
+test("wrap: process substitution and |& still skip the whole rewrite", () => {
   assert.equal(wrapped("cat <(foo) | tail -2"), null);
-  assert.equal(wrapped("cat <<EOF | tail -1\nhi\nEOF"), null);
   assert.equal(wrapped("cat x |& tail -1"), null);
+});
+
+test("wrap: a heredoc does not block a tee that lands outside it", () => {
+  // The filter is on the command line, before the body: ordinary code.
+  assert.equal(wrapped("cat <<EOF | tail -1\nhi\nEOF"), "cat <<EOF | tee '/logs/0.log' | tail -1\nhi\nEOF");
+  // The filter runs after the closing delimiter.
+  assert.equal(wrapped("cat <<EOF\nhi\nEOF\nseq 1 9 | head -2"), "cat <<EOF\nhi\nEOF\nseq 1 9 | tee '/logs/0.log' | head -2");
+  // A pipeline continued across the body keeps its tee after the delimiter.
+  assert.equal(wrapped("cat <<EOF |\nhi\nEOF\nwc -c"), "cat <<EOF |\nhi\nEOF\ntee '/logs/0.log' | wc -c");
+  // A quoted delimiter and a body full of shell-looking text: the body stays data.
+  assert.equal(
+    wrapped("python3 - <<'EOF'\ncat x | tail -1\nEOF\ndocker logs app | grep total"),
+    "python3 - <<'EOF'\ncat x | tail -1\nEOF\ndocker logs app | tee '/logs/0.log' | grep total",
+  );
+});
+
+test("wrap: heredoc variants keep the tee outside the stream", () => {
+  // <<- strips leading tabs; the tee still goes on the command line.
+  assert.equal(wrapped("cat <<-EOF | tail -1\n\tone\n\tEOF"), "cat <<-EOF | tee '/logs/0.log' | tail -1\n\tone\n\tEOF");
+  // Several heredocs on one command line: one tee, before the first filter.
+  assert.equal(wrapped("cat <<A <<B | tail -1\nxa\nA\nxb\nB"), "cat <<A <<B | tee '/logs/0.log' | tail -1\nxa\nA\nxb\nB");
+  // Inside command substitution: unbash's absolute positions still land right.
+  assert.equal(wrapped("echo $(cat <<EOF | tail -1\nx\nEOF\n)"), "echo $(cat <<EOF | tee '/logs/0.log' | tail -1\nx\nEOF\n)");
+  // Conservative across several heredocs: a tee between two of them is skipped.
+  assert.equal(wrapped("cat <<A\nxa\nA\nseq 3 | tail -1\ncat <<B\nxb\nB"), null);
 });
 
 test("wrap: the tee stage comes from the factory (bounded tee)", () => {
