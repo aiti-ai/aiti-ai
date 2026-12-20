@@ -350,6 +350,8 @@ const S: Record<string, any> = {
   winBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6, padding: "6px 10px 10px", overflow: "hidden" },
   winHeader: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 0, fontSize: 12 },
   winPre: { flex: 1, minHeight: 0, margin: 0, overflow: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", background: "var(--bg-code, rgba(128,128,128,0.08))", padding: 8, borderRadius: 6, fontSize: 12, fontFamily: "var(--font-mono, monospace)" },
+  jumpWrap: { position: "absolute", right: 10, bottom: 10, display: "flex", gap: 6, alignItems: "center" },
+  jumpBtn: { background: "color-mix(in srgb, var(--bg-panel, #1e1e1e) 82%, transparent)", color: "inherit", border: "1px solid var(--border, rgba(128,128,128,0.3))", borderRadius: 999, padding: "3px 10px", fontSize: 11, cursor: "pointer", fontFamily: "inherit", backdropFilter: "blur(4px)", boxShadow: "0 2px 8px rgba(0,0,0,0.25)" },
   settingsCard: { border: "1px solid var(--border, rgba(128,128,128,0.25))", borderRadius: 8, padding: 8, display: "flex", flexDirection: "column", gap: 6, background: "var(--bg-hover, rgba(128,128,128,0.06))" },
   captureGroup: { fontSize: 10.5, fontWeight: 700, opacity: 0.7, marginTop: 2 },
   captureList: { display: "flex", flexWrap: "wrap", gap: 4 },
@@ -1223,8 +1225,10 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const [tabs, setTabs] = useState<{ path: string; bytes: number; source?: string }[]>([]);
+  const [paused, setPaused] = useState(false);
   const preRef = useRef<HTMLPreElement | null>(null);
   const ref = useRef({ head: 0, total: 0, busy: false, source: "", seq: 0, mode: "live" as "archive" | "live" });
+  const pausedRef = useRef(false); // jumped to the head window: live frames ignored until "last"
   const filesRef = useRef<LogFile[]>([]);
   const offsetsRef = useRef(new Map<string, number>());
   const activeRef = useRef(0);
@@ -1471,6 +1475,43 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
       .finally(() => { st.busy = false; });
   };
 
+  /** Jump to the very first bytes: show the head window and pause following. */
+  const jumpFirst = () => {
+    const st = ref.current;
+    const pre = preRef.current;
+    if (st.head <= 0) { if (pre) pre.scrollTop = 0; return; }
+    if (st.busy) return;
+    st.busy = true;
+    const seq = ++st.seq;
+    pausedRef.current = true;
+    setPaused(true);
+    const fetcher = st.mode === "archive" ? getArchive(0, FOLLOW_WINDOW_BYTES) : getLive(0, FOLLOW_WINDOW_BYTES);
+    fetcher.then((d) => {
+      if (seq !== st.seq) return;
+      st.head = 0;
+      initFrom(d);
+      setError(null);
+      const p = preRef.current;
+      if (p) p.scrollTop = 0;
+    })
+      .catch((e) => {
+        if (seq !== st.seq) return;
+        // The jump failed: stay where we are and resume following.
+        pausedRef.current = false;
+        setPaused(false);
+        setError(String((e && e.message) || e));
+      })
+      .finally(() => { st.busy = false; });
+  };
+  /** Jump to the newest bytes: reload the tail window and resume following. */
+  const jumpLast = () => {
+    pausedRef.current = false;
+    setPaused(false);
+    loadTail();
+    const pre = preRef.current;
+    if (pre) pre.scrollTop = pre.scrollHeight;
+  };
+
   useEffect(() => {
     loadTail();
     // Ask this extension's own server to pump increments: it runs in the
@@ -1490,10 +1531,11 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
         if (f.evt === "fulllog-end") {
           // The server saw the command finish: settle and switch to the archive.
           setEnded(true);
-          if (!st.busy) loadTail();
+          if (!st.busy && !pausedRef.current) loadTail();
           return;
         }
         if (st.mode === "archive") return; // finished entry — static content
+        if (pausedRef.current) return; // head window shown: live frames are ignored until "last" re-syncs
         if (f.evt === "fulllog") {
           const path = String(f.path ?? "");
           const offset = typeof f.offset === "number" ? f.offset : 0;
@@ -1525,7 +1567,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           syncTabs();
         } else if (f.evt === "exit") {
           setEnded(true);
-          if (!st.busy) loadTail(); // switch to the archive copy after exit
+          if (!st.busy && !pausedRef.current) loadTail(); // switch to the archive copy after exit
         }
       }, [topic]);
       off = () => { try { s.off?.(); } catch { /* already gone */ } };
@@ -1585,9 +1627,11 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
         {meta ? <span style={S.dim}>{fmtBytes(meta.total || 0)}</span> : null}
         {ended
           ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.ended")}</span>
-          : meta?.source === "memory"
-            ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.noFollow", "no disk log to follow")}</span>
-            : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
+          : paused
+            ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.paused")}</span>
+            : meta?.source === "memory"
+              ? <span style={{ color: "var(--text-muted)" }}>{tr("cl.full.noFollow", "no disk log to follow")}</span>
+              : <span style={{ color: "var(--green, #46a758)" }}>{tr("cl.full.following")}</span>}
         <div style={{ flex: 1 }} />
         {st.head > 0
           ? <button className="cmdlog-btn" style={S.btn} onClick={() => {
@@ -1654,7 +1698,15 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           <span style={S.dim}>{fmtBytes(activeTab.bytes)}</span>
         </div>
       ) : null}
-      <pre ref={preRef} style={S.winPre} onClick={onPreClick} />
+      <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex" }}>
+        <pre ref={preRef} style={S.winPre} onClick={onPreClick} />
+        <div style={S.jumpWrap}>
+          <button className="cmdlog-btn" style={S.jumpBtn} onClick={jumpFirst}
+            title={tr("cl.full.firstTip")}>{tr("cl.full.first")}</button>
+          <button className="cmdlog-btn" style={S.jumpBtn} onClick={jumpLast}
+            title={tr("cl.full.lastTip")}>{tr("cl.full.last")}</button>
+        </div>
+      </div>
     </>
   );
 }
