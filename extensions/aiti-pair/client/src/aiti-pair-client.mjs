@@ -32,6 +32,8 @@ function presentOf() {
   } catch (e) { return "unknown"; }
 }
 function presentPair(mode) {
+  // Opening the panel any way (toast/notification click included) consumes the unread badge.
+  if (mode === "open" && alerts) alerts.clearUnread();
   const api = floatApi();
   if (!api) return; // no aiti-float: always floating; state-machine calls are all no-ops
   if (mode === "open") migrateDockPref(); // a pref left over from the old left-panel dock test routes open to the removed sidebar slot → migrate to the new right-panel slot
