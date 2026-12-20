@@ -745,10 +745,9 @@ try {
         const answerHeading = page.getByRole("heading", { name: "E2E reading position", exact: true });
         const answerOffset = await positionForReading(answerHeading);
         await selectSession(text(0), "e4920");
-        // [fork] messages render with content-visibility:auto (160px estimated placeholders),
-  // so the restored offset carries estimation slack — assert restoration, not pixel parity.
-  // [fork] reading-position restore goes through the session-view cache (turn-anchored);
-  // measured delta vs upstream's exact-row restore: ~700px. Semantic research pending.
+        // [fork] messages render with content-visibility:auto (160px estimated placeholders):
+        // the restore anchors the entry and re-anchors one frame later, so the offset is
+        // compared with a small slack rather than pixel parity.
   const ro = await readingOffset(olderMessage);
   console.error("[diag2] saved:", olderOffset, "restored:", Math.round(ro * 10) / 10, "delta:", Math.round(Math.abs(ro - olderOffset)));
   assert.ok(Math.abs(ro - olderOffset) < 40, "Returning to older history must restore its reading offset");
