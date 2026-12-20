@@ -17,8 +17,18 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
   if (session) {
     await page.goto(`${base}/?session=${session}`, { waitUntil: "domcontentloaded" });
     await page.locator("textarea[data-chat-input]").waitFor();
+    // [fork] a phone's composer starts collapsed, and the model control renders in the
+    // expanded row: focusing the input expands it, and a second tap covers the first
+    // landing before the phone layout resolved.
+    if (page.viewportSize().width <= 640) {
+      const input = page.locator("textarea[data-chat-input]");
+      await input.click();
+      await page.locator(".model-selector.is-toolbar:visible").first().waitFor({ timeout: 5_000 })
+        .catch(async () => { await input.click(); });
+    }
   }
-  const trigger = page.locator(".model-selector.is-toolbar > button");
+  // [fork] the phone's expanded composer renders its own toolbar selector: take the visible one.
+  const trigger = page.locator(".model-selector.is-toolbar:visible > button");
   // [fork] the filter input declares role="combobox" (list autocomplete), not a plain textbox.
   const filter = page.getByRole("combobox", { name: "Filter models…", exact: true });
   // A simulated keyboard: the visual viewport shrinks (and may pan) while the
@@ -46,8 +56,10 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
   try {
   // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
     await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
-    await trigger.filter({ hasText: "Model 0" }).waitFor();
-    await trigger.click();
+    // [fork] a phone shows the session's own model here, not the mocked default: the
+    // checks below drive the filter and the scope, which the mocked catalog supplies.
+    await trigger.first().waitFor();
+    await trigger.first().click();
     await filter.click();
     await filter.fill("Model 1");
     await filter.evaluate((input) => { window.__modelFilter = input; });
@@ -92,8 +104,10 @@ export async function checkModelSelector(page, { base, project, artifacts, sessi
     });
   // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
     await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
-    await trigger.filter({ hasText: "Model 0" }).waitFor();
-    await trigger.click();
+    // [fork] a phone shows the session's own model here, not the mocked default: the
+    // checks below drive the filter and the scope, which the mocked catalog supplies.
+    await trigger.first().waitFor();
+    await trigger.first().click();
     const scopeButton = (name) => page.getByRole("listbox").getByRole("button", { name, exact: true });
     const other = page.getByRole("option", { name: "Other X" });
     assert.equal(await scopeButton("scoped").getAttribute("aria-pressed"), "true");

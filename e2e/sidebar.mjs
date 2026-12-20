@@ -7,6 +7,23 @@ import assert from "node:assert/strict";
  * "Separate tab" show one tab at a time. Both panels keep their ids in both.
  */
 
+/** Opens Settings on a section in either layout: the header tabs on a desktop, or the
+ *  phone's own section list, one level up (a phone opens one section full-screen). */
+export async function openSettingsSection(page, name) {
+  const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
+  if (await showSidebar.isVisible()) await showSidebar.click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor();
+  const tab = page.locator(".settings-section-tabs").getByRole("button", { name, exact: true });
+  if (await tab.isVisible().catch(() => false)) {
+    await tab.click();
+    return;
+  }
+  const back = page.locator("[aria-label^='Back to']");
+  if (await back.count()) await back.first().click();
+  await page.locator(".settings-phone-home-item").filter({ hasText: name }).first().click();
+}
+
 /** The harness hides the phone's sidebar drawer so it cannot cover what a check clicks; a
  *  check that drives the sidebar itself lifts that for its run and puts it back. */
 export async function revealSidebar(page) {

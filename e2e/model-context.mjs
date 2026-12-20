@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { openSettingsSection } from "./sidebar.mjs";
 
 // Keep account credentials and upstream services outside this UI boundary.
 // The route tests separately exercise the real writer and SDK model resolution.
@@ -30,12 +31,7 @@ export async function checkModelContext(page) {
   await page.route(routes[3], (route) => route.fulfill({ json: { providers: [] } }));
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const open = async () => {
-    const sidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
-    if (await sidebar.isVisible()) await sidebar.click();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const section = settings.getByRole("combobox", { name: "Settings", exact: true });
-    if (await section.isVisible()) await section.selectOption("models");
-    else await settings.getByRole("button", { name: "Models", exact: true }).click();
+    await openSettingsSection(page, "Models");
     await settings.locator(".config-sidebar-item").filter({ hasText: "OpenAI Codex" }).click();
   };
   const input = settings.getByRole("textbox", { name: "Context window for GPT-6 Astra", exact: true });
