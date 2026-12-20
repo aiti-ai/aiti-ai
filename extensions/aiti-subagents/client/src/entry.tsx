@@ -14,6 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { __setCtx, apiUrl, createElement, t } from "./host-shim";
 import { SidebarTasksSection } from "./sidebar-tasks";
+import { buildLaunchCommand } from "./launch-command.mjs";
 
 type RunStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | string;
 type FleetRun = {
@@ -86,6 +87,13 @@ let cfgOpen = false;
 const cfgListeners = new Set<() => void>();
 function setCfgOpen(v: boolean) { cfgOpen = v; for (const l of cfgListeners) l(); }
 
+// Launch-subagent dialog: module-level state (opened by the composerTools button, rendered by the dialogs face).
+let launchOpen = false;
+let launchSessionId: string | null = null;
+const launchListeners = new Set<() => void>();
+function setLaunchOpen(v: boolean) { launchOpen = v; for (const l of launchListeners) l(); }
+function openLaunch(sessionId: string) { launchSessionId = sessionId; setLaunchOpen(true); }
+
 // ---- 工具 ----
 function fmtDuration(ms?: number): string {
   if (!ms) return t("进行中");
@@ -150,6 +158,13 @@ const GEAR_PATHS: IconPath[] = [
 ];
 const RefreshIcon = () => iconSvg(REFRESH_PATHS, 13);
 const AgentsIcon = () => iconSvg(GEAR_PATHS, 13);
+const LAUNCH_PATHS: IconPath[] = [
+  ["path", { d: "M12 8V4H8" }],
+  ["rect", { width: 16, height: 12, x: 4, y: 8, rx: 2 }],
+  ["path", { d: "M18 5v3" }], ["path", { d: "M16.5 6.5h3" }],
+  ["path", { d: "M15 13v2" }], ["path", { d: "M9 13v2" }],
+];
+const LaunchIcon = () => iconSvg(LAUNCH_PATHS, 15);
 
 function useFleetOpen(): boolean {
   return usePresent(FLEET_KEY) !== "closed";
@@ -549,6 +564,141 @@ function AgentsDialog() {
           <button title={t("关闭")} onClick={() => setAgentsOpen(false)} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, padding: 2 }}>✕</button>
         </div>
         <AgentsManagerBody />
+      </div>
+    </div>
+  );
+}
+
+// ---- Launch-subagent dialog (human-initiated; runs the /subagent-launch extension command, so the run belongs to the parent AI) ----
+function LaunchSubagentButton(props: { sessionId?: string | null; currentSession?: { id?: string } | null; isMobile?: boolean }) {
+  const sessionId = typeof props.sessionId === "string" ? props.sessionId : (typeof props.currentSession?.id === "string" ? props.currentSession.id : null);
+  if (!sessionId) return null;
+  const title = t("启动子代理（由你发起，父 AI 认领）");
+  return (
+    <button
+      type="button" title={title} aria-label={title} aria-haspopup="dialog"
+      onClick={() => openLaunch(sessionId)}
+      style={{
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: props.isMobile ? 36 : 32, height: props.isMobile ? 36 : 32,
+        background: "none", border: "none", borderRadius: 9,
+        color: "var(--text-muted)", cursor: "pointer", padding: 0,
+      }}
+    >
+      <LaunchIcon />
+    </button>
+  );
+}
+
+function LaunchSubagentDialog() {
+  const [open, setOpen] = useState(launchOpen);
+  useEffect(() => {
+    const l = () => setOpen(launchOpen);
+    launchListeners.add(l);
+    return () => { launchListeners.delete(l); };
+  }, []);
+  const [agents, setAgents] = useState<AgentDef[]>([]);
+  const [agent, setAgent] = useState<string>(() => {
+    try { return localStorage.getItem("pi:subagents:launch-agent") || "scout"; } catch { return "scout"; }
+  });
+  const [task, setTask] = useState("");
+  const [context, setContext] = useState<"fork" | "fresh">(() => {
+    try { return localStorage.getItem("pi:subagents:launch-context") === "fresh" ? "fresh" : "fork"; } catch { return "fork"; }
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    fetch(apiUrl("/api/extensions/aiti-subagents/agents"))
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => setAgents(Array.isArray(d) ? d : []))
+      .catch(() => { });
+  }, [open]);
+
+  if (!open) return null;
+  const sessionId = launchSessionId;
+
+  const launch = async () => {
+    if (!sessionId || busy) return;
+    const text = task.trim();
+    if (!text) { setError(t("请填写任务")); return; }
+    setBusy(true);
+    setError("");
+    try {
+      try {
+        localStorage.setItem("pi:subagents:launch-agent", agent);
+        localStorage.setItem("pi:subagents:launch-context", context);
+      } catch { /* private mode */ }
+      const message = buildLaunchCommand({ agent, task: text, context });
+      const res = await fetch(apiUrl(`/api/agent/${encodeURIComponent(sessionId)}`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "prompt", message }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || (body && body.error)) throw new Error((body && body.error) || `HTTP ${res.status}`);
+      setTask("");
+      setLaunchOpen(false);
+      setMsgGlobal(t("已启动子代理"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputStyle: Record<string, string | number> = {
+    width: "100%", minWidth: 0, boxSizing: "border-box", height: 34, padding: "0 9px",
+    border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none",
+  };
+  const labelStyle: Record<string, string | number> = { display: "block", fontSize: 11, fontWeight: 500, color: "var(--text-muted)", marginBottom: 4, marginTop: 10 };
+  const known = agents.some((a) => a.name === agent);
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 3300, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }} onClick={() => setLaunchOpen(false)}>
+      <div
+        data-ext-float="1"
+        data-ext-float-w="520" data-ext-float-h="430"
+        data-ext-float-min-w="380" data-ext-float-min-h="320"
+        data-ext-float-full="1"
+        style={{ width: 520, maxWidth: "94vw", height: 430, maxHeight: "90vh", display: "flex", flexDirection: "column", background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--text)", boxShadow: "0 10px 40px rgba(0,0,0,0.35)", overflow: "hidden" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid var(--border)", cursor: "grab", userSelect: "none" }}>
+          <span style={{ color: "var(--text-muted)", display: "flex" }}><LaunchIcon /></span>
+          <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t("启动子代理")}</span>
+          <button title={t("关闭")} aria-label={t("关闭")} onClick={() => setLaunchOpen(false)} style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, padding: 2 }}>✕</button>
+        </div>
+        <div style={{ padding: "4px 14px 12px", overflowY: "auto", flex: 1 }}>
+          <label style={labelStyle}>{t("Agent")}</label>
+          {agents.length > 0 ? (
+            <select value={agent} onChange={(e) => setAgent((e.target as HTMLSelectElement).value)} style={inputStyle as Record<string, string>}>
+              {!known ? <option value={agent}>{agent}</option> : null}
+              {agents.map((a) => <option key={a.name} value={a.name}>{a.name}{a.description ? ` — ${a.description}` : ""}</option>)}
+            </select>
+          ) : (
+            <input value={agent} onChange={(e) => setAgent((e.target as HTMLInputElement).value)} placeholder="scout" style={inputStyle} />
+          )}
+          <label style={labelStyle}>{t("任务")}</label>
+          <textarea
+            value={task}
+            onChange={(e) => setTask((e.target as HTMLTextAreaElement).value)}
+            placeholder={t("告诉子代理要做什么；它默认接着当前对话继续。")}
+            rows={7}
+            style={{ ...inputStyle, height: "auto", minHeight: 130, padding: "8px 9px", resize: "vertical", lineHeight: 1.45, fontFamily: "inherit" }}
+          />
+          <label style={labelStyle}>{t("上下文")}</label>
+          <select value={context} onChange={(e) => setContext((e.target as HTMLSelectElement).value === "fresh" ? "fresh" : "fork")} style={inputStyle as Record<string, string>}>
+            <option value="fork">{t("继承当前对话（fork）")}</option>
+            <option value="fresh">{t("全新上下文（fresh）")}</option>
+          </select>
+          {error ? <div style={{ marginTop: 10, fontSize: 11, color: "var(--danger, #ef4444)", whiteSpace: "pre-wrap" }}>{error}</div> : null}
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, padding: "10px 14px", borderTop: "1px solid var(--border)" }}>
+          <button onClick={() => setLaunchOpen(false)} style={{ background: "none", border: "1px solid var(--border)", color: "var(--text)", borderRadius: 6, padding: "5px 14px", fontSize: 12, cursor: "pointer" }}>{t("取消")}</button>
+          <button onClick={() => { void launch(); }} disabled={busy || !task.trim()} style={{ background: busy || !task.trim() ? "rgba(0,212,255,0.35)" : "rgba(0,212,255,0.85)", border: "none", color: "#001018", borderRadius: 6, padding: "5px 16px", fontSize: 12, fontWeight: 600, cursor: busy || !task.trim() ? "default" : "pointer" }}>{busy ? t("启动中…") : t("启动")}</button>
+        </div>
       </div>
     </div>
   );
@@ -1296,6 +1446,17 @@ export default function register(ctx: Record<string, any>) {
     { id: "aiti-subagents-agents", render: AgentsDialog, meta: { label: t("Agent 管理") } },
     { id: "aiti-subagents-concurrency", render: ConcurrencyDialog, meta: { label: t("并发配置") } },
   ]);
+    { id: "aiti-subagents-launch", render: LaunchSubagentDialog, meta: { label: t("启动子代理") } },
+  ]);
+  // Composer toolbar: human-initiated subagent. Only when the installed pi-subagents fork
+  // provides /subagent-launch; the button stays out otherwise (engine and UI ship separately).
+  fetch(apiUrl("/api/extensions/aiti-subagents/launch/available"))
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (!d || d.available !== true) return;
+      reg?.("composerTools", [{ id: "launch-subagent", render: LaunchSubagentButton, meta: { label: t("启动子代理"), title: t("启动子代理（由你发起，父 AI 认领）") } }]);
+    })
+    .catch(() => {});
   // aiti-float dock v3（P2 批）：Fleet 默认左栏（运行监控窄条驻留），右栏可选；行点击 Inspector 浮窗联动照旧
   // zone 规范值 sidebar:<key>（v4；旧 sidebar-explorer 兼容读，存量偏好不迁移也照常渲染）
   seedDockDefault(FLEET_KEY, sidebarZoneOf(FLEET_KEY));

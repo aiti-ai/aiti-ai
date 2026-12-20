@@ -541,6 +541,18 @@ export default {
 				"(无描述)": "(无描述)",
 				"(无输出)": "(无输出)",
 				"Agent 管理": "Agent 管理",
+				"Agent": "Agent",
+				"任务": "任务",
+				"上下文": "上下文",
+				"启动": "启动",
+				"启动中…": "启动中…",
+				"启动子代理": "启动子代理",
+				"启动子代理（由你发起，父 AI 认领）": "启动子代理（由你发起，父 AI 认领）",
+				"已启动子代理": "已启动子代理",
+				"请填写任务": "请填写任务",
+				"继承当前对话（fork）": "继承当前对话（fork）",
+				"全新上下文（fresh）": "全新上下文（fresh）",
+				"告诉子代理要做什么；它默认接着当前对话继续。": "告诉子代理要做什么；它默认接着当前对话继续。",
 				"SSE 实时": "SSE 实时",
 				"bridge 未连接（": "bridge 未连接（",
 				"excludeTools 黑名单（逗号分隔，排除交互类等）": "excludeTools 黑名单（逗号分隔，排除交互类等）",
@@ -699,6 +711,18 @@ export default {
 				"(无描述)": "(no description)",
 				"(无输出)": "(no output)",
 				"Agent 管理": "Agent management",
+				"Agent": "Agent",
+				"任务": "Task",
+				"上下文": "Context",
+				"启动": "Launch",
+				"启动中…": "Launching…",
+				"启动子代理": "Launch subagent",
+				"启动子代理（由你发起，父 AI 认领）": "Launch a subagent (you start it; the parent AI owns it)",
+				"已启动子代理": "Subagent launched",
+				"请填写任务": "Please enter a task",
+				"继承当前对话（fork）": "Continue this conversation (fork)",
+				"全新上下文（fresh）": "Fresh context",
+				"告诉子代理要做什么；它默认接着当前对话继续。": "Tell the subagent what to do; it continues this conversation by default.",
 				"SSE 实时": "SSE live",
 				"bridge 未连接（": "bridge not connected (",
 				"excludeTools 黑名单（逗号分隔，排除交互类等）": "excludeTools denylist (comma-separated, excludes interactive ones etc.)",
@@ -1013,6 +1037,19 @@ export default {
       // Fleet 事件流：fork 无进程内事件源，204（面板靠打开拉取 + ⟳ + 生命周期信号）
       if (p[0] === "fleet" && p[1] === "events") {
         return new Response(null, { status: 204 });
+      }
+      // Whether the installed pi-subagents fork provides the human launch command.
+      // The web button stays hidden until it does (engine and UI can ship separately).
+      if (p[0] === "launch" && p[1] === "available" && (req.method === "GET" || req.method === undefined)) {
+        const agentDir = agentDirInline();
+        const roots = [
+          ...(process.env.PI_SUBAGENTS_PACKAGE_DIR ? [path.join(process.env.PI_SUBAGENTS_PACKAGE_DIR, "src", "slash")] : []),
+          path.join(agentDir, "npm", "node_modules", "@aiti-ai", "pi-subagents", "src", "slash"),
+        ];
+        const available = roots.some((dir) => ["launch-command.js", "launch-command.ts"].some((f) => fs.existsSync(path.join(dir, f))));
+        return new Response(JSON.stringify({ available, command: "subagent-launch" }), {
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
       }
       // 子代理并发配置（上游 <agentDir>/extensions/subagent/config.json；保存即生效——
       // 上游 loadConfig 每次 spawn 实时读文件，无需 reload/重启）。UI 入口 = 自家 Fleet 底栏
