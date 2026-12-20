@@ -11,6 +11,8 @@ import { createJiti } from "jiti";
 delete process.env.PI_WEB_WORKTREE_BASE_SUFFIX;
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-worktrees-route-")));
+// 合并：上游安全测试假设文件沙箱强制执行（本地默认关，测试内显式开）
+process.env.PI_WEB_FILE_SANDBOX = "1";
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const previousRootsCache = globalThis.__piAllowedRootsCache;
 const previousAdditionalRoots = globalThis.__piAdditionalAllowedRoots;
@@ -34,6 +36,13 @@ const { allowFileRoot, getAllowedFileRoots, isExistingFilePathAllowed } = await 
 
 function git(cwd, ...args) {
   return execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8", stdio: "pipe" });
+}
+
+// Git prints a worktree path as the filesystem spells it, which on Windows may
+// differ in case from os.tmpdir()'s spelling of the same folder.
+function assertSamePath(actual, expected) {
+  if (process.platform === "win32") assert.equal(actual.toLowerCase(), expected.toLowerCase());
+  else assert.equal(actual, expected);
 }
 
 async function listing(cwd) {
@@ -104,7 +113,7 @@ test("a removed worktree's folder still on disk is answered as removed, not as a
   // A worktree git still knows, and a folder outside any repository, are not.
   const kept = await listing(good);
   assert.equal(kept.body.isGit, true);
-  assert.equal(kept.body.currentWorktreePath, good);
+  assertSamePath(kept.body.currentWorktreePath, good);
   assert.equal("removedWorktree" in kept.body, false);
   // A live worktree git refuses (here: another owner) is not taken for removed.
   // No global or system config, whose `safe.directory` (CI's checkout sets
@@ -197,7 +206,7 @@ test("a repository subdirectory does not expose or allow the enclosing repo and 
   assert.equal(rootListing.status, 200);
   assert.equal(rootListing.body.isGit, true);
   assert.equal(rootListing.body.isTopLevel, true);
-  assert.equal(rootListing.body.currentWorktreePath, repo);
+  assertSamePath(rootListing.body.currentWorktreePath, repo);
   assert.equal(rootListing.body.worktrees.length, 2);
   roots = await getAllowedFileRoots();
   assert.equal(isExistingFilePathAllowed(linked, roots), true);

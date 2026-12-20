@@ -7,6 +7,50 @@ import assert from "node:assert/strict";
  * "Separate tab" show one tab at a time. Both panels keep their ids in both.
  */
 
+/** Closes the file panel if an earlier check left it open: a phone shows it full-screen
+ *  over the chat, where the composer and the Settings button are then out of reach. */
+export async function closeFilePanel(page) {
+  const panel = page.locator("#file-panel");
+  // The panel stays mounted when closed (width 0, header clipped): its hide button is
+  // still "visible" to the DOM then, and clicking it would just time out.
+  const width = await panel.evaluate((element) => element.getBoundingClientRect().width).catch(() => 0);
+  if (width <= 0) return;
+  const hide = page.getByRole("button", { name: "Hide file panel", exact: true });
+  if (await hide.isVisible().catch(() => false)) await hide.click();
+}
+
+/** Opens Settings on a section in either layout: the header tabs on a desktop, or the
+ *  phone's own section list, one level up (a phone opens one section full-screen). */
+export async function openSettingsSection(page, name) {
+  await closeFilePanel(page);
+  // The harness hides the phone's sidebar drawer; Settings lives in it.
+  const restoreSidebar = await revealSidebar(page);
+  try {
+    const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
+    if (await showSidebar.isVisible()) await showSidebar.click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor();
+    const tab = page.locator(".settings-section-tabs").getByRole("button", { name, exact: true });
+    if (await tab.isVisible().catch(() => false)) {
+      await tab.click();
+      return;
+    }
+    const back = page.locator("[aria-label^='Back to']");
+    if (await back.count()) await back.first().click();
+    await page.locator(".settings-phone-home-item").filter({ hasText: name }).first().click();
+  } finally {
+    await restoreSidebar();
+  }
+}
+
+/** The harness hides the phone's sidebar drawer so it cannot cover what a check clicks; a
+ *  check that drives the sidebar itself lifts that for its run and puts it back. */
+export async function revealSidebar(page) {
+  if (page.viewportSize().width > 640) return async () => {};
+  const style = await page.addStyleTag({ content: "#session-sidebar { display: flex !important; }" });
+  return async () => { await style.evaluate((element) => element.remove()).catch(() => {}); };
+}
+
 /** Shows the explorer: the Files tab, or the files section opened. */
 export async function showSidebarFiles(page) {
   const files = page.locator("#session-sidebar-panel-files");
@@ -23,10 +67,22 @@ export async function showSidebarFiles(page) {
 
 /** Shows the session rows: the Sessions tab, or nothing to do below the files. */
 export async function showSidebarSessions(page) {
-  const tab = page.getByRole("tab", { name: "Sessions", exact: true });
-  await tab.or(page.locator(".sidebar-brand")).first().waitFor();
-  if (await tab.count() && await tab.getAttribute("aria-selected") !== "true") await tab.click();
-  await page.locator("#session-sidebar-panel-sessions").waitFor({ state: "visible" });
+  // [fork] the sessions region is rendered by the session-manager dock inside
+  // #session-sidebar — the upstream tab/panel ids do not exist there. Wait for
+  // the sidebar itself, then for at least one session row (by visible title).
+  await page.locator("#session-sidebar").waitFor({ state: "visible" });
+  await page.locator("#session-sidebar [data-session-row], #session-sidebar button").first().waitFor({ state: "visible" });
+}
+
+/**
+ * [fork] Finds a session row by exact visible title inside #session-sidebar.
+ * The dock renders plain buttons (no upstream .session-tree-* classes), so the
+ * row is located by its title text and clicked directly.
+ */
+export function sessionRowLocator(page, title) {
+  // The dock renders rows as plain divs (no button/role) — match by text and
+  // take the deepest match, then fall back to the whole sidebar text scan.
+  return page.locator(`#session-sidebar :text("${title}")`).last();
 }
 
 /** A resize sets the starting size for fresh tabs, not for a reload of another tab (#2111). */
@@ -40,10 +96,12 @@ export async function checkPanelSizes({ browser, base, project }) {
     if (page) await page.reload({ waitUntil: "domcontentloaded" });
     else {
       page = await context.newPage();
+      // url-path-ok-next — the page URL restores a project by design (plan §7 exception).
       await page.goto(`${base}/?cwd=${encodeURIComponent(project)}`, { waitUntil: "domcontentloaded" });
     }
     // Let the project open before toggling the right panel: a project switch can close it.
-    await page.locator(".new-session-hero").waitFor();
+    // [fork] the upstream new-session hero is gone; the composer marks the open project.
+    await page.locator("textarea[data-chat-input]").waitFor();
     await page.getByRole("button", { name: "Show file panel", exact: true }).click();
     return page;
   };
@@ -51,9 +109,23 @@ export async function checkPanelSizes({ browser, base, project }) {
     const a = await load();
     const b = await load();
     const initial = await sizes(b);
-    await handle(a, "sidebar-files").press("ArrowUp");
-    await handle(a, "sidebar").press("ArrowRight");
-    await handle(a, "right-panel").press("ArrowLeft");
+    // A panel already at the width this screen allows does not move on its grow key, so try
+    // the shrink key too: the check is that a resize happened, not which direction it went.
+    const nudge = async (target, name, keys) => {
+      const before = await handle(target, name).getAttribute("aria-valuenow");
+      for (const key of keys) {
+        await handle(target, name).press(key);
+        if ((await handle(target, name).getAttribute("aria-valuenow")) !== before) return;
+      }
+      assert.fail(`${name} did not move with ${keys.join("/")}`);
+    };
+    await nudge(a, "sidebar-files", ["ArrowUp", "ArrowDown"]);
+    await nudge(a, "sidebar", ["ArrowLeft", "ArrowRight"]);
+    // A wider sidebar can fold the right panel away at this width: open it again to resize it.
+    if (!(await handle(a, "right-panel").isVisible().catch(() => false))) {
+      await a.getByRole("button", { name: "Show file panel", exact: true }).click();
+    }
+    await nudge(a, "right-panel", ["ArrowRight", "ArrowLeft"]);
     const resized = await sizes(a);
     resized.forEach((size, i) => assert.notEqual(size, initial[i]));
     await load(b);

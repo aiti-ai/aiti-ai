@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { contentDisposition } from "./content-disposition";
-import { frameAncestorsDirective } from "./frame-ancestors";
+import { contentDisposition } from "./content-disposition.ts";
+import { frameAncestorsDirective } from "./frame-ancestors.ts";
 
 function createFileBodyStream(filePath: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
   const fileStream = fs.createReadStream(filePath, range);

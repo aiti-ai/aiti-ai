@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { apiUrl } from "@/lib/base-path";
 import { onboardingProviders, recordModelAvailability, showsModelOnboarding, type AuthProvidersResponse, type OnboardingProvider } from "@/lib/model-onboarding";
 import type { ModelsSettingsTarget } from "@/lib/settings-navigation";
 import { ProviderIcon } from "./ProviderIcon";
@@ -25,7 +26,7 @@ export function ModelOnboarding({ onOpenModelsSettings, labelledBy }: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/auth/providers", { signal: controller.signal })
+    fetch(apiUrl("/api/auth/providers"), { signal: controller.signal })
       .then((res) => (res.ok ? res.json() as Promise<AuthProvidersResponse> : {}))
       .then((data) => setProviders(onboardingProviders(data)))
       // A failed list still leaves Add provider, which loads its own.
@@ -95,7 +96,7 @@ export function useNoModelsAvailable(enabled: boolean, refreshKey: number): bool
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    fetch("/api/models/enabled", { signal: controller.signal })
+    fetch(apiUrl("/api/models/enabled"), { signal: controller.signal })
       .then((res) => (res.ok ? res.json() as Promise<{ availableTotal?: number; modelError?: string }> : null))
       .then((data) => {
         if (typeof data?.availableTotal !== "number") {
