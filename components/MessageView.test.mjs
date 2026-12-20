@@ -203,7 +203,8 @@ test("previews the first thinking line and reveals the full text with the saved 
       assert.equal((html.match(/>[^<]*Independent reasoning[^<]*</g) ?? []).length, 1);
       assert.equal(html.includes("Detailed second line."), expanded);
       assert.match(html, /aria-label="Thinking: /);
-      assert.match(html, /3s/);
+      // The duration lives in the header row only: one "3s", not a second stray copy below it.
+      assert.equal((html.match(/>3s</g) ?? []).length, 1);
     }
   } finally {
     if (previousWindow === undefined) delete globalThis.window;

@@ -1454,7 +1454,7 @@ export function ThinkingBlock({ block, duration, startedAt, isStreaming, session
               : (preview ? <ReactMarkdown allowedElements={[]} unwrapDisallowed skipHtml>{preview}</ReactMarkdown> : encryptedOnly ? t("i18n.thinkingEncrypted") : "...")}
         </span>
         {duration !== undefined && (
-          <span style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
+          <span title={startedAt !== undefined ? t("chat.stepStarted", { time: formatStepStart(startedAt) }) : undefined} style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
         )}
         {reasoningTokens !== undefined && reasoningTokens > 0 && (
           <span style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>· {reasoningTokens.toLocaleString()} tokens</span>
@@ -1485,9 +1485,6 @@ export function ThinkingBlock({ block, duration, startedAt, isStreaming, session
              ? t("i18n.thinkingEncryptedDetail")
              : loading ? t("i18n.loadingThinking") : error ?? stripAnsi(block.deferred ? content ?? "" : visibleThinking)}
         </div>
-      )}
-      {duration !== undefined && (
-        <span title={startedAt !== undefined ? t("chat.stepStarted", { time: formatStepStart(startedAt) }) : undefined} style={{ flexShrink: 0, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>{duration}s</span>
       )}
     </div>
   );
