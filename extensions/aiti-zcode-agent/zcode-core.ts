@@ -903,10 +903,18 @@ export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
         continue;
       }
     }
+    // Model table priority: desktop-refreshed remote catalog > v2/config.json registry > static seed.
+    // The desktop downloads the current builtin catalog from the CDN into v2/runtime/provider/<plat>/<ver>/endpoint-<hash>/
+    // (zcode-builtin-refresh.json releaseUrl lease) and never rewrites v2/config.json on catalog refreshes
+    // (field evidence 2026-12-20: rev 52 with GLM-5.4 in the 4.0.0 dir while the registry still held the 5.3-era table),
+    // so the refreshed copy is what the desktop picker actually shows — mirror it first.
+    const refreshedModels = readRefreshedCatalogModels().models[channel];
     const regModels = registry.get(channel)?.models ?? [];
-    const models = regModels.length > 0
-      ? regModels
-      : ZCODE_MODEL_REFS.filter((m) => m.id.split("/")[0] === channel).map((m) => m.id.split("/")[1]);
+    const models = refreshedModels && refreshedModels.length > 0
+      ? refreshedModels
+      : regModels.length > 0
+        ? regModels
+        : ZCODE_MODEL_REFS.filter((m) => m.id.split("/")[0] === channel).map((m) => m.id.split("/")[1]);
     for (const modelId of models) {
       // Label = the zcode channel id verbatim (builtin: namespace prefix stripped by convention); zero normalization, zero invented terms;
       // start-plan channels get a "not yet supported" hint appended (not driveable, see the isStartPlanChannel comment).
@@ -1304,10 +1312,11 @@ export function resetCredentialCacheForTests(): void {
   memCred.clear();
 }
 
-/** Test hook: clears the registry/plan data memos (stat-fingerprint caches of readProviderRegistry/readPlanStatus). */
+/** Test hook: clears the registry/plan/refreshed-catalog data memos (stat-fingerprint caches of readProviderRegistry/readPlanStatus/readRefreshedCatalogModels). */
 export function resetZcodeCatalogCacheForTests(): void {
   _registryMemo = null;
   _planStatusMemo = null;
+  _refreshedCatalogMemo = null;
 }
 
 // ============================================================================
@@ -1796,8 +1805,11 @@ export function buildCliArgs(opts: {
  * "cannot locate the CLI ZCode Built-in Provider Config" and it crashes at startup (the desktop skips the scan by supplying env directly;
  * mounted-instance env verified: BUILTIN=~/.zcode/v2/runtime/…/endpoint-<hash>/zcode-builtin.json,
  * PERSONAL=~/.zcode/v2/provider_config.json). Aligned injection:
- *   ZCODE_BUILTIN_PROVIDER_CONFIG_FILE  = <resources>/config/provider/zcode-builtin.json bundled with the runtime
- *     (exactly matching the spawned CLI version; falls back to the desktop's refreshed copy at v2/runtime/<plat>-<arch>/<ver>/endpoint-<hash>/)
+ *   ZCODE_BUILTIN_PROVIDER_CONFIG_FILE  = whichever of the two builtin catalogs has the higher revision:
+ *     the <resources>/config/provider/zcode-builtin.json bundled with the runtime (exactly matching the spawned CLI
+ *     version) vs the desktop's refreshed copy at v2/runtime/<plat>-<arch>/<ver>/endpoint-<hash>/ (kept current by the
+ *     desktop's CDN lease; field evidence 2026-12-20: bundled rev 44 vs refreshed rev 52 — the bundled copy went stale
+ *     the moment Zhipu refreshed the remote catalog, so "bundled wins" pinned the CLI to retired model tables)
  *   ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = <zcodeHome>/v2/provider_config.json
  * Keys already present in passthrough are not overridden (spawn.env / launchOverride.memberEnv explicit values win).
  */
@@ -1811,10 +1823,13 @@ export function providerRuntimeEnv(
   const out: Record<string, string> = {};
   if (runtimeCjsPath && !(BUILTIN in passthrough)) {
     const bundled = join(dirname(runtimeCjsPath), "..", "config", "provider", "zcode-builtin.json");
-    if (existsSync(bundled)) out[BUILTIN] = bundled;
-    else {
-      const refreshed = refreshedProviderConfig(zcodeHome(), appVersion);
-      if (refreshed) out[BUILTIN] = refreshed;
+    const refreshed = refreshedProviderConfig(zcodeHome(), appVersion);
+    if (existsSync(bundled)) {
+      // Revision arbitration: the desktop keeps its refreshed copy current via the CDN lease while the bundled copy
+      // ages with the AppImage — feed the CLI the newer table (tie → bundled, the version-matched default).
+      out[BUILTIN] = refreshed && readBuiltinRevision(refreshed) > readBuiltinRevision(bundled) ? refreshed : bundled;
+    } else if (refreshed) {
+      out[BUILTIN] = refreshed;
     }
   }
   if (!(PERSONAL in passthrough)) {
@@ -1847,6 +1862,55 @@ function refreshedProviderConfig(zcodeHomeDir: string, appVersion?: string): str
   } catch {
     return null;
   }
+}
+
+/**
+ * Desktop-refreshed remote catalog (the same file refreshedProviderConfig resolves), mapped to pi channels.
+ * The desktop downloads the current builtin catalog from the CDN (zcode-builtin-refresh.json releaseUrl lease) into
+ * v2/runtime/provider/<plat>/<ver>/endpoint-<hash>/zcode-builtin.json and keeps it current there, while v2/config.json is
+ * only rewritten on provider-upsert events (login/settings) — field evidence 2026-12-20: the refreshed copy carried
+ * rev 52 with GLM-5.4 while the registry still held the 5.3-era table, and the desktop picker showed exactly the
+ * refreshed set. templateRule → channel mapping: access "zhipu-coding-plan-api-key" → <family>-coding-plan,
+ * "api-key" → <family>; family = templateId prefix bigmodel/zai (other vendors have no zcode channel).
+ * Memoized by stat fingerprint like the registry; unreadable/corrupt → { models: {} } (callers fall through).
+ */
+let _refreshedCatalogMemo: { fp: string | null; revision: number; models: Record<string, string[]> } | null = null;
+
+/** Builtin catalog revision ("revision" int; missing/corrupt → -1 so a revisioned file always wins over an unreadable one). */
+function readBuiltinRevision(file: string): number {
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8")) as { revision?: unknown };
+    return typeof j.revision === "number" ? j.revision : -1;
+  } catch {
+    return -1;
+  }
+}
+
+export function readRefreshedCatalogModels(): { revision: number; models: Record<string, string[]> } {
+  const file = refreshedProviderConfig(zcodeHome());
+  const fp = statFingerprint(file);
+  if (_refreshedCatalogMemo && _refreshedCatalogMemo.fp === fp) return _refreshedCatalogMemo;
+  let out: { revision: number; models: Record<string, string[]> } = { revision: -1, models: {} };
+  if (file) {
+    try {
+      const j = JSON.parse(readFileSync(file, "utf8")) as {
+        revision?: unknown;
+        config?: { providerConfigRules?: { templateRules?: Array<{ templateId?: unknown; config?: { access?: { type?: unknown }; builtinModelIds?: unknown } }> } };
+      };
+      const models: Record<string, string[]> = {};
+      for (const t of j.config?.providerConfigRules?.templateRules ?? []) {
+        const templateId = typeof t.templateId === "string" ? t.templateId : "";
+        const family = templateId.startsWith("bigmodel") ? "bigmodel" : templateId.startsWith("zai") ? "zai" : "";
+        const ids = Array.isArray(t.config?.builtinModelIds) ? t.config!.builtinModelIds!.map(String) : [];
+        if (!family || ids.length === 0) continue;
+        const channel = t.config?.access?.type === "zhipu-coding-plan-api-key" ? `${family}-coding-plan` : family;
+        models[channel] = ids;
+      }
+      out = { revision: typeof j.revision === "number" ? j.revision : -1, models };
+    } catch { /* corrupt refreshed copy → fall through to the registry */ }
+  }
+  _refreshedCatalogMemo = { fp, ...out };
+  return _refreshedCatalogMemo;
 }
 
 /** Assembles the governed spawn env (§8.3; UA/fingerprint tool definitions are all built by the official CLI itself). */

@@ -209,6 +209,87 @@ test("providerRuntimeEnv: 无同包 → v2 runtime 刷新副本回退（精确�
   rmSync(join(process.env.AITI_ZCODE_HOME, "v2", "runtime"), { recursive: true, force: true });
 });
 
+test("providerRuntimeEnv: revision arbitration — desktop-refreshed copy wins when newer, bundled kept when newer", () => {
+  const platDir = join(process.env.AITI_ZCODE_HOME, "v2", "runtime", "provider",
+    `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch}`);
+  const mkBundled = (rev) => {
+    const f = join(ROOT, "appimg3", "resources", "config", "provider", "zcode-builtin.json");
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ revision: rev }));
+    return f;
+  };
+  const mkRefreshed = (rev) => {
+    const f = join(platDir, "4.0.0", "endpoint-abc", "zcode-builtin.json");
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ revision: rev }));
+    return f;
+  };
+  const rt = join(ROOT, "appimg3", "resources", "glm", "zcode.cjs");
+  const refreshed = mkRefreshed(52);
+  mkBundled(44);
+  // field shape 2026-12-20: bundled rev 44 (stale AppImage copy) vs desktop-refreshed rev 52 (GLM-5.4 era) -> refreshed wins
+  assert.equal(core.providerRuntimeEnv(rt, {}, "4.0.0").ZCODE_BUILTIN_PROVIDER_CONFIG_FILE, refreshed);
+  const bundledNew = mkBundled(53);
+  assert.equal(core.providerRuntimeEnv(rt, {}, "4.0.0").ZCODE_BUILTIN_PROVIDER_CONFIG_FILE, bundledNew, "bundled rev53 > refreshed rev52 -> version-matched bundled kept");
+  rmSync(join(ROOT, "appimg3"), { recursive: true, force: true });
+  rmSync(join(process.env.AITI_ZCODE_HOME, "v2", "runtime"), { recursive: true, force: true });
+});
+
+test("桌面刷新副本: readRefreshedCatalogModels 模板→通道映射 + buildZcodeCatalogRefs 并入（GLM-5.4 上架，2026-12-20）", () => {
+  const home = join(ROOT, "refresh-home");
+  const prevHome = process.env.AITI_ZCODE_HOME;
+  process.env.AITI_ZCODE_HOME = home;
+  rmSync(join(home, "v2"), { recursive: true, force: true });
+  const platDir = join(home, "v2", "runtime", "provider",
+    `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch}`);
+  const f = join(platDir, "4.0.0", "endpoint-abc", "zcode-builtin.json");
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({
+    revision: 52,
+    config: { providerConfigRules: { templateRules: [
+      { templateId: "zai-api", config: { access: { type: "zhipu-coding-plan-api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"] } },
+      { templateId: "bigmodel-api", config: { access: { type: "zhipu-coding-plan-api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"] } },
+      { templateId: "bigmodel-standard-api", config: { access: { type: "api-key" }, builtinModelIds: ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash", "GLM-5-Turbo"] } },
+      { templateId: "moonshot-kimi", config: { access: { type: "api-key" }, builtinModelIds: ["kimi-k3"] } },
+    ] } },
+  }));
+  core.resetZcodeCatalogCacheForTests();
+
+  const refreshed = core.readRefreshedCatalogModels();
+  assert.equal(refreshed.revision, 52);
+  assert.deepEqual(refreshed.models["bigmodel-coding-plan"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"]);
+  assert.deepEqual(refreshed.models["zai-coding-plan"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash"]);
+  assert.deepEqual(refreshed.models["bigmodel"], ["GLM-5.4", "GLM-5.3", "GLM-5.3-Flash", "GLM-5-Turbo"]);
+  assert.equal(refreshed.models["moonshot-kimi"], undefined, "vendors without a zcode channel are not mapped");
+
+  // stale 5.3-era registry + fresh refreshed copy -> the catalog mirrors the refreshed table (GLM-5.4 listed)
+  mkdirSync(join(home, "v2"), { recursive: true });
+  writeFileSync(join(home, "v2", "config.json"), JSON.stringify({
+    provider: {
+      "builtin:bigmodel": { name: "Bigmodel - API Key", models: { "GLM-5.3": {}, "GLM-5.3-Flash": {} } },
+      "builtin:bigmodel-coding-plan": { name: "BigModel - Coding Plan", models: { "GLM-5.3": {}, "GLM-5.3-Flash": {} } },
+    },
+  }));
+  writeFileSync(join(home, "v2", "coding-plan-cache.json"), JSON.stringify({
+    entryStatus: { items: { "builtin:bigmodel-coding-plan": { status: "available" } } },
+  }));
+  core.resetZcodeCatalogCacheForTests();
+  const refs = core.buildZcodeCatalogRefs();
+  assert.ok(refs.some((m) => m.id === "bigmodel/GLM-5.4" && m.label === "GLM-5.4 (bigmodel)"), "refreshed catalog beats the stale registry");
+  assert.ok(refs.some((m) => m.id === "bigmodel-coding-plan/GLM-5.4"), "coding-plan channel lists GLM-5.4 too");
+  assert.ok(!refs.some((m) => m.id === "bigmodel/GLM-5.1"), "refreshed table replaces (not unions) the stale registry/seed: ids absent from the refreshed copy stay absent");
+
+  // refreshed copy absent -> registry behavior unchanged
+  rmSync(join(home, "v2", "runtime"), { recursive: true, force: true });
+  core.resetZcodeCatalogCacheForTests();
+  const refsFallback = core.buildZcodeCatalogRefs();
+  assert.ok(refsFallback.some((m) => m.id === "bigmodel/GLM-5.3") && !refsFallback.some((m) => m.id === "bigmodel/GLM-5.4"), "no refreshed copy -> registry table as before");
+
+  rmSync(join(home, "v2"), { recursive: true, force: true });
+  process.env.AITI_ZCODE_HOME = prevHome;
+  core.resetZcodeCatalogCacheForTests();
+});
+
 test("providerRuntimeEnv: passthrough 显式键不覆盖（spawn.env / memberEnv 可改）", () => {
   const env = core.providerRuntimeEnv(undefined, {
     ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: "/x/builtin.json",
