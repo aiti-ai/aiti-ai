@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ppt-deck",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "AI-authored HTML presentation deck toolkit: validate, preview, and export to editable (dom-to-pptx) or high-fidelity image PPTX (PptxGenJS).",
   "files": [
@@ -47,7 +47,7 @@
     "tts"
   ],
   "license": "MIT",
-  "contentHash": "7d11f69da60b64d9",
+  "contentHash": "6a578f9ee232793b",
   "overrides": {
     "image-size": "^2.0.3"
   }

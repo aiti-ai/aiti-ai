@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-sheet-univer",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "In-browser preview + editing for .xlsx/.xlsm (exceljs data layer + Univer view layer); read-only preview and one-click convert to .xlsx for .xls/.ods",
   "displayNameI18n": {
     "en": "Excel Editor"
@@ -42,7 +42,7 @@
       }
     ]
   },
-  "contentHash": "15344570e06da366",
+  "contentHash": "33a060c0bc89f8a5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

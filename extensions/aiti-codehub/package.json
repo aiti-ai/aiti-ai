@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-codehub",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "type": "module",
   "description": "Research collaboration hub for pi-web: work items and code across Yunxiao / GitHub / Gitee / GitLab with one meta-model (PAT + OAuth), agent tools and workspace-hub clone source",
   "displayNameI18n": {
@@ -47,5 +47,5 @@
     "yaml": "^2.9.0",
     "@aiti-ai/ext-shared": "^0.1.48"
   },
-  "contentHash": "14e51a84e9d7a893"
+  "contentHash": "7f2aef7a4442daa7"
 }

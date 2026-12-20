@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-web-desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "pi-web as a desktop app — aiti-desktop-widget shell wrapper (profile probing, app window preset, pi-web brand icon, tray ownership)",
   "type": "module",
   "bin": {
@@ -37,5 +37,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "a1cb025f4f139158"
+  "contentHash": "5b2e5ec086c20d76"
 }
