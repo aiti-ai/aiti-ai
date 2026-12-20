@@ -37,6 +37,13 @@ const SCOPE = "@aiti-ai";
 // bundled-package skip list — those are independent of npm publishing.
 // aiti-crash-fatal is dev-only (it deliberately breaks core files) — never let it reach any registry.
 const EXCLUDE = new Set(["demo-lazy", "sm-demo-source", "templates", "shared", "aiti-crash-fatal", "pi-buddy"]); // _shared is the @aiti-ai/ext-shared package source and must be published (runtime dep of 22 extensions)
+// --allow-dev-only (staging only): publish a dev-only extension for local instance tests.
+// aiti-crash-fatal deliberately breaks core files, so it still never reaches the official
+// registry, and never goes out implicitly.
+const _argvOpt = (f) => { const i = process.argv.indexOf(f); return i >= 0 ? process.argv[i + 1] : null; };
+const ALLOW_DEV_ONLY = process.argv.includes("--allow-dev-only") && (_argvOpt("--target") || "official") === "staging";
+const DEV_ONLY_ALLOWED = new Set(ALLOW_DEV_ONLY ? ["aiti-crash-fatal"] : []);
+const excluded = (dir) => EXCLUDE.has(dir) && !DEV_ONLY_ALLOWED.has(dir);
 // 仓根 pi 插件根（相对 REPO）：自身或一级子目录有 package.json 即纳入。
 // packages/ = aiti-devtools 全家桶（vite/webpack/nuxt/astro 载体插件 + core/inject/bridge/agent/pi）
 // ——用户应用「npm i -D @aiti-ai/aiti-devtools-vite」的接入面，不发布则文档安装方式全是空谈
@@ -315,7 +322,7 @@ function bump(v, kind) {
 // ---- adopt 阶段：统一改名 + 去 private + 补 version（private 包保持原样：不改名不去 private）----
 if (ADOPT) {
   for (const { dir, pkgDir, pjPath, p } of pkgs) {
-    if (EXCLUDE.has(dir)) continue;
+    if (excluded(dir)) continue;
     if (p.private) { console.log(`[adopt] ${dir}: private，保持不动`); continue; }
     const want = p.name.includes("/") ? p.name : `${SCOPE}/${p.name}`;
     const changed = [];
@@ -345,7 +352,7 @@ const publishedPkgs = [];
 // tools/materialize-monaco.mjs is fingerprint-idempotent, so the prepack hook inside
 // `npm publish` below becomes a no-op skip.
 for (const { dir, pkgDir } of pkgs) {
-  if (EXCLUDE.has(dir) || (ONLY && !ONLY.includes(dir))) continue;
+  if (excluded(dir) || (ONLY && !ONLY.includes(dir))) continue;
   let text = "";
   try { text = readFileSync(join(pkgDir, "tools", "deploy.mjs"), "utf8"); } catch { continue; }
   if (!text.includes("monaco-editor/min/vs")) continue;
@@ -377,7 +384,7 @@ for (const { dir, pkgDir } of pkgs) {
 }
 
 for (const { dir, pkgDir, pjPath, p } of pkgs) {
-  if (EXCLUDE.has(dir)) continue;
+  if (excluded(dir)) continue;
   if (ONLY && !ONLY.includes(dir)) continue;
   if (!p.version) { report.push(`-  ${dir}: 无 version，跳过`); continue; }
   if (p.private) { skippedPrivate++; report.push(`P  ${dir}: private，保持 private，跳过`); continue; }
