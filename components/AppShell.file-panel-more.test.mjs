@@ -13,9 +13,11 @@ test("the right panel header ends with expand and the more menu", () => {
   const idxExpand = source.indexOf("file-panel-expand-button");
   const idxMore = source.indexOf("data-panel-more-button=\"1\"");
   assert.ok(idxExpand >= 0 && idxMore > idxExpand, "header order: expand < more");
-  // The header's own hide button is gone (the top-bar toggle remains), and the
-  // folder picker moved into the ⋯ menu.
-  assert.equal((source.match(/right-panel-header-button/g) ?? []).length, 1);
+  // Desktop relies on the top-bar toggle, so the header's own hide button only
+  // renders on phones (the full-screen sheet covers that toggle); the folder
+  // picker lives in the ⋯ menu.
+  assert.equal((source.match(/right-panel-header-button/g) ?? []).length, 2);
+  assert.match(source, /\{isMobile \? \([\s\S]{0,600}?data-mobile-panel-hide="1"/);
   assert.match(source, /onPickFolder={handlePickFolder}/);
   assert.match(source, /data-panel-more-vertical="1"/);
   assert.match(source, /<circle cx="12" cy="5"/, "the more icon is vertical, not horizontal");
