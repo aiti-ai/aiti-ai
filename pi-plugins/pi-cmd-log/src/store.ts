@@ -35,8 +35,12 @@ export interface CmdLogEntry {
   toolCallId: string;
   /** What the model asked for. */
   command: string;
-  /** What actually ran (tee-rewritten, or equal to command). */
-  wrapped: string;
+  /**
+   * What actually ran (tee-rewritten, or equal to command). Not persisted in
+   * the index line: it duplicated `command` for most rows (~20% of the index)
+   * and only the running call needs it (the live registry keeps it).
+   */
+  wrapped?: string;
   exitCode: number | null;
   isError: boolean;
   durationMs?: number;
@@ -286,7 +290,10 @@ let writeChain: Promise<void> = Promise.resolve();
 
 export function appendIndex(entry: CmdLogEntry): Promise<void> {
   const file = join(indexDir(), `${safeSegment(entry.sessionId)}.jsonl`);
-  const line = `${JSON.stringify(entry)}\n`;
+  // `wrapped` is live-only (see CmdLogEntry): drop it from the persisted line.
+  const persisted: CmdLogEntry = { ...entry };
+  delete persisted.wrapped;
+  const line = `${JSON.stringify(persisted)}\n`;
   writeChain = writeChain
     .then(async () => {
       await ensureDirs();

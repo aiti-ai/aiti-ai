@@ -300,7 +300,7 @@ export default function piCmdLog(pi: any) {
         redirectLogs,
         piTempFile,
         savedOutput,
-        outputPreview: textOfResult(result).slice(0, 2000),
+        outputPreview: textOfResult(result).slice(0, 200),
       });
       void cleanupIfDue().catch(() => { /* retention is best effort */ });
     } catch {

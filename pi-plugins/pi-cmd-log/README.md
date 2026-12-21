@@ -53,8 +53,7 @@ tool at all. This extension preserves all of it:
 - **persisted truncation** — when pi itself truncates a long output to a temp
   file under `/tmp`, the file is copied into the persistent store.
 - **per-session index** — one JSONL line per finalized bash call (command,
-  wrapped command, exit code, duration, tee logs, redirect logs, temp file,
-  preview).
+  exit code, duration, tee logs, redirect logs, temp file, a bounded preview).
 - **live registry** — while a command runs, its tee paths and redirect paths
   are discoverable at `live/<sha1(toolCallId)>.json` (the aiti-cmd viewer reads
   this to tail a running command, redirected output included). Finished entries
@@ -172,7 +171,8 @@ this file (gear in the dock toolbar).
 The rewrite is conservative: commands with process substitution,
 `|&` pipelines, a filter as the pipeline head, assignment-prefixed or
 path-qualified filter stages, and anything unbash reports errors for are left
-untouched (they are still indexed; `wrapped === command` marks them). Heredocs
+untouched (they are still indexed; the live registry keeps the wrapped command
+while the call runs). Heredocs
 are supported: a tee is inserted only when its position is outside the heredoc
 stream (before the first body or after the last closing delimiter), so a filter
 running after `EOF` is captured while an insertion that would land in the
