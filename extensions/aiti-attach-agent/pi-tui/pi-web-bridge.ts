@@ -495,6 +495,22 @@ export async function probePiWeb(
 }
 
 /**
+ * A live instance beats a stale remembered address. The form starts from the last run
+ * / saved defaults, and those can outlive the thing they point at — classically an
+ * address remembered under an older default port (e.g. :3000) while the probe just
+ * found the real instance alive on the new one. When the form's address is one the
+ * probe checked and it is NOT the one that answered, start from the one that answered
+ * instead. Addresses the probe never checked (candidates always include the form's
+ * own address, so absence means custom-URL plumbing elsewhere) are left untouched.
+ */
+export function reconcileAddressWithProbe(address: string, probe: { reachable?: string; checked: string[] }): string {
+  if (!probe.reachable) return address;
+  const trimmed = address.trim().replace(/\/+$/, "");
+  if (!trimmed || !probe.checked.includes(trimmed)) return address;
+  return probe.reachable;
+}
+
+/**
  * One-shot TCP probe: resolves true when something already listens on host:port.
  * A single connect attempt with one timeout — no retries, no polling.
  */
@@ -1625,6 +1641,9 @@ export default function (pi: ExtensionAPI) {
     // defaults (reuse first) and fills an empty address.
     const probe = await probePiWeb(candidates);
     if (probe.reachable && !initial.address) initial.address = probe.reachable;
+    // A remembered address that no longer answers loses to the instance the probe
+    // just found alive (e.g. an address saved under an older default port).
+    initial.address = reconcileAddressWithProbe(initial.address, probe);
     // Only a fresh start follows the probe: an explicit earlier choice (last/defaults)
     // stays the default. Nothing reachable → spawn, so Enter does something useful.
     const rememberedTarget = prefs.last.target ?? prefs.defaults.target;

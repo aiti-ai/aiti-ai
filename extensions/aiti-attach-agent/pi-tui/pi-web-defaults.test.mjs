@@ -19,12 +19,18 @@ const start = src.indexOf("export function defaultWebPort(");
 assert.ok(start >= 0, "defaultWebPort helper must exist in the TUI bridge source");
 const end = src.indexOf("\n/**\n * Resolve the public URL prefix", start);
 assert.ok(end > start, "helpers block must end before resolveBridgeBase");
-const js = stripTypeScriptTypes(src.slice(start, end), { mode: "strip" }).replace(/export function/g, "function");
+const probeStart = src.indexOf("export function reconcileAddressWithProbe(");
+assert.ok(probeStart >= 0, "reconcileAddressWithProbe helper must exist in the TUI bridge source");
+const probeEnd = src.indexOf("\n}\n", probeStart);
+assert.ok(probeEnd > probeStart, "reconcileAddressWithProbe must have a complete body");
+const js =
+  stripTypeScriptTypes(src.slice(start, end) + src.slice(probeStart, probeEnd + 3), { mode: "strip" })
+    .replace(/export function/g, "function");
 // defaultWebPort falls back to the panel's DEFAULT_WEB_PORT constant — inject the real
 // one (imported from the panel source) instead of hardcoding it here too.
 const { DEFAULT_WEB_PORT } = await import("./pi-web-panel.ts");
-const { defaultWebPort, installCommand } = new Function(
-  `const DEFAULT_WEB_PORT = ${JSON.stringify(DEFAULT_WEB_PORT)};\n${js}; return { defaultWebPort, installCommand };`,
+const { defaultWebPort, installCommand, reconcileAddressWithProbe } = new Function(
+  `const DEFAULT_WEB_PORT = ${JSON.stringify(DEFAULT_WEB_PORT)};\n${js}; return { defaultWebPort, installCommand, reconcileAddressWithProbe };`,
 )();
 
 function withEnv(overrides, run) {
@@ -81,4 +87,26 @@ test("install command follows the runtime: npm on node, bun under bun", () => {
     if (hadBun) process.versions.bun = previous;
     else delete process.versions.bun;
   }
+});
+
+test("a stale remembered address loses to the instance the probe found alive", () => {
+  const probe = { reachable: "http://127.0.0.1:30141", checked: ["http://127.0.0.1:3000", "http://127.0.0.1:30141"] };
+  assert.equal(
+    reconcileAddressWithProbe("http://127.0.0.1:3000", probe),
+    "http://127.0.0.1:30141",
+    "address remembered under an older default port must follow the reachable instance",
+  );
+});
+
+test("the reachable address itself and unchecked custom addresses stay untouched", () => {
+  const probe = { reachable: "http://127.0.0.1:30141", checked: ["http://127.0.0.1:3000", "http://127.0.0.1:30141"] };
+  assert.equal(reconcileAddressWithProbe("http://127.0.0.1:30141", probe), "http://127.0.0.1:30141");
+  // A remote URL the probe never checked is not replaced just because something local answered.
+  assert.equal(reconcileAddressWithProbe("https://pi.example.com/dev", probe), "https://pi.example.com/dev");
+  assert.equal(reconcileAddressWithProbe("", probe), "");
+});
+
+test("nothing changes when the probe found no live instance", () => {
+  const probe = { checked: ["http://127.0.0.1:3000"] };
+  assert.equal(reconcileAddressWithProbe("http://127.0.0.1:3000", probe), "http://127.0.0.1:3000");
 });
