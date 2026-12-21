@@ -804,7 +804,16 @@ export function PlanDropdownSlot(props?: any): any {
     return () => clearTimeout(timer);
   }, [open, hovering, view, remind, status]);
 
-  const close = () => setOpen(false);
+  // User actively closed the reminder = seen: report ack (server resets backoff and today's
+  // budget for that kind; failures are silent and never block the UI).
+  // Auto-collapse does not call close, so it never acks; manual browsing (remind empty) neither.
+  const ackCurrent = () => {
+    const k = remindRef.current?.kind;
+    const sid = getSessionId();
+    if (!k || !sid) return;
+    apiPost("/ack", { session: sid, kind: k }).catch(() => { });
+  };
+  const close = () => { ackCurrent(); setOpen(false); };
   const doBind = (abs: string, rel?: string) => {
     if (!abs) return;
     const sid = getSessionId();

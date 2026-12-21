@@ -47,8 +47,9 @@ test("全链路：emit → sink → onOp → settle → publish 帧（suggest-md
     const frames = [];
     g.__piPageEvents = { publish: (type, data) => { if (type === "pf:remind") frames.push(data); } };
 
-    // stale 冷却时钟（1ee34c5 起 10min）：③ 模拟冷却期后的下一轮大改；mock 在 ② 之后装，
-    // 保证 ② 用真实时钟设冷却（real+10min）、③ 已前移 11min 过冷却；finally 恢复
+    // stale cooldown clock (30min base after throttling): step ③ simulates the next big round
+    // after the cooldown; mock is installed after ② so ② sets the cooldown with the real clock
+    // (real+30min) and ③ runs 31min ahead; restored in finally
     const settle = () => planFirst.server.agent.onAgentSettled({ sessionId: "e2e" });
     const emit = (row) => g.__aitiTraceEmit({ kind: "op", sessionId: "e2e", row });
 
@@ -74,7 +75,7 @@ test("全链路：emit → sink → onOp → settle → publish 帧（suggest-md
     //    再补台账 13..16（4 文件）不发事件？——不：跳号检测用 buffer 首行 op !== cursor+1 即回填 sinceOp 全量，
     //    故预写 10..15（6 文件）+ 事件 op 16..17（2 文件）→ 回填 10..17 = 8 op / 8 文件 → stale
     realNow = Date.now;
-    Date.now = () => realNow() + 11 * 60 * 1000;
+    Date.now = () => realNow() + 31 * 60 * 1000;
     for (let i = 10; i <= 15; i++) appendOps(dirG, "e2e", { op: i, stores: [{ root: "/repo", files: { M: 1 }, paths: [`src/g${i}.ts`] }] });
     emit({ op: 16, stores: [{ root: "/repo", files: { M: 1 }, paths: ["src/h16.ts"] }] });
     emit({ op: 17, stores: [{ root: "/repo", files: { M: 1 }, paths: ["src/h17.ts"] }] });
@@ -171,6 +172,7 @@ test("跨会话防误弹：他 session 台账触达/绑定占用的 md 不弹向
   const dirG = join(root, "gt-data");
   const dirP = join(root, "pf-data");
   const g = globalThis;
+  let realNow; // clock shift for throttling (assigned in try, restored in finally)
   const prevEmit = g.__aitiTraceEmit;
   const prevReg = g.__piWebExt;
   const prevBus = g.__piPageEvents;
@@ -195,12 +197,16 @@ test("跨会话防误弹：他 session 台账触达/绑定占用的 md 不弹向
 
     // 绑定占用：他 session bind his-plan 后，后续轮次仍持久剔除（不依赖台账窗口）
     await fetchImpl(handleApi, { session: "other-sess", path: "/repo/docs/his-plan.md", cwd: "/repo" });
+    // throttling: plan-like md instant ask has a 5min min gap → shift the clock for round two (does not affect the exclusion rule under test)
+    realNow = Date.now;
+    Date.now = () => realNow() + 5 * 60 * 1000;
     g.__aitiTraceEmit({ kind: "op", sessionId: "main", row: { op: 2, stores: [{ root: "/repo", files: { A: 1 }, paths: ["docs/next-plan.md"] }] } });
     planFirst.server.agent.onAgentSettled({ sessionId: "main" });
     const f2 = frames.shift();
     assert.equal(f2.kind, "suggest-md");
     assert.ok(f2.mdPaths.every((m) => m.rel !== "docs/his-plan.md"), "他 session 绑定占用的 md 持久剔除");
   } finally {
+    if (realNow) Date.now = realNow;
     planFirst.server.shutdown();
     gitTrace.server.shutdown();
     g.__aitiTraceEmit = prevEmit;

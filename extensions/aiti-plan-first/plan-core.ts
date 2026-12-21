@@ -23,6 +23,17 @@ export interface OpRowLite {
   stores?: { root: string; files?: { M?: number; A?: number; D?: number }; paths?: string[] }[];
 }
 
+/** Reminder kinds (throttled independently) */
+export type RemindKind = "suggest" | "lead" | "stale";
+
+/** Per-kind throttle stats (optional; plans.json without it falls back to defaults) */
+export interface RemindStat {
+  streak: number; // consecutive popups the user has not responded to (backoff: cooldown = base × 2^(streak-1), capped by BACKOFF_CAP_MS)
+  day: string; // local calendar day YYYY-MM-DD (daily budget resets per day)
+  dayCount: number; // popups already shown today
+  lastAt: number; // last popup timestamp (ms)
+}
+
 export interface PlanState {
   plan: string | null; // 绑定方案文档绝对路径；未绑定 = null
   planRel: string | null; // cwd 相对路径（@file 插入用；cwd 外则存绝对路径文本）
@@ -35,8 +46,9 @@ export interface PlanState {
   seenMd: string[]; // 历史触达 md 绝对路径（md 选择器记忆，上限 SEEN_MD_CAP，LRU）
   cooldownUntil: number; // suggest 类提醒冷却（被拒后 30min 内不问同类）
   leadCooldownUntil: number; // 领先提醒冷却（独立于 suggest——避免压住用户刚开写的 md 绑定向导）
-  staleCooldownUntil: number; // 失联提醒冷却（防频繁重复弹：触发后 10min 内不再弹）
-  touchedAt: number; // 最近活跃（修剪用）
+  staleCooldownUntil: number; // stale reminder cooldown (legacy field kept for compatibility; throttling reads remindStats)
+  remindStats?: Partial<Record<RemindKind, RemindStat>>; // throttle stats (backoff streak + daily budget; optional, old files default)
+  touchedAt: number; // last activity (pruning)
 }
 
 export interface EvalCfg {
@@ -121,13 +133,22 @@ export function isPlanLikeMd(rel: string): boolean {
 }
 export const SEEN_MD_CAP = 50;
 export const BUFFER_CAP = 500; // 单会话事件 buffer 上限（§3.4）
-export const SUGGEST_COOLDOWN_MS = 30 * 60 * 1000;
+export const SUGGEST_COOLDOWN_MS = 30 * 60 * 1000; // suggest base cooldown (default)
+export const LEAD_COOLDOWN_MS = 60 * 60 * 1000; // lead base cooldown
+export const STALE_COOLDOWN_MS = 30 * 60 * 1000; // stale base cooldown
+export const BACKOFF_CAP_MS = 4 * 60 * 60 * 1000; // exponential backoff cap
+export const DAILY_BUDGET = 4; // max popups per kind per session per day (0 = unlimited)
+export const PLAN_LIKE_MIN_GAP_MS = 5 * 60 * 1000; // min gap for plan-like md instant asks
 export const PRUNE_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 天未活跃修剪
+
+/** Throttle config (index.ts parses it from features; pure functions default to DEFAULT_THROTTLE) */
+export interface ThrottleCfg { suggestMs: number; leadMs: number; staleMs: number; dailyBudget: number }
+export const DEFAULT_THROTTLE: ThrottleCfg = { suggestMs: SUGGEST_COOLDOWN_MS, leadMs: LEAD_COOLDOWN_MS, staleMs: STALE_COOLDOWN_MS, dailyBudget: DAILY_BUDGET };
 
 export function emptyState(now = Date.now()): PlanState {
   return {
     plan: null, planRel: null, repoRoot: null, boundAt: 0,
-    cursor: 0, muted: false, suggestedMd: [], seenMd: [], cooldownUntil: 0, leadCooldownUntil: 0, staleCooldownUntil: 0, touchedAt: now,
+    cursor: 0, muted: false, suggestedMd: [], seenMd: [], cooldownUntil: 0, leadCooldownUntil: 0, staleCooldownUntil: 0, remindStats: {}, touchedAt: now,
   };
 }
 
@@ -262,15 +283,84 @@ export interface EvalInput {
    *  共享 worktree 下本会话台账混入的他 session 产物。本会话 seenMd 真实触达过的 md 豁免
    *  （双记账保护：A 写的方案同时落进 B 的台账增量，不能因 B 也记了它就不问 A） */
   otherSessionMds?: string[];
+  /** Throttle config (cooldowns / daily budget; defaults to DEFAULT_THROTTLE) */
+  throttle?: ThrottleCfg;
 }
 export interface EvalResult { next: PlanState; event: PlanEvent | null }
+
+// ---------- Reminder throttling (base cooldown × exponential backoff + per-kind daily budget) ----------
+
+/** Local calendar-day key (daily budget resets across days in local time) */
+export function dayKey(now: number): string {
+  const d = new Date(now);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function baseMsFor(kind: RemindKind, th: ThrottleCfg): number {
+  return kind === "stale" ? th.staleMs : kind === "lead" ? th.leadMs : th.suggestMs;
+}
+
+/** Today's stats view (fills defaults + resets the count on a new day; never mutates input) */
+function dayStat(state: PlanState, kind: RemindKind, now: number): RemindStat {
+  const s = state.remindStats?.[kind];
+  const day = dayKey(now);
+  if (!s) return { streak: 0, day, dayCount: 0, lastAt: 0 };
+  return s.day === day ? s : { ...s, day, dayCount: 0 };
+}
+
+/** Next cooldown: base × 2^(streak-1), capped by BACKOFF_CAP_MS (streak=0 also uses base) */
+export function backoffCooldownMs(state: PlanState, kind: RemindKind, th: ThrottleCfg): number {
+  const streak = Number(state.remindStats?.[kind]?.streak) || 0;
+  // streak = popups so far: base after the 1st, 2×base after the 2nd …
+  return Math.min(baseMsFor(kind, th) * Math.pow(2, Math.max(0, streak - 1)), BACKOFF_CAP_MS);
+}
+
+/** Whether the daily budget still has room (dailyBudget=0 → unlimited) */
+export function budgetAllowed(state: PlanState, kind: RemindKind, th: ThrottleCfg, now: number): boolean {
+  if (th.dailyBudget <= 0) return true;
+  return dayStat(state, kind, now).dayCount < th.dailyBudget;
+}
+
+/** Whether a popup is allowed: daily budget + backoff cooldown (lastAt + backoff) */
+export function remindAllowed(state: PlanState, kind: RemindKind, th: ThrottleCfg, now: number): boolean {
+  if (!budgetAllowed(state, kind, th, now)) return false;
+  const s = dayStat(state, kind, now);
+  return now >= s.lastAt + backoffCooldownMs(state, kind, th);
+}
+
+/** User action (dismiss / bind / unbind): reset backoff and today's budget for that kind (all when omitted), clear legacy cooldowns */
+export function ackRemind(state: PlanState, kind?: RemindKind): PlanState {
+  const kinds: RemindKind[] = kind ? [kind] : ["suggest", "lead", "stale"];
+  const stats = { ...(state.remindStats ?? {}) };
+  for (const k of kinds) {
+    const s = stats[k];
+    if (s) stats[k] = { ...s, streak: 0, dayCount: 0 };
+  }
+  const next: PlanState = { ...state, remindStats: stats };
+  if (!kind || kind === "suggest") next.cooldownUntil = 0;
+  if (!kind || kind === "lead") next.leadCooldownUntil = 0;
+  if (!kind || kind === "stale") next.staleCooldownUntil = 0;
+  return next;
+}
 
 export function evalTurn(input: EvalInput): EvalResult {
   const { sessionId, cfg } = input;
   const now = input.now ?? Date.now();
   const hasClients = input.hasClients !== false;
   const safeStaleCd = Number((input.state as any)?.staleCooldownUntil) || 0;
-  const state: PlanState = { ...input.state, suggestedMd: [...input.state.suggestedMd], seenMd: [...input.state.seenMd], staleCooldownUntil: safeStaleCd };
+  const state: PlanState = { ...input.state, suggestedMd: [...input.state.suggestedMd], seenMd: [...input.state.seenMd], staleCooldownUntil: safeStaleCd, remindStats: { ...(input.state.remindStats ?? {}) } };
+  const th = input.throttle ?? DEFAULT_THROTTLE;
+  // Record one popup: bump streak/dayCount/lastAt and return this cooldown. backoff=false is
+  // for plan-like md instant asks: only push lastAt + today's count, no backoff (they already
+  // bypass the base cooldown).
+  const mark = (kind: RemindKind, backoff = true): number => {
+    const s = dayStat(state, kind, now);
+    state.remindStats = {
+      ...(state.remindStats ?? {}),
+      [kind]: { ...s, streak: backoff ? s.streak + 1 : s.streak, dayCount: s.dayCount + 1, lastAt: now },
+    };
+    return backoff ? backoffCooldownMs(state, kind, th) : PLAN_LIKE_MIN_GAP_MS;
+  };
   const ops = dedupeOps(input.newOps);
   if (!ops.length) return { next: state, event: null };
 
@@ -309,24 +399,27 @@ export function evalTurn(input: EvalInput): EvalResult {
     const fresh = md.filter((p) => !state.suggestedMd.includes(p.abs) && !isNonPlanMd(p.rel, cfg.mdIgnores) && !crossMds.has(p.abs));
     const planLike = fresh.filter((p) => isPlanLikeMd(p.rel));
     const others = fresh.filter((p) => !isPlanLikeMd(p.rel));
-    if (cfg.suggestMd && planLike.length) {
+    // Plan-like md instant ask: bypasses the base cooldown but still obeys the daily budget
+    // and the per-session min gap (throttling)
+    if (cfg.suggestMd && planLike.length && budgetAllowed(state, "suggest", th, now)
+        && now >= (Number(state.remindStats?.suggest?.lastAt) || 0) + PLAN_LIKE_MIN_GAP_MS) {
       const candidates = [...planLike, ...others].slice(0, 5);
       state.lastSuggest = candidates; // 候选留档：/status 未绑定时下发（下拉里持续可见、一键绑定）
       state.suggestedMd = [...state.suggestedMd, ...fresh.map((p) => p.abs)];
-      state.cooldownUntil = now + SUGGEST_COOLDOWN_MS;
+      state.cooldownUntil = now + mark("suggest", false);
       return finish({ kind: "suggest-md", sessionId, mdPaths: candidates });
     }
-    if (cfg.suggestMd && now >= state.cooldownUntil && others.length) {
+    if (cfg.suggestMd && now >= state.cooldownUntil && remindAllowed(state, "suggest", th, now) && others.length) {
       const candidates = others.slice(0, 5);
       state.lastSuggest = candidates;
       state.suggestedMd = [...state.suggestedMd, ...others.map((p) => p.abs)];
-      state.cooldownUntil = now + SUGGEST_COOLDOWN_MS;
+      state.cooldownUntil = now + mark("suggest");
       return finish({ kind: "suggest-md", sessionId, mdPaths: candidates });
     }
     if (input.mode === "enter") return finish(null); // 进入检查只做绑定向导：lead 是「正在干活」的轮次语义
     // 规则 A′：领先提醒（未绑定 + 改了代码或任何非忽略文件 ≥ 1；忽略文件不计——CHANGELOG 等不触发）
     // 冷却独立于 suggest：领先提醒 fired 后 30min 内不重复，但用户开写 md 时绑定向导不被压住
-    if (cfg.leadRemind && now >= (Number(state.leadCooldownUntil) || 0)) {
+    if (cfg.leadRemind && now >= (Number(state.leadCooldownUntil) || 0) && remindAllowed(state, "lead", th, now)) {
       const touched = new Set<string>();
       for (const row of pending) {
         for (const st of row.stores ?? []) {
@@ -340,7 +433,7 @@ export function evalTurn(input: EvalInput): EvalResult {
       }
       // 实际有修改才算“开始改代码”（调研/查询修改 0 文件不触发 lead）
       if (touched.size >= 1 && countFiles(pending) > 0) {
-        state.leadCooldownUntil = now + SUGGEST_COOLDOWN_MS;
+        state.leadCooldownUntil = now + mark("lead");
         // Lead events carry candidates: likely plan docs touched this turn are listed for
         // one-click binding — when suggest-md is suppressed (suggestedMd memory after "not
         // now", or its cooldown), lead is the only channel that shows them. Scope = md
@@ -374,11 +467,11 @@ export function evalTurn(input: EvalInput): EvalResult {
   if (!cfg.staleRemind) return finish(null);
   // 终态方案（方案/已实施、方案/已过时）不再跟催：方案已完结，代码演进无需再同步该文档
   if (isPlanFinalPhase(input.planPhase)) return finish(null);
-  if (now < (Number(state.staleCooldownUntil) || 0)) return finish(null);  // 冷却中不再弹
+  if (now < (Number(state.staleCooldownUntil) || 0) || !remindAllowed(state, "stale", th, now)) return finish(null); // cooling down / out of budget
   const files = countFiles(pending);
   if (files < cfg.bigFiles && pending.length < cfg.bigOps) return finish(null);
   const staleTriggered = files > 0 && (files >= cfg.bigFiles || pending.length >= cfg.bigOps);
-  if (staleTriggered) state.staleCooldownUntil = now + 10 * 60 * 1000; // 10 分钟冷却
+  if (staleTriggered) state.staleCooldownUntil = now + mark("stale"); // backoff cooldown (base 30min, ×2 while ignored, capped)
   const sample: string[] = [];
   for (const op of pending) {
     for (const st of op.stores ?? []) for (const p of (st.paths ?? []).slice(0, 2)) {

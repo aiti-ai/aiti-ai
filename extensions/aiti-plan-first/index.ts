@@ -18,12 +18,15 @@ import {
   plansMtime, mdPathsOf,
   compileIgnoreLines, isIgnoredBy, type IgnorePattern, type IgnoreSet,
   BUFFER_CAP, type PlanState, type PlansFile, type EvalCfg, type OpRowLite, type PlanEvent,
+  DEFAULT_THROTTLE, ackRemind, type RemindKind, type ThrottleCfg,
   planDocsCore, statusPhaseOf, type PlanDocRow,
 } from "./plan-core.ts";
 
 let configDir = "";
 let hostCtx: any = null;
 let cfg: EvalCfg = { bigFiles: 3, bigOps: 3, mdIgnores: [], suggestMd: true, leadRemind: true, staleRemind: true };
+// Reminder throttling params (cooldown minutes + daily budget; feature-configurable, applies on reload)
+let throttle: ThrottleCfg = DEFAULT_THROTTLE;
 // UI 自动收起时长（ms 内部值：秒输入 → 解析缓存；0 = 不自动收起）。类型区分：suggest-md 常驻、stale 30s、lead 10s（客户端经 status 下发）
 let autoCloseCfg = { suggestMs: 0, staleMs: 30000, leadMs: 10000 };
 let plans: PlansFile = { version: 1, sessions: {} };
@@ -175,7 +178,7 @@ function onSettle(sessionId: string): void {
   if (!newOps.length) return; // 无事件 = 无变更（不拉台账核对）
   const hasClients = true; // 帧走页面事件流广播，页面按 sessionId 过滤
   const cross = needCrossSessionLookup(sessionId, newOps) ? crossSessionMds(sessionId) : { bound: [], touched: [] };
-  const r = evalTurn({ sessionId, newOps, state: st, cfg, hasClients, planPhase: planPhaseOf(st), otherBoundPlans: cross.bound, otherSessionMds: cross.touched });
+  const r = evalTurn({ sessionId, newOps, state: st, cfg, hasClients, planPhase: planPhaseOf(st), otherBoundPlans: cross.bound, otherSessionMds: cross.touched, throttle });
   r.next.touchedAt = Date.now();
   plans.sessions[sessionId] = r.next;
   persistPlans();
@@ -220,7 +223,7 @@ function checkOnEnter(sessionId: string): PlanEvent | null {
   if (!newOps.length) return null; // 台账不存在/无增量（新会话/外部 agent 无台账）→ 无事发生
   // planPhase：终态方案（已实施/已过时）→ 已绑定也不弹 stale（与轮次评估同语义）
   const cross = needCrossSessionLookup(sessionId, newOps) ? crossSessionMds(sessionId) : { bound: [], touched: [] };
-  const r = evalTurn({ sessionId, newOps, state: st, cfg, mode: "enter", planPhase: planPhaseOf(st), otherBoundPlans: cross.bound, otherSessionMds: cross.touched });
+  const r = evalTurn({ sessionId, newOps, state: st, cfg, mode: "enter", planPhase: planPhaseOf(st), otherBoundPlans: cross.bound, otherSessionMds: cross.touched, throttle });
   r.next.touchedAt = Date.now();
   plans.sessions[sessionId] = r.next;
   persistPlans();
@@ -544,7 +547,7 @@ async function handleApi(req: Request, ctx: { path: string[]; searchParams: URLS
           if ((abs + sep).startsWith(root + sep) && (!repoRoot || root.length > repoRoot.length)) repoRoot = root;
         }
       } catch { /* 出口缺席 → repoRoot null（仅影响 stale 归一化展示） */ }
-      plans.sessions[sid] = { ...stateOfSid(sid), plan: abs, planRel, repoRoot, boundAt: Date.now(), muted: false, touchedAt: Date.now() };
+      plans.sessions[sid] = { ...ackRemind(stateOfSid(sid)), plan: abs, planRel, repoRoot, boundAt: Date.now(), muted: false, touchedAt: Date.now() };
       persistPlans();
       return json({ ok: true, plan: abs, planRel });
     }
@@ -552,7 +555,7 @@ async function handleApi(req: Request, ctx: { path: string[]; searchParams: URLS
       const body = await readBody(req);
       const sid = String(body?.session || "");
       if (!sid) return json({ ok: false, error: "缺少 session" }, 400);
-      plans.sessions[sid] = { ...stateOfSid(sid), plan: null, planRel: null, repoRoot: null, boundAt: 0, touchedAt: Date.now() };
+      plans.sessions[sid] = { ...ackRemind(stateOfSid(sid)), plan: null, planRel: null, repoRoot: null, boundAt: 0, touchedAt: Date.now() };
       persistPlans();
       return json({ ok: true });
     }
@@ -570,6 +573,17 @@ async function handleApi(req: Request, ctx: { path: string[]; searchParams: URLS
       plans.sessions[sid] = { ...stateOfSid(sid), muted: body?.muted !== false, touchedAt: Date.now() };
       persistPlans();
       return json({ ok: true, muted: plans.sessions[sid].muted });
+    }
+    if (p[0] === "ack" && req.method === "POST") {
+      // User saw the reminder and acted (dismiss / got it / inserted prompt): reset backoff and daily budget for that kind
+      const body = await readBody(req);
+      const sid = String(body?.session || "");
+      if (!sid) return json({ ok: false, error: "缺少 session" }, 400);
+      const k = String(body?.kind || "");
+      const kind: RemindKind | undefined = k === "suggest" || k === "lead" || k === "stale" ? k : undefined;
+      plans.sessions[sid] = { ...ackRemind(stateOfSid(sid), kind), touchedAt: Date.now() };
+      persistPlans();
+      return json({ ok: true });
     }
     if (p[0] === "tag-vocab" && req.method === "GET") {
       // 统一词表（aiti-doc-center services.docs → All Sessions 词表优先）；缺席降级空串
@@ -696,6 +710,10 @@ const ext = {
     { id: "plan.autoCloseSuggestSec", label: "绑定向导自动收起(秒)", type: "string", default: "0", placeholder: "0", description: "md 变更绑定向导（疑似方案）多久自动收起；0=常驻，用户操作后才收起" },
     { id: "plan.autoCloseStaleSec", label: "失联提醒自动收起(秒)", type: "string", default: "30", placeholder: "30", description: "大改未跟提醒多久自动收起；0=常驻" },
     { id: "plan.autoCloseLeadSec", label: "领先提醒自动收起(秒)", type: "string", default: "10", placeholder: "10", description: "领先提醒多久自动收起；0=常驻" },
+    { id: "plan.staleCooldownMin", label: "大改未跟冷却(分钟)", type: "string", default: "30", placeholder: "30", description: "每次「大改未跟」提醒后的基础冷却；连续未响应时翻倍（上限 4 小时）" },
+    { id: "plan.leadCooldownMin", label: "领先提醒冷却(分钟)", type: "string", default: "60", placeholder: "60", description: "每次「先做方案」提醒后的基础冷却；连续未响应时翻倍（上限 4 小时）" },
+    { id: "plan.suggestCooldownMin", label: "绑定向导冷却(分钟)", type: "string", default: "30", placeholder: "30", description: "被拒后的绑定向导基础冷却（方案命名的 md 仍即时问，但同会话至少间隔 5 分钟）" },
+    { id: "plan.dailyBudget", label: "每类每日上限", type: "string", default: "4", placeholder: "4", description: "每会话每类提醒每天最多弹几次；超出后只更新工具条徽标，不再弹窗（0=不限）" },
   ],
 
   ui: {
@@ -792,6 +810,10 @@ const ext = {
         "feat.plan.autoCloseSuggestSec.desc": "How long before the md-change binding wizard (suspected plan) auto-collapses",
         "feat.plan.autoCloseStaleSec.desc": "How long before the heavy-change reminder auto-collapses; 0 = persistent",
         "feat.plan.autoCloseLeadSec.desc": "How long before the lead reminder auto-collapses; 0 = persistent",
+        "feat.plan.staleCooldownMin.desc": "Base cooldown after a heavy-change reminder; doubles while the user keeps ignoring it (cap 4h)",
+        "feat.plan.leadCooldownMin.desc": "Base cooldown after a lead reminder; doubles while ignored (cap 4h)",
+        "feat.plan.suggestCooldownMin.desc": "Base cooldown after a dismissed binding wizard (plan-like md still asks immediately, min 5min apart)",
+        "feat.plan.dailyBudget.desc": "Max popups per reminder kind per session per day; beyond it only the toolbar badge updates (0 = unlimited)",
         "it.aiti-plan-first-dropdown.label": "Plan First dropdown",
         "ext.displayName": "Plan-First Reminder",
         "feat.plan.toolbar": "Toolbar button",
@@ -804,6 +826,10 @@ const ext = {
         "feat.plan.autoCloseSuggestSec": "Wizard auto-collapse (sec)",
         "feat.plan.autoCloseStaleSec": "Stale reminder auto-collapse (sec)",
         "feat.plan.autoCloseLeadSec": "Lead reminder auto-collapse (sec)",
+        "feat.plan.staleCooldownMin": "Stale cooldown (min)",
+        "feat.plan.leadCooldownMin": "Lead cooldown (min)",
+        "feat.plan.suggestCooldownMin": "Wizard cooldown (min)",
+        "feat.plan.dailyBudget": "Daily popup budget per kind",
         "feat.aiti-plan-first-leading": "Plan binding badge",
         "feat.aiti-plan-first-dropdown": "Plan First dropdown",
         "pf.app.label": "Plan first",
@@ -939,6 +965,19 @@ const ext = {
           suggestMs: parseSec(mine["plan.autoCloseSuggestSec"], 0),
           staleMs: parseSec(mine["plan.autoCloseStaleSec"], 30),
           leadMs: parseSec(mine["plan.autoCloseLeadSec"], 10),
+        };
+        // Throttling: cooldown minutes + daily budget (0 is valid: no cooldown / unlimited; cap 24h against typos)
+        const parseMin = (v: unknown, d: number): number => {
+          const n = parseInt(String(v ?? ""), 10);
+          if (!Number.isFinite(n)) return d * 60000;
+          return Math.min(Math.max(n, 0), 24 * 60) * 60000;
+        };
+        const budget = parseInt(String(mine["plan.dailyBudget"] ?? "4"), 10);
+        throttle = {
+          suggestMs: parseMin(mine["plan.suggestCooldownMin"], 30),
+          leadMs: parseMin(mine["plan.leadCooldownMin"], 60),
+          staleMs: parseMin(mine["plan.staleCooldownMin"], 30),
+          dailyBudget: Number.isFinite(budget) && budget >= 0 ? budget : 4,
         };
       } catch { /* features.json 缺失/坏行：保持缺省 */ }
       plans = prunePlans(loadPlans(configDir));

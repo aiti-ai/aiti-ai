@@ -14,13 +14,13 @@ This package is part of the **aiti** ecosystem — a personal AI development wor
 
 ## 功能定位（中文）
 
-AI 开发先方案后动手 —— aiti-git-trace 事件感知（推-听架构零扫描）：md 变更弹绑定向导（方案命名优先）、大改未跟方案提醒、领先提醒「先做方案」、tags 闭环（front-matter 事实源 + 手工/自荐标签）、会话列表行前部 📋 绑定标
+AI 开发先方案后动手 —— aiti-git-trace 事件感知（推-听架构零扫描）：md 变更弹绑定向导（方案命名优先）、大改未跟方案提醒、领先提醒「先做方案」、提醒降频（冷却指数退避 + 每日预算 + 用户动作重置）、tags 闭环（front-matter 事实源 + 手工/自荐标签）、会话列表行前部 📋 绑定标
 
 开发工具 · tags: `plan-first` · `git-trace` · `reminder` · `sse` · `workflow` · `tags` · `plan`
 
 ## Positioning (English)
 
-AI development, plan first then act — aiti-git-trace event awareness (push-listen architecture, zero scanning): md changes pop the binding wizard (plan-named files prioritized), reminders for big changes without plan updates and for getting ahead with "do the plan first", a tags closed loop (front-matter as the source of truth + manual/self-nominated tags), and a 📋 binding badge at the front of session list rows
+AI development, plan first then act — aiti-git-trace event awareness (push-listen architecture, zero scanning): md changes pop the binding wizard (plan-named files prioritized), reminders for big changes without plan updates and for getting ahead with "do the plan first", reminder throttling (exponential cooldown backoff + daily budget + reset on user action), a tags closed loop (front-matter as the source of truth + manual/self-nominated tags), and a 📋 binding badge at the front of session list rows
 
 ## 安装 / 部署
 

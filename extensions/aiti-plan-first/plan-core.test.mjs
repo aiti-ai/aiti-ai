@@ -16,6 +16,7 @@ import {
   mdPathsOf, countFiles, planTouched, isIgnoredMd, SEEN_MD_CAP, BUFFER_CAP,
   compileIgnoreLines, isIgnoredBy, isNonPlanMd, isPlanLikeMd,
   parseFmTags, applyFmTags, isPlanFinalPhase, PLAN_FINAL_PHASES,
+  DEFAULT_THROTTLE, BACKOFF_CAP_MS, dayKey, backoffCooldownMs, ackRemind, remindAllowed, budgetAllowed,
 } from "./plan-core.ts";
 
 const CFG = { bigFiles: 8, bigOps: 12, mdIgnores: [], suggestMd: true, staleRemind: true };
@@ -78,7 +79,7 @@ test("进入会话检查（enter）：未绑定不弹 lead；绑定态大改未�
   const bigOps = [op(1, MD, ["src/x.ts", "src/y.ts", "src/z.ts"], { M: 8 })]; // CFG 阈值 8/12：8 文件 = 边界触发
   const r = evalTurn({ sessionId: "s", newOps: bigOps, state: bound, cfg: CFG, now: NOW, mode: "enter" });
   assert.equal(r.event.kind, "stale");
-  assert.ok(r.next.staleCooldownUntil > NOW, "enter stale 也设 10min 冷却");
+  assert.ok(r.next.staleCooldownUntil > NOW, "enter stale 也设冷却（缺省 30min）");
   // 冷却内重复进入不重弹
   assert.equal(evalTurn({ sessionId: "s", newOps: bigOps, state: r.next, cfg: CFG, now: NOW + 1, mode: "enter" }).event, null);
   // 已绑定 + 本轮跟进了方案 → 吞 null（followed 不从 /check 返回：客户端 applyRemind 会弹出「绑定态空壳」）
@@ -99,9 +100,16 @@ test("规则 A：md 变更弹绑定向导；同一文件不重复问；冷却期
   // 冷却期内新 md → 不问（同类冷却）
   const r3 = evalTurn({ sessionId: "s", newOps: [op(3, MD, ["docs/other.md"])], state: r.next, cfg: CFG, now: NOW + 2 });
   assert.equal(r3.event, null);
-  // 冷却过后新 md → 再问
+  // backoff: after the 2nd popup the cooldown doubles (30min → 60min)
   const r4 = evalTurn({ sessionId: "s", newOps: [op(4, MD, ["docs/other.md"])], state: r.next, cfg: CFG, now: NOW + 31 * 60 * 1000 });
   assert.equal(r4.event.kind, "suggest-md");
+  assert.equal(r4.next.cooldownUntil, NOW + 31 * 60 * 1000 + 60 * 60 * 1000);
+  // no popup during the ×2 cooldown
+  const r5 = evalTurn({ sessionId: "s", newOps: [op(5, MD, ["docs/other2.md"])], state: r4.next, cfg: CFG, now: NOW + 90 * 60 * 1000 });
+  assert.equal(r5.event, null);
+  // asks again once the cooldown passes
+  const r6 = evalTurn({ sessionId: "s", newOps: [op(6, MD, ["docs/other3.md"])], state: r4.next, cfg: CFG, now: NOW + 92 * 60 * 1000 });
+  assert.equal(r6.event.kind, "suggest-md");
 });
 
 test("md 忽略名单：内置 + 追加 pattern 生效", () => {
@@ -198,13 +206,15 @@ test("规则 A′：未绑定 + 已改文件 + 无非忽略 md → lead；冷却
   // 首轮改 1 个 ts 文件 → lead
   const r = evalTurn({ sessionId: "s", newOps: [op(1, MD, ["src/a.ts"], { M: 1 })], state: base(), cfg: CFG2, now: NOW });
   assert.equal(r.event.kind, "lead");
-  assert.equal(r.next.leadCooldownUntil, NOW + 30 * 60 * 1000);
+  assert.equal(r.next.leadCooldownUntil, NOW + 60 * 60 * 1000);
   // 冷却期内再改 → 不弹
   const r2 = evalTurn({ sessionId: "s", newOps: [op(2, MD, ["src/b.ts"], { M: 1 })], state: r.next, cfg: CFG2, now: NOW + 1 });
   assert.equal(r2.event, null);
-  // 冷却过后再改 → 再弹一次
-  const r3 = evalTurn({ sessionId: "s", newOps: [op(3, MD, ["src/c.ts"], { M: 1 })], state: r.next, cfg: CFG2, now: NOW + 31 * 60 * 1000 });
+  // backoff: cooldown after the 2nd popup = base 60min × 2 = 120min
+  const r3 = evalTurn({ sessionId: "s", newOps: [op(3, MD, ["src/c.ts"], { M: 1 })], state: r.next, cfg: CFG2, now: NOW + 61 * 60 * 1000 });
   assert.equal(r3.event.kind, "lead");
+  assert.equal(evalTurn({ sessionId: "s", newOps: [op(4, MD, ["src/d.ts"], { M: 1 })], state: r3.next, cfg: CFG2, now: NOW + 120 * 60 * 1000 }).event, null);
+  assert.equal(evalTurn({ sessionId: "s", newOps: [op(5, MD, ["src/e.ts"], { M: 1 })], state: r3.next, cfg: CFG2, now: NOW + 182 * 60 * 1000 }).event.kind, "lead");
   // 绑定后 → 不走 lead（走 stale/followed 分支）
   const st = base({ plan: "/repo/p.md", boundAt: NOW, leadCooldownUntil: 0 });
   const r4 = evalTurn({ sessionId: "s", newOps: [op(1, MD, ["src/a.ts"], { M: 1 })], state: st, cfg: CFG2, now: NOW });
@@ -505,4 +515,74 @@ test("planDocsCore：绑定行 + 注入式 fm 读取 + sessionIds 过滤 + 损�
   assert.deepEqual(planDocsCore({ version: 1, sessions: {} }, undefined, fmOf), []);
   // read throws → whole result empty (corruption tolerance)
   assert.deepEqual(planDocsCore(plans, undefined, () => { throw new Error("boom"); }), []);
+});
+
+// ---------- Throttling: exponential backoff + daily budget + ack ----------
+
+test("降频：指数退避（连续未响应冷却 ×2，封顶 4h）", () => {
+  const th = { ...DEFAULT_THROTTLE, staleMs: 10 * 60 * 1000, dailyBudget: 0 };
+  const CFG_BIG = { ...CFG, bigFiles: 3, bigOps: 3 };
+  const bound = base({ plan: "/repo/docs/p.md", planRel: "docs/p.md", repoRoot: MD });
+  const big = (n) => [op(n, MD, ["src/a.ts", "src/b.ts", "src/c.ts"], { M: 3 })];
+  const r1 = evalTurn({ sessionId: "s", newOps: big(1), state: bound, cfg: CFG_BIG, now: NOW, throttle: th });
+  assert.equal(r1.event.kind, "stale");
+  assert.equal(r1.next.remindStats.stale.streak, 1);
+  assert.equal(r1.next.staleCooldownUntil, NOW + 10 * 60 * 1000); // first = base
+  const t2 = NOW + 10 * 60 * 1000 + 1;
+  const r2 = evalTurn({ sessionId: "s", newOps: big(2), state: r1.next, cfg: CFG_BIG, now: t2, throttle: th });
+  assert.equal(r2.event.kind, "stale");
+  assert.equal(r2.next.remindStats.stale.streak, 2);
+  assert.equal(r2.next.staleCooldownUntil, t2 + 20 * 60 * 1000); // second = base × 2
+  // no popup during backoff
+  assert.equal(evalTurn({ sessionId: "s", newOps: big(3), state: r2.next, cfg: CFG_BIG, now: t2 + 19 * 60 * 1000, throttle: th }).event, null);
+  // capped at 4h
+  const stCap = base({ plan: "/repo/docs/p.md", remindStats: { stale: { streak: 20, day: dayKey(NOW), dayCount: 0, lastAt: NOW } } });
+  assert.equal(backoffCooldownMs(stCap, "stale", th), BACKOFF_CAP_MS);
+});
+
+test("降频：每日预算耗尽不再弹（游标照推），跨天重置，ack 重置", () => {
+  const th = { ...DEFAULT_THROTTLE, leadMs: 0, dailyBudget: 2 };
+  const CFG_L = { ...CFG, leadRemind: true };
+  const r1 = evalTurn({ sessionId: "s", newOps: [op(1, MD, ["src/a.ts"], { M: 1 })], state: base(), cfg: CFG_L, now: NOW, throttle: th });
+  assert.equal(r1.event.kind, "lead");
+  const r2 = evalTurn({ sessionId: "s", newOps: [op(2, MD, ["src/b.ts"], { M: 1 })], state: r1.next, cfg: CFG_L, now: NOW + 1, throttle: th });
+  assert.equal(r2.event.kind, "lead");
+  // budget exhausted → no popup but the cursor advances
+  const r3 = evalTurn({ sessionId: "s", newOps: [op(3, MD, ["src/c.ts"], { M: 1 })], state: r2.next, cfg: CFG_L, now: NOW + 2, throttle: th });
+  assert.equal(r3.event, null);
+  assert.equal(r3.next.cursor, 3);
+  // resets on a new day (local calendar day)
+  const r4 = evalTurn({ sessionId: "s", newOps: [op(4, MD, ["src/d.ts"], { M: 1 })], state: r3.next, cfg: CFG_L, now: NOW + 24 * 60 * 60 * 1000, throttle: th });
+  assert.equal(r4.event.kind, "lead");
+  // ack resets backoff and today's budget
+  const acked = ackRemind(r4.next, "lead");
+  assert.equal(acked.remindStats.lead.streak, 0);
+  assert.equal(acked.remindStats.lead.dayCount, 0);
+  assert.equal(acked.leadCooldownUntil, 0);
+});
+
+test("降频：方案命名 md 即时问但有 5min 最小间隔，预算同样生效", () => {
+  const th = { ...DEFAULT_THROTTLE, dailyBudget: 0 };
+  const r1 = evalTurn({ sessionId: "s", newOps: [op(1, MD, ["docs/design-a.md"])], state: base(), cfg: CFG, now: NOW, throttle: th });
+  assert.equal(r1.event.kind, "suggest-md");
+  assert.equal(r1.next.remindStats.suggest.streak, 0); // instant ask adds no backoff
+  // a new plan md within 5min → no suggest-md (may fall through to lead)
+  const r2 = evalTurn({ sessionId: "s", newOps: [op(2, MD, ["docs/design-b.md"])], state: r1.next, cfg: CFG, now: NOW + 60 * 1000, throttle: th });
+  assert.notEqual(r2.event?.kind, "suggest-md");
+  // after 5min → asks again
+  const r3 = evalTurn({ sessionId: "s", newOps: [op(3, MD, ["docs/design-c.md"])], state: r1.next, cfg: CFG, now: NOW + 5 * 60 * 1000, throttle: th });
+  assert.equal(r3.event.kind, "suggest-md");
+  // instant ask is also blocked once the budget is exhausted
+  const th1 = { ...th, dailyBudget: 1 };
+  const r4 = evalTurn({ sessionId: "s", newOps: [op(4, MD, ["docs/design-d.md"])], state: r1.next, cfg: CFG, now: NOW + 10 * 60 * 1000, throttle: th1 });
+  assert.notEqual(r4.event?.kind, "suggest-md");
+});
+
+test("降频原语：remindAllowed/budgetAllowed 对旧 state（无 remindStats）兼容", () => {
+  const legacy = base({ staleCooldownUntil: NOW + 1000 });
+  assert.equal(remindAllowed(legacy, "stale", DEFAULT_THROTTLE, NOW), true); // no stats = first time
+  assert.equal(budgetAllowed(legacy, "stale", DEFAULT_THROTTLE, NOW), true);
+  const a = ackRemind(legacy);
+  assert.equal(a.staleCooldownUntil, 0);
+  assert.deepEqual(a.remindStats, {});
 });
