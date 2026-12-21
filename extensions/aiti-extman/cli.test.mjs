@@ -119,3 +119,19 @@ test("status and plugins print without a running instance", async () => {
 test("reload reports the missing instance instead of pretending", async () => {
   assert.equal(await run(context(["reload"])), 1);
 });
+
+test("reload posts to the running instance's base path", async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method });
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  try {
+    const ctx = { ...context(["reload"]), basePath: "/wdev", running: { pid: 1, port: 30142, basePath: "/wdev", url: "http://127.0.0.1:30142", alive: true } };
+    assert.equal(await run(ctx), 0);
+    assert.deepEqual(calls, [{ url: "http://127.0.0.1:30142/wdev/api/extensions/reload", method: "POST" }]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
