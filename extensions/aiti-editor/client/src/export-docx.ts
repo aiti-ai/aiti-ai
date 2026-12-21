@@ -675,6 +675,229 @@ export function taskMarkersToSymbols(markdown: string): string {
   }).join("\n");
 }
 
+/* ───────────────────────────── table column widths ───────────────────────────── */
+
+/* markdown-docx splits table columns equally, which balloons row height when one
+ * column holds long titles and another huge lists/code (see
+ * tools/patch-markdown-docx.mjs for the `tableColumnWidths` hook). These helpers
+ * give each column its content-proportional share — floored so narrow columns
+ * keep short words intact — and then minimise the estimated total table height.
+ * Only proportions matter: markdown-docx renders tables at 100% page width. */
+
+/** markdown-docx page geometry: A4 (11906 twips) with default 1440-twip margins. */
+export const TABLE_USABLE_TWIPS = 11906 - 1440 * 2;
+/** 1 char unit ≈ half an em of the 12pt table text, ×1.06 wrap-estimation slack. */
+const TABLE_UNIT_TWIPS = 12 * 0.5 * 20 * 1.06;
+/** Word default cell side margins (108 twips each) plus borders. */
+const TABLE_CELL_PAD_TWIPS = 240;
+/** Hard floor per column so no column can collapse entirely. */
+const TABLE_MIN_COL_TWIPS = 360;
+
+const RE_WIDE_CHAR = /[\u1100-\u115F\u2E80-\u303F\u3040-\u318F\u3260-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+const RE_AMBIGUOUS_CHAR = /[\u2013\u2014\u2018\u2019\u201C\u201D\u2026\u2022\u25CF\u00B0\u00D7\u00B1\u2190-\u21FF\u2500-\u257F]/;
+
+/** Approximate display width of one char in half-em units (CJK = 2). */
+export function charUnits(ch: string): number {
+  return RE_WIDE_CHAR.test(ch) ? 2 : RE_AMBIGUOUS_CHAR.test(ch) ? 1.5 : 1;
+}
+
+function units(text: string): number {
+  let w = 0;
+  for (const ch of text) w += charUnits(ch);
+  return w;
+}
+
+/** Breakable units: spaces break; `/` and `-` break after themselves (Word wraps
+ * URLs and slashed ids there); CJK chars break individually; other latin runs
+ * stay intact (Word force-breaks overlong runs at the cell edge). */
+export function breakUnits(text: string): string[] {
+  const segs: string[] = [];
+  for (const chunk of String(text || "").split(/\s+/)) {
+    if (!chunk) continue;
+    let seg = "";
+    for (const ch of chunk) {
+      seg += ch;
+      if (ch === "/" || ch === "-") { segs.push(seg); seg = ""; }
+    }
+    if (seg) segs.push(seg);
+  }
+  const toks: string[] = [];
+  for (const seg of segs) {
+    let buf = "";
+    for (const ch of seg) {
+      if (charUnits(ch) >= 2) {
+        if (buf) { toks.push(buf); buf = ""; }
+        toks.push(ch);
+      } else buf += ch;
+    }
+    if (buf) toks.push(buf);
+  }
+  return toks;
+}
+
+/** Greedy-wrap estimate of the line count `text` needs at `widthUnits`. */
+export function wrapLineCount(text: string, widthUnits: number): number {
+  const toks = breakUnits(text);
+  if (!toks.length || widthUnits <= 0) return 1;
+  let lines = 1, cur = 0, full = false;
+  for (const tok of toks) {
+    if (full) { lines++; full = false; } // previous line filled exactly, more content follows
+    const tw = units(tok);
+    if (tw <= widthUnits - cur) {
+      cur += tw + 1;
+      if (cur >= widthUnits) { cur = 0; full = true; }
+    } else if (tw <= widthUnits) {
+      lines++;
+      cur = tw + 1;
+      if (cur >= widthUnits) { cur = 0; full = true; }
+    } else {
+      // Token longer than the column: Word force-breaks at the cell edge. The
+      // first chunk fills the current line, the rest takes full lines.
+      const avail = widthUnits - cur;
+      const rest = tw - avail;
+      const extra = Math.ceil(rest / widthUnits);
+      lines += extra;
+      cur = rest - (extra - 1) * widthUnits;
+      if (cur >= widthUnits) { cur = 0; full = true; }
+    }
+  }
+  return lines;
+}
+
+/** Strip inline-markdown noise so width estimation sees roughly what Word shows. */
+function cellPlainText(text: string): string {
+  return String(text || "")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/`/g, "")
+    .replace(/\*\*|__|~~/g, "")
+    .replace(/(^|[^*\w])\*(?=[^\s*])/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** (natural width, longest unbreakable token) of a column, in char units. */
+function columnMetrics(cells: string[]): { nat: number; tok: number } {
+  let nat = 0, tok = 0;
+  for (const cell of cells) {
+    const toks = breakUnits(cell);
+    nat = Math.max(nat, toks.reduce((s, t) => s + units(t) + 1, 0));
+    for (const t of toks) tok = Math.max(tok, units(t));
+  }
+  return { nat, tok };
+}
+
+/** When floors overflow the width, shrink only the large ones; small columns
+ * keep their floor so short words like changed/removed are never split. */
+function fitFloors(floor: number[], total: number): number[] {
+  const small = 12;
+  const sum = floor.reduce((a, b) => a + b, 0);
+  if (sum <= total) return floor;
+  const largeSum = floor.filter((f) => f > small).reduce((a, b) => a + b, 0);
+  if (largeSum <= 0) return floor.map((f) => f * total / sum);
+  const scale = Math.max(0.35, (largeSum - (sum - total)) / largeSum);
+  return floor.map((f) => (f <= small ? f : Math.max(f * scale, 6)));
+}
+
+/** Reserve every column's floor first, then share the remainder by natural width. */
+function waterFill(nat: number[], floor: number[], total: number): number[] {
+  const natSum = nat.reduce((a, b) => a + b, 0);
+  const rem = total - floor.reduce((a, b) => a + b, 0);
+  if (rem <= 0 || natSum <= 0) return floor.slice();
+  return floor.map((f, j) => f + nat[j] / natSum * rem);
+}
+
+/** Estimated table height (lines of the tallest cell per row, summed). */
+function estimatedHeight(rows: string[][], widths: number[]): number {
+  const usable = widths.map((w) => Math.max(w - TABLE_CELL_PAD_TWIPS / TABLE_UNIT_TWIPS, 2));
+  let h = 0;
+  for (const row of rows) {
+    let tallest = 1;
+    for (let j = 0; j < row.length; j++) tallest = Math.max(tallest, wrapLineCount(row[j], usable[j]));
+    h += tallest;
+  }
+  return h;
+}
+
+/**
+ * Content-aware grid column widths for one markdown table, in twips summing to
+ * the usable page width (markdown-docx's `tableColumnWidths` hook; see
+ * tools/patch-markdown-docx.mjs). Falls back to null (equal split) for tables
+ * with no columns.
+ */
+export function computeTableColumnWidths(block: {
+  header: Array<string | { text?: string } | undefined>;
+  rows: Array<Array<string | { text?: string } | undefined>>;
+}): number[] | null {
+  const cellText = (c: string | { text?: string } | undefined) =>
+    cellPlainText(typeof c === "string" ? c : (c && c.text) || "");
+  const header = ((block.header || []).filter(Boolean) as Array<Exclude<typeof block.header[number], undefined>>);
+  const ncols = header.length;
+  if (!ncols) return null;
+  const rows: string[][] = [header.map((c) => cellText(c))];
+  for (const row of block.rows || []) {
+    const cells = (row || []).map((c) => cellText(c));
+    while (cells.length < ncols) cells.push("");
+    rows.push(cells.slice(0, ncols));
+  }
+
+  const metrics = [];
+  for (let j = 0; j < ncols; j++) metrics.push(columnMetrics(rows.map((r) => r[j])));
+  // Widths carry each column's cell padding, so the text budget that floors and
+  // wrapping estimates share is the usable width minus every column's padding.
+  const totalUnits = (TABLE_USABLE_TWIPS - ncols * TABLE_CELL_PAD_TWIPS) / TABLE_UNIT_TWIPS;
+  const floorCap = Math.max(6, 0.30 * totalUnits);
+  const floor = fitFloors(metrics.map((m) => Math.min(m.tok, floorCap)), totalUnits);
+  const nat = metrics.map((m) => m.nat);
+  let best = waterFill(nat, floor, totalUnits);
+  let bestCost = estimatedHeight(rows, best);
+
+  // Pairwise local search with line search: move width to the heavier column
+  // while the estimated total height shrinks. One step often ties (cost plateau),
+  // so each ordered pair tries k steps and takes the best k. Floors stay inviolable.
+  const step = Math.max(2, totalUnits * 0.04);
+  const floorSum = floor.reduce((a, b) => a + b, 0);
+  for (let pass = 0; pass < 60; pass++) {
+    let improved = false;
+    for (let a = 0; a < ncols; a++) {
+      for (let b = 0; b < ncols; b++) {
+        if (a === b) continue;
+        const room = Math.floor((best[b] - floor[b]) / step);
+        if (room < 1) continue;
+        const capA = Math.floor((totalUnits - floorSum + floor[a] - best[a]) / step);
+        const maxK = Math.min(room, capA, 24);
+        let bestK = 0, bestCostK = bestCost;
+        for (let k = 1; k <= maxK; k++) {
+          const trial = best.slice();
+          trial[a] += k * step;
+          trial[b] -= k * step;
+          const cost = estimatedHeight(rows, trial);
+          if (cost < bestCostK) { bestCostK = cost; bestK = k; }
+        }
+        if (bestK > 0) {
+          best[a] += bestK * step;
+          best[b] -= bestK * step;
+          bestCost = bestCostK;
+          improved = true;
+        }
+      }
+    }
+    if (!improved) break;
+  }
+
+  let twips = best.map((w) => w * TABLE_UNIT_TWIPS + TABLE_CELL_PAD_TWIPS);
+  const scale = TABLE_USABLE_TWIPS / twips.reduce((a, b) => a + b, 0);
+  twips = twips.map((w) => w * scale);
+  if (twips.some((w) => w < TABLE_MIN_COL_TWIPS)) {
+    twips = twips.map((w) => Math.max(w, TABLE_MIN_COL_TWIPS));
+    const sum = twips.reduce((a, b) => a + b, 0);
+    twips = twips.map((w) => w * TABLE_USABLE_TWIPS / sum);
+  }
+  return twips.map((w) => Math.max(1, Math.round(w)));
+}
+
 /** Plain text of a docx XmlComponent tree (Paragraph → runs → text). */
 export function paragraphText(node: any): string {
   if (typeof node === "string") return node;
@@ -814,6 +1037,9 @@ export async function markdownToDocxBlob(markdown: string, opts: MarkdownToDocxO
   const inst = new MarkdownDocx(md, {
     math: { engine: "katex", libreOfficeCompat: true },
     document,
+    // Content-aware table columns instead of markdown-docx's equal split (see
+    // the table column widths section above and tools/patch-markdown-docx.mjs).
+    tableColumnWidths: computeTableColumnWidths,
     theme: { imageDefaultSize: "auto", imageHorizontalAlign: "center", lineSpacing: 1.5, collapseEmptyLines: true },
     imageAdapter: async (token): Promise<MarkdownImageItem | null> => {
       const href = String(token.href || "").trim();
