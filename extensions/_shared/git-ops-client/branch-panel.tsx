@@ -506,8 +506,7 @@ export function BranchPanel(p: BranchPanelProps) {
       const short = kind === "remote" ? name.replace(/^[^/]+\//, "") : name;
       const wt = (p.worktrees ?? []).find((w) => w.branch === short);
       const dir = wt?.path || repoDir();
-      const baseRef = findReviewBase(short);
-      const text = t("branchAtNewText", name, baseRef || "");
+      const text = `${buildAtText(dir, true)}${t("branchAtNewLabel", name)}`;
       void openNewSessionWithExtSvc({ text, targetDir: dir, targetPath: dir, currentCwd: p.cwd, apiUrl: p.apiUrl, extSvc: p.extSvc });
       return;
     }
