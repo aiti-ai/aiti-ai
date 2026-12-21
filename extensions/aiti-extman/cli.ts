@@ -34,7 +34,7 @@ export interface CliContext {
   agentDir: string;
   piWebVersion: string;
   extension: { id: string; dir: string; version: string };
-  running: { pid: number; port: number; basePath: string; url: string; alive: boolean } | null;
+  running: { pid: number | null; port: number; basePath: string; url: string; alive: boolean } | null;
 }
 
 interface Args {

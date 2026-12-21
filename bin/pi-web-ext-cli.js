@@ -48,6 +48,20 @@ function optionValue(argv, name) {
   return value;
 }
 
+/** Any HTTP answer on the port means an instance is listening (404 pages included). */
+async function probePort(port, timeoutMs = 800) {
+  for (const host of ["127.0.0.1", "[::1]"]) {
+    try {
+      const res = await fetch(`http://${host}:${port}/`, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
+      await res.body?.cancel().catch(() => {});
+      return `http://${host}:${port}`;
+    } catch {
+      // try the next address family
+    }
+  }
+  return null;
+}
+
 function normalizeBasePath(value) {
   const raw = (value || "").trim();
   if (!raw || raw === "/") return "";
@@ -74,6 +88,15 @@ async function resolveTarget(argv = [], env = process.env, deps = {}) {
     record = running.find((entry) => String(entry.port) === String(port)) || null;
   } catch {
     record = null;
+  }
+
+  // Instances started outside the launcher (plain `next start`, service scripts)
+  // have no run record: probe the port directly so reload still has a target.
+  // With --root the user picked a tree, not an instance, so no probe.
+  let probedUrl = null;
+  if (!record && !rootOverride) {
+    const probe = deps.probe || probePort;
+    probedUrl = await probe(port);
   }
 
   const resolvedWebRoot = rootOverride
@@ -112,9 +135,11 @@ async function resolveTarget(argv = [], env = process.env, deps = {}) {
 
   // --root means "this tree, not the running one": only keep the record when it
   // describes the same extension root (so reload still targets the right server).
-  const reloadable = Boolean(record) && (!rootOverride || path.resolve(record.extensionsRoot || "") === path.resolve(extensionsRoot));
+  const reloadable = Boolean(record)
+    ? !rootOverride || path.resolve(record.extensionsRoot || "") === path.resolve(extensionsRoot)
+    : Boolean(probedUrl);
 
-  return { port, basePath, webRoot: resolvedWebRoot, extensionsRoot, dataRoot, record, reloadable };
+  return { port, basePath, webRoot: resolvedWebRoot, extensionsRoot, dataRoot, record, probedUrl, reloadable };
 }
 
 function extensionDeclarations(extDir) {
@@ -213,10 +238,15 @@ function buildContext(namespace, argv, target, hit, env = process.env) {
     agentDir: records.getAgentDir(),
     piWebVersion: packageVersion(),
     extension: { id: hit.id, dir: hit.dir, version: hit.version },
-    running:
-      target.reloadable && target.record
-        ? { pid: target.record.pid, port: target.record.port, basePath: target.basePath, url: target.record.url, alive: true }
-        : null,
+    running: target.reloadable
+      ? {
+          pid: target.record ? target.record.pid : null,
+          port: target.port,
+          basePath: target.basePath,
+          url: target.record ? target.record.url : target.probedUrl,
+          alive: true,
+        }
+      : null,
   };
 }
 
@@ -307,6 +337,7 @@ module.exports = {
   namespacesHelp,
   normalizeBasePath,
   optionValue,
+  probePort,
   resolveTarget,
   runNamespace,
 };

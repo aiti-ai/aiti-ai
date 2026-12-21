@@ -31,7 +31,7 @@ function addExtension(extensions, dir, { id = dir, version = "1.0.0", cli: cliLi
   return extDir;
 }
 
-const noRecords = { listRunRecords: async () => [] };
+const noRecords = { listRunRecords: async () => [], probe: async () => null };
 
 test("resolveTarget: port and base-path defaults and overrides", async () => {
   const env = { PI_WEB_EXTENSIONS_DIR: "/tmp/example-web/extensions" };
@@ -61,16 +61,26 @@ test("resolveTarget: a matching run record supplies root, data root and base pat
     extensionsRoot: "/tmp/run-web/extensions",
     dataRoot: "/tmp/run-web/data",
   };
-  const target = await cli.resolveTarget(["--port", "30142"], {}, { listRunRecords: async () => [record] });
+  const target = await cli.resolveTarget(["--port", "30142"], {}, { listRunRecords: async () => [record], probe: async () => null });
   assert.equal(target.basePath, "/wdev");
   assert.equal(target.webRoot, "/tmp/run-web");
   assert.equal(target.extensionsRoot, "/tmp/run-web/extensions");
   assert.equal(target.dataRoot, "/tmp/run-web/data");
   assert.equal(target.reloadable, true);
 
-  const rooted = await cli.resolveTarget(["--port", "30142", "--root", "/tmp/other"], {}, { listRunRecords: async () => [record] });
+  const rooted = await cli.resolveTarget(["--port", "30142", "--root", "/tmp/other"], {}, { listRunRecords: async () => [record], probe: async () => null });
   assert.equal(rooted.webRoot, "/tmp/other");
   assert.equal(rooted.extensionsRoot, "/tmp/other/extensions");
+  assert.equal(rooted.reloadable, false);
+});
+
+test("resolveTarget: probes the port when no run record exists", async () => {
+  const probed = await cli.resolveTarget(["--port", "30142", "--base-path", "/wdev"], {}, { ...noRecords, probe: async (port) => `http://127.0.0.1:${port}` });
+  assert.equal(probed.reloadable, true);
+  assert.equal(probed.record, null);
+  assert.equal(probed.probedUrl, "http://127.0.0.1:30142");
+
+  const rooted = await cli.resolveTarget(["--port", "30142", "--root", "/tmp/somewhere"], {}, { ...noRecords, probe: async () => "http://127.0.0.1:30142" });
   assert.equal(rooted.reloadable, false);
 });
 
