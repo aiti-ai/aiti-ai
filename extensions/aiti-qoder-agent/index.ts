@@ -72,6 +72,10 @@ import {
   NATIVE_USAGE_SYNC_READ_MAX, NATIVE_USAGE_TAIL_BYTES, readTailText, resolveNativeSessionFile,
   sessionCompactBoundaries,
 } from "./native-transcript.ts";
+import {
+  contextWindowChoices, defaultContextWindow, parseContextWindowSpec, readConfiguredContextWindow,
+  resolveContextWindowTokens, writeConfiguredContextWindow,
+} from "./qoder-settings.ts";
 
 let hostSvc: any = null; // DI 方案 P1：startup 捕获 ctx.services（session-manager.sessions 消费）
 /** 受控登录 API（startup 里挂载；/login/* 命中返回 Response，其余 null 放行）。 */
@@ -265,6 +269,65 @@ function featureString(fid: string): string {
  */
 function permissionPolicyIsAsk(): boolean {
   return featureString("qoder.permissionPolicy").trim() === "ask";
+}
+
+function contextWindowSpecString(): string {
+  return featureString("qoder.contextWindow").trim() || "auto";
+}
+
+function qoderSettingsLocation(env?: Record<string, string | undefined>): { configDir?: string } {
+  const dir = typeof env?.QODER_CONFIG_DIR === "string" ? env.QODER_CONFIG_DIR.trim() : "";
+  return dir ? { configDir: dir } : {};
+}
+
+/**
+ * Write the feature-selected context window into the CLI's settings.json before the
+ * process spawns: ACP cannot set it on a session, and the CLI hydrates model preferences
+ * once at startup. Best-effort — a settings or catalog failure must never block a session.
+ */
+async function applyConfiguredContextWindow(opts: {
+  variant: "intl" | "cn";
+  client?: QoderClient | null;
+  model?: { id: string; provider?: string } | null;
+  env?: Record<string, string | undefined>;
+}): Promise<void> {
+  const raw = contextWindowSpecString();
+  const spec = parseContextWindowSpec(raw);
+  if (!spec || spec === "auto" || !opts.model?.id) return;
+  const provider = opts.model.provider;
+  if (provider && provider !== "qoder" && provider !== qoderVariant(opts.variant).type) return;
+  try {
+    const client = opts.client ?? sharedClient ?? (await ensureClient());
+    let modelKey = opts.model.id;
+    let model: unknown;
+    if (client) {
+      try {
+        const list = await client.listModels() as Array<{ key?: unknown; display_name?: unknown }>;
+        const hit = list.find((m) => m.key === modelKey)
+          ?? list.find((m) => typeof m.display_name === "string" && m.display_name.toLowerCase() === modelKey.toLowerCase());
+        if (typeof hit?.key === "string" && hit.key) {
+          modelKey = hit.key;
+          model = hit;
+        }
+      } catch (e) {
+        console.warn(`[aiti-qoder-agent] contextWindow 目录查询失败（按模型 key 写入）: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const location = qoderSettingsLocation(opts.env);
+    // A per-model preference saved by the session-info panel (or by the user directly)
+    // is authoritative for that model; the extension-level feature is only a fallback
+    // for models that have no saved preference yet.
+    if (readConfiguredContextWindow(opts.variant, modelKey, location) !== undefined) return;
+    const tokens = resolveContextWindowTokens(spec, model);
+    if (tokens === undefined) {
+      console.warn(`[aiti-qoder-agent] contextWindow=${raw} 对模型 ${modelKey} 不可用（可选：${contextWindowChoices(model).join("/") || "未知"}）`);
+      return;
+    }
+    const result = writeConfiguredContextWindow(opts.variant, modelKey, tokens, location);
+    if (result.changed) console.log(`[aiti-qoder-agent] contextWindow ${modelKey} = ${tokens} → ${result.file}`);
+  } catch (e) {
+    console.warn(`[aiti-qoder-agent] contextWindow 写入失败（不阻断会话）: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 /** 工具入参单行摘要（授权卡用；优选 command/path/url 等关键字段，超长截断）。 */
@@ -602,13 +665,39 @@ export function loginStatusPatch(
  * everything is disabled the selector shows why at a glance instead of leaving only
  * the pi catalog, misread as a code regression.
  */
-async function qoderCatalog(client: QoderClient | null, current?: { id: string; provider: string }): Promise<ExtModelEntry[]> {
+/**
+ * Effective context window shown on a catalog row: saved per-model preference wins,
+ * then the extension feature fallback, then the catalog default, then the model-family
+ * heuristic. Mirrors the session-info view's precedence so the picker and panel agree.
+ */
+function effectiveModelContextWindow(
+  variant: QoderVariant,
+  model: unknown,
+  location: { configDir?: string },
+): number | undefined {
+  const key = model && typeof model === "object" && typeof (model as { key?: unknown }).key === "string"
+    ? String((model as { key: string }).key)
+    : "";
+  const configured = key ? readConfiguredContextWindow(variant, key, location) : undefined;
+  if (configured !== undefined) return configured;
+  const feature = resolveContextWindowTokens(parseContextWindowSpec(contextWindowSpecString()), model);
+  if (feature !== undefined) return feature;
+  return defaultContextWindow(model) ?? qoderContextWindow(key);
+}
+
+async function qoderCatalog(
+  client: QoderClient | null,
+  current?: { id: string; provider: string },
+  opts?: { variant?: QoderVariant; env?: Record<string, string | undefined> },
+): Promise<ExtModelEntry[]> {
   const external: ExtModelEntry[] = [];
   if (client) {
     try {
+      const location = opts?.variant ? qoderSettingsLocation(opts.env ?? process.env) : {};
       for (const m of await client.listModels()) {
         const hint = priceFactorHint(m);
         const badge = catalogBadge(m);
+        const contextWindow = opts?.variant ? effectiveModelContextWindow(opts.variant, m, location) : undefined;
         external.push({
           id: m.key,
           provider: "qoder",
@@ -617,6 +706,7 @@ async function qoderCatalog(client: QoderClient | null, current?: { id: string; 
           ...(m.enable === false ? { disabled: true } : {}),
           ...(hint ? { hint } : {}),
           ...(badge ? { badge } : {}),
+          ...(contextWindow !== undefined ? { contextWindow } : {}),
         });
       }
       clearAuthFailure(); // 目录拉取成功 = 认证可用
@@ -655,8 +745,12 @@ export function resolveCatalogEntry(
 export async function qoderStaticCatalog(
   client: QoderClient | null,
   stateKey: string,
+  opts?: { variant?: QoderVariant; env?: Record<string, string | undefined> },
 ): Promise<ExtModelEntry[]> {
-  const base = await qoderCatalog(client);
+  const variant = opts?.variant
+    ?? QODER_VARIANTS.find((v) => v.stateKey === stateKey)?.variant
+    ?? "intl";
+  const base = await qoderCatalog(client, undefined, { variant, env: opts?.env ?? process.env });
   const lastUsed = await readAgentLastUsedModel(stateKey);
   return withLastUsedFirst(base, resolveCatalogEntry(base, lastUsed)?.id ?? lastUsed?.id);
 }
@@ -665,7 +759,8 @@ export async function qoderStaticCatalog(
  * qoder 模型族上下文窗口（getContextUsage 换算用）：qmodel_* 等自研命名窗口未
  * 公开——未命中返回 undefined（空轨态，不编数字）；claude/gpt 系转发名可判。
  */
-export function qoderContextWindow(modelId?: string): number | undefined {
+export function qoderContextWindow(modelId?: string, configured?: number): number | undefined {
+  if (typeof configured === "number" && Number.isFinite(configured) && configured > 0) return configured;
   if (typeof modelId !== "string" || !modelId) return undefined;
   const m = modelId.toLowerCase();
   if (m.includes("gpt-5")) return 272_000;
@@ -1116,6 +1211,8 @@ export class QoderHandle {
   /** CLI 在 initialize 里自报的 ACP prompt queueing 能力（`_meta.qoder.promptQueueing`）。 */
   private promptQueueing = false;
   private model: { id: string; provider: string } | undefined;
+  /** Launch env captured at spawn (QODER_CONFIG_DIR isolation for model-preference writes). */
+  private launchEnv: Record<string, string | undefined> | undefined;
   /** 最近一轮 usage（session/prompt 响应机会式提取；部分版本恒缺） */
   private lastUsage: {
     model?: string; inputTokens?: number; outputTokens?: number;
@@ -1984,6 +2081,13 @@ export class QoderHandle {
       cwd,
       warn: (m) => console.log(`[aiti-qoder-agent] ${m}`),
     });
+    const modelKey = opts.model?.id ?? seedModel;
+    await applyConfiguredContextWindow({
+      variant: opts.variant,
+      client: opts.client ?? sharedClient,
+      model: modelKey ? { id: modelKey, provider: opts.model?.provider } : undefined,
+      env: launch.env as Record<string, string | undefined>,
+    });
     // One native key shared by the detached registry and the provisional handle id
     // (the ACP session id only arrives with the session/new response).
     const nativeKey = loadSid ?? `${PLACEHOLDER_MARK}${randomUUID()}`;
@@ -2005,6 +2109,7 @@ export class QoderHandle {
     // cliPath 传 CLI 本体（不是启动包装）：steer 门控的证据键要落在实际执行注入的二进制上，
     // spawn.command/launchOverride 只是外层 wrapper，换 wrapper 不该让探针结论失效。
     const handle = new QoderHandle(provisionalId, child, opts.client, cwd, opts.variant, cli);
+    handle.launchEnv = launch.env as Record<string, string | undefined>;
     if (seedModel) handle.model = { id: seedModel, provider: "qoder" };
     // Hosting switch restarts the process: if the CLI's session/load replay is
     // empty, fall back to the source index so the reopened session is not blank.
@@ -2708,7 +2813,9 @@ export class QoderHandle {
     if (!u) return undefined;
     const tokens = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
     if (!(tokens > 0)) return undefined;
-    const contextWindow = qoderContextWindow(this.effectiveModel()?.id ?? u.model);
+    const modelRef = this.effectiveModel()?.id ?? u.model;
+    const configured = modelRef ? readConfiguredContextWindow(this.variant, modelRef, qoderSettingsLocation(this.launchEnv)) : undefined;
+    const contextWindow = qoderContextWindow(modelRef, configured);
     if (!contextWindow) return undefined;
     return { percent: Math.min(100, (tokens / contextWindow) * 100), contextWindow, tokens };
   }
@@ -2745,6 +2852,12 @@ export class QoderHandle {
       console.warn(`[aiti-qoder-agent] set_model(${model.id}) skipped — session not ready`);
       return false;
     }
+    await applyConfiguredContextWindow({
+      variant: this.variant,
+      client: this.client,
+      model,
+      env: this.launchEnv,
+    });
     try {
       await this.acp.request("session/set_model", { sessionId: sid, modelId: model.id }, 15_000);
     } catch (e) {
@@ -2785,7 +2898,10 @@ export class QoderHandle {
   }
 
   async getAvailableModels(): Promise<ExtModelEntry[]> {
-    return qoderCatalog(this.client ?? (await ensureClient()), this.model);
+    return qoderCatalog(this.client ?? (await ensureClient()), this.model, {
+      variant: this.variant,
+      env: this.launchEnv ?? process.env,
+    });
   }
 
   /** 临时模型状态文件（启动/切换时写：selected + pi 目录快照，引导 spawn --model 与重开恢复）。 */
@@ -2797,7 +2913,10 @@ export class QoderHandle {
     return (async () => {
       // 归一必须在「未置顶」目录上做：getAvailableModels 的 withCurrentFirst 会把命不中的
       // 当前模型合成成裸条目，拿它自匹配等于没归一。
-      const base = await qoderCatalog(this.client ?? (await ensureClient()));
+      const base = await qoderCatalog(this.client ?? (await ensureClient()), undefined, {
+        variant: this.variant,
+        env: this.launchEnv ?? process.env,
+      });
       // CLI 帧回报 display_name（"Qwen3.8-Flash"）而非目录 key（"qfmodel"）：不归一就写进
       // selected，新建页 withLastUsedFirst 命不中 → 默认落回目录首行 auto，spawn --model 也拿到废值。
       const hit = resolveCatalogEntry(base, tracked);
@@ -3144,6 +3263,10 @@ export class QoderHandle {
     return this.effectiveModel();
   }
 
+  getLaunchEnv(): Record<string, string | undefined> | undefined {
+    return this.launchEnv;
+  }
+
   /** 账号 credits（独立于子进程生命周期；WASM 未就绪或失败时 undefined）。 */
   async getUsage() {
     const client = this.client ?? (await ensureClient());
@@ -3201,6 +3324,268 @@ async function ensureClient(): Promise<QoderClient | null> {
     })
     .finally(() => { clientPromise = null; });
   return clientPromise;
+}
+
+type QoderCatalogModel = {
+  key?: unknown;
+  display_name?: unknown;
+  max_input_tokens?: unknown;
+  context_config?: unknown;
+  [key: string]: unknown;
+};
+
+type QoderHandleLike = {
+  id: string;
+  variant: QoderVariant;
+  alive?: () => boolean;
+  getModel?: () => { id: string; provider: string } | undefined;
+  getLaunchEnv?: () => Record<string, string | undefined> | undefined;
+};
+
+function isQoderHandleLike(value: unknown): value is QoderHandleLike {
+  if (!value || typeof value !== "object") return false;
+  const h = value as Partial<QoderHandleLike>;
+  if (h.variant !== "intl" && h.variant !== "cn") return false;
+  if (typeof h.id !== "string") return false;
+  return h.id.startsWith("qoder:") || h.id.startsWith("qodercn:");
+}
+
+function findLiveQoderHandle(sessionId: string): QoderHandleLike | null {
+  const map = (globalThis as { __sessionHandles?: Map<string, unknown> }).__sessionHandles;
+  if (!map || typeof map[Symbol.iterator] !== "function") return null;
+  for (const [key, value] of map) {
+    if (!isQoderHandleLike(value)) continue;
+    if (key === sessionId || value.id === sessionId) return value;
+  }
+  const stripped = sessionId.replace(/^(?:(?:qoder|qodercn):)+/, "");
+  const tail = realSidOf(sessionId) ?? (!stripped.includes(":") ? stripped : "");
+  if (!tail) return null;
+  for (const [key, value] of map) {
+    if (!isQoderHandleLike(value)) continue;
+    if (key.endsWith(`:${tail}`) || value.id.endsWith(`:${tail}`)) return value;
+  }
+  return null;
+}
+
+function qoderVariantForContextRequest(
+  sessionId: string,
+  agent?: string | null,
+  providerId?: string | null,
+): QoderVariantInfo | null {
+  const sid = sessionId.trim().toLowerCase();
+  if (sid.startsWith("qodercn:")) return qoderVariant("cn");
+  if (sid.startsWith("qoder:")) return qoderVariant("intl");
+  const agentRaw = typeof agent === "string" ? agent.trim().toLowerCase() : "";
+  if (agentRaw === "qodercn" || agentRaw === "qoder-cn" || agentRaw.endsWith("/qoder-cn")) return qoderVariant("cn");
+  if (agentRaw === "qoder" || agentRaw.endsWith("/qoder")) return qoderVariant("intl");
+  const provider = typeof providerId === "string" ? providerId.trim().toLowerCase() : "";
+  if (provider === "qoder-cn" || provider.endsWith("/qoder-cn")) return qoderVariant("cn");
+  if (provider === "qoder" || provider.endsWith("/qoder")) return qoderVariant("intl");
+  const live = sessionId ? findLiveQoderHandle(sessionId) : null;
+  return live ? qoderVariant(live.variant) : null;
+}
+
+async function resolveQoderContextModel(opts: {
+  sessionId: string;
+  info: QoderVariantInfo;
+  handle: QoderHandleLike | null;
+  modelHint?: string | null;
+}): Promise<string | undefined> {
+  const liveModel = opts.handle?.getModel?.()?.id?.trim();
+  if (liveModel) return liveModel;
+  const hint = typeof opts.modelHint === "string" ? opts.modelHint.trim() : "";
+  if (hint) return hint;
+  const seen = new Set<string>();
+  const stateIds = opts.sessionId
+    ? [opts.sessionId, `${opts.info.agentKey}:${opts.sessionId}`, `${opts.info.type}:${opts.sessionId}`]
+    : [];
+  for (const id of stateIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    try {
+      const state = await readExtModelState(opts.info.stateKey, id);
+      if (state?.selected?.id) return state.selected.id;
+    } catch { /* state file absent/unreadable */ }
+  }
+  const sid = opts.sessionId ? realSidOf(opts.sessionId) : null;
+  if (sid) {
+    const external = await parseExternalSession(`${opts.info.agentKey}:${sid}`);
+    const raw = external?.meta?.model;
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+    if (raw && typeof raw === "object") {
+      const obj = raw as Record<string, unknown>;
+      const id = obj.id ?? obj.modelId ?? obj.model;
+      if (typeof id === "string" && id.trim()) return id.trim();
+    }
+  }
+  try {
+    const lastUsed = await readAgentLastUsedModel(opts.info.stateKey);
+    if (lastUsed?.id) return lastUsed.id;
+  } catch { /* last-used state absent */ }
+  return undefined;
+}
+
+async function resolveQoderCatalog(client: QoderClient | null): Promise<{ list: QoderCatalogModel[]; available: boolean }> {
+  if (!client) return { list: [], available: false };
+  try {
+    const raw = await client.listModels();
+    return { list: Array.isArray(raw) ? raw as QoderCatalogModel[] : [], available: true };
+  } catch (e) {
+    console.warn(`[aiti-qoder-agent] contextWindow 目录查询失败: ${e instanceof Error ? e.message : String(e)}`);
+    return { list: [], available: false };
+  }
+}
+
+function resolveCatalogModel(list: QoderCatalogModel[], ref?: string): QoderCatalogModel | undefined {
+  if (!ref) return undefined;
+  const lower = ref.toLowerCase();
+  return list.find((m) => typeof m.key === "string" && m.key === ref)
+    ?? list.find((m) => typeof m.display_name === "string" && m.display_name.toLowerCase() === lower);
+}
+
+interface QoderContextTarget {
+  sessionId: string;
+  info: QoderVariantInfo;
+  handle: QoderHandleLike | null;
+  live: boolean;
+  location: { configDir?: string };
+  catalog: QoderCatalogModel[];
+  catalogAvailable: boolean;
+  modelRef?: string;
+  modelKey?: string;
+  modelLabel?: string;
+  choices: number[];
+  configured?: number;
+  defaultWindow?: number;
+  featureWindow?: number;
+}
+
+async function resolveQoderContextTarget(opts: {
+  sessionId: string;
+  agent?: string | null;
+  modelId?: string | null;
+  providerId?: string | null;
+  client?: QoderClient | null;
+  env?: Record<string, string | undefined>;
+}): Promise<QoderContextTarget | null> {
+  const sessionId = typeof opts.sessionId === "string" ? opts.sessionId.trim() : "";
+  const info = qoderVariantForContextRequest(sessionId, opts.agent, opts.providerId);
+  if (!info) return null;
+  const found = sessionId ? findLiveQoderHandle(sessionId) : null;
+  const handle = found && found.variant === info.variant ? found : null;
+  const live = Boolean(handle && (typeof handle.alive !== "function" || handle.alive()));
+  const env = opts.env ?? handle?.getLaunchEnv?.() ?? process.env;
+  const location = qoderSettingsLocation(env);
+  const client = opts.client !== undefined ? opts.client : await ensureClient();
+  const { list: catalog, available: catalogAvailable } = await resolveQoderCatalog(client);
+  const modelRef = await resolveQoderContextModel({ sessionId, info, handle, modelHint: opts.modelId });
+  const entry = resolveCatalogModel(catalog, modelRef);
+  const modelKey = typeof entry?.key === "string" && entry.key ? entry.key : modelRef;
+  const modelLabel = typeof entry?.display_name === "string" && entry.display_name ? entry.display_name : modelRef;
+  const choices = contextWindowChoices(entry);
+  const configured = modelKey ? readConfiguredContextWindow(info.variant, modelKey, location) : undefined;
+  const defaultWindow = entry ? defaultContextWindow(entry) : undefined;
+  const featureWindow = resolveContextWindowTokens(parseContextWindowSpec(contextWindowSpecString()), entry);
+  return {
+    sessionId, info, handle, live, location, catalog, catalogAvailable,
+    ...(modelRef ? { modelRef } : {}),
+    ...(modelKey ? { modelKey } : {}),
+    ...(modelLabel ? { modelLabel } : {}),
+    choices,
+    ...(configured !== undefined ? { configured } : {}),
+    ...(defaultWindow !== undefined ? { defaultWindow } : {}),
+    ...(featureWindow !== undefined ? { featureWindow } : {}),
+  };
+}
+
+export interface QoderContextWindowView {
+  ok: true;
+  sessionId: string;
+  live: boolean;
+  variant: QoderVariant;
+  agent: { key: string; type: string; label: string };
+  model: { id: string; label: string } | null;
+  choices: number[];
+  configured: number | null;
+  defaultWindow: number | null;
+  featureWindow: number | null;
+  effectiveWindow: number | null;
+  catalogAvailable: boolean;
+}
+
+function contextWindowViewFromTarget(target: QoderContextTarget): QoderContextWindowView {
+  const effectiveWindow = target.configured ?? target.featureWindow ?? target.defaultWindow
+    ?? qoderContextWindow(target.modelKey ?? target.modelRef);
+  return {
+    ok: true,
+    sessionId: target.sessionId,
+    live: target.live,
+    variant: target.info.variant,
+    agent: { key: target.info.agentKey, type: target.info.type, label: target.info.label },
+    model: target.modelRef ? { id: target.modelKey ?? target.modelRef, label: target.modelLabel ?? target.modelRef } : null,
+    choices: target.choices,
+    configured: target.configured ?? null,
+    defaultWindow: target.defaultWindow ?? null,
+    featureWindow: target.featureWindow ?? null,
+    effectiveWindow: effectiveWindow ?? null,
+    catalogAvailable: target.catalogAvailable,
+  };
+}
+
+export async function getQoderContextWindowState(opts: {
+  sessionId: string;
+  agent?: string | null;
+  modelId?: string | null;
+  providerId?: string | null;
+  client?: QoderClient | null;
+  env?: Record<string, string | undefined>;
+}): Promise<QoderContextWindowView | null> {
+  const target = await resolveQoderContextTarget(opts);
+  return target ? contextWindowViewFromTarget(target) : null;
+}
+
+export type QoderContextWindowMutation =
+  | { ok: true; changed: boolean; view: QoderContextWindowView }
+  | { ok: false; status: number; code: string; error: string };
+
+export async function setQoderContextWindowState(opts: {
+  sessionId: string;
+  agent?: string | null;
+  modelId?: string | null;
+  providerId?: string | null;
+  tokens: unknown;
+  client?: QoderClient | null;
+  env?: Record<string, string | undefined>;
+}): Promise<QoderContextWindowMutation> {
+  const tokens = opts.tokens;
+  if (tokens !== null && (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0)) {
+    return { ok: false, status: 400, code: "invalid_tokens", error: "tokens must be a positive integer or null" };
+  }
+  const target = await resolveQoderContextTarget(opts);
+  if (!target) return { ok: false, status: 404, code: "not_qoder", error: "not a Qoder session" };
+  if (!target.modelKey) return { ok: false, status: 400, code: "model_unknown", error: "cannot determine the current Qoder model" };
+  if (tokens !== null) {
+    if (target.choices.length === 0) {
+      return { ok: false, status: 400, code: "no_context_window_options", error: "no context-window options for this model" };
+    }
+    if (!target.choices.includes(tokens)) {
+      return {
+        ok: false, status: 400, code: "invalid_context_window",
+        error: `context window must be one of ${target.choices.join(", ")}`,
+      };
+    }
+  }
+  try {
+    const result = writeConfiguredContextWindow(target.info.variant, target.modelKey, tokens, target.location);
+    if (tokens === null) delete target.configured;
+    else target.configured = tokens;
+    return { ok: true, changed: result.changed, view: contextWindowViewFromTarget(target) };
+  } catch (e) {
+    return {
+      ok: false, status: 500, code: "settings_write_failed",
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
 }
 
 /** configDir 兑底（宿主 serverContext 恒带 configDir；按 demo 约定自拼，仅防御性）。 */
@@ -3430,7 +3815,7 @@ const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
   // invoked without the binary.
   ...(bin ? {} : { available: false as const, installHint: QODER_INSTALL_HINT }),
   // 静态目录（新建页选后端时给选择器供数据；无会话即可取，WASM 未就绪时仅 pi 目录）——上次使用的模型置顶
-  listModels: async () => [...await qoderStaticCatalog(await ensureClient(), v.stateKey), ...gatewayModelEntries(await readPiModels())],
+  listModels: async () => [...await qoderStaticCatalog(await ensureClient(), v.stateKey, { variant: v.variant, env: process.env }), ...gatewayModelEntries(await readPiModels())],
   // The core may host this backend's `--acp` process in a detachable wrapper; the
   // handle adopts the live process on reattach (see QoderHandle.adopt).
   detachable: true,
@@ -3512,10 +3897,7 @@ export default {
   id: "aiti-qoder-agent",
   name: "Qoder CLI (国际/CN 独立 CLI·非 IDE)",
   icon: "icons/terminal.svg",
-  // 受控登录统一弹窗（零构建原生 h() client；client/ 下两文件随 deploy 拷贝）
-  // 静态插入点声明（与 client registerItems 的 id 一一对应）
-  // 登录 UI 已统一到 aiti-agent-manager（受控登录弹窗退役，2026-09-13）：不再声明
-  // client/ui —— 服务端 /login/* 与 .agent 描述符保留（manager 代理消费）。
+  client: "dist/qoder-context-window-client.mjs",
 
   features: [
     spawnEnvFeature("Qoder"), spawnDisplayEnvFeature("Qoder"), spawnCommandFeature("Qoder"), spawnArgsPrefixFeature("Qoder"),
@@ -3531,20 +3913,59 @@ export default {
       value: "allow",
       placeholder: "allow | ask",
     },
+    {
+      id: "qoder.contextWindow",
+      type: "string" as const,
+      label: "上下文窗口",
+      group: "Qoder",
+      description: "auto（不改写，新建时沿用 Qoder 设置，默认 200K）| 200K | 400K | 1M | max（模型最大档）。仅在该模型无单独设置时写入；会话信息面板可按当前模型即时调整",
+      value: "auto",
+      placeholder: "auto | 200K | 400K | 1M | max",
+    },
   ],
 
 
   ui: {
     // session-manager §4.8 slot: contribute the Qoder CN IDE history as an agent source
     provides: ["session-agent-source"],
+    sessionInfoPanel: [{ id: "context-window", label: "i18n:qoderContextWindow.title" }],
+    modelSelectorFooter: [{ id: "context-window", label: "i18n:qoderContextWindow.footerTitle" }],
     // English manifest-text overrides (name/description/feature labels); zh source lives in the manifest.
     i18n: {
       "zh-CN": {
         "ext.displayName": "Qoder 会话后端",
+        "qoderContextWindow.title": "上下文窗口",
+        "qoderContextWindow.footerTitle": "Qoder 上下文窗口",
+        "qoderContextWindow.default": "默认",
+        "qoderContextWindow.auto": "自动",
+        "qoderContextWindow.max": "最大",
+        "qoderContextWindow.applying": "正在应用…",
+        "qoderContextWindow.applied": "已生效",
+        "qoderContextWindow.saved": "已保存，下次启动生效",
+        "qoderContextWindow.deferredRunning": "已保存；停止当前回合后重启会话生效",
+        "qoderContextWindow.savedRestartLater": "已保存；重启会话后生效",
+        "qoderContextWindow.saveFailed": "保存失败",
+        "qoderContextWindow.loadFailed": "读取上下文窗口失败",
+        "qoderContextWindow.modelUnknown": "当前模型未知",
+        "qoderContextWindow.catalogUnavailable": "模型窗口列表不可用",
       },
       en: {
         ...spawnFeatureI18nEn(),
         "ext.displayName": "Qoder Session Backend",
+        "qoderContextWindow.title": "Context window",
+        "qoderContextWindow.footerTitle": "Qoder context window",
+        "qoderContextWindow.default": "Default",
+        "qoderContextWindow.auto": "Auto",
+        "qoderContextWindow.max": "Max",
+        "qoderContextWindow.applying": "Applying…",
+        "qoderContextWindow.applied": "Applied",
+        "qoderContextWindow.saved": "Saved; takes effect next start",
+        "qoderContextWindow.deferredRunning": "Saved; stop the current turn, then restart the session to apply",
+        "qoderContextWindow.savedRestartLater": "Saved; takes effect after restarting the session",
+        "qoderContextWindow.saveFailed": "Save failed",
+        "qoderContextWindow.loadFailed": "Could not read context window",
+        "qoderContextWindow.modelUnknown": "Current model unknown",
+        "qoderContextWindow.catalogUnavailable": "Model window options unavailable",
       },
     },
   },
@@ -3697,6 +4118,42 @@ export default {
       }
       const loginRes = loginApi ? await loginApi(req, ctx) : null;
       if (loginRes) return loginRes;
+      if (action === "context-window") {
+        const q = ctx.searchParams;
+        if (ctx.method === "GET") {
+          const view = await getQoderContextWindowState({
+            sessionId: q?.get("sessionId") ?? "",
+            agent: q?.get("agent"),
+            modelId: q?.get("modelId"),
+            providerId: q?.get("providerId"),
+          });
+          if (!view) return Response.json({ ok: false, code: "not_qoder", error: "not a Qoder session" }, { status: 404 });
+          return Response.json(view);
+        }
+        if (ctx.method === "POST") {
+          const parsed = await req.json().catch(() => null);
+          const body = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? parsed as Record<string, unknown>
+            : {};
+          const pick = (key: string): string => {
+            const value = body[key];
+            if (typeof value === "string") return value;
+            return q?.get(key) ?? "";
+          };
+          const result = await setQoderContextWindowState({
+            sessionId: pick("sessionId"),
+            agent: pick("agent") || null,
+            modelId: pick("modelId") || null,
+            providerId: pick("providerId") || null,
+            tokens: Object.prototype.hasOwnProperty.call(body, "tokens") ? body.tokens : undefined,
+          });
+          if (!result.ok) {
+            return Response.json({ ok: false, code: result.code, error: result.error }, { status: result.status });
+          }
+          return Response.json({ ...result.view, changed: result.changed });
+        }
+        return Response.json({ ok: false, error: "method not allowed" }, { status: 405 });
+      }
       const client = await ensureClient();
       if (!client) return null;
       if (action === "usage" && ctx.method === "GET") {

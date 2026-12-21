@@ -176,6 +176,48 @@ test("qoderStaticCatalog: price_factor 映射为选择器 hint（尾零裁剪；
   assert.equal(byId.bad.hint, undefined);
 });
 
+test("qoderStaticCatalog: model rows expose the effective context window without changing the billing hint", async () => {
+  rmSync(join(stateDir, STATE_KEY, "_last-model.json"), { force: true });
+  resetAgentLastModelCacheForTests();
+  const configDir = mkdtempSync(join(tmpdir(), "qoder-model-ctx-"));
+  try {
+    writeFileSync(join(configDir, "settings.json"), JSON.stringify({
+      model: { preferences: { "qoder/ctxprev": { contextWindow: 400000 } } },
+    }));
+    const client = {
+      listModels: async () => [
+        {
+          key: "ctxprev", display_name: "Pref", enable: true, price_factor: 0.5,
+          context_config: {
+            "200K": { token_count: 200000, is_default: true },
+            "400K": { token_count: 400000 },
+            "1M": { token_count: 1000000 },
+          },
+        },
+        {
+          key: "ctxdefault", display_name: "Default", enable: true,
+          context_config: {
+            "200K": { token_count: 200000, is_default: true },
+            "1M": { token_count: 1000000 },
+          },
+        },
+        { key: "gpt-5", display_name: "GPT-5", enable: true },
+      ],
+    };
+    const list = await qoderStaticCatalog(client, STATE_KEY, {
+      variant: "cn",
+      env: { QODER_CONFIG_DIR: configDir },
+    });
+    const byId = Object.fromEntries(list.map((m) => [m.id, m]));
+    assert.equal(byId.ctxprev.contextWindow, 400000, "saved per-model preference wins");
+    assert.equal(byId.ctxprev.hint, "0.5x", "billing hint is unchanged");
+    assert.equal(byId.ctxdefault.contextWindow, 200000, "catalog default when unconfigured");
+    assert.equal(byId["gpt-5"].contextWindow, 272000, "model-family fallback when catalog has no window");
+  } finally {
+    rmSync(configDir, { recursive: true, force: true });
+  }
+});
+
 test.after(() => {
   rmSync(stateDir, { recursive: true, force: true });
 });

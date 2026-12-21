@@ -18,9 +18,16 @@ const bases = [
 for (const base of bases) {
   const dest = join(base, "aiti-qoder-agent");
   mkdirSync(dest, { recursive: true });
-  for (const f of ["index.ts","package.json","qoder-core.mjs","qoder-acp.ts","qoder-ide-source.ts","login-driver.ts","variants.ts","steer-gate.ts","compact-gate.ts","probe-book.ts","native-transcript.ts", "gateway-model-group.ts"]) {
+  for (const f of ["index.ts","package.json","qoder-core.mjs","qoder-acp.ts","qoder-ide-source.ts","login-driver.ts","variants.ts","steer-gate.ts","compact-gate.ts","probe-book.ts","native-transcript.ts", "gateway-model-group.ts", "qoder-settings.ts"]) {
     if (!existsSync(join(root, f))) throw new Error(`[deploy] aiti-qoder-agent 缺文件 ${f}（文件集须与部署树一致）`);
     cpSync(join(root, f), join(dest, f));
+  }
+  const clientFiles = ["qoder-context-window-client.mjs"];
+  mkdirSync(join(dest, "dist"), { recursive: true });
+  for (const f of clientFiles) {
+    const src = join(root, "client", "src", f);
+    if (!existsSync(src)) throw new Error(`[deploy] aiti-qoder-agent 缺客户端文件 ${f}（先跑 npm run build:client）`);
+    cpSync(src, join(dest, "dist", f));
   }
   if (existsSync(join(root, "assets"))) cpSync(join(root, "assets"), join(dest, "assets"), { recursive: true });
   // 登录 UI 已统一到 aiti-agent-manager（2026-09-13）：受控登录 client/弹窗不再部署

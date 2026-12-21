@@ -22,10 +22,12 @@ const { makeReadyHandle, flush } = await import("./qoder-acp-stub.mjs");
 
 test.after(() => { rmSync(sandbox, { recursive: true, force: true }); });
 
-test("qoderContextWindow: claude/gpt 转发名可判，qmodel_* 不猜", () => {
+test("qoderContextWindow: claude/gpt 转发名可判，qmodel_* 不猜；configured 优先", () => {
   assert.equal(qoderContextWindow("claude-sonnet-4-5"), 200_000);
   assert.equal(qoderContextWindow("gpt-5"), 272_000);
   assert.equal(qoderContextWindow("qmodel_38max"), undefined);
+  assert.equal(qoderContextWindow("qmodel_38max", 1_000_000), 1_000_000);
+  assert.equal(qoderContextWindow("claude-sonnet-4-5", 400_000), 400_000);
   assert.equal(qoderContextWindow(undefined), undefined);
 });
 
