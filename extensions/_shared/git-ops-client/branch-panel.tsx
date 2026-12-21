@@ -28,6 +28,8 @@ import { BranchRowMenu } from "./row-menu";
 import { openGitReviewRange } from "./review-open.mjs";
 import { buildAtText, openNewSessionWithExtSvc } from "../new-session-cwd";
 import { makeT } from "./i18n.mjs";
+import { buildMergeAiPrompt } from "./merge-ai-prompt.mjs";
+import type { MergePreview, MergeResult } from "./use-worktree";
 
 /* ── chip badge (right end of the collapsed header; non-git / engine-absent is gated off by the consumer) ── */
 
@@ -87,6 +89,18 @@ export interface BranchPanelProps {
   onCreateWorktree?: (branch: string) => Promise<{ path?: string; error?: string } | void>;
   onRemoveWorktree?: (path: string, force: boolean) => Promise<{ dirty?: boolean; error?: string } | void>;
   onWorktreeChanged?: () => void;
+  /** Merge & cleanup (host /api/worktrees/merge). The worktree merge menu only shows when onPreviewMerge is injected. */
+  onPreviewMerge?: (path: string, targetBranch?: string) => Promise<{ preview?: MergePreview; error?: string }>;
+  onMergeWorktree?: (path: string, options: {
+    strategy: "ff" | "no-ff";
+    expectedTargetHead: string;
+    cleanup?: boolean;
+    deleteBranch?: boolean;
+    targetBranch?: string;
+  }) => Promise<{ result?: MergeResult; error?: string; code?: string; conflicts?: string[] }>;
+  onAbortMerge?: (path: string, expectedTargetHead: string, targetBranch?: string) => Promise<{ error?: string }>;
+  /** Hand a merge to a fresh AI session (the consumer starts it; the prompt is built here). */
+  onAiMerge?: (args: { cwd: string; prompt: string }) => Promise<{ sessionId?: string; error?: string }>;
   /** Worktree list load state: an empty list reads as loading / failed instead of "no worktrees". */
   worktreesLoading?: boolean;
   worktreesError?: string | null;
@@ -158,6 +172,21 @@ export function BranchPanel(p: BranchPanelProps) {
   const [wtNewOpen, setWtNewOpen] = useState(false);
   const [wtNewName, setWtNewName] = useState("");
   const [wtForceRemove, setWtForceRemove] = useState<string | null>(null);
+  const [wtMenu, setWtMenu] = useState<string | null>(null);
+  const [wtMerge, setWtMerge] = useState<{
+    entry: { path: string; branch?: string; isMain?: boolean };
+    cleanup: boolean;
+    targetBranch: string;
+    loading: boolean;
+    preview: MergePreview | null;
+    previewError: string | null;
+    alwaysAi: boolean;
+    aiCleanup: boolean;
+    prompt: string;
+    conflicts: string[];
+    discard: string[];
+    mergeStarted: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -364,6 +393,130 @@ export function BranchPanel(p: BranchPanelProps) {
     setWtForceRemove(null);
     p.onWorktreeChanged?.();
   }), [run, p.onRemoveWorktree, p.onWorktreeChanged]);
+
+  // ── worktree merge & cleanup ──
+  /** Fetch one preview for (source, target) and fold the answer into the open card.
+   *  A blocked / conflicting preview preselects the AI handoff: the local buttons could not run. */
+  const loadWtPreview = useCallback((entry: { path: string; branch?: string; isMain?: boolean }, targetBranch: string) => {
+    setWtMerge((prev) => prev
+      ? { ...prev, entry, targetBranch, loading: true, preview: null, previewError: null, conflicts: [], mergeStarted: false }
+      : prev);
+    void (async () => {
+      const r = await p.onPreviewMerge?.(entry.path, targetBranch || undefined);
+      setWtMerge((prev) => {
+        if (!prev || prev.entry.path !== entry.path || prev.targetBranch !== targetBranch) return prev;
+        const preview = r?.preview ?? null;
+        return {
+          ...prev,
+          loading: false,
+          preview,
+          previewError: r?.error ?? null,
+          alwaysAi: prev.alwaysAi || preview?.state === "conflict" || preview?.state === "blocked",
+        };
+      });
+    })();
+  }, [p.onPreviewMerge]);
+
+  /** Open the merge card for one worktree; the preview is a single read-only request (no polling). */
+  const openWtMerge = useCallback((entry: { path: string; branch?: string; isMain?: boolean }, cleanup: boolean) => {
+    setWtMenu(null);
+    const targetBranch = (p.worktrees ?? []).find((w) => w.isMain)?.branch ?? "";
+    setWtMerge({ entry, cleanup, targetBranch, loading: true, preview: null, previewError: null, alwaysAi: false, aiCleanup: false, prompt: "", conflicts: [], discard: [], mergeStarted: false });
+    loadWtPreview(entry, targetBranch);
+  }, [loadWtPreview, p.worktrees]);
+
+  const changeWtSource = useCallback((path: string) => {
+    const entry = (p.worktrees ?? []).find((w) => w.path === path);
+    if (!entry) return;
+    loadWtPreview(entry, wtMerge?.targetBranch ?? "");
+  }, [p.worktrees, wtMerge?.targetBranch, loadWtPreview]);
+
+  const changeWtTarget = useCallback((targetBranch: string) => {
+    if (!wtMerge) return;
+    // The dirty-file list belongs to the target checkout: a new target starts unmarked.
+    setWtMerge((prev) => prev ? { ...prev, discard: [] } : prev);
+    loadWtPreview(wtMerge.entry, targetBranch);
+  }, [wtMerge, loadWtPreview]);
+
+  const toggleWtDiscard = useCallback((path: string) => {
+    setWtMerge((prev) => {
+      if (!prev) return prev;
+      const marked = prev.discard.includes(path);
+      return { ...prev, discard: marked ? prev.discard.filter((x) => x !== path) : [...prev.discard, path] };
+    });
+  }, []);
+
+  const toggleWtDiscardAll = useCallback(() => {
+    setWtMerge((prev) => {
+      if (!prev) return prev;
+      const files = (prev.preview?.targetDirtyFiles ?? []).map((f) => f.path);
+      const all = files.length > 0 && files.every((f) => prev.discard.includes(f));
+      return { ...prev, discard: all ? [] : files };
+    });
+  }, []);
+
+  const submitWtMerge = useCallback((strategy: "ff" | "no-ff") => run(async () => {
+    const m = wtMerge;
+    if (!m?.preview?.targetHead) return;
+    const r = await p.onMergeWorktree?.(m.entry.path, {
+      strategy,
+      expectedTargetHead: m.preview.targetHead,
+      cleanup: m.cleanup,
+      deleteBranch: m.cleanup,
+      ...(m.targetBranch ? { targetBranch: m.targetBranch } : {}),
+    });
+    if (r?.result) {
+      setWtMerge(null);
+      setToast(m.cleanup ? t("mergeCleanupDone") : t("mergeDone"));
+      p.onWorktreeChanged?.();
+      p.onChanged?.();
+      return;
+    }
+    if (r?.code === "conflict") {
+      setWtMerge((prev) => prev ? { ...prev, mergeStarted: true, conflicts: r.conflicts ?? [] } : prev);
+      return;
+    }
+    setError(r?.error ?? "merge failed");
+  }), [run, wtMerge, p, t]);
+
+  const submitWtAbort = useCallback(() => run(async () => {
+    const m = wtMerge;
+    if (!m?.preview?.targetHead) return;
+    const r = await p.onAbortMerge?.(m.entry.path, m.preview.targetHead, m.targetBranch || undefined);
+    if (r?.error) { setError(r.error); return; }
+    setWtMerge((prev) => prev ? { ...prev, mergeStarted: false, conflicts: [] } : prev);
+    setToast(t("mergeAborted"));
+    p.onWorktreeChanged?.();
+    p.onChanged?.();
+  }), [run, wtMerge, p, t]);
+
+  /** Build the handoff prompt and let the consumer start the AI session. */
+  const submitWtAi = useCallback(() => run(async () => {
+    const m = wtMerge;
+    if (!m) return;
+    const targetBranch = m.preview?.targetBranch ?? m.targetBranch;
+    const targetPath = m.preview?.targetPath
+      ?? (p.worktrees ?? []).find((w) => w.branch === targetBranch)?.path
+      ?? p.projectRoot ?? p.cwd;
+    const sourceBranch = m.preview?.sourceBranch ?? m.entry.branch ?? "";
+    if (!sourceBranch || !targetBranch) { setError(t("mergeTargetUnknown")); return; }
+    const prompt = buildMergeAiPrompt({
+      sourceBranch,
+      sourcePath: m.entry.path,
+      targetBranch,
+      targetPath,
+      conflicts: m.conflicts.length ? m.conflicts : (m.preview?.conflicts ?? []),
+      discardFiles: m.discard.filter((path) => (m.preview?.targetDirtyFiles ?? []).some((f) => f.path === path)),
+      blockers: (m.preview?.blockers ?? []).map((b) => b.detail ? `${b.code} (${b.detail})` : b.code),
+      mergeStarted: m.mergeStarted,
+      userPrompt: m.prompt,
+      autoCleanup: m.cleanup && m.aiCleanup,
+    });
+    const r = await p.onAiMerge?.({ cwd: targetPath, prompt });
+    if (r?.error) { setError(r.error); return; }
+    setWtMerge(null);
+    setToast(r?.sessionId ? t("aiMergeStarted", r.sessionId.slice(0, 8)) : t("aiMergeStartedShort"));
+  }), [run, wtMerge, p, t]);
 
   const expandStash = useCallback((index: number) => run(async () => {
     if (expandedStash === index) { setExpandedStash(null); return; }
@@ -737,7 +890,154 @@ export function BranchPanel(p: BranchPanelProps) {
             ))}
           </div>
 
-          <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const }}>
+          <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const, position: "relative" as const }}>
+            {/* Worktree merge card (covers the body while open) */}
+            {wtMerge ? (() => {
+              const m = wtMerge;
+              const conflicts = m.conflicts.length ? m.conflicts : (m.preview?.conflicts ?? []);
+              const dirtyFiles = m.preview?.targetDirtyFiles ?? [];
+              const dirtyMarked = dirtyFiles.filter((f) => m.discard.includes(f.path)).length;
+              const blockerLabel = (code: string) => {
+                const key = `mergeBlock_${code}`;
+                const label = t(key);
+                return label === key ? code : label;
+              };
+              const secondary = { ...miniBtn(), background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)" } as const;
+              const showPrompt = m.alwaysAi || m.preview?.state === "conflict" || m.mergeStarted || m.discard.length > 0;
+              const bad = m.preview?.state === "conflict" || m.preview?.state === "blocked";
+              const selectStyle = { height: 26, minWidth: 0, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 10.5, fontFamily: "var(--font-mono)", padding: "0 4px", outline: "none" } as const;
+              const sourceOptions = (p.worktrees ?? []).filter((w) => !w.isMain);
+              const targetOptions = (p.worktrees ?? []).filter((w) => !!w.branch);
+              return (
+                <div style={{ position: "absolute" as const, inset: 0, zIndex: 2, background: "var(--bg)", overflowY: "auto" as const, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 12, fontWeight: 600 }}>{t("mergeTitle")}</span>
+                    {m.cleanup ? <span style={{ fontSize: 9.5, color: "var(--text-dim)", border: "1px solid var(--border)", borderRadius: 4, padding: "1px 5px", whiteSpace: "nowrap" as const }}>{t("mergeCleanupChip")}</span> : null}
+                    <span style={{ flex: 1 }} />
+                    <button type="button" onClick={() => setWtMerge(null)} style={iconBtn()}>✕</button>
+                  </div>
+                  {sourceOptions.length > 0 && targetOptions.length > 0 ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto minmax(0,1fr)", gap: 6, alignItems: "center" }}>
+                      <select aria-label={t("mergeSource")} title={t("mergeSource")} disabled={m.mergeStarted || m.loading} value={m.entry.path} onChange={(e) => changeWtSource(e.target.value)} style={selectStyle}>
+                        {sourceOptions.map((w) => <option key={w.path} value={w.path}>{w.branch ?? w.path}</option>)}
+                        {sourceOptions.every((w) => w.path !== m.entry.path) ? <option value={m.entry.path}>{m.entry.branch ?? m.entry.path}</option> : null}
+                      </select>
+                      <span style={{ color: "var(--text-dim)", fontSize: 11 }}>→</span>
+                      <select aria-label={t("mergeTarget")} title={t("mergeTarget")} disabled={m.mergeStarted || m.loading} value={m.targetBranch} onChange={(e) => changeWtTarget(e.target.value)} style={selectStyle}>
+                        {targetOptions.map((w) => <option key={w.path} value={w.branch}>{w.branch}{w.isMain ? ` · ${t("worktreeMain")}` : ""}</option>)}
+                      </select>
+                    </div>
+                  ) : (
+                    <div style={{ fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", overflowWrap: "anywhere" as const }}>
+                      {t("mergeInto", m.preview?.sourceBranch ?? m.entry.branch ?? m.entry.path, m.preview?.targetBranch ?? m.targetBranch ?? "?")}
+                    </div>
+                  )}
+                  {m.loading ? <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("mergeChecking")}</div> : null}
+                  {m.previewError ? (
+                    <div style={{ fontSize: 11, color: "var(--text)", display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" as const }}>{t("mergeCheckFailed")}: {m.previewError}</span>
+                      <button type="button" onClick={() => loadWtPreview(m.entry, m.targetBranch)} style={miniBtn()}>{t("retry")}</button>
+                    </div>
+                  ) : null}
+                  {m.preview ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, color: bad ? "var(--text)" : "var(--accent)", fontWeight: 600 }}>
+                        <span style={{ width: 6, height: 6, borderRadius: 3, background: "currentColor", flexShrink: 0 }} />
+                        {m.preview.state === "up_to_date" ? t("mergeStateUpToDate")
+                          : m.preview.state === "fast_forward" ? t("mergeStateFastForward", m.preview.behind)
+                          : m.preview.state === "clean" ? t("mergeStateClean")
+                          : m.preview.state === "conflict" ? t("mergeStateConflict")
+                          : t("mergeStateBlocked")}
+                      </div>
+                      {bad && m.alwaysAi ? <div style={{ fontSize: 10.5, color: "var(--text-dim)" }}>{t("mergeAiPreset")}</div> : null}
+                      {m.preview.blockers.map((b) => (
+                        <div key={b.code} style={{ color: "var(--text-muted)" }}>• {blockerLabel(b.code)}{b.detail ? ` (${b.detail})` : ""}</div>
+                      ))}
+                      {m.preview.sourceDirty ? <div style={{ color: "var(--text-muted)" }}>• {t("mergeSourceDirty")}</div> : null}
+                      {conflicts.length > 0 ? (
+                        <>
+                          <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>{t("mergeConflicts", conflicts.length)}</div>
+                          <div style={{ background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 9px", fontFamily: "var(--font-mono)", fontSize: 10.5, maxHeight: 90, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+                            {conflicts.map((f) => <span key={f} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f}</span>)}
+                          </div>
+                        </>
+                      ) : null}
+                      {dirtyFiles.length > 0 ? (
+                        <>
+                          <div style={{ border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-hover)", overflow: "hidden", marginTop: 2 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 9px", fontSize: 10, color: "var(--text-dim)", borderBottom: "1px solid var(--border)" }}>
+                              <span>{t("mergeDirtyFiles", dirtyFiles.length)}</span>
+                              <span style={{ flex: 1 }} />
+                              <button type="button" onClick={toggleWtDiscardAll}
+                                style={{ border: "none", background: "none", color: "var(--accent)", fontSize: 10, padding: 0, cursor: "pointer" }}>
+                                {dirtyMarked === dirtyFiles.length ? t("mergeClearAll") : t("mergeSelectAll")}
+                              </button>
+                            </div>
+                            <div style={{ maxHeight: 150, overflowY: "auto" }}>
+                              {dirtyFiles.map((f) => {
+                                const marked = m.discard.includes(f.path);
+                                return (
+                                  <label key={f.path} title={f.path} style={{ display: "flex", alignItems: "center", gap: 7, padding: "3px 9px", fontSize: 10.5, cursor: "pointer" }}>
+                                    <input type="checkbox" checked={marked} onChange={() => toggleWtDiscard(f.path)}
+                                      style={{ accentColor: "var(--accent)", margin: 0, flexShrink: 0 }} />
+                                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 9.5, color: "var(--text-dim)", width: 14, flexShrink: 0 }}>{f.xy.trim() || "M"}</span>
+                                    <span style={{ fontFamily: "var(--font-mono)", color: marked ? "var(--text-dim)" : "var(--text)", textDecoration: marked ? "line-through" : "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, flex: 1, minWidth: 0 }}>{f.path}</span>
+                                    {marked ? (
+                                      <span style={{ fontSize: 9, color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)", borderRadius: 4, padding: "0 4px", flexShrink: 0 }}>{t("mergeDiscardTag")}</span>
+                                    ) : null}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("mergeDiscardHint")}</div>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: m.alwaysAi ? "var(--text)" : "var(--text-muted)", cursor: "pointer" }}>
+                    <input type="checkbox" checked={m.alwaysAi} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, alwaysAi: e.target.checked } : prev)} />
+                    {t("mergeAlwaysAi")}
+                  </label>
+                  {showPrompt ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                      <div style={{ fontSize: 10.5, color: "var(--text-dim)" }}>{t("mergePromptLabel")}</div>
+                      <textarea value={m.prompt} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, prompt: e.target.value } : prev)}
+                        placeholder={t("mergePromptPlaceholder")} rows={3}
+                        style={{ boxSizing: "border-box", width: "100%", resize: "vertical", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 11, padding: "5px 8px", outline: "none" }} />
+                      {m.alwaysAi ? (
+                        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, color: "var(--text-muted)", cursor: "pointer" }}>
+                          <input type="checkbox" checked={m.aiCleanup} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, aiCleanup: e.target.checked } : prev)} />
+                          {t("mergeAiCleanup")}
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {m.preview && !m.mergeStarted && !m.alwaysAi ? (
+                      <>
+                        {m.preview.state === "fast_forward" ? (
+                          <button type="button" disabled={busy} onClick={() => void submitWtMerge("ff")} style={miniBtn(busy)}>{m.cleanup ? t("mergeFastForwardCleanup") : t("mergeFastForward")}</button>
+                        ) : null}
+                        {m.preview.state === "clean" || m.preview.state === "fast_forward" ? (
+                          <button type="button" disabled={busy} onClick={() => void submitWtMerge("no-ff")} style={secondary}>{m.cleanup ? t("mergeCommitCleanup") : t("mergeCommitBtn")}</button>
+                        ) : null}
+                        {m.preview.state === "up_to_date" && m.cleanup ? (
+                          <button type="button" disabled={busy} onClick={() => void submitWtMerge("ff")} style={miniBtn(busy)}>{t("mergeCleanupOnly")}</button>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {showPrompt ? (
+                      <button type="button" disabled={busy} onClick={() => void submitWtAi()} style={miniBtn(busy)}>{t("mergeToAi")}</button>
+                    ) : null}
+                    {m.mergeStarted ? (
+                      <button type="button" disabled={busy} onClick={() => void submitWtAbort()} style={secondary}>{t("mergeAbort")}</button>
+                    ) : null}
+                    <button type="button" onClick={() => setWtMerge(null)} style={secondary}>{t("cancel")}</button>
+                  </div>
+                </div>
+              );
+            })() : null}
             {/* Three-way conflict card (covers the body, mockup ③) */}
             {conflict ? (
               <div style={{ padding: "10px 12px" }}>
@@ -1040,17 +1340,30 @@ export function BranchPanel(p: BranchPanelProps) {
                     );
                   }
                   return (
-                    <div key={w.path} style={{ display: "flex", alignItems: "center" }}>
-                      <div className="gitops-row" onClick={() => { p.onSelectWorktree?.(w.path); p.onClose(); }} title={w.path} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
-                        <span style={{ color: isCur ? "var(--accent)" : "var(--text-dim)", fontSize: 10, flexShrink: 0 }}>●</span>
-                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
-                          {w.branch ?? w.path}{w.isMain ? ` · ${t("worktreeMain")}` : ""}
-                        </span>
+                    <div key={w.path}>
+                      <div style={{ display: "flex", alignItems: "center" }}>
+                        <div className="gitops-row" onClick={() => { p.onSelectWorktree?.(w.path); p.onClose(); }} title={w.path} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
+                          <span style={{ color: isCur ? "var(--accent)" : "var(--text-dim)", fontSize: 10, flexShrink: 0 }}>●</span>
+                          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
+                            {w.branch ?? w.path}{w.isMain ? ` · ${t("worktreeMain")}` : ""}
+                          </span>
+                        </div>
+                        {!w.isMain && (p.onPreviewMerge ? (
+                          <button type="button" title={t("mergeTitle")} onClick={() => setWtMenu((cur) => cur === w.path ? null : w.path)}
+                            style={{ border: "none", background: "none", color: wtMenu === w.path ? "var(--text)" : "var(--text-dim)", cursor: "pointer", fontSize: 12, lineHeight: 1, padding: "4px 8px", flexShrink: 0 }}>⋯</button>
+                        ) : (
+                          <button type="button" title={t("worktreeRemoveTitle")} onClick={() => void submitWtRemove(w.path, false)}
+                            style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>✕</button>
+                        ))}
                       </div>
-                      {!w.isMain && (
-                        <button type="button" title={t("worktreeRemoveTitle")} onClick={() => void submitWtRemove(w.path, false)}
-                          style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>✕</button>
-                      )}
+                      {wtMenu === w.path ? (
+                        <div style={{ display: "flex", gap: 6, padding: "2px 12px 7px", flexWrap: "wrap" }}>
+                          <button type="button" onClick={() => openWtMerge(w, false)} style={miniBtn()}>{t("mergeMenu")}</button>
+                          <button type="button" onClick={() => openWtMerge(w, true)} style={miniBtn()}>{t("mergeCleanupMenu")}</button>
+                          <button type="button" onClick={() => { setWtMenu(null); void submitWtRemove(w.path, false); }}
+                            style={{ ...miniBtn(), background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)" }}>{t("worktreeRemoveTitle")}</button>
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}

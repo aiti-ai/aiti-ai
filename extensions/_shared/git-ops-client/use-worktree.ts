@@ -27,6 +27,48 @@ export interface WorktreeStateInfo {
   worktrees: WorktreeEntry[];
 }
 
+export interface MergeBlocker {
+  code: string;
+  detail?: string;
+}
+
+export interface MergePreview {
+  sourcePath: string;
+  sourceBranch: string | null;
+  targetPath: string;
+  targetBranch: string | null;
+  targetHead: string | null;
+  state: "up_to_date" | "fast_forward" | "clean" | "conflict" | "blocked";
+  conflicts: string[];
+  blockers: MergeBlocker[];
+  ahead: number;
+  behind: number;
+  targetDirty: boolean;
+  targetDirtyFiles?: { xy: string; path: string; from?: string }[];
+  sourceDirty: boolean;
+  mergeInProgress: boolean;
+}
+
+export interface MergeCleanupResult {
+  removed: boolean;
+  branchDeleted: boolean;
+  errors: string[];
+}
+
+export interface MergeResult {
+  merged: true;
+  strategy: "fast-forward" | "merge";
+  commit: string;
+  cleanup?: MergeCleanupResult;
+}
+
+export interface MergeFailure {
+  error: string;
+  code?: string;
+  conflicts?: string[];
+  blockers?: MergeBlocker[];
+}
+
 export interface WorktreeRuntime {
   state: WorktreeStateInfo | null;
   loading: boolean;
@@ -50,6 +92,15 @@ export interface WorktreeRuntime {
     force: boolean,
     options?: { runArchiveHook?: boolean; approvedArchiveHash?: string },
   ) => Promise<{ dirty?: boolean; error?: string }>;
+  /** Side-effect free merge preview for one worktree. */
+  previewMerge: (path: string, targetBranch?: string) => Promise<{ preview?: MergePreview; error?: string }>;
+  /** Merge the worktree's branch; a conflict answers code "conflict" and keeps the merge in place. */
+  merge: (
+    path: string,
+    options: { strategy: "ff" | "no-ff"; expectedTargetHead: string; cleanup?: boolean; deleteBranch?: boolean; targetBranch?: string },
+  ) => Promise<{ result?: MergeResult; error?: string; code?: string; conflicts?: string[]; blockers?: MergeBlocker[] }>;
+  /** Abort a merge that still starts at expectedTargetHead. */
+  abortMerge: (path: string, expectedTargetHead: string, targetBranch?: string) => Promise<{ error?: string }>;
 }
 
 export function useWorktree(opts: {
@@ -217,6 +268,68 @@ export function useWorktree(opts: {
       ?? state.worktrees.find((w) => w.isMain)
     : undefined;
 
+  const previewMerge = useCallback(async (path: string, targetBranch?: string): Promise<{ preview?: MergePreview; error?: string }> => {
+    if (!state) return { error: "no project" };
+    try {
+      const res = await fetch(apiUrl("/api/worktrees/merge"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: state.projectRoot, worktreePath: path, action: "preview", ...(targetBranch ? { targetBranch } : {}) }),
+      });
+      const data = await res.json().catch(() => ({})) as MergePreview & { error?: string };
+      if (!res.ok || data.error) return { error: data.error ?? `HTTP ${res.status}` };
+      return { preview: data };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [state, apiUrl]);
+
+  const merge = useCallback(async (
+    path: string,
+    options: { strategy: "ff" | "no-ff"; expectedTargetHead: string; cleanup?: boolean; deleteBranch?: boolean; targetBranch?: string },
+  ): Promise<{ result?: MergeResult; error?: string; code?: string; conflicts?: string[]; blockers?: MergeBlocker[] }> => {
+    if (!state) return { error: "no project" };
+    try {
+      const res = await fetch(apiUrl("/api/worktrees/merge"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: state.projectRoot, worktreePath: path, action: "merge", ...options }),
+      });
+      const data = await res.json().catch(() => ({})) as MergeResult & MergeFailure;
+      if (!res.ok) return { error: data.error ?? `HTTP ${res.status}`, code: data.code, conflicts: data.conflicts, blockers: data.blockers };
+      if (options.cleanup) {
+        // The source worktree is gone now, so a query from it would fail: drop the row
+        // locally (same update as remove) and move a current cwd back to the project root.
+        const wasCurrent = state.currentWorktreePath === path || state.forCwd === path;
+        setState((prev) => prev ? {
+          ...prev,
+          worktrees: prev.worktrees.filter((w) => w.path !== path),
+          currentWorktreePath: prev.currentWorktreePath === path ? prev.projectRoot : prev.currentWorktreePath,
+        } : prev);
+        if (wasCurrent) onCwdChange?.(state.projectRoot);
+      }
+      return { result: data };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [state, apiUrl, onCwdChange]);
+
+  const abortMerge = useCallback(async (path: string, expectedTargetHead: string, targetBranch?: string): Promise<{ error?: string }> => {
+    if (!state) return { error: "no project" };
+    try {
+      const res = await fetch(apiUrl("/api/worktrees/merge"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: state.projectRoot, worktreePath: path, action: "abort", expectedTargetHead, ...(targetBranch ? { targetBranch } : {}) }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) return { error: data.error ?? `HTTP ${res.status}` };
+      return {};
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }, [state, apiUrl]);
+
   return {
     state,
     loading: Boolean(cwd && loadingCwd === cwd),
@@ -228,5 +341,8 @@ export function useWorktree(opts: {
     select,
     create,
     remove,
+    previewMerge,
+    merge,
+    abortMerge,
   };
 }

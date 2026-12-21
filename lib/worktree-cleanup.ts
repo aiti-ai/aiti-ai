@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { dataRoot } from "./ext/data-dir.ts";
 import { samePath } from "./paths.ts";
 import { removeWorktree } from "./worktree.ts";
+import { withRepoLock } from "./worktree-lock.ts";
 import { analyzeWorktreeSpace, type WorktreeSpaceEntry, type WorktreeSpaceOptions } from "./worktree-space.ts";
 
 export interface CleanupRules {
@@ -178,22 +179,6 @@ async function readPlan(id: string): Promise<CleanupPlan> {
   } catch {
     throw new WorktreeCleanupError("not_found", "cleanup plan not found");
   }
-}
-
-function withRepoLock<T>(repoRoot: string, fn: () => Promise<T>): Promise<T> {
-  const queues = (globalThis.__piWorktreeCleanupQueues ??= new Map<string, Promise<unknown>>());
-  const previous = queues.get(repoRoot) ?? Promise.resolve();
-  const next = previous.then(fn, fn);
-  const settled = next.catch(() => undefined);
-  queues.set(repoRoot, settled);
-  void settled.then(() => {
-    if (queues.get(repoRoot) === settled) queues.delete(repoRoot);
-  });
-  return next;
-}
-
-declare global {
-  var __piWorktreeCleanupQueues: Map<string, Promise<unknown>> | undefined;
 }
 
 /** Build a plan without deleting anything. */
