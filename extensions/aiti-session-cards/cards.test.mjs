@@ -240,6 +240,29 @@ test("ask_user 自由文本：editor 投影 → textarea 预填 prefill；缺 op
   assert.match(legacy.text, /Value\?/, "缺 options 不再让整卡崩掉");
 });
 
+test("ask_user 附加说明：多行输入自动增高，200px 封顶后滚动", async (t) => {
+  const registered = [];
+  await (await buildEntry(t)).default(makeCtx({}, registered, []));
+  await new Promise((r) => setImmediate(r));
+  const interaction = registered[0].items.find((it) => it.id === "interaction");
+  const { fields } = renderFields(interaction, {
+    requestId: "note-1", family: "interaction", kind: "interaction:ask_user",
+    capability: "respondInteraction", toolName: "ask_user",
+    questions: [{ question: "Which database?", options: [{ label: "SQLite" }, { label: "Postgres" }] }],
+  });
+  const note = fields.find((f) => f.type === "textarea");
+  assert.ok(note?.props?.onChange, "附加说明是一个受控 textarea");
+  assert.equal(note.props.style.resize, "none", "自动增高接管，不再手动拖拽");
+  const fake = { style: {}, offsetHeight: 20, clientHeight: 18, scrollHeight: 90, value: "" };
+  note.props.onChange({ target: fake, currentTarget: fake });
+  assert.equal(fake.style.height, "92px", "按内容加边框增高");
+  assert.equal(fake.style.overflowY, "hidden");
+  fake.scrollHeight = 400;
+  note.props.onChange({ target: fake, currentTarget: fake });
+  assert.equal(fake.style.height, "200px", "封顶在最大高度");
+  assert.equal(fake.style.overflowY, "auto", "超限后内部滚动");
+});
+
 // ── session permission row (the mode surface on the cards) ──────────────────────────────
 // The row only exists when the agent declares modes; without them the cards must render
 // exactly as before (that is what keeps local pi and undeclared backends unchanged).

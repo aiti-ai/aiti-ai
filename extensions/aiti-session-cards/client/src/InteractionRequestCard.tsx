@@ -22,6 +22,22 @@ import type { SessionRequestCardProps, SessionRequestQuestion } from "./types";
 
 const SUMMARY_KEYS = ["reason", "command", "path", "file_path", "url", "pattern", "query", "description"];
 
+/** The tallest a multiline field grows, in pixels; longer text scrolls inside it. */
+const MAX_FIELD_HEIGHT = 200;
+
+/**
+ * Fit a multiline field to its content, up to the cap, then let it scroll.
+ * The border counts in the box height (border-box) while scrollHeight leaves it out, so it is
+ * added back: without it one line overflows by the border's 2px and shows a scrollbar.
+ */
+function fitField(field: HTMLTextAreaElement, maxHeight = MAX_FIELD_HEIGHT): void {
+  field.style.height = "auto";
+  const border = field.offsetHeight - field.clientHeight;
+  const height = field.scrollHeight + border;
+  field.style.height = `${Math.min(height, maxHeight)}px`;
+  field.style.overflowY = height > maxHeight ? "auto" : "hidden";
+}
+
 /** Option button labels (kind -> label; name wins) -- the old PermissionCard branch folded into tool_auth. */
 function permissionOptionLabel(o: { kind?: string; name?: string }): string {
   if (o.name) return o.name;
@@ -328,12 +344,13 @@ const buttonColors = {
       {isAsk && !hasFreeText && (
         <textarea
           value={note}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => { setNote(e.target.value); fitField(e.currentTarget); }}
           placeholder="附加说明（可选）：补充上下文、修正选项含义，或写出选项之外的回答…"
           rows={2}
           style={{
             width: "100%", marginBottom: 8, borderRadius: 8, border: "1px solid var(--border)",
-            background: "var(--bg)", color: "var(--text)", fontSize: 12, padding: "7px 10px", resize: "vertical",
+            background: "var(--bg)", color: "var(--text)", fontSize: 12, padding: "7px 10px",
+            resize: "none", overflowY: "hidden",
           }}
         />
       )}

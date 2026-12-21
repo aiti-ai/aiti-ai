@@ -85,15 +85,28 @@ const CSS = `
 .muted { color: var(--text-muted); }
 .note { display: flex; flex-direction: column; gap: 3px; }
 .note-label { color: var(--text-muted); font-size: 11px; }
-.note-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.5; resize: vertical; min-height: 46px; }
+.note-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.5; resize: none; overflow-y: hidden; min-height: 46px; }
 .note-input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 @media (prefers-reduced-motion: reduce) { .ask * { animation: none !important; transition: none !important; } }
 `;
 
 const OTHER_KEY_LABEL = "Other";
-/** The own-answer field's tallest, in pixels; longer text scrolls inside it. */
+/** The tallest a multiline field (own answer, note) grows, in pixels; longer text scrolls inside it. */
 const MAX_FIELD_HEIGHT = 200;
 const MAX_NOTE_CHARS = 2000;
+
+/**
+ * Fit a multiline field to its content, up to the cap, then let it scroll.
+ * The border counts in the box height (border-box) while scrollHeight leaves it out, so it is
+ * added back: without it one line overflows by the border's 2px and shows a scrollbar.
+ */
+function fitField(field: HTMLTextAreaElement, maxHeight = MAX_FIELD_HEIGHT): void {
+  field.style.height = "auto";
+  const border = field.offsetHeight - field.clientHeight;
+  const height = field.scrollHeight + border;
+  field.style.height = `${Math.min(height, maxHeight)}px`;
+  field.style.overflowY = height > maxHeight ? "auto" : "hidden";
+}
 
 /** UI strings: zh* locales read the Chinese table, anything else the English one. */
 const STRINGS = {
@@ -385,18 +398,9 @@ export default function askUserCard(initial: Card) {
     input.maxLength = 2000;
     input.value = other[tab];
     input.dataset.index = String(question.options.length);
-    // Grows with its lines up to a limit, then scrolls. The border counts in its height
-    // (border-box), and scrollHeight leaves it out, so it is added back: without it one line
-    // overflows by the border's 2px and shows a scrollbar.
-    const fit = () => {
-      input.style.height = "auto";
-      const border = input.offsetHeight - input.clientHeight;
-      const height = input.scrollHeight + border;
-      input.style.height = `${Math.min(height, MAX_FIELD_HEIGHT)}px`;
-      input.style.overflowY = height > MAX_FIELD_HEIGHT ? "auto" : "hidden";
-    };
+    // Grows with its lines up to the cap, then scrolls (shared with the note field).
     input.oninput = () => {
-      fit();
+      fitField(input);
       const before = answered(tab);
       setOther(input.value);
       otherRow.setAttribute("aria-checked", String(input.value.trim() !== ""));
@@ -406,7 +410,7 @@ export default function askUserCard(initial: Card) {
       if (before !== answered(tab)) updateBar();
     };
     otherText.append(input);
-    requestAnimationFrame(fit);
+    requestAnimationFrame(() => fitField(input));
     otherRow.append(el("span", "mark"), otherText, el("span", "key", String(question.options.length + 1)));
     options.append(otherRow);
 
@@ -438,9 +442,11 @@ export default function askUserCard(initial: Card) {
     noteArea.rows = 2;
     noteArea.placeholder = STR.notePlaceholder;
     noteArea.value = note;
-    noteArea.oninput = () => { note = noteArea.value; };
+    noteArea.oninput = () => { note = noteArea.value; fitField(noteArea); };
     noteWrap.append(noteArea);
     root.append(noteWrap);
+    // Each render recreates the field: fit it again so an existing note keeps its height.
+    requestAnimationFrame(() => fitField(noteArea));
 
     const bar = el("div", "bar");
     // The number keys are the ones on the rows above: the options, then Other.
