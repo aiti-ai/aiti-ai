@@ -20,6 +20,9 @@
  *                       packages/aiti-devtools-core 有变更时附带 systemctl restart aiti-bridge（独立桥跑仓库源码）
  *      - secret-cores    packages/secret-{mask,vault}-core dist builds — runtime deps of the
  *                        directly-mounted pi-secret-vault plugin (always-on, mtime-idempotent)
+ *      - pi-plugins      first-party pi plugin copies: remove npm installs shadowed by a
+ *                        local settings path, update active ones, report pin drift
+ *                        (scripts/deploy-pi-plugins.mjs)
  *   C. 直连条目（只提示，不部署）：
  *      - pi-git-trace   settings.json 本地路径直连，改源码即生效
  *      - pi-secret-vault  settings.json direct mounts (its core dists are
@@ -236,6 +239,15 @@ const pluginEntries = [
     cmd: [NODE, join(PI_WEB_EXT, "aiti-attach-agent", "tools", "deploy.mjs")],
     paths: ["extensions/aiti-attach-agent", "pi-plugins/pi-web-bridge", "packages/aiti-devtools-pi", "packages/aiti-devtools-agent", "packages/aiti-devtools-core"],
     restartBridgeIf: ["packages/aiti-devtools-core"],
+  },
+  {
+    // The agent npm dir is not git-tracked, so drift there never shows up as a
+    // changed path: run every time (the script is a cheap read-only no-op when
+    // the copies are consistent).
+    name: "pi-plugins", group: "plugin", always: true,
+    title: "第一方 pi 插件副本（清理被本地路径替代的 npm 副本 / 更新 active npm 安装）",
+    cmd: [NODE, join(REPO, "scripts", "deploy-pi-plugins.mjs"), "--apply", "--pins"],
+    paths: ["pi-plugins", "pi-plugins.manifest.json"],
   },
 ];
 

@@ -21,7 +21,7 @@
   "piWeb": {
     "protocol": "1.0",
     "piPlugins": [
-      "@aiti-ai/pi-secret-vault@^0.3.2"
+      "@aiti-ai/pi-secret-vault@^0.3.8"
     ],
     "extensions": [
       {
