@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { agentStatusUrl, sendAgentCommand } from "@/lib/agent-client";
+import { readBackendModels, writeBackendModels } from "@/lib/backend-models-client-cache";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
-import { clampThinkingLevel } from "@/lib/thinking-levels";
+import type { Translate } from "@/lib/i18n/types";
+import { readCachedModels, writeCachedModels } from "@/lib/models-client-cache";
 import type { NoticeType } from "@/lib/notice-queue";
 
 // The model and reasoning level of a chat, as its selectors show and change them: the
@@ -11,6 +14,11 @@ import type { NoticeType } from "@/lib/notice-queue";
 // owns the session; it tells this hook what a session read or start found
 // (`syncLiveModel`, `applySessionRead`, `applyNewSessionStartState`), and reads the
 // composer's picks (`newSessionModelOverrideRef`, `thinkingLevelOverrideRef`) to start one.
+//
+// Fork extras (documented on SessionModelsOptions): the new-session backend's own catalog
+// with its client cache, the manual refresh with its cooldown, the i18n refresh notice, the
+// cold-session control deferral, and the live-model mirror for callbacks that keep no model
+// state of their own.
 
 export type ThinkingLevelOption = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ConcreteThinkingLevel = Exclude<ThinkingLevelOption, "auto">;
@@ -32,7 +40,7 @@ function asConcreteThinkingLevel(value?: string | null): ConcreteThinkingLevel |
 }
 
 export type SelectedModel = { provider: string; modelId: string };
-export type ModelEntry = { id: string; name: string; provider: string; providerName: string };
+export type ModelEntry = { id: string; name: string; provider: string; providerName?: string; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; /** Right-aligned dim picker text from ext-agent catalogs (e.g. qoder billing "0.5x"); absent → provider id. */ hint?: string; /** Server-disabled ext model (quota/plan state); shown greyed and not selectable. */ disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/promo); host localizes. */ badge?: { en: string; zh: string }; /** Effective context window in tokens; host renders it compactly in the picker row. */ contextWindow?: number };
 export type ModelsResponse = {
   models: Record<string, string>;
   modelList?: ModelEntry[];
@@ -49,6 +57,12 @@ export type ModelsResponse = {
   missingCwd?: string;
 };
 
+/** What a session's live state says of its model. */
+interface LiveModelState {
+  model?: { provider: string; id: string };
+  thinkingLevel?: string;
+}
+
 // Retry temporary model-list failures without requiring a page refresh.
 const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
 
@@ -56,22 +70,71 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** What a session's live state says of its model. */
-interface LiveModelState {
-  model?: { provider: string; id: string };
-  thinkingLevel?: string;
+/** Coalesce concurrent load windows of POST /api/models (same cwd shares one request; successful results are micro-cached for 2.5s).
+ *  Same idea as dedupeFetch, except the body is a POST cwd and the cache key is per-cwd. */
+const modelsShared = new Map<string, { at: number; promise: Promise<ModelsResponse> }>();
+const MODELS_SHARED_TTL_MS = 2_500;
+function fetchModelsShared(cwd: string): Promise<ModelsResponse> {
+  const key = cwd || "";
+  const hit = modelsShared.get(key);
+  if (hit && Date.now() - hit.at < MODELS_SHARED_TTL_MS) return hit.promise;
+  const promise = fetch(apiUrl("/api/models"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(key ? { cwd: key } : {}),
+  }).then(async (res) => {
+    if (!res.ok) {
+      let detail = "";
+      let cwdGone: string | null = null;
+      try {
+        const body: unknown = await res.json();
+        if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+          detail = body.error;
+        }
+        cwdGone = missingCwdFromBody(body);
+      } catch {
+        // Non-JSON error responses fall back to the HTTP status.
+      }
+      throw Object.assign(new Error(detail || `Failed to load models (HTTP ${res.status})`), { missingCwd: cwdGone });
+    }
+    return await res.json() as ModelsResponse;
+  }).catch((e) => {
+    if (modelsShared.get(key)?.promise === promise) modelsShared.delete(key);
+    throw e;
+  });
+  modelsShared.set(key, { at: Date.now(), promise });
+  return promise;
+}
+
+/**
+ * Prefetch the model list (AppShell calls this before the real cwd is ready,
+ * warming up "recently used cwds"): hits/shares modelsShared (loadModels for
+ * the same cwd reuses the in-flight request) and on success writes the client
+ * cache — ChatWindow's mount-time cache replay no longer waits for another
+ * network round trip. Best-effort: silent on failure (loadModels owns retry
+ * and error surfacing for the real load).
+ */
+export function prefetchModels(cwd: string): void {
+  if (!cwd) return;
+  void fetchModelsShared(cwd)
+    .then((d) => writeCachedModels(cwd, d))
+    .catch(() => {});
 }
 
 export interface SessionModelsOptions {
   isNew: boolean;
-  session: { id: string; cwd: string } | null | undefined;
+  session: { id: string; cwd: string; agent?: string | null } | null | undefined;
   newSessionCwd: string | null | undefined;
-  /** The session as last read: its model, reasoning level, and whether it has messages yet. */
+  /** The selected new-session backend (provider type): its catalog replaces pi's model list. */
+  newSessionBackend: string | null | undefined;
+  /** The session as last read: its model, reasoning level, and message count. */
   context: { model?: SelectedModel | null; thinkingLevel?: string; messageCount: number } | undefined;
   initialChoices: NewSessionChoices | null;
   modelsRefreshKey: number | undefined;
   onNewSessionChoicesChange: ((choices: NewSessionChoices) => void) | undefined;
   addNotice: (notice: { id?: string; message: string; type?: NoticeType }) => void;
+  /** i18n translate, for the refresh-failure notice. */
+  translate: Translate;
   // The session's own state, which a switch reads and waits on.
   sessionIdRef: MutableRefObject<string | null>;
   ensuringNewSessionRef: MutableRefObject<Promise<string | null> | null>;
@@ -80,12 +143,20 @@ export interface SessionModelsOptions {
   sessionHookMountedRef: MutableRefObject<boolean>;
   /** useAgentSession's loadSession, defined after this hook runs. */
   loadSessionRef: MutableRefObject<(sid: string, showLoading?: boolean, includeState?: boolean) => Promise<unknown>>;
+  /** The running flag as state: settles the "applies next turn" badge when the run ends. */
+  agentRunning: boolean;
+  /** Holds a control command for a dormant session; true when it was held. */
+  deferControlCommand: (sid: string, command: Record<string, unknown>) => boolean;
+  /** Mirrors the live model for callbacks that keep no model state of their own. */
+  onLiveModelChange?: (model: SelectedModel | null) => void;
 }
 
 export function useSessionModels(options: SessionModelsOptions) {
   const {
-    isNew, session, newSessionCwd, context, initialChoices, modelsRefreshKey, onNewSessionChoicesChange, addNotice,
-    sessionIdRef, ensuringNewSessionRef, agentRunningRef, bashRunningRef, sessionHookMountedRef, loadSessionRef,
+    isNew, session, newSessionCwd, newSessionBackend, context, initialChoices, modelsRefreshKey,
+    onNewSessionChoicesChange, addNotice, translate, sessionIdRef, ensuringNewSessionRef,
+    agentRunningRef, bashRunningRef, sessionHookMountedRef, loadSessionRef, agentRunning,
+    deferControlCommand, onLiveModelChange,
   } = options;
   const loadSession = useCallback(
     (sid: string, showLoading?: boolean, includeState?: boolean) => loadSessionRef.current(sid, showLoading, includeState),
@@ -102,6 +173,12 @@ export function useSessionModels(options: SessionModelsOptions) {
   // succeeds, and must not clear what a refused prompt reported.
   const [modelsMissingCwd, setModelsMissingCwd] = useState<string | null>(null);
   const [modelScopeWarnings, setModelScopeWarnings] = useState<string[]>([]);
+  /** Manual model-catalog refresh in progress (new-session page "refresh model list"; drives the button's disabled/spinner state). */
+  const [modelsRefreshing, setModelsRefreshing] = useState(false);
+  /** Whether the current new-session page backend supports refresh (provider.refreshModels contract → the route's refreshable flag). */
+  const [modelsRefreshable, setModelsRefreshable] = useState(false);
+  /** Refresh cooldown timestamp (coalesces rapid clicks within 5s). */
+  const modelsRefreshAtRef = useRef(0);
   const [isModelScopeActive, setIsModelScopeActive] = useState(false);
   // Every available model, fetched only when the selector switches to "all" or the
   // shown model is outside the scope; null until then and after each loadModels.
@@ -109,6 +186,11 @@ export function useSessionModels(options: SessionModelsOptions) {
   const allModelsLoadRef = useRef<object | null>(null);
   const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
   const [modelThinkingLevelMaps, setModelThinkingLevelMaps] = useState<Record<string, Record<string, string | null>>>({});
+  /** A model switch was made while the agent was running — applies next turn.
+   *  Stores the target model; switching back to the current run's model cancels. */
+  const [modelSwitchPending, setModelSwitchPending] = useState<SelectedModel | null>(null);
+  /** Model the current agent run started with (agent_start / running transition). */
+  const agentRunModelRef = useRef<SelectedModel | null>(null);
   const [newSessionModel, setNewSessionModel] = useState<SelectedModel | null>(() => initialChoices?.model ?? null);
   const [newSessionDefaultModel, setNewSessionDefaultModel] = useState<SelectedModel | null>(null);
   const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(() => initialChoices?.thinkingLevel ?? null);
@@ -122,9 +204,9 @@ export function useSessionModels(options: SessionModelsOptions) {
   const [savedDefaultThinkingLevel, setSavedDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
   const [currentThinkingOverride, setCurrentThinkingOverride] = useState<ConcreteThinkingLevel | null>(null);
   const [liveThinkingLevel, setLiveThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
-  const [currentModelOverride, setCurrentModelOverride] = useState<{ provider: string; modelId: string } | null>(null);
-  const [liveModel, setLiveModel] = useState<{ provider: string; modelId: string } | null>(null);
-  const [pendingModel, setPendingModel] = useState<{ provider: string; modelId: string } | null>(null);
+  const [currentModelOverride, setCurrentModelOverride] = useState<SelectedModel | null>(null);
+  const [liveModel, setLiveModel] = useState<SelectedModel | null>(null);
+  const [pendingModel, setPendingModel] = useState<SelectedModel | null>(null);
   const [modelSwitching, setModelSwitching] = useState(false);
   const newSessionModelOverrideRef = useRef<SelectedModel | null>(initialChoices?.model ?? null);
   const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel | null>(initialChoices?.thinkingLevel ?? null);
@@ -146,30 +228,38 @@ export function useSessionModels(options: SessionModelsOptions) {
       : null,
   );
   const currentThinkingLevel = currentThinkingOverride ?? liveThinkingLevel ?? contextThinkingLevel;
-  // A level the session has yet to start with shows as pi will run it on the shown
-  // model: a level the model does not offer (a `null` in its thinkingLevelMap) moves to
-  // the nearest it does (#1986). A live session's level is already pi's.
-  const displayModelLevels = displayModel
-    ? modelThinkingLevels[`${displayModel.provider}:${displayModel.modelId}`]
-    : undefined;
-  const startingThinkingLevel = (level: ConcreteThinkingLevel | null) =>
-    level && displayModelLevels ? clampThinkingLevel(level, displayModelLevels) : level;
   const displayThinkingLevel = isNew
-    ? startingThinkingLevel(newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
-    : currentThinkingLevel ?? (context?.messageCount === 0 ? startingThinkingLevel(newSessionDefaultThinkingLevel) : null);
+    ? (newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
+    : currentThinkingLevel ?? (context?.messageCount === 0 ? newSessionDefaultThinkingLevel : null);
 
   const syncLiveModel = useCallback((state?: LiveModelState) => {
-    setLiveModel(state?.model
+    const next = state?.model
       ? { provider: state.model.provider, modelId: state.model.id }
-      : null);
+      : null;
+    setLiveModel(next);
+    onLiveModelChange?.(next);
     if (state?.thinkingLevel !== undefined) {
       setLiveThinkingLevel(asConcreteThinkingLevel(state.thinkingLevel));
     }
+  }, [onLiveModelChange]);
+
+  /** A backend reported a model change: show it, and drop a pending switch it satisfies. */
+  const noteModelSelect = useCallback((provider: string, modelId: string) => {
+    setCurrentModelOverride({ provider, modelId });
+    setModelSwitchPending((pending) =>
+      pending && pending.provider === provider && pending.modelId === modelId ? null : pending);
+  }, []);
+
+  /** A reply came from this model: a pending switch to it has taken effect. */
+  const noteModelApplied = useCallback((provider: string, modelId: string) => {
+    setModelSwitchPending((prev) =>
+      prev && prev.modelId === modelId && prev.provider === provider ? null : prev);
   }, []);
 
   /**
    * A session read was applied: a switch still in flight keeps its model, the reasoning
-   * level override goes, and without the live state the read's own level shows.
+   * level override goes, and without the live state the read's own level shows
+   * (useAgentSession passes undefined when it also read the live state).
    */
   const applySessionRead = useCallback((readThinkingLevel: string | null | undefined) => {
     setCurrentModelOverride((current) => modelSwitchPendingRef.current ? current : null);
@@ -210,6 +300,9 @@ export function useSessionModels(options: SessionModelsOptions) {
       );
       const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
       if (!sid) return;
+      // A session already started behind the composer gets the pick; otherwise it
+      // rides into ensure_session with the first message (never spawn one here).
+      if (deferControlCommand(sid, { type: "set_model", provider, modelId })) return;
       // A session already started behind the composer (a `/` menu, the System panel) runs the
       // level a start with these picks would: pi's set_model takes the new model's own level or
       // the default instead, while the composer still showed the pick (#1986).
@@ -242,6 +335,13 @@ export function useSessionModels(options: SessionModelsOptions) {
     modelSwitchPendingRef.current = true;
     setCurrentModelOverride(target);
     setModelSwitching(true);
+    // Dormant session: hold the pick until the next real start instead of
+    // spawning a whole agent just to store a preference.
+    if (deferControlCommand(sid, { type: "set_model", provider, modelId })) {
+      modelSwitchPendingRef.current = false;
+      setModelSwitching(false);
+      return;
+    }
     // A switch during a run applies from the run's next model request, as the
     // reasoning level does. Reading the file then would swap the run's messages
     // under the stream, so take the model and level from the live state; the
@@ -253,11 +353,32 @@ export function useSessionModels(options: SessionModelsOptions) {
       if (d?.state && sessionHookMountedRef.current && sessionIdRef.current === sid) syncLiveModel(d.state);
     };
     try {
-      const selected = await sendAgentCommand<{ provider: string; id: string }>(sid, { type: "set_model", provider, modelId });
-      setLiveModel({ provider: selected.provider, modelId: selected.id });
+      const selected = await sendAgentCommand<{ provider: string; id: string } | null>(sid, { type: "set_model", provider, modelId });
+      // External backends answer a set_model with nothing (the handle applied it
+      // and has no echo): keep the requested target instead of dereferencing
+      // null. A pi runtime always echoes {provider,id}, so it keeps priority.
+      const applied = selected?.provider && selected?.id
+        ? { provider: selected.provider, modelId: selected.id }
+        : { provider, modelId };
+      setLiveModel(applied);
+      onLiveModelChange?.(applied);
+      setCurrentModelOverride({ provider, modelId });
+      // Switching mid-run only takes effect next turn (the in-flight request
+      // still uses the old model). Surface this so the user isn't confused by
+      // the model name updating immediately. Switching back to the model the
+      // current run is using cancels the pending switch instead.
+      if (agentRunning) {
+        const runModel = agentRunModelRef.current;
+        if (runModel && runModel.provider === provider && runModel.modelId === modelId) {
+          setModelSwitchPending(null);
+        } else {
+          setModelSwitchPending({ provider, modelId });
+        }
+      }
       modelSwitchPendingRef.current = false;
       if (midRun) {
-        setCurrentModelOverride(null);
+        // [fork] the override stays set (the fork's pending-switch badge reads
+        // it); the live-state sync below only refreshes the run's live model.
         await syncLiveState();
       } else {
         // Pi persists model_change synchronously. Reload the canonical session so
@@ -280,47 +401,21 @@ export function useSessionModels(options: SessionModelsOptions) {
       modelSwitchPendingRef.current = false;
       setModelSwitching(false);
     }
-  }, [addNotice, currentModelOverride, isNew, loadSession, setNewSessionModel, syncLiveModel, agentRunningRef, bashRunningRef, ensuringNewSessionRef, sessionHookMountedRef, sessionIdRef, setDefaultThinkingLevel]);
+  }, [addNotice, agentRunning, currentModelOverride, deferControlCommand, isNew, loadSession, onLiveModelChange, syncLiveModel]);
 
-  const loadModels = useCallback(async (signal?: AbortSignal) => {
-    const modelCwd = newSessionCwd ?? session?.cwd ?? "";
-    const modelsUrl = modelCwd ? `/api/models?cwd=${encodeURIComponent(modelCwd)}` : "/api/models";
-    let d: ModelsResponse;
-    let cwdGone: string | null = null;
-    try {
-      const res = await fetch(modelsUrl, signal ? { signal } : undefined);
-      if (!res.ok) {
-        let detail = "";
-        try {
-          const body: unknown = await res.json();
-          if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
-            detail = body.error;
-          }
-          cwdGone = missingCwdFromBody(body);
-        } catch (e) {
-          if (e instanceof DOMException && e.name === "AbortError") throw e;
-          // Non-JSON error responses fall back to the HTTP status.
-        }
-        throw new Error(detail || `Failed to load models (HTTP ${res.status})`);
-      }
-      d = await res.json() as ModelsResponse;
-      signal?.throwIfAborted();
-    } catch (e) {
-      if (!signal?.aborted && !(e instanceof DOMException && e.name === "AbortError")) {
-        // A moved or deleted project folder is not a model problem (#1422).
-        setModelsMissingCwd(cwdGone);
-        setModelError(cwdGone ? null : e instanceof Error ? e.message : String(e));
-      }
-      throw e;
-    }
-    setModelsMissingCwd(typeof d.missingCwd === "string" && d.missingCwd ? d.missingCwd : null);
+  /** /api/models response → component state (cache replay and network results share the same mapping). */
+  const applyModelsResponse = useCallback((d: ModelsResponse) => {
     setModelNames(d.models);
     setModelError(d.modelError ?? null);
     setModelScopeWarnings(d.modelScopeWarnings ?? []);
     setIsModelScopeActive(Boolean(d.isScoped));
     // The maps below replace the ones loadAllModels merged into: load that list again.
     setAllModelList(null);
+    const allLoadWasInFlight = allModelsLoadRef.current !== null;
     allModelsLoadRef.current = null;
+    // Its answer is stale now and would be dropped, leaving the all scope on "Loading
+    // models…": ask again once this response has been applied.
+    if (allLoadWasInFlight) queueMicrotask(() => loadAllModelsRef.current());
     setModelThinkingLevels(d.thinkingLevels ?? {});
     setModelThinkingLevelMaps(d.thinkingLevelMaps ?? {});
     const nextModelList = d.modelList ?? [];
@@ -360,16 +455,187 @@ export function useSessionModels(options: SessionModelsOptions) {
         );
       }
     }
-  }, [isNew, newSessionCwd, session?.cwd, sessionIdRef, setDefaultThinkingLevel]);
+  }, [isNew, sessionIdRef, setDefaultThinkingLevel]);
+
+  const loadModels = useCallback(async (signal?: AbortSignal) => {
+    // ── New-session page + backend selected: the model catalog comes from the provider's static listModels
+    //    (available without a session).
+    //    - models: non-empty array → show it (the backend owns the model universe from here on).
+    //    - models: empty array → the provider answered but has nothing usable (CLI missing / not logged
+    //      in / its background probe has not landed yet): keep a replayed cached catalog when there is
+    //      one, otherwise show an empty picker with a hint instead of silently falling back to the pi
+    //      list — the composer would otherwise advertise pi models that the chosen backend will never use.
+    //    - models: null (no static catalog — the pi-family backends share pi's model universe) or network
+    //      failure (with no cached replay) → fall back to the local list. (Forced refresh uses
+    //      refreshModels' separate path: the route's &refresh=1; not coupled to this function.)
+    //    A cached catalog (localStorage, slotted by provider type) is replayed synchronously first
+    //    (stale-while-revalidate): the picker renders on first paint; the network result overwrites
+    //    it on arrival and a non-empty answer rewrites the cache.
+    const applyBackendCatalog = (raw: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }>) => {
+      const list = raw.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}), ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
+      setModelList(list);
+      setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
+      setModelError(null);
+      setModelScopeWarnings([]);
+      setModelsListed(true);
+      setNewSessionDefaultModel(list[0] ? { provider: list[0].provider, modelId: list[0].id } : null);
+    };
+    if (isNew && newSessionBackend && !sessionIdRef.current) {
+      // Show-first (stale-while-revalidate, 2026-11-30): replay the per-backend localStorage
+      // catalog synchronously so the picker renders on first paint instead of "loading" —
+      // the round trip measures 0.6~5.8s over the public internet and the server may also
+      // still be running its background availability probe. The network result below
+      // overwrites the replay on arrival.
+      const cachedBackendModels = readBackendModels(newSessionBackend);
+      if (cachedBackendModels.length > 0) {
+        applyBackendCatalog(cachedBackendModels);
+      }
+      try {
+        const res = await fetch(
+          apiUrl(`/api/session-backends?provider=${encodeURIComponent(newSessionBackend)}`),
+          signal ? { signal } : undefined,
+        );
+        const d = await res.json() as { models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }> | null; refreshable?: boolean };
+        setModelsRefreshable(Boolean(d.refreshable));
+        if (Array.isArray(d.models)) {
+          if (d.models.length > 0) {
+            applyBackendCatalog(d.models);
+            writeBackendModels(newSessionBackend, d.models);
+            return;
+          }
+          // Provider answered with an empty catalog: not a pi-model situation — but a replayed
+          // cache keeps showing while the server's background probe may still land (an empty
+          // answer usually means "probe has not finished yet", not "no models"); show the empty
+          // state only when nothing was replayed.
+          if (cachedBackendModels.length === 0) {
+            setModelList([]);
+            setModelNames({});
+            setModelError("No models available for this backend — check that its CLI is installed and logged in.");
+            setModelScopeWarnings([]);
+            setModelsListed(true);
+            setNewSessionDefaultModel(null);
+          }
+          return;
+        }
+        // models:null (no static catalog) → fall through to the local list below.
+      } catch {
+        // Network failure: a replayed cache keeps showing (falling through to the pi list
+        // would advertise models the chosen backend will never use); without one, fall back
+        // to the local list as before.
+        if (cachedBackendModels.length > 0) return;
+      }
+    }
+    // ── Backend sessions (attach/spawn/extension): the model list comes from the list_models capability, not the
+    //    local /api/models. Switching reuses the existing set_model command (adapter mapping).
+    //    pi-family sessions (no agent tag, or the "pi" spawn badge) share the HOST model universe: asking a
+    //    cold session for list_models would spawn its agent process just to fill the picker. They use
+    //    /api/models like native in-process sessions (scoped list + the picker's "all" switch).
+    const backendCatalog = Boolean(session?.agent) && String(session?.agent ?? "").toLowerCase() !== "pi";
+    if (!isNew && backendCatalog && sessionIdRef.current) {
+      try {
+        const d = await sendAgentCommand<{ models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }> }>(
+          sessionIdRef.current,
+          { type: "list_models" },
+        );
+        const list = (d.models ?? []).map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}), ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
+        setModelList(list);
+        setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
+        setModelError(null);
+        setModelScopeWarnings([]);
+        setModelsListed(true);
+        return;
+      } catch {
+        // Backend does not support listModels → fall back to the local list (usually empty too, so the picker disables naturally)
+      }
+    }
+    const modelCwd = newSessionCwd ?? session?.cwd ?? "";
+    // Replay the local cache first (stale-while-revalidate): on slow networks / cold starts, issuing and receiving
+    // the request is often dragged out over seconds by the main thread and the network round trip; model names and
+    // the default model should not wait for the network before showing. The network result overwrites on arrival;
+    // on failure the cache stays visible (no more blank state).
+    const cachedModels = readCachedModels<ModelsResponse>(modelCwd);
+    if (cachedModels) applyModelsResponse(cachedModels);
+    let d: ModelsResponse;
+    try {
+      // Coalesce load windows: concurrent/same-second duplicate mounts for the same cwd (StrictMode double
+      // effects, session window remounts) share one POST; a caller's own abort only affects that caller's result
+      // and does not tear down the shared request (the trigger's unmount must not fail another caller still
+      // waiting for the model list).
+      d = await fetchModelsShared(modelCwd);
+      signal?.throwIfAborted();
+    } catch (e) {
+      if (!signal?.aborted && !(e instanceof DOMException && e.name === "AbortError")) {
+        // A moved or deleted project folder is not a model problem (#1422).
+        const missingCwd = (e as { missingCwd?: string | null }).missingCwd ?? null;
+        setModelsMissingCwd(missingCwd);
+        setModelError(missingCwd ? null : e instanceof Error ? e.message : String(e));
+      }
+      throw e;
+    }
+    // #1891 (upstream 0.21.0): the asked folder is gone and the list came from the repo its
+    // worktree branched from — the route says so in the body; surface it instead of clearing.
+    setModelsMissingCwd(typeof d.missingCwd === "string" && d.missingCwd ? d.missingCwd : null);
+    applyModelsResponse(d);
+    writeCachedModels(modelCwd, d);
+  }, [applyModelsResponse, isNew, newSessionBackend, newSessionCwd, session?.agent, session?.cwd, sessionIdRef]);
+
+  /**
+   * Manually refresh the model catalog (new-session page + a selected backend
+   * that supports refresh): the route's ?refresh=1 makes the provider's
+   * refreshModels do a forced real probe. A 5s cooldown coalesces rapid
+   * clicks; only the catalog is replaced and no local fallback is written
+   * (refresh semantics); failures surface via notice and leave the current
+   * list untouched.
+   */
+  const refreshModels = useCallback(async () => {
+    if (!isNew || sessionIdRef.current || !newSessionBackend || modelsRefreshing) return;
+    const now = Date.now();
+    if (now - modelsRefreshAtRef.current < 5000) return;
+    modelsRefreshAtRef.current = now;
+    setModelsRefreshing(true);
+    try {
+      const res = await fetch(apiUrl(`/api/session-backends?provider=${encodeURIComponent(newSessionBackend)}&refresh=1`));
+      const d = await res.json() as {
+        models?: Array<{ id: string; provider: string; label?: string; contextWindow?: number }> | null;
+        refreshable?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !d.models || d.models.length === 0) {
+        throw new Error(d.error || `HTTP ${res.status}`);
+      }
+      const list = d.models.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
+      setModelList(list);
+      setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
+      setModelsRefreshable(Boolean(d.refreshable));
+      setModelError(null);
+      setModelScopeWarnings([]);
+      setModelsListed(true);
+      setNewSessionDefaultModel({ provider: list[0].provider, modelId: list[0].id });
+      // Authoritative answer (forced probe) → refresh the stale-while-revalidate cache too.
+      writeBackendModels(newSessionBackend, d.models);
+    } catch (e) {
+      addNotice({ type: "error", message: translate("session.modelRefreshFailed", { error: e instanceof Error ? e.message : String(e) }) });
+    } finally {
+      setModelsRefreshing(false);
+    }
+  }, [addNotice, isNew, modelsRefreshing, newSessionBackend, sessionIdRef, translate]);
 
   // pi's /model "all" scope: names and reasoning levels of models outside
   // `enabledModels` join the maps, so a picked unscoped model shows them too.
+  // The ref lets an applied scoped response restart a load that raced it (see
+  // applyModelsResponse), without depending on that effect's conditions re-running.
+  const loadAllModelsRef = useRef<() => void>(() => {});
   const loadAllModels = useCallback(() => {
     if (allModelsLoadRef.current) return;
     const load = {};
     allModelsLoadRef.current = load;
     const modelCwd = newSessionCwd ?? session?.cwd ?? "";
-    fetch(`/api/models?scope=all${modelCwd ? `&cwd=${encodeURIComponent(modelCwd)}` : ""}`)
+    // cwd travels in the JSON body (never in the URL): query strings land in access logs.
+    fetch(apiUrl("/api/models"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "all", ...(modelCwd ? { cwd: modelCwd } : {}) }),
+    })
       .then(async (res) => {
         if (!res.ok) throw new Error(`Failed to load models (HTTP ${res.status})`);
         const d = await res.json() as ModelsResponse;
@@ -385,6 +651,7 @@ export function useSessionModels(options: SessionModelsOptions) {
         addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
       });
   }, [addNotice, newSessionCwd, session?.cwd]);
+  loadAllModelsRef.current = loadAllModels;
 
   useEffect(() => {
     if (!isModelScopeActive || !displayModel || allModelList) return;
@@ -399,7 +666,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     edit: { provider: string; modelId: string } | { thinkingLevel: ConcreteThinkingLevel },
   ) => {
     const cwd = newSessionCwd ?? session?.cwd;
-    const res = await fetch("/api/models/default", {
+    const res = await fetch(apiUrl("/api/models/default"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...(cwd ? { cwd } : {}), ...edit }),
@@ -429,11 +696,13 @@ export function useSessionModels(options: SessionModelsOptions) {
     }
     addNotice({ type: "success", message: `Default model: ${provider}/${modelId}` });
     setNewSessionDefaultModel({ provider, modelId });
-    if (displayModel?.provider !== provider || displayModel?.modelId !== modelId) {
-      await handleModelChange(provider, modelId);
-    }
+    // The star is Ctrl+S plus a pick: apply it to this chat too, unconditionally. Guarding on
+    // the shown model skipped the switch whenever that value was stale (a session started
+    // behind the composer still showed the default), and a redundant set_model is a no-op
+    // in the wrapper (reselecting the unchanged model writes nothing).
+    await handleModelChange(provider, modelId);
     reloadModelsQuietly();
-  }, [addNotice, displayModel, handleModelChange, reloadModelsQuietly, saveDefaultPreferences]);
+  }, [addNotice, handleModelChange, reloadModelsQuietly, saveDefaultPreferences]);
 
   const handleThinkingLevelChange = useCallback(async (level: ThinkingLevelOption) => {
     if (level === "auto") {
@@ -447,6 +716,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       const automatic = newSessionDefaultThinkingLevelRef.current;
       if (!sid || !automatic || !sessionHookMountedRef.current || sessionIdRef.current !== sid
         || thinkingLevelOverrideRef.current !== null) return;
+      if (deferControlCommand(sid, { type: "set_thinking_level", level: automatic })) return;
       await sendAgentCommand(sid, { type: "set_thinking_level", level: automatic })
         .catch((e) => console.error("Failed to set thinking level:", e));
       return;
@@ -459,6 +729,8 @@ export function useSessionModels(options: SessionModelsOptions) {
     }
     const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
     if (!sid) return;
+    // Dormant session: keep the pick in the composer and apply it on the next real start.
+    if (deferControlCommand(sid, { type: "set_thinking_level", level })) return;
     try {
       await sendAgentCommand(sid, { type: "set_thinking_level", level });
       if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
@@ -469,7 +741,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       console.error("Failed to set thinking level:", e);
       setCurrentThinkingOverride(null);
     }
-  }, [isNew, ensuringNewSessionRef, sessionHookMountedRef, sessionIdRef]);
+  }, [deferControlCommand, ensuringNewSessionRef, isNew, sessionHookMountedRef, sessionIdRef]);
 
   const handleSetDefaultThinkingLevel = useCallback(async (level: ConcreteThinkingLevel) => {
     try {
@@ -504,12 +776,29 @@ export function useSessionModels(options: SessionModelsOptions) {
     return () => controller.abort();
   }, [loadModels, modelsRefreshKey]);
 
+  // Record the model the current run started with, then clear the "applies
+  // next turn" hint once the agent finishes the run.
+  useEffect(() => {
+    if (agentRunning) {
+      if (currentModel) {
+        agentRunModelRef.current = { provider: currentModel.provider, modelId: currentModel.modelId };
+      }
+    } else {
+      agentRunModelRef.current = null;
+      setModelSwitchPending(null);
+    }
+    // Intentionally only reacts to agentRunning: currentModel may change mid-run
+    // when the user switches, which must NOT overwrite the run's start model.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentRunning]);
+
   return {
     modelNames, modelList, modelsListed, modelError, modelsMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList,
     modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
+    modelSwitchPending, modelsRefreshing, modelsRefreshable, refreshModels,
     newSessionModelOverrideRef, thinkingLevelOverrideRef,
-    setPendingModel, syncLiveModel, applySessionRead, applyNewSessionStartState,
+    setPendingModel, syncLiveModel, noteModelSelect, noteModelApplied, applySessionRead, applyNewSessionStartState,
     loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   };
 }

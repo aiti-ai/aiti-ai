@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { useI18n } from "@/hooks/useI18n";
 import {
   parseWebCardFrameMessage,
@@ -25,7 +26,7 @@ export function loadWebCardModule(params: Record<string, string>): Promise<strin
   const key = search.toString();
   let request = moduleRequests.get(key);
   if (!request) {
-    request = fetch(`/api/web-plugins?${search}`, { cache: "no-store" }).then(async (response) => {
+    request = fetch(apiUrl(`/api/web-plugins?${search}`), { cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error(`Card module: HTTP ${response.status}`);
       return response.text();
     });
@@ -188,6 +189,8 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
       title={title}
       srcDoc={shell}
       sandbox="allow-scripts"
+      // A web-plugin card may copy (e.g. an error report); grant it explicitly.
+      allow="clipboard-write"
       onLoad={() => setFrameLoaded(true)}
       data-web-card={title}
       style={{

@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { FileViewerDisplayMode } from "./file-viewer-state";
+import type { FileViewerDisplayMode } from "./file-viewer-state.ts";
 
 /**
  * The file viewer's unsaved edits (ADR 0009), one per file path, for the life

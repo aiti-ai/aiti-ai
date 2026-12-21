@@ -1,5 +1,6 @@
-import type { AgentWireEvent } from "./agent-events";
-import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types";
+import type { AgentWireEvent } from "./agent-events.ts";
+import { AGENT_EVENT_REPLAY_MAX_AGE_MS } from "./agent-event-wire.ts";
+import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types.ts";
 
 export interface AgentEventSourceLike {
   readonly readyState: number;
@@ -14,8 +15,8 @@ export class AgentEventConnectionError extends Error {
   constructor(public readonly status: AgentEventConnectionStatus, message?: string) {
     super(message ?? (
       status === "ready_timeout"
-        ? "Timed out starting the agent session. Please try again."
-        : "Failed to connect to the agent event stream. Please try again."
+        ? "Session backend startup timed out (the service may have just restarted and is cold-recovering); please retry shortly"
+        : "Session event stream connection failed (the service may have just restarted or the network is flaky); please retry shortly"
     ));
     this.name = "AgentEventConnectionError";
   }
@@ -44,7 +45,11 @@ type Connection = {
 type FailReason = NonNullable<DebugEventConnectionSnapshot["lastError"]>["reason"];
 
 export interface AgentEventConnectionOptions {
-  createSource(sessionId: string): AgentEventSourceLike;
+  /**
+   * `since` is the resume cursor: the last SSE event id the page applied, sent only while it
+   * is fresh, so the stream can replay exactly what this connection missed.
+   */
+  createSource(sessionId: string, since?: string): AgentEventSourceLike;
   onEvent(event: AgentWireEvent): void;
   shouldMaintain(sessionId: string): boolean;
   readinessTimeoutMs: number;
@@ -60,18 +65,47 @@ export interface AgentEventConnectionOptions {
    * sent meanwhile are gone, so the page reads what it missed. Not called after a deliberate close.
    */
   onResumed?(sessionId: string): void;
+  /** Called when any data event (including the server heartbeat ping) arrives -- a channel-alive signal. */
+  onActivity?(): void;
+  /** Called on connection errors (onerror -> enters reconnect scheduling) -- a channel-suspicious signal. */
+  onTrouble?(): void;
 }
 
 const EVENT_SOURCE_OPEN = 1;
+const EVENT_SOURCE_CLOSED = 2;
+
+/**
+ * The resume cursor to send when opening a source, if any: the last event id the page applied,
+ * only for the same session and only while it is fresh (AGENT_EVENT_REPLAY_MAX_AGE_MS). A stale
+ * cursor resumes live instead: replaying an old one-shot command over later typing would be wrong.
+ */
+export function resumeSince(
+  last: { sessionId: string; id: string; at: number } | null,
+  sessionId: string,
+  now = Date.now(),
+): string | undefined {
+  return last && last.sessionId === sessionId && now - last.at <= AGENT_EVENT_REPLAY_MAX_AGE_MS ? last.id : undefined;
+}
+/** Reconnect backoff cap: base 1s -> 2s -> 4s -> ... capped at 30s to avoid a reconnect storm while the service is down. */
+const MAX_RECONNECT_DELAY_MS = 30_000;
 
 /** Owns the EventSource, agent-readiness handshake, and passive reconnect. */
 export class AgentEventConnection {
   private current: Connection | null = null;
   private retry: { sessionId: string; timer: ReturnType<typeof setTimeout>; dueAt: number } | null = null;
   private retryGeneration = 0;
+  /** Consecutive reconnect count (drives exponential backoff; reset on successful connect / when retrying stops). */
+  private retryCount = 0;
   private endedSessionId: string | null = null;
   /** The session whose live stream dropped; its next `connected` resumes it (`onResumed`). */
   private lostSessionId: string | null = null;
+  /**
+   * The last SSE event id the page applied, with its session and when: a resume cursor. Kept
+   * short-lived (AGENT_EVENT_REPLAY_MAX_AGE_MS) on purpose: a reconnect inside the window gets
+   * exactly the events it missed, while a stream reopened later (a session left and returned to)
+   * resumes live instead of re-applying old one-shot commands over what was typed since.
+   */
+  private lastEvent: { sessionId: string; id: string; at: number } | null = null;
   // Bookkeeping for snapshot() only: nothing here decides what the connection does.
   private opens = 0;
   private retries = 0;
@@ -90,6 +124,24 @@ export class AgentEventConnection {
     this.stopRetrying();
     if (this.current) this.discard(this.current, new AgentEventConnectionError("closed"));
     this.lostSessionId = null;
+  }
+
+  /**
+   * Immediate staleness evaluation, run when the page returns to the foreground: a
+   * half-dead stream (readyState OPEN, frozen while the tab was backgrounded) is
+   * judged and reconnected at once, instead of waiting for the watchdog's next tick
+   * (up to staleAfterMs/3 away, and the staleness window itself is up to
+   * staleAfterMs). Same criteria and action as the watchdog; `fail()`'s current-
+   * connection guard makes concurrent evaluation with it idempotent. The watchdog
+   * stays armed as the background fallback.
+   */
+  checkStaleNow(): void {
+    const connection = this.current;
+    const staleAfterMs = this.options.staleAfterMs;
+    if (!connection?.attempt.ready || !staleAfterMs || connection.watchdog === null) return;
+    if (Date.now() - (connection.lastSeenAt ?? connection.openedAt) > staleAfterMs) {
+      this.fail(connection, new AgentEventConnectionError("closed"), "stale");
+    }
   }
 
   /** What the connection holds now, as a plain copy. Reads fields only: it opens, closes and arms nothing. */
@@ -164,7 +216,7 @@ export class AgentEventConnection {
 
     let source: AgentEventSourceLike;
     try {
-      source = this.options.createSource(sessionId);
+      source = this.options.createSource(sessionId, resumeSince(this.lastEvent, sessionId));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.lastError = { reason: "error", message, at: Date.now() };
@@ -215,6 +267,9 @@ export class AgentEventConnection {
     source.onmessage = (message) => {
       if (this.current !== connection) return;
       connection.lastSeenAt = Date.now();
+      // EventSource keeps the last id across events that carry none (heartbeats), so this also
+      // refreshes while the stream is merely alive: the cursor ages out only after a drop.
+      if (message.lastEventId) this.lastEvent = { sessionId, id: message.lastEventId, at: connection.lastSeenAt };
       let event: AgentWireEvent;
       try {
         // The server writes nothing but `AgentWireEvent`s (agent-event-stream.ts's `encode`).
@@ -229,10 +284,15 @@ export class AgentEventConnection {
         this.options.onEvent(event);
         return;
       }
-      if (event.type === "heartbeat") {
-        connection.lastHeartbeatAt = connection.lastSeenAt;
+      // Heartbeat pings only refresh liveness and are not delivered to the business layer (callers need not handle them).
+      // `ping` is an external-backend liveness frame that is not in pi's event union; the widened
+      // comparison keeps the fork's swallow-it behavior under the typed events.
+      if ((event.type as string) === "ping" || event.type === "heartbeat") {
+        if (event.type === "heartbeat") connection.lastHeartbeatAt = connection.lastSeenAt;
+        this.options.onActivity?.();
         return;
       }
+      this.options.onActivity?.();
       if (event.type === "connected") {
         connection.connectedAt ??= connection.lastSeenAt;
         attempt.ready = true;
@@ -261,6 +321,24 @@ export class AgentEventConnection {
       }
     };
     source.onerror = () => {
+      this.options.onTrouble?.();
+      // EventSource readyState semantics (at error-event time):
+      //   CONNECTING(0) = transient network drop (the browser is auto-reconnecting) --
+      //                   manual backoff retry is enough;
+      //   CLOSED(2)     = HTTP-level failure (4xx/5xx, e.g. session 404); the browser will
+      //                   not auto-reconnect.
+      // Treat CLOSED with startup_error semantics: when the server rejects the session,
+      // fixed 1s manual retries are pure waste (a dead session was measured to cause a
+      // 404 storm: 1 events request + 1 probe report per second). Once the session
+      // recovers, the upper layer's maintain() trigger points rebuild the connection
+      // (agent starts a run / session switch / starvation recovery).
+      if (source.readyState === EVENT_SOURCE_CLOSED) {
+        this.fail(connection, new AgentEventConnectionError(
+          "startup_error",
+          "Session event stream rejected by the server (HTTP-level error); reconnection stopped — it rebuilds automatically once the session recovers",
+        ), "error");
+        return;
+      }
       this.fail(connection, new AgentEventConnectionError("closed"), "error");
     };
 
@@ -289,18 +367,25 @@ export class AgentEventConnection {
     if (this.retry?.sessionId === sessionId) return;
     this.clearRetry();
 
+    // Exponential backoff: base 1s -> 2s -> 4s -> ... capped at 30s (retryCount resets on successful connect).
+    const delay = Math.min(
+      this.options.reconnectDelayMs * 2 ** this.retryCount,
+      MAX_RECONNECT_DELAY_MS,
+    );
+    this.retryCount += 1;
     const timer = setTimeout(() => {
       if (this.retry?.timer !== timer) return;
       this.retry = null;
       this.retries += 1;
       this.maintain(sessionId);
-    }, this.options.reconnectDelayMs);
-    this.retry = { sessionId, timer, dueAt: Date.now() + this.options.reconnectDelayMs };
+    }, delay);
+    this.retry = { sessionId, timer, dueAt: Date.now() + delay };
   }
 
   private stopRetrying(): void {
     this.retryGeneration += 1;
     this.clearRetry();
+    this.retryCount = 0;
   }
 
   private clearRetry(): void {
@@ -311,9 +396,15 @@ export class AgentEventConnection {
 
 /** What `POST /api/agent/[id]/lease` answers besides keeping the session alive. */
 export interface SessionLeaseReply {
+  /** E8: false = dormant backend, show the cold start veil. */
+  alive?: boolean;
   running?: boolean;
   awaitingInput?: boolean;
   subagentsActive?: boolean;
+  /** Calls still running on the server (fork-new field, absent from older servers
+   *  and handle-backed sessions — treat as unknown): a backgrounded page corrects
+   *  its running-tools phase from the reply it already renews with. */
+  runningTools?: { id: string; name: string; elapsedMs: number }[];
 }
 
 /**

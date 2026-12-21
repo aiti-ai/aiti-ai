@@ -1,11 +1,13 @@
 // ask_user's web card for Pi Web (ADR 0008). It runs in a sandboxed frame with no network,
 // as one self-contained module: no imports, so the shapes in ../answers.ts are copied here.
-// Erasable TypeScript only, and nothing newer than old Safari (16.2) parses.
+// Erasable TypeScript only, and nothing newer than old Safari (16.2) parses. The person's
+// optional note below the questions rides the done value wrapped (see parseCardReply there),
+// and the UI strings follow the locale the page hands the card ("zh*" reads the Chinese table).
 
 type QuestionOption = { label: string; description?: string; preview?: string };
 type Question = { question: string; header?: string; options: QuestionOption[]; multiSelect?: boolean };
 type Answer = { selected: string[]; other?: string };
-type Details = { questions?: Question[]; answers?: Answer[] | null; notShown?: boolean };
+type Details = { questions?: Question[]; answers?: Answer[] | null; notShown?: boolean; note?: string };
 
 type Card = {
   el: HTMLElement;
@@ -16,6 +18,8 @@ type Card = {
     result?: { content?: unknown; details?: unknown };
   };
   waiting: boolean;
+  /** The page's UI locale ("en", "zh-CN", ...), picked from the host's snapshot. */
+  locale?: string;
   done(value: unknown): boolean;
   cancel(): boolean;
 };
@@ -74,13 +78,75 @@ const CSS = `
 .review-option[aria-checked="true"] { color: var(--text); }
 .review-option[aria-checked="true"] .label { font-weight: 600; }
 .review-own { white-space: pre-wrap; }
+.asked-wrap { display: flex; flex-direction: column; gap: 4px; }
+.asked { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border); }
+.asked dt { color: var(--text-muted); font-size: 12px; }
+.asked dd { margin: 0 0 4px; color: var(--text-dim); font-size: 12px; }
 .muted { color: var(--text-muted); }
+.note { display: flex; flex-direction: column; gap: 3px; }
+.note-label { color: var(--text-muted); font-size: 11px; }
+.note-input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; font-size: 12px; line-height: 1.5; resize: none; overflow-y: hidden; min-height: 46px; }
+.note-input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 @media (prefers-reduced-motion: reduce) { .ask * { animation: none !important; transition: none !important; } }
 `;
 
 const OTHER_KEY_LABEL = "Other";
-/** The own-answer field's tallest, in pixels; longer text scrolls inside it. */
+/** The tallest a multiline field (own answer, note) grows, in pixels; longer text scrolls inside it. */
 const MAX_FIELD_HEIGHT = 200;
+const MAX_NOTE_CHARS = 2000;
+
+/**
+ * Fit a multiline field to its content, up to the cap, then let it scroll.
+ * The border counts in the box height (border-box) while scrollHeight leaves it out, so it is
+ * added back: without it one line overflows by the border's 2px and shows a scrollbar.
+ */
+function fitField(field: HTMLTextAreaElement, maxHeight = MAX_FIELD_HEIGHT): void {
+  field.style.height = "auto";
+  const border = field.offsetHeight - field.clientHeight;
+  const height = field.scrollHeight + border;
+  field.style.height = `${Math.min(height, maxHeight)}px`;
+  field.style.overflowY = height > maxHeight ? "auto" : "hidden";
+}
+
+/** UI strings: zh* locales read the Chinese table, anything else the English one. */
+const STRINGS = {
+  en: {
+    other: "Other",
+    otherPlaceholder: "Type your own answer",
+    submit: "Submit",
+    cancel: "Cancel",
+    noteLabel: "Notes (optional)",
+    notePlaceholder: "Add context, adjust what the options mean, or answer beyond them…",
+    notesLabel: "Notes",
+    declined: "Declined",
+    notShown: "Not shown: no interactive UI.",
+    couldNotAsk: "The questions could not be asked.",
+    noQuestions: "No questions.",
+    keysSingle: "Press 1–{n} to choose · Esc to cancel",
+    keysMulti: "Press 1–{n} to choose · ← → between questions · Esc to cancel",
+  },
+  zh: {
+    other: "其他",
+    otherPlaceholder: "输入你自己的回答",
+    submit: "提交",
+    cancel: "取消",
+    noteLabel: "补充说明（可选）",
+    notePlaceholder: "补充上下文、修正选项含义，或写出选项之外的回答…",
+    notesLabel: "补充说明",
+    declined: "已取消",
+    notShown: "未展示：没有交互界面。",
+    couldNotAsk: "问题未能送达。",
+    noQuestions: "没有问题。",
+    keysSingle: "按 1–{n} 选择 · Esc 取消",
+    keysMulti: "按 1–{n} 选择 · ←→ 切题 · Esc 取消",
+  },
+} as const;
+
+// Wide on purpose: the zh table holds its own literals (`as const` above), so the
+// narrow `typeof STRINGS.en` return type would reject it.
+function stringsOf(locale: unknown): Record<keyof typeof STRINGS.en, string> {
+  return typeof locale === "string" && locale.toLowerCase().startsWith("zh") ? STRINGS.zh : STRINGS.en;
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -119,6 +185,8 @@ export default function askUserCard(initial: Card) {
   const questions = questionsOf(card);
   const picked = questions.map(() => [] as string[]);
   const other = questions.map(() => "");
+  /** The person's optional note from the card's bottom field; rides the done value. */
+  let note = "";
   let tab = 0;
   // The option whose preview shows: the focused or hovered one, else the picked one.
   let previewIndex: number | null = null;
@@ -137,8 +205,11 @@ export default function askUserCard(initial: Card) {
     return text ? { selected: picked[i].slice(), other: text } : { selected: picked[i].slice() };
   });
 
+  /** The done value: plain answers when no note, the wrapped shape the extension unwraps. */
   function submit() {
-    if (complete()) card.done(answers());
+    if (!complete()) return;
+    const trimmed = note.trim().slice(0, MAX_NOTE_CHARS);
+    card.done(trimmed ? { answers: answers(), note: trimmed } : answers());
   }
 
   /** After a single-select pick: the next unanswered question, or the answer when it was the last. */
@@ -179,25 +250,35 @@ export default function askUserCard(initial: Card) {
   }
 
   function renderSummary() {
+    const STR = stringsOf(card.locale);
     const details = card.tool.result?.details as Details | undefined;
     const given = details?.answers;
     if (card.tool.status === "error") {
       const content = card.tool.result?.content;
       const text = Array.isArray(content) ? content.map((block: { text?: string }) => block.text ?? "").join("\n") : "";
-      card.el.replaceChildren(el("div", "muted", text || "The questions could not be asked."));
+      const wrap = el("div", "asked-wrap");
+      wrap.append(el("div", "muted", text || STR.couldNotAsk));
+      if (questions.length > 0) wrap.append(askedList());
+      card.el.replaceChildren(wrap);
       return;
     }
     if (!given && details?.notShown) {
-      card.el.replaceChildren(el("div", "muted", "Not shown: no interactive UI."));
+      card.el.replaceChildren(el("div", "muted", STR.notShown));
       return;
     }
+    // No answers: the person declined, or the request never reached them. The questions stay on
+    // the card — a bare "declined" line hides what was actually asked.
     // Every question with all its options and the ones picked, so what was asked stays readable
     // after the answer. Pi Web folds the card itself, so nothing here folds again.
     const root = el("div");
     if (!given) {
+      const wrap = el("div", "asked-wrap");
       const declined = el("div", "declined");
-      declined.append(el("span", "state", "✕"), "Declined");
-      root.append(declined);
+      declined.append(el("span", "state", "✕"), STR.declined);
+      wrap.append(declined);
+      if (questions.length > 0) wrap.append(askedList());
+      card.el.replaceChildren(wrap);
+      return;
     }
     // The rows of the question as it was asked, the same marks (round for one pick, square for
     // several), filled where picked: the card's two states read as one card.
@@ -223,22 +304,38 @@ export default function askUserCard(initial: Card) {
       list.append(item);
     });
     root.append(list);
+    // The note is part of the recap: a summary that hid it read as "my note was lost".
+    if (details?.note) {
+      const noteList = el("dl", "asked");
+      noteList.append(el("dt", undefined, STR.notesLabel), el("dd", undefined, details.note));
+      root.append(noteList);
+    }
     card.el.replaceChildren(root);
+  }
+
+  /** The questions and their options, for a card that has no answers to show. */
+  function askedList() {
+    const list = el("dl", "asked");
+    for (const question of questions) {
+      // An unaskable payload (the model's arguments failed the schema) may skip options entirely:
+      // list what is there instead of throwing the card away.
+      const options = Array.isArray(question.options) ? question.options : [];
+      const header = typeof question.header === "string" && question.header ? `${question.header} · ` : "";
+      list.append(el("dt", undefined, `${header}${question.question ?? ""}`), el("dd", "muted", options.map((o) => o.label).join(" · ")));
+    }
+    return list;
   }
 
   function renderPending() {
     // Running, but the request is not (or no longer) this card's: show what is being asked.
-    const list = el("dl");
-    for (const question of questions) {
-      list.append(el("dt", undefined, question.question), el("dd", "muted", question.options.map((o) => o.label).join(" · ")));
-    }
-    card.el.replaceChildren(list);
+    card.el.replaceChildren(askedList());
   }
 
   function render() {
+    const STR = stringsOf(card.locale);
     if (card.tool.result) return renderSummary();
     if (!card.waiting) return renderPending();
-    if (questions.length === 0) return card.el.replaceChildren(el("div", "muted", "No questions."));
+    if (questions.length === 0) return card.el.replaceChildren(el("div", "muted", STR.noQuestions));
 
     const question = questions[tab];
     const root = el("div", "ask");
@@ -293,26 +390,17 @@ export default function askUserCard(initial: Card) {
     const otherRow = el("label", `option ${kind}`);
     otherRow.setAttribute("aria-checked", String(other[tab].trim() !== ""));
     const otherText = el("span", "text");
-    otherText.append(el("span", "label", OTHER_KEY_LABEL));
+    otherText.append(el("span", "label", STR.other));
     // Several lines are allowed: Shift+Enter starts a new one, Enter moves on or submits.
     const input = el("textarea", "other-input");
     input.rows = 1;
-    input.placeholder = "Type your own answer";
+    input.placeholder = STR.otherPlaceholder;
     input.maxLength = 2000;
     input.value = other[tab];
     input.dataset.index = String(question.options.length);
-    // Grows with its lines up to a limit, then scrolls. The border counts in its height
-    // (border-box), and scrollHeight leaves it out, so it is added back: without it one line
-    // overflows by the border's 2px and shows a scrollbar.
-    const fit = () => {
-      input.style.height = "auto";
-      const border = input.offsetHeight - input.clientHeight;
-      const height = input.scrollHeight + border;
-      input.style.height = `${Math.min(height, MAX_FIELD_HEIGHT)}px`;
-      input.style.overflowY = height > MAX_FIELD_HEIGHT ? "auto" : "hidden";
-    };
+    // Grows with its lines up to the cap, then scrolls (shared with the note field).
     input.oninput = () => {
-      fit();
+      fitField(input);
       const before = answered(tab);
       setOther(input.value);
       otherRow.setAttribute("aria-checked", String(input.value.trim() !== ""));
@@ -322,7 +410,7 @@ export default function askUserCard(initial: Card) {
       if (before !== answered(tab)) updateBar();
     };
     otherText.append(input);
-    requestAnimationFrame(fit);
+    requestAnimationFrame(() => fitField(input));
     otherRow.append(el("span", "mark"), otherText, el("span", "key", String(question.options.length + 1)));
     options.append(otherRow);
 
@@ -346,15 +434,28 @@ export default function askUserCard(initial: Card) {
     stage.append(body);
     root.append(stage);
 
+    // The person's note: supplements the picks without replacing them, always offered.
+    const noteWrap = el("label", "note");
+    noteWrap.append(el("span", "note-label", STR.noteLabel));
+    const noteArea = el("textarea", "note-input");
+    noteArea.maxLength = MAX_NOTE_CHARS;
+    noteArea.rows = 2;
+    noteArea.placeholder = STR.notePlaceholder;
+    noteArea.value = note;
+    noteArea.oninput = () => { note = noteArea.value; fitField(noteArea); };
+    noteWrap.append(noteArea);
+    root.append(noteWrap);
+    // Each render recreates the field: fit it again so an existing note keeps its height.
+    requestAnimationFrame(() => fitField(noteArea));
+
     const bar = el("div", "bar");
     // The number keys are the ones on the rows above: the options, then Other.
-    const choose = `Press 1–${question.options.length + 1} to choose`;
-    const keys = questions.length > 1 ? `${choose} · ← → between questions · Esc to cancel` : `${choose} · Esc to cancel`;
+    const keys = (questions.length > 1 ? STR.keysMulti : STR.keysSingle).replace("{n}", String(question.options.length + 1));
     bar.append(el("span", "hint", keys));
-    const cancel = el("button", "button", "Cancel");
+    const cancel = el("button", "button", STR.cancel);
     cancel.type = "button";
     cancel.onclick = () => card.cancel();
-    const send = el("button", "button primary", "Submit");
+    const send = el("button", "button primary", STR.submit);
     send.type = "button";
     send.onclick = submit;
     function updateBar() {
@@ -389,13 +490,16 @@ export default function askUserCard(initial: Card) {
     if (!card.waiting || card.tool.result || questions.length === 0) return;
     // Enter that confirms an IME composition (Chinese, Japanese, …) is the input method's, not ours.
     if (event.isComposing || event.keyCode === 229) return;
-    const inInput = (event.target as HTMLElement | null)?.tagName === "TEXTAREA";
+    const target = event.target as HTMLElement | null;
+    const inInput = target?.tagName === "TEXTAREA" && !target.classList.contains("note-input");
+    const inNote = target?.classList.contains("note-input") ?? false;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (inInput) (event.target as HTMLElement).blur();
+      if (inInput || inNote) (event.target as HTMLElement).blur();
       else card.cancel();
       return;
     }
+    // Plain Enter keeps its newline inside the note; Ctrl/Cmd+Enter submits from anywhere.
     if (event.key === "Enter" && inInput && event.shiftKey) return;
     if (event.key === "Enter" && (inInput || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
@@ -404,11 +508,12 @@ export default function askUserCard(initial: Card) {
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (inNote) return; // the caret moves through the note's lines
       event.preventDefault();
       moveFocus(event.key === "ArrowDown" ? 1 : -1);
       return;
     }
-    if (inInput || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (inInput || inNote || event.metaKey || event.ctrlKey || event.altKey) return;
     if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && questions.length > 1) {
       event.preventDefault();
       tab = (tab + (event.key === "ArrowRight" ? 1 : questions.length - 1)) % questions.length;

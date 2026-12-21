@@ -1,14 +1,13 @@
 /**
- * Where a new session starts, and what the bar above a fresh composer offers
- * to change it: the project and, at the top of a git checkout, its worktrees.
- * The sidebar owns the cwd and the project identity; it reports a
- * `NewSessionContext` for its cwd, and every move goes back through it
- * (`SessionSidebarControl`). Pure and client-safe, so the rules are testable
- * without a DOM.
+ * Where a new session starts, and what the project/worktree pickers offer to
+ * change it: the project and, at the top of a git checkout, its worktrees.
+ * The sidebar owns the cwd and the project identity; it builds a
+ * `NewSessionContext` for its cwd. Pure and client-safe, so the rules are
+ * testable without a DOM.
  */
 
-import { projectNameOf, type SidebarProject } from "./session-tree";
-import { workspaceKeyOf } from "./workspace-memory";
+import { projectNameOf, type SidebarProject } from "./session-tree.ts";
+import { workspaceKeyOf } from "./workspace-memory.ts";
 
 export interface WorktreeChoice {
   path: string;
@@ -63,14 +62,6 @@ export interface NewSessionContext {
  */
 export type ProjectWorktreeContext = Omit<NewSessionContext, "cwd" | "project"> & { project: ProjectChoice | null };
 
-/** A move the shell made from the bar, kept until the sidebar reports its cwd. */
-export interface NewSessionMove {
-  cwd: string;
-  project: ProjectChoice;
-  /** The branch of a worktree the bar just created at `cwd`, which no report lists yet. */
-  branch: string | null;
-}
-
 /**
  * The folder the sidebar's cwd gives a new session: the cwd itself, unless its
  * worktree listing found it removed (a removed worktree whose chat is still
@@ -101,46 +92,6 @@ export function newSessionTargetForProject(
     cwd: project.current && selectedCwd ? selectedCwd : project.root,
     projectKey: project.key,
     projectRoot: project.root,
-  };
-}
-
-/**
- * The context for the composer's cwd. The sidebar reports after the commit
- * that moved it, so for one render the report can still be the previous
- * cwd's: a sibling worktree keeps the project and its list, any other folder
- * gets a known project of that root (or one of its own) and no worktree list
- * until the sidebar has fetched it. The bar's own `move` names the project
- * at once: a checkout of the reported project the list lacks (a worktree just
- * created) joins that list, so the bar is right from its first frame.
- */
-export function contextForCwd(
-  context: NewSessionContext | null,
-  cwd: string,
-  move: NewSessionMove | null = null,
-): NewSessionContext {
-  if (context?.cwd === cwd) return context;
-  if (context?.worktrees?.some((worktree) => worktree.path === cwd)) {
-    return { ...context, cwd, currentWorktreePath: cwd };
-  }
-  const moved = move?.cwd === cwd ? move : null;
-  if (moved && context?.worktrees && context.project.key === moved.project.key) {
-    return {
-      ...context,
-      cwd,
-      worktrees: [...context.worktrees, { path: cwd, branch: moved.branch, isMain: false }],
-      currentWorktreePath: cwd,
-    };
-  }
-  const projects = context?.projects ?? [];
-  const project = moved?.project ?? projects.find((choice) => choice.root === cwd) ?? { key: cwd, root: cwd };
-  // A move names its project by key and root: its display name is the list's.
-  const alias = project.alias ?? projects.find((choice) => choice.key === project.key)?.alias;
-  return {
-    cwd,
-    project: alias === undefined ? project : { ...project, alias },
-    worktrees: null,
-    currentWorktreePath: null,
-    projects,
   };
 }
 

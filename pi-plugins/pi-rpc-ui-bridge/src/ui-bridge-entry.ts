@@ -1,0 +1,15 @@
+/**
+ * Standalone extension entry for the rpc-ui-bridge UI layer.
+ *
+ * aiti-pi-agent injects this file with `-e` into `pi --mode rpc` subprocesses
+ * so the layer installs even where the full pi-web-bridge package is not
+ * loaded. The implementation lives in ./rpc-ui-bridge.ts — the same module the
+ * bridge imports — and the Symbol.for guard makes double installs (bridge +
+ * this entry) a no-op. See the plugin README.
+ */
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { installRpcUiBridge } from "./rpc-ui-bridge.ts";
+
+export default function uiBridgeEntry(pi: ExtensionAPI): void {
+  installRpcUiBridge(pi as never);
+}

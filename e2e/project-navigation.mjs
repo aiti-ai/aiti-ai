@@ -88,105 +88,43 @@ export async function checkProjectNavigation({ browser, base, artifacts, fixture
         await row.locator("button[aria-haspopup='menu']").click();
         const menu = page.getByRole("menu");
         await menu.waitFor();
-        const names = (await menu.getByRole("menuitem").allInnerTexts()).map((text) => text.split("\n")[0].trim());
-        const at = names.indexOf("Open in new tab");
-        assert.ok(at > 0, "the action is not the first item");
-        assert.equal(names[at - 1], "Open in Files");
         return menu;
       };
-      const openTab = async (key, keyboard = false) => {
-        const menu = await openMenu(key);
-        const opened = context.waitForEvent("page");
-        if (keyboard) await page.keyboard.press("t");
-        else await menu.getByRole("menuitem", { name: /^Open in new tab/ }).click();
-        const tab = await opened;
-        tab.setDefaultTimeout(30_000);
-        await tab.waitForURL((url) => url.href !== "about:blank", { waitUntil: "domcontentloaded" });
-        return tab;
-      };
-      const expectComposer = async (tab, cwd) => {
-        await tab.locator(".new-session-hero").waitFor({ state: "visible" });
-        await tab.waitForFunction((expected) => {
-          const open = JSON.parse(sessionStorage.getItem("pi-web:tab-open-session") || "null");
-          return open?.kind === "new" && open.cwd === expected;
-        }, cwd);
-        const url = new URL(tab.url());
-        assert.deepEqual([...url.searchParams.entries()], [["cwd", cwd]]);
-        assert.equal(url.hash, "");
-        assert.equal(await selected(tab).count(), 0, "no remembered session selected");
-        assert.equal(await tab.locator("textarea.chat-input-textarea").inputValue(), "");
-        assert.equal(await tab.evaluate(() => window.opener), null);
+      // [fork] A local path never travels in a URL (lib/session-links.ts), so a project has no
+      // deep link and its menu has no "Open in new tab": the fork's project actions happen in
+      // this tab. What the check covers is that they go there and nowhere else.
+      const workspaceShows = (cwd) => page.waitForFunction((path) =>
+        [...document.querySelectorAll("select")].some((select) => select.value === path), cwd);
+      const newSessionIn = async (key, cwd) => {
+        await showSessions();
+        const row = group(key);
+        await row.hover();
+        await row.getByRole("button", { name: /^New session in / }).click();
+        await input.waitFor();
+        await workspaceShows(cwd);
       };
       try {
-        // Remember another project's session, then this project's. Neither
-        // memory may override the new tab's explicit cwd (including reload).
-        await page.goto(`${base}/?session=${otherSessionId}`, { waitUntil: "domcontentloaded" });
-        await page.waitForFunction((id) => JSON.parse(sessionStorage.getItem("pi-web:tab-open-session") || "null")?.sessionId === id, otherSessionId);
         await page.goto(`${base}/?session=${fixture.id}`, { waitUntil: "domcontentloaded" });
         await page.getByText("E2E linked-worktree answer", { exact: true }).waitFor();
-        await input.fill("Keep this source-tab draft");
-        await showSessions();
-        const sourceUrl = page.url();
-        const sourceCwd = await page.locator(".sidebar-new-button").getAttribute("title");
-        let fileFrame;
-        let fileInstance;
-        if (!mobile) {
-          await showSidebarFiles(page);
-          await page.getByTitle(fixture.note.replace(/\\/g, "/"), { exact: true }).click();
-          const iframe = page.locator("#file-panel iframe:visible");
-          await iframe.waitFor();
-          fileFrame = await (await iframe.elementHandle()).contentFrame();
-          await fileFrame.locator("#notes").fill("Keep this file preview");
-          fileInstance = await fileFrame.evaluate(() => window.previewInstance);
-        }
         for (const [key, cwd, label] of [
           [current.projectKey, current.cwd, "current worktree"],
           [other.projectKey, other.projectRoot, "other project"],
           [empty.projectKey, empty.cwd, "pinned project without sessions"],
         ]) {
-          const expanded = await group(key).locator(".session-tree-group-toggle").getAttribute("aria-expanded");
-          const tab = await openTab(key, !mobile && key === current.projectKey);
-          await expectComposer(tab, cwd);
-          await tab.reload({ waitUntil: "domcontentloaded" });
-          await expectComposer(tab, cwd);
-          await tab.close();
-          await page.bringToFront();
-          assert.equal(page.url(), sourceUrl);
-          assert.equal(await selected(page).getAttribute("href"), `?session=${fixture.id}`);
-          assert.equal(await input.inputValue(), "Keep this source-tab draft");
-          assert.equal(await page.locator(".sidebar-new-button").getAttribute("title"), sourceCwd);
-          assert.equal(await group(key).locator(".session-tree-group-toggle").getAttribute("aria-expanded"), expanded);
-          if (!mobile) {
-            assert.equal(await page.locator("#file-panel").isVisible(), true);
-            assert.equal(await fileFrame.evaluate(() => window.previewInstance), fileInstance, "the file preview was not remounted");
-            assert.equal(await fileFrame.locator("#notes").inputValue(), "Keep this file preview");
-          }
-          console.log(`PASS: ${mobile ? "mobile" : "desktop"} project Open in new tab: ${label}, reload, source context preserved`);
+          await newSessionIn(key, cwd);
+          assert.equal(context.pages().length, 1, "a project's + starts its session here");
+          console.log(`PASS: ${mobile ? "mobile" : "desktop"} project + starts a session in the ${label}, in this tab`);
         }
-        if (mobile) {
-          // A gone directory stays an explicit failed destination; it must
-          // not turn into another project/session or recreate the directory.
-          // Named once, then forgotten: the address drops its `cwd` so a
-          // reload does not ask again (#1879).
-          rmSync(fixture.empty, { recursive: true });
-          const tab = await openTab(empty.projectKey);
-          await tab.getByText(`Directory does not exist: ${empty.cwd}`, { exact: true }).waitFor();
-          await tab.waitForURL((url) => !url.searchParams.has("cwd"));
-          assert.equal(await selected(tab).count(), 0);
-          await tab.close();
-          console.log("PASS: an unavailable project's new tab shows the validation error once, not another session");
-        }
-        // + still means New here, not another tab, and chooses the same worktree.
-        await showSessions();
-        await group(current.projectKey).hover();
-        await group(current.projectKey).getByRole("button", { name: /^New session in / }).click();
-        await page.locator(".new-session-hero").waitFor({ state: "visible" });
-        await page.waitForURL((url) => url.searchParams.get("cwd") === current.cwd);
-        assert.equal(context.pages().length, 1);
+        // The group menu's "Open in Files" opens the project's files, still in this tab.
+        const menu = await openMenu(empty.projectKey);
+        await menu.getByRole("menuitem", { name: /^Open in Files/ }).click();
+        await page.locator("#session-sidebar-panel-files").waitFor();
+        assert.equal(context.pages().length, 1, "project actions stay in this tab");
+        if (forbidden.length) console.error("[diag] forbidden:", JSON.stringify(forbidden.slice(0, 4)));
         assert.deepEqual(forbidden, [], "no session created, copied, prompted or stopped");
         assert.deepEqual((await api("/api/sessions")).sessions.map((session) => session.id).sort(), initialIds);
         assert.deepEqual(errors, []);
-        console.log(`PASS: ${mobile ? "mobile" : "desktop"} project + stays in this tab; no session mutation while opening projects`);
+        console.log(`PASS: ${mobile ? "mobile" : "desktop"} project actions stay in this tab; no session mutation while opening projects`);
         await context.tracing.stop();
       } catch (error) {
         await page.screenshot({ path: join(artifacts, `project-navigation-${mobile ? "mobile" : "desktop"}-failure.png`) }).catch(() => {});

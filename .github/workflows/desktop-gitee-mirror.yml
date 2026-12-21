@@ -1,0 +1,49 @@
+# Mirror one pi-web-desktop GitHub Release to Gitee from the local runner.
+#
+# The desktop release workflow mirrors automatically, but a Gitee upload that
+# stalls on a GitHub-hosted runner should be retryable without rebuilding the
+# packages: dispatch this workflow with the release tag.
+#
+# Trigger: workflow_dispatch (tag input, default the first desktop release).
+
+name: pi-web-desktop Gitee Mirror
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to mirror (e.g. pi-web-desktop-v0.1.0)"
+        required: true
+        default: "pi-web-desktop-v0.1.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-gitee-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    # The Gitee upload lives in the CN network; GitHub-hosted runners time out.
+    runs-on: self-hosted
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          # The mirror script only needs scripts/; a full checkout of this repo
+          # over the CN link takes tens of minutes.
+          sparse-checkout: scripts
+      # No actions/setup-node here: on the self-hosted runner it downloads Node
+      # from github.com/actions/node-versions, which the CN network cannot reach
+      # reliably (a 2026-12-19 run sat in that download for 36 min). The runner
+      # already ships Node >= 22 on PATH.
+      - name: Node version (preinstalled on the runner)
+        run: node --version
+      - name: Mirror the release
+        env:
+          AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: node scripts/publish-gitee-mirror.mjs --tag "$TAG"

@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
-import { showSidebarFiles } from "./sidebar.mjs";
+import { revealSidebar, showSidebarFiles } from "./sidebar.mjs";
 
 // Loaded by the page by a relative URL, as a page opened from disk loads it.
 export const filePanelStylesheet = "body { background-color: rgb(1, 2, 3); }";
+
+/** Hide the right panel from the top-bar toggle. On a phone the full-screen
+ *  panel covers that toggle, so dispatch the click directly instead of aiming
+ *  at covered coordinates. */
+export const hideRightPanel = (page) => page
+  .getByRole("button", { name: "Hide right panel", exact: true })
+  .evaluate((el) => el.click());
 
 export const filePanelFixture = `<!doctype html><html><head><link rel="stylesheet" href="preview.css"><script>
 localStorage.setItem("number", 42);
@@ -45,111 +52,129 @@ document.documentElement.dataset.largeStorage = JSON.stringify({
 </script><body><p>Large HTML preview ready</p><!--${"x".repeat(300 * 1024)}--></body></html>`;
 
 export async function checkFilePanel(page, filePath) {
-  const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
-  if (await showSidebar.isVisible()) await showSidebar.click();
-  // The explorer lives in the sidebar's files: below the sessions, or its tab.
-  await showSidebarFiles(page);
-  // The DOM title normalizes Windows paths to forward slashes
-  // (lib/file-paths.ts normalizeFilePathSlashes), so match in that form.
-  await page.getByTitle(filePath.replace(/\\/g, "/"), { exact: true }).click();
-  const panel = page.locator("#file-panel");
-  const iframe = panel.locator("iframe:visible");
-  await iframe.waitFor();
-  let frame = await (await iframe.elementHandle()).contentFrame();
-  await frame.locator("#notes").waitFor();
-  const sandbox = (await iframe.getAttribute("sandbox")).split(" ");
-  assert.ok(sandbox.includes("allow-scripts") && !sandbox.includes("allow-same-origin"), "the preview runs scripts in an opaque origin");
-  assert.match(await iframe.getAttribute("src"), /^\/api\/html-preview\/[^/]+\/preview\.html$/, "the page loads from the preview route");
-  assert.equal(
-    await frame.evaluate(() => getComputedStyle(document.body).backgroundColor),
-    "rgb(1, 2, 3)",
-    "the page's relative stylesheet loads",
-  );
-  assert.deepEqual(JSON.parse(await frame.locator("html").getAttribute("data-storage-result")), {
-    local: "42", session: "true", separate: null, removed: null, length: 1, key: "number",
-    named: "property value", parentDenied: true, origin: "null",
-  }, "the preview's first script can use both isolated storage objects without accessing its parent");
-  await frame.evaluate(() => localStorage.setItem("ephemeral", "preview only"));
-  await panel.getByRole("button", { name: "Source", exact: true }).click();
-  const source = await panel.locator(".file-viewer-content:visible").innerText();
-  assert.ok(source.includes('localStorage.setItem("number", 42)'));
-  assert.ok(!source.includes("data-pi-web-polyfill"), "the source view must remain unchanged");
-  await panel.getByRole("button", { name: "Preview", exact: true }).click();
-  await iframe.waitFor();
-  frame = await (await iframe.elementHandle()).contentFrame();
-  await frame.locator("#notes").waitFor();
-  assert.equal(await frame.evaluate(() => localStorage.getItem("ephemeral")), null, "a remounted preview gets fresh in-memory storage");
-  await frame.locator("#notes").fill("Keep this note");
-  await frame.locator("#filter").selectOption({ label: "Pending" });
-  await frame.evaluate(() => scrollTo(0, 120));
-  const instance = await frame.evaluate(() => window.previewInstance);
-  const width = () => panel.evaluate(async el => {
-    await new Promise(requestAnimationFrame);
-    await Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {})));
-    return el.getBoundingClientRect().width;
-  });
-  const storedWidths = () => page.evaluate(() => [
-    localStorage.getItem("pi-sidebar-width"), localStorage.getItem("pi-right-panel-width"),
-  ]);
-  const toggle = panel.getByRole("button", { name: "Expand file panel", exact: true });
-  if (page.viewportSize().width <= 640) {
-    assert.equal(await toggle.isVisible(), false, "Mobile already uses full width");
-  } else {
-    // Include a manually resized split in the round trip.
-    const separator = page.locator('[data-resize-handle="right-panel"]');
-    if (await separator.isVisible()) await separator.press("ArrowLeft");
-    const originalWidth = await width();
-    const originalStored = await storedWidths();
-    const sessionInfo = page.getByRole("button", { name: "Session info", exact: true });
-    const sessionPopover = page.locator(".session-info-popover");
-    for (let i = 0; i < 2; i++) {
-      await sessionInfo.click();
-      await sessionPopover.waitFor();
+  const restoreSidebar = await revealSidebar(page);
+  try {
+    const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
+    if (await showSidebar.isVisible()) await showSidebar.click();
+    // The explorer lives in the sidebar's files: below the sessions, or its tab.
+    await showSidebarFiles(page);
+    // The DOM title normalizes Windows paths to forward slashes
+    // (lib/file-paths.ts normalizeFilePathSlashes), so match in that form.
+    await page.getByTitle(filePath.replace(/\\/g, "/"), { exact: true }).click();
+    const panel = page.locator("#file-panel");
+    const iframe = panel.locator("iframe:visible");
+    await iframe.waitFor();
+    let frame = await (await iframe.elementHandle()).contentFrame();
+    await frame.locator("#notes").waitFor();
+    const sandbox = (await iframe.getAttribute("sandbox")).split(" ");
+    assert.ok(sandbox.includes("allow-scripts") && !sandbox.includes("allow-same-origin"), "the preview runs scripts in an opaque origin");
+    assert.match(await iframe.getAttribute("src"), /^\/api\/html-preview\/[^/]+\/preview\.html$/, "the page loads from the preview route");
+    assert.equal(
+      await frame.evaluate(() => getComputedStyle(document.body).backgroundColor),
+      "rgb(1, 2, 3)",
+      "the page's relative stylesheet loads",
+    );
+    assert.deepEqual(JSON.parse(await frame.locator("html").getAttribute("data-storage-result")), {
+      local: "42", session: "true", separate: null, removed: null, length: 1, key: "number",
+      named: "property value", parentDenied: true, origin: "null",
+    }, "the preview's first script can use both isolated storage objects without accessing its parent");
+    await frame.evaluate(() => localStorage.setItem("ephemeral", "preview only"));
+    await panel.getByRole("button", { name: "Source", exact: true }).click();
+    const source = await panel.locator(".file-viewer-content:visible").innerText();
+    assert.ok(source.includes('localStorage.setItem("number", 42)'));
+    assert.ok(!source.includes("data-pi-web-polyfill"), "the source view must remain unchanged");
+    await panel.getByRole("button", { name: "Preview", exact: true }).click();
+    await iframe.waitFor();
+    frame = await (await iframe.elementHandle()).contentFrame();
+    await frame.locator("#notes").waitFor();
+    assert.equal(await frame.evaluate(() => localStorage.getItem("ephemeral")), null, "a remounted preview gets fresh in-memory storage");
+    await frame.locator("#notes").fill("Keep this note");
+    await frame.locator("#filter").selectOption({ label: "Pending" });
+    await frame.evaluate(() => scrollTo(0, 120));
+    const instance = await frame.evaluate(() => window.previewInstance);
+    const width = () => panel.evaluate(async el => {
+      await new Promise(requestAnimationFrame);
+      await Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {})));
+      return el.getBoundingClientRect().width;
+    });
+    const storedWidths = () => page.evaluate(() => [
+      localStorage.getItem("pi-sidebar-width"), localStorage.getItem("pi-right-panel-width"),
+    ]);
+    // [fork] the expand button is tri-state (dock → wide → full → dock): the first press folds
+    // the sidebar into the panel, the second takes the whole window. Its label changes with the
+    // step, so it is found by its class, and "expanded" means it reached the full window.
+    const toggle = panel.locator("button.file-panel-expand-button");
+    const restore = panel.getByRole("button", { name: "Restore file panel width", exact: true });
+    const expandToFull = async () => {
       await toggle.click();
-      assert.equal(await sessionPopover.count(), 0, "Full-width mode dismisses inert top-bar menus");
-      assert.equal(await panel.getByRole("button", { name: "Restore file panel width", exact: true }).getAttribute("aria-pressed"), "true");
-      assert.equal(Math.round(await width()), page.viewportSize().width);
-      assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), true);
-      assert.equal(await frame.evaluate(() => window.previewInstance), instance);
-      assert.equal(await frame.evaluate(() => scrollY), 120);
-      assert.equal(await frame.locator("#notes").inputValue(), "Keep this note");
-      assert.equal(await frame.locator("#filter").inputValue(), "Pending");
-      await panel.getByRole("button", { name: "Restore file panel width", exact: true }).press("Enter");
+      if (Math.round(await width()) !== page.viewportSize().width) await toggle.click();
+    };
+    if (page.viewportSize().width <= 640) {
+      assert.equal(await toggle.isVisible(), false, "Mobile already uses full width");
+    } else {
+      // Include a manually resized split in the round trip.
+      const separator = page.locator('[data-resize-handle="right-panel"]');
+      if (await separator.isVisible()) await separator.press("ArrowLeft");
+      const originalWidth = await width();
+      const originalStored = await storedWidths();
+      const sessionInfo = page.getByRole("button", { name: "Session info", exact: true });
+      const sessionPopover = page.locator(".session-info-popover");
+      for (let i = 0; i < 2; i++) {
+        await sessionInfo.click();
+        await sessionPopover.waitFor();
+        await expandToFull();
+        assert.equal(await sessionPopover.count(), 0, "Full-width mode dismisses inert top-bar menus");
+        assert.equal(await restore.getAttribute("aria-pressed"), "true");
+        assert.equal(Math.round(await width()), page.viewportSize().width);
+        assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), true);
+        assert.equal(await frame.evaluate(() => window.previewInstance), instance);
+        assert.equal(await frame.evaluate(() => scrollY), 120);
+        assert.equal(await frame.locator("#notes").inputValue(), "Keep this note");
+        assert.equal(await frame.locator("#filter").inputValue(), "Pending");
+        await restore.press("Enter");
+        assert.equal(await width(), originalWidth);
+        assert.deepEqual(await storedWidths(), originalStored);
+        assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), false);
+      }
+      await toggle.click();
+      await hideRightPanel(page);
+      await page.getByRole("button", { name: "Show right panel", exact: true }).click();
+      assert.equal(await toggle.getAttribute("aria-pressed"), "false", "Reopening returns to the split layout");
       assert.equal(await width(), originalWidth);
-      assert.deepEqual(await storedWidths(), originalStored);
-      assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), false);
+      assert.equal(await frame.evaluate(() => window.previewInstance), instance);
     }
-    await toggle.click();
-    await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
-    await page.getByRole("button", { name: "Show file panel", exact: true }).click();
-    assert.equal(await toggle.getAttribute("aria-pressed"), "false", "Reopening returns to the split layout");
-    assert.equal(await width(), originalWidth);
-    assert.equal(await frame.evaluate(() => window.previewInstance), instance);
+    await hideRightPanel(page);
+    console.log(`PASS: file panel width and preview state at ${page.viewportSize().width}px`);
+  } finally {
+    await restoreSidebar();
   }
-  await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
-  console.log(`PASS: file panel width and preview state at ${page.viewportSize().width}px`);
 }
 
 export async function checkLargeHtmlStorage(page, filePath) {
-  const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
-  if (await showSidebar.isVisible()) await showSidebar.click();
-  await showSidebarFiles(page);
-  const served = page.waitForResponse((response) => {
-    const url = new URL(response.url());
-    return url.pathname.startsWith("/api/html-preview/") && url.pathname.endsWith("/large-storage.html");
-  });
-  await page.getByTitle(filePath.replace(/\\/g, "/"), { exact: true }).click();
-  assert.equal((await served).status(), 200);
-  const panel = page.locator("#file-panel");
-  const iframe = panel.locator('iframe[src*="/api/html-preview/"]:visible');
-  await iframe.waitFor();
-  const frame = await (await iframe.elementHandle()).contentFrame();
-  await frame.getByText("Large HTML preview ready", { exact: true }).waitFor();
-  assert.deepEqual(JSON.parse(await frame.locator("html").getAttribute("data-large-storage")), {
-    value: "ready", session: "separate", mode: "CSS1Compat",
-  });
-  await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
-  console.log(`PASS: full-file sandboxed HTML storage preview at ${page.viewportSize().width}px`);
+  const restoreSidebar = await revealSidebar(page);
+  try {
+    const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
+    if (await showSidebar.isVisible()) await showSidebar.click();
+    await showSidebarFiles(page);
+    const served = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname.startsWith("/api/html-preview/") && url.pathname.endsWith("/large-storage.html");
+    });
+    await page.getByTitle(filePath.replace(/\\/g, "/"), { exact: true }).click();
+    assert.equal((await served).status(), 200);
+    const panel = page.locator("#file-panel");
+    const iframe = panel.locator('iframe[src*="/api/html-preview/"]:visible');
+    await iframe.waitFor();
+    const frame = await (await iframe.elementHandle()).contentFrame();
+    await frame.getByText("Large HTML preview ready", { exact: true }).waitFor();
+    assert.deepEqual(JSON.parse(await frame.locator("html").getAttribute("data-large-storage")), {
+      value: "ready", session: "separate", mode: "CSS1Compat",
+    });
+    await hideRightPanel(page);
+    console.log(`PASS: full-file sandboxed HTML storage preview at ${page.viewportSize().width}px`);
+  } finally {
+    await restoreSidebar();
+  }
 }
 
 // Picking an element in the preview (lib/html-preview-pick.ts). Line numbers
@@ -185,85 +210,90 @@ export const elementPickOtherFixture = `<!doctype html>
 `;
 
 export async function checkElementPick(page, filePath) {
-  const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
-  if (await showSidebar.isVisible()) await showSidebar.click();
-  await showSidebarFiles(page);
-  await page.getByTitle(filePath.replace(/\\/g, "/"), { exact: true }).click();
-  const panel = page.locator("#file-panel");
-  const iframe = panel.locator('iframe[src*="/api/html-preview/"]:visible');
-  await iframe.waitFor();
-  const frame = await (await iframe.elementHandle()).contentFrame();
-  await frame.locator("#first").waitFor();
-  assert.equal(await frame.evaluate(() => window.sawLineAttributes), 0, "the page's scripts never see the line attributes");
-  assert.equal(await frame.evaluate(() => document.querySelectorAll("[data-pi-l]").length), 0);
+  const restoreSidebar = await revealSidebar(page);
+  try {
+    const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
+    if (await showSidebar.isVisible()) await showSidebar.click();
+    await showSidebarFiles(page);
+    await page.getByTitle(filePath.replace(/\\/g, "/"), { exact: true }).click();
+    const panel = page.locator("#file-panel");
+    const iframe = panel.locator('iframe[src*="/api/html-preview/"]:visible');
+    await iframe.waitFor();
+    const frame = await (await iframe.elementHandle()).contentFrame();
+    await frame.locator("#first").waitFor();
+    assert.equal(await frame.evaluate(() => window.sawLineAttributes), 0, "the page's scripts never see the line attributes");
+    assert.equal(await frame.evaluate(() => document.querySelectorAll("[data-pi-l]").length), 0);
 
-  const pick = panel.getByRole("button", { name: "Pick an element", exact: true });
-  const composer = page.locator(".chat-input-textarea");
-  const pressed = () => pick.getAttribute("aria-pressed");
-  // A pick reaches the composer through a message from the frame, a task after the click.
-  const expectComposer = async (value, message) => {
-    await page.waitForFunction((expected) => document.querySelector(".chat-input-textarea")?.value === expected, value, { timeout: 5_000 })
-      .catch(() => {});
-    assert.equal(await composer.inputValue(), value, message);
-  };
-  await composer.fill("");
-  await pick.click();
-  assert.equal(await pressed(), "true");
-
-  if (page.viewportSize().width <= 640) {
-    // A phone has no hover: a tap picks, and the panel gives way to the chat.
-    await frame.locator("#p1").click();
-    await expectComposer("@pick.html:9 ");
-    await pick.waitFor({ state: "hidden" });
+    const pick = panel.getByRole("button", { name: "Pick an element", exact: true });
+    const composer = page.locator(".chat-input-textarea");
+    const pressed = () => pick.getAttribute("aria-pressed");
+    // A pick reaches the composer through a message from the frame, a task after the click.
+    const expectComposer = async (value, message) => {
+      await page.waitForFunction((expected) => document.querySelector(".chat-input-textarea")?.value === expected, value, { timeout: 5_000 })
+        .catch(() => {});
+      assert.equal(await composer.inputValue(), value, message);
+    };
     await composer.fill("");
+    await pick.click();
+    assert.equal(await pressed(), "true");
+
+    if (page.viewportSize().width <= 640) {
+      // A phone has no hover: a tap picks, and the panel gives way to the chat.
+      await frame.locator("#p1").click();
+      await expectComposer("@pick.html:9 ");
+      await pick.waitFor({ state: "hidden" });
+      await composer.fill("");
+      console.log(`PASS: HTML preview element pick at ${page.viewportSize().width}px`);
+      return;
+    }
+
+    await frame.locator("#press").click();
+    assert.equal(await frame.evaluate(() => document.title), "Pick test", "the page never sees a click while picking");
+    await expectComposer("@pick.html:10 ");
+    assert.equal(await pressed(), "false", "one pick ends picking");
+
+    await composer.fill("");
+    await pick.click();
+    await frame.locator("#made").click();
+    await expectComposer("@pick.html:13 ", "a script-made element names its nearest tagged ancestor");
+
+    await composer.fill("");
+    await pick.click();
+    await frame.locator("#p1").click({ modifiers: ["Shift"] });
+    assert.equal(await pressed(), "true", "Shift keeps picking");
+    await frame.locator("#first").click({ position: { x: 3, y: 3 } });
+    await expectComposer("@pick.html:9 @pick.html:8-11 ");
+    assert.equal(await pressed(), "false");
+
+    await composer.fill("");
+    await pick.click();
+    await frame.locator("#loose").click();
+    await expectComposer("@pick.html:12 ", "an implied end tag ends on the element's own line");
+
+    // Escape in the page and in Pi Web both leave picking.
+    await pick.click();
+    await frame.locator("body").press("Escape");
+    await page.waitForFunction(() => document.querySelector('#file-panel [aria-label="Pick an element"]')?.getAttribute("aria-pressed") === "false");
+    await pick.click();
+    await page.locator("body").press("Escape");
+    assert.equal(await pressed(), "false");
+
+    // After a link inside the preview, a pick names the page shown now.
+    await frame.locator("#link").click();
+    await frame.waitForURL(/pick-other\.html$/);
+    await frame.locator("#other").waitFor();
+    await composer.fill("");
+    await pick.click();
+    await frame.locator("#other").click();
+    await expectComposer("@pick-other.html:3 ");
+    await composer.fill("");
+
+    await panel.getByRole("button", { name: "Source", exact: true }).click();
+    assert.equal(await pick.count(), 0, "no pick key outside the preview");
+    await panel.getByRole("button", { name: "Preview", exact: true }).click();
+    await hideRightPanel(page);
     console.log(`PASS: HTML preview element pick at ${page.viewportSize().width}px`);
-    return;
+  } finally {
+    await restoreSidebar();
   }
-
-  await frame.locator("#press").click();
-  assert.equal(await frame.evaluate(() => document.title), "Pick test", "the page never sees a click while picking");
-  await expectComposer("@pick.html:10 ");
-  assert.equal(await pressed(), "false", "one pick ends picking");
-
-  await composer.fill("");
-  await pick.click();
-  await frame.locator("#made").click();
-  await expectComposer("@pick.html:13 ", "a script-made element names its nearest tagged ancestor");
-
-  await composer.fill("");
-  await pick.click();
-  await frame.locator("#p1").click({ modifiers: ["Shift"] });
-  assert.equal(await pressed(), "true", "Shift keeps picking");
-  await frame.locator("#first").click({ position: { x: 3, y: 3 } });
-  await expectComposer("@pick.html:9 @pick.html:8-11 ");
-  assert.equal(await pressed(), "false");
-
-  await composer.fill("");
-  await pick.click();
-  await frame.locator("#loose").click();
-  await expectComposer("@pick.html:12 ", "an implied end tag ends on the element's own line");
-
-  // Escape in the page and in Pi Web both leave picking.
-  await pick.click();
-  await frame.locator("body").press("Escape");
-  await page.waitForFunction(() => document.querySelector('#file-panel [aria-label="Pick an element"]')?.getAttribute("aria-pressed") === "false");
-  await pick.click();
-  await page.locator("body").press("Escape");
-  assert.equal(await pressed(), "false");
-
-  // After a link inside the preview, a pick names the page shown now.
-  await frame.locator("#link").click();
-  await frame.waitForURL(/pick-other\.html$/);
-  await frame.locator("#other").waitFor();
-  await composer.fill("");
-  await pick.click();
-  await frame.locator("#other").click();
-  await expectComposer("@pick-other.html:3 ");
-  await composer.fill("");
-
-  await panel.getByRole("button", { name: "Source", exact: true }).click();
-  assert.equal(await pick.count(), 0, "no pick key outside the preview");
-  await panel.getByRole("button", { name: "Preview", exact: true }).click();
-  await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
-  console.log(`PASS: HTML preview element pick at ${page.viewportSize().width}px`);
 }

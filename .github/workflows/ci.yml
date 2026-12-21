@@ -17,32 +17,71 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
+      # No install-time postinstall: patch-package + the @aiti-ai/ext-shared links
+      # (node_modules/@aiti-ai/ext-shared -> extensions/_shared) are an explicit step.
+      - run: npm run setup
+      - run: node scripts/check-docs.mjs
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test
+      # Pi plugin pins are written into every user's settings.json; a pin that is not
+      # on the registry can never install. Also checks the vendored copies extensions
+      # declare at startup (needs the network: public npmjs).
+      - run: node scripts/check-pi-plugin-pins.mjs
+
+  # Bun is a supported runtime (docs/bun-runtime-support-plan.md): the terminal shim and the
+  # runtime probe are the only Bun-only code paths; the shim re-exports the shared
+  # @aiti-ai/ext-shared/pty-bun module, so the workspace links are installed first.
+  bun-pty:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.4.x"
+      # The PTY shim re-exports @aiti-ai/ext-shared/pty-bun, so the workspace links must exist.
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
+      - run: npm run setup
+      - run: bun test lib/pty-bun.test.mjs lib/runtime-info.test.mjs
 
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
+      - run: npm run setup
       - run: npx playwright install --with-deps chromium
       - run: npm run build
       - run: npm run test:e2e
         env:
           E2E_SERVER_MODE: start
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4.6.2
         if: failure()
         with:
           name: e2e-failure
