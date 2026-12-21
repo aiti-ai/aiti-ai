@@ -41,6 +41,8 @@ const { getPackageVersion, runCommand } = require("./pi-web-commands");
 const { findActiveUpdateLock } = require("./pi-web-update");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { formatReachableAddresses } = require("./network-addresses");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const webPaths = require("./web-paths");
 
 // `pi-web pi [args…]`: run the pi CLI shipped with this installation (TUI).
 // Deliberately before any server module: the TUI owns the terminal, and nothing
@@ -68,7 +70,20 @@ if (process.argv[2] === "pi") {
     process.exitCode = 1;
   });
 } else {
-  main();
+  // Extension-provided commands (`pi-web <namespace> ...`): discovered from the
+  // installed extensions' package.json piWeb.cli declarations; built-in command
+  // names are reserved. Falls through to the launcher when nothing matches.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { runNamespace } = require("./pi-web-ext-cli");
+  runNamespace(process.argv[2], process.argv.slice(3)).then(
+    (handled) => {
+      if (!handled) main();
+    },
+    (error) => {
+      console.error(error && error.stack ? error.stack : error);
+      process.exitCode = 1;
+    },
+  );
 }
 
 /** `pi-web start`, on Bun when it is installed and chosen (see
@@ -113,7 +128,7 @@ function runStart(launchOptions) {
   });
 }
 
-function main() {
+async function main() {
   let launchOptions;
   try {
     launchOptions = parseCommandLine();
@@ -127,6 +142,12 @@ function main() {
 
   if (launchOptions.help) {
     fs.writeSync(process.stdout.fd, getHelpText());
+    // Extension-provided commands are discovered from disk, so the help block
+    // is appended at print time instead of living in the static option table.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { namespacesHelp } = require("./pi-web-ext-cli");
+    const extensionHelp = await namespacesHelp();
+    if (extensionHelp) fs.writeSync(process.stdout.fd, extensionHelp);
     process.exit(0);
   }
 
@@ -321,6 +342,7 @@ async function startServer({ port, hostname, openBrowser }) {
   wireChildProcessLifecycle(child);
 
   // Port 0 lets the OS pick a port we never learn, so such a server gets no record.
+  const recordWebRoot = webPaths.webRoot();
   const runRecord = createRunRecordTracker({
     dir: getRunDir,
     record: {
@@ -329,6 +351,12 @@ async function startServer({ port, hostname, openBrowser }) {
       port: Number(port),
       hostname,
       url: getOpenUrl(hostname, port),
+      // Consumed by the extension CLI (bin/pi-web-ext-cli.js) so `pi-web ext`
+      // targets this instance's base path and directories without guessing.
+      basePath: process.env.PI_WEB_BASE_PATH || "",
+      webRoot: recordWebRoot,
+      extensionsRoot: process.env.PI_WEB_EXTENSIONS_DIR || path.join(recordWebRoot, "extensions"),
+      dataRoot: process.env.PI_WEB_DATA_DIR || path.join(recordWebRoot, "data"),
       version: getPackageVersion(pkgDir),
       startedAt: new Date().toISOString(),
     },

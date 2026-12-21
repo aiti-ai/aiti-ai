@@ -113,6 +113,8 @@ Commands:
   update --json              Print one machine-readable result line on stdout
   pi [args...]               Run the pi CLI bundled with this installation (TUI, same version as the
                              web app; auto-starts the pi-web bridge, /web attach)
+  <extension> [args...]      Run a command declared by an installed extension (see
+                             "Extension commands" below; e.g. pi-web ext --help)
   wrapper --config <file>    (internal) Host a detachable agent process for this installation
 
 Options:

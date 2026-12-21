@@ -33,6 +33,7 @@ const fs = require("fs");
 const path = require("path");
 const { createHash } = require("crypto");
 const { spawn } = require("child_process");
+const { webRoot: webRootFor } = require("./web-paths");
 
 const MARKER = ".bundled-reconcile.json";
 // Live progress beside the result marker: the boot UI reads it to say what the
@@ -50,22 +51,6 @@ const FAIL_COOLDOWN_MS = 30 * 60_000;
 // minutes, plus slack for the terminal marker write.
 const MAX_PROGRESS_MS = 15 * 60_000;
 const N = (s) => (s || "").trim();
-
-// Same precedence as the host reader (lib/ext/bundled-reconcile.ts): an explicit
-// PI_WEB_EXTENSIONS_ROOT, then a host-dir override (docker ENV, sandboxed instance),
-// then the home default with the dev/prod split. Leaving PI_WEB_EXTENSIONS_DIR out
-// here made an instance whose extensions live elsewhere install and mark into the
-// home root: with a shared HOME another instance reads that marker as its own.
-function webRootFor(pkgDir) {
-  const custom = N(process.env.PI_WEB_EXTENSIONS_ROOT);
-  if (custom) return path.dirname(path.resolve(custom));
-  const hostDir = N(process.env.PI_WEB_EXTENSIONS_DIR);
-  if (hostDir) return path.dirname(path.resolve(hostDir));
-  const devSuffix = N(process.env.PI_WEB_DEV_DIR);
-  return process.env.PI_WEB_DEV_DIST === "1"
-    ? path.join(require("os").homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")
-    : path.join(require("os").homedir(), ".pi", "web");
-}
 
 // The two roots a developer's own instances own. Tests build fake packages in
 // tmpdir but inherit the ambient HOME, so a missing env override used to write a
@@ -604,7 +589,7 @@ async function reconcileBundledExtensions(pkgDir) {
   }
   for (const name of Object.keys(reuse)) delete depsUnion[name];
 
-  const webRootDir = webRootFor(pkgDir);
+  const webRootDir = webRootFor();
   // node:test marks its file processes with NODE_TEST_CONTEXT. Refuse to touch the
   // ambient home root from there: the fixture packages live in tmpdir, so writing
   // into ~/.pi/web can only be a missing env override — and it would scar the
