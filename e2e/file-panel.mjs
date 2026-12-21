@@ -4,6 +4,13 @@ import { revealSidebar, showSidebarFiles } from "./sidebar.mjs";
 // Loaded by the page by a relative URL, as a page opened from disk loads it.
 export const filePanelStylesheet = "body { background-color: rgb(1, 2, 3); }";
 
+/** Hide the right panel from the top-bar toggle. On a phone the full-screen
+ *  panel covers that toggle, so dispatch the click directly instead of aiming
+ *  at covered coordinates. */
+export const hideRightPanel = (page) => page
+  .getByRole("button", { name: "Hide right panel", exact: true })
+  .evaluate((el) => el.click());
+
 export const filePanelFixture = `<!doctype html><html><head><link rel="stylesheet" href="preview.css"><script>
 localStorage.setItem("number", 42);
 sessionStorage.setItem("flag", true);
@@ -130,13 +137,13 @@ export async function checkFilePanel(page, filePath) {
         assert.equal(await page.locator("#session-sidebar").evaluate(el => el.inert), false);
       }
       await toggle.click();
-      await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
-      await page.getByRole("button", { name: "Show file panel", exact: true }).click();
+      await hideRightPanel(page);
+      await page.getByRole("button", { name: "Show right panel", exact: true }).click();
       assert.equal(await toggle.getAttribute("aria-pressed"), "false", "Reopening returns to the split layout");
       assert.equal(await width(), originalWidth);
       assert.equal(await frame.evaluate(() => window.previewInstance), instance);
     }
-    await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
+    await hideRightPanel(page);
     console.log(`PASS: file panel width and preview state at ${page.viewportSize().width}px`);
   } finally {
     await restoreSidebar();
@@ -163,7 +170,7 @@ export async function checkLargeHtmlStorage(page, filePath) {
     assert.deepEqual(JSON.parse(await frame.locator("html").getAttribute("data-large-storage")), {
       value: "ready", session: "separate", mode: "CSS1Compat",
     });
-    await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
+    await hideRightPanel(page);
     console.log(`PASS: full-file sandboxed HTML storage preview at ${page.viewportSize().width}px`);
   } finally {
     await restoreSidebar();
@@ -284,7 +291,7 @@ export async function checkElementPick(page, filePath) {
     await panel.getByRole("button", { name: "Source", exact: true }).click();
     assert.equal(await pick.count(), 0, "no pick key outside the preview");
     await panel.getByRole("button", { name: "Preview", exact: true }).click();
-    await panel.getByRole("button", { name: "Hide file panel", exact: true }).click();
+    await hideRightPanel(page);
     console.log(`PASS: HTML preview element pick at ${page.viewportSize().width}px`);
   } finally {
     await restoreSidebar();

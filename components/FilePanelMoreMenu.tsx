@@ -298,7 +298,7 @@ export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
       </MenuButton>
       {onPickFolder ? (
         <MenuButton onClick={() => { onPickFolder(); onClose(); }}>
-          <Icon name="plus" /> <span style={{ flex: 1 }}>{t("files.selectFolder")}</span>
+          <Icon name="plus" /> <span style={{ flex: 1 }}>{t("files.openFolder")}</span>
         </MenuButton>
       ) : null}
       {divider}

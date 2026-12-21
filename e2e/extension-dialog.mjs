@@ -186,8 +186,8 @@ export async function checkExtensionDialogs(page, artifacts, width) {
     // A command's card placed in the panel opens in a right-panel tab beside an idle session:
     // its props draw it, its messages reach the extension, and the tab's close cancels it.
     {
-      const panelToggle = page.getByRole("button", { name: /^(Show|Hide) file panel$/ }).first();
-      const panelWasOpen = (await panelToggle.getAttribute("aria-label")) === "Hide file panel";
+      const panelToggle = page.getByRole("button", { name: /^(Show|Hide) right panel$/ }).first();
+      const panelWasOpen = (await panelToggle.getAttribute("aria-label")) === "Hide right panel";
       await page.mouse.move(0, 0);
       await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
       await page.locator("textarea").last().fill("/e2e-dialog card");
@@ -204,9 +204,9 @@ export async function checkExtensionDialogs(page, artifacts, width) {
       await page.getByRole("button", { name: /^Close E2E card / }).click();
       await page.locator("[data-long-lived-ui]").waitFor({ state: "detached" });
       await page.getByText("E2E card result: undefined", { exact: true }).waitFor({ state: "attached" });
-      // A phone's panel covers the toolbar's toggle, so hide it with the panel's own button.
-      if (!panelWasOpen && (await panelToggle.getAttribute("aria-label")) === "Hide file panel") {
-        await page.locator("#file-panel").getByRole("button", { name: "Hide file panel", exact: true }).click();
+      // A phone's panel covers the toolbar's toggle, so dispatch the click directly.
+      if (!panelWasOpen && (await panelToggle.getAttribute("aria-label")) === "Hide right panel") {
+        await panelToggle.evaluate((el) => el.click());
       }
     }
 

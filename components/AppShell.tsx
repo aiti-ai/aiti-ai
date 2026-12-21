@@ -87,11 +87,6 @@ function SidebarTakeoverSkeleton() {
 }
 import { hasExtRender } from "@/lib/ext-ui-store";
 import type { ExtRenderProps, ExtUiItemRegistered } from "@/lib/ext-ui-store";
-import { getExtUiItems, subscribeExtUi } from "@/lib/ext-ui-store";
-
-/** SSR-stable empty snapshot for the pathPicker slot (getServerSnapshot must return a
- *  cached reference, otherwise it loops forever). */
-const NO_PATH_PICKER_ITEMS: ExtUiItemRegistered[] = [];
 
 /**
  * A router.replace to the same URL triggers an App Router RSC refetch (observed in
@@ -1341,14 +1336,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (!rightPanelOpen || visibleTabs.length === 0 || activeFileTabId !== null) return;
     setActiveFileTabId(visibleTabs[visibleTabs.length - 1].id);
   }, [activeFileTabId, fileTabs, detachedTabIds, rightPanelOpen]);
-  // pathPicker capability (FolderSwitcher from the folder extension): consumed by the
-  // top-bar "open folder". SSR-stable empty snapshot.
-  const pathPickerItems = useSyncExternalStore(
-    subscribeExtUi,
-    () => getExtUiItems("pathPicker"),
-    () => NO_PATH_PICKER_ITEMS,
-  );
-
   // [extension] T2 takeover: workspace terminal tabs are kept (sessionStorage session-memory
   // semantics unchanged); tab content is decided by a three-layer TerminalPanelBridge
   // arbitration: the command-terminal extension's terminalDock takes priority; if the
@@ -3196,6 +3183,17 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       .catch(() => {});
   }, [activeCwd, handleCwdChange, handleOpenFolder]);
 
+  // The right-panel header's "open folder" button was folded into its ⋯ menu:
+  // prefer the folder extension's directory-picker service; without it the row
+  // keeps the old fallback semantics (open the current working directory).
+  const handlePickFolder = useCallback(() => {
+    const pick = getExtClientService<{ directory: (p?: { initialPath?: string }) => Promise<string | null> }>("aiti-folder.pick");
+    if (!pick) { handleOpenCurrentWorkspace(); return; }
+    void pick.directory({ initialPath: activeCwd ?? undefined }).then((picked) => {
+      if (picked) handleOpenFolder(picked, getFileName(picked));
+    }).catch(() => {});
+  }, [activeCwd, handleOpenCurrentWorkspace, handleOpenFolder]);
+
   // The editor's close family is only offered when the active tab is a real
   // file; batch left/right are relative to that editor, so the path is required.
   const activePanelFilePath = useMemo(() => {
@@ -3219,10 +3217,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       ? panelCloseService.support(action, activePanelFilePath)
       : true; // older extension builds: keep the previous all-four behavior
   }, [activePanelFilePath, panelCloseService]);
-  // A real folder picker is only available when an extension took over the
-  // pathPicker slot; the host fallback merely reopens the CWD.
-  const hasPathPicker = pathPickerItems.some(hasExtRender);
-
   // ── Generic primitives (policy-free): low-level tab count/pin/bulk-close
   //    capabilities for extensions ──
   // getFileTabs: return the list of currently open tabs (array order = open order).
@@ -3310,8 +3304,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }
   }, []);
 
-  const guardedSelectFileTab = useCallback(async (tabId: string) => {
-    if (tabId === activeFileTabId) return;
+  const guardedSelectFileTab = useCallback(async (tabId: string): Promise<boolean> => {
+    if (tabId === activeFileTabId) return true;
     const prevId = activeFileTabId;
     const cur = fileTabs.find((t) => t.id === prevId);
     // Ask first, switch later: only switch when the editor allows; if blocked, stay
@@ -3321,7 +3315,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // owned by the file-editor extension) and switch directly.
     if (cur?.filePath && cur.kind !== "folder") {
       const ok = await askEditorClose(cur.filePath, true);
-      if (!ok) return;
+      if (!ok) return false;
     }
     // User click/keyboard switch: bump the token so the tab bar scrolls the target
     // into view (a clicked target is usually already visible → no-op; only keyboard
@@ -3330,7 +3324,17 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // active may have been changed by another interaction while awaiting — switch
     // only if still resting on the original tab
     setActiveFileTabId((active) => (active === prevId ? tabId : active));
+    return true;
   }, [activeFileTabId, fileTabs, askEditorClose, revealFileTabOnOpen]);
+
+  // One menu for both entries: a tab's right-click selects it (the ⋯ menu's
+  // position and close rows read the active tab) and opens that same menu,
+  // instead of a second hand-built item list that drifts from it.
+  const handleTabContextMenu = useCallback((tab: Tab) => {
+    void guardedSelectFileTab(tab.id).then((selected) => {
+      if (selected) setPanelMoreOpen(true);
+    });
+  }, [guardedSelectFileTab]);
 
   // [extension] T2 takeover: the sidebar "terminal" button → create a terminal tab (bridge
   // takeover prefers the command-terminal extension's shell, falling back to the
@@ -6910,47 +6914,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onOpenViewerWindow={(tab) => { openViewerWindowHost(tab.filePath, activeCwd); }}
               onDockFileTab={handleDockFileTab}
               onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
+              onTabContextMenu={handleTabContextMenu}
             />
-          </div>
-          <div data-path-picker="1" style={{ display: "flex", flexShrink: 0 }}>
-          {(() => {
-            // pathPicker capability (FolderSwitcher from the folder extension); the
-            // fallback button opens the CWD when no takeover exists.
-            const picker = pathPickerItems.find(hasExtRender);
-            if (picker) {
-              return (
-                <ExtItemBoundary extId={picker.extId} slot="pathPicker" itemId={picker.id}>
-                  <picker.render
-                    path={activeCwd ?? ""}
-                    compact
-                    onSelect={(p: string) => handleOpenFolder(p, getFileName(p))}
-                  />
-                </ExtItemBoundary>
-              );
-            }
-            return (
-              <button
-                type="button"
-                onClick={() => activeCwd && handleOpenFolder(activeCwd, getFileName(activeCwd))}
-                title={translate("files.openFolder")}
-                aria-label={translate("files.openFolder")}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-                  background: "var(--bg-selected)", border: "none", borderLeft: "1px solid var(--border)",
-                  color: "var(--text)", cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text)"; }}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-                  <line x1="12" y1="11" x2="12" y2="17" />
-                  <line x1="9" y1="14" x2="15" y2="14" />
-                </svg>
-              </button>
-            );
-          })()}
           </div>
           <button
             type="button"
@@ -7002,7 +6967,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 onOpenFile={(path) => { setPanelMoreOpen(false); handleOpenFile(path, getFileName(path)); }}
                 onOpenFolder={(path) => { setPanelMoreOpen(false); handleOpenFolder(path, getFileName(path)); }}
                 onOpenCwd={handleOpenCurrentWorkspace}
-                onPickFolder={hasPathPicker ? () => { panelHeaderRef.current?.querySelector<HTMLButtonElement>("[data-path-picker] button")?.click(); } : undefined}
+                onPickFolder={handlePickFolder}
                 onForget={(path, kind) => { void forgetRecent(path, kind).then((entries) => { if (entries) setFileRecents(entries); }); }}
                 onClear={() => { void clearRecents().then((entries) => { if (entries) setFileRecents(entries); }); }}
                 close={{ onAction: handlePanelMoreClose, support: () => true, labels: (panelCloseAvailable && ["left", "self", "right", "all"].some((a) => panelCloseSupports(a as CloseAction))) ? undefined : { left: translate("tabbar.closeLeft"), self: translate("tabbar.close"), right: translate("tabbar.closeRight"), all: translate("tabbar.closeAll") } }}
@@ -7010,19 +6975,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               />
             ) : null}
           </div>
-          <button
-            type="button"
-            onClick={() => setRightPanelOpen(false)}
-            aria-controls="file-panel"
-            aria-expanded={rightPanelOpen}
-            title={translate("files.hidePanel")}
-            aria-label={translate("files.hidePanel")}
-            className="right-panel-header-button"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
-            </svg>
-          </button>
         </div>
 
         {/* [right-panel keep-alive pool] the most recent N non-terminal tabs

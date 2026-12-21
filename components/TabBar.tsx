@@ -8,6 +8,7 @@ import { renderExtItemIcon } from "./ExtItemIcon.tsx";
 import type { ExtUiItemIcon } from "@/lib/ext/types";
 import { useI18n } from "@/hooks/useI18n";
 import { useContextMenu } from "./ContextMenu.tsx";
+import { CloseIcon, OpenInNewTabIcon, CheckIcon } from "./SidebarIcons.tsx";
 import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import type { Translate } from "@/lib/i18n/types";
 import type { FileLineRange } from "@/lib/file-links";
@@ -45,9 +46,9 @@ export function computeTabRevealScrollLeft(metrics: {
 export type FilePosIconName = "new-window" | "float" | "panel-left" | "panel-right";
 
 /** Placement icon (viewBox 24 / stroke 2 / round caps; same data as the host's dock icons). */
-export function DockPosIcon({ name }: { name: FilePosIconName }) {
+export function DockPosIcon({ name, size = 16 }: { name: FilePosIconName; size?: number }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {name === "new-window" ? (
         <>
           {/* square-arrow-out-up-right (open in new window) */}
@@ -76,6 +77,19 @@ export function DockPosIcon({ name }: { name: FilePosIconName }) {
           <path d="M15 3v18" />
         </>
       )}
+    </svg>
+  );
+}
+
+/** Close-family glyphs for the tab context menu: the same 24 grid and stroke as
+ *  the position icons, at the menu's 14px icon slot. */
+function TabCloseIcon({ kind }: { kind: "left" | "right" | "others" | "all" }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {kind === "left" ? (<><line x1="3" y1="4" x2="3" y2="20" /><path d="m12 7-5 5 5 5" /><path d="M17 12H7" /></>) :
+        kind === "right" ? (<><line x1="21" y1="4" x2="21" y2="20" /><path d="m12 7 5 5-5 5" /><path d="M7 12h10" /></>) :
+        kind === "others" ? (<><rect x="8" y="8" width="12" height="12" rx="2" /><path d="m12 12 4 4M16 12l-4 4" /><path d="M4 15V5a1 1 0 0 1 1-1h10" /></>) :
+        (<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="m9 9 6 6M15 9l-6 6" /></>)}
     </svg>
   );
 }
@@ -156,6 +170,38 @@ export function tabDisplayLabel(tab: Tab): string {
     : tab.label;
 }
 
+/** A tab's leading icon (file type, folder, terminal, dock, agent, side, extension).
+ *  Shared by the tab row and the overflow tab list so both read the same. */
+function TabIcon({ tab, size = 13, active = false }: { tab: Tab; size?: number; active?: boolean }) {
+  return tab.kind === "folder" ? <FolderIcon size={size} open={active} /> : tab.kind === "terminal" ? (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
+    </svg>
+  ) : tab.kind === "dock" ? (
+    // Docked tab (floating-dock extension v0.5.0): the registering entry's
+    // meta.icon (semantic icon: folder/clock/bot/…) when declared; the
+    // four-cell grid glyph stays as the generic fallback.
+    (renderExtItemIcon(tab.icon, tab.extId, size) ?? (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="8" height="8" rx="1" /><rect x="13" y="3" width="8" height="8" rx="1" />
+      <rect x="3" y="13" width="8" height="8" rx="1" /><rect x="13" y="13" width="8" height="8" rx="1" />
+    </svg>
+    ))
+  ) : tab.kind === "agent" ? (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
+    </svg>
+  ) : tab.kind === "side" ? (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" />
+    </svg>
+  ) : tab.kind === "extension" ? (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7z" />
+    </svg>
+  ) : getFileIcon(tab.label, size);
+}
+
 export interface Tab {
   id: string;
   label: string;
@@ -226,6 +272,10 @@ interface Props {
   revealToken?: number;
   /** Drag-reorder tabs (upstream #1511): source/target ids + whether the drop landed after the target. */
   onReorderTab?: (source: string, target: string, after: boolean) => void;
+  /** Replaces the built-in tab context menu (right panel: the host opens the same ⋯
+   *  menu there, so one menu serves both entries). Omitted → the built-in menu
+   *  below (viewer page). */
+  onTabContextMenu?: (tab: Tab) => void;
 }
 
 /** Context menu items (tab-detach v0.6.2): file/folder/terminal → detach into a window;
@@ -233,7 +283,7 @@ interface Props {
  *  panel" is not in this menu — after detaching, the tab is no longer in the TabBar, and moving
  *  back goes through the window title bar ⇲ (the single semantic entry point). */
 
-export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab, onOpenViewerWindow, onDockFileTab, revealToken, onReorderTab }: Props) {
+export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab, onOpenViewerWindow, onDockFileTab, revealToken, onReorderTab, onTabContextMenu }: Props) {
   const { t } = useI18n();
   const tabMenu = useContextMenu();
   const [hoveredClose, setHoveredClose] = useState<string | null>(null);
@@ -244,6 +294,9 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
    *  only lists actually available forms: floating window (= the existing detach path)
    *  + new window (standalone /viewer). */
   const [posMenu, setPosMenu] = useState<{ tab: Tab; x: number; y: number } | null>(null);
+  /** All-open-tabs list (the strip's ⋯): a vertical switcher, right-aligned under its button. */
+  const [overflowMenu, setOverflowMenu] = useState<{ top: number; right: number } | null>(null);
+  const overflowRef = useRef<HTMLDivElement | null>(null);
 
   // File tab ⇱ position menu closing: same as the context menu (outside click / Escape / resize)
   useEffect(() => {
@@ -259,6 +312,34 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
       window.removeEventListener("keydown", onKey);
     };
   }, [posMenu]);
+
+  // All-open-tabs list: same closing rules as the position menu, plus focus (the
+  // active row, so Enter immediately returns to the tab the user is on).
+  useEffect(() => {
+    if (!overflowMenu) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.("[data-tab-overflow-button]")) return;
+      if (overflowRef.current?.contains(target as Node)) return;
+      setOverflowMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOverflowMenu(null); };
+    const onResize = () => setOverflowMenu(null);
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [overflowMenu]);
+  useEffect(() => {
+    if (!overflowMenu) return;
+    const rows = overflowRef.current?.querySelectorAll<HTMLButtonElement>("[data-tab-overflow-row]");
+    const active = overflowRef.current?.querySelector<HTMLButtonElement>("[data-tab-overflow-row][data-active=\"true\"]");
+    (active ?? rows?.[0])?.focus();
+  }, [overflowMenu]);
 
   // Horizontal scrolling: when tabs overflow, show left/right scroll buttons at both ends.
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -409,14 +490,36 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
 
   const arrowButtonStyle: React.CSSProperties = {
     display: "flex", alignItems: "center", justifyContent: "center",
+    alignSelf: "center",
     flexShrink: 0,
-    width: 20, height: "100%",
+    width: 20, height: 24,
     padding: 0,
     border: "none",
+    borderRadius: 4,
     background: "transparent",
     color: "var(--text-muted)",
     cursor: "pointer",
   };
+  /** One size for a tab's action icons (⇱ position menu and ✕ close): 20×20, 4px
+   *  radius, hover surface. Keeping them identical makes the cluster read as one
+   *  control group instead of two differently sized glyphs. */
+  const tabActionButtonStyle = (isActive: boolean): React.CSSProperties => ({
+    display: "flex", alignItems: "center", justifyContent: "center",
+    width: 20, height: 20,
+    padding: 0,
+    border: "none",
+    borderRadius: 4,
+    background: "transparent",
+    color: isActive ? "var(--text-muted)" : "var(--text-dim)",
+    cursor: "pointer",
+    flexShrink: 0,
+  });
+  const tabActionHover = (on: boolean, isActive: boolean) => (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.style.background = on ? "var(--bg-hover)" : "transparent";
+    e.currentTarget.style.color = on ? "var(--text)" : isActive ? "var(--text-muted)" : "var(--text-dim)";
+  };
+  // The all-tabs switcher only earns its slot when the strip actually overflows.
+  const showTabList = tabs.length > 1 && (canScrollLeft || canScrollRight);
 
   return (
     <div
@@ -445,7 +548,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
           onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent)"; }}
           onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; }}
         >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
@@ -455,11 +558,10 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
         className="tabbar-scroll"
         style={{
           display: "flex",
-          alignItems: "flex-end",
+          alignItems: "stretch",
           overflowX: "auto",
           overflowY: "hidden",
           flex: 1,
-          height: 36,
           /* Scrollbar styling lives in globals.css .tabbar-scroll (ultra-thin, light); do not
              set scrollbarWidth here — on Chrome 121+ setting scrollbar-width disables the
              ::-webkit-scrollbar customization and reverts to the native thick scrollbar */
@@ -520,19 +622,22 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
             }}
             onClick={() => onSelectTab(tab.id)}
             onDoubleClick={onDetachTab ? () => onDetachTab(tab) : undefined}
-            onContextMenu={onDetachTab || onCloseTab ? (e) => {
+            onContextMenu={onTabContextMenu || onDetachTab || onCloseTab ? (e) => {
               e.preventDefault();
               e.stopPropagation();
+              if (onTabContextMenu) { onTabContextMenu(tab); return; }
               // Complete tab menu (fusion contract, same as the dock header): placement
               // first, the close family second, detach last. Dock tabs re-position through
               // the floating-dock extension's own position menu (dispatched at the
               // pointer); file tabs reuse the host ⇱ model as plain items.
               const items: SidebarMenuItem[] = [];
+              let placed = 0;
               if (tab.kind === "dock") {
                 items.push({
                   type: "item",
                   id: "reposition",
                   label: t("tabbar.reposition"),
+                  icon: <DockPosIcon name="panel-right" size={14} />,
                   onSelect: () => {
                     try {
                       window.dispatchEvent(new CustomEvent("piwe-float-dock-menu", {
@@ -541,23 +646,29 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
                     } catch { /* ignore */ }
                   },
                 });
+                placed += 1;
               } else if ((tab.kind ?? "file") === "file" && (onDetachTab || onOpenViewerWindow || onDockFileTab)) {
                 for (const pos of filePosMenuItems(tab, t, { onDetachTab, onOpenViewerWindow, onDockFileTab })) {
-                  items.push({ type: "item", id: `pos-${pos.key}`, label: pos.label, onSelect: pos.run });
+                  items.push({ type: "item", id: `pos-${pos.key}`, label: pos.label, icon: <DockPosIcon name={pos.icon} size={14} />, onSelect: pos.run });
+                  placed += 1;
                 }
               }
+              if (placed) items.push({ type: "separator", id: "sep-pos" });
               // Close family: the tabs array order is the visual order; skip closing tabs.
               const closable = tabs.filter((item) => !item.closing);
               const idx = closable.findIndex((item) => item.id === tab.id);
               const leftIds = idx > 0 ? closable.slice(0, idx) : [];
               const rightIds = idx >= 0 ? closable.slice(idx + 1) : [];
               const others = closable.filter((item) => item.id !== tab.id);
-              items.push({ type: "item", id: "close", label: t("tabbar.close"), onSelect: () => onCloseTab(tab.id) });
-              if (leftIds.length) items.push({ type: "item", id: "close-left", label: t("tabbar.closeLeft"), onSelect: () => leftIds.forEach((item) => onCloseTab(item.id)) });
-              if (rightIds.length) items.push({ type: "item", id: "close-right", label: t("tabbar.closeRight"), onSelect: () => rightIds.forEach((item) => onCloseTab(item.id)) });
-              if (others.length) items.push({ type: "item", id: "close-others", label: t("tabbar.closeOthers"), onSelect: () => others.forEach((item) => onCloseTab(item.id)) });
-              if (closable.length > 1) items.push({ type: "item", id: "close-all", label: t("tabbar.closeAll"), onSelect: () => closable.forEach((item) => onCloseTab(item.id)) });
-              if (onDetachTab) items.push({ type: "item", id: "detach", label: tab.kind === "dock" ? t("files.ctxFloat") : t("files.ctxDetach"), onSelect: () => onDetachTab(tab) });
+              items.push({ type: "item", id: "close", label: t("tabbar.close"), icon: <CloseIcon size={14} />, onSelect: () => onCloseTab(tab.id) });
+              if (leftIds.length) items.push({ type: "item", id: "close-left", label: t("tabbar.closeLeft"), icon: <TabCloseIcon kind="left" />, onSelect: () => leftIds.forEach((item) => onCloseTab(item.id)) });
+              if (rightIds.length) items.push({ type: "item", id: "close-right", label: t("tabbar.closeRight"), icon: <TabCloseIcon kind="right" />, onSelect: () => rightIds.forEach((item) => onCloseTab(item.id)) });
+              if (others.length) items.push({ type: "item", id: "close-others", label: t("tabbar.closeOthers"), icon: <TabCloseIcon kind="others" />, onSelect: () => others.forEach((item) => onCloseTab(item.id)) });
+              if (closable.length > 1) items.push({ type: "item", id: "close-all", label: t("tabbar.closeAll"), icon: <TabCloseIcon kind="all" />, onSelect: () => closable.forEach((item) => onCloseTab(item.id)) });
+              if (onDetachTab) {
+                items.push({ type: "separator", id: "sep-detach" });
+                items.push({ type: "item", id: "detach", label: tab.kind === "dock" ? t("files.ctxFloat") : t("files.ctxDetach"), icon: <OpenInNewTabIcon size={14} />, onSelect: () => onDetachTab(tab) });
+              }
               tabMenu.open({ clientX: e.clientX, clientY: e.clientY }, items, { ariaLabel: t("ctx.aria.tab"), surface: "tab", element: e.currentTarget });
             } : undefined}
             title={onDetachTab ? t("files.detachHint") : undefined}
@@ -575,7 +686,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
               alignItems: "center",
               gap: 6,
               paddingLeft: 12,
-              paddingRight: 6,
+              paddingRight: 4,
               borderRight: "1px solid var(--border)",
               background: isActive ? "var(--bg)" : "var(--bg-panel)",
               cursor: "pointer",
@@ -590,33 +701,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
             }}
           >
             <span style={{ flexShrink: 0, opacity: isActive ? 1 : 0.7, display: "flex", alignItems: "center" }}>
-              {tab.kind === "folder" ? <FolderIcon size={13} open={isActive} /> : tab.kind === "terminal" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
-                </svg>
-              ) : tab.kind === "dock" ? (
-                // Docked tab (floating-dock extension v0.5.0): the registering entry's
-                // meta.icon (semantic icon: folder/clock/bot/…) when declared; the
-                // four-cell grid glyph stays as the generic fallback.
-                (renderExtItemIcon(tab.icon, tab.extId, 13) ?? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="8" height="8" rx="1" /><rect x="13" y="3" width="8" height="8" rx="1" />
-                  <rect x="3" y="13" width="8" height="8" rx="1" /><rect x="13" y="13" width="8" height="8" rx="1" />
-                </svg>
-                ))
-              ) : tab.kind === "agent" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
-                </svg>
-              ) : tab.kind === "side" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" />
-                </svg>
-              ) : tab.kind === "extension" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7z" />
-                </svg>
-              ) : getFileIcon(tab.label, 13)}
+              <TabIcon tab={tab} active={isActive} />
             </span>
             <span
               dir="auto"
@@ -632,6 +717,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
             >
               <span style={TAIL_KEEP_INNER_STYLE}>{tabDisplayLabel(tab)}</span>
             </span>
+            <span style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
             {tab.kind === "dock" && (
               /* v3.1 position picker: dock tab ⇱ → piwe-float-dock-menu event (menu rendered by
                  the floating-dock extension / fallback layer: floating window / left panel /
@@ -648,23 +734,17 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
                     }));
                   } catch { /* ignore */ }
                 }}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 20, height: 20,
-                  background: "transparent",
-                  border: "none",
-                  borderRadius: 4,
-                  color: isActive ? "var(--text-muted)" : "var(--text-dim)",
-                  cursor: "pointer",
-                  padding: 0,
-                  fontSize: 11,
-                  lineHeight: 1,
-                  flexShrink: 0,
-                }}
+                onMouseEnter={tabActionHover(true, isActive)}
+                onMouseLeave={tabActionHover(false, isActive)}
+                style={tabActionButtonStyle(isActive)}
                 title={t("tabbar.posDock")}
                 aria-label={`${t("files.posTitle")} ${tab.label}`}
               >
-                ⇱
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" />
+                  <path d="m21 3-9 9" />
+                  <path d="M15 3h6v6" />
+                </svg>
               </button>
             )}
             {(tab.kind ?? "file") === "file" && (onDetachTab || onOpenViewerWindow || onDockFileTab) && (
@@ -681,23 +761,17 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
                   const r = e.currentTarget.getBoundingClientRect();
                   setPosMenu({ tab, x: Math.min(r.left, window.innerWidth - 180), y: r.bottom + 4 });
                 }}
-                style={{
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  width: 20, height: 20,
-                  background: "transparent",
-                  border: "none",
-                  borderRadius: 4,
-                  color: isActive ? "var(--text-muted)" : "var(--text-dim)",
-                  cursor: "pointer",
-                  padding: 0,
-                  fontSize: 11,
-                  lineHeight: 1,
-                  flexShrink: 0,
-                }}
+                onMouseEnter={tabActionHover(true, isActive)}
+                onMouseLeave={tabActionHover(false, isActive)}
+                style={tabActionButtonStyle(isActive)}
                 title={t("files.posTitle")}
                 aria-label={`${t("files.posTitle")} ${tab.label}`}
               >
-                ⇱
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" />
+                  <path d="m21 3-9 9" />
+                  <path d="M15 3h6v6" />
+                </svg>
               </button>
             )}
             <button
@@ -708,24 +782,20 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
               onMouseEnter={() => setHoveredClose(tab.id)}
               onMouseLeave={() => setHoveredClose(null)}
               style={{
-                display: "flex", alignItems: "center", justifyContent: "center",
-                width: 24, height: 24,
+                ...tabActionButtonStyle(isActive),
                 background: hoveredClose === tab.id ? "var(--bg-hover)" : "transparent",
-                border: "none",
-                borderRadius: 4,
-                color: hoveredClose === tab.id ? "var(--text)" : "var(--text-dim)",
-                cursor: "pointer",
-                padding: 0,
-                flexShrink: 0,
+                color: hoveredClose === tab.id ? "var(--text)" : isActive ? "var(--text-muted)" : "var(--text-dim)",
+                cursor: tab.closing ? "default" : "pointer",
               }}
                title={t(tab.kind === "terminal" ? "terminal.close" : "i18n.close")}
                aria-label={`${t(tab.kind === "terminal" ? "terminal.close" : "i18n.close")} ${tab.label}`}
             >
-              <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
                 <line x1="2" y1="2" x2="8" y2="8" />
                 <line x1="8" y1="2" x2="2" y2="8" />
               </svg>
             </button>
+            </span>
           </div>
         );
       })}
@@ -740,8 +810,30 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
           onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent)"; }}
           onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; }}
         >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </button>
+      )}
+      {showTabList && (
+        <button
+          type="button"
+          data-tab-overflow-button="1"
+          aria-haspopup="menu"
+          aria-expanded={overflowMenu !== null}
+          onClick={(e) => {
+            if (overflowMenu) { setOverflowMenu(null); return; }
+            const r = e.currentTarget.getBoundingClientRect();
+            setOverflowMenu({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+          }}
+          title={t("files.openTabs")}
+          aria-label={t("files.openTabs")}
+          style={{ ...arrowButtonStyle, background: overflowMenu ? "var(--bg-hover)" : "transparent" }}
+          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--accent)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
           </svg>
         </button>
       )}
@@ -791,6 +883,69 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
               ))}
             </div>
           </div>
+        </div>,
+        document.body,
+      )}
+      {/* All-open-tabs switcher: the strip's ⋯ as a vertical list (portal so the tab
+          strip's overflow never clips it). */}
+      {overflowMenu && createPortal(
+        <div
+          ref={overflowRef}
+          role="menu"
+          aria-label={t("files.openTabs")}
+          onKeyDown={(e) => {
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+            e.preventDefault();
+            const rows = Array.from(overflowRef.current?.querySelectorAll<HTMLButtonElement>("[data-tab-overflow-row]:not(:disabled)") ?? []);
+            if (!rows.length) return;
+            const idx = rows.indexOf(document.activeElement as HTMLButtonElement);
+            const next = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1
+              : (idx + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+            rows[next]?.focus();
+          }}
+          style={{
+            position: "fixed", top: overflowMenu.top, right: overflowMenu.right, zIndex: 3200,
+            minWidth: 220, maxWidth: "min(320px, 92vw)", maxHeight: "min(60vh, 420px)", overflowY: "auto",
+            background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
+            boxShadow: "0 8px 24px rgba(0,0,0,.28)", padding: 4, fontSize: 12,
+          }}
+        >
+          <div role="presentation" style={{ padding: "4px 8px 6px", color: "var(--text-dim)", fontSize: 11 }}>
+            {t("files.openTabs")} · {tabs.length}
+          </div>
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTabId;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="menuitem"
+                data-tab-overflow-row="1"
+                data-active={isActive ? "true" : undefined}
+                disabled={Boolean(tab.closing)}
+                title={tab.filePath}
+                onClick={() => { onSelectTab(tab.id); setOverflowMenu(null); }}
+                style={{
+                  display: "flex", alignItems: "center", gap: 8, width: "100%", minHeight: 28,
+                  padding: "4px 8px", border: "none", borderRadius: 6, textAlign: "left",
+                  background: isActive ? "var(--bg-selected)" : "transparent",
+                  color: isActive ? "var(--text)" : "var(--text-muted)",
+                  cursor: tab.closing ? "default" : "pointer", fontSize: 12,
+                  outlineColor: "var(--accent)", outlineOffset: -2,
+                }}
+                onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = "var(--bg-hover)"; }}
+                onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = "transparent"; }}
+              >
+                <span style={{ display: "flex", flexShrink: 0, opacity: isActive ? 1 : 0.75 }}>
+                  <TabIcon tab={tab} size={14} active={isActive} />
+                </span>
+                <span dir="auto" style={{ flex: 1, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", ...TAIL_KEEP_STYLE }}>
+                  <span style={TAIL_KEEP_INNER_STYLE}>{tabDisplayLabel(tab)}</span>
+                </span>
+                {isActive ? <span style={{ display: "flex", color: "var(--accent)" }}><CheckIcon size={12} /></span> : null}
+              </button>
+            );
+          })}
         </div>,
         document.body,
       )}

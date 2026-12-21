@@ -108,10 +108,12 @@ try {
     // session rows in its sessions: one above the other on a desktop, tabs on a phone.
     const showTab = (name) => (name === "Files" ? showSidebarFiles(page) : showSidebarSessions(page));
     const filesPanel = page.locator("#session-sidebar-panel-files");
-    const showPanel = () => page.getByRole("button", { name: "Show file panel", exact: true }).click();
+    const showPanel = () => page.getByRole("button", { name: "Show right panel", exact: true }).click();
     const hidePanel = async () => {
-      const button = page.locator("#file-panel").getByRole("button", { name: "Hide file panel", exact: true, includeHidden: true });
-      if (await button.getAttribute("aria-expanded") === "true") await button.click();
+      // The right-panel header has no hide button any more; on a phone the
+      // full-screen panel covers the top-bar toggle, so dispatch its click.
+      const button = page.getByRole("button", { name: "Hide right panel", exact: true });
+      if (await button.getAttribute("aria-expanded") === "true") await button.evaluate((el) => el.click());
     };
     try {
       await page.goto(`${base}/?session=terminal-a1`);

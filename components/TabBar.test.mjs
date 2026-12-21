@@ -152,9 +152,9 @@ test("file tab ⇱ menu mirrors the dock position menu (docking-position icon ro
   // panel overlay mode the container has a transform, so an in-place render
   // would use the container as the containing block and offset the whole menu
   assert.match(source, /import \{ createPortal \} from "react-dom"/);
-  // One portal left: the ⇱ position menu. The tab context menu now goes through
-  // the shared sidebar menu (useContextMenu), which portals itself.
-  assert.equal((source.match(/createPortal\(/g) || []).length, 1);
+  // Two portals: the ⇱ position menu and the all-tabs switcher. The tab context
+  // menu goes through the shared sidebar menu (useContextMenu), which portals itself.
+  assert.equal((source.match(/createPortal\(/g) || []).length, 2);
   assert.match(source, /import \{ useContextMenu \} from "\.\/ContextMenu\.tsx"/);
   // tooltip identical to the dock menu (the dock menu's new-window label = the zh-CN i18n string asserted below)
   const zhCN = await readFile(new URL("../lib/i18n/messages/zh-CN.ts", import.meta.url), "utf8");
@@ -181,6 +181,31 @@ test("reveal is gated by host revealToken so background opens never scroll", () 
 test("right-panel tabs can be dragged when a reorder handler is provided", () => {
   assert.match(renderTabBar(2, () => {}), /role="tab"[^>]*draggable="true"/);
   assert.doesNotMatch(renderTabBar(2), /role="tab"[^>]*draggable="true"/);
+});
+
+test("tab action cluster is one compact, vertically aligned control group", () => {
+  // The ⇱ position button and the ✕ close share one 20×20 style (was 20px text
+  // glyph + 24px svg), sit 2px apart, and both center in the full-height tab.
+  assert.ok((source.match(/tabActionButtonStyle\(isActive\)/g) ?? []).length >= 3);
+  assert.match(source, /gap: 2, flexShrink: 0/);
+  assert.doesNotMatch(source, />\s*⇱\s*</);
+  // Tabs fill the bar: the old 36px inner strip bottom-aligned 24px tabs, so
+  // their icons centered 6px below the rest of the header.
+  assert.doesNotMatch(source, /alignItems: "flex-end"/);
+  assert.match(source, /alignItems: "stretch"/);
+});
+
+test("a caller can replace the tab context menu (right panel reuses the ⋯ menu)", () => {
+  assert.match(source, /onTabContextMenu\?: \(tab: Tab\) => void/);
+  assert.match(source, /if \(onTabContextMenu\) \{ onTabContextMenu\(tab\); return; \}/);
+});
+
+test("an overflowing strip offers a vertical all-tabs switcher", () => {
+  assert.match(source, /const showTabList = tabs\.length > 1 && \(canScrollLeft \|\| canScrollRight\)/);
+  assert.match(source, /data-tab-overflow-button="1"/);
+  assert.match(source, /data-tab-overflow-row="1"/);
+  assert.match(source, /\[data-tab-overflow-row\]:not\(:disabled\)/);
+  assert.match(source, /onClick=\{\(\) => \{ onSelectTab\(tab\.id\); setOverflowMenu\(null\); \}\}/);
 });
 
 test("overflowing tabs keep the whole bar: the strip has no scrollbar", () => {

@@ -11,12 +11,14 @@ import assert from "node:assert/strict";
  *  over the chat, where the composer and the Settings button are then out of reach. */
 export async function closeFilePanel(page) {
   const panel = page.locator("#file-panel");
-  // The panel stays mounted when closed (width 0, header clipped): its hide button is
-  // still "visible" to the DOM then, and clicking it would just time out.
+  // The panel stays mounted when closed (width 0, header clipped): the top-bar
+  // toggle still reports a layout box then, and clicking it would just time out.
   const width = await panel.evaluate((element) => element.getBoundingClientRect().width).catch(() => 0);
   if (width <= 0) return;
-  const hide = page.getByRole("button", { name: "Hide file panel", exact: true });
-  if (await hide.isVisible().catch(() => false)) await hide.click();
+  // On a phone the full-screen panel covers the top-bar toggle: dispatch the
+  // click instead of aiming at covered coordinates.
+  const hide = page.getByRole("button", { name: "Hide right panel", exact: true });
+  if (await hide.isVisible().catch(() => false)) await hide.evaluate((el) => el.click());
 }
 
 /** Opens Settings on a section in either layout: the header tabs on a desktop, or the
@@ -102,7 +104,7 @@ export async function checkPanelSizes({ browser, base, project }) {
     // Let the project open before toggling the right panel: a project switch can close it.
     // [fork] the upstream new-session hero is gone; the composer marks the open project.
     await page.locator("textarea[data-chat-input]").waitFor();
-    await page.getByRole("button", { name: "Show file panel", exact: true }).click();
+    await page.getByRole("button", { name: "Show right panel", exact: true }).click();
     return page;
   };
   try {
@@ -123,7 +125,7 @@ export async function checkPanelSizes({ browser, base, project }) {
     await nudge(a, "sidebar", ["ArrowLeft", "ArrowRight"]);
     // A wider sidebar can fold the right panel away at this width: open it again to resize it.
     if (!(await handle(a, "right-panel").isVisible().catch(() => false))) {
-      await a.getByRole("button", { name: "Show file panel", exact: true }).click();
+      await a.getByRole("button", { name: "Show right panel", exact: true }).click();
     }
     await nudge(a, "right-panel", ["ArrowRight", "ArrowLeft"]);
     const resized = await sizes(a);

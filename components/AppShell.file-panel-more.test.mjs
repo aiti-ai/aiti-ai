@@ -9,11 +9,14 @@ const menu = readFileSync(path.join(root, "components/FilePanelMoreMenu.tsx"), "
 const shared = readFileSync(path.join(root, "lib/file-recents-shared.ts"), "utf8");
 const client = readFileSync(path.join(root, "lib/file-recents-client.ts"), "utf8");
 
-test("the more button sits between expand and hide-panel in the right panel header", () => {
+test("the right panel header ends with expand and the more menu", () => {
   const idxExpand = source.indexOf("file-panel-expand-button");
   const idxMore = source.indexOf("data-panel-more-button=\"1\"");
-  const idxHide = source.indexOf("onClick={() => setRightPanelOpen(false)}", idxMore);
-  assert.ok(idxExpand >= 0 && idxMore > idxExpand && idxHide > idxMore, "header order: expand < more < hide");
+  assert.ok(idxExpand >= 0 && idxMore > idxExpand, "header order: expand < more");
+  // The header's own hide button is gone (the top-bar toggle remains), and the
+  // folder picker moved into the ⋯ menu.
+  assert.equal((source.match(/right-panel-header-button/g) ?? []).length, 1);
+  assert.match(source, /onPickFolder={handlePickFolder}/);
   assert.match(source, /data-panel-more-vertical="1"/);
   assert.match(source, /<circle cx="12" cy="5"/, "the more icon is vertical, not horizontal");
   assert.match(menu, /role="menuitem"/);
@@ -37,6 +40,11 @@ test("the host records explicit opens and consumes dock-face events", () => {
   assert.match(client, /method: "DELETE"/);
 });
 
+test("the tab right-click menu is the panel ⋯ menu, not a second item list", () => {
+  assert.match(source, /onTabContextMenu=\{handleTabContextMenu\}/);
+  assert.match(source, /guardedSelectFileTab\(tab\.id\)\.then\(\(selected\) => \{/);
+});
+
 test("the menu keeps the close family and a guarded clear action", () => {
   for (const action of ["left", "self", "right", "all"]) {
     assert.ok(menu.includes(`[\"${action}\",`), `close action ${action}`);
@@ -53,7 +61,7 @@ test("close actions are limited to what the active editor supports", () => {
   assert.match(entry, /support: \(action: string, path: string\)/);
   assert.match(menu, /close\.support/);
   assert.match(source, /panelCloseSupports/);
-  assert.match(source, /hasPathPicker \?/);
+  assert.match(source, /"aiti-folder\.pick"/);
   const route = readFileSync(path.join(root, "app/api/file-recents/route.ts"), "utf8");
   assert.match(route, /MAX_BODY_BYTES/);
 });
