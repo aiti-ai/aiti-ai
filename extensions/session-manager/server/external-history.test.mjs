@@ -66,6 +66,23 @@ test("deferMedia never ships base64; force refetch bypasses the cache", async ()
   assert.equal(JSON.stringify(full).includes("AAAA"), true);
 });
 
+test("deferMedia keeps remote image URLs (no inline payload) while omitting base64", () => {
+  const url = "https://oss.example.com/shot.png?Expires=1&Signature=x";
+  const { messages } = indexedToRawMessages([
+    { entryId: "u1", role: "user", text: "看图", images: [{ mime: "image/png", dataUrl: url }] },
+    { entryId: "u2", role: "user", text: "另一张", images: [{ mime: "image/png", dataUrl: "data:image/png;base64,AAAA" }] },
+  ], {}, { deferMedia: true });
+  assert.deepEqual(messages[0].content, [
+    { type: "text", text: "看图" },
+    { type: "image", source: { type: "url", media_type: "image/png", url } },
+  ]);
+  assert.equal(JSON.stringify(messages[0]).includes("omitted"), false);
+  assert.deepEqual(messages[1].content, [
+    { type: "text", text: "另一张" },
+    { type: "text", text: "[1 image omitted]" },
+  ]);
+});
+
 test("service is fail-silent on unresolvable refs", async () => {
   clearExternalHistoryCacheForTest();
   const svc = createExternalHistoryService(async () => null);
