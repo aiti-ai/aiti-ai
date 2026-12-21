@@ -32,6 +32,7 @@ export type MergeBlockCode =
   | "target_branch_not_checked_out"
   | "target_dirty"
   | "target_merge_in_progress"
+  | "merge_not_from_source"
   | "provisioning"
   | "merge_check_failed"
   | "already_merged"
