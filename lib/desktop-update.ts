@@ -313,11 +313,15 @@ export function evaluateDesktopUpdate({
   const piWebMeetsDesktopMin = !piWebFloor || !currentPiWeb || !isNewerStableVersion(piWebFloor, currentPiWeb);
   const desktopMeetsPiWebMin = !desktopFloor || !identity.launcherVersion || !isNewerStableVersion(desktopFloor, identity.launcherVersion);
   const compat: DesktopCompat = { piWebMeetsDesktopMin, desktopMeetsPiWebMin, requiredDesktop: piWebMinDesktop, requiredPiWeb: identity.minPiWeb };
+  // A staged package at or below the installed version is consumed: the user
+  // already installed it (a deb is installed by hand), so keep offering
+  // "Apply" would be a loop with no effect.
+  const pendingStaged = staged && identity.launcherVersion && !isNewerStableVersion(staged.version, identity.launcherVersion) ? null : staged;
   // Fixed verbs only. stage = the launcher can fetch the asset; apply = a
   // verified package is already staged; guide = the release notes.
   const actions = [
     ...(updateAvailable || shellUpdateAvailable ? ["stage"] : []),
-    ...(staged ? ["apply"] : []),
+    ...(pendingStaged ? ["apply"] : []),
     ...(updateAvailable || !piWebMeetsDesktopMin || !desktopMeetsPiWebMin ? ["guide"] : []),
   ];
   return {
@@ -333,6 +337,6 @@ export function evaluateDesktopUpdate({
     notesUrl: manifest?.notesUrl ?? null,
     source,
     compat,
-    staged,
+    staged: pendingStaged,
   };
 }
