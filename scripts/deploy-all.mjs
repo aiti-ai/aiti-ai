@@ -32,6 +32,7 @@
  *   - 共享依赖变更联动：extensions/_shared → 全部 web-ext 扩展；
  *     packages/aiti-devtools-core → aiti-devtools + bridge；inject → aiti-devtools；agent → bridge
  *   - 状态文件：~/.cache/aiti-ai/deploy-state.json（无记录首次视为变更）
+ *     v2 records dev and prod separately: --dev only marks the dev tree deployed.
  *
  * 用法（参数风格与现有 deploy.mjs 一致）：
  *   node scripts/deploy-all.mjs --help         # print the full help and exit (deploys nothing)
@@ -41,7 +42,7 @@
  *   node scripts/deploy-all.mjs --skip demo,demo-lazy
  *   node scripts/deploy-all.mjs --list         # 只列出条目与变更状态
  *   node scripts/deploy-all.mjs --dry-run      # 列出将部署哪些，不执行
- *   node scripts/deploy-all.mjs --prod|--dev   # forwarded to every extension deploy script (default writes both trees)
+ *   node scripts/deploy-all.mjs --prod|--dev   # forwarded to every extension deploy script (default writes both trees); the state is recorded per tree, so --dev only marks dev deployed
  *   node scripts/deploy-all.mjs --restart-bridge # 强制重启独立桥 aiti-bridge
  *   node scripts/deploy-all.mjs --allow-conflicts  # 跳过冲突标记防呆（默认检测到 git 冲突标记即中止）
  *
@@ -162,6 +163,8 @@ if (has("--prod") && has("--dev")) {
 // tree list, so a dropped flag silently turns `--prod` into a dev-only deploy (2026-11-30:
 // `--only aiti-containers --prod` never wrote the prod tree).
 const TARGET_ARG = has("--prod") ? ["--prod"] : has("--dev") ? ["--dev"] : [];
+// The trees this run writes: the flag decides; no flag = the canonical both.
+const TREES = has("--prod") ? ["prod"] : has("--dev") ? ["dev"] : ["dev", "prod"];
 const ALLOW_CONFLICTS = has("--allow-conflicts");
 
 const STATE_FILE = join(process.env.XDG_CACHE_HOME || join(AGENT, ".cache"), "aiti-ai", "deploy-state.json");
@@ -275,13 +278,32 @@ function saveState(s) {
   writeFileSync(STATE_FILE, JSON.stringify(s, null, 2) + "\n");
 }
 
+const STATE_VERSION = 2;
+
+/** Per-tree deploy records.
+ *
+ * v2 keeps dev and prod separately: a `--dev` run used to mark the entry
+ * deployed for both trees, so a stale dev tree looked up to date on the next
+ * `--list` (2026-12-21: aiti-zcode-agent was 0.1.25 in dev while the source was
+ * 0.1.26). The legacy top-level `entries` is tree-agnostic: it seeds both trees
+ * once so the upgrade does not redeploy everything, and every later deploy
+ * records only the tree it wrote. */
+function treeEntries(state, tree) {
+  state.version ??= STATE_VERSION;
+  state.trees ??= {};
+  if (!state.trees[tree]) {
+    state.trees[tree] = { entries: JSON.parse(JSON.stringify(state.entries ?? {})) };
+  }
+  return state.trees[tree].entries;
+}
+
 // ---------- 变更检测 ----------
 // 判据：相对「上次部署时记录的 HEAD + 脏状态签名」内容是否变了。
 //   - 未提交改动但签名没变（重复跑）→ 不重复部署
 //   - 部署后 commit 了同一内容 → diff(st.head..head) 空 → 不重复部署
 //   - 新 commit / 新改动 / 无记录 / st.head 失效（rebase）→ 变更
-function pathChanged(key, paths, state, head) {
-  const st = (state.entries || {})[key];
+function pathChanged(entries, key, paths, head) {
+  const st = entries[key];
   const sig = dirtySig(paths);
   if (sig) return !st || st.dirty !== sig || st.head !== head;
   if (!st) return true; // 从未部署过（或历史状态无记录）
@@ -291,16 +313,20 @@ function pathChanged(key, paths, state, head) {
   return false;
 }
 function computeChanged(state, head) {
-  const sharedHit = SHARED_TRIGGERS.filter((t) => pathChanged(t.key, t.paths, state, head));
+  const sharedHit = new Map(TREES.map((tree) => [tree, SHARED_TRIGGERS.filter((t) => pathChanged(treeEntries(state, tree), t.key, t.paths, head))]));
   const map = new Map();
   for (const e of ENTRIES) {
-    if (e.group === "direct") { map.set(e.name, false); continue; }
+    if (e.group === "direct") { map.set(e.name, { any: false }); continue; }
     // always: bypass git change detection (a fresh checkout is a clean tree with no dist);
     // idempotency is owned by the entry's script via mtime checks instead.
-    if (e.always || ALL || (ONLY && ONLY.includes(e.name))) { map.set(e.name, true); continue; }
-    let ch = pathChanged(e.name, e.paths, state, head);
-    if (!ch && sharedHit.length) ch = sharedHit.some((t) => t.affects(e));
-    map.set(e.name, ch);
+    const perTree = {};
+    for (const tree of TREES) {
+      perTree[tree] = Boolean(e.always || ALL || (ONLY && ONLY.includes(e.name))
+        || pathChanged(treeEntries(state, tree), e.name, e.paths, head)
+        || sharedHit.get(tree).some((t) => t.affects(e)));
+    }
+    perTree.any = TREES.some((tree) => perTree[tree]);
+    map.set(e.name, perTree);
   }
   return map;
 }
@@ -444,7 +470,7 @@ async function mainAsync() {
 
   // 将被部署的条目（DRY/LIST 也用它做冲突预告）
   const targets = ENTRIES.filter((e) => e.group !== "direct"
-    && changed.get(e.name) && !SKIP.includes(e.name) && (!ONLY || ONLY.includes(e.name)));
+    && changed.get(e.name).any && !SKIP.includes(e.name) && (!ONLY || ONLY.includes(e.name)));
 
   reportTargetCoverage(targets);
 
@@ -469,11 +495,12 @@ async function mainAsync() {
     for (const e of ENTRIES) {
       if (e.group === "direct") { console.log(`  ○ ${e.name.padEnd(22)} 直连·无需部署 — ${e.title}`); continue; }
       const ch = changed.get(e.name);
-      const mark = e.always ? "◆ 必跑" : ch ? "● 变更" : "  无变更";
+      const trees = TREES.filter((tree) => ch[tree]);
+      const mark = e.always ? "◆ 必跑" : ch.any ? `● 变更(${trees.join(",")})` : "  无变更";
       const sel = ONLY && !ONLY.includes(e.name) ? "（--only 未选）" : SKIP.includes(e.name) ? "（--skip）" : "";
       console.log(`  ${mark}  ${e.name.padEnd(22)} ${sel}${e.title}`);
     }
-    const n = ENTRIES.filter((e) => e.group !== "direct" && changed.get(e.name) && !SKIP.includes(e.name)).length;
+    const n = ENTRIES.filter((e) => e.group !== "direct" && changed.get(e.name).any && !SKIP.includes(e.name)).length;
     console.log(`\n共 ${ENTRIES.filter((e) => e.group !== "direct").length} 个部署条目，本次变更 ${n} 个。`);
     if (LIST) return;
     if (!n) { console.log("无变更，无需部署。"); return; }
@@ -488,14 +515,16 @@ async function mainAsync() {
     done++;
     console.log(`\n【${done}/${targets.length}】`);
     // bridge 重启判定要在写状态前用旧记录判（core 相对上次部署是否变了）
-    if (e.restartBridgeIf && pathChanged("_core", e.restartBridgeIf, state, head)) restartBridgeNow = true;
+    if (e.restartBridgeIf && TREES.some((tree) => pathChanged(treeEntries(state, tree), "_core", e.restartBridgeIf, head))) restartBridgeNow = true;
     if (runEntry(e)) {
-      state.entries[e.name] = { head, dirty: dirtySig(e.paths), at: new Date().toISOString() };
-      // 受影响共享依赖一并记状态，避免下次重复联动部署
-      for (const t of SHARED_TRIGGERS) {
-        if (t.affects(e)) state.entries[t.key] = { head, dirty: dirtySig(t.paths), at: new Date().toISOString() };
+      for (const tree of TREES) {
+        treeEntries(state, tree)[e.name] = { head, dirty: dirtySig(e.paths), at: new Date().toISOString() };
+        // Affected shared dependencies are recorded too, so the next run does not repeat the cascade.
+        for (const t of SHARED_TRIGGERS) {
+          if (t.affects(e)) treeEntries(state, tree)[t.key] = { head, dirty: dirtySig(t.paths), at: new Date().toISOString() };
+        }
       }
-      saveState(state); // 逐条目即时持久化——中断不丢进度，重跑自动续
+      saveState(state); // per-entry persistence: an interrupted run resumes next time
     } else failed.push(e.name);
   }
 
