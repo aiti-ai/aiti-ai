@@ -21,7 +21,9 @@ import { getProjectTrustStatus } from "./project-trust.ts";
 // check and never become targets).
 
 const CHECK_TTL_MS = 5 * 60_000;
-const CHECK_CONCURRENCY = 4;
+// A npm spawn per checkable package: a wider window finishes the scan in one
+// batch instead of queueing behind four children at a time.
+const CHECK_CONCURRENCY = 8;
 
 interface CheckCache {
   cwd: string;
@@ -32,6 +34,14 @@ interface CheckCache {
 function cacheSlot(): { value: CheckCache | null } {
   const global = globalThis as unknown as { __piPluginCheckCache?: { value: CheckCache | null } };
   return global.__piPluginCheckCache ??= { value: null };
+}
+
+// One in-flight check per project folder: the new-session pill and the update
+// dialog (force) can ask simultaneously, and two identical npm/git scans only
+// compete for the same child processes and registry connections.
+function inflightSlot(): Map<string, Promise<PiPluginsStatus>> {
+  const global = globalThis as unknown as { __piPluginCheckInflight?: Map<string, Promise<PiPluginsStatus>> };
+  return global.__piPluginCheckInflight ??= new Map();
 }
 
 export async function collectPiPlugins(cwd: string): Promise<PiPluginsStatus> {
@@ -63,7 +73,12 @@ export async function checkPiPlugins(cwd: string, options: { force?: boolean } =
   if (!options.force && cached && cached.cwd === cwd && Date.now() - cached.at < CHECK_TTL_MS) {
     return { ...cached.value, stale: false };
   }
-  const value = await collectPiPlugins(cwd);
+  const inflight = inflightSlot();
+  const pending = inflight.get(cwd);
+  if (pending) return await pending;
+  const task = collectPiPlugins(cwd).finally(() => { inflight.delete(cwd); });
+  inflight.set(cwd, task);
+  const value = await task;
   slot.value = { cwd, at: Date.now(), value };
   return value;
 }
@@ -71,6 +86,8 @@ export async function checkPiPlugins(cwd: string, options: { force?: boolean } =
 /** Drop the cached verdict (after an update run). */
 export function forgetPiPluginChecks(): void {
   cacheSlot().value = null;
+  // A check that started before the run must not be adopted by the next ask.
+  inflightSlot().clear();
 }
 
 /** The subset of DefaultPackageManager the update runner needs (injectable for tests). */

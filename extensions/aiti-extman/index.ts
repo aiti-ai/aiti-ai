@@ -429,10 +429,18 @@ function normalizePublisher(p: unknown): Publisher | null {
 // Timing: panel open / manual refresh only (no polling); short server cache, force=1 bypass.
 const NPM_PKG_NAME_RE = /^(@[A-Za-z0-9-._]+\/)?[A-Za-z0-9-._]+$/;
 const UPDATES_TTL_MS = 5 * 60_000;
-const UPDATES_CONCURRENCY = 8;
+// One registry metadata GET per distinct package (~87 deployed extensions): the
+// whole check is network-bound, so the ceiling trades connections for latency
+// (8 left the panel waiting ~20 s; 16 matches npm's own per-registry socket norm
+// and finishes the cold scan in ~11 s).
+const UPDATES_CONCURRENCY = 16;
 const UPDATES_TIMEOUT_MS = 12_000;
 let updatesCache: { at: number; data: any } | null = null;
 let registryUpdatesCache: { at: number; data: any } | null = null;
+// In-flight GET checks by phase: the pill and the dialog (force) can ask at the
+// same moment, and two identical scans only compete for the same registry
+// connections (measured: both took ~20 s instead of ~10 s each).
+let updatesInflight: Map<string, Promise<any>> | null = null;
 
 // ── Persistent update cache (cacheDir, safe to delete) ──
 // Without it every process restart starts from "no data": the panel would have to wait
@@ -1610,7 +1618,13 @@ export default {
           }
         }
         try {
-          const data = await computeUpdates(phase);
+          const inflight = updatesInflight ??= new Map();
+          let pending = inflight.get(phase);
+          if (!pending) {
+            pending = computeUpdates(phase).finally(() => { inflight.delete(phase); });
+            inflight.set(phase, pending);
+          }
+          const data = await pending;
           if (phase === "registry") registryUpdatesCache = { at: Date.now(), data };
           else {
             updatesCache = { at: Date.now(), data };
