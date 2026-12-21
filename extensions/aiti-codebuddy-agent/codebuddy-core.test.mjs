@@ -19,7 +19,7 @@ const {
   resolveCli, npxCliJsPath, extractTurnError,
   readCred, writeCred, credPath, buildTurnEnv,
   CBC_MODELS, DEFAULT_MODEL,
-  stripAnsi, extractCbcLoginUrl, loginFingerprint, buildLoginCommand, codebuddyHome,
+  stripAnsi, extractCbcLoginUrl, loginFingerprint, buildLoginCommand, posixToken, codebuddyHome,
   createFeedState, feedStdout, flushStdoutTail,
   toolResultsFromUserFrame,
   parseCliAuthFile, readCliAuth, CBC_CLI_AUTH_REL, isolateCliLogin, fetchCbcQuota,
@@ -279,7 +279,7 @@ test("extractCbcLoginUrl：SSO/OAuth 链接抓取（先到先得）+ 无关 URL 
   assert.equal(extractCbcLoginUrl("https://random.site/path"), null, "无 auth 提示词的链接不命中");
 });
 
-test("loginFingerprint：无 .codebuddy 返回 null；文件变化可感知", () => {
+test("loginFingerprint: null without .codebuddy; tracks CLI auth, ignores TUI-start noise", () => {
   const saved = process.env.AITI_CODEBUDDY_HOME;
   // Data roots (CLI auth *.info) must be isolated too, or the test reads real credentials
   // (red line: sandboxed home fully isolated)
@@ -292,13 +292,20 @@ test("loginFingerprint：无 .codebuddy 返回 null；文件变化可感知", ()
   const dir = mkdtempSync(join(tmpdir(), "cbc-fp-"));
   try {
     process.env.AITI_CODEBUDDY_HOME = dir;
-    assert.equal(loginFingerprint(), "-|-"); // settings.json 与 local_storage/ 均缺失 → "-"
+    assert.equal(loginFingerprint(), ""); // no auth file yet
+    // TUI-start noise must NOT look like a completed login (2.191 writes these on startup)
     mkdirSync(join(dir, "local_storage"), { recursive: true });
     writeFileSync(join(dir, "settings.json"), "x");
-    const fp1 = loginFingerprint();
     writeFileSync(join(dir, "local_storage", "entry_a.info"), "y");
-    const fp2 = loginFingerprint();
-    assert.notEqual(fp1, fp2, "local_storage 新增文件改变指纹");
+    assert.equal(loginFingerprint(), "", "settings/local_storage excluded from the signature");
+    // The real login artifact (CLI auth *.info) does change it
+    const authDir = join(isoRoot, "CodeBuddyExtension", "Data", "Public", "auth");
+    mkdirSync(authDir, { recursive: true });
+    writeFileSync(join(authDir, "Tencent-Cloud.coding-copilot.info"), "{}");
+    const fp1 = loginFingerprint();
+    assert.notEqual(fp1, "");
+    writeFileSync(join(authDir, "Tencent-Cloud.coding-copilot.info"), '{"auth":{"accessToken":"x"}}');
+    assert.notEqual(loginFingerprint(), fp1, "auth rewrite changes the fingerprint");
   } finally {
     if (saved === undefined) delete process.env.AITI_CODEBUDDY_HOME; else process.env.AITI_CODEBUDDY_HOME = saved;
     for (const [k, v] of Object.entries(savedRoots)) {
@@ -379,6 +386,10 @@ test("buildLoginCommand：direct 直拼 / npx 通道 node+npx-cli 引号安全",
   assert.equal(buildLoginCommand({ kind: "direct", cmd: "/usr/local/bin/cbc", baseArgs: [] }), "/usr/local/bin/cbc");
   const npx = buildLoginCommand({ kind: "npx", cmd: "/home/x/node", baseArgs: ["/opt/my tools/npx-cli.js", "-y", "@tencent-ai/codebuddy-code"] });
   assert.equal(npx, '/home/x/node "/opt/my tools/npx-cli.js" -y @tencent-ai/codebuddy-code');
+  // Windows: executor is bash (Git Bash) -> backslash paths must be forward-slashed
+  assert.equal(posixToken("C:\\Users\\user\\AppData\\Roaming\\npm\\cbc", "win32"), "C:/Users/user/AppData/Roaming/npm/cbc");
+  assert.equal(posixToken("C:\\Program Files\\nodejs\\node.exe", "win32"), '"C:/Program Files/nodejs/node.exe"');
+  assert.equal(posixToken("/usr/local/bin/cbc", "linux"), "/usr/local/bin/cbc");
   assert.equal(codebuddyHome(), process.env.AITI_CODEBUDDY_HOME || join(process.env.HOME || "", ".codebuddy"));
 });
 test("feedStdout：帧跨 chunk 边界 / 一 chunk 多帧 / result 置位 / 坏行跳过", () => {

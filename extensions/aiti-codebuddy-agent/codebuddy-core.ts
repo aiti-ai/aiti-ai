@@ -765,29 +765,17 @@ export function codebuddyHome(): string {
 }
 
 /**
- * 登录落盘指纹（判定「登录完成」）：~/.codebuddy 下认证相关产物的 mtime 签名。
- * 实测（2026-09-10 真机登录 23:56-23:57）：settings.json 与 local_storage/ 在登录窗口被写。
- * 返回 null = ~/.codebuddy 不存在（从未跑过 cbc）。
+ * Login fingerprint (completion detection): mtime+size signatures of the CLI auth
+ * *.info files across data roots - the artifact a successful login writes.
+ * ~/.codebuddy settings.json/local_storage change on every TUI start (2.191 measured
+ * 2026-12-21: false "success" within seconds), so they are deliberately excluded.
+ * Returns null = ~/.codebuddy missing (cbc never ran on this machine).
  */
 export function loginFingerprint(now = Date.now()): string | null {
   const home = codebuddyHome();
   if (!existsSync(home)) return null;
   void now;
   const parts: string[] = [];
-  const statMtime = (p: string): string => {
-    try {
-      const st = statSync(p);
-      return `${Math.round(st.mtimeMs)}`;
-    } catch { return "-"; }
-  };
-  parts.push(statMtime(join(home, "settings.json")));
-  parts.push(statMtime(join(home, "local_storage")));
-  try {
-    for (const f of readdirSync(join(home, "local_storage")).slice(0, 50).sort()) parts.push(f + ":" + statMtime(join(home, "local_storage", f)));
-  } catch { /* 无 local_storage */ }
-  // CLI auth *.info (where login actually lands, across data roots): mtime+size signature.
-  // Older versions relied on settings.json/local_storage only; 2.191 writes auth here,
-  // so watch the real artifact directly.
   for (const root of codebuddyDataRoots()) {
     const dir = join(root, ...CBC_CLI_AUTH_REL);
     if (!existsSync(dir)) continue;
@@ -795,7 +783,7 @@ export function loginFingerprint(now = Date.now()): string | null {
       for (const f of (readdirSync(dir) as string[]).filter((n) => n.endsWith(".info")).sort()) {
         try {
           const st = statSync(join(dir, f));
-          parts.push(`auth:${root}:${f}:${Math.round(st.mtimeMs)}:${st.size}`);
+          parts.push(`${root}:${f}:${Math.round(st.mtimeMs)}:${st.size}`);
         } catch { /* raced */ }
       }
     } catch { /* unreadable */ }
@@ -803,10 +791,17 @@ export function loginFingerprint(now = Date.now()): string | null {
   return parts.join("|");
 }
 
-/** 登录 PTY 的命令行（bash -c 执行；npx 通道 = node + npx-cli.js，免 systemd PATH 坑）。 */
+/** Quote one token for the POSIX shell that aiti-cmd runs commands through (bash on
+ *  Windows too, Git Bash): Windows paths survive only with forward slashes. */
+export function posixToken(s: string, platform: NodeJS.Platform = process.platform): string {
+  const t = platform === "win32" ? s.replace(/\\/g, "/") : s;
+  return /[\s"'$`\\*?]/.test(t) ? JSON.stringify(t) : t;
+}
+
+/** Login PTY command line (executed via bash -c; npx channel = node + npx-cli.js, avoiding systemd PATH gaps). */
 export function buildLoginCommand(cli: ResolvedCli): string {
-  if (cli.kind === "direct") return cli.cmd;
-  return [cli.cmd, ...cli.baseArgs].map((s) => (/[\s"'$`\\*?]/.test(s) ? JSON.stringify(s) : s)).join(" ");
+  if (cli.kind === "direct") return posixToken(cli.cmd);
+  return [cli.cmd, ...cli.baseArgs].map((s) => posixToken(s)).join(" ");
 }
 
 // ============================================================================
