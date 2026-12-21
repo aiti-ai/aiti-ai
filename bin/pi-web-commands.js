@@ -1,9 +1,9 @@
 "use strict";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { spawnSync } = require("child_process");
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const windowsService = require("./windows-service");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { openInBrowser } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -21,24 +21,52 @@ function getPackageVersion(pkgDir = path.join(__dirname, "..")) {
   return require(path.join(pkgDir, "package.json")).version;
 }
 
-function killWindowsProcessTree(pid) {
-  const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { encoding: "utf8", windowsHide: true });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error((result.stderr || result.stdout || `taskkill exited ${result.status}`).trim());
-}
+const WINDOWS_ELEVATION_HINT =
+  "Windows denied access to the pi-web process. It runs with more rights than this shell"
+  + " (a service, or a shell started as another user/administrator).\n"
+  + "Run this command from an elevated prompt (\"Run as administrator\"), or stop the service that runs it.";
 
 async function stopServer(record, {
   kill = process.kill,
-  killTree = killWindowsProcessTree,
+  killTree = windowsService.killProcessTree,
   platform = process.platform,
   isAlive = records.isProcessAlive,
   wait = sleep,
   timeoutMs = STOP_TIMEOUT_MS,
   log = console.log,
   error = console.error,
+  findService = windowsService.findOwningService,
+  stopService = windowsService.stopService,
 } = {}) {
   // The launcher, or the Next.js server a killed launcher left serving.
   const pid = record.stopPid ?? record.pid;
+  if (platform === "win32") {
+    // A service-managed server must be stopped through the SCM: killing its
+    // tree is denied from a normal shell, and the manager (NSSM restarts on
+    // exit by default) brings it back even when the kill succeeds. `selfInside`
+    // means this CLI is part of that service (the upgrade assistant): stop the
+    // tree then, never the service itself.
+    const service = findService(pid);
+    if (service && !service.selfInside) {
+      let outcome;
+      try {
+        outcome = await stopService(service.name, { wait, timeoutMs });
+      } catch (serviceError) {
+        error(`Could not stop the Windows service "${service.name}" that runs pi-web (pid ${pid}): ${serviceError.message}`);
+        return 1;
+      }
+      if (!outcome.ok) {
+        error(outcome.reason === "denied"
+          ? `Could not stop pi-web (pid ${pid}): the Windows service "${service.name}" needs administrator rights.\n`
+            + `Run this command from an elevated prompt ("Run as administrator"), or stop the service yourself:\n`
+            + `  sc stop ${service.name}`
+          : `The Windows service "${service.name}" that runs pi-web (pid ${pid}) is still ${windowsService.serviceStateName(outcome.state)} after ${timeoutMs / 1000} s.`);
+        return 1;
+      }
+      log(`Stopped pi-web on ${record.url} (pid ${pid}, Windows service "${service.name}").`);
+      return 0;
+    }
+  }
   try {
     // The launcher forwards SIGTERM to Next.js and exits after it. Windows has
     // no SIGTERM: process.kill() would end the launcher alone and leave Next.js
@@ -48,6 +76,7 @@ async function stopServer(record, {
   } catch (killError) {
     if (killError.code !== "ESRCH") {
       error(`Could not stop pi-web (pid ${pid}): ${killError.message}`);
+      if (platform === "win32" && killError.code === "EACCES") error(WINDOWS_ELEVATION_HINT);
       return 1;
     }
   }
