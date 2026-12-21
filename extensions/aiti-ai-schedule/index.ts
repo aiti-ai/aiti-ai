@@ -269,7 +269,9 @@ export default {
         "ed.validateFail": "校验失败",
         "ed.fixSuffix": "（保存前请修正）",
 
-        "run.title": "运行历史",
+        "run.title": "记录",
+        "run.onlySessions": "仅看会话",
+        "run.empty": "暂无记录",
         "run.filter": "任务",
         "run.filterAll": "全部任务",
         "run.th.time": "时间",
@@ -511,7 +513,9 @@ export default {
         "ed.validateFail": "Validation failed",
         "ed.fixSuffix": " (fix before saving)",
 
-        "run.title": "Run history",
+        "run.title": "Records",
+        "run.onlySessions": "Sessions only",
+        "run.empty": "No records yet",
         "run.filter": "Task",
         "run.filterAll": "All tasks",
         "run.th.time": "Time",
