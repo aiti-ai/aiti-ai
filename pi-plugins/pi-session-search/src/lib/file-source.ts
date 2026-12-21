@@ -18,6 +18,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cwdMatchesPrefix } from "./cwd-prefix.ts";
 
 const MAX_LIST = 4000; // hard cap on files visited per scan (bounded scans)
 
@@ -172,7 +173,7 @@ export async function searchFiles(
       || refFilter.some((r) => f.id.startsWith(r))); // uuid prefixes
     if (!files.length) return [];
   }
-  if (cwdFilter) files = files.filter((f) => f.cwd.startsWith(cwdFilter));
+  if (cwdFilter) files = files.filter((f) => cwdMatchesPrefix(f.cwd, cwdFilter));
 
   const hits: SearchHitFile[] = [];
   for (const f of files) {

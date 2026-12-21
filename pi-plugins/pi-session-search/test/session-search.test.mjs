@@ -436,3 +436,16 @@ test("tools: kill-switch 在场 → registerTool 让位（slash 命令保留）"
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("cwd-prefix: Windows separator forms and case fold, POSIX stays literal", async () => {
+  const { cwdMatchesPrefix, cwdPrefixForms } = await import("../src/lib/cwd-prefix.ts");
+  // The stored cwd is OS-native, the caller may type the other separator form.
+  assert.equal(cwdMatchesPrefix("D:\\work\\proj\\sub", "D:/work/proj"), true);
+  assert.equal(cwdMatchesPrefix("D:/work/proj/sub", "D:\\work\\proj"), true);
+  assert.equal(cwdMatchesPrefix("D:\\Work\\Proj", "d:/work/proj"), process.platform === "win32");
+  assert.equal(cwdMatchesPrefix("/home/u/proj/sub", "/home/u/proj"), true);
+  assert.equal(cwdMatchesPrefix("/home/u/proj/sub", "/home/u/other"), false);
+  // SQL LIKE candidate forms: every separator spelling of the prefix.
+  const forms = cwdPrefixForms("D:/work/proj");
+  assert.ok(forms.includes("D:/work/proj") && forms.includes("D:\\work\\proj"));
+});

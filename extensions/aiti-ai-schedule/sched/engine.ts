@@ -37,6 +37,19 @@ function envOn(): boolean {
   const v = process.env.AITI_AI_SCHEDULE_ENABLED;
   return v !== undefined && /^(1|true|yes|on)$/i.test(String(v));
 }
+
+/** Whether `child` is `parent` itself or lies under it (segment boundary). Separators
+ *  collapse and case folds only on Windows: plan cwd is user text while session cwd is
+ *  OS-native, so a raw startsWith misses mixed forms and matches sibling prefixes. */
+function pathWithin(parent: string, child: string): boolean {
+  const norm = (p: string) => {
+    let s = String(p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+    if (process.platform === "win32") s = s.toLowerCase();
+    return s;
+  };
+  const a = norm(parent), b = norm(child);
+  return !!a && !!b && (b === a || b.startsWith(a + "/"));
+}
 function graceSec(): number {
   const v = Number(process.env.AITI_AI_SCHEDULE_CATCHUP_GRACE_SEC);
   return Number.isFinite(v) && v > 0 ? v : 300;
@@ -804,7 +817,7 @@ export class Engine {
   private pickLiveSession(cwd?: string): { sessionId: string; steer: (t: string) => Promise<void> } | null {
     let best: { sessionId: string; steer: any; startedAt: number } | null = null;
     for (const [sid, info] of this.liveSessions) {
-      if (cwd && !info.cwd.startsWith(cwd)) continue;
+      if (cwd && !pathWithin(cwd, info.cwd)) continue;
       if (!best || info.startedAt > best.startedAt) best = { sessionId: sid, steer: info.steer, startedAt: info.startedAt };
     }
     return best;

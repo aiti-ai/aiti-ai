@@ -17,6 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cwdPrefixForms } from "./cwd-prefix.ts";
 
 export interface DbHandle {
   path: string;
@@ -155,8 +156,10 @@ export function searchSessionsDb(db: DbHandle, q: string, opts: SearchOpts = {})
     params.push(roleFilter);
   }
   if (cwdFilter) {
-    conds.push("s.cwd LIKE ? ESCAPE '\\'");
-    params.push(cwdFilter.replace(/[\\%_]/g, (c) => "\\" + c) + "%");
+    // Stored cwd is OS-native; the caller may have typed the other separator form.
+    const forms = cwdPrefixForms(cwdFilter);
+    conds.push("(" + forms.map(() => "s.cwd LIKE ? ESCAPE '\\'").join(" OR ") + ")");
+    for (const f of forms) params.push(f.replace(/[\\%_]/g, (c) => "\\" + c) + "%");
   }
   const where = conds.length ? "AND " + conds.join(" AND ") : "";
 
@@ -192,8 +195,9 @@ export function searchSessionsDb(db: DbHandle, q: string, opts: SearchOpts = {})
       likeParams.push(roleFilter);
     }
     if (cwdFilter) {
-      likeConds.push("s.cwd LIKE ? ESCAPE '\\'");
-      likeParams.push(cwdFilter.replace(/[\\%_]/g, (c) => "\\" + c) + "%");
+      const forms = cwdPrefixForms(cwdFilter);
+      likeConds.push("(" + forms.map(() => "s.cwd LIKE ? ESCAPE '\\'").join(" OR ") + ")");
+      for (const f of forms) likeParams.push(f.replace(/[\\%_]/g, (c) => "\\" + c) + "%");
     }
     const agentJoin = agents.length ? `AND s.agent IN (${agents.map(() => "?").join(",")})` : "";
     if (agents.length) likeParams.push(...agents);

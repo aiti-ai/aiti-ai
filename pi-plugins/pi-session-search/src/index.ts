@@ -35,6 +35,7 @@ import {
   listSessionFiles, readCurrentEntries, readSessionFile, searchCurrent, searchFiles, sessionsRoot,
 } from "./lib/file-source.ts";
 import { enrichLines, killswitchBlocksRegistration, resolveDataDir } from "./lib/enrich.ts";
+import { cwdMatchesPrefix } from "./lib/cwd-prefix.ts";
 
 const SEARCH_DESCRIPTION =
   "Search past conversation history across all agents on this machine (pi, claude, codex, opencode, zcode, kimi, gemini, cursor, ...) by keyword. " +
@@ -191,7 +192,7 @@ export default function sessionSearchExtension(pi: any) {
       // scope="current": search the live session manager (freshest, includes compacted-away entries)
       if (scoped.ids?.length === 1 && scoped.ids[0] === "current") {
         const hits = searchCurrent(ctx, String(params.q), { role: params.role, limit: params.limit });
-        const filtered = hits.filter((h) => !cwdPrefix || h.cwd.startsWith(cwdPrefix));
+        const filtered = hits.filter((h) => !cwdPrefix || cwdMatchesPrefix(h.cwd, cwdPrefix));
         if (!filtered.length) {
           return { content: [{ type: "text", text: `no message in the current session matched "${params.q}"（live entries, includes everything compacted away）` }] } as never;
         }

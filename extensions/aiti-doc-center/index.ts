@@ -1315,7 +1315,9 @@ const ext = {
           try {
             for (const item of (s.sessions() as any[]) ?? []) {
               for (const st of (s.sessionStores(item.sid) as any[]) ?? []) {
-                const root = typeof st?.root === "string" ? st.root.replace(/\/+$/, "") : "";
+                // Same normalization as every other store-root path in this file: trace
+                // store roots are OS-native on Windows while cfg.roots are "/"-form.
+                const root = normalizeRoots([String(st?.root ?? "")])[0] ?? "";
                 if (!root) continue;
                 if (!cfg.roots.some((r: string) => root.startsWith(r + "/"))) continue; // 只收扫描根之下
                 const e = list.get(root) ?? { path: root, docs: 0, tracked: false };
