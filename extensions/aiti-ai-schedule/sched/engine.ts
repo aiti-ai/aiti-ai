@@ -501,6 +501,8 @@ export class Engine {
         todayCount: e.kind === "ai" ? ((this.store.state as any)[DAILY_KEY]?.counts?.[e.key] || 0) : undefined,
         notify: e.kind === "ai" ? e.plan!.notify : undefined,
         memory: e.kind === "ai" ? (e.plan!.memory ?? "") : undefined,
+        // Attachments never ride the list payload; the count lets the copy form warn instead of silently dropping them.
+        attachmentCount: e.kind === "ai" ? (e.plan!.images?.length || 0) + (e.plan!.files?.length || 0) : undefined,
         selfEvolve: e.kind === "ai" ? e.plan!.selfEvolve !== false : undefined,
         lastSelfEditAt: e.kind === "ai" ? e.plan!.lastSelfEditAt : undefined,
         lastSelfEditNote: e.kind === "ai" ? e.plan!.lastSelfEditNote : undefined,

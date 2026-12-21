@@ -49,6 +49,15 @@ const ICONS: Record<string, string[]> = {
   play: ["M8 5v14l11-7z"],
   pause: ["M9 4v16", "M15 4v16"],
   chat: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
+  bolt: ["M13 2 3 14h7l-1 8 10-12h-7l1-8z"],
+  globe: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M3 12h18", "M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"],
+  mail: ["M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "m22 6-10 7L2 6"],
+  note: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
+  pencil: ["M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"],
+  folder: ["M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"],
+  alert: ["M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "M12 9v4", "M12 17h.01"],
+  chevronDown: ["m6 9 6 6 6-6"],
+  chevronRight: ["m9 18 6-6-6-6"],
 };
 function Ic({ size, paths }: { size: number; paths: string[] }) {
   return (
@@ -56,6 +65,14 @@ function Ic({ size, paths }: { size: number; paths: string[] }) {
       strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       {paths.map((d, i) => <path key={i} d={d} />)}
     </svg>
+  );
+}
+/** One muted meta item: line icon + text, aligned on a single row. */
+function MetaItem({ icon, title, children }: { icon?: string[]; title?: string; children?: any }) {
+  return (
+    <span title={title} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+      {icon && <Ic size={12} paths={icon} />}{children}
+    </span>
   );
 }
 
@@ -81,14 +98,14 @@ function relTime(ts?: number | null): string {
   return t("time.ago", { v: Math.round(diff / 86400e3) + "d" });
 }
 function statusBadge(task: any): [string, string] {
-  if (task.running) return [t("st.running"), "#3b82f6"];
+  if (task.running) return [t("st.running"), "var(--accent, #3b82f6)"];
   if (!task.triggerEnabled && task.enabled) return [t("st.pendingOff"), "var(--warn, #f59e0b)"];
   if (!task.enabled) {
     if (task.autoApprove === false) return [t("st.pendingApproval"), "var(--warn, #f59e0b)"];
     // Finished one-shots / maxRuns-exhausted plans are "processed", not "disabled"
-    if (task.done) return [t("st.done"), "#8a8a8a"];
+    if (task.done) return [t("st.done"), "var(--text-muted)"];
     // AI plans are paused by the user (or auto-paused after failures); hook tasks come disabled from their extension
-    return task.kind === "ai" ? [t("st.paused"), "#8a8a8a"] : [t("st.disabled"), "#8a8a8a"];
+    return task.kind === "ai" ? [t("st.paused"), "var(--text-muted)"] : [t("st.disabled"), "var(--text-muted)"];
   }
   return [t("st.enabled"), "var(--ok, #10b981)"];
 }
@@ -98,13 +115,22 @@ function isActionable(task: any): boolean {
   return task.enabled === true || (task.kind === "ai" && task.autoApprove === false && task.enabled === false);
 }
 function scheduleHuman(t: any): string { return Array.isArray(t.schedule) ? t.schedule.join(" · ") : String(t.schedule); }
+/** A copied one-shot whose time has passed cannot be saved as-is: the copy form starts with an empty schedule. */
+function onceScheduleExpired(task: any): boolean {
+  const raw = Array.isArray(task?.rawSchedule) ? task.rawSchedule[0] : task?.rawSchedule;
+  const isOnce = (raw && typeof raw === "object" && raw.type === "once")
+    || (typeof raw === "string" && (/^\+\s*\d+\s*[smhd]$/i.test(raw.trim()) || /^\d{4}-\d{2}-\d{2}/.test(raw.trim())));
+  if (!isOnce) return false;
+  return task?.done === true || task?.nextRunAt === Number.MAX_SAFE_INTEGER
+    || (typeof task?.nextRunAt === "number" && task.nextRunAt < Date.now());
+}
 /** Open a session in the host SPA (AppShell listens on this event). Standalone bridge = no channel, ignore. */
 function openSessionById(id: string) {
   try { window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id } })); } catch { /* non-DOM env */ }
 }
 const btnStyle = (bg: string, color: string): React.CSSProperties => ({
-  padding: "2px 10px", borderRadius: 6, fontSize: 11.5, cursor: "pointer",
-  background: bg, border: "1px solid var(--border)", color,
+  padding: "4px 10px", borderRadius: 8, fontSize: 11.5, cursor: "pointer", lineHeight: 1.3,
+  background: bg, border: "1px solid var(--border)", color, fontFamily: "inherit",
 });
 // 头部按钮：icon 与文字必须水平并列——显式 inline-flex + 不换行 + 不被 flex 压缩
 const headBtn = (bg: string, color: string): React.CSSProperties => ({
@@ -219,7 +245,7 @@ function TimezonePicker({ value, onChange }: { value: string; onChange: (tz: str
         onKeyDown={(e) => { if (e.key === "Enter") setOpen(!open); }}
         style={{ ...inputStyle, cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}>
         <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{curLabel}</span>
-        <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
+        <span style={{ color: "var(--text-muted)", flexShrink: 0, display: "inline-flex" }}><Ic size={12} paths={open ? ICONS.chevronDown : ICONS.chevronRight} /></span>
       </div>
       {open && rect && (
         <div ref={panelRef} style={{ position: "fixed", zIndex: 2147483300,
@@ -572,7 +598,7 @@ function ModelPicker({ value, onChange, cwd }: { value: string; onChange: (v: st
         </span>
         {value && (
           <span title={t("mp.clearTip")} onClick={(e) => { e.stopPropagation(); onChange(""); }}
-            style={{ color: "var(--text-muted)", flexShrink: 0, cursor: "pointer", fontSize: 11, lineHeight: 1 }}>✕</span>
+            style={{ color: "var(--text-muted)", flexShrink: 0, cursor: "pointer", fontSize: 11, lineHeight: 1, display: "inline-flex" }}><Ic size={11} paths={ICONS.x} /></span>
         )}
         <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
       </div>
@@ -845,8 +871,12 @@ function CcChannelPicker({ anchor, onPick, onClose }: {
 
 // ---------- 编辑表单（新建/编辑共用；initial 来自列表条目或预填） ----------
 function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (saved: boolean) => void; onOpenHistory?: () => void }) {
+  // __copy = prefill from an existing task but POST a new plan (no id, no history tabs).
+  const isCopy = initial?.__copy === true;
+  const isEdit = !isCopy && !!initial?.id && initial?.kind === "ai";
+  const expiredOnce = isCopy && onceScheduleExpired(initial);
   const [name, setName] = useState<string>(initial?.name || "");
-  const [sched, setSched] = useState<string>(scheduleToText(initial?.rawSchedule ?? ""));
+  const [sched, setSched] = useState<string>(expiredOnce ? "" : scheduleToText(initial?.rawSchedule ?? ""));
   const [schedErr, setSchedErr] = useState<string>("");
   const schedTimer = useRef<any>(null);
   // 失焦即时校验：本地逐行给即时反馈（含行号），本地全过再调服务端权威兜底（防抖）
@@ -909,14 +939,14 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
   const [records, setRecords] = useState<any[] | null>(null);
   const [edits, setEdits] = useState<any[] | null>(null);
   useEffect(() => {
-    if (!initial?.id || initial?.kind !== "ai") return;
+    if (!initial?.id || initial?.kind !== "ai" || initial?.__copy) return;
     let alive = true;
     fetch(API("/runs?targetId=" + encodeURIComponent("plan:" + initial.id) + "&limit=20"))
       .then((r) => r.json()).then((d) => { if (alive) setRecords(d.runs || []); }).catch(() => { if (alive) setRecords([]); });
     fetch(API("/plans/" + encodeURIComponent(initial.id) + "/history?limit=10"))
       .then((r) => r.json()).then((d) => { if (alive) setEdits(d.entries || []); }).catch(() => { if (alive) setEdits([]); });
     return () => { alive = false; };
-  }, [initial?.id, initial?.kind]);
+  }, [initial?.id, initial?.kind, initial?.__copy]);
 
   // ---- 引用插入（光标处；插入后补一个空格）----
   function insertAtCursor(text: string) {
@@ -975,6 +1005,14 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
       // 多调度：每行一个，非空行 → 数组；单行 → 字符串（向后兼容存储形态）
       const schedLines = sched.split("\n").map((x) => x.trim()).filter(Boolean);
       const body: any = { name, schedule: schedLines.length === 1 ? schedLines[0] : schedLines, prompt, mode, notify, memory, selfEvolve };
+      // A copy is a new plan: carry the fields this form does not expose, otherwise the
+      // POST defaults would silently drop them. Runtime state (runs, last status) is never copied.
+      if (isCopy) {
+        if (initial.backend) body.backend = initial.backend;
+        if (typeof initial.detach === "boolean") body.detach = initial.detach;
+        if (initial.fireAndForget === true) body.fireAndForget = true;
+        if (initial.autoApprove === true) body.autoApprove = true;
+      }
       // Event trigger: none = clear (null); other types carry whitelisted fields (token generated/kept server-side)
       const cool = trigCooldown.trim() !== "" && Number(trigCooldown) >= 0 ? { cooldownSec: Number(trigCooldown) } : {};
       body.trigger = trigType === "none" ? null
@@ -994,7 +1032,6 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
       body.cc = ccSessionKey && ccProject ? { project: ccProject, sessionKey: ccSessionKey } : null;
       body.mailTo = mailTo.trim() || null;
       if (body.cc || body.mailTo) body.sendOn = sendOn;
-      const isEdit = initial?.id && initial?.kind === "ai";
       const r = await fetch(API("/plans" + (isEdit ? "/" + initial.id : "")), {
         method: isEdit ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
@@ -1017,7 +1054,7 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
   const gridStyle: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "10px 14px" };
   const section = (title: string, children: any) => (
     <div>
-      <div style={{ fontSize: 12, fontWeight: 700, margin: "0 0 6px" }}>{title}</div>
+      <div style={{ fontSize: 12, fontWeight: 600, margin: "0 0 8px" }}>{title}</div>
       {children}
     </div>
   );
@@ -1037,10 +1074,10 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
       }}>
       {/* Title bar = aiti-float drag handle; ✕ is the last interactive element (the maximize
           button is injected right before it by aiti-float). */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", borderBottom: "1px solid var(--border,#e0e0e0)", background: "var(--bg-subtle,#f5f5f5)", flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", borderBottom: "1px solid var(--border,#e0e0e0)", background: "var(--bg-subtle,#f5f5f5)", flexShrink: 0 }}>
         <Ic size={14} paths={ICONS.clock} />
-        <span style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {initial?.id ? t("ed.edit", { name: initial.name }) : t("ed.new")}
+        <span style={{ fontSize: 13.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {isCopy ? t("ed.copyTitle", { name: initial.name }) : initial?.id ? t("ed.edit", { name: initial.name }) : t("ed.new")}
         </span>
         <span style={{ flex: 1 }} />
         <button type="button" onClick={() => onDone(false)} aria-label={t("ui.close")} title={t("ui.close")}
@@ -1049,11 +1086,11 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
         </button>
       </div>
 
-      {initial?.id && initial?.kind === "ai" && (
+      {isEdit && (
         <div style={{ display: "flex", gap: 4, padding: "6px 14px 0", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
           {([["form", t("ed.tab.form")], ["runs", t("ed.records")], ["edits", t("ed.edits")]] as [("form" | "runs" | "edits"), string][]).map(([v, label]) => (
             <button key={v} onClick={() => setTab(v)} aria-pressed={tab === v}
-              style={{ padding: "4px 12px", border: "none", borderBottom: tab === v ? "2px solid #3b82f6" : "2px solid transparent", background: "transparent", cursor: "pointer", fontSize: 12, fontFamily: "inherit", color: tab === v ? "var(--text)" : "var(--text-muted)", fontWeight: tab === v ? 600 : 400 }}>
+              style={{ padding: "4px 12px", border: "none", borderBottom: tab === v ? "2px solid var(--accent, #3b82f6)" : "2px solid transparent", background: "transparent", cursor: "pointer", fontSize: 12, fontFamily: "inherit", color: tab === v ? "var(--text)" : "var(--text-muted)", fontWeight: tab === v ? 600 : 400 }}>
               {label}{v === "runs" && records ? ` ${records.length}` : v === "edits" && edits ? ` ${edits.length}` : ""}
             </button>
           ))}
@@ -1061,6 +1098,12 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
       )}
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 16px", display: "flex", flexDirection: "column", gap: 14 }}>
+        {isCopy && (expiredOnce || (initial?.attachmentCount || 0) > 0) && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "var(--text-muted)" }}>
+            {expiredOnce && <span>{t("ed.copyExpiredHint")}</span>}
+            {(initial?.attachmentCount || 0) > 0 && <span>{t("ed.copyAttachHint")}</span>}
+          </div>
+        )}
         <div style={{ display: tab === "form" ? "flex" : "none", flexDirection: "column", gap: 14, minHeight: 0 }}>
         {section(t("ed.sec.basic"), (
           <div style={gridStyle}>
@@ -1075,7 +1118,7 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
                   placeholder={t("sh.placeholder")}
                   title={t("sh.textareaTitle")}
                   style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit", ...(schedErr ? { borderColor: "var(--danger, #ef4444)" } : {}) }} />
-                {schedErr && <div style={{ fontSize: 11, color: "var(--danger, #ef4444)", lineHeight: 1.4 }}>⚠ {schedErr}</div>}
+                {schedErr && <div style={{ fontSize: 11, color: "var(--danger, #ef4444)", lineHeight: 1.4 }}><Ic size={11} paths={ICONS.alert} /> {schedErr}</div>}
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                   {[[t("ed.chip.5m"), "*/5 * * * *"], [t("ed.chip.hourly"), "0 * * * *"], [t("ed.chip.daily9"), "0 9 * * *"], [t("ed.chip.weekday18"), "0 18 * * 1-5"], [t("ed.chip.30m"), "30m"], [t("ed.chip.once1h"), "+1h"]].map(([label, val]) => (
                     <button key={val} style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => { setSched(val); setSchedErr(""); }}>{label}</button>
@@ -1112,7 +1155,7 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
                       placeholder={t("ed.trig.cooldownPh")} style={inputStyle} />
                   </>
                 )}
-                {trigType === "webhook" && (initial?.id && initial?.trigger?.type === "webhook" && initial?.trigger?.token ? (
+                {trigType === "webhook" && (isEdit && initial?.trigger?.type === "webhook" && initial?.trigger?.token ? (
                   <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                     <input readOnly value={(() => {
                       try { return location.origin + apiUrl(API("/webhook/" + initial.id)) + "?token=" + initial.trigger.token; }
@@ -1204,9 +1247,9 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
                   {ccSessionKey && (
                     <span role="button" title={t("ed.clear")}
                       onClick={(e) => { e.stopPropagation(); setCcProject(""); setCcSessionKey(""); setCcLabel(""); }}
-                      style={{ color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}>✕</span>
+                      style={{ color: "var(--text-muted)", cursor: "pointer", flexShrink: 0, display: "inline-flex" }}><Ic size={11} paths={ICONS.x} /></span>
                   )}
-                  <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>{ccOpen ? "▾" : "▸"}</span>
+                  <span style={{ color: "var(--text-muted)", flexShrink: 0, display: "inline-flex" }}><Ic size={12} paths={ccOpen ? ICONS.chevronDown : ICONS.chevronRight} /></span>
                 </div>
                 {ccOpen && (
                   <CcChannelPicker anchor={ccBtnRef} onClose={() => setCcOpen(false)}
@@ -1219,7 +1262,7 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
             {(ccSessionKey || mailTo.trim()) && row(t("ed.sendOn"), (
               <div style={{ display: "flex", gap: 6 }}>
                 {[["all", t("ed.sendOn.all")], ["ok", t("ed.sendOn.ok")], ["error", t("ed.sendOn.error")]].map(([v, label]) => (
-                  <button key={v} style={btnStyle(sendOn === v ? "rgba(59,130,246,.15)" : "var(--bg-hover)", sendOn === v ? "#60a5fa" : "var(--text-muted)")}
+                  <button key={v} style={btnStyle(sendOn === v ? "color-mix(in srgb, var(--accent, #3b82f6) 15%, transparent)" : "var(--bg-hover)", sendOn === v ? "var(--accent, #3b82f6)" : "var(--text-muted)")}
                     onClick={() => setSendOn(v)}>{label}</button>
                 ))}
               </div>
@@ -1258,7 +1301,7 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.error || r.text || ""}>{r.error || r.text || ""}</span>
                       {r.sessionId && (
                         <button onClick={() => openSessionById(r.sessionId)} title={t("ses.open")}
-                          style={{ background: "none", border: "none", cursor: "pointer", padding: 0, fontSize: 11, flexShrink: 0 }}>💬</button>
+                          style={{ background: "none", border: "none", cursor: "pointer", padding: 0, color: "var(--text-muted)", display: "inline-flex", flexShrink: 0 }}><Ic size={12} paths={ICONS.chat} /></button>
                       )}
                     </div>
                   ))}
@@ -1287,11 +1330,11 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
         )}
       </div>
 
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", padding: "9px 14px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", padding: "12px 16px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
         <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => onDone(false)}>{t("ui.cancel")}</button>
         <button disabled={!canSave}
-          style={{ ...btnStyle("#3b82f6", "#fff"), opacity: canSave ? 1 : 0.5 }}
-          onClick={save}>{busy ? t("ui.saving") : t("ui.save")}</button>
+          style={{ ...btnStyle("var(--accent, #3b82f6)", "var(--accent-contrast, #fff)"), borderColor: "transparent", opacity: canSave ? 1 : 0.5 }}
+          onClick={save}>{busy ? t("ui.saving") : isCopy ? t("ed.copySave") : t("ui.save")}</button>
       </div>
     </div>
   );
@@ -1319,7 +1362,7 @@ function RunsPanel({ initialTaskKey = "", onClose }: { initialTaskKey?: string; 
           {tasks.map((x) => <option key={x.key} value={x.key}>{taskDisplayName(x.key, x.name)}</option>)}
         </select>
         <button onClick={onClose} aria-label={t("ui.close")} title={t("ui.close")}
-          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "2px 6px", flexShrink: 0 }}>✕</button>
+          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "2px 6px", flexShrink: 0, display: "inline-flex" }}><Ic size={13} paths={ICONS.x} /></button>
       </div>
       {runs === null ? <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("ui.loading")}</div> : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
@@ -1343,10 +1386,10 @@ function RunsPanel({ initialTaskKey = "", onClose }: { initialTaskKey?: string; 
                   <td style={tdStyle}>{r.ms != null ? r.ms + "ms" : ""}</td>
                   <td style={{ ...tdStyle, maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                     title={r.error || r.text || ""}>
-                    {r.error ? "⚠ " + r.error : (r.text || "")}
+                    {r.error ? <><Ic size={11} paths={ICONS.alert} /> {r.error}</> : (r.text || "")}
                     {r.sessionId && (
                       <button onClick={() => openSessionById(r.sessionId)} title={t("ses.open")}
-                        style={{ background: "none", border: "none", cursor: "pointer", padding: "0 2px", marginLeft: 4, fontSize: 11.5 }}>💬</button>
+                        style={{ background: "none", border: "none", cursor: "pointer", padding: "0 2px", marginLeft: 4, display: "inline-flex", color: "var(--text-muted)" }}><Ic size={12} paths={ICONS.chat} /></button>
                     )}
                     {r.ccSent && (
                       <span style={{ color: ccOk ? "var(--ok, #10b981)" : "var(--danger, #ef4444)", marginLeft: 6 }}
@@ -1381,7 +1424,7 @@ function SessionsPanel({ taskKey, onClose }: { taskKey?: string; onClose: () => 
         <span style={{ fontSize: 12, fontWeight: 600 }}>{t("ses.title")}</span>
         <span style={{ flex: 1 }} />
         <button onClick={onClose} aria-label={t("ui.close")} title={t("ui.close")}
-          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 13, lineHeight: 1, padding: "0 4px" }}>✕</button>
+          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 13, lineHeight: 1, padding: "0 4px", display: "inline-flex" }}><Ic size={13} paths={ICONS.x} /></button>
       </div>
       {sessions === null && <div style={{ color: "var(--text-muted)", fontSize: 12 }}>{t("ui.loading")}</div>}
       {sessions !== null && sessions.length === 0 && <div style={{ padding: "8px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 12.5 }}>{t("ses.empty")}</div>}
@@ -1394,7 +1437,7 @@ function SessionsPanel({ taskKey, onClose }: { taskKey?: string; onClose: () => 
               <span style={{ whiteSpace: "nowrap" }}>{s.status || ""}</span>
               <button onClick={() => openSessionById(s.sessionId)} title={t("ses.open") + " · " + s.sessionId}
                 style={{ ...btnStyle("var(--bg-hover)", "var(--text)"), fontFamily: "monospace", flex: "1 1 auto", minWidth: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                💬 {String(s.sessionId).slice(0, 8)}…
+                <Ic size={11} paths={ICONS.chat} /> {String(s.sessionId).slice(0, 8)}…
               </button>
             </div>
           ))}
@@ -1547,7 +1590,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
         <button style={headBtn("transparent", "var(--text-muted)")} onClick={() => { setRunsTaskKey(""); setShowRuns(true); }} title={t("run.title")}>
           <Ic size={13} paths={ICONS.history} /> {t("dlg.history")}
         </button>
-        <button style={{ ...headBtn("#3b82f6", "#fff") }} onClick={() => setEditing(null)} title={t("ed.new")}>
+        <button style={{ ...headBtn("var(--accent, #3b82f6)", "var(--accent-contrast, #fff)") }} onClick={() => setEditing(null)} title={t("ed.new")}>
           <Ic size={12} paths={ICONS.plus} /> {t("ed.new")}
         </button>
         {!embedded && (
@@ -1579,14 +1622,14 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
           return (
             <>
               {/* Active / paused / processed switch (active only by default) */}
-              <div style={{ display: "flex", gap: 4, padding: 3, borderRadius: 8, background: "var(--bg-subtle, #f5f5f5)", alignSelf: "flex-start", marginBottom: 8 }}>
+              <div style={{ display: "flex", gap: 4, padding: 3, borderRadius: 10, background: "var(--bg-subtle, #f5f5f5)", alignSelf: "flex-start", marginBottom: 8 }}>
                 {tabs.map(([v, label, n]) => (
                   <button key={v} onClick={() => setTaskView(v)} aria-pressed={taskView === v}
-                    style={{ padding: "3px 12px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontFamily: "inherit",
+                    style={{ padding: "5px 12px", borderRadius: 7, border: "none", cursor: "pointer", fontSize: 12, fontFamily: "inherit",
                       background: taskView === v ? "var(--bg, #fff)" : "transparent",
                       color: taskView === v ? "var(--text, #1a1a1a)" : "var(--text-muted)",
                       fontWeight: taskView === v ? 600 : 400,
-                      boxShadow: taskView === v ? "0 1px 3px rgba(0,0,0,.12)" : "none" }}>
+                      boxShadow: taskView === v ? "0 0 0 1px var(--border)" : "none" }}>
                     {label} {n}
                   </button>
                 ))}
@@ -1596,54 +1639,58 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                   {taskView === "done" ? t("dlg.emptyDone") : taskView === "paused" ? t("dlg.emptyPaused") : t("dlg.emptyActive")}
                 </div>
               )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {shown.map((task) => {
               const [badgeText, badgeColor] = statusBadge(task);
               const isAi = task.kind === "ai";
               return (
-                <div key={task.key} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 14px", opacity: task.enabled ? 1 : 0.55 }}>
+                <div key={task.key} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "12px 16px", opacity: task.enabled ? 1 : 0.55 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                     <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-                      <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 5, background: isAi ? "rgba(59,130,246,.15)" : "rgba(122,122,122,.15)", color: isAi ? "#60a5fa" : "var(--text-muted)" }}>
+                      <span style={{ fontSize: 10, padding: "0 5px", borderRadius: 5, border: "1px solid var(--border)", color: "var(--text-muted)", lineHeight: "16px" }}>
                         {isAi ? t("dlg.badge.ai") : t("dlg.badge.ext")}
                       </span>
-                      <strong style={{ fontSize: 13.5 }}>{taskDisplayName(task.key, task.name)}</strong>
-                      <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 5, background: badgeColor + "22", color: badgeColor }}>{badgeText}</span>
+                      <strong style={{ fontSize: 13.5, fontWeight: 600 }}>{taskDisplayName(task.key, task.name)}</strong>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-muted)" }}>
+                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: badgeColor, flexShrink: 0 }} />
+                        {badgeText}
+                      </span>
                     </div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                       {isAi && task.autoApprove === false && task.enabled === false && (
                         <button style={btnStyle("color-mix(in srgb, var(--ok, #10b981) 15%, transparent)", "var(--ok, #10b981)")} onClick={() => act("/plans/" + task.id + "/approve")} title={t("dlg.approveTip")}>{t("dlg.approve")}</button>
                       )}
-                      <button style={btnStyle("var(--bg-hover)", "var(--text)")}
+                      <button style={{ ...btnStyle("var(--accent, #3b82f6)", "var(--accent-contrast, #fff)"), display: "inline-flex", alignItems: "center", gap: 4, borderColor: "transparent" }}
                         onClick={() => act(isAi ? "/plans/" + task.id + "/run" : "/schedules/" + encodeURIComponent(task.id) + "/run")}
-                        disabled={task.running}>{task.running ? "…" : t("dlg.run")}</button>
+                        disabled={task.running}>{task.running ? "…" : <><Ic size={11} paths={ICONS.play} /> {t("dlg.run")}</>}</button>
                       {/* no pause/enable on processed tasks: an exhausted plan has no future slot to resume */}
                       {isAi && !task.done && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
                       {isAi && task.lastRunAt && <button style={sessionsFor === task.key ? btnStyle("var(--bg-hover)", "var(--text)") : btnStyle("transparent", "var(--text-muted)")} onClick={() => setSessionsFor((cur) => (cur === task.key ? null : task.key))}>{t("dlg.sessions")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => { setRunsTaskKey(task.key); setShowRuns(true); }}>{t("run.title")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing(task)}>{t("dlg.edit")}</button>}
+                      {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing({ ...task, __copy: true })}>{t("dlg.copy")}</button>}
                       {isAi && <button style={btnStyle("transparent", "var(--danger, #ef4444)")} onClick={async () => { if (await uiConfirm({ message: t("dlg.delConfirm", { name: task.name }), danger: true })) act("/plans/" + task.id, "DELETE"); }}>{t("dlg.delete")}</button>}
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 14, marginTop: 6, fontSize: 11.5, color: "var(--text-muted)", flexWrap: "wrap" }}>
-                    <span>⏱ {scheduleHuman(task) || (task.trigger?.type ? t("dlg.trigOnly") : "—")}</span>
+                  <div style={{ display: "flex", gap: 12, marginTop: 8, fontSize: 11.5, color: "var(--text-muted)", flexWrap: "wrap", alignItems: "center" }}>
+                    <MetaItem icon={ICONS.clock}>{scheduleHuman(task) || (task.trigger?.type ? t("dlg.trigOnly") : "—")}</MetaItem>
                     {isAi && task.trigger?.type && (
-                      <span title={task.trigger.type === "fs-watch" ? (task.trigger.paths || []).join("\n") : task.trigger.type === "webhook" ? t("dlg.trigHookTip") : t("dlg.trigExitTip")}>
-                        ⚡ {t("dlg.trig." + task.trigger.type, { n: (task.trigger.paths || []).length })}
-                      </span>
+                      <MetaItem icon={ICONS.bolt} title={task.trigger.type === "fs-watch" ? (task.trigger.paths || []).join("\n") : task.trigger.type === "webhook" ? t("dlg.trigHookTip") : t("dlg.trigExitTip")}>
+                        {t("dlg.trig." + task.trigger.type, { n: (task.trigger.paths || []).length })}
+                      </MetaItem>
                     )}
                     <span>{t("dlg.next")} {!task.enabled ? "—" : fmtTime(task.nextRunAt)}</span>
                     <span>{t("dlg.last")} {task.lastRunAt ? fmtTime(task.lastRunAt) + " (" + relTime(task.lastRunAt) + ")" : t("dlg.never")}</span>
                     <span>{t("dlg.ranCount", { n: task.runCount || 0 })}{task.maxRuns ? "/" + task.maxRuns : ""}</span>
                     {isAi && task.dailyCap && <span title={t("dlg.dailyTip")}>{t("dlg.daily", { n: task.todayCount || 0, cap: task.dailyCap })}</span>}
-                    {isAi && task.timezone && <span title={t("dlg.tzTip")}>🌍 {task.timezone}</span>}
+                    {isAi && task.timezone && <MetaItem icon={ICONS.globe} title={t("dlg.tzTip")}>{task.timezone}</MetaItem>}
                     {isAi && <span>{t("dlg.mode", { m: task.mode })}</span>}
-                    {isAi && task.cc && <span title={t("dlg.ccTip", { p: task.cc.project + " · " + task.cc.sessionKey })}>💬</span>}
-                    {isAi && task.mailTo && <span title={t("dlg.mailTip", { m: task.mailTo })}>✉</span>}
-                    {isAi && task.memory && <span title={task.memory.slice(0, 300)}>🧠</span>}
-                    {isAi && task.lastSelfEditAt && <span title={t("dlg.selfEditTip", { note: task.lastSelfEditNote || "" })}>✎</span>}
+                    {isAi && task.cc && <MetaItem icon={ICONS.chat} title={t("dlg.ccTip", { p: task.cc.project + " · " + task.cc.sessionKey })} />}
+                    {isAi && task.mailTo && <MetaItem icon={ICONS.mail} title={t("dlg.mailTip", { m: task.mailTo })} />}
+                    {isAi && task.memory && <MetaItem icon={ICONS.note} title={task.memory.slice(0, 300)} />}
+                    {isAi && task.lastSelfEditAt && <MetaItem icon={ICONS.pencil} title={t("dlg.selfEditTip", { note: task.lastSelfEditNote || "" })} />}
                     {task.model && <span>{task.model}</span>}
-                    {task.cwd && <span title={task.cwd}>📂 {task.cwd.split("/").slice(-1)[0] || task.cwd}</span>}
+                    {task.cwd && <MetaItem icon={ICONS.folder} title={task.cwd}>{task.cwd.split("/").slice(-1)[0] || task.cwd}</MetaItem>}
                   </div>
                   {sessionsFor === task.key && <SessionsPanel taskKey={task.key} onClose={() => setSessionsFor(null)} />}
                 </div>

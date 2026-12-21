@@ -190,6 +190,10 @@ export default {
 
         "ed.edit": "编辑计划 · {name}",
         "ed.new": "新建计划",
+        "ed.copyTitle": "复制任务 · {name}",
+        "ed.copySave": "创建副本",
+        "ed.copyExpiredHint": "原任务已过期，请设置新的执行时间",
+        "ed.copyAttachHint": "附件不会随复制带上",
         "ed.tab.form": "设置",
         "ed.sec.basic": "基本",
         "ed.sec.content": "内容",
@@ -298,11 +302,12 @@ export default {
         "dlg.badge.ext": "扩展任务",
         "dlg.approveTip": "批准该 AI 创建的计划生效",
         "dlg.approve": "批准",
-        "dlg.run": "▶ 执行",
+        "dlg.run": "执行",
         "dlg.pause": "暂停",
         "dlg.enable": "启用",
         "dlg.sessions": "会话",
         "dlg.edit": "编辑",
+        "dlg.copy": "复制",
         "dlg.delete": "删除",
         "dlg.delConfirm": "删除计划「{name}」？",
         "dlg.next": "下次",
@@ -425,6 +430,10 @@ export default {
 
         "ed.edit": "Edit plan · {name}",
         "ed.new": "New plan",
+        "ed.copyTitle": "Copy task · {name}",
+        "ed.copySave": "Create copy",
+        "ed.copyExpiredHint": "The original one-shot has expired - set a new run time",
+        "ed.copyAttachHint": "Attachments are not carried over by a copy",
         "ed.tab.form": "Settings",
         "ed.sec.basic": "Basics",
         "ed.sec.content": "Content",
@@ -533,11 +542,12 @@ export default {
         "dlg.badge.ext": "Ext task",
         "dlg.approveTip": "Approve this AI-created plan",
         "dlg.approve": "Approve",
-        "dlg.run": "▶ Run",
+        "dlg.run": "Run",
         "dlg.pause": "Pause",
         "dlg.enable": "Enable",
         "dlg.sessions": "Sessions",
         "dlg.edit": "Edit",
+        "dlg.copy": "Copy",
         "dlg.delete": "Delete",
         "dlg.delConfirm": "Delete plan \"{name}\"?",
         "dlg.next": "Next",
@@ -787,7 +797,11 @@ export default {
           }
           const beforeSnap = planSnapshot(plan);
           const merged = { ...plan, ...b, id: plan.id };
-          const err = validatePlanInput(merged);
+          // Keeping an already-expired one-shot schedule is not an invalid edit: the plan
+          // is a manually runnable template. A changed schedule is still validated strictly.
+          const scheduleUntouched = !b || b.schedule === undefined
+            || (scheduleFingerprint(b.schedule) !== null && scheduleFingerprint(b.schedule) === scheduleFingerprint(plan.schedule));
+          const err = validatePlanInput(merged, { allowExpiredOnce: scheduleUntouched });
           if (err) return json({ ok: false, error: err }, 400);
           const putTrigger = sanitizeTrigger(merged); // merged without a trigger field = undefined (keep current); explicit null/none = clear
           // The schedule UI serializes anchored specs back to plain text; keep the stored
@@ -1060,13 +1074,15 @@ function scheduleFingerprint(raw: unknown): string | null {
  * 非法 cron（如 "99 99 ..."）要靠 nextRunAt 实算才能暴露。
  * 返回 null=通过，否则返回完整错误描述（含「schedule 」前缀）。
  */
-function validateSchedule(raw: unknown): string | null {
+function validateSchedule(raw: unknown, opts: { allowExpiredOnce?: boolean } = {}): string | null {
   const specs = parseSchedules(raw);
   if (!specs) return "schedule 无法解析：" + JSON.stringify(raw).slice(0, 80) + "（cron 示例 \"0 9 * * *\"；间隔 \"30m\"；一次性 \"+30m\"；多调度用数组/多行）";
   for (const spec of specs) {
     const next = nextRunAt(spec, Date.now());
     if (spec.type === "once") {
-      if (next === null) return "schedule once 时间已过期：" + new Date(spec.at).toISOString();
+      // An expired one-shot is a terminal state, not an invalid input: PUT may keep it
+      // while editing other fields (the plan stays manually runnable).
+      if (next === null && !opts.allowExpiredOnce) return "schedule once 时间已过期：" + new Date(spec.at).toISOString();
     } else if (next === null || !Number.isFinite(next)) {
       return "schedule 无法解析：" + JSON.stringify(raw).slice(0, 80) + "（无任何可触发的未来时点）";
     }
@@ -1074,7 +1090,7 @@ function validateSchedule(raw: unknown): string | null {
   return null;
 }
 
-function validatePlanInput(b: any): string | null {  if (!b || typeof b !== "object") return "请求体必须是 JSON 对象";
+function validatePlanInput(b: any, opts: { allowExpiredOnce?: boolean } = {}): string | null {  if (!b || typeof b !== "object") return "请求体必须是 JSON 对象";
   if (!b.name || !String(b.name).trim()) return "name 必填";
   const tErr = validateTriggerInput(b.trigger);
   if (tErr) return tErr;
@@ -1084,7 +1100,7 @@ function validatePlanInput(b: any): string | null {  if (!b || typeof b !== "obj
   if (schedEmpty && !sanitizeTrigger(b)) return "schedule 必填（cron 表达式 / 间隔 \"30m\" / 一次性 \"+30m\"），或配置事件触发 trigger；多调度用数组/多行";
   if (!b.prompt || !String(b.prompt).trim()) return "prompt 必填（目标+验收标准的完整提示词）";
   if (!schedEmpty) {
-    const sErr = validateSchedule(b.schedule);
+    const sErr = validateSchedule(b.schedule, opts);
     if (sErr) return sErr;
   }
   // timezone：IANA 名校验

@@ -359,6 +359,22 @@ test("端到端：执行写 self.json，/self 读改任务（API 路由）", asy
     const hist = await call("GET", "/plans/" + id + "/history");
     assert.equal(hist.body.entries[0].source, "self");
     assert.equal(hist.body.entries[0].after.memory, "e2e fact");
+
+    // An expired one-shot stays editable while its schedule is untouched (it is still
+    // manually runnable), but moving it to another past time is still rejected.
+    const once = await call("POST", "/plans", {
+      name: "expired-once", schedule: "+2s", prompt: "expired prompt",
+      mode: "invokeAI", enabled: false,
+    });
+    assert.equal(once.body.ok, true);
+    const onceId = once.body.plan.id;
+    await new Promise((r) => setTimeout(r, 2500));
+    const renamed = await call("PUT", "/plans/" + onceId, { name: "expired-once renamed" });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.plan.name, "expired-once renamed");
+    const repast = await call("PUT", "/plans/" + onceId, { schedule: { type: "once", at: Date.now() - 1000 } });
+    assert.equal(repast.status, 400);
+    assert.match(repast.body.error, /已过期/);
   } finally {
     globalThis.fetch = origFetch;
     if (oldData === undefined) delete process.env.AITI_AI_SCHEDULE_DATA_DIR; else process.env.AITI_AI_SCHEDULE_DATA_DIR = oldData;
