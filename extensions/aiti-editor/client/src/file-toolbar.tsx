@@ -1,7 +1,7 @@
 /**
  * aiti-editor · 文件编辑/预览窗口通用顶栏——文本编辑与二进制预览共用的公共能力：
  *   状态点 · 路径 · ‹› 同目录深度遍历 + 计数 · 通知 · @ 提及 · 下载 · ⋯ 菜单
- *   （下载/复制路径/重命名/在目录打开/在文件管理器打开 为默认项；导出等经 menuTop 注入） cjk-ok
+ *   (download / copy path / rename / reveal-in-folder are the default menu items; exports come via menuTop)
  * 通过 modes/rightExtra/trailing 承载视图差异（模式切换/保存按钮/类型·大小）；leading 留静态自定义元素。
  * 零依赖、内联样式，样式值与 editor-app 的 T.* 保持一致。
  *
@@ -198,8 +198,8 @@ export function FileToolbar(props: {
   onCopyContent?: () => void;
   onRename?: () => void;
   onOpenDir?: () => void;
-  /** Open in the OS file manager (⋯ menu item): reveal the current file on the device running
-   *  Pi Web; omitted = hidden */
+  /** Open in the OS file manager (window row icon): reveal the current file on the device
+   *  running Pi Web; omitted = hidden */
   onOpenInFileManager?: () => void;
   /** 移动到（⋯ 菜单项）：把当前文件移到目标目录（两级选择 workspace → 目录） */
   onMove?: () => void;
@@ -436,13 +436,14 @@ export function FileToolbar(props: {
         nav ? closeBtn(() => nav.onStep(-1), t("上一个文件（同目录深度遍历）"), <MiChevronL size={16} />, 28, "nav-l") : null,
         nav ? closeBtn(() => nav.onStep(1), t("下一个文件（同目录深度遍历）"), <MiChevronR size={16} />, 28, "nav-r") : null,
       ], "row-browse")}
-      {/* 窗口排：钉住（pin prop）/ 新窗口 / 终端——至少一项才渲染 */}
-      {(pin || props.onNewWindow || props.onTerminal) && iconRow(t("窗口"), [
+      {/* Window row: pin / new window / terminal / file manager (convention: file manager last) — render when any exists */}
+      {(pin || props.onNewWindow || props.onTerminal || props.onOpenInFileManager) && iconRow(t("窗口"), [
         pin ? closeBtn(pin.toggle, pin.isPinned() ? t("取消钉住") : t("钉住"), pin.isPinned() ? <MiPinOff size={16} /> : <MiPin size={16} />, 28, "pin") : null,
         props.onNewWindow ? closeBtn(props.onNewWindow, t("在新窗口打开（独立查看窗口）"), <MiExternal size={16} />, 28, "nw") : null,
         props.onTerminal ? closeBtn(props.onTerminal, t("打开终端（当前文件所在目录；Unix=bash / Windows=PowerShell）"), <TerminalIcon size={16} />, 28, "term") : null,
+        props.onOpenInFileManager ? closeBtn(props.onOpenInFileManager, t("在文件管理器打开（显示当前文件）"), <MiFolderOpen size={16} />, 28, "fm") : null,
       ], "row-window")}
-      {(closeIconRow || (hasSibs || props.onSpeak) || pin || props.onNewWindow || props.onTerminal) && divider}
+      {(closeIconRow || (hasSibs || props.onSpeak) || pin || props.onNewWindow || props.onTerminal || props.onOpenInFileManager) && divider}
       {/* 保存组：保存 / 另存为 / 下载（重新加载移至查看组） */}
       {onSave && menuItem({ label: t("保存"), title: t("保存当前编辑内容（Ctrl+S）"), icon: <MiSave />, onClick: onSave })}
       {onSaveAs && menuItem({ label: t("另存为…"), title: t("把当前内容保存为新文件"), icon: <MiSaveAs />, onClick: onSaveAs })}
@@ -461,8 +462,7 @@ export function FileToolbar(props: {
       {props.onRename && menuItem({ label: t("重命名..."), icon: <MiPencil />, onClick: props.onRename })}
       {props.onMove && menuItem({ label: t("移动到..."), title: t("把当前文件移到其他目录"), icon: <MiMove />, onClick: props.onMove })}
       {props.onOpenDir && menuItem({ label: t("在目录打开"), icon: <MiFolder />, onClick: props.onOpenDir })}
-      {props.onOpenInFileManager && menuItem({ label: t("在文件管理器打开"), title: t("在运行 Pi Web 的设备的系统文件管理器中显示该文件"), icon: <MiFolderOpen />, onClick: props.onOpenInFileManager })}
-      {(props.onRename || props.onMove || props.onOpenDir || props.onOpenInFileManager) && divider}
+      {(props.onRename || props.onMove || props.onOpenDir) && divider}
       {/* 元信息沉底：文件信息 / 关于编辑器 */}
       {onFileInfo && menuItem({ label: t("文件信息"), title: t("查看文件大小 / 修改时间等信息"), icon: <MiInfo />, onClick: onFileInfo })}
       {about && menuItem({ label: t("关于编辑器…"), title: t("{name}——能力与限制", { name: about.name }), icon: <MiInfo />, onClick: () => setAboutOpen(true) })}
