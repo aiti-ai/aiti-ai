@@ -32,6 +32,13 @@
         "id": "aiti-extman",
         "entry": "./index.ts"
       }
+    ],
+    "cli": [
+      {
+        "name": "ext",
+        "entry": "./cli.ts",
+        "description": "Manage pi-web extensions (install/list/update/enable/...) and pi plugin declarations"
+      }
     ]
   },
   "license": "MIT",
