@@ -33,9 +33,22 @@ function ensureLoaderExecuted(vsBase: string): Promise<void> {
   return w.__aitiLoaderReady;
 }
 
+/**
+ * Same policy as aiti-editor: the shared in-browser TS worker has no tsconfig/node_modules
+ * context, so keep syntax diagnostics only (VS Code for the Web partial mode). No-op until
+ * the TypeScript contribution is loaded, which aiti-editor may do later in the same page.
+ */
+function applyTsPartialModeDiagnostics(monaco: any): void {
+  const ts = monaco?.languages?.typescript;
+  if (!ts) return;
+  const diag = { noSemanticValidation: true, noSuggestionDiagnostics: true };
+  try { ts.typescriptDefaults?.setDiagnosticsOptions(diag); } catch { /* ignore */ }
+  try { ts.javascriptDefaults?.setDiagnosticsOptions(diag); } catch { /* ignore */ }
+}
+
 export function loadMonaco(vsBase: string): Promise<any> {
   const w = window as any;
-  if (w.monaco) return Promise.resolve(w.monaco);
+  if (w.monaco) { applyTsPartialModeDiagnostics(w.monaco); return Promise.resolve(w.monaco); }
   if (monacoPromise) return monacoPromise;
   monacoPromise = new Promise((resolve, reject) => {
     const attempt = () => {
@@ -48,7 +61,7 @@ export function loadMonaco(vsBase: string): Promise<any> {
           w.__aitiMonacoOwned = true;
           w.require.config({ paths: { vs: vsBase } });
           w.require(["vs/editor/editor.main"], () => {
-            if (w.monaco) { monacoAttempts = 0; resolve(w.monaco); }
+            if (w.monaco) { monacoAttempts = 0; applyTsPartialModeDiagnostics(w.monaco); resolve(w.monaco); }
             else fail(new Error("editor.main loaded but no monaco"));
           }, (err: unknown) => fail(err || new Error("editor.main load fail")));
         } catch (e) { fail(e); }
