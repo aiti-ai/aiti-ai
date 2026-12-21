@@ -22,6 +22,8 @@ export interface ModelSelectorOption {
   note?: string;
   /** Locale-keyed pill tag from ext catalog metadata ("New" / "Free" / off-peak promo); rendered by the active locale. */
   badge?: { en: string; zh: string };
+  /** Effective context window in tokens; rendered compactly (200K, 1M) on the row. */
+  contextWindow?: number;
 }
 
 export interface ModelSelectorGroup {
@@ -57,6 +59,12 @@ interface ModelSelectorProps {
   refreshing?: boolean;
   /** The model new sessions start with; its row gets a filled star. */
   defaultValue?: { provider: string; modelId: string } | null;
+  /** Active session id (model-selector footer actions bind to it when present). */
+  sessionId?: string | null;
+  /** Active backend type hint (session agent or new-session backend key) for footer actions. */
+  backendType?: string | null;
+  /** Reload the model catalog in place (footer actions, e.g. after changing per-model metadata). */
+  onReloadModels?: () => void | Promise<void>;
   /** Shows a star on every row that saves it as the default. */
   onSetDefault?: (provider: string, modelId: string) => void;
   /** Every available model, once loaded; listed under "all". */
@@ -336,6 +344,9 @@ export function ModelSelector({
   onRefresh,
   refreshing = false,
   defaultValue,
+  sessionId,
+  backendType,
+  onReloadModels,
   onSetDefault,
   allOptions,
   onShowAll,
@@ -953,6 +964,7 @@ export function ModelSelector({
                       // Catalog/price hint composed with the provider (no group header here);
                       // provider-only fallback keeps cross-provider same-named recents identifiable.
                       hint={recentRowHint(option)}
+                      contextWindow={option.contextWindow}
                       status={option.status}
                       badge={option.badge}
                       disabled={refreshing}
@@ -989,6 +1001,7 @@ export function ModelSelector({
                       label={option.name}
                       hint={option.hint ?? option.provider}
                       note={option.note}
+                      contextWindow={option.contextWindow}
                       status={option.status}
                       badge={option.badge}
                       disabled={refreshing}
@@ -1009,7 +1022,14 @@ export function ModelSelector({
                 not scroll with the list. */}
             <ExtSlot
               name="modelSelectorFooter"
-              extra={{ onClose: () => { setOpen(false); setFilter(""); } }}
+              extra={{
+                onClose: () => { setOpen(false); setFilter(""); },
+                sessionId: sessionId ?? null,
+                backendType: backendType ?? null,
+                model: value ?? null,
+                options,
+                reloadModels: onReloadModels,
+              }}
             />
           </div>
         );
@@ -1018,8 +1038,15 @@ export function ModelSelector({
   );
 }
 
+export function formatContextWindow(n: number | undefined): string {
+  if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return "";
+  if (n >= 1e6) return (n % 1e6 ? (n / 1e6).toFixed(1) : String(n / 1e6)) + "M";
+  if (n >= 1000) return (n % 1000 ? (n / 1000).toFixed(1) : String(n / 1000)) + "K";
+  return String(n);
+}
+
 /** Option row (exported solely for unit-test render assertions): name + provider suffix + availability status; the same information on desktop and small screens. */
-export function ModelOptionButton({ active, label, hint, note, status, disabled = false, badge, star, gutter = Boolean(star), highlighted = false, id, onClick }: { active: boolean; label: string; hint?: string; note?: string; status?: ModelSelectorOption["status"]; disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/off-peak promo); rendered in the active locale. */ badge?: ModelSelectorOption["badge"]; /** Upstream star contract (SelectorRow): static star on the default row, hover/focus-revealed save button elsewhere. */ star?: SelectorRowStar; /** Reserve the star gutter so every row of a star menu lines up. */ gutter?: boolean; /** Keyboard-navigation highlight from the filter input (ArrowUp/ArrowDown); visually the same as hover. */ highlighted?: boolean; /** DOM id of the option button (combobox aria-activedescendant target). */ id?: string; onClick: () => void }) {
+export function ModelOptionButton({ active, label, hint, note, contextWindow, status, disabled = false, badge, star, gutter = Boolean(star), highlighted = false, id, onClick }: { active: boolean; label: string; hint?: string; note?: string; contextWindow?: number; status?: ModelSelectorOption["status"]; disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/off-peak promo); rendered in the active locale. */ badge?: ModelSelectorOption["badge"]; /** Upstream star contract (SelectorRow): static star on the default row, hover/focus-revealed save button elsewhere. */ star?: SelectorRowStar; /** Reserve the star gutter so every row of a star menu lines up. */ gutter?: boolean; /** Keyboard-navigation highlight from the filter input (ArrowUp/ArrowDown); visually the same as hover. */ highlighted?: boolean; /** DOM id of the option button (combobox aria-activedescendant target). */ id?: string; onClick: () => void }) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const [hovered, setHovered] = useState(false);
@@ -1029,6 +1056,7 @@ export function ModelOptionButton({ active, label, hint, note, status, disabled 
   // Server-disabled ext model (quota/plan state): greyed, not activatable (choose() guards too), pill explains why it is shown.
   const isDisabledModel = status === "disabled";
   const badgeText = badge ? (locale.toLowerCase().startsWith("zh") ? badge.zh : badge.en) : "";
+  const contextWindowText = formatContextWindow(contextWindow);
   const statusMark = isDisabledModel
     ? <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, color: "#b45309", padding: "0 6px", borderRadius: 999, border: "1px solid rgba(245,158,11,.55)", background: "rgba(245,158,11,.14)" }} title={t("modelSel.disabledTitle")}>{t("modelSel.disabledBadge")}</span>
     : status === "rl"
@@ -1067,6 +1095,15 @@ export function ModelOptionButton({ active, label, hint, note, status, disabled 
         <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, color: "#15803d", padding: "0 6px", borderRadius: 999, border: "1px solid rgba(34,197,94,.5)", background: "rgba(34,197,94,.12)" }}>{badgeText}</span>
       ) : null}
       {statusMark}
+      {contextWindowText ? (
+        <span
+          data-model-context-window={contextWindow}
+          style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, fontSize: 10, fontWeight: 500, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}
+          title={contextWindowText}
+        >
+          {contextWindowText}
+        </span>
+      ) : null}
       {(note || hint) && (note || hint) !== label ? (
         // Small screens no longer hide the provider suffix (2026-09-13): the same information on
         // desktop and small screens — the small-screen panel is already fullscreen full-height
@@ -1074,7 +1111,7 @@ export function ModelOptionButton({ active, label, hint, note, status, disabled 
         // hidden, same-named models across providers would be indistinguishable. maxWidth is a
         // backstop against an over-long provider squeezing out the model name (consistent on both).
         // A combo note takes precedence over the price/provider hint; the tooltip keeps both.
-        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 10, fontWeight: 400, color: "var(--text-dim)", opacity: 0.8 }} title={[note, hint].filter(Boolean).join(" · ")}>{note || hint}</span>
+        <span style={{ marginLeft: contextWindowText ? 6 : "auto", flexShrink: 0, paddingLeft: contextWindowText ? 0 : 14, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 10, fontWeight: 400, color: "var(--text-dim)", opacity: 0.8 }} title={[note, hint].filter(Boolean).join(" · ")}>{note || hint}</span>
       ) : null}
     </button>
     {star?.isDefault && (

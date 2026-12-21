@@ -6629,7 +6629,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                   {/* sessionInfoPanel extension point: the session-info popover's account
                       quota block (aiti-provider-usage). Items are extensions' own panels;
                       extra carries the active backend usage snapshot + current provider. */}
-                  <ExtSlot name="sessionInfoPanel" extra={{ currentProviderId: currentModelInfo?.provider ?? null, backendUsage: activeBackendUsage?.usage ?? null, backendSource: activeBackendUsage?.backendSource, sessionId: selectedSession?.id ?? null }} />
+                  <ExtSlot name="sessionInfoPanel" extra={{ currentProviderId: currentModelInfo?.provider ?? null, currentModelId: currentModelInfo?.modelId ?? null, agent: selectedSession?.agent ?? null, backendUsage: activeBackendUsage?.usage ?? null, backendSource: activeBackendUsage?.backendSource, sessionId: selectedSession?.id ?? null }} />
                   <ExtSlot name="sessionStats" extra={{ locale, sessionId: selectedSession?.id ?? null }} />
                 </div>
               )}

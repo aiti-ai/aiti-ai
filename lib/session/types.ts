@@ -335,6 +335,8 @@ export type HandleModelOption = {
   disabled?: boolean;
   /** Locale-keyed pill tag from catalog metadata ("New" / "Free" / off-peak promo); host localizes. */
   badge?: { en: string; zh: string };
+  /** Effective context window in tokens; host renders it compactly in the picker row. */
+  contextWindow?: number;
 };
 
 /** Account-level quota bucket (main allowance / add-on packs / org packs etc.). */

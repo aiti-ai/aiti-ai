@@ -37,3 +37,27 @@ export function clearSessionHistory(ids: string[]): void {
     if (id) cache().delete(id);
   }
 }
+
+/**
+ * Prefer a switch-time snapshot only while the live handle's full history is shorter
+ * than the snapshot. Comparing against the returned page size instead made a paged
+ * tail lose to every snapshot, freezing the detail route on old history after the
+ * handle had caught up and appended newer turns.
+ */
+export function preferCachedHistory<T extends {
+  messages: unknown[];
+  entryIds: string[];
+  oldestEntryId: string | null;
+  hasMore: boolean;
+  totalCount: number;
+}>(cached: unknown[] | undefined, page: T): T {
+  if (!cached || cached.length <= page.totalCount) return page;
+  return {
+    ...page,
+    messages: cached as T["messages"],
+    entryIds: cached.map((_, index) => `cached-${index}`),
+    hasMore: false,
+    oldestEntryId: null,
+    totalCount: cached.length,
+  };
+}

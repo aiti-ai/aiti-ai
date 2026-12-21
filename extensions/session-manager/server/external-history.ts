@@ -41,6 +41,12 @@ function imageBlocks(images: Indexed["images"], deferMedia?: boolean): Array<Rec
     if (!item || typeof item !== "object") continue;
     const dataUrl = typeof item.dataUrl === "string" ? item.dataUrl : "";
     if (!dataUrl) continue;
+    if (/^https?:\/\//i.test(dataUrl)) {
+      // Remote URLs carry no inline payload (Qoder uploads screenshots and stores a
+      // signed URL), so deferring them only loses the attachment.
+      out.push({ type: "image", source: { type: "url", ...(item.mime ? { media_type: item.mime } : {}), url: dataUrl } });
+      continue;
+    }
     if (deferMedia) {
       // E15/E12: never ship base64 on the first screen. The row keeps a text
       // marker so the user knows an attachment exists (same bounded fallback
@@ -51,8 +57,6 @@ function imageBlocks(images: Indexed["images"], deferMedia?: boolean): Array<Rec
     const inline = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
     if (inline) {
       out.push({ type: "image", source: { type: "base64", media_type: inline[1], data: inline[2] } });
-    } else if (/^https?:\/\//i.test(dataUrl)) {
-      out.push({ type: "image", source: { type: "url", ...(item.mime ? { media_type: item.mime } : {}), url: dataUrl } });
     }
   }
   if (deferred > 0) out.push({ type: "text", text: `[${deferred} image${deferred > 1 ? "s" : ""} omitted]` });

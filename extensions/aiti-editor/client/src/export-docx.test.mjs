@@ -197,3 +197,99 @@ test("taskMarkersToSymbols keeps checkboxes as text and skips code", () => {
   assert.equal(taskMarkersToSymbols("- [x] 1. numbered"), "- ☑ 1. numbered");
   assert.equal(taskMarkersToSymbols("```\n- [x] code\n```"), "```\n- [x] code\n```");
 });
+
+/* ── table column widths (computeTableColumnWidths) ── */
+
+const {
+  charUnits, breakUnits, wrapLineCount, TABLE_USABLE_TWIPS,
+  computeTableColumnWidths,
+} = await import("./export-docx.ts");
+
+test("charUnits sizes CJK double and latin single", () => {
+  assert.equal(charUnits("中"), 2);
+  assert.equal(charUnits("a"), 1);
+  assert.equal(charUnits("—"), 1.5);
+});
+
+test("breakUnits splits after slashes and hyphens and per CJK char", () => {
+  assert.deepEqual(breakUnits("batteries/res3"), ["batteries/", "res3"]);
+  assert.deepEqual(breakUnits("measurement-unit#x"), ["measurement-", "unit#x"]);
+  assert.deepEqual(breakUnits("长字段名"), ["长", "字", "段", "名"]);
+  assert.deepEqual(breakUnits("plain"), ["plain"]);
+});
+
+test("wrapLineCount estimates greedy wrapping including force-broken tokens", () => {
+  assert.equal(wrapLineCount("short", 100), 1);
+  // "aaaa bbbb cccc" at width 4: 1 + 1 + 1 lines... each 4-wide token + trailing space.
+  assert.equal(wrapLineCount("aaaa bbbb cccc", 4), 3);
+  // 12-unit token at width 5: force-broken into 3 chunks.
+  assert.equal(wrapLineCount("abcdefghijkl", 5), 3);
+  assert.equal(wrapLineCount("", 10), 1);
+});
+
+test("computeTableColumnWidths splits a balanced table equally", () => {
+  const widths = computeTableColumnWidths({
+    header: [{ text: "A" }, { text: "B" }, { text: "C" }],
+    rows: [["a1", "b1", "c1"], ["a2", "b2", "c2"]],
+  });
+  assert.equal(widths.length, 3);
+  const sum = widths.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - TABLE_USABLE_TWIPS) <= 3, "sum " + sum + " ~= usable width");
+  for (const w of widths) assert.ok(Math.abs(w - sum / 3) < sum / 3 * 0.15, "near-equal, got " + widths);
+});
+
+test("computeTableColumnWidths gives the long list column the largest share", () => {
+  // The real-world shape that motivated the hook: 层 | 标题 | required数 | required.
+  const required = "registrantIdentity, manufacturerIdentification, manufacturerPostalAddress, batteryIdentification, batteryWeight, batteryChemistry, extinguishingAgent, criticalRawMaterials, minimalVoltage, nominalVoltage, maximumVoltage, powerLimit, notInUseTemperatureRange, euDeclarationOfConformity, wasteBatteryPreventionManagementInfo";
+  const widths = computeTableColumnWidths({
+    header: [{ text: "层" }, { text: "标题" }, { text: "required 数" }, { text: "required" }],
+    rows: [
+      ["batteries/pub", "Battery Product - Public view", "23", required],
+      ["batteries/res1", "Battery Product - Restricted: Only to persons with legitimate interests, notified bodies, MS authorities and COM (RES1)", "4", "detailedComposition, sparePartReplacementDetails, dismantlingInformation, safetyMeasures"],
+      ["evb/pub", "Electric Vehicles Batteries (EVB) Product subgroup - Public view", "7", "batteryCategory, expectedLifetimeCycles, cycleLifeReferenceTest, capacityExhaustionThreshold"],
+    ],
+  });
+  assert.equal(widths.length, 4);
+  const [layer, title, count, list] = widths;
+  assert.ok(list > title, "required column (" + list + ") wider than title column (" + title + ")");
+  assert.ok(title > layer, "title column (" + title + ") wider than id column (" + layer + ")");
+  assert.ok(count < layer, "numeric column (" + count + ") narrowest");
+  const sum = widths.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - TABLE_USABLE_TWIPS) <= 6, "sum " + sum + " ~= usable width");
+});
+
+test("computeTableColumnWidths beats the equal split on estimated height", () => {
+  const required = "registrantIdentity, manufacturerIdentification, manufacturerPostalAddress, batteryIdentification, batteryWeight, batteryChemistry, minimalVoltage, nominalVoltage, maximumVoltage, euDeclarationOfConformity, wasteBatteryPreventionManagementInfo";
+  const rows = [
+    ["batteries/pub", "Battery Product - Public view", "23", required],
+    ["batteries/res1", "Battery Product - Restricted: Only to persons with legitimate interests, notified bodies, MS authorities and COM (RES1)", "4", "detailedComposition, sparePartReplacementDetails, dismantlingInformation, safetyMeasures"],
+    ["batteries/res2", "Battery Product - Restricted: Only to notified bodies, MS authorities and COM (RES2)", "1", "complianceTestReportResults"],
+  ];
+  const widths = computeTableColumnWidths({ header: [{ text: "层" }, { text: "标题" }, { text: "required 数" }, { text: "required" }], rows });
+  const unit = 12 * 0.5 * 20 * 1.06;
+  const lines = (ws) => Math.max(...rows.map((r) => Math.max(...r.map((c, j) => wrapLineCount(c, Math.max(ws[j] - 240) / unit)))));
+  assert.ok(lines(widths) < lines([TABLE_USABLE_TWIPS / 4, TABLE_USABLE_TWIPS / 4, TABLE_USABLE_TWIPS / 4, TABLE_USABLE_TWIPS / 4]),
+    "optimized " + lines(widths) + " lines < equal " + lines([TABLE_USABLE_TWIPS / 4, TABLE_USABLE_TWIPS / 4, TABLE_USABLE_TWIPS / 4, TABLE_USABLE_TWIPS / 4]) + " lines");
+});
+
+test("computeTableColumnWidths keeps short words unsplit via floors", () => {
+  // 变化 column holds only changed/removed/added (7 units); it must never be
+  // squeezed below a floor that would force-break them mid-word.
+  const widths = computeTableColumnWidths({
+    header: [{ text: "层" }, { text: "属性路径" }, { text: "变化" }, { text: "v1.0.0" }, { text: "2.0.0" }],
+    rows: [["batteries/pub", "batteryCapacity.unit", "changed", "type=string; pattern=^https://repository.product-passport.ec.europa.eu/core/vocabs/measurement-unit#x; minLength=1", "type=string; minLength=1"]],
+  });
+  const [, , change] = widths;
+  const unit = 12 * 0.5 * 20 * 1.06;
+  // 240 twips padding; "changed" = 7 units must fit on one line.
+  assert.ok(change - 240 >= 7 * unit * 0.92, "变化 column " + change + " twips keeps 'changed' on one line");
+});
+
+test("computeTableColumnWidths returns null and pads ragged rows", () => {
+  assert.equal(computeTableColumnWidths({ header: [], rows: [] }), null);
+  const widths = computeTableColumnWidths({
+    header: [{ text: "A" }, { text: "B" }],
+    rows: [["only-a"]], // ragged body row pads to two cells
+  });
+  assert.equal(widths.length, 2);
+});

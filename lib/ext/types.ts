@@ -757,6 +757,16 @@ export interface ModelSelectorSlotProps {
 export interface ModelSelectorFooterSlotProps {
   /** Collapse the model dropdown and clear its filter (call before opening the extension's own overlay). */
   onClose: () => void;
+  /** Active session id when the selector belongs to a session; null on the new-session page. */
+  sessionId?: string | null;
+  /** Active backend type hint: the session's agent key or the new-session backend provider key. */
+  backendType?: string | null;
+  /** Currently selected model (same as the host's `value`). */
+  model?: { provider: string; modelId: string } | null;
+  /** Every option currently offered by the selector (includes contextWindow metadata when the backend provides it). */
+  options?: Array<{ provider: string; providerName?: string; modelId: string; name: string; hint?: string; note?: string; contextWindow?: number }>;
+  /** Reload the selector's model catalog in place (e.g. after saving per-model metadata). */
+  reloadModels?: () => void | Promise<void>;
 }
 
 /** settingsModels slot props (settings "Models" tab takeover). */
@@ -1079,6 +1089,10 @@ export interface SessionStatsInlineSlotProps {
 export interface SessionInfoPanelSlotProps {
   /** Model provider of the current session (the provider-usage panel pins it on top). */
   currentProviderId?: string | null;
+  /** Model id currently shown by the chat (binds model-scoped controls). */
+  currentModelId?: string | null;
+  /** Backend/agent tag of the selected session (e.g. "qoder", "qodercn"). */
+  agent?: string | null;
   /** Latest-run backend usage (same source as the stats-row chip); absent/null = account-quota block hidden. */
   backendUsage?: BackendUsageSnapshot | null;
   /** Backend source of the active session (e.g. "qoder"); absent for native pi sessions. */
