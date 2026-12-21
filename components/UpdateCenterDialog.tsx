@@ -475,7 +475,9 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   }, [cwd]);
 
   useEffect(() => {
-    void loadAll();
+    // Opening the dialog is an explicit check: refresh the desktop manifest
+    // past its 12 h cache instead of showing a stale "up to date".
+    void loadAll(true);
   }, [loadAll]);
 
   useEffect(() => {
