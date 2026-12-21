@@ -28,6 +28,7 @@ export interface HostActions {
   doRename?: () => void;
   doMove?: () => void;
   openDir?: () => void;
+  openInFileManager?: () => void;
   openTerminal?: () => void;
   openInNewWindow?: () => void;
 }
@@ -255,6 +256,7 @@ export function ThirdPartyProviderHost(props: {
         onCopyPath={actions.copyPath}
         onRename={actions.doRename}
         onOpenDir={actions.openDir}
+        onOpenInFileManager={actions.openInFileManager}
         onMove={actions.doMove}
         onNewWindow={actions.openInNewWindow}
         onTerminal={actions.openTerminal}

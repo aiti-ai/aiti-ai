@@ -2593,6 +2593,18 @@ export function EditorApp(props: Record<string, any>) {
       (window as any).__piFolderRevealLast = { ...detail, ts: Date.now() };
     } catch { /* 忽略写入失败 */ }
   };
+  // Open in the OS file manager: the browser cannot raise that window, only the server can.
+  // Reuse aiti-folder's endpoint (the same cross-extension fallback channel as openTerminal;
+  // the host's /api/open-in-explorer gates on a loopback Host and answers 403 behind the
+  // reverse proxy): a directory opens itself, an entry opens selected in its folder.
+  const openInFileManager = () => {
+    fetch(apiUrl("/api/extensions/aiti-folder/open-in-file-manager"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: filePath }) })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({} as any));
+        if (!r.ok || !d.ok) setNotice({ kind: "err", text: d.error || t("打开文件管理器失败 ({status})", { status: r.status }) });
+      })
+      .catch((e) => setNotice({ kind: "err", text: String(e) }));
+  };
   // Download: force a fresh ticket, then hit the same-origin file endpoint (download=1 →
   // attachment). Tickets are dropped wholesale on extension reload, so a cached one makes the
   // download 403; mobile browsers that ignore a[download] still save the file via the header.
@@ -2976,7 +2988,7 @@ export function EditorApp(props: Record<string, any>) {
         onMentionNewSession={doMentionNewSession}
         onFileInfo={doFileInfo}
         downloadBtn
-        onDownload={doDownload} onCopyPath={copyPath} onRename={doRename} onOpenDir={openDir}
+        onDownload={doDownload} onCopyPath={copyPath} onRename={doRename} onOpenDir={openDir} onOpenInFileManager={openInFileManager}
         onMove={doMove}
         onNewWindow={openInNewWindow}
         onTerminal={openTerminal}
@@ -3001,7 +3013,7 @@ export function EditorApp(props: Record<string, any>) {
           chain={arbChain}
           actions={{
             doMention, doMentionNewSession, doFileInfo, doDownload, copyPath,
-            doRename, doMove, openDir, openTerminal, openInNewWindow,
+            doRename, doMove, openDir, openInFileManager, openTerminal, openInNewWindow,
           }}
           extMenuTop={extMenuTop}
           menuTopExtra={menuTopExtra}
@@ -3192,7 +3204,7 @@ export function EditorApp(props: Record<string, any>) {
           { key: "export-word", title: t("导出 Word"), icon: <FileTypeIcon name="x.docx" size={16} />, onClick: doExportDocx },
         ] : undefined}
         onNewWindow={openInNewWindow}
-        onDownload={doDownload} onCopyPath={copyPath} onCopyContent={deferredMode ? undefined : copyContent} onRename={doRename} onOpenDir={openDir}
+        onDownload={doDownload} onCopyPath={copyPath} onCopyContent={deferredMode ? undefined : copyContent} onRename={doRename} onOpenDir={openDir} onOpenInFileManager={openInFileManager}
         onMove={doMove}
         onTerminal={openTerminal}
         pin={faceMode ? null : { isPinned: isPinnedNow, toggle: togglePinNow }}

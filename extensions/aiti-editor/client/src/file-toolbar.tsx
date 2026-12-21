@@ -1,7 +1,7 @@
 /**
  * aiti-editor · 文件编辑/预览窗口通用顶栏——文本编辑与二进制预览共用的公共能力：
  *   状态点 · 路径 · ‹› 同目录深度遍历 + 计数 · 通知 · @ 提及 · 下载 · ⋯ 菜单
- *   （下载/复制路径/重命名/在目录打开 为默认项；导出等经 menuTop 注入）
+ *   （下载/复制路径/重命名/在目录打开/在文件管理器打开 为默认项；导出等经 menuTop 注入） cjk-ok
  * 通过 modes/rightExtra/trailing 承载视图差异（模式切换/保存按钮/类型·大小）；leading 留静态自定义元素。
  * 零依赖、内联样式，样式值与 editor-app 的 T.* 保持一致。
  *
@@ -103,6 +103,7 @@ export const MiExternal = mkMenuIcon(() => <><path d="M18 13v6a2 2 0 0 1-2 2H5a2
 export const MiPencil = mkMenuIcon(() => <><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></>);
 export const MiMove = mkMenuIcon(() => <><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></>);
 export const MiFolder = mkMenuIcon(() => <><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></>);
+export const MiFolderOpen = mkMenuIcon(() => <><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></>);
 export const MiChevronL = mkMenuIcon(() => <><polyline points="15 18 9 12 15 6"/></>);
 export const MiChevronR = mkMenuIcon(() => <><polyline points="9 18 15 12 9 6"/></>);
 // 🔊 Read the current file aloud (aiti-speek read entry; same shape as lucide volume-2)
@@ -197,6 +198,9 @@ export function FileToolbar(props: {
   onCopyContent?: () => void;
   onRename?: () => void;
   onOpenDir?: () => void;
+  /** Open in the OS file manager (⋯ menu item): reveal the current file on the device running
+   *  Pi Web; omitted = hidden */
+  onOpenInFileManager?: () => void;
   /** 移动到（⋯ 菜单项）：把当前文件移到目标目录（两级选择 workspace → 目录） */
   onMove?: () => void;
   /** 在独立窗口打开（pi-web /viewer：只含文件查看器的浏览器窗口）；不传则不显示 */
@@ -457,7 +461,8 @@ export function FileToolbar(props: {
       {props.onRename && menuItem({ label: t("重命名..."), icon: <MiPencil />, onClick: props.onRename })}
       {props.onMove && menuItem({ label: t("移动到..."), title: t("把当前文件移到其他目录"), icon: <MiMove />, onClick: props.onMove })}
       {props.onOpenDir && menuItem({ label: t("在目录打开"), icon: <MiFolder />, onClick: props.onOpenDir })}
-      {(props.onRename || props.onMove || props.onOpenDir) && divider}
+      {props.onOpenInFileManager && menuItem({ label: t("在文件管理器打开"), title: t("在运行 Pi Web 的设备的系统文件管理器中显示该文件"), icon: <MiFolderOpen />, onClick: props.onOpenInFileManager })}
+      {(props.onRename || props.onMove || props.onOpenDir || props.onOpenInFileManager) && divider}
       {/* 元信息沉底：文件信息 / 关于编辑器 */}
       {onFileInfo && menuItem({ label: t("文件信息"), title: t("查看文件大小 / 修改时间等信息"), icon: <MiInfo />, onClick: onFileInfo })}
       {about && menuItem({ label: t("关于编辑器…"), title: t("{name}——能力与限制", { name: about.name }), icon: <MiInfo />, onClick: () => setAboutOpen(true) })}
