@@ -119,7 +119,7 @@ export class HermeticGit {
   }
 
   /** 追踪仓写/读操作（异步；全部带 hermetic 三件套 + 关 hooks/gpgsign） */
-  async run(args: string[], opts: { timeoutMs?: number; input?: string } = {}): Promise<string> {
+  async run(args: string[], opts: { timeoutMs?: number; input?: string; indexFile?: string } = {}): Promise<string> {
     const ctx = this.ctx();
     const t0 = Date.now();
     try {
@@ -136,7 +136,7 @@ export class HermeticGit {
           cwd: ctx.workTree,
           maxBuffer: 64 * 1024 * 1024,
           timeoutMs: opts.timeoutMs ?? this.timeoutMs ?? 120_000,
-          env: { ...baseEnv(), GIT_INDEX_FILE: ctx.indexFile },
+          env: { ...baseEnv(), GIT_INDEX_FILE: opts.indexFile ?? ctx.indexFile },
           input: opts.input,
         },
       );
@@ -149,7 +149,7 @@ export class HermeticGit {
   }
 
   /** 不抛错版本（status/探测类常用） */
-  async tryRun(args: string[], opts: { timeoutMs?: number } = {}): Promise<GitResult> {
+  async tryRun(args: string[], opts: { timeoutMs?: number; indexFile?: string } = {}): Promise<GitResult> {
     try {
       return { ok: true, stdout: await this.run(args, opts), stderr: "", status: 0 };
     } catch (e: unknown) {

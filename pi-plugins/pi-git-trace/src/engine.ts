@@ -196,6 +196,33 @@ export function clampArgvString(s: string): string {
   return buf.subarray(0, keep).toString("utf8") + marker;
 }
 
+/** plan three-way merge result (plan-sandbox x git-trace fusion plan, section 4.10) */
+export interface PlanMergeCleanEntry {
+	rel: string;
+	kind: "write" | "delete";
+	content?: string;
+	mode?: number;
+	/** oversized or binary: no content carried; the caller falls back to the sandbox view */
+	oversized?: boolean;
+	binary?: boolean;
+}
+
+export interface PlanMergeConflictEntry {
+	rel: string;
+	kind: "content" | "add-add" | "modify-delete" | "delete-modify" | "binary" | "too-large" | "other";
+	base: string | null;
+	ours: string | null;
+	theirs: string | null;
+}
+
+export interface PlanMergeResult {
+	status: "merged" | "conflict" | "unavailable";
+	clean: PlanMergeCleanEntry[];
+	conflicts: PlanMergeConflictEntry[];
+	mergedTree?: string;
+	reason?: string;
+}
+
 export class TraceEngine {
   readonly cwd: string;
   readonly sessionId: string;
@@ -852,6 +879,40 @@ export class TraceEngine {
 		};
 	}
 
+	/** base: snapshot the workspace into the session branch at sandbox seal; returns the base commit (merge-base for three-way merge).
+	 *  clean -> returns the branch tip (zero writes); dirty -> full commit (tracked + untracked, same scope as turn flush).
+	 *  no store / failure -> null (caller degrades to the baseHashes split). */
+	async planRecordBase(summary = "sandbox base"): Promise<string | null> {
+		if (!this.initialized || this.noStore) return null;
+		const rt = this.primary;
+		if (!rt || !isValidGitDir(rt.handle.gitDir)) return null;
+		try {
+			return await queueRepo(rt.handle.gitDir, async () => {
+				const pending = this.syntheticPending(summary);
+				try { pending.userHead = await userRepoHead(rt.handle.root); } catch { /* keep "-" */ }
+				const pre = await this.enumerateCandidates(rt);
+				if (pre.paths.length > 0) {
+					const meta: CommitMeta = {
+						op: this.lastOp || 0,
+						entryId: pending.entryId,
+						msgSeq: Math.max(this.msgSeq, 1),
+						tool: "plan-sandbox-base",
+						phase: "before",
+						sessionId: this.sessionId,
+						cwd: this.cwd,
+						repoRoot: rt.handle.root,
+						userHead: pending.userHead,
+					};
+					await this.commitOn(rt, meta, summary, { pre });
+				}
+				const tip = await rt.git.tryRun(["rev-parse", "--verify", "--quiet", rt.handle.branch]);
+				return tip.ok && tip.stdout.trim() ? tip.stdout.trim() : null;
+			});
+		} catch {
+			return null;
+		}
+	}
+
 	/** begin：采认执行前打 before 边界（脏才提交，flush 同语义）。无 store → null（调用方降级）。
 	 *  before 提交失败同样返回 null——end 退化为「只落台账行」，采认主流程绝不受影响。 */
 	async planRecordBegin(summary: string): Promise<string | null> {
@@ -861,7 +922,7 @@ export class TraceEngine {
 		const id = `plan-${++this.planSeq}`;
 		try {
 			const pending = this.syntheticPending(summary);
-			try { pending.userHead = await userRepoHead(rt.handle.root); } catch { /* 保持 "-" */ }
+			try { pending.userHead = await userRepoHead(rt.handle.root); } catch { /* keep "-" */ }
 			await this.beforeBoundary(rt, pending);
 		} catch {
 			return null;
@@ -924,6 +985,152 @@ export class TraceEngine {
 		if (planRel) row.planRel = planRel;
 		appendRow(ledgerFileFor(this.opts.dataDir, this.sessionId), row as unknown as LedgerRow);
 		this.onLedgerRow?.(row as unknown as LedgerRow);
+	}
+
+	/* ---------------- plan three-way merge (fusion plan section 4.10) ---------------- */
+
+	/** Declared-set three-way merge: base = sandbox seal point, ours = current workspace, theirs = base + declared set.
+	 *  Read-only store (never writes the real workspace); the caller owns persistence/markers/gate.
+	 *  clean carries merged content or deletions; conflicts carry base/ours/theirs (no content for binary/oversized).
+	 *  no store / missing base / merge-tree failure -> status=unavailable (caller falls back to the hash split). */
+	async planMerge(input: { baseCommit: string; viewRoot: string; files: string[]; deletions: string[]; maxFileKB?: number }): Promise<PlanMergeResult> {
+		const unavailable = (reason: string): PlanMergeResult => ({ status: "unavailable", clean: [], conflicts: [], reason });
+		if (!this.initialized || this.noStore) return unavailable("no store");
+		const rt = this.primary;
+		if (!rt || !isValidGitDir(rt.handle.gitDir)) return unavailable("invalid store");
+		const base = String(input.baseCommit || "").trim();
+		if (!/^[0-9a-f]{40,64}$/.test(base)) return unavailable("bad base");
+		const capBytes = (Number(input.maxFileKB) > 0 ? Number(input.maxFileKB) : 2048) * 1024;
+		const readBlob = async (treeish: string, rel: string): Promise<{ text: string | null; binary: boolean; large: boolean }> => {
+			const sizeR = await rt.git.tryRun(["cat-file", "-s", `${treeish}:${rel}`]);
+			if (!sizeR.ok) return { text: null, binary: false, large: false };
+			if (Number(sizeR.stdout.trim()) > capBytes) return { text: null, binary: false, large: true };
+			const r = await rt.git.tryRun(["cat-file", "blob", `${treeish}:${rel}`]);
+			if (!r.ok) return { text: null, binary: false, large: false };
+			return { text: r.stdout, binary: r.stdout.includes("\0"), large: false };
+		};
+		// The before boundary must run outside the queue: beforeBoundary/commitOn enqueue
+		// internally, and queueRepo is not reentrant (self-deadlock inside the queue).
+		// ours cannot rely on beforeBoundary alone (it skips pure-untracked files); use the
+		// same full commit as planRecordBase (enumerateCandidates covers untracked) so that
+		// ours contains the complete workspace state.
+		const baseOk = await rt.git.tryRun(["cat-file", "-e", `${base}^{commit}`]);
+		if (!baseOk.ok) return unavailable("base not found");
+		try {
+			const pending = this.syntheticPending("plan merge");
+			try { pending.userHead = await userRepoHead(rt.handle.root); } catch { /* keep "-" */ }
+			await queueRepo(rt.handle.gitDir, async () => {
+				const pre = await this.enumerateCandidates(rt);
+				if (pre.paths.length > 0) {
+					const meta: CommitMeta = {
+						op: this.lastOp || 0,
+						entryId: pending.entryId,
+						msgSeq: Math.max(this.msgSeq, 1),
+						tool: "plan-sandbox-ours",
+						phase: "before",
+						sessionId: this.sessionId,
+						cwd: this.cwd,
+						repoRoot: rt.handle.root,
+						userHead: pending.userHead,
+					};
+					await this.commitOn(rt, meta, "plan merge ours", { pre });
+				}
+			});
+			return await queueRepo(rt.handle.gitDir, async (): Promise<PlanMergeResult> => {
+				const oursR = await rt.git.tryRun(["rev-parse", "--verify", "--quiet", rt.handle.branch]);
+				if (!oursR.ok || !oursR.stdout.trim()) return unavailable("no ours");
+				const ours = oursR.stdout.trim();
+				const idx = path.join(rt.handle.gitDir, `plan-merge-${process.pid}-${Date.now()}.idx`);
+				const idxOpt = { indexFile: idx };
+				try {
+					await rt.git.run(["read-tree", base], idxOpt);
+					for (const rel of input.files) {
+						const abs = path.join(input.viewRoot, rel);
+						let st: fs.Stats;
+						try { st = await fs.promises.lstat(abs); } catch { return unavailable(`missing view file: ${rel}`); }
+						if (st.isDirectory()) return unavailable(`directory deliverable: ${rel}`);
+						let oid: string;
+						let mode: string;
+						if (st.isSymbolicLink()) {
+							oid = (await rt.git.run(["hash-object", "-w", "--stdin"], { ...idxOpt, input: await fs.promises.readlink(abs) })).trim();
+							mode = "120000";
+						} else {
+							oid = (await rt.git.run(["hash-object", "-w", "--", abs], idxOpt)).trim();
+							mode = st.mode & 0o111 ? "100755" : "100644";
+						}
+						await rt.git.run(["update-index", "--add", "--cacheinfo", `${mode},${oid},${rel}`], idxOpt);
+					}
+					for (const rel of input.deletions) await rt.git.run(["update-index", "--force-remove", "--", rel], idxOpt);
+					const tipTree = (await rt.git.run(["write-tree"], idxOpt)).trim();
+					const tip = (await rt.git.run(["commit-tree", tipTree, "-p", base, "-m", "plan-sandbox declared tip"], idxOpt)).trim();
+					let mt = await rt.git.tryRun(["merge-tree", "--write-tree", "--messages", `--merge-base=${base}`, ours, tip]);
+					if (!mt.ok && mt.status === 129) mt = await rt.git.tryRun(["merge-tree", "--write-tree", "--messages", ours, tip]);
+					if (mt.status !== 0 && mt.status !== 1) return unavailable(`merge-tree failed: ${mt.stderr.slice(0, 200)}`);
+					const lines = mt.stdout.split("\n");
+					const mergedTree = (lines[0] || "").trim();
+					if (!/^[0-9a-f]{40,64}$/.test(mergedTree)) return unavailable("merge-tree produced no tree");
+					const stages = new Map<string, Set<number>>();
+					for (const l of lines) {
+						const mm = /^\d{6} [0-9a-f]+ ([123])\t(.+)$/.exec(l);
+						if (!mm) continue;
+						const rel = mm[2]!;
+						if (!stages.has(rel)) stages.set(rel, new Set());
+						stages.get(rel)!.add(Number(mm[1]));
+					}
+					const clean: PlanMergeCleanEntry[] = [];
+					const conflicts: PlanMergeConflictEntry[] = [];
+					// Conflicts come from stage entries: for modify/delete merge-ort keeps the ours
+					// version, so the merged tree equals ours and diff(ours,merged) is empty —
+					// stage entries are the only reliable source.
+					for (const [rel, st] of stages) {
+						const b = st.has(1) ? await readBlob(base, rel) : null;
+						const o = st.has(2) ? await readBlob(ours, rel) : null;
+						const th = st.has(3) ? await readBlob(tip, rel) : null;
+						const binary = !!(b?.binary || o?.binary || th?.binary);
+						const large = !!(b?.large || o?.large || th?.large);
+						const kind: PlanMergeConflictEntry["kind"] = binary
+							? "binary"
+							: large
+								? "too-large"
+								: st.has(1) && st.has(2) && st.has(3)
+									? "content"
+									: st.has(2) && st.has(3)
+										? "add-add"
+										: st.has(2)
+											? "modify-delete"
+											: st.has(3)
+												? "delete-modify"
+												: "other";
+						conflicts.push({ rel, kind, base: b?.text ?? null, ours: o?.text ?? null, theirs: th?.text ?? null });
+					}
+					const dt = await rt.git.tryRun(["diff-tree", "-r", "--name-status", "--no-commit-id", "-z", ours, mergedTree]);
+					if (!dt.ok) return unavailable("diff-tree failed");
+					const parts = dt.stdout.split("\0").filter(Boolean);
+					for (let i = 0; i + 1 < parts.length; i += 2) {
+						const status = parts[i]!;
+						const rel = parts[i + 1]!;
+						if (stages.has(rel)) continue; // conflicts already collected from stage entries
+						if (status === "D") {
+							clean.push({ rel, kind: "delete" });
+						} else {
+							const c = await readBlob(mergedTree, rel);
+							if (c.text === null) {
+								clean.push({ rel, kind: "write", ...(c.large ? { oversized: true } : { binary: true }) });
+							} else {
+								const ls = await rt.git.tryRun(["ls-tree", mergedTree, "--", rel]);
+								const mode = parseInt((ls.stdout.split(/\s+/)[0] || "100644"), 8) || 0o100644;
+								clean.push({ rel, kind: "write", content: c.text, mode });
+							}
+						}
+					}
+					return { status: conflicts.length > 0 ? "conflict" : "merged", clean, conflicts, mergedTree };
+				} finally {
+					fs.rmSync(idx, { force: true });
+				}
+			});
+		} catch {
+			return unavailable("merge failed");
+		}
 	}
 
 	/* ---------------- 内部：提交与探测 ---------------- */

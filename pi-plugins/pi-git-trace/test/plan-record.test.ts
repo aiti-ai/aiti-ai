@@ -109,12 +109,12 @@ test("planRecord accepted：before/after 双 commit + 成对 tag + 台账单一 
   assert.deepEqual([st.files.A, st.files.M, st.files.D], [1, 0, 0], `files 计数: ${JSON.stringify(st.files)}`);
   assert.ok(st.paths.includes("acc.txt"), `paths: ${JSON.stringify(st.paths)}`);
 
-  // 成对懒 tag（tag 基 = recordId）
+  // paired lazy tags (tag base = recordId)
   const tags = storeTags(fx);
   assert.ok(tags.includes(`aiti/planrec1/before-${rec}`), `tags: ${JSON.stringify(tags)}`);
   assert.ok(tags.includes(`aiti/planrec1/after-${rec}`), `tags: ${JSON.stringify(tags)}`);
 
-  // 台账 op 编号不受 plan 行影响（readRows/recoverLastOp 只认 op 行）
+  // ledger op numbering unaffected by plan rows (readRows/recoverLastOp only match op rows)
   assert.equal(recoverLastOp(ledgerFileFor(fx.dataDir, "planrec1")), 0);
   assert.equal(readRows(ledgerFileFor(fx.dataDir, "planrec1")).length, 0);
 });
@@ -147,7 +147,7 @@ test("planRecordNote 丢弃 → plan-discard 台账行", async (t) => {
 test("无 store（workspace 禁用）→ begin 返回 null，end 只落台账行", async (t) => {
   const fx = mkFixture(t);
   const e = newEngine(fx, "planrec4");
-  // 无 git 目录 + autoInit 关 → noStore
+  // no git dir + autoInit off -> noStore
   const bare = path.join(path.dirname(fx.repo), "bare");
   fs.mkdirSync(bare, { recursive: true });
   const e2 = new TraceEngine({ cwd: bare, sessionId: "planrec4", dataDir: fx.dataDir, autoInit: false, looseDenylist: false });
@@ -172,6 +172,137 @@ test("recordId 缺失（begin 阶段已降级）→ accepted 行无 stores，不
   assert.equal(rows.length, 1);
   assert.equal(rows[0].kind, "plan-accept");
   assert.equal(rows[0].stores, undefined);
-  // store 未被 end 触碰（无 aiti 分支 tag）
+  // store untouched by end (no aiti branch tags)
   assert.equal(storeTags(fx).filter((x) => x.includes("plan-")).length, 0);
+});
+
+test("planRecordBase：干净起点返回分支 tip，重复调用零写", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "planbase1");
+  await e.init();
+  const b1 = await e.planRecordBase("sandbox base");
+  assert.ok(b1 && /^[0-9a-f]{40,64}$/.test(b1), `base commit: ${b1}`);
+  const b2 = await e.planRecordBase("sandbox base");
+  assert.equal(b2, b1, "clean workspace: same tip, zero writes");
+  // base is an ancestor of the later plan op
+  const rec = await e.planRecordBegin("采认前");
+  fx.write("x.txt", "x\n");
+  await e.planRecordEnd(rec, { outcome: "accepted", summary: "s", sandbox: "sb", files: ["x.txt"], deletions: [], conflicts: [] });
+  const after = planRows(fx, "planbase1")[0].stores[0].after;
+  // merge-base --is-ancestor throws on failure -> test fails
+  git(["merge-base", "--is-ancestor", b1!, after], path.join(fx.repo, ".aiti-trace"));
+});
+
+test("planRecordBase：脏起点提交工作区（含 untracked），base 链前进", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "planbase2");
+  await e.init();
+  const b1 = await e.planRecordBase("sandbox base");
+  fx.write("dirty.txt", "dirty\n");
+  fx.write("sub/untracked.txt", "u\n");
+  const b2 = await e.planRecordBase("sandbox base");
+  assert.ok(b2 && b2 !== b1, `base advanced: ${b1} -> ${b2}`);
+  const store = path.join(fx.repo, ".aiti-trace");
+  assert.equal(git(["show", `${b2}:dirty.txt`], store), "dirty\n");
+  assert.equal(git(["show", `${b2}:sub/untracked.txt`], store), "u\n");
+  git(["merge-base", "--is-ancestor", b1!, b2!], store);
+});
+
+test("planRecordBase：无 store → null", async (t) => {
+  const fx = mkFixture(t);
+  const bare = path.join(path.dirname(fx.repo), "bare");
+  fs.mkdirSync(bare, { recursive: true });
+  const e = new TraceEngine({ cwd: bare, sessionId: "planbase3", dataDir: fx.dataDir, autoInit: false, looseDenylist: false });
+  await e.init();
+  assert.equal(await e.planRecordBase("x"), null);
+});
+
+// ---------------- planMerge (three-way) ----------------
+
+test("planMerge：干净合并（非重叠改动自动合并）", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "pm1");
+  await e.init();
+  // m.txt exists in base (tracked): both sides edit different lines -> auto-merge;
+  // if absent from base it would be add/add (both create the same name), out of scope here.
+  fx.write("m.txt", "l1\nl2\nl3\n");
+  const base = await e.planRecordBase("sandbox base");
+  assert.ok(base);
+  // ours: user edits line 1
+  fx.write("m.txt", "USER-l1\nl2\nl3\n");
+  fx.write("useronly.txt", "user\n");
+  // theirs: sandbox edits line 3 + adds a file
+  const view = path.join(path.dirname(fx.repo), "view");
+  fs.mkdirSync(path.join(view, "sub"), { recursive: true });
+  fs.writeFileSync(path.join(view, "m.txt"), "l1\nl2\nSANDBOX-l3\n");
+  fs.writeFileSync(path.join(view, "sandbox-only.txt"), "sandbox\n");
+  const r = await e.planMerge({ baseCommit: base!, viewRoot: view, files: ["m.txt", "sandbox-only.txt"], deletions: [] });
+  assert.equal(r.status, "merged", JSON.stringify(r, null, 2).slice(0, 500));
+  const m = r.clean.find((x) => x.rel === "m.txt");
+  assert.ok(m && m.kind === "write" && m.content === "USER-l1\nl2\nSANDBOX-l3\n", `m.txt: ${JSON.stringify(m)}`);
+  assert.ok(r.clean.find((x) => x.rel === "sandbox-only.txt"), "sandbox-only added");
+  assert.equal(r.conflicts.length, 0);
+});
+
+test("planMerge：content 冲突返回 zdiff3 标记内容与 base/ours/theirs", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "pm2");
+  await e.init();
+  const base = await e.planRecordBase("b");
+  fx.write("f.txt", "base\n");
+  const b2 = await e.planRecordBase("b2"); // pin base content (base commit tree has f.txt=base)
+  fx.write("f.txt", "USER\n");
+  const view = path.join(path.dirname(fx.repo), "view2");
+  fs.mkdirSync(view, { recursive: true });
+  fs.writeFileSync(path.join(view, "f.txt"), "SANDBOX\n");
+  const r = await e.planMerge({ baseCommit: b2!, viewRoot: view, files: ["f.txt"], deletions: [] });
+  assert.equal(r.status, "conflict");
+  assert.equal(r.conflicts.length, 1);
+  const c = r.conflicts[0]!;
+  assert.equal(c.rel, "f.txt");
+  assert.equal(c.kind, "content");
+  assert.equal(c.base, "base\n");
+  assert.equal(c.ours, "USER\n");
+  assert.equal(c.theirs, "SANDBOX\n");
+  // ours unchanged -> not in clean (merged tree holds f.txt as conflict markers); verify markers exist
+  const marker = await execFileSync("git", ["cat-file", "blob", `${r.mergedTree}:f.txt`], { cwd: path.join(fx.repo, ".aiti-trace"), encoding: "utf8" });
+  assert.ok(marker.includes("<<<<<<<") && marker.includes(">>>>>>>"), marker);
+});
+
+test("planMerge：modify/delete 冲突（沙箱删、用户改）", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "pm3");
+  await e.init();
+  const base = await e.planRecordBase("b");
+  fx.write("keep.txt", "original\n");
+  fx.write("other.txt", "x\n");
+  // base pins both files; afterwards ours modifies keep, sandbox view deletes keep (absent)
+  const base2 = await e.planRecordBase("b2");
+  fx.write("keep.txt", "USER-modified\n");
+  const view = path.join(path.dirname(fx.repo), "view3");
+  fs.mkdirSync(view, { recursive: true });
+  fs.writeFileSync(path.join(view, "other.txt"), "SANDBOX-other\n"); // keep.txt absent from view = sandbox deleted it
+  const r = await e.planMerge({ baseCommit: base2!, viewRoot: view, files: ["other.txt"], deletions: ["keep.txt"] });
+  assert.equal(r.status, "conflict");
+  const md = r.conflicts.find((c) => c.rel === "keep.txt");
+  assert.ok(md && md.kind === "modify-delete", `keep.txt: ${JSON.stringify(md)}`);
+  assert.equal(md!.ours, "USER-modified\n");
+  assert.equal(md!.theirs, null);
+  assert.equal(md!.base, "original\n");
+  const clean = r.clean.find((x) => x.rel === "other.txt");
+  assert.ok(clean && clean.kind === "write" && clean.content === "SANDBOX-other\n");
+});
+
+test("planMerge：无 store / 坏 base → unavailable", async (t) => {
+  const fx = mkFixture(t);
+  const e = newEngine(fx, "pm4");
+  await e.init();
+  const bad = await e.planMerge({ baseCommit: "deadbeef".repeat(8).slice(0, 40), viewRoot: fx.repo, files: [], deletions: [] });
+  assert.equal(bad.status, "unavailable");
+  const bare = path.join(path.dirname(fx.repo), "bare");
+  fs.mkdirSync(bare, { recursive: true });
+  const e2 = new TraceEngine({ cwd: bare, sessionId: "pm4b", dataDir: fx.dataDir, autoInit: false, looseDenylist: false });
+  await e2.init();
+  const r2 = await e2.planMerge({ baseCommit: "0".repeat(40), viewRoot: bare, files: [], deletions: [] });
+  assert.equal(r2.status, "unavailable");
 });

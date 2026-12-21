@@ -175,12 +175,22 @@ export default function piGitTrace(pi: MinimalPi): void {
   });
 
   // [P1-1a 记账合一·完整档] plan 采认记账入口（docs/aiti-plan-sandbox-stale-resume-trace-fusion-plan.md §2.3）：
+  //   base  = record base commit at sandbox seal (merge-base for three-way; null = caller degrades)
   //   begin = 采认执行前打 before 边界（返回 recordId；无 store/失败 → null 调用方降级）
   //   end   = 采认后 after 边界 + 成对 tag 锚点 + 台账单一 op（kind=plan-accept 带 stores[] / plan-rollback）
   //   note  = 丢弃纯台账行（kind=plan-discard）
+  //   merge = declared-set three-way merge (base/ours/theirs; read-only store, returns clean/conflicts)
   // 旧 __aitiTraceAppendPlanRecord 已删除（未上线无兼容包袱；调用方 plan-sandbox 的
   // resume.ts/index.ts 同步改写，本扩展缺席时调用方判空降级，绝不阻断采认）。
   (globalThis as any).__aitiTracePlanRecord = {
+    async base(meta: { projectDir?: string; sandboxDir?: string; summary?: string }): Promise<string | null> {
+      try {
+        const e = await ensureEngine();
+        return e ? await e.planRecordBase(String(meta?.summary || "sandbox base")) : null;
+      } catch {
+        return null;
+      }
+    },
     async begin(meta: { projectDir?: string; sandboxDir?: string; summary?: string; files?: string[]; deletions?: string[] }): Promise<string | null> {
       try {
         const e = await ensureEngine();
@@ -200,6 +210,21 @@ export default function piGitTrace(pi: MinimalPi): void {
         const e = await ensureEngine();
         await e?.planRecordNote(info ?? {});
       } catch { /* 记账失败不影响采认主流程 */ }
+    },
+    async merge(input: { baseCommit?: string; viewRoot?: string; files?: string[]; deletions?: string[]; maxFileKB?: number }) {
+      try {
+        const e = await ensureEngine();
+        if (!e || !input?.baseCommit || !input?.viewRoot) return { status: "unavailable" as const, clean: [], conflicts: [], reason: "missing input" };
+        return await e.planMerge({
+          baseCommit: String(input.baseCommit),
+          viewRoot: String(input.viewRoot),
+          files: (input.files ?? []).map(String),
+          deletions: (input.deletions ?? []).map(String),
+          maxFileKB: input.maxFileKB,
+        });
+      } catch {
+        return { status: "unavailable" as const, clean: [], conflicts: [], reason: "hook failed" };
+      }
     },
   };
 

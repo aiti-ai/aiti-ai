@@ -15,6 +15,7 @@ import {
   repoRootOf, workspaceKey, loadWorkspace, storeOf, storeOk, runGit,
   watchList, watchAdd, watchRemove,
   opsDirFor,
+  planMerge,
   setAppendListener } from "./trace-core.ts";
 
 let configDir = "";
@@ -830,6 +831,15 @@ export default {
         list: (cwd) => watchList(configDir, cwd),
         add: (cwd, path) => watchAdd(configDir, cwd, path),
         remove: (cwd, path) => watchRemove(configDir, cwd, path),
+      });
+      // plan three-way merge (fusion plan section 4.10): read-only merge computation for web-side plan-review accepts.
+      // Read-only store plumbing (never writes the real workspace, no ledger rows); repoRoot derived from projectDir here.
+      ctx.services?.provide?.("aiti-git-trace.planMerge", {
+        merge: (input: { projectDir: string; sessionId: string; baseCommit: string; viewRoot: string; files: string[]; deletions: string[]; maxFileKB?: number }) => {
+          const repoRoot = repoRootOf(input.projectDir);
+          if (!repoRoot || !storeOk(repoRoot)) return Promise.resolve({ status: "unavailable", clean: [], conflicts: [], reason: "no store" });
+          return planMerge({ repoRoot, sessionId: input.sessionId, baseCommit: input.baseCommit, viewRoot: input.viewRoot, files: input.files, deletions: input.deletions, maxFileKB: input.maxFileKB });
+        },
       });
       // 事件 sink：链式安装（保留前任），shutdown 时恢复——防热重载逐层堆旧 wrapper
       sinkPrev = (globalThis as any).__aitiTraceEmit;
