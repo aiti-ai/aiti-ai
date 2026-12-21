@@ -1647,7 +1647,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                 <div key={task.key} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "12px 16px", opacity: task.enabled ? 1 : 0.55 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                     <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-                      <span style={{ fontSize: 10, padding: "0 5px", borderRadius: 5, border: "1px solid var(--border)", color: "var(--text-muted)", lineHeight: "16px" }}>
+                      <span title={isAi ? t("dlg.badge.aiTip") : t("dlg.badge.extTip")} style={{ fontSize: 10.5, color: "var(--text-muted)", flexShrink: 0 }}>
                         {isAi ? t("dlg.badge.ai") : t("dlg.badge.ext")}
                       </span>
                       <strong style={{ fontSize: 13.5, fontWeight: 600 }}>{taskDisplayName(task.key, task.name)}</strong>
