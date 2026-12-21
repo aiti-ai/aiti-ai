@@ -1830,15 +1830,16 @@ function useLabeledRowSettled(slot: ExtSlotName, labeled: boolean | undefined): 
   return ready || released;
 }
 
-/** Mobile "+" sheet bottom action row: the shared chip frame for the host-owned
+/** Mobile "+" sheet bottom action grid: the shared cell frame for the host-owned
  *  camera / files / commands entries. ExtComposerChip lays the extension items out
- *  in the same frame, so the whole row reads as one uniform icon+label list. */
+ *  in the same frame, so the whole grid reads as one uniform icon-over-label panel
+ *  (4 equal columns, WeChat-style; ragged variable-width pills wrapped unevenly). */
 export const SHEET_ACTION_CHIP_STYLE: CSSProperties = {
-  display: "inline-flex", alignItems: "center", gap: 6,
-  height: 34, padding: "0 12px",
+  display: "inline-flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4,
+  height: 58, padding: "0 2px", minWidth: 0, maxWidth: "100%", overflow: "hidden",
   background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9,
-  color: "var(--text)", fontSize: 12.5, fontWeight: 600,
-  whiteSpace: "nowrap", cursor: "pointer", flexShrink: 0,
+  color: "var(--text)", fontSize: 11, fontWeight: 600,
+  whiteSpace: "nowrap", cursor: "pointer",
 };
 
 /** Extension entry laid out as the same icon+label chip (mobile sheet only).
@@ -1864,12 +1865,12 @@ function ExtComposerChip({ item, currentSession, extra }: {
         if ((e.target as HTMLElement).closest?.("button, a, input, select, textarea, [role='button']")) return;
         shellRef.current?.querySelector<HTMLElement>("button, a, [role='button']")?.click();
       }}
-      style={{ ...SHEET_ACTION_CHIP_STYLE, gap: 2, padding: "0 11px 0 5px" }}
+      style={SHEET_ACTION_CHIP_STYLE}
     >
       {hasExtRender(item)
         ? <item.render currentSession={currentSession} {...extra} />
         : <ExtComposerIconButton item={item} />}
-      <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)", whiteSpace: "nowrap" }}>{label}</span>
+      <span style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
     </span>
   );
 }
@@ -1937,15 +1938,34 @@ export function ExtSlot<S extends ExtSlotName>({
   // (display:contents would still break their `>` direct-child CSS and flex
   // child semantics).
   const stamp = name === "dialogs" || name === "pages";
+  // In the labeled grid every captioned entry takes one equal cell. An entry
+  // without meta.label renders its own control (32px icon button, text pill,
+  // …) whose natural width the host cannot know, so it must not be squeezed
+  // into a cell: those controls go on a centered full-width row under the grid.
+  const chipItems = labeled
+    ? items.filter((it) => Boolean(translateExtItemText(it.extId, it.meta?.label)))
+    : items;
+  const bareItems = labeled
+    ? items.filter((it) => !translateExtItemText(it.extId, it.meta?.label))
+    : [];
   if (labeled && !settled) return null;
   if (!stamp) {
     return (
       <>
-        {items.map((it) => (
+        {chipItems.map((it) => (
           <ExtItemBoundary key={it.id} extId={it.extId} slot={name} itemId={it.id}>
             {renderItem(it)}
           </ExtItemBoundary>
         ))}
+        {bareItems.length > 0 && (
+          <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
+            {bareItems.map((it) => (
+              <ExtItemBoundary key={it.id} extId={it.extId} slot={name} itemId={it.id}>
+                {renderItem(it)}
+              </ExtItemBoundary>
+            ))}
+          </div>
+        )}
       </>
     );
   }

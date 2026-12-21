@@ -7159,15 +7159,17 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   </pre>
                 </SheetSection>
               )}
-              {/* v4 bottom action area: one uniform icon+label chip row — the
-                  core entries (camera / files / commands, short labels: a phone
-                  sheet has no room for "Attach files") plus the full
-                  composerTools slot (git-trace timeline / queue-keeper import /
-                  toolbox / ports / archive). The slot is rendered `labeled`, so
-                  an extension entry declaring a short meta.label gets the same
-                  chip frame instead of a bare icon button. Sticky: if the rows
-                  above overflow the sheet, the row stays pinned at the bottom. */}
-              <div style={{ position: "sticky", bottom: 0, zIndex: 1, background: "var(--bg-panel)", display: "flex", alignItems: "center", gap: 8, padding: "12px 14px 14px", flexWrap: "wrap", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
+              {/* v4 bottom action area: a 4-column equal-width icon-over-label
+                  grid (WeChat "+" panel feel) — the core entries (camera / files /
+                  commands, short labels: a phone sheet has no room for "Attach
+                  files") plus the full composerTools slot (git-trace timeline /
+                  queue-keeper import / toolbox / ports / archive). The slot is
+                  rendered `labeled`, so an extension entry declaring a short
+                  meta.label gets the same cell frame instead of a bare icon
+                  button; equal columns keep every row aligned no matter how many
+                  entries register. Sticky: if the rows above overflow the sheet,
+                  the grid stays pinned at the bottom. */}
+              <div style={{ position: "sticky", bottom: 0, zIndex: 1, background: "var(--bg-panel)", display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", alignItems: "stretch", gap: 8, padding: "12px 14px 14px", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
                 <button
                   type="button"
                   onClick={() => { setInfoSheetOpen(false); requestAnimationFrame(() => cameraInputRef.current?.click()); }}

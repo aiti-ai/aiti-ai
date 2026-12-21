@@ -32,15 +32,18 @@ test("ExtSlot exposes the labeled mode and only wraps when it is set", () => {
   assert.match(extSlotsSrc, /\n  labeled,\n}: \{/, "ExtSlot accepts the labeled prop");
   assert.match(extSlotsSrc, /const renderItem = \(it: ExtUiItemRegistered\) =>\n    labeled\n      \? <ExtComposerChip/, "labeled items go through the chip wrapper");
   assert.match(extSlotsSrc, /: <ExtComposerIconButton item=\{it\} \/>;/, "unlabeled items keep the bare icon button");
+  assert.match(extSlotsSrc, /gridColumn: "1 \/ -1"/, "unlabeled controls sit on a full-width row, not squeezed into a cell");
 });
 
 test("the chip frame is the same constant the host-owned buttons use", () => {
   assert.match(extSlotsSrc, /export const SHEET_ACTION_CHIP_STYLE: CSSProperties = \{/);
   const style = extSlotsSrc.slice(extSlotsSrc.indexOf("export const SHEET_ACTION_CHIP_STYLE"));
   const body = style.slice(0, style.indexOf("\n};"));
-  assert.match(body, /height: 34/, "one row height for every chip");
+  assert.match(body, /height: 58/, "one grid-cell height for every chip");
   assert.match(body, /borderRadius: 9/, "same corners as the extension buttons it wraps");
-  assert.match(body, /fontSize: 12\.5, fontWeight: 600/, "one label weight/size");
+  assert.match(body, /fontSize: 11, fontWeight: 600/, "one label weight/size");
+  assert.match(body, /flexDirection: "column"/, "icon over label, WeChat-style cell");
+  assert.match(chatInputSrc, /gridTemplateColumns: "repeat\(4, minmax\(0, 1fr\)\)"/, "the sheet row is a 4-column equal-width grid");
   // The sheet buttons consume the constant instead of re-declaring the frame (drift guard).
   assert.match(chatInputSrc, /import \{[^}]*SHEET_ACTION_CHIP_STYLE[^}]*\} from "@\/components\/ExtSlots"/);
   const sheetButtons = chatInputSrc.split("style={SHEET_ACTION_CHIP_STYLE}").length - 1;
