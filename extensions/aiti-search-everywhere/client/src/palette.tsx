@@ -146,10 +146,17 @@ const ROW = {
 
 const ROW_ON = { background: "var(--bg-selected,rgba(37,99,235,.12))" } as const;
 
+// Result rows read as one block: the badge rides the first line's top-left
+// corner and the trailing subtitle/action sinks to the last line's bottom-right,
+// instead of both being centered against a two-line title.
+const RESULT_ROW = { alignItems: "flex-start" } as const;
+
 const BADGE = {
   fontSize: 10, padding: "0 5px", borderRadius: 4, flexShrink: 0,
   border: "1px solid var(--border,#ddd)", color: "var(--text-muted,#777)",
 } as const;
+
+const BADGE_TOP = { ...BADGE, alignSelf: "flex-start", marginTop: 2 } as const;
 
 const TITLE = { flexShrink: 0, maxWidth: "55%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
@@ -164,6 +171,8 @@ const SUB = {
   overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0,
 } as const;
 
+const SUB_END = { ...SUB, marginLeft: "auto", alignSelf: "flex-end", textAlign: "right" } as const;
+
 const MUTED = { color: "var(--text-dim,#999)", fontSize: 11, padding: "8px 8px 4px" } as const;
 
 const FOOT = {
@@ -172,7 +181,7 @@ const FOOT = {
 } as const;
 
 const KBD = {
-  fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 11,
+  fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 11, lineHeight: 1.35,
   border: "1px solid var(--border,#ddd)", borderRadius: 4, padding: "0 5px",
   minWidth: 22, textAlign: "center", display: "inline-block", whiteSpace: "nowrap",
 } as const;
@@ -182,14 +191,28 @@ const CLOSE = {
   fontSize: 14, lineHeight: 1, padding: "2px 4px", cursor: "pointer",
 } as const;
 
-const SHEET = {
-  display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-  gap: "6px 14px", padding: "4px 8px 10px",
-} as const;
+// One line per group with the entries flowing inline: the grouped grid left
+// whole columns half-empty (open had 3 rows next to navigate's 5) and spent a
+// row on every group caption.
+const SHEET = { display: "flex", flexDirection: "column", gap: 1, padding: "0 8px 6px", minWidth: 0 } as const;
 
 const SHEET_WRAP = { marginTop: "auto", borderTop: "1px solid var(--border,#eee)", paddingTop: 2 } as const;
 
-const SHEET_LABEL = { color: "var(--text-muted,#666)", fontSize: 11.5, minWidth: 0 } as const;
+const SHEET_LINE = { display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 14, rowGap: 2, minWidth: 0 } as const;
+
+const SHEET_GROUP = {
+  fontSize: 10, textTransform: "uppercase", letterSpacing: ".08em",
+  color: "var(--text-dim,#999)", flexShrink: 0, minWidth: 54,
+} as const;
+
+const SHEET_ITEM = { display: "inline-flex", alignItems: "baseline", gap: 5, minWidth: 0, maxWidth: "100%" } as const;
+
+const SHEET_KEYS = { display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" } as const;
+
+const SHEET_LABEL = {
+  color: "var(--text-muted,#666)", fontSize: 11.5, minWidth: 0,
+  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+} as const;
 
 interface PaletteKeyEvent {
   key: string;
@@ -394,6 +417,39 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
     }
   };
 
+  const sheetGroups: Record<string, { title: string; items: Array<{ keys: Array<string | undefined>; label: string }> }> = {
+    open: {
+      title: t("se.sheet.group.open"),
+      items: [
+        { keys: [openSearchKey], label: t("se.sheet.openSearch") },
+        { keys: [promptHistoryKey], label: t("se.sheet.promptHistory") },
+        { keys: ["Shift", "Shift"], label: t("se.sheet.doubleShift") },
+      ],
+    },
+    navigate: {
+      title: t("se.sheet.group.navigate"),
+      items: [
+        { keys: ["↑↓"], label: t("se.sheet.select") },
+        { keys: ["Enter"], label: t("se.sheet.open") },
+        { keys: ["Esc"], label: t("se.sheet.close") },
+        { keys: ["Tab"], label: t("se.sheet.range") },
+        { keys: ["?"], label: t("se.sheet.help") },
+      ],
+    },
+    insert: {
+      title: t("se.sheet.group.insert"),
+      items: [
+        { keys: ["Ctrl+2", "Ctrl+I"], label: t("se.sheet.insert") },
+      ],
+    },
+    ranges: {
+      title: t("se.sheet.group.ranges"),
+      items: [
+        { keys: [">", "/", "s", "p", "d", "w"], label: t("se.sheet.prefixes") },
+      ],
+    },
+  };
+
   const help = (
     <div style={{ padding: 8, fontSize: 12, lineHeight: 1.9 }}>
       {([
@@ -421,7 +477,21 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
 
   return (
     <div style={OVERLAY} onPointerDown={(event: { target: unknown; currentTarget: unknown }) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={panelRef} style={PANEL} role="dialog" aria-modal="true" aria-label={t("se.open.label")}>
+      <div
+        ref={panelRef}
+        style={PANEL}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("se.open.label")}
+        // aiti-float contract: draggable/resizable panel, maximize button
+        // injected into the header, mask neutralized, small screens full-screen.
+        data-ext-float="1"
+        data-ext-float-w={720}
+        data-ext-float-h={520}
+        data-ext-float-min-w={420}
+        data-ext-float-min-h={280}
+        data-ext-float-full="1"
+      >
         <div style={HEAD}>
           <span style={{ opacity: 0.55 }}>⌕</span>
           <input
@@ -506,13 +576,13 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
                     id={`se-row-${index}`}
                     role="option"
                     aria-selected={index === selected}
-                    style={{ ...ROW, ...(index === selected ? ROW_ON : {}) }}
+                    style={{ ...ROW, ...RESULT_ROW, ...(index === selected ? ROW_ON : {}) }}
                     onMouseEnter={() => setSelected(index)}
                     onClick={() => run({ provider: group.provider, result })}
                   >
-                    {result.badge ? <span style={BADGE}>{result.badge}</span> : null}
+                    {result.badge ? <span style={BADGE_TOP}>{result.badge}</span> : null}
                     <span style={result.multiline ? TITLE_MULTI : TITLE} title={result.title}>{result.title}</span>
-                    {result.subtitle ? <span style={SUB}>{result.subtitle}</span> : null}
+                    {result.subtitle ? <span style={SUB_END}>{result.subtitle}</span> : null}
                   </div>
                 );
               })}
@@ -522,26 +592,19 @@ function PaletteBody({ registry, seed, onClose }: { registry: SearchProviderRegi
             <div style={SHEET_WRAP}>
               <div style={GROUP}>{t("se.sheet.title")}</div>
               <div style={SHEET}>
-                {([
-                  [openSearchKey, t("se.sheet.openSearch")],
-                  [promptHistoryKey, t("se.sheet.promptHistory")],
-                  ["Shift Shift", t("se.sheet.doubleShift")],
-                  ["Ctrl+2 / Ctrl+I", t("se.sheet.insert")],
-                  ["↑↓", t("se.sheet.select")],
-                  ["Enter", t("se.sheet.open")],
-                  ["Esc", t("se.sheet.close")],
-                  ["Tab", t("se.sheet.range")],
-                  ["?", t("se.sheet.help")],
-                ] as Array<[string, string]>).map(([key, label]) => (
-                  <div key={key} style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-                    <code style={KBD}>{key}</code>
-                    <span style={SHEET_LABEL}>{label}</span>
+                {Object.values(sheetGroups).map((group) => (
+                  <div key={group.title} style={SHEET_LINE}>
+                    <span style={SHEET_GROUP}>{group.title}</span>
+                    {group.items.map((item) => (
+                      <span key={item.label} style={SHEET_ITEM}>
+                        <span style={SHEET_KEYS}>
+                          {item.keys.map((key, index) => (key ? <code key={`${key}:${index}`} style={KBD}>{key}</code> : null))}
+                        </span>
+                        <span style={SHEET_LABEL} title={item.label}>{item.label}</span>
+                      </span>
+                    ))}
                   </div>
                 ))}
-                <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: 6, gridColumn: "1 / -1", minWidth: 0 }}>
-                  {[">", "/", "s", "p", "d", "w"].map((key) => <code key={key} style={KBD}>{key}</code>)}
-                  <span style={SHEET_LABEL}>{t("se.sheet.prefixes")}</span>
-                </div>
               </div>
             </div>
           ) : null}
