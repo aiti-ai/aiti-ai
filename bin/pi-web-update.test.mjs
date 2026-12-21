@@ -44,6 +44,7 @@ import {
   createBackupBranch,
   normalizeUpdateMode,
   resolveCommandPath,
+  toSpawnInvocation,
   relinkExternalShims,
   smokeBoot,
   readPackageVersion,
@@ -1308,12 +1309,31 @@ test("resolveCommandPath：显式命令走 PATH + 用户工具链目录（服务
   assert.equal(resolveCommandPath("/opt/tool/bin/x", { env: {} }), "/opt/tool/bin/x");
   assert.equal(resolveCommandPath("C:\\tools\\x.exe", { env: {}, platform: "win32" }), "C:\\tools\\x.exe");
   assert.equal(resolveCommandPath("nope-not-here", { env: { PATH: binDir }, platform: "linux" }), null);
-  // Windows: only a real .exe is spawnable — a .cmd/.bat shim must not be picked
-  // (spawn without a shell fails on those).
+  // Windows: PATHEXT-style order within a directory: a real .exe first, then
+  // the .cmd/.bat shims npm and friends put on PATH (spawned via cmd.exe).
   fs.writeFileSync(path.join(binDir, "bun.cmd"), "");
-  assert.equal(resolveCommandPath("bun", { env: { PATH: binDir }, platform: "win32" }), null);
+  assert.equal(resolveCommandPath("bun", { env: { PATH: binDir }, platform: "win32" }), path.join(binDir, "bun.cmd"));
   fs.writeFileSync(path.join(binDir, "bun.exe"), "");
   assert.equal(resolveCommandPath("bun", { env: { PATH: binDir }, platform: "win32" }), path.join(binDir, "bun.exe"));
+});
+
+test("toSpawnInvocation: a Windows .cmd/.bat shim is wrapped in cmd.exe, everything else is untouched", () => {
+  const plain = toSpawnInvocation("node", ["--version"]);
+  assert.equal(plain.command, "node");
+  assert.deepEqual(plain.args, ["--version"]);
+  assert.deepEqual(plain.options, {});
+
+  const shim = "C:\\Users\\me\\AppData\\Roaming\\npm\\bun.cmd";
+  const wrapped = toSpawnInvocation(shim, ["install", "-g", "--trust", "@aiti-ai/pi-web@1.2.3"], { platform: "win32", env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" } });
+  assert.equal(wrapped.command, "C:\\Windows\\System32\\cmd.exe");
+  assert.deepEqual(wrapped.args.slice(0, 3), ["/d", "/s", "/c"]);
+  assert.equal(wrapped.args[3], `""${shim}" install -g --trust @aiti-ai/pi-web@1.2.3"`);
+  assert.deepEqual(wrapped.options, { windowsVerbatimArguments: true });
+
+  // POSIX never wraps, even for a file that happens to end in .cmd.
+  const posix = toSpawnInvocation("/tmp/bun.cmd", ["install"], { platform: "linux" });
+  assert.equal(posix.command, "/tmp/bun.cmd");
+  assert.deepEqual(posix.options, {});
 });
 
 test("prefetchGit：--install-cmd 找不到时给出可执行的报错（不静默回退 npm）", async (t) => {

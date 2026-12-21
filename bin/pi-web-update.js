@@ -234,8 +234,9 @@ function spawnNpmOnce(invocation, {
       tail = (tail + chunk).slice(-tailLimit);
     };
     let child;
+    const spawnable = toSpawnInvocation(invocation.command, invocation.args);
     try {
-      child = spawnChild(invocation.command, invocation.args, { stdio: ["inherit", "pipe", "pipe"], env: npmChildEnv() });
+      child = spawnChild(spawnable.command, spawnable.args, { stdio: ["inherit", "pipe", "pipe"], env: npmChildEnv(), ...spawnable.options });
     } catch (error) {
       resolve({ code: 1, output: error.message });
       return;
@@ -1568,8 +1569,9 @@ function runStreaming(command, args, {
       settled = true;
       resolve(payload);
     };
+    const spawnable = toSpawnInvocation(command, args, { env });
     try {
-      child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      child = spawn(spawnable.command, spawnable.args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...spawnable.options });
     } catch (error) {
       finish({ code: 1, tail: error.message });
       return;
@@ -2338,9 +2340,9 @@ function resolveCommandPath(command, { env = process.env, platform = process.pla
   const name = String(command ?? "");
   if (!name) return null;
   if (name.includes("/") || name.includes("\\")) return name;
-  // Only real executables: the process is spawned without a shell, so a .cmd/.bat
-  // shim (what npm/PATH often exposes for bun/pnpm) would fail with ENOENT/EINVAL.
-  const exts = platform === "win32" ? [".exe"] : [""];
+  // Windows searches PATHEXT-style: a real .exe first, then the .cmd/.bat shims
+  // npm and friends put on PATH. Shims are spawnable through toSpawnInvocation.
+  const exts = platform === "win32" ? [".exe", ".cmd", ".bat"] : [""];
   const dirs = [];
   const pathValue = env.PATH || env.Path || "";
   const separator = platform === "win32" ? ";" : ":";
@@ -2353,6 +2355,27 @@ function resolveCommandPath(command, { env = process.env, platform = process.pla
     }
   }
   return null;
+}
+
+/** Turn a resolved command into something spawnable without a shell.
+ *
+ *  Windows .cmd/.bat files are cmd.exe scripts, not executables: spawn() of one
+ *  directly fails with ENOENT/EINVAL. Wrap them in `cmd.exe /d /s /c` the same
+ *  way the user's shell would run them, so a bun/pnpm/yarn shim works. */
+function toSpawnInvocation(command, args = [], { platform = process.platform, env = process.env } = {}) {
+  const ext = platform === "win32" && typeof command === "string" ? path.extname(command).toLowerCase() : "";
+  if (ext !== ".cmd" && ext !== ".bat") return { command, args, options: {} };
+  const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
+  const quote = (value) => {
+    const text = String(value);
+    return /[\s"&|<>^()]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  // /s strips the outer quote pair, leaving `"<shim>" <quoted args>` for cmd.
+  return {
+    command: comspec,
+    args: ["/d", "/s", "/c", `""${command}" ${args.map(quote).join(" ")}"`],
+    options: { windowsVerbatimArguments: true },
+  };
 }
 
 /** Default dependency-install command for the git channel. */
@@ -3617,6 +3640,7 @@ module.exports = {
   isDetachedHead,
   relinkExternalShims,
   resolveCommandPath,
+  toSpawnInvocation,
   normalizeUpdateMode,
   distDirOf,
   parseBuildEnv,
