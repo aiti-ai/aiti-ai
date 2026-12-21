@@ -113,6 +113,15 @@ An extension is an ordinary npm package with a `piWeb` block:
   `ctx.keybindings.register()` adds or removes one; `ctx.actions.define()` publishes an action
   with a title, a category and its handler. The user's overrides live in
   `~/.pi/agent/pi-web-bindings.json` (managed by the `aiti-hotkeys` panel).
+- `piWeb.cli` declares terminal command namespaces: `pi-web <name> …` loads the entry
+  (through jiti, so TypeScript works) in the pi-web CLI process and calls its `run(ctx)` export
+  (or the default export). The context carries `argv` (everything after the namespace),
+  `port`, `basePath`, `webRoot`, `extensionsRoot`, `dataRoot`, `agentDir`, `piWebVersion`,
+  `extension` and `running` (the answering instance, or null). Built-in command names
+  (`start`, `status`, `stop`, `update`, `pi`, …) are reserved; the first declaration by root
+  priority wins and a conflict is reported on stderr. The entry returns an exit code
+  (`undefined` = 0). `extensions/demo/cli.ts` is the reference sample; `aiti-extman` registers
+  the `ext` namespace this way.
 
 Anatomy used by the bundled packages:
 

@@ -15,6 +15,25 @@
 
 安装/更新前按扩展声明的 pi-web 版本下限（`piWeb.host`）预检：需要更新宿主的更新会被拦下，可显式「仍然安装」；绕过安装器的扩展在面板里标徽。
 
+## 命令行
+
+管理器同时就是 `pi-web` 的 `ext` 命令命名空间：
+
+```bash
+pi-web ext list                    # 已装扩展、版本、启停状态
+pi-web ext install npm:@aiti-ai/aiti-zcode-agent@next --trust
+pi-web ext update --all --check
+pi-web ext enable <id>
+pi-web ext disable <id>
+pi-web ext reload
+pi-web ext reconcile               # 共享依赖 + pi plugins 声明同步
+pi-web ext plugins                 # 扩展声明的 pi plugins 与 settings.json 对比
+pi-web ext registry [query]        # 在线目录
+pi-web ext status --port 20341 --base-path /win
+```
+
+用 `--port`（默认 `$PORT` 或 30141）、`--base-path`（默认 `$PI_WEB_BASE_PATH`）、`--root <webRoot>` 指定目标实例。命令离线可用（服务没启动也行）；有实例应答时，变更后会自动 reload（`--no-reload` 跳过）。
+
 ## 安装
 
 随 **aiti-agent**（`@aiti-ai/pi-web`）捆绑发行——在工作台内的扩展管理器（ExtMan / 应用中心）启用即可。

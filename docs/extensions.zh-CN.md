@@ -84,6 +84,7 @@
   ```
 
   `key` 全平台生效，`mac` / `win` / `linux` 可覆盖；`mod` = macOS 上 ⌘、其余 Ctrl，`[KeyM]` 是物理键，两段键用空格分隔。`when` 是上下文布尔表达式，支持比较（`platform == mac`）。`command` 用宿主动作（`composer.openModelSelector`、`composer.focus`、`core.session.new`…）或本扩展的 `ext.<id>.<name>`：宿主动作公开可绑，别的扩展的私有动作会被拒绝。键位随清单下发，所以扩展 bundle 还没加载时也生效；停用扩展即撤键位。运行时用 `ctx.keybindings.register()` 增删单条；`ctx.actions.define()` 发布带标题、分类与处理函数的动作。用户覆盖存放在 `~/.pi/agent/pi-web-bindings.json`，由 `aiti-hotkeys` 的面板管理。
+- `piWeb.cli` 声明终端命令命名空间：`pi-web <name> …` 会在 pi-web CLI 进程里用 jiti 加载入口（TS 可直接跑）并调用其 `run(ctx)` 导出（或默认导出）。ctx 携带 `argv`（命名空间之后的全部参数）、`port`、`basePath`、`webRoot`、`extensionsRoot`、`dataRoot`、`agentDir`、`piWebVersion`、`extension` 与 `running`（应答中的实例，没有则 null）。内置命令名（`start`、`status`、`stop`、`update`、`pi`…）保留；按根目录优先级取第一份声明，冲突会在 stderr 提示。入口返回退出码（`undefined` = 0）。参考示例：`extensions/demo/cli.ts`；`aiti-extman` 的 `ext` 命名空间就是这么注册的。
 
 随包扩展常用结构：
 
