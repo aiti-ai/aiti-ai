@@ -15,7 +15,7 @@ import {
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
-import { extItemText, primeExtRegistry, onExtRegistryReady, currentUiLocale } from "@aiti-ai/ext-shared/ext-display-names";
+import { extItemText, primeExtRegistry, onExtRegistryReady, currentUiLocale, extIcon } from "@aiti-ai/ext-shared/ext-display-names";
 
 // ---------- Hook-task display name (cross-extension i18n) ----------
 // Declarative hook tasks registered by other extensions carry "i18n:<key>" names, resolved against
@@ -58,6 +58,9 @@ const ICONS: Record<string, string[]> = {
   alert: ["M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z", "M12 9v4", "M12 17h.01"],
   chevronDown: ["m6 9 6 6 6-6"],
   chevronRight: ["m9 18 6-6-6-6"],
+  alarm: ["M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M12 9v4l2 2", "M5 3 2 6", "m22 6-3-3", "M6.38 18.7 4 21", "M17.64 18.67 20 21"],
+  repeat: ["m17 2 4 4-4 4", "M3 11v-1a4 4 0 0 1 4-4h14", "m7 22-4-4 4-4", "M21 13v1a4 4 0 0 1-4 4H3"],
+  box: ["M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z", "m3.3 7 8.7 5 8.7-5", "M12 22V12"],
 };
 function Ic({ size, paths }: { size: number; paths: string[] }) {
   return (
@@ -72,6 +75,24 @@ function MetaItem({ icon, title, children }: { icon?: string[]; title?: string; 
   return (
     <span title={title} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
       {icon && <Ic size={12} paths={icon} />}{children}
+    </span>
+  );
+}
+/** Task-kind glyph in a fixed 14px slot (one icon per card, titles align across kinds):
+ *  AI plan = alarm for a one-shot / repeat for recurring; extension task = the declaring
+ *  extension's own icon (masked, so it takes the same muted color as the line icons). */
+function KindIcon({ task }: { task: any }) {
+  const isAi = task.kind === "ai";
+  const once = isAi && scheduleIsOnce(task.rawSchedule);
+  const extId = isAi ? "" : String(task.id || "").split(":")[0];
+  const extIco = extId ? extIcon(extId) : undefined;
+  const extIcoUrl = extIco && /[./]/.test(extIco) ? apiUrl("/api/extensions/" + encodeURIComponent(extId) + "/assets/" + extIco) : null;
+  return (
+    <span title={isAi ? t(once ? "dlg.badge.aiOnceTip" : "dlg.badge.aiRepeatTip") : t("dlg.badge.extTip")}
+      style={{ width: 15, height: 15, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, alignSelf: "flex-start", marginTop: 2, color: "var(--text-muted)" }}>
+      {isAi ? <Ic size={13} paths={once ? ICONS.alarm : ICONS.repeat} />
+        : extIcoUrl ? <span style={{ width: 13, height: 13, background: "currentColor", WebkitMask: `url("${extIcoUrl}") center / contain no-repeat`, mask: `url("${extIcoUrl}") center / contain no-repeat` }} />
+        : <Ic size={13} paths={ICONS.box} />}
     </span>
   );
 }
@@ -115,12 +136,16 @@ function isActionable(task: any): boolean {
   return task.enabled === true || (task.kind === "ai" && task.autoApprove === false && task.enabled === false);
 }
 function scheduleHuman(t: any): string { return Array.isArray(t.schedule) ? t.schedule.join(" · ") : String(t.schedule); }
+/** All specs are one-shot (string "+30m" / ISO date, or {type:"once"}). */
+function scheduleIsOnce(raw: any): boolean {
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (!list.length) return false;
+  return list.every((one) => (one && typeof one === "object" && one.type === "once")
+    || (typeof one === "string" && (/^\+\s*\d+\s*[smhd]$/i.test(one.trim()) || /^\d{4}-\d{2}-\d{2}/.test(one.trim()))));
+}
 /** A copied one-shot whose time has passed cannot be saved as-is: the copy form starts with an empty schedule. */
 function onceScheduleExpired(task: any): boolean {
-  const raw = Array.isArray(task?.rawSchedule) ? task.rawSchedule[0] : task?.rawSchedule;
-  const isOnce = (raw && typeof raw === "object" && raw.type === "once")
-    || (typeof raw === "string" && (/^\+\s*\d+\s*[smhd]$/i.test(raw.trim()) || /^\d{4}-\d{2}-\d{2}/.test(raw.trim())));
-  if (!isOnce) return false;
+  if (!scheduleIsOnce(task?.rawSchedule)) return false;
   return task?.done === true || task?.nextRunAt === Number.MAX_SAFE_INTEGER
     || (typeof task?.nextRunAt === "number" && task.nextRunAt < Date.now());
 }
@@ -1635,9 +1660,7 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
                 <div key={task.key} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "12px 16px", opacity: task.enabled ? 1 : 0.55 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                     <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-                      <span title={isAi ? t("dlg.badge.aiTip") : t("dlg.badge.extTip")} style={{ fontSize: 10.5, color: "var(--text-muted)", flexShrink: 0 }}>
-                        {isAi ? t("dlg.badge.ai") : t("dlg.badge.ext")}
-                      </span>
+                      <KindIcon task={task} />
                       <strong style={{ fontSize: 13.5, fontWeight: 600 }}>{taskDisplayName(task.key, task.name)}</strong>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-muted)" }}>
                         <span style={{ width: 6, height: 6, borderRadius: "50%", background: badgeColor, flexShrink: 0 }} />

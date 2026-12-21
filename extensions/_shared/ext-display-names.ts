@@ -30,7 +30,7 @@ export function currentUiLocale(): "zh-CN" | "zh-TW" | "en" {
 }
 
 type UiI18n = Record<string, Record<string, string>> | null | undefined;
-type ExtManifestEntry = { id: string; name?: string; ui?: { i18n?: UiI18n } | null };
+type ExtManifestEntry = { id: string; name?: string; icon?: string; ui?: { i18n?: UiI18n } | null };
 
 // ---- registry (manifest ui.i18n cache; all data comes from each extension's own declarations, no central table) ----
 let registry: Record<string, ExtManifestEntry> | null = null;
@@ -84,6 +84,13 @@ export function onExtRegistryReady(fn: () => void): () => void {
  *  Lets consumers read soul/description/exact-table sources without keeping their own manifest copy. */
 export function manifestEntry(id: string | undefined): ExtManifestEntry | undefined {
   return (id && registry?.[id]) || undefined;
+}
+
+/** Extension entry icon path (relative to its assets root), from the manifest cache. */
+export function extIcon(id: string | undefined): string | undefined {
+  if (!id) return undefined;
+  primeExtRegistry();
+  return registry?.[id]?.icon;
 }
 
 /** The current locale's exact entry table (deliberately non-cascading — see the file header). */
