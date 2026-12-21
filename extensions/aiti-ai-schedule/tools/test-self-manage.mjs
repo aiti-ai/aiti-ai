@@ -362,8 +362,9 @@ test("端到端：执行写 self.json，/self 读改任务（API 路由）", asy
 
     // An expired one-shot stays editable while its schedule is untouched (it is still
     // manually runnable), but moving it to another past time is still rejected.
+    const onceAt = Date.now() + 2000;
     const once = await call("POST", "/plans", {
-      name: "expired-once", schedule: "+2s", prompt: "expired prompt",
+      name: "expired-once", schedule: { type: "once", at: onceAt }, prompt: "expired prompt",
       mode: "invokeAI", enabled: false,
     });
     assert.equal(once.body.ok, true);
@@ -372,7 +373,11 @@ test("端到端：执行写 self.json，/self 读改任务（API 路由）", asy
     const renamed = await call("PUT", "/plans/" + onceId, { name: "expired-once renamed" });
     assert.equal(renamed.status, 200);
     assert.equal(renamed.body.plan.name, "expired-once renamed");
-    const repast = await call("PUT", "/plans/" + onceId, { schedule: { type: "once", at: Date.now() - 1000 } });
+    // The edit form round-trips a once time at second precision (milliseconds are lost):
+    // that must still count as unchanged instead of tripping the expiry check.
+    const roundTrip = await call("PUT", "/plans/" + onceId, { schedule: { type: "once", at: Math.floor(onceAt / 1000) * 1000 } });
+    assert.equal(roundTrip.status, 200);
+    const repast = await call("PUT", "/plans/" + onceId, { schedule: { type: "once", at: onceAt - 3600_000 } });
     assert.equal(repast.status, 400);
     assert.match(repast.body.error, /已过期/);
   } finally {

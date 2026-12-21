@@ -799,8 +799,7 @@ export default {
           const merged = { ...plan, ...b, id: plan.id };
           // Keeping an already-expired one-shot schedule is not an invalid edit: the plan
           // is a manually runnable template. A changed schedule is still validated strictly.
-          const scheduleUntouched = !b || b.schedule === undefined
-            || (scheduleFingerprint(b.schedule) !== null && scheduleFingerprint(b.schedule) === scheduleFingerprint(plan.schedule));
+          const scheduleUntouched = !b || b.schedule === undefined || sameScheduleForEdit(b.schedule, plan.schedule);
           const err = validatePlanInput(merged, { allowExpiredOnce: scheduleUntouched });
           if (err) return json({ ok: false, error: err }, 400);
           const putTrigger = sanitizeTrigger(merged); // merged without a trigger field = undefined (keep current); explicit null/none = clear
@@ -1066,6 +1065,19 @@ function scheduleFingerprint(raw: unknown): string | null {
     delete core.tz;
     return core;
   }));
+}
+
+/**
+ * Whether two schedule values are the same for edit purposes: identical specs, or a
+ * once time that the edit form round-tripped (it renders seconds, so milliseconds are lost).
+ */
+function sameScheduleForEdit(a: unknown, b: unknown): boolean {
+  const fa = scheduleFingerprint(a), fb = scheduleFingerprint(b);
+  if (fa === null || fb === null) return false;
+  if (fa === fb) return true;
+  const sa = parseSchedules(a), sb = parseSchedules(b);
+  return !!sa && !!sb && sa.length === sb.length
+    && sa.every((x, i) => x.type === "once" && sb[i].type === "once" && Math.abs(x.at - sb[i].at) < 1000);
 }
 
 /**
