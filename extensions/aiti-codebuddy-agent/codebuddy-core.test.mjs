@@ -281,6 +281,12 @@ test("extractCbcLoginUrl：SSO/OAuth 链接抓取（先到先得）+ 无关 URL 
 
 test("loginFingerprint：无 .codebuddy 返回 null；文件变化可感知", () => {
   const saved = process.env.AITI_CODEBUDDY_HOME;
+  // Data roots (CLI auth *.info) must be isolated too, or the test reads real credentials
+  // (red line: sandboxed home fully isolated)
+  const savedRoots = { XDG_DATA_HOME: process.env.XDG_DATA_HOME, LOCALAPPDATA: process.env.LOCALAPPDATA, APPDATA: process.env.APPDATA };
+  const isoRoot = mkdtempSync(join(tmpdir(), "cbc-fp-data-"));
+  process.env.XDG_DATA_HOME = isoRoot;
+  if (process.platform === "win32") { process.env.LOCALAPPDATA = isoRoot; process.env.APPDATA = isoRoot; }
   process.env.AITI_CODEBUDDY_HOME = "/nonexistent-cbg-home";
   assert.equal(loginFingerprint(), null);
   const dir = mkdtempSync(join(tmpdir(), "cbc-fp-"));
@@ -295,7 +301,11 @@ test("loginFingerprint：无 .codebuddy 返回 null；文件变化可感知", ()
     assert.notEqual(fp1, fp2, "local_storage 新增文件改变指纹");
   } finally {
     if (saved === undefined) delete process.env.AITI_CODEBUDDY_HOME; else process.env.AITI_CODEBUDDY_HOME = saved;
+    for (const [k, v] of Object.entries(savedRoots)) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
     rmSync(dir, { recursive: true, force: true });
+    rmSync(isoRoot, { recursive: true, force: true });
   }
 });
 

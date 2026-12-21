@@ -192,6 +192,8 @@ interface LoginTuiState {
   timeout: boolean;
   /** 登录前旧凭据备份目录（isolateCliLogin；无旧凭据时为空） */
   backupDir?: string;
+  /** Folder-trust page already answered with Enter (2.191: that page swallows input) */
+  trustAnswered: boolean;
 }
 
 let loginTui: LoginTuiState | null = null;
@@ -258,15 +260,24 @@ function startLoginTui(body: Record<string, unknown>): Promise<Response> {
   if (!(r as { ok?: boolean }).ok || !sid) {
     return Promise.resolve(Response.json({ error: `登录会话创建失败：${JSON.stringify(r).slice(0, 200)}` }, { status: 500 }));
   }
-  loginTui = { sid, startedAt: Date.now(), baseline, url: null, done: false, failed: null, timeout: false, ...(isolate.backupDir ? { backupDir: isolate.backupDir } : {}) };
+  loginTui = { sid, startedAt: Date.now(), baseline, url: null, done: false, failed: null, timeout: false, trustAnswered: false, ...(isolate.backupDir ? { backupDir: isolate.backupDir } : {}) };
   // 程序化 /login：TUI 就绪需要数秒；单次链式延时（非轮询）。site 可选自动选站（序号）。
+  // 2.191 observed: first launch in a folder shows "Do you trust the files in this folder?",
+  // and that page swallows input -> press Enter to accept the default (Trust folder only)
+  // before feeding /login. Already-trusted folders show no page, where Enter on the empty
+  // prompt is harmless. A late trust page is handled by loginTuiStatus (same flag, once).
   const site = typeof body?.site === "string" || typeof body?.site === "number" ? String(body.site).trim() : "";
+  const input = (text: string): void => { try { runner.input(sid, text); } catch { /* session gone */ } };
   setTimeout(() => {
-    try { runner.input(sid, "/login\r"); } catch { /* 会话已亡 */ }
-    if (site) {
-      setTimeout(() => { try { runner.input(sid, `${site}\r`); } catch { /* 已亡 */ } }, 2000);
+    if (/do you trust the files in this folder/i.test(loginTuiText(runner))) {
+      loginTui!.trustAnswered = true;
+      input("\r");
     }
-  }, 2500);
+    setTimeout(() => {
+      input("/login\r");
+      if (site) setTimeout(() => input(`${site}\r`), 2500);
+    }, loginTui!.trustAnswered ? 1500 : 300);
+  }, 5000);
   return Promise.resolve(Response.json(loginTuiView(runner, "waiting")));
 }
 
@@ -277,8 +288,13 @@ async function loginTuiStatus(): Promise<Response> {
     loginTui.failed = "aiti-cmd runner 不可用（被 reload？），登录会话失联，请重新发起";
     return Response.json(loginTuiView(null, "failed"));
   }
-  // 抓 URL（sticky）
+  // Sticky URL capture + late folder-trust fallback (accept default, then re-feed /login once)
   const text = loginTuiText(runner);
+  if (!loginTui.trustAnswered && /do you trust the files in this folder/i.test(text)) {
+    loginTui.trustAnswered = true;
+    try { runner.input(loginTui.sid, "\r"); } catch { /* gone */ }
+    setTimeout(() => { try { runner.input(loginTui!.sid, "/login\r"); } catch { /* gone */ } }, 1500);
+  }
   if (!loginTui.url) {
     const u = extractCbcLoginUrl(text);
     if (u) loginTui.url = u;

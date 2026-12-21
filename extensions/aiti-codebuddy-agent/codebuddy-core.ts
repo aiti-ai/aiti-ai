@@ -785,6 +785,21 @@ export function loginFingerprint(now = Date.now()): string | null {
   try {
     for (const f of readdirSync(join(home, "local_storage")).slice(0, 50).sort()) parts.push(f + ":" + statMtime(join(home, "local_storage", f)));
   } catch { /* 无 local_storage */ }
+  // CLI auth *.info (where login actually lands, across data roots): mtime+size signature.
+  // Older versions relied on settings.json/local_storage only; 2.191 writes auth here,
+  // so watch the real artifact directly.
+  for (const root of codebuddyDataRoots()) {
+    const dir = join(root, ...CBC_CLI_AUTH_REL);
+    if (!existsSync(dir)) continue;
+    try {
+      for (const f of (readdirSync(dir) as string[]).filter((n) => n.endsWith(".info")).sort()) {
+        try {
+          const st = statSync(join(dir, f));
+          parts.push(`auth:${root}:${f}:${Math.round(st.mtimeMs)}:${st.size}`);
+        } catch { /* raced */ }
+      }
+    } catch { /* unreadable */ }
+  }
   return parts.join("|");
 }
 
