@@ -301,6 +301,26 @@ export function installCommand(): string {
 }
 
 /**
+ * Resolve the public URL prefix. Priority:
+ *   1) --base / --url / a --basepath containing "://" / env PI_WEB_BASE_PATH (whole prefix)
+ *   2) --domain (+ --scheme / --webport / --basepath path) combination
+ *   3) empty → caller falls back to local http://127.0.0.1:<port>/
+ */
+function resolveBridgeBase(flags: { base?: string; url?: string; basePath?: string; scheme?: string; domain?: string; webport?: string }): string {
+  const whole = flags.base || flags.url
+    || (flags.basePath && flags.basePath.includes("://") ? flags.basePath : undefined)
+    || process.env.PI_WEB_BASE_PATH;
+  if (whole) return whole.replace(/\/+$/, "");
+  const scheme = flags.scheme || "http";
+  if (flags.domain) {
+    const host = flags.domain.includes(":") ? flags.domain : flags.domain + (flags.webport ? `:${flags.webport}` : "");
+    const path = flags.basePath ? "/" + flags.basePath.replace(/^\/+|\/+$/g, "") : "";
+    return `${scheme}://${host}${path}`;
+  }
+  return "";
+}
+
+/**
  * Write the session file pi has not written yet, then reattach the manager to it.
  *
  * pi creates a session file only once the session holds a user or assistant message
@@ -337,26 +357,6 @@ export function persistUnwrittenSession(manager: {
   }
   manager.setSessionFile(file);
   return file;
-}
-
-/**
- * Resolve the public URL prefix. Priority:
- *   1) --base / --url / a --basepath containing "://" / env PI_WEB_BASE_PATH (whole prefix)
- *   2) --domain (+ --scheme / --webport / --basepath path) combination
- *   3) empty → caller falls back to local http://127.0.0.1:<port>/
- */
-function resolveBridgeBase(flags: { base?: string; url?: string; basePath?: string; scheme?: string; domain?: string; webport?: string }): string {
-  const whole = flags.base || flags.url
-    || (flags.basePath && flags.basePath.includes("://") ? flags.basePath : undefined)
-    || process.env.PI_WEB_BASE_PATH;
-  if (whole) return whole.replace(/\/+$/, "");
-  const scheme = flags.scheme || "http";
-  if (flags.domain) {
-    const host = flags.domain.includes(":") ? flags.domain : flags.domain + (flags.webport ? `:${flags.webport}` : "");
-    const path = flags.basePath ? "/" + flags.basePath.replace(/^\/+|\/+$/g, "") : "";
-    return `${scheme}://${host}${path}`;
-  }
-  return "";
 }
 
 /**

@@ -22,8 +22,9 @@
  *        reuse an already-running instance instead)
  *     4. Tells the user the browser URL to open
  *
- * Session ownership: the pi process remains the sole writer (this extension only reads
- * ctx/pi APIs and never touches files), so there is no session contention.
+ * Session ownership: the pi process remains the sole writer. This extension writes the
+ * session file once when it bridges an empty session pi has not persisted yet
+ * (persistUnwrittenSession) and leaves every later write to pi, so no session contends.
  * pi exits → socket drops → the pi-web side shows "disconnected".
  *
  * Auto-bridge (env PI_WEB_BRIDGE_AUTO=1, runs on session_start, no /web needed):
@@ -317,6 +318,45 @@ function resolveBridgeBase(flags: { base?: string; url?: string; basePath?: stri
     return `${scheme}://${host}${path}`;
   }
   return "";
+}
+
+/**
+ * Write the session file pi has not written yet, then reattach the manager to it.
+ *
+ * pi creates a session file only once the session holds a user or assistant message
+ * (setup entries stay in memory until then), so an empty session handed to pi-web
+ * resolves to nothing: the page finds sessions by scanning those files, and the
+ * bridge registry is keyed by the file path. The header and the entries so far are
+ * written here, then the file is reloaded into the manager (`setSessionFile` marks it
+ * flushed), so pi appends to this file afterwards instead of creating it again with
+ * "wx" at the first message. Same shape as the host's persistBashOnlySession().
+ *
+ * Returns the session file: unchanged when it already exists, undefined without a
+ * header or a manager that cannot reload it.
+ */
+export function persistUnwrittenSession(manager: {
+  getSessionFile(): string | undefined;
+  getHeader(): unknown;
+  getEntries(): unknown[];
+  setSessionFile?(sessionFile: string): void;
+}): string | undefined {
+  const file = manager.getSessionFile();
+  if (!file || existsSync(file)) return file;
+  if (typeof manager.setSessionFile !== "function") return undefined;
+  const header = manager.getHeader();
+  if (!header) return undefined;
+  const content = [header, ...manager.getEntries()].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+  // pi creates the session folder only with its first write; this one comes first.
+  mkdirSync(dirname(file), { recursive: true });
+  try {
+    writeFileSync(file, content, { encoding: "utf8", flag: "wx" });
+  } catch (e) {
+    // Lost a race with pi's own first flush: the file is there now, use it.
+    if ((e as { code?: string }).code !== "EEXIST") throw e;
+    return file;
+  }
+  manager.setSessionFile(file);
+  return file;
 }
 
 /**
@@ -1716,9 +1756,9 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       const sessionFile = ctx.sessionManager.getSessionFile();
-      // Empty session (file not lazily persisted yet) may still bridge: opening the
-      // session in pi-web looks the registry up by id and prefers socket attach (the
-      // file read is only for history replay) — no file needed, only a session id.
+      // Empty session (file not lazily persisted yet) may still bridge: the registry
+      // lookup by id and the socket attach need no file, only a session id (the file is
+      // history replay), and step 3 writes the file when there is one to write.
       if (!sessionFile && !ctx.sessionManager.getSessionId()) throw new Error(S.noSession);
 
       // ── Mode decision: flags go direct; no args opens the single-screen form ──
@@ -1952,18 +1992,23 @@ export default function (pi: ExtensionAPI) {
         child.unref();
       }
 
-      // 3. Registry registration (attach mode only: pi-web recognizes the ownership and
-      //    attaches when opening the file)
-      if (!takeover && sessionFile) {
-        await registerBridge(sessionFile);
-        registeredFile = sessionFile;
+      // 3. Persist an empty session, then register it (attach mode only: pi-web
+      //    recognizes the ownership and attaches when opening the file). pi writes the
+      //    file only with the first user/assistant message while pi-web finds the
+      //    session by that file (the registry is keyed by its path), so an empty one
+      //    opens nowhere until it is on disk. Takeover opens the same ?session= URL and
+      //    needs the file just as much.
+      const bridgedFile = persistUnwrittenSession(ctx.sessionManager);
+      if (!takeover && bridgedFile) {
+        await registerBridge(bridgedFile);
+        registeredFile = bridgedFile;
       }
 
       const basePath = resolveBridgeBase(flags);
       // session param uses the session id (uuid), not the path — AppShell
       // getInitialNavigation matches sessions by id (?session= and ?cwd= are mutually
       // exclusive, cwd wins)
-      const sessionParam = ctx.sessionManager.getSessionId() || sessionFile;
+      const sessionParam = ctx.sessionManager.getSessionId() || bridgedFile;
       const url = basePath
         ? `${basePath}/?session=${encodeURIComponent(sessionParam)}`
         : `http://127.0.0.1:${port}/?session=${encodeURIComponent(sessionParam)}`;
