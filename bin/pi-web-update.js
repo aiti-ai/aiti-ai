@@ -3043,12 +3043,21 @@ async function stopServicesForUpdate(running, {
     // so stopping it would end the very process doing the update.
     if (!service || service.selfInside) continue;
     if (services.some((kept) => kept.name === service.name)) continue;
-    const outcome = await stopService(service.name);
+    let outcome;
+    try {
+      outcome = await stopService(service.name);
+    } catch (stopError) {
+      outcome = { ok: false, reason: "error", message: stopError.message };
+    }
     if (!outcome.ok) {
-      error(outcome.reason === "denied"
-        ? `Could not stop the Windows service "${service.name}" running pi-web: administrator rights are required.\n`
-          + "Run this command from an elevated prompt (\"Run as administrator\"), then retry."
-        : `The Windows service "${service.name}" running pi-web is still ${windowsService.serviceStateName(outcome.state)}; retry once it has stopped.`);
+      if (outcome.reason === "error") {
+        error(`Could not stop the Windows service "${service.name}" running pi-web: ${outcome.message}`);
+      } else if (outcome.reason === "denied") {
+        error(`Could not stop the Windows service "${service.name}" running pi-web: administrator rights are required.\n`
+          + "Run this command from an elevated prompt (\"Run as administrator\"), then retry.");
+      } else {
+        error(`The Windows service "${service.name}" running pi-web is still ${windowsService.serviceStateName(outcome.state)}; retry once it has stopped.`);
+      }
       return { ok: false };
     }
     services.push(service);

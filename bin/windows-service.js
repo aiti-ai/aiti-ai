@@ -107,7 +107,7 @@ function findOwningService(pid, { run = spawnSync, platform = process.platform, 
   if (platform !== "win32" || !Number.isInteger(Number(pid)) || Number(pid) <= 0) return null;
   const script = [
     "$ErrorActionPreference='SilentlyContinue'",
-    "function Get-Chain([int]$p) { $c = @(); while ($p -gt 0) { $c += $p; $o = Get-CimInstance Win32_Process -Filter \"ProcessId=$p\"; if (-not $o) { break }; $p = [int]$o.ParentProcessId }; ,$c }",
+    "function Get-Chain([int]$p) { $c = @(); while ($p -gt 0) { $o = Get-CimInstance Win32_Process -Filter \"ProcessId=$p\"; if (-not $o) { break }; $c += $p; $p = [int]$o.ParentProcessId }; ,$c }",
     `$target = Get-Chain ${Number(pid)}`,
     "$svc = Get-CimInstance Win32_Service | Where-Object { $target -contains $_.ProcessId } | Select-Object -First 1",
     `if ($svc) { $self = Get-Chain ${Number(self)}; $payload = [pscustomobject]@{ name = $svc.Name; state = $svc.State; startName = $svc.StartName; pid = [int]$svc.ProcessId; selfInside = ($self -contains [int]$svc.ProcessId) }; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress))) }`,
