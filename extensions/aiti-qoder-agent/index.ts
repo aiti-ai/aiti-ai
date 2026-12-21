@@ -3557,8 +3557,13 @@ export async function setQoderContextWindowState(opts: {
   client?: QoderClient | null;
   env?: Record<string, string | undefined>;
 }): Promise<QoderContextWindowMutation> {
-  const tokens = opts.tokens;
-  if (tokens !== null && (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0)) {
+  // Positive narrowing (null check first): keeps `tokens` at number|null for the rest of
+  // the body — the negated guard left it `unknown`, which tsc (strict off in own-source
+  // type gates) rejects at every later use.
+  const rawTokens = opts.tokens;
+  const tokens = rawTokens === null ? null
+    : typeof rawTokens === "number" && Number.isSafeInteger(rawTokens) && rawTokens > 0 ? rawTokens : undefined;
+  if (tokens === undefined) {
     return { ok: false, status: 400, code: "invalid_tokens", error: "tokens must be a positive integer or null" };
   }
   const target = await resolveQoderContextTarget(opts);
@@ -4147,7 +4152,9 @@ export default {
             providerId: pick("providerId") || null,
             tokens: Object.prototype.hasOwnProperty.call(body, "tokens") ? body.tokens : undefined,
           });
-          if (!result.ok) {
+          // Explicit discriminant check: `!result.ok` does not narrow this union when
+          // tsc runs with strict off (own-source type gates), `=== false` does.
+          if (result.ok === false) {
             return Response.json({ ok: false, code: result.code, error: result.error }, { status: result.status });
           }
           return Response.json({ ...result.view, changed: result.changed });
