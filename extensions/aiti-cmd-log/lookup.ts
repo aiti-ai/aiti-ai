@@ -88,6 +88,42 @@ export async function readSessionIndex(sessionId: string): Promise<IndexEntry[]>
   return remember(indexCache, file, { stamp, entries }).entries;
 }
 
+/**
+ * Last entry of one index file, read from its tail only: the most recent
+ * timestamp and the most recent non-empty session name. Used by the session
+ * picker, which needs those two values and nothing from the file's body.
+ *
+ * A torn last line (a crash mid-write) is skipped; when the file is larger
+ * than the tail the first fragment is cut by the read start and ignored.
+ * Returns null when the tail holds no parseable entry.
+ */
+export async function readIndexTail(file: string, size: number): Promise<{ ts?: string; name?: string } | null> {
+  const tail = Math.min(size, 64 * 1024);
+  if (tail <= 0) return null;
+  const fh = await fsp.open(file, "r").catch(() => null);
+  if (!fh) return null;
+  try {
+    const buf = Buffer.alloc(tail);
+    await fh.read(buf, 0, tail, size - tail);
+    const lines = buf.toString("utf8").split("\n");
+    const first = size > tail ? 1 : 0;
+    let ts: string | undefined;
+    let name: string | undefined;
+    for (let i = lines.length - 1; i >= first; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let parsed: any;
+      try { parsed = JSON.parse(line); } catch { continue; }
+      if (typeof parsed?.ts === "string" && ts === undefined) ts = parsed.ts;
+      const n = typeof parsed?.sessionName === "string" ? parsed.sessionName.trim() : "";
+      if (n) { name = n; break; } // the most recent name wins: scan back until one is found
+    }
+    return ts !== undefined || name !== undefined ? { ts, name } : null;
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 /** One command's index entry in any session index. */
 async function entryById(toolCallId: string): Promise<IndexEntry | null> {
   const names = await fsp.readdir(indexDir()).catch(() => [] as string[]);

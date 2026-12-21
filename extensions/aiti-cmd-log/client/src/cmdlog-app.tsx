@@ -11,13 +11,14 @@
  *     aiti-cmd's running rows carry the open button only when this service
  *     exists (no extension, no button). Never auto-opens.
  */
-import { useState, useEffect, useLayoutEffect, useRef, apiUrl, appendComposerText, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, apiUrl, appendComposerText, getExtService, sessionSnapshot, subscribeSession, t as trRaw } from "./host-shim";
 import {
   declareDockZones, isSidebarDockState, onPresentChange, present, presentState, readBlockDismissed,
   seedDockDefault, sidebarZoneOf, usePresent, writeBlockCollapsed,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { buildLogAtText, fileLineOf, rowAtOffset, rowRange } from "./log-smart";
 import { estimateActionVisible } from "./estimate-visible";
+import { ANSI_COLOR_NAMES, ansiRuns, ansiRunStyle, incompleteEscapeTail, stripAnsi } from "./ansi";
 
 export const CL_KEY = "aiti-cmd-log:panel";
 export const CL_ZONE = sidebarZoneOf(CL_KEY);
@@ -293,8 +294,25 @@ function selectionInside(el: HTMLElement): Range | null {
   return range;
 }
 
+/**
+ * ANSI log text as styled runs. Spans keep <pre>.textContent equal to the plain
+ * text (minus control sequences), so row/offset mapping, selection and the
+ * smart-card adapters keep working unchanged.
+ */
+const ANSI_RENDER_MAX = 512 * 1024;
+function AnsiText({ text }: { text: string }) {
+  const runs = useMemo(() => (text.length > ANSI_RENDER_MAX ? null : ansiRuns(text)), [text]);
+  if (!runs) return <>{stripAnsi(text)}</>;
+  return <>{runs.map((r, i) => (r.style ? <span key={i} style={ansiRunStyle(r.style)}>{r.text}</span> : r.text))}</>;
+}
+
 // ---------- scoped stylesheet (hover states inline styles can't express) ----------
 const STYLE_ID = "aiti-cmd-log-css";
+// ANSI base-16 palette, matching the host terminal theme (lib/terminal-theme.ts):
+// dark values on the dark app themes, light values under html:not(.dark).
+const ANSI_PALETTE_DARK = ["#1d222b", "#f87171", "#4ade80", "#facc15", "#60a5fa", "#c084fc", "#22d3ee", "#e5e7eb", "#6b7280", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#d8b4fe", "#67e8f9", "#ffffff"];
+const ANSI_PALETTE_LIGHT = ["#24292f", "#cf222e", "#116329", "#7d4e00", "#0969da", "#8250df", "#1b7c83", "#6e7781", "#57606a", "#a40e26", "#1a7f37", "#633c01", "#218bff", "#a475f9", "#3192aa", "#8c959f"];
+const ansiVars = (values: string[]) => ANSI_COLOR_NAMES.map((name, i) => `--cmdlog-ansi-${name}:${values[i]}`).join(";");
 function ensureCss(): void {
   if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
   const el = document.createElement("style");
@@ -308,6 +326,8 @@ function ensureCss(): void {
     ".cmdlog-select:focus { outline: none; border-color: var(--accent, #4c8dd8); }",
     ".cmdlog-clear:hover { color: var(--accent, #4c8dd8); }",
     ".cmdlog-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }",
+    `:root{${ansiVars(ANSI_PALETTE_DARK)};--cmdlog-ansi-fg:#d7dce5;--cmdlog-ansi-bg:#111318}`,
+    `html:not(.dark){${ansiVars(ANSI_PALETTE_LIGHT)};--cmdlog-ansi-fg:#24292f;--cmdlog-ansi-bg:#fbfbfc}`,
   ].join("\n");
   document.head.appendChild(el);
 }
@@ -445,11 +465,11 @@ function OutputView(props: { session: string; toolCallId: string; onClose: () =>
                     <span style={S.segPath} title={current.path}>{current.source || current.path}</span>
                     <span>{fmtBytes(current.bytes)}{current.start ? ` · from ${current.start}` : ""}</span>
                   </div>
-                  <pre key={Math.min(active, files.length - 1)} style={S.pre}>{current.content || ""}</pre>
+                  <pre key={Math.min(active, files.length - 1)} style={S.pre}><AnsiText text={current.content || ""} /></pre>
                 </div>
               : null}
           </div>
-        : <pre style={S.pre}>{data.content || ""}</pre>)
+        : <pre style={S.pre}><AnsiText text={data.content || ""} /></pre>)
         : <div style={S.dim}>{tr("cl.loading", "Loading…")}</div>}
       {data && data.nextOffset != null
         ? <button className="cmdlog-btn" style={{ ...S.btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => load(data.nextOffset)}>{busy ? "…" : tr("cl.loadMore", "Load more")}</button>
@@ -463,7 +483,7 @@ function sessionLabel(s: { id: string; name?: string }): string {
   return s.name || s.id.slice(0, 8);
 }
 function SessionPicker(props: {
-  sessions: { id: string; name?: string; commands: number; lastTs?: string }[];
+  sessions: { id: string; name?: string; commands?: number; lastTs?: string }[];
   value: string;
   onPick: (id: string) => void;
   onRefresh: () => void;
@@ -538,7 +558,7 @@ function SessionPicker(props: {
             {matches.length === 0 ? <div style={S.acEmpty}>{tr("cl.sessionNoMatch", "No matching sessions")}</div> : matches.map((s, i) => (
               <div key={s.id} style={S.acItem(i === hl)} onMouseEnter={() => setHl(i)} onClick={() => pick(s.id)}>
                 <div style={S.acName as any}>{sessionLabel(s)}</div>
-                <div style={S.acId as any}>{`${s.id.slice(0, 8)} · ${s.commands} · ${fmtTime(s.lastTs)}`}</div>
+                <div style={S.acId as any}>{`${s.id.slice(0, 8)}${typeof s.commands === "number" ? ` · ${s.commands}` : ""} · ${fmtTime(s.lastTs)}`}</div>
               </div>
             ))}
           </div>
@@ -1910,12 +1930,15 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           {mounted.map((i) => {
             const w = winsOf(file!.path).get(i);
             const text = w?.text;
-            return text == null
-              ? <div key={i} style={{ height: winHeight(file!.path, i, est) }} />
-              : <pre key={i} data-win={i}
-                  ref={(node: HTMLElement | null) => { if (node) winElsRef.current.set(i, node); else winElsRef.current.delete(i); }}
-                  onClick={(e: any) => onWinClick(e, i)}
-                  style={S.winBlock}>{text}</pre>;
+            if (text == null) return <div key={i} style={{ height: winHeight(file!.path, i, est) }} />;
+            // An escape cut by the previous window's end continues here: prepend it
+            // so the sequence renders instead of leaking its parameters as text.
+            const prevText = i > 0 ? winsOf(file!.path).get(i - 1)?.text : null;
+            const shown = (prevText ? incompleteEscapeTail(prevText) : "") + text;
+            return <pre key={i} data-win={i}
+                ref={(node: HTMLElement | null) => { if (node) winElsRef.current.set(i, node); else winElsRef.current.delete(i); }}
+                onClick={(e: any) => onWinClick(e, i)}
+                style={S.winBlock}><AnsiText text={shown} /></pre>;
           })}
           <div style={{ height: bottomH }} />
         </div>
@@ -1954,13 +1977,16 @@ export function ComposerEntry() {
   ensureCss();
   const st = usePresent(CL_KEY);
   const active = st !== "closed";
+  const [hover, setHover] = useState(false);
   return (
     <button
       type="button"
       title={tr("cl.toolbar.title", "Command log")}
       aria-label={tr("cl.toolbar.label", "Command log")}
       onClick={toggleDock}
-      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 26, height: 26, borderRadius: 6, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : "var(--text-muted, inherit)" }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, padding: 0, borderRadius: 9, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : hover ? "var(--bg-hover)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : hover ? "var(--text)" : "var(--text-muted, inherit)", transition: "background 0.12s, color 0.12s" }}
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="4" width="18" height="16" rx="2" />

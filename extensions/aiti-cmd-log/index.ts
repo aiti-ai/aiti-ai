@@ -20,7 +20,7 @@ import { Readable } from "node:stream";
 import archiver from "archiver";
 import { PassThrough } from "node:stream";
 import { BUILTIN_CAPTURE_COMMANDS, captureConfigPath, normalizeCommandList, readCaptureConfig } from "@aiti-ai/pi-cmd-log/src/config.ts";
-import { cmdLogsDir, indexDir, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
+import { cmdLogsDir, indexDir, readIndexTail, readSessionIndex, resolveEntry, type IndexEntry } from "./lookup.ts";
 import { createFollowManager, type FollowManager } from "./follow.ts";
 import { DEFAULT_LONG_MS, DEFAULT_RECENT_LIMIT, LONG_MS_ENV, RECENT_LIMIT_ENV, lookupTiming, resolveLongMs, resolveRecentLimit, saveLongMs, saveRecentLimit } from "./timing.ts";
 
@@ -44,29 +44,36 @@ const json = (body: unknown, status = 200) =>
 
 
 async function listSessions() {
-  const sessions: { id: string; name?: string; commands: number; lastTs?: string; bytes: number }[] = [];
-  for (const name of await fsp.readdir(indexDir()).catch(() => [] as string[])) {
-    if (!name.endsWith(".jsonl")) continue;
+  const names = (await fsp.readdir(indexDir()).catch(() => [] as string[])).filter((n) => n.endsWith(".jsonl"));
+  // The picker shows a session's name and last activity, not its command list:
+  // read just the tail of each index file instead of parsing all 84MB through
+  // readSessionIndex (hundreds of files, seconds of JSON.parse for three values).
+  const rows = await mapLimit(names, 16, async (name) => {
     const id = name.slice(0, -".jsonl".length);
-    const entries = await readSessionIndex(id);
-    if (!entries.length) continue;
-    const st = await fsp.stat(join(indexDir(), name)).catch(() => null);
-    // display name = the most recent non-empty sessionName recorded by the plugin
-    let display: string | undefined;
-    for (const e of entries) {
-      const n = typeof e.sessionName === "string" ? e.sessionName.trim() : "";
-      if (n) display = n;
-    }
-    sessions.push({
-      id,
-      name: display,
-      commands: entries.length,
-      lastTs: entries[entries.length - 1]?.ts,
-      bytes: st?.size ?? 0,
-    });
-  }
+    const file = join(indexDir(), name);
+    const st = await fsp.stat(file).catch(() => null);
+    if (!st || !st.size) return null;
+    const tail = await readIndexTail(file, st.size);
+    if (!tail) return null;
+    return { id, name: tail.name, lastTs: tail.ts, bytes: st.size };
+  });
+  const sessions = rows.filter((r): r is NonNullable<typeof r> => r != null);
   sessions.sort((a, b) => String(b.lastTs ?? "").localeCompare(String(a.lastTs ?? "")));
   return sessions;
+}
+
+/** Concurrency-bounded map: the store holds hundreds of index files. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
 }
 
 /** Summarized command list: the long preview is shortened for the panel. */

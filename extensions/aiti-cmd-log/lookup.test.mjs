@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -107,6 +107,55 @@ test("readSessionIndex: cache follows the file (appended lines are seen)", async
     assert.equal((await lookup.readSessionIndex(SESSION)).length, 1);
     appendFileSync(file, line("b|2", "two"));
     assert.equal((await lookup.readSessionIndex(SESSION)).length, 2);
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("readIndexTail: last entry's timestamp and most recent session name", async () => {
+  const dir = setup();
+  try {
+    const file = join(dir, "index", `${SESSION}.jsonl`);
+    writeFileSync(file, line("a|1", "one", { ts: "2026-01-01T00:00:00Z", sessionName: "first name" }) + line("b|2", "two", { ts: "2026-01-02T00:00:00Z", sessionName: "second name" }));
+    const tail = await lookup.readIndexTail(file, statSync(file).size);
+    assert.deepEqual(tail, { ts: "2026-01-02T00:00:00Z", name: "second name" });
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("readIndexTail: a torn last line is skipped", async () => {
+  const dir = setup();
+  try {
+    const file = join(dir, "index", `${SESSION}.jsonl`);
+    writeFileSync(file, line("a|1", "one", { ts: "2026-01-01T00:00:00Z" }) + '{"toolCallId":"b|2","ts":"2026-01-0');
+    const tail = await lookup.readIndexTail(file, statSync(file).size);
+    assert.equal(tail?.ts, "2026-01-01T00:00:00Z");
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("readIndexTail: scans back for the name when later entries have none", async () => {
+  const dir = setup();
+  try {
+    const file = join(dir, "index", `${SESSION}.jsonl`);
+    writeFileSync(file, line("a|1", "one", { ts: "2026-01-01T00:00:00Z", sessionName: "kept" }) + line("b|2", "two", { ts: "2026-01-02T00:00:00Z" }));
+    const tail = await lookup.readIndexTail(file, statSync(file).size);
+    assert.deepEqual(tail, { ts: "2026-01-02T00:00:00Z", name: "kept" });
+  } finally {
+    teardown(dir);
+  }
+});
+
+test("readIndexTail: a tail starting mid-line still reads the last entry", async () => {
+  const dir = setup();
+  try {
+    const file = join(dir, "index", `${SESSION}.jsonl`);
+    writeFileSync(file, line("a|1", "x".repeat(80 * 1024), { ts: "2026-01-01T00:00:00Z" }) + line("b|2", "two", { ts: "2026-01-02T00:00:00Z", sessionName: "big" }));
+    const tail = await lookup.readIndexTail(file, statSync(file).size);
+    assert.equal(tail?.ts, "2026-01-02T00:00:00Z");
+    assert.equal(tail?.name, "big");
   } finally {
     teardown(dir);
   }
