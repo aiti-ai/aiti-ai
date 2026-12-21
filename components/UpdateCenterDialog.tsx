@@ -7,6 +7,7 @@ import type {
   DesktopUpdateActionResponse,
   DesktopUpdateResponse,
   PiPluginUpdateResponse,
+  PiRuntimeStatus,
   PiUpdateStatusResponse,
   PluginUpdateResult,
 } from "@/lib/api-types";
@@ -131,6 +132,20 @@ async function fetchDesktopUpdate(): Promise<DesktopUpdateResponse> {
 export function desktopUpdatePending(value: DesktopUpdateResponse | null): boolean {
   return Boolean(value?.supported && (value.updateAvailable || value.shell.updateAvailable
     || value.compat?.piWebMeetsDesktopMin === false || value.compat?.desktopMeetsPiWebMin === false));
+}
+
+/**
+ * Runtime version cell: the arrow appears only when a newer version actually
+ * exists. "v1.10.0 → v1.10.0" reads as a pending update and misleads users.
+ */
+export function runtimeVersions(runtime: PiRuntimeStatus, t: Translate): string | undefined {
+  if (!runtime.currentVersion) return undefined;
+  const current = `v${runtime.currentVersion}`;
+  if (!runtime.updateAvailable) return current;
+  return t("updateCenter.currentToLatest", {
+    current,
+    latest: runtime.latestVersion ? `v${runtime.latestVersion}` : "?",
+  });
 }
 
 /** One line under the desktop row: the compat gate that orders the updates, or "up to date". */
@@ -858,12 +873,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
               <>
                 <UpdateRow
                   name={t("updateCenter.piRuntime")}
-                  versions={pi.data.runtime.currentVersion
-                    ? t("updateCenter.currentToLatest", {
-                      current: `v${pi.data.runtime.currentVersion}`,
-                      latest: pi.data.runtime.latestVersion ? `v${pi.data.runtime.latestVersion}` : "?",
-                    })
-                    : undefined}
+                  versions={runtimeVersions(pi.data.runtime, t)}
                   badges={[pi.data.runtime.source]}
                   note={
                     pi.data.runtime.error

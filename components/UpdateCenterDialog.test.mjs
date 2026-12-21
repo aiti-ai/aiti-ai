@@ -8,7 +8,7 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { enMessages } = await jiti.import("@/lib/i18n/messages/en.ts");
-const { UpdateRow, UpdateSection, describeUpdatePill, desktopNote, desktopUpdatePending, summarizeUpdateSources } = await jiti.import("./UpdateCenterDialog.tsx");
+const { UpdateRow, UpdateSection, describeUpdatePill, desktopNote, desktopUpdatePending, runtimeVersions, summarizeUpdateSources } = await jiti.import("./UpdateCenterDialog.tsx");
 const source = await readFile(new URL("./UpdateCenterDialog.tsx", import.meta.url), "utf8");
 
 const h = React.createElement;
@@ -127,6 +127,17 @@ test("the runtime row explains the follow-app policy instead of offering a fake 
   // The only runtime action is the app update path (decision D1).
   assert.match(source, /onAction=\{pi\.data\.runtime\.updateAvailable \? \(\) => setGuideOpen\(true\) : undefined\}/);
   assert.doesNotMatch(source, /npm install|npmInstall|--prefix/);
+});
+
+test("the runtime version cell shows the arrow only for a real update", () => {
+  const runtime = (extra) => ({ currentVersion: "1.10.0", latestVersion: "1.10.0", updateAvailable: false, source: "bundled", ...extra });
+  // No update: one version, never "v1.10.0 → v1.10.0".
+  assert.equal(runtimeVersions(runtime({}), t), "v1.10.0");
+  assert.equal(runtimeVersions(runtime({ updateAvailable: true, latestVersion: "1.11.0" }), t), "v1.10.0 → v1.11.0");
+  // Unknown latest with a known update keeps the arrow honest about the gap.
+  assert.equal(runtimeVersions(runtime({ updateAvailable: true, latestVersion: null }), t), "v1.10.0 → ?");
+  // No resolvable CLI: nothing to show.
+  assert.equal(runtimeVersions(runtime({ currentVersion: null }), t), undefined);
 });
 
 test("the shell renders without a DOM (server render parity)", () => {
