@@ -84,7 +84,7 @@ export default {
     // button exists before the client bundle materializes (R13 composer
     // fallback entry for the binding popover).
     composerTools: [
-      { id: "commit-workitems", label: "i18n:ch.rule.buttonLabel", title: "i18n:ch.rule.buttonTitleStatic", icon: "icons/workitems.svg" },
+      { id: "commit-workitems", label: "i18n:ch.rule.buttonLabel", title: "i18n:ch.rule.buttonTitleStatic", icon: "#" },
     ],
     i18n: UI_I18N,
   },

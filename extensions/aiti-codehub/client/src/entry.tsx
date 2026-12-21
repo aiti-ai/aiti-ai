@@ -20,7 +20,7 @@ import { ensureReadOnlyEditor } from "./editor-provider";
 import { registerCommitAction } from "./commit-action";
 import { FloatShell, ICONS, toast } from "./ui";
 import { openRulePanel, setRuleScopeCwd, RuleFace, BindingFace, BindingPanel, RulePanel } from "./rule-panel";
-import { ComposerRuleButton } from "./composer-tool";
+import { ComposerRuleButton, toggleRulePopover } from "./composer-tool";
 import { SessionInfoBindingSection } from "./session-info-binding";
 import { currentSession, bindPicked, getBinding, unbindItems } from "./session-binding";
 import { CODE_KEY, EXT, HUB_SOURCE_ID, PICK_DIALOG_ID, REPO_KEY, SETTINGS_KEY, WORKITEMS_KEY, BINDING_KEY } from "./keys";
@@ -143,7 +143,14 @@ export default function register(ctx: Record<string, any>) {
     ctx.registerItems?.("composerTools", [{
       id: "commit-workitems",
       render: ComposerRuleButton,
-      meta: { label: "i18n:ch.rule.buttonLabel", title: t("ch.rule.buttonTitle", { count: 0 }) },
+      meta: {
+        label: "i18n:ch.rule.buttonLabel",
+        title: t("ch.rule.buttonTitle", { count: 0 }),
+        // The manifest declares this composer entry statically; its first click
+        // is forwarded here after materialization (render-only items need an
+        // explicit bridge). The popover lives in composer-tool's module state.
+        onClick: () => toggleRulePopover(),
+      },
     }]);
   } catch { /* old host */ }
   try {

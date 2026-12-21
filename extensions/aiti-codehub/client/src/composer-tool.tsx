@@ -13,6 +13,57 @@ import { pickWorkItems } from "./workitem-picker";
 import { BINDING_CHANGE_EVENT } from "./binding-events";
 import { toast } from "./ui";
 
+/**
+ * The popover's open state lives at module level, not in the component: the
+ * host's two-stage static entry forwards its first click as meta.onClick
+ * before this component has mounted, so a component useState would miss it.
+ */
+const popoverState: {
+  open: boolean;
+  anchor: { x: number; top: number; bottom: number } | null;
+  listeners: Set<() => void>;
+} = { open: false, anchor: null, listeners: new Set() };
+
+function emitPopover(): void {
+  for (const listener of popoverState.listeners) listener();
+}
+
+/** Close from any surface (outside click / rule-panel entry). */
+export function closeRulePopover(): void {
+  if (!popoverState.open) return;
+  popoverState.open = false;
+  emitPopover();
+}
+
+/**
+ * Open/close from the composer button or from the manifest static
+ * placeholder's forwarded click (meta.onClick). `trigger` supplies the anchor
+ * rect; the forwarded path runs after materialization and may have to wait one
+ * frame for the runtime button to exist, so it resolves the anchor then.
+ */
+export function toggleRulePopover(trigger?: HTMLElement | null): void {
+  const next = !popoverState.open;
+  popoverState.open = next;
+  if (next) {
+    const apply = (el: HTMLElement | null): void => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      popoverState.anchor = { x: r.left, top: r.top, bottom: r.bottom };
+    };
+    if (trigger) apply(trigger);
+    else {
+      const found = document.querySelector<HTMLElement>("[data-codehub-wi-button]");
+      if (found) apply(found);
+      else requestAnimationFrame(() => {
+        if (!popoverState.open) return;
+        apply(document.querySelector<HTMLElement>("[data-codehub-wi-button]"));
+        emitPopover();
+      });
+    }
+  }
+  emitPopover();
+}
+
 export function useBindingCount(sessionId: string): number {
   const [count, setCount] = useState(0);
   useEffect(() => {
@@ -38,9 +89,15 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
   const sess = currentSession();
   const sessionId = typeof props.sessionId === "string" && props.sessionId ? props.sessionId : sess.sessionId;
   const count = useBindingCount(sessionId);
-  const [open, setOpen] = useState(false);
+  const [, bumpPopover] = useState(0);
   const [binding, setBinding] = useState<SessionBinding | null>(null);
-  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+  const open = popoverState.open;
+  const anchor = popoverState.anchor;
+  useEffect(() => {
+    const listener = (): void => bumpPopover((n) => n + 1);
+    popoverState.listeners.add(listener);
+    return () => { popoverState.listeners.delete(listener); };
+  }, []);
 
   const loadBinding = (): void => {
     void getBinding(sessionId).then((b) => setBinding(b));
@@ -51,7 +108,7 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
     const close = (e: MouseEvent): void => {
       const target = e.target as HTMLElement | null;
       if (target?.closest?.("[data-codehub-wi-popover]") || target?.closest?.("[data-codehub-wi-button]")) return;
-      setOpen(false);
+      closeRulePopover();
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
@@ -77,6 +134,27 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
 
   const items: BoundItem[] = binding?.items || [];
   const title = t("ch.rule.buttonTitle", { count: items.length });
+  // Placement: below the button by default, flipped above when the composer sits
+  // near the bottom edge (the common case) and clamped to the viewport so the
+  // list is never cut off.
+  const popoverPlacement = (() => {
+    if (!open) return null;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const top = anchor?.top ?? vh - 240;
+    const bottom = anchor?.bottom ?? vh - 48;
+    const spaceBelow = vh - bottom - 8;
+    const spaceAbove = top - 8;
+    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const width = Math.min(360, vw - 16);
+    return {
+      left: Math.min(Math.max(8, anchor?.x ?? 16), Math.max(8, vw - width - 8)),
+      ...(openUp ? { bottom: vh - top + 6 } : { top: bottom + 6 }),
+      maxHeight: Math.max(120, Math.min(420, (openUp ? spaceAbove : spaceBelow) - 6)),
+      minWidth: Math.min(280, vw - 16),
+      maxWidth: width,
+    };
+  })();
   return (
     <>
       <button
@@ -84,33 +162,27 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
         data-codehub-wi-button="1"
         title={title}
         aria-label={title}
-        onClick={(e: any) => {
-          const r = (e?.currentTarget as HTMLElement)?.getBoundingClientRect?.();
-          if (r) setAnchor({ x: r.left, y: r.bottom + 6 });
-          setOpen((v) => !v);
-        }}
+        onClick={(e: any) => toggleRulePopover(e?.currentTarget as HTMLElement | null)}
         onMouseEnter={(e: any) => { if (!open) e.currentTarget.style.background = "var(--bg-hover)"; }}
         onMouseLeave={(e: any) => { if (!open) e.currentTarget.style.background = "none"; }}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
-          width: props.isMobile ? 36 : 32, height: props.isMobile ? 36 : 32, padding: 0,
+          width: props.isMobile ? 36 : 28, height: props.isMobile ? 36 : 28, padding: 0,
           background: open ? "var(--bg-hover)" : "none", border: "none", borderRadius: 9,
           color: count > 0 ? "var(--accent)" : "var(--text-muted)", cursor: "pointer",
-          fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 600, flexShrink: 0,
+          fontFamily: "var(--font-mono)", fontSize: 15, fontWeight: 600, flexShrink: 0,
           position: "relative",
         }}
       >
         {count > 0 ? `#${count}` : "#"}
         {count > 0 ? <span style={{ position: "absolute", top: 3, right: 4, width: 5, height: 5, borderRadius: "50%", background: "var(--accent)" }} /> : null}
       </button>
-      {open ? (
+      {open && popoverPlacement ? (
         <div
           data-codehub-wi-popover="1"
           style={{
-            // Clamp to the viewport: the anchor is the button's left edge, which on
-            // narrow windows would push the whole popover off-screen.
-            position: "fixed", left: Math.min(Math.max(8, (anchor?.x ?? 16)), Math.max(8, window.innerWidth - 300)), top: (anchor?.y ?? 48), zIndex: 320,
-            minWidth: 280, maxWidth: 360, maxHeight: "50vh", overflowY: "auto",
+            position: "fixed", ...popoverPlacement, zIndex: 320,
+            overflowY: "auto",
             background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
             boxShadow: "0 12px 30px color-mix(in srgb, var(--text) 18%, transparent)",
             padding: "8px 10px", fontSize: 11.5, color: "var(--text)",
@@ -135,7 +207,7 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
               style={{ flex: 1, height: 24, borderRadius: 6, fontSize: 11, cursor: "pointer", background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)" }}>
               ＋ {t("ch.rule.bindMore")}
             </button>
-            <button type="button" onClick={() => { setOpen(false); openRulePanel(sess.cwd); }}
+            <button type="button" onClick={() => { closeRulePopover(); openRulePanel(sess.cwd); }}
               style={{ height: 24, borderRadius: 6, fontSize: 11, cursor: "pointer", background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)" }}>
               ⚙ {t("ch.rule.ruleEntry")}
             </button>
