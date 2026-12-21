@@ -159,6 +159,29 @@ test("every rendered line fits the requested width", () => {
   }
 });
 
+test("a fixed install footer with the docs site sits at the bottom of the setup form", () => {
+  const { panel } = setup({ options: { installCmd: "npm install -g @aiti-ai/pi-web" } });
+  const out = text(panel);
+  assert.ok(out.includes("npm install -g @aiti-ai/pi-web"), "footer must show the install command");
+  assert.ok(out.includes("--base"), "footer must mention the remote-reuse flag");
+  assert.ok(out.includes("https://aiti.pw"), "footer must show the docs site");
+  // The footer is the last content inside the box: within the final three rows
+  // (wrapping may split it) and nothing but the bottom border after it.
+  const rows = panel.render(80);
+  const tail = rows.slice(-3).join("\n");
+  assert.ok(tail.includes("aiti.pw"), `footer must be at the bottom, got: ${JSON.stringify(rows.slice(-4))}`);
+});
+
+test("the install footer renders the bun variant when the caller passes it", () => {
+  const { panel } = setup({ options: { installCmd: "bun install -g @aiti-ai/pi-web" } });
+  assert.ok(text(panel).includes("bun install -g @aiti-ai/pi-web"));
+});
+
+test("without installCmd no install footer is rendered", () => {
+  const { panel } = setup();
+  assert.ok(!text(panel).includes("aiti.pw"), "footer must be opt-in for the pure component");
+});
+
 test("running panel lists status and actions, Enter returns the selected action", () => {
   const actions = [];
   const panel = new RunningPanel(theme, {

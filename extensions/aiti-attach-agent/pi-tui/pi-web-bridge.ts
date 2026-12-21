@@ -22,8 +22,9 @@
  *        reuse an already-running instance instead)
  *     4. Tells the user the browser URL to open
  *
- * Session ownership: the pi process remains the sole writer (this extension only reads
- * ctx/pi APIs and never touches files), so there is no session contention.
+ * Session ownership: the pi process remains the sole writer. This extension writes the
+ * session file once when it bridges an empty session pi has not persisted yet
+ * (persistUnwrittenSession) and leaves every later write to pi, so no session contends.
  * pi exits → socket drops → the pi-web side shows "disconnected".
  *
  * Auto-bridge (env PI_WEB_BRIDGE_AUTO=1, runs on session_start, no /web needed):
@@ -72,7 +73,7 @@ import { TuiQueueProvider, type LiveSessionQueue } from "./pi-queue";
 // The /web setup form and running panel (plain Components, unit-tested headlessly) and
 // the remembered choices they start from.
 import {
-  SetupPanel, RunningPanel,
+  SetupPanel, RunningPanel, DEFAULT_WEB_PORT,
   type SetupValues, type SetupOutcome, type RunningAction,
 } from "./pi-web-panel";
 import {
@@ -145,8 +146,9 @@ const ZH_M = {
   disconnected: (n: number) => `已断开 ${n} 个页面的连接`,
   notRunningLine: (last: string) => `pi-web bridge not running${last ? `\n上次：${last}` : ""}`,
   installTitle: "pi-web 未安装或启动失败",
-  installHint: (entry: string, err: string) => `无法启动 pi-web（${entry}）：${err}\n安装说明：https://aiti.pw`,
+  installHint: (entry: string, err: string) => `无法启动 pi-web（${entry}）：${err}\n本机安装：${installCommand()}\n连已有实例（含远程）：/web --attach --no-spawn --base <url>\n文档：https://aiti.pw`,
   installOpen: "打开安装页面（https://aiti.pw）",
+  installCopy: "把安装命令放进编辑器（可复制）",
   installContinue: "继续（桥已可用）",
   portBusy: (port: string) => `端口 ${port} 已被占用：新 pi-web 可能起不来；可改用「复用」或换端口。`,
   helpText: [
@@ -199,8 +201,9 @@ const EN_M: typeof ZH_M = {
   disconnected: (n: number) => `Disconnected ${n} page(s)`,
   notRunningLine: (last: string) => `pi-web bridge not running${last ? `\nLast: ${last}` : ""}`,
   installTitle: "pi-web is missing or failed to start",
-  installHint: (entry: string, err: string) => `could not start pi-web (${entry}): ${err}\nInstall: https://aiti.pw`,
+  installHint: (entry: string, err: string) => `could not start pi-web (${entry}): ${err}\nInstall locally: ${installCommand()}\nUse an existing instance (incl. remote): /web --attach --no-spawn --base <url>\nDocs: https://aiti.pw`,
   installOpen: "Open the install page (https://aiti.pw)",
+  installCopy: "Put the install command in the editor (to copy)",
   installContinue: "Continue (the bridge is up)",
   portBusy: (port: string) => `port ${port} is already in use: the new pi-web may fail to bind. Reuse the running one or change the port.`,
   helpText: [
@@ -241,7 +244,7 @@ export function attachPromptOptions(text: string, deliverAs?: "steer" | "followU
   };
 }
 
-/** Parse /web args: --port 3000 / --no-open / --open / --no-spawn / --spawn */
+/** Parse /web args: --port 30141 / --no-open / --open / --no-spawn / --spawn */
 function parseWebArgs(raw: string): {
   hasArgs: boolean;
   open?: boolean;
@@ -280,6 +283,60 @@ function parseWebArgs(raw: string): {
     // Unknown tokens are ignored (lenient: never blow up on user input)
   }
   return out;
+}
+
+/**
+ * pi-web's own default port (bin/pi-web-options.js: --port > PORT > 30141). /web derives
+ * its fallback the same way, so the port it shows, previews and spawns with always
+ * matches what a manually started pi-web on this machine would bind.
+ * PI_WEB_BRIDGE_PORT stays the bridge-specific override, above PORT.
+ */
+export function defaultWebPort(): string {
+  return process.env.PI_WEB_BRIDGE_PORT?.trim() || process.env.PORT?.trim() || DEFAULT_WEB_PORT;
+}
+
+/** How to install pi-web locally, following the current runtime (bun → bun, else npm). */
+export function installCommand(): string {
+  return `${process.versions.bun ? "bun" : "npm"} install -g @aiti-ai/pi-web`;
+}
+
+/**
+ * Write the session file pi has not written yet, then reattach the manager to it.
+ *
+ * pi creates a session file only once the session holds a user or assistant message
+ * (setup entries stay in memory until then), so an empty session handed to pi-web
+ * resolves to nothing: the page finds sessions by scanning those files, and the
+ * bridge registry is keyed by the file path. The header and the entries so far are
+ * written here, then the file is reloaded into the manager (`setSessionFile` marks it
+ * flushed), so pi appends to this file afterwards instead of creating it again with
+ * "wx" at the first message. Same shape as the host's persistBashOnlySession().
+ *
+ * Returns the session file: unchanged when it already exists, undefined without a
+ * header or a manager that cannot reload it.
+ */
+export function persistUnwrittenSession(manager: {
+  getSessionFile(): string | undefined;
+  getHeader(): unknown;
+  getEntries(): unknown[];
+  setSessionFile?(sessionFile: string): void;
+}): string | undefined {
+  const file = manager.getSessionFile();
+  if (!file || existsSync(file)) return file;
+  if (typeof manager.setSessionFile !== "function") return undefined;
+  const header = manager.getHeader();
+  if (!header) return undefined;
+  const content = [header, ...manager.getEntries()].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+  // pi creates the session folder only with its first write; this one comes first.
+  mkdirSync(dirname(file), { recursive: true });
+  try {
+    writeFileSync(file, content, { encoding: "utf8", flag: "wx" });
+  } catch (e) {
+    // Lost a race with pi's own first flush: the file is there now, use it.
+    if ((e as { code?: string }).code !== "EEXIST") throw e;
+    return file;
+  }
+  manager.setSessionFile(file);
+  return file;
 }
 
 /**
@@ -1501,7 +1558,7 @@ export default function (pi: ExtensionAPI) {
     parts.push(f.open === false ? "--no-open" : "--open");
     const base = resolveBridgeBase(f);
     if (base) parts.push(`--base ${base}`);
-    else parts.push(`--port ${f.port || "3000"}`);
+    else parts.push(`--port ${f.port || defaultWebPort()}`);
     if (f.domain) parts.push(`--domain ${f.domain}`, `--scheme ${f.scheme}`);
     if (v.extra.trim()) parts.push(v.extra.trim());
     return `/web ${parts.join(" ")}`;
@@ -1516,10 +1573,12 @@ export default function (pi: ExtensionAPI) {
     const bases = [...new Set([
       ...candidates,
       ...prefs.recentBases,
-      `http://127.0.0.1:${process.env.PI_WEB_BRIDGE_PORT || "3000"}`,
+      `http://127.0.0.1:${defaultWebPort()}`,
     ])];
     const parse = (text: string): URL | null => { try { return new URL(text); } catch { return null; } };
-    const ports = [...new Set(["3000", "30142", "20341", ...bases.map((b) => parse(b)?.port ?? "").filter(Boolean)])];
+    // pi-web's own default first, then the well-known instance ports, then everything
+    // seen in the remembered bases.
+    const ports = [...new Set([defaultWebPort(), "3000", "30142", "20341", ...bases.map((b) => parse(b)?.port ?? "").filter(Boolean)])];
     const hosts = [...new Set(bases.map((b) => parse(b)?.hostname ?? "").filter(Boolean))];
     if (field === "address") return bases.filter((item) => item.startsWith(prefix));
     if (field === "port") return ports.filter((item) => item.startsWith(prefix));
@@ -1550,10 +1609,11 @@ export default function (pi: ExtensionAPI) {
     }
     const dir = agentDir();
     const prefs = readPrefs(dir);
-    const port = process.env.PI_WEB_BRIDGE_PORT || "3000";
+    const port = defaultWebPort();
     const fallbackAddress = process.env.PI_WEB_BRIDGE_BASE || `http://127.0.0.1:${port}`;
     const initial = setupValuesFromPrefs(prefs, fallbackAddress);
     if (!initial.address) initial.address = `http://127.0.0.1:${port}`;
+    if (!initial.port) initial.port = port;
     const candidates = [...new Set([
       initial.address,
       process.env.PI_WEB_BRIDGE_BASE ?? "",
@@ -1573,6 +1633,7 @@ export default function (pi: ExtensionAPI) {
       initial,
       lang: detectBridgeLang(),
       probe,
+      installCmd: installCommand(),
       sessionLabel: ctx.sessionManager.getSessionId?.()?.slice(0, 8) ?? "?",
       buildPreview: previewFor,
       completions: (field, prefix) => completionsFor(field, prefix, prefs, candidates),
@@ -1695,9 +1756,9 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       const sessionFile = ctx.sessionManager.getSessionFile();
-      // Empty session (file not lazily persisted yet) may still bridge: opening the
-      // session in pi-web looks the registry up by id and prefers socket attach (the
-      // file read is only for history replay) — no file needed, only a session id.
+      // Empty session (file not lazily persisted yet) may still bridge: the registry
+      // lookup by id and the socket attach need no file, only a session id (the file is
+      // history replay), and step 3 writes the file when there is one to write.
       if (!sessionFile && !ctx.sessionManager.getSessionId()) throw new Error(S.noSession);
 
       // ── Mode decision: flags go direct; no args opens the single-screen form ──
@@ -1740,7 +1801,7 @@ export default function (pi: ExtensionAPI) {
         if (flags.spawn !== undefined) doSpawn = flags.spawn;
       }
 
-      const port = flags.port || process.env.PI_WEB_BRIDGE_PORT || "3000";
+      const port = flags.port || defaultWebPort();
 
       // 1. Socket server (attach mode only: rpc interface + event broadcast; takeover
       //    starts no bridge)
@@ -1918,26 +1979,36 @@ export default function (pi: ExtensionAPI) {
           notifySafe(S.installHint(entry, err.message), "error");
           if (!AUTO_BRIDGE) {
             // The URL as a keypress: a link in a TUI notice is not clickable.
-            void ctx.ui.select(S.installTitle, [S.installOpen, S.installContinue]).then((choice) => {
+            void ctx.ui.select(S.installTitle, [S.installOpen, S.installCopy, S.installContinue]).then((choice) => {
               if (choice && choice.startsWith(S.installOpen)) openBrowser("https://aiti.pw/");
+              else if (choice && choice.startsWith(S.installCopy)) {
+                // setEditorText = the same copy trick as "Show URL": the command lands
+                // in the editor where the user can copy or adjust it.
+                try { ctx.ui.setEditorText(installCommand()); } catch { /* editor unavailable: the notice above carries the command */ }
+              }
             }).catch(() => { /* dialog unavailable: the printed URL stays */ });
           }
         });
         child.unref();
       }
 
-      // 3. Registry registration (attach mode only: pi-web recognizes the ownership and
-      //    attaches when opening the file)
-      if (!takeover && sessionFile) {
-        await registerBridge(sessionFile);
-        registeredFile = sessionFile;
+      // 3. Persist an empty session, then register it (attach mode only: pi-web
+      //    recognizes the ownership and attaches when opening the file). pi writes the
+      //    file only with the first user/assistant message while pi-web finds the
+      //    session by that file (the registry is keyed by its path), so an empty one
+      //    opens nowhere until it is on disk. Takeover opens the same ?session= URL and
+      //    needs the file just as much.
+      const bridgedFile = persistUnwrittenSession(ctx.sessionManager);
+      if (!takeover && bridgedFile) {
+        await registerBridge(bridgedFile);
+        registeredFile = bridgedFile;
       }
 
       const basePath = resolveBridgeBase(flags);
       // session param uses the session id (uuid), not the path — AppShell
       // getInitialNavigation matches sessions by id (?session= and ?cwd= are mutually
       // exclusive, cwd wins)
-      const sessionParam = ctx.sessionManager.getSessionId() || sessionFile;
+      const sessionParam = ctx.sessionManager.getSessionId() || bridgedFile;
       const url = basePath
         ? `${basePath}/?session=${encodeURIComponent(sessionParam)}`
         : `http://127.0.0.1:${port}/?session=${encodeURIComponent(sessionParam)}`;

@@ -46,7 +46,7 @@ pi install npm:@aiti-ai/pi-web-bridge
 |---|---|
 | `PI_WEB_BRIDGE_AUTO=1` | 每个 TUI 会话启动自动上桥 |
 | `PI_WEB_BRIDGE_BASE` | 运行中 pi-web 的 URL（用于 URL 推导与 aiti_* 工具路由） |
-| `PI_WEB_BRIDGE_PORT` | 拉起 pi-web 的默认端口（默认 `3000`） |
+| `PI_WEB_BRIDGE_PORT` | 拉起 pi-web 的默认端口（默认随 pi-web 自身：`30141`，或 `PORT`） |
 | `PI_WEB_BRIDGE_ENTRY` | 拉起 pi-web 的命令（默认 `pi-web`） |
 | `PI_WEB_BRIDGE_LANG` | UI 语言：`zh` 或 `en`（默认随 locale） |
 | `PI_WEB_IDLE_TIMEOUT_MS` | 自动桥空闲退出超时（默认 `600000`，`0` 关闭） |

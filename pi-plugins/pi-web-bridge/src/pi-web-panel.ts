@@ -44,6 +44,8 @@ export interface SetupPanelOptions {
   probe?: ProbeState;
   sessionLabel?: string;
   piVersion?: string;
+  /** Install command for the fixed footer (npm or bun, per the caller's runtime); omit to hide the footer. */
+  installCmd?: string;
   buildPreview(values: SetupValues): string;
   completions?(field: CompletionField, prefix: string): string[];
 }
@@ -56,6 +58,13 @@ const LABEL_COL = 11;
 const NARROW = 58;
 const MAX_CANDIDATES = 5;
 const TEXT_FIELDS = new Set<FieldId>(["address", "port", "domain", "extra"]);
+
+/**
+ * pi-web's own default port (bin/pi-web-options.js: --port > PORT > 30141). The /web
+ * wizard falls back to the same value, so its defaults always match what a spawned
+ * (or manually started) pi-web binds.
+ */
+export const DEFAULT_WEB_PORT = "30141";
 
 const ZH = {
   title: "pi-web 桥",
@@ -88,6 +97,7 @@ const ZH = {
   hint: "Enter 启动 · ←/→ 切换 · s 保存默认 · r 重置 · Esc 取消",
   hintEdit: "Enter 确认 · Esc 取消 · Tab 候选",
   hintAction: "Enter 启动 · s 保存默认 · r 重置 · Esc 取消",
+  installLine: (cmd: string) => `未装 pi-web？${cmd} · 连已有实例（含远程）：--base <url> · 文档：https://aiti.pw`,
   addressWarning: (address: string) => `⚠ ${address} 不可达（2 秒超时）`,
   runningTitle: "pi-web 桥 · 运行中",
   url: "URL",
@@ -136,6 +146,7 @@ const EN: typeof ZH = {
   hint: "Enter start · ←/→ change · s save default · r reset · Esc cancel",
   hintEdit: "Enter confirm · Esc cancel · Tab candidates",
   hintAction: "Enter start · s save default · r reset · Esc cancel",
+  installLine: (cmd: string) => `No pi-web here? ${cmd} · use an existing instance (incl. remote): --base <url> · docs: https://aiti.pw`,
   addressWarning: (address: string) => `⚠ ${address} unreachable (2s timeout)`,
   runningTitle: "pi-web bridge · running",
   url: "URL",
@@ -369,6 +380,16 @@ export class SetupPanel implements Component {
     const hint = this.editing ? this.t.hintEdit : this.focus === ACTION_ROW ? this.t.hintAction : this.t.hint;
     for (const line of wrapTextWithAnsi(hint, inner)) push(this.theme.fg("muted", line));
 
+    // Fixed install footer, always the last content line inside the box: how to get a
+    // pi-web on this machine (npm or bun, chosen by the caller's runtime), the flag for
+    // reusing an existing instance (the remote case spawns nothing), and the docs site.
+    if (this.opts.installCmd) {
+      blank();
+      for (const line of wrapTextWithAnsi(this.t.installLine(this.opts.installCmd), inner)) {
+        push(this.theme.fg("muted", line));
+      }
+    }
+
     rows.push(this.theme.fg("borderAccent", "└" + "─".repeat(total - 2) + "┘"));
     return rows;
   }
@@ -428,7 +449,7 @@ export class SetupPanel implements Component {
       }
       case "port": {
         const editing = this.editing === "port";
-        return `${acc("◂")} ${editing ? this.buffer + "▏" : this.values.port || "3000"} ${acc("▸")}  ${muted(this.t.portHint)}`;
+        return `${acc("◂")} ${editing ? this.buffer + "▏" : this.values.port || DEFAULT_WEB_PORT} ${acc("▸")}  ${muted(this.t.portHint)}`;
       }
       case "domain": {
         const editing = this.editing === "domain";

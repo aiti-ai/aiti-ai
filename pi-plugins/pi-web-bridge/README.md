@@ -48,7 +48,7 @@ Install it once, through one channel only: a settings `packages` entry already l
 |---|---|
 | `PI_WEB_BRIDGE_AUTO=1` | Auto-start the bridge on every TUI session start |
 | `PI_WEB_BRIDGE_BASE` | URL of a running pi-web (used for URL derivation and aiti_* tool routing) |
-| `PI_WEB_BRIDGE_PORT` | Default port for spawned pi-web (default `3000`) |
+| `PI_WEB_BRIDGE_PORT` | Default port for spawned pi-web (default: pi-web's own — `30141`, or `PORT`) |
 | `PI_WEB_BRIDGE_ENTRY` | Command used to spawn pi-web (default `pi-web`) |
 | `PI_WEB_BRIDGE_LANG` | UI language: `zh` or `en` (defaults from the locale) |
 | `PI_WEB_IDLE_TIMEOUT_MS` | Auto-bridge idle exit timeout (default `600000`, `0` disables) |
