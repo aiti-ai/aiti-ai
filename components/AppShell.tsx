@@ -6897,13 +6897,36 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           display: "flex",
           alignItems: "center",
           flexShrink: 0,
+          gap: 2,
+          paddingLeft: isMobile ? 4 : 0,
+          paddingRight: isMobile ? 4 : 0,
           height: "calc(var(--top-bar-height) + env(safe-area-inset-top))",
           paddingTop: "env(safe-area-inset-top)",
           background: "var(--bg-panel)",
           borderBottom: "none",
           boxShadow: "inset 0 -1px 0 var(--border)",
         }}>
-          <div style={{ flex: 1, overflow: "hidden" }}>
+          {/* Phone-only exit: the full-screen sheet covers the top-bar toggle and
+              the backdrop is hidden there, so the header carries the way back,
+              on the left where a phone expects it. Desktop keeps the single
+              top-bar Hide/Show toggle. */}
+          {isMobile ? (
+            <button
+              type="button"
+              data-mobile-panel-hide="1"
+              className="right-panel-header-button"
+              onClick={() => setRightPanelOpen(false)}
+              aria-controls="file-panel"
+              aria-expanded={rightPanelOpen}
+              title={translate("files.hidePanel")}
+              aria-label={translate("files.hidePanel")}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+          ) : null}
+          <div style={{ flex: 1, overflow: "hidden", minWidth: 0 }}>
             <TabBar
               tabs={panelTabs}
               activeTabId={activeFileTabId ?? ""}
@@ -6975,26 +6998,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               />
             ) : null}
           </div>
-          {/* Phone-only hide entry: on small screens the panel is a full-screen sheet
-              covering the top bar, so its own toggle is unreachable there (the
-              backdrop is hidden too) and the header needs the exit. Desktop keeps
-              the single top-bar Hide/Show toggle. */}
-          {isMobile ? (
-            <button
-              type="button"
-              data-mobile-panel-hide="1"
-              className="right-panel-header-button"
-              onClick={() => setRightPanelOpen(false)}
-              aria-controls="file-panel"
-              aria-expanded={rightPanelOpen}
-              title={translate("files.hidePanel")}
-              aria-label={translate("files.hidePanel")}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
-              </svg>
-            </button>
-          ) : null}
         </div>
 
         {/* [right-panel keep-alive pool] the most recent N non-terminal tabs
@@ -7021,74 +7024,74 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               </div>
             ))}
           {!activeTabForBody && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab ? (
-            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, color: "var(--text-dim)", fontSize: 12 }}>
-               {fileTabs.length > 0
-                 ? translate("files.clickTabToOpen")
-                 : <>
-                     <span>{translate("files.noneOpen")}</span>
-                     <div style={{ display: "flex", alignItems: "flex-start", gap: 8, flexWrap: "wrap", justifyContent: "center", maxWidth: "100%" }}>
-                       <button
-                         type="button"
-                         onClick={handleOpenCurrentWorkspace}
-                         title={translate("files.openCwd")}
-                         style={{
-                           display: "flex", alignItems: "center", gap: 6,
-                           padding: "6px 12px",
-                           background: "var(--bg-hover)", border: "1px solid var(--border)",
-                           borderRadius: 6, color: "var(--accent)", cursor: "pointer",
-                           fontSize: 12, fontWeight: 600,
-                         }}
-                       >
-                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                           <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-                         </svg>
-                         {translate("files.openCwd")}
-                       </button>
-                       {(["file", "folder"] as const).map((kind) => (
-                         <div key={kind} data-empty-recent="1" style={{ position: "relative" }}>
-                           <button
-                             type="button"
-                             aria-expanded={emptyRecentKind === kind}
-                             onClick={() => setEmptyRecentKind((current) => current === kind ? null : kind)}
-                             title={translate(kind === "file" ? "files.recentFiles" : "files.recentFolders")}
-                             style={{
-                               display: "flex", alignItems: "center", gap: 6,
-                               padding: "6px 12px",
-                               background: "var(--bg-hover)", border: "1px solid var(--border)",
-                               borderRadius: 6, color: "var(--text)", cursor: "pointer",
-                               fontSize: 12, fontWeight: 600,
-                             }}
-                           >
-                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                               {kind === "file"
-                                 ? <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></>
-                                 : <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />}
-                             </svg>
-                             {translate(kind === "file" ? "files.recentFiles" : "files.recentFolders")}
-                             <span aria-hidden="true" style={{ fontSize: 10, color: "var(--text-muted, #888)" }}>▾</span>
-                           </button>
-                           {emptyRecentKind === kind ? (
-                             <RecentDropdown>
-                               <RecentList
-                                 entries={fileRecents}
-                                 kind={kind}
-                                 t={translate}
-                                 limit={10}
-                                 onOpen={(path) => {
-                                   setEmptyRecentKind(null);
-                                   if (kind === "file") handleOpenFile(path, getFileName(path));
-                                   else handleOpenFolder(path, getFileName(path));
-                                 }}
-                                 onForget={(path, entryKind) => {
-                                   void forgetRecent(path, entryKind).then((entries) => { if (entries) setFileRecents(entries); });
-                                 }}
-                               />
-                             </RecentDropdown>
-                           ) : null}
-                         </div>
-                       ))}
-                     </div>
-                   </>}
+            <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", padding: "24px 16px", color: "var(--text-dim)", fontSize: 12 }}>
+              {fileTabs.length > 0
+                ? <span style={{ textAlign: "center" }}>{translate("files.clickTabToOpen")}</span>
+                : <div style={{ width: "100%", maxWidth: 320, display: "flex", flexDirection: "column", gap: 16 }}>
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6, textAlign: "center" }}>
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "var(--text-muted)" }}>
+                        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" />
+                      </svg>
+                      <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text)" }}>{translate("files.noneOpen")}</span>
+                      {activeCwd ? (
+                        <span title={activeCwd} style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: 11, color: "var(--text-dim)" }}>{activeCwd}</span>
+                      ) : null}
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", border: "1px solid var(--border)", borderRadius: 10, background: "var(--bg-panel)" }}>
+                      <button
+                        type="button"
+                        className="file-panel-empty-row"
+                        onClick={handleOpenCurrentWorkspace}
+                        title={translate("files.openCwd")}
+                        style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 44, padding: "0 12px", background: "transparent", border: "none", borderRadius: "9px 9px 0 0", color: "var(--accent)", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+                        </svg>
+                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{translate("files.openCwd")}</span>
+                      </button>
+                      {(["file", "folder"] as const).map((kind) => (
+                        <div key={kind} data-empty-recent="1" style={{ position: "relative", borderTop: "1px solid var(--border)" }}>
+                          <button
+                            type="button"
+                            className="file-panel-empty-row"
+                            aria-expanded={emptyRecentKind === kind}
+                            onClick={() => setEmptyRecentKind((current) => current === kind ? null : kind)}
+                            title={translate(kind === "file" ? "files.recentFiles" : "files.recentFolders")}
+                            style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", minHeight: 44, padding: "0 12px", background: "transparent", border: "none", borderRadius: kind === "folder" ? "0 0 9px 9px" : 0, color: "var(--text)", cursor: "pointer", fontSize: 12, fontWeight: 500, textAlign: "left" }}
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              {kind === "file"
+                                ? <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></>
+                                : <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />}
+                            </svg>
+                            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{translate(kind === "file" ? "files.recentFiles" : "files.recentFolders")}</span>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "var(--text-dim)", transform: emptyRecentKind === kind ? "rotate(180deg)" : "none", transition: "transform 0.15s ease" }}>
+                              <path d="m6 9 6 6 6-6" />
+                            </svg>
+                          </button>
+                          {emptyRecentKind === kind ? (
+                            <RecentDropdown>
+                              <RecentList
+                                entries={fileRecents}
+                                kind={kind}
+                                t={translate}
+                                limit={10}
+                                onOpen={(path) => {
+                                  setEmptyRecentKind(null);
+                                  if (kind === "file") handleOpenFile(path, getFileName(path));
+                                  else handleOpenFolder(path, getFileName(path));
+                                }}
+                                onForget={(path, entryKind) => {
+                                  void forgetRecent(path, entryKind).then((entries) => { if (entries) setFileRecents(entries); });
+                                }}
+                              />
+                            </RecentDropdown>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>}
             </div>
           ) : null}
           {/* Terminal always-mounted hidden container: detached tabs are removed here —

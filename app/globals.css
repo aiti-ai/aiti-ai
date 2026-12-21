@@ -3673,49 +3673,48 @@ span.token.table {
     min-width: 0;
   }
 }
-/* The right panel's own buttons at the end of its tab bar. Phones drop
-   .file-panel-expand-button: the panel is full width there already. */
-.right-panel-header-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: var(--top-bar-height);
-  height: var(--top-bar-height);
-  padding: 0;
-  background: var(--bg-selected);
-  border: none;
-  border-left: 1px solid var(--border);
-  color: var(--text);
-  cursor: pointer;
-}
-.right-panel-header-button:hover,
-.right-panel-header-button[aria-pressed="true"] {
-  color: var(--accent);
-}
+/* The right panel's own actions: one quiet icon cluster at the bar's end.
+   Phones drop .file-panel-expand-button: the panel is full width there already. */
+.right-panel-header-button,
 .file-panel-more-button {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: var(--top-bar-height);
-  height: var(--top-bar-height);
+  width: var(--top-bar-icon-size);
+  height: var(--top-bar-icon-size);
   padding: 0;
-  background: var(--bg-selected);
+  background: transparent;
   border: none;
-  border-left: 1px solid var(--border);
-  color: var(--text);
+  border-radius: 8px;
+  color: var(--text-muted);
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
+.right-panel-header-button:hover,
 .file-panel-more-button:hover,
+.right-panel-header-button[aria-pressed="true"],
 .file-panel-more-button[aria-expanded="true"] {
-  color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text);
 }
 .right-panel-header-button:focus-visible,
 .file-panel-more-button:focus-visible,
 .file-panel-expand-button:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -3px;
+  outline-offset: -2px;
+}
+
+/* Empty file panel: the three ways in read as one quiet list, not three pills. */
+.file-panel-empty-row {
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.file-panel-empty-row:hover {
+  background: var(--bg-hover) !important;
+}
+.file-panel-empty-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* Mobile sidebar: slide in/out as overlay */
