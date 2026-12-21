@@ -53,6 +53,7 @@ import { collectDroppedItems, dropMentionText, fileUploadItems, MAX_UPLOAD_TOTAL
 import { formatImageBytes } from "@/lib/model-image-limits";
 import { buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import type { FileLinkTarget } from "@/lib/file-links";
+import { getWorkspaceBackend, setWorkspaceBackend } from "@/lib/new-session-backend-memory";
 
 import { MessageView } from "./MessageView.tsx";
 import { SessionStallDialog, SessionStallHint } from "./SessionStallHint.tsx";
@@ -244,7 +245,6 @@ function ElapsedBadge({ startedAt }: { startedAt: number }) {
 
 const CHAT_MINIMAP_WIDTH = 36;
 const CHAT_COLUMN_PADDING = 16;
-const LAST_BACKEND_KEY = "pi-web:last-session-backend";
 /**
  * Detach preference for NEW sessions: host the backend's agent process in a
  * wrapper that outlives pi-web (turn survives restarts / extension reloads).
@@ -412,7 +412,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // Shown only on the isNew welcome page; options come from /api/session-backends
   // (extension-registered backends appear automatically).
   // null = local pi (the default; absent from the list and needs no request).
-  // The last chosen backend is kept in localStorage and preselected on the next new session.
+  // The backend last used in a workspace is kept per workspace (localStorage) and
+  // preselected when the welcome page opens for that workspace again.
   const [backendOptions, setBackendOptions] = useState<Array<{ type: string; label: string; agentKey?: string; available?: boolean; installHint?: string; detachable?: boolean }>>([]);
   // Detach availability on this host (agent-starter): runner + reason shipped by
   // the same endpoint; the per-session toggle shows only when available AND the
@@ -483,13 +484,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, []);
   const workspaceLabel = (root: string) =>
     homeDir && root.startsWith(homeDir) ? `~${root.slice(homeDir.length)}` : root;
-  const [sessionBackend, setSessionBackend] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(LAST_BACKEND_KEY) || null;
-    } catch {
-      return null;
-    }
-  });
+  const backendWorkspace = newSessionWorkspace ?? newSessionCwd ?? null;
+  const [sessionBackend, setSessionBackend] = useState<string | null>(() =>
+    getWorkspaceBackend(backendWorkspace),
+  );
+  // The workspace can also move without remounting this window (the sidebar syncs
+  // the active project in place): follow it with that workspace's own memory
+  // instead of carrying the previous workspace's pick over.
+  const backendWorkspaceRef = useRef(backendWorkspace);
+  useEffect(() => {
+    if (backendWorkspaceRef.current === backendWorkspace) return;
+    backendWorkspaceRef.current = backendWorkspace;
+    setSessionBackend(getWorkspaceBackend(backendWorkspace));
+  }, [backendWorkspace]);
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
 
   // A page load puts the caret in the main composer once it renders, as pi's TUI editor has
@@ -3301,10 +3308,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                       }
                       const v = raw || null;
                       setSessionBackend(v);
-                      try {
-                        if (v) localStorage.setItem(LAST_BACKEND_KEY, v);
-                        else localStorage.removeItem(LAST_BACKEND_KEY);
-                      } catch {}
+                      setWorkspaceBackend(backendWorkspace, v);
                     }}
                     style={NEW_SESSION_SELECT_STYLE}
                   >
