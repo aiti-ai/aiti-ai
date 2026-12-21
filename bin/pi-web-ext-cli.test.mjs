@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -34,13 +34,14 @@ function addExtension(extensions, dir, { id = dir, version = "1.0.0", cli: cliLi
 const noRecords = { listRunRecords: async () => [], probe: async () => null };
 
 test("resolveTarget: port and base-path defaults and overrides", async () => {
-  const env = { PI_WEB_EXTENSIONS_DIR: "/tmp/example-web/extensions" };
+  const base = resolve(tmpdir(), "pi-web-ext-cli-unit");
+  const env = { PI_WEB_EXTENSIONS_DIR: join(base, "extensions") };
   const plain = await cli.resolveTarget([], env, noRecords);
   assert.equal(plain.port, 30141);
   assert.equal(plain.basePath, "");
-  assert.equal(plain.webRoot, "/tmp/example-web");
-  assert.equal(plain.extensionsRoot, "/tmp/example-web/extensions");
-  assert.equal(plain.dataRoot, join("/tmp/example-web", "data"));
+  assert.equal(plain.webRoot, base);
+  assert.equal(plain.extensionsRoot, join(base, "extensions"));
+  assert.equal(plain.dataRoot, join(base, "data"));
 
   const explicit = await cli.resolveTarget(["--port", "4567", "--base-path", "/win/"], env, noRecords);
   assert.equal(explicit.port, 4567);
@@ -52,25 +53,27 @@ test("resolveTarget: port and base-path defaults and overrides", async () => {
 });
 
 test("resolveTarget: a matching run record supplies root, data root and base path", async () => {
+  const runRoot = resolve(tmpdir(), "pi-web-ext-cli-run");
+  const otherRoot = resolve(tmpdir(), "pi-web-ext-cli-other");
   const record = {
     pid: 10,
     port: 30142,
     url: "http://127.0.0.1:30142",
     basePath: "/wdev",
-    webRoot: "/tmp/run-web",
-    extensionsRoot: "/tmp/run-web/extensions",
-    dataRoot: "/tmp/run-web/data",
+    webRoot: runRoot,
+    extensionsRoot: join(runRoot, "extensions"),
+    dataRoot: join(runRoot, "data"),
   };
   const target = await cli.resolveTarget(["--port", "30142"], {}, { listRunRecords: async () => [record], probe: async () => null });
   assert.equal(target.basePath, "/wdev");
-  assert.equal(target.webRoot, "/tmp/run-web");
-  assert.equal(target.extensionsRoot, "/tmp/run-web/extensions");
-  assert.equal(target.dataRoot, "/tmp/run-web/data");
+  assert.equal(target.webRoot, runRoot);
+  assert.equal(target.extensionsRoot, join(runRoot, "extensions"));
+  assert.equal(target.dataRoot, join(runRoot, "data"));
   assert.equal(target.reloadable, true);
 
-  const rooted = await cli.resolveTarget(["--port", "30142", "--root", "/tmp/other"], {}, { listRunRecords: async () => [record], probe: async () => null });
-  assert.equal(rooted.webRoot, "/tmp/other");
-  assert.equal(rooted.extensionsRoot, "/tmp/other/extensions");
+  const rooted = await cli.resolveTarget(["--port", "30142", "--root", otherRoot], {}, { listRunRecords: async () => [record], probe: async () => null });
+  assert.equal(rooted.webRoot, otherRoot);
+  assert.equal(rooted.extensionsRoot, join(otherRoot, "extensions"));
   assert.equal(rooted.reloadable, false);
 });
 
