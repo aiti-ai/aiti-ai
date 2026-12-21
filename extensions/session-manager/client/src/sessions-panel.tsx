@@ -1843,8 +1843,8 @@ export function SessionsPanel(props: any) {
               {agentBadge(sess.agent)}
               {/* §14.2.6: search hits render the snippet with <mark> highlights */}
               {searchHits
-                ? <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} dangerouslySetInnerHTML={{ __html: highlight(sess.firstMessage, q) }} />
-                : <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sessionTitle(sess)}</span>}
+                ? <span style={{ flex: "1 1 auto", fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} dangerouslySetInnerHTML={{ __html: highlight(sess.firstMessage, q) }} />
+                : <span style={{ flex: "1 1 auto", fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{sessionTitle(sess)}</span>}
               {sess.id === props.selectedSessionId && (
                 <span style={{ fontSize: 9, fontWeight: 600, lineHeight: "15px", padding: "0 6px", borderRadius: 999, flexShrink: 0, whiteSpace: "nowrap", color: "var(--accent)", background: "color-mix(in srgb, var(--accent) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)" }}>
                   {t("sm.current") ?? "当前"}

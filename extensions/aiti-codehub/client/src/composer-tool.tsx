@@ -89,12 +89,14 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
           if (r) setAnchor({ x: r.left, y: r.bottom + 6 });
           setOpen((v) => !v);
         }}
+        onMouseEnter={(e: any) => { if (!open) e.currentTarget.style.background = "var(--bg-hover)"; }}
+        onMouseLeave={(e: any) => { if (!open) e.currentTarget.style.background = "none"; }}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
           width: props.isMobile ? 36 : 32, height: props.isMobile ? 36 : 32, padding: 0,
           background: open ? "var(--bg-hover)" : "none", border: "none", borderRadius: 9,
           color: count > 0 ? "var(--accent)" : "var(--text-muted)", cursor: "pointer",
-          fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600, flexShrink: 0,
+          fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 600, flexShrink: 0,
           position: "relative",
         }}
       >

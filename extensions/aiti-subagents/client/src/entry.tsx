@@ -580,11 +580,14 @@ function LaunchSubagentButton(props: { sessionId?: string | null; currentSession
     <button
       type="button" title={title} aria-label={title} aria-haspopup="dialog"
       onClick={() => openLaunch(sessionId)}
+      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted)"; }}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
         width: props.isMobile ? 36 : 32, height: props.isMobile ? 36 : 32,
         background: "none", border: "none", borderRadius: 9,
         color: "var(--text-muted)", cursor: "pointer", padding: 0,
+        transition: "background 0.12s, color 0.12s",
       }}
     >
       <LaunchIcon />

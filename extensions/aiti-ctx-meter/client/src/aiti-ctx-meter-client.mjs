@@ -136,6 +136,8 @@ function MeterBar(props) {
       alignItems: "center",
       gap: showLabel ? 4 : 0,
       height: 32,
+      minWidth: 32,
+      justifyContent: "center",
       padding: isMobile ? "0 3px" : "0 5px",
       background: "none",
       border: "none",
@@ -150,7 +152,7 @@ function MeterBar(props) {
     onMouseEnter: (e) => { if (clickable) e.currentTarget.style.background = "var(--bg-hover, rgba(128,128,128,0.12))"; },
     onMouseLeave: (e) => { e.currentTarget.style.background = "none"; },
   },
-    h(BarGlyph, { percent, color: urg.color, w: isMobile ? 9 : 10, h: isMobile ? 10.8 : 12 }),
+    h(BarGlyph, { percent, color: urg.color, w: isMobile ? 9 : 12.5, h: isMobile ? 10.8 : 15 }),
     showLabel ? h("span", { style: { whiteSpace: "nowrap" } }, barPercentLabel(percent)) : null,
   );
 }
