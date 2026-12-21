@@ -63,6 +63,8 @@ export interface MergePreview {
   targetDirtyFiles: { xy: string; path: string; from?: string }[];
   sourceDirty: boolean;
   mergeInProgress: boolean;
+  /** The in-progress merge in the target is merging this source branch (safe to offer abort). */
+  mergeInProgressFromSource: boolean;
 }
 
 export type WorktreeMergeErrorCode = "blocked" | "conflict" | "stale" | "not_found" | "failed";
@@ -199,14 +201,20 @@ export async function previewWorktreeMerge(args: {
   const sourceDirty = await isWorktreeDirty(source.path);
   const pendingMerge = await mergeHead(targetPath);
   if (pendingMerge) blockers.push({ code: "target_merge_in_progress" });
+  let mergeInProgressFromSource = false;
+  if (pendingMerge && source.branch) {
+    const srcSha = await gitRaw(targetPath, ["rev-parse", "-q", "--verify", `refs/heads/${source.branch}`]);
+    const merged = pendingMerge.split("\n").map((line) => line.trim()).filter(Boolean);
+    mergeInProgressFromSource = srcSha.code === 0 && merged.includes(srcSha.stdout.trim());
+  }
 
   let targetHead: string | null = null;
   let ahead = 0;
   let behind = 0;
   let state: MergeState = "blocked";
+  targetHead = await headSha(targetPath);
 
   if (blockers.length === 0 && source.branch && targetBranch) {
-    targetHead = await headSha(targetPath);
     const counts = await gitRaw(targetPath, ["rev-list", "--left-right", "--count", `${targetBranch}...${source.branch}`]);
     if (counts.code === 0) {
       const [left, right] = counts.stdout.trim().split(/\s+/).map(Number);
@@ -254,6 +262,7 @@ export async function previewWorktreeMerge(args: {
     targetDirtyFiles,
     sourceDirty,
     mergeInProgress: Boolean(pendingMerge),
+    mergeInProgressFromSource,
   };
 }
 
@@ -395,12 +404,21 @@ export async function abortWorktreeMerge(args: {
 }): Promise<void> {
   const { projectRoot } = await resolveProject(args.repoPath);
   await withRepoLock(projectRoot, async () => {
-    const { targetPath, targetBranchCheckedOut } = await resolveTargets(args.repoPath, args.worktreePath, args.targetBranch);
+    const { targetPath, source, targetBranchCheckedOut } = await resolveTargets(args.repoPath, args.worktreePath, args.targetBranch);
     if (!targetBranchCheckedOut) throw new WorktreeMergeError("not_found", "The target branch is not checked out in any worktree");
-    if (!(await mergeHead(targetPath))) throw new WorktreeMergeError("not_found", "No merge in progress");
+    const pending = await mergeHead(targetPath);
+    if (!pending) throw new WorktreeMergeError("not_found", "No merge in progress");
     const currentHead = await headSha(targetPath);
     if (currentHead !== args.expectedTargetHead) {
       throw new WorktreeMergeError("stale", "Target HEAD changed since the merge started", { blockers: [{ code: "stale" }] });
+    }
+    // Only abort a merge of this worktree's branch: MERGE_HEAD lists the merged tips.
+    if (source.branch) {
+      const srcSha = await gitRaw(targetPath, ["rev-parse", "-q", "--verify", `refs/heads/${source.branch}`]);
+      const merged = pending.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (srcSha.code === 0 && !merged.includes(srcSha.stdout.trim())) {
+        throw new WorktreeMergeError("blocked", "The in-progress merge is not merging this worktree's branch", { blockers: [{ code: "merge_not_from_source" }] });
+      }
     }
     await git(targetPath, ["merge", "--abort"]);
   });

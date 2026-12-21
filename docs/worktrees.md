@@ -88,7 +88,7 @@ When the target checkout has uncommitted changes, the card lists them. Checking 
 
 ### Conflicting merges and AI
 
-On a conflict you can type guidance for an AI and press **Hand to AI**: Pi Web starts a new AI session in the target checkout with a prompt that asks it to run the merge, resolve the conflicts, stage the result and finish the merge commit. The checkbox **Always hand the merge to AI** skips the local attempt entirely and only sends the generated prompt. With **Clean up after the AI merge succeeds** the prompt also allows the session to remove the worktree and branch once the merge is complete and the worktree is clean.
+On a conflict you can type guidance for an AI and press **Hand to AI**: Pi Web starts a new AI session with a prompt that asks it to run the merge, resolve the conflicts, stage the result and finish the merge commit. The session starts in the merge target checkout by default; the folder selector in the handoff block switches it to the current page's cwd or a custom absolute path. The checkbox **Always hand the merge to AI** skips the local attempt entirely and only sends the generated prompt. With **Clean up after the AI merge succeeds** the prompt also allows the session to remove the worktree and branch once the merge is complete and the worktree is clean.
 
 If a merge was started and left in conflict, **Abort merge** restores the target checkout (it only aborts the merge that started from the recorded HEAD).
 
