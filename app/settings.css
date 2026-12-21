@@ -2174,6 +2174,14 @@
     box-shadow: none;
   }
 
+  /* aiti-float lifts the panel onto the viewport itself (position: fixed), out
+     of the backdrop's safe-area padding: keep the content out of the notch and
+     the home-indicator area. Keyed on the enhancer's own done marker, so the
+     no-float layout keeps the backdrop padding above. */
+  .settings-dialog-surface[data-piwe-float-done] {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
   .config-split-view {
     flex-direction: column;
   }
@@ -2587,13 +2595,17 @@ select.mcp-add-input {
 }
 
 /* Project trust dialog (components/ProjectTrustDialog.tsx). It sits above
-   Settings (z-index 1000), which opens it too, keeps clear of the notch and
-   the home indicator, and only its body scrolls, so a long MCP server list
-   never pushes the buttons or the trust error off the screen. */
+   Settings, which opens it too, keeps clear of the notch and the home
+   indicator, and only its body scrolls, so a long MCP server list never
+   pushes the buttons or the trust error off the screen. */
 .project-trust-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  /* Above aiti-float's whole raise range: float starts its counter at 3000 and
+     caps at 2147483000, so a float-adopted panel (Settings, Update Center, …)
+     would otherwise cover this confirmation. Below the AI-helper window
+     (2147483600), which the dialog can open on top of itself. */
+  z-index: 2147483200;
   display: flex;
   align-items: center;
   justify-content: center;

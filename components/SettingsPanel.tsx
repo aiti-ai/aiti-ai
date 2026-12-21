@@ -819,8 +819,18 @@ export function SettingsPanel({
       }}
       className="settings-dialog-backdrop motion-open-backdrop"
     >
-      <div className="settings-dialog-surface motion-open-dialog">
-        <div ref={headerRef} className="settings-dialog-header">
+      <div
+        // Float contract: aiti-float takes over drag / edge resize / position
+        // persistence; the header is the drag handle, ⛶ maximize is injected
+        // next to ✕, "1" on data-ext-float-full = fullscreen on small screens.
+        data-ext-float="1"
+        data-ext-float-key="host:settings"
+        data-ext-float-full="1"
+        data-ext-float-min-w="480"
+        data-ext-float-min-h="320"
+        className="settings-dialog-surface motion-open-dialog"
+      >
+        <div ref={headerRef} data-ext-float-drag="1" className="settings-dialog-header">
           {isPhone && phone.level !== "home" && (() => {
             const backName = phone.level === "detail" ? sectionLabel : t("settings.title");
             return (

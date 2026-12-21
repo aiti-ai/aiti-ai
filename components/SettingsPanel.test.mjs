@@ -106,6 +106,10 @@ test("Settings › MCP offers Trust through the page's trust dialog, which opens
   assert.ok(shellSource.indexOf("<ProjectTrustDialog") > shellSource.indexOf("<SettingsPanelLazy"));
   const zIndex = (selector) => Number(cssSource.match(new RegExp(`\\${selector} \\{[^}]*z-index: (\\d+);`))?.[1]);
   assert.ok(zIndex(".project-trust-backdrop") > zIndex(".settings-dialog-backdrop"));
+  // Settings takes the float contract: aiti-float raises it (and its backdrop) to its own
+  // counter, which starts at 3000 and caps at 2147483000. The confirmation must stay above
+  // that whole range, or Trust in Settings › MCP opens invisibly behind Settings.
+  assert.ok(zIndex(".project-trust-backdrop") > 2147483000);
   // Escape there closes only the dialog: ProjectTrustDialog.test.mjs and lib/stacked-dialog.test.mjs.
 });
 
@@ -230,6 +234,15 @@ test("groups fonts, chat font size and width in one section, chat behavior in an
   const chatOptionStyles = cssSource.match(/\.settings-chat-option \{[\s\S]*?\}/)?.[0] ?? "";
   assert.match(chatOptionStyles, /font-size: 12px/);
   assert.doesNotMatch(chatOptionStyles, /background/);
+});
+
+test("hands the dialog to aiti-float for drag, resize and maximize", () => {
+  // Float contract: drag by the header, edge resize, ⛶ injected next to ✕,
+  // fullscreen on phones, size/position persisted per key.
+  assert.match(panelSource, /data-ext-float="1"\n\s+data-ext-float-key="host:settings"\n\s+data-ext-float-full="1"/);
+  assert.match(panelSource, /<div ref=\{headerRef\} data-ext-float-drag="1" className="settings-dialog-header">/);
+  // Float mode puts the panel on the viewport, outside the backdrop's safe-area padding.
+  assert.match(cssSource, /@media \(max-width: 640px\)[\s\S]*?\.settings-dialog-surface\[data-piwe-float-done\] \{[\s\S]*?padding: env\(safe-area-inset-top\)/);
 });
 
 test("keeps General free of divider rows", () => {
