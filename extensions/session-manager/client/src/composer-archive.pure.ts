@@ -39,6 +39,16 @@ export function composerArchiveFace(input: Pick<ComposerArchiveInput, "pending">
 }
 
 /**
+ * Whether two session-id spellings name the same session. Host rows may carry a "pi:"
+ * prefix (or none) for the same uuid; the stale-binding check must not depend on which
+ * spelling each side happened to use.
+ */
+export function sameBareSessionId(a: string | null | undefined, b: string | null | undefined): boolean {
+  const bare = (v: string | null | undefined): string => (typeof v === "string" && v.startsWith("pi:") ? v.slice(3) : typeof v === "string" ? v : "");
+  return bare(a) === bare(b);
+}
+
+/**
  * Running check tolerant of the id spellings in play: host running ids may be bare uuids,
  * "pi:<uuid>" (host row ids) or composite external ids ("agent:sid"). A fork/subagent child
  * must be recognized as running under every spelling before it is put on an archive batch.
