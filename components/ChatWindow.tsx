@@ -1047,10 +1047,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (items.length === 0) return null;
     return { items, opts: { ariaLabel: t("ctx.aria.message"), surface: "message", element } };
   }, [t, chatInputRef, sessionIdRef, session?.id, onAskInNewChat, isNew, sessionCap, forkFromMessage, runColdAction, handleFork]);
-  // On a phone the long press belongs to the browser: it starts text selection there,
-  // and a menu popping up on top of it blocks the selection handles. Mouse right-click
-  // and the keyboard still open the menu.
-  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu, { touchLongPress: !isMobile });
+  // A touch long press always belongs to the browser: it starts text selection there,
+  // and a menu popping up on top of it blocks the selection handles. Viewport width
+  // cannot gate this — a zoomed-out or desktop-mode phone reports a wide CSS viewport,
+  // which brought the interception back on real phones — so it is off unconditionally.
+  // Mouse right-click and the keyboard still open the menu.
+  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu, { touchLongPress: false });
 
   // Send: with a pending marker, rewind the session first (the point where it actually
   // takes effect), then send the edited message.
