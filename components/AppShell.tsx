@@ -6906,26 +6906,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           borderBottom: "none",
           boxShadow: "inset 0 -1px 0 var(--border)",
         }}>
-          {/* Phone-only exit: the full-screen sheet covers the top-bar toggle and
-              the backdrop is hidden there, so the header carries the way back,
-              on the left where a phone expects it. Desktop keeps the single
-              top-bar Hide/Show toggle. */}
-          {isMobile ? (
-            <button
-              type="button"
-              data-mobile-panel-hide="1"
-              className="right-panel-header-button"
-              onClick={() => setRightPanelOpen(false)}
-              aria-controls="file-panel"
-              aria-expanded={rightPanelOpen}
-              title={translate("files.hidePanel")}
-              aria-label={translate("files.hidePanel")}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m15 18-6-6 6-6" />
-              </svg>
-            </button>
-          ) : null}
           <div style={{ flex: 1, overflow: "hidden", minWidth: 0 }}>
             <TabBar
               tabs={panelTabs}
@@ -6998,6 +6978,26 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               />
             ) : null}
           </div>
+          {/* Phone-only collapse: the full-screen sheet covers the top-bar toggle
+              and the backdrop is hidden there, so the header keeps the same exit
+              the top bar has, at the right end like the original panel chrome.
+              Desktop keeps the single top-bar Hide/Show toggle. */}
+          {isMobile ? (
+            <button
+              type="button"
+              data-mobile-panel-hide="1"
+              className="right-panel-header-button"
+              onClick={() => setRightPanelOpen(false)}
+              aria-controls="file-panel"
+              aria-expanded={rightPanelOpen}
+              title={translate("files.hidePanel")}
+              aria-label={translate("files.hidePanel")}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
+              </svg>
+            </button>
+          ) : null}
         </div>
 
         {/* [right-panel keep-alive pool] the most recent N non-terminal tabs
