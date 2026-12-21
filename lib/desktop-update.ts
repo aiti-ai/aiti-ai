@@ -216,9 +216,24 @@ export interface StagedDesktopUpdate {
   stagedAt?: string;
 }
 
+/** The launcher's per-user state root when it did not hand us one. Mirrors
+ *  desktopStateDir() in the desktop launcher: the server was not started by it
+ *  (systemd, a manual `pi-web start`), but a detected install keeps its staged
+ *  update under the same default. */
+export function defaultDesktopStateDir(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): string | null {
+  const home = env.HOME ?? env.USERPROFILE ?? "";
+  if (platform === "win32") {
+    const local = env.LOCALAPPDATA ?? (home ? join(home, "AppData", "Local") : "");
+    return local ? join(local, "pi-web-desktop") : null;
+  }
+  if (platform === "darwin") return home ? join(home, "Library", "Application Support", "pi-web-desktop") : null;
+  const state = env.XDG_STATE_HOME ?? (home ? join(home, ".local", "state") : "");
+  return state ? join(state, "pi-web-desktop") : null;
+}
+
 /** The launcher's staged update record (it owns the state dir and the sha256). */
-export function readStagedDesktopUpdate(env: NodeJS.ProcessEnv = process.env): StagedDesktopUpdate | null {
-  const stateDir = (env.PI_WEB_DESKTOP_STATE_DIR ?? "").trim();
+export function readStagedDesktopUpdate(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): StagedDesktopUpdate | null {
+  const stateDir = (env.PI_WEB_DESKTOP_STATE_DIR ?? "").trim() || defaultDesktopStateDir(env, platform);
   if (!stateDir) return null;
   try {
     const raw = JSON.parse(readFileSync(join(stateDir, "update", "update.json"), "utf8")) as Record<string, unknown>;
