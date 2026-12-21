@@ -63,11 +63,14 @@ function ToolboxButton(props: {
     cwd: typeof props.cwd === "string" ? props.cwd : null,
   };
   const title = tOr("tb.button.title", "工具箱：浏览并调用工具 / MCP / skills / 帮助点 / 仓库 / 功能");
+  // Short tooltip: the long title ran past the viewport edge for this rightmost
+  // entry and was cut mid-sentence. aria-label keeps the full description.
+  const tooltip = tOr("tb.button.label", "工具");
   return (
     <button
       type="button"
       data-toolbox-button="1"
-      title={title}
+      title={tooltip}
       aria-label={title}
       aria-haspopup="dialog"
       aria-expanded={state.open ? "true" : "false"}
@@ -76,8 +79,8 @@ function ToolboxButton(props: {
       onClick={() => openToolbox(snapshot)}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: props.isMobile ? 36 : 32,
-        height: props.isMobile ? 36 : 32,
+        width: props.isMobile ? 36 : 28,
+        height: props.isMobile ? 36 : 28,
         padding: 0,
         background: hover || state.open ? "var(--bg-hover, #262626)" : "none",
         border: "none",

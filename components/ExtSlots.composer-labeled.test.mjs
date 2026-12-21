@@ -29,8 +29,9 @@ const zhTW = await readFile(new URL("../lib/i18n/messages/zh-TW.ts", import.meta
 const ko = await readFile(new URL("../lib/i18n/messages/ko.ts", import.meta.url), "utf8");
 
 test("ExtSlot exposes the labeled mode and only wraps when it is set", () => {
-  assert.match(extSlotsSrc, /\n  labeled,\n}: \{/, "ExtSlot accepts the labeled prop");
-  assert.match(extSlotsSrc, /const renderItem = \(it: ExtUiItemRegistered\) =>\n    labeled\n      \? <ExtComposerChip/, "labeled items go through the chip wrapper");
+  assert.match(extSlotsSrc, /\n  labeled,\n(?:  [a-zA-Z]+,\n)*\}: \{/, "ExtSlot accepts the labeled prop");
+  assert.match(extSlotsSrc, /const renderItem = \(it: ExtUiItemRegistered\) =>\n    menu\n      \? <ExtComposerMenuRow/, "menu items go through the menu row wrapper");
+  assert.match(extSlotsSrc, /: labeled\n        \? <ExtComposerChip/, "labeled items go through the chip wrapper");
   assert.match(extSlotsSrc, /: <ExtComposerIconButton item=\{it\} \/>;/, "unlabeled items keep the bare icon button");
   assert.match(extSlotsSrc, /gridColumn: "1 \/ -1"/, "unlabeled controls sit on a full-width row, not squeezed into a cell");
 });

@@ -19,7 +19,7 @@ export default function register(ctx: Record<string, unknown>) {
   const registerItems = ctx.registerItems as ((slot: string, items: unknown[]) => void) | undefined;
   registerItems?.("dialogs", [{ id: "ui-env-dialog", render: UiEnvDialog }]);
   // Linux-only per-session display picker; the component renders null on Windows/macOS.
-  registerItems?.("composerTools", [{ id: "session-display", render: SessionDisplayPicker }]);
+  registerItems?.("composerTools", [{ id: "session-display", render: SessionDisplayPicker, meta: { label: "i18n:会话显示环境" } }]);
   // Pre-session display choice: the picker stages it before a session id exists;
   // this preparer ships it with the creation request so the host applies it to the
   // very first spawned process (see new-session-display.ts).

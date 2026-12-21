@@ -125,7 +125,7 @@ export function ComposerArchiveButton(props: SlotProps) {
       aria-label={title}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-        width: 32, height: 32, padding: 0,
+        width: 28, height: 28, padding: 0,
         background: pending ? "color-mix(in srgb, var(--accent) 16%, transparent)" : "none",
         border: "none", borderRadius: 9,
         color: pending ? ensureReadability("var(--accent)") : "var(--text-muted)",

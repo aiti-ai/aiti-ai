@@ -1442,7 +1442,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
           aria-label={t("会话显示环境")} title={t("会话显示环境")}
           style={small
             ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + C.border, background: C.panel, color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0, opacity: 0.5 }
-            : { width: 32, height: 32, border: "none", background: "none", color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: 0.5 }}>
+            : { width: 28, height: 28, border: "none", background: "none", color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: 0.5 }}>
           {small ? t("会话显示环境") : <Ic size={15} paths={ICONS.monitor} />}
         </button>
       </span>
@@ -1462,7 +1462,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
         style={small
           ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + C.border, background: C.panel, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }
-          : { width: 32, height: 32, border: "none", background: "none", borderRadius: 9, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0, transition: "background 0.12s" }}>
+          : { width: 28, height: 28, border: "none", background: "none", borderRadius: 9, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0, transition: "background 0.12s" }}>
         {small ? t("会话显示环境") : <Ic size={15} paths={ICONS.monitor} />}
       </button>
       {open ? (

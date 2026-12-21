@@ -34,7 +34,7 @@ test("host-drawn placeholder button matches the registered composerTools sibling
   assert.match(extSlotsSrc, /function ExtComposerIconButton\(\{ item \}: \{ item: ExtUiItemRegistered \}\)/);
   const fn = extSlotsSrc.slice(extSlotsSrc.indexOf("function ExtComposerIconButton"));
   const body = fn.slice(0, fn.indexOf("\n}\n"));
-  assert.match(body, /width: 32, height: 32/, "32px like the sibling entries");
+  assert.match(body, /width: 28, height: 28/, "the compact row size, like the sibling entries");
   assert.match(body, /borderRadius: 9/, "same corner radius as the sibling entries");
   assert.match(body, /renderExtItemIcon\(icon, item\.extId, 15\)/, "declared icon rendered through the shared icon renderer");
   assert.match(body, /item\.id\)\.slice\(0, 1\)/, "label-initial fallback when a declaration carries no icon");

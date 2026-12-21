@@ -643,12 +643,15 @@ export function ModelSelector({
         display: "flex",
         alignItems: "center",
         justifyContent: isMobile ? "flex-start" : undefined,
-        gap: 6,
+        gap: 5,
         width: isMobile ? "100%" : undefined,
-        maxWidth: isMobile ? "100%" : 220,
-        // As tall as ChatInput's other controls: 44px on a phone.
-        height: isMobile ? 44 : 32,
-        padding: isMobile ? "8px 10px" : "8px 12px",
+        // Never wider than the slot it was given: the toolbar row lets the model
+        // trigger shrink (and the name ellipsize) before the row overflows.
+        maxWidth: "100%",
+        minWidth: 0,
+        // As tall as ChatInput's other controls: 44px on a phone, the compact 28px row on desktop.
+        height: isMobile ? 44 : 28,
+        padding: isMobile ? "8px 10px" : "0 8px",
         overflow: "hidden",
         border: "none",
         borderRadius: 9,
@@ -702,7 +705,7 @@ export function ModelSelector({
     <div
       ref={rootRef}
       className={`model-selector is-${variant}${locked ? " is-disabled" : ""}`}
-      style={{ position: "relative", width: variant === "field" || isMobile ? "100%" : undefined, minWidth: 0, flex: variant === "toolbar" && isMobile ? "1 1 auto" : undefined }}
+      style={{ position: "relative", width: variant === "field" || isMobile ? "100%" : undefined, minWidth: 0, flex: variant === "toolbar" ? (isMobile ? "1 1 auto" : "0 1 auto") : undefined }}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !open) return;
         event.preventDefault();

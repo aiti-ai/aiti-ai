@@ -46,7 +46,7 @@ export function QueueImportButton(props: Record<string, unknown>) {
         aria-label={t("chat.queueImport")}
         style={{
           display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-          width: 32, height: 32, padding: 0,
+          width: 28, height: 28, padding: 0,
           background: "none", border: "none", borderRadius: 9,
           color: "var(--text-muted)", cursor: "pointer",
           transition: "background 0.12s, color 0.12s",

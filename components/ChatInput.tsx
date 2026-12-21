@@ -1772,7 +1772,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // auto-restores drafts (they surface in the queue-recovery dialog instead —
   // see the draftKey effect below), so the box always starts empty.
   // The controls row under the composer: a finger's 44px on a phone.
-  const controlSize = isMobile ? 44 : 32;
+  const controlSize = isMobile ? 44 : 28;
   const stackedComposer = stacksComposerLayout(compact, isMobile, isStreaming);
   const enterSendMode = useEnterSendMode();
   const [value, setValue] = useState("");
@@ -6353,17 +6353,17 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
           display: isMobile ? "grid" : "flex",
           gridTemplateColumns: isMobile ? "minmax(0, 1fr) auto" : undefined,
           alignItems: "center",
-          gap: 6,
+          gap: 4,
         }}>
 
           {/* LEFT: attach + model selector (idle) or steer/followup toggle (streaming) */}
-          <div ref={attachControlsLeft} style={{ flex: isMobile ? "1 1 auto" : "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
+          <div ref={attachControlsLeft} style={{ flex: isMobile ? "1 1 auto" : "0 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 1 }}>
             <button
               onClick={() => anyFileInputRef.current?.click()}
               title={t("chat.attachFile")}
               style={{
                 flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                width: 32, height: 32, padding: 0,
+                width: controlSize, height: controlSize, padding: 0,
                 background: "none", border: "none",
                 borderRadius: 9,
                 color: attachedFiles.length ? "var(--accent)" : "var(--text-muted)",
@@ -6478,7 +6478,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
             <div data-input-overlay="1" style={{
               display: "flex",
               alignItems: "center",
-              gap: 2,
+              gap: 1,
             }}>
             {onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
@@ -6490,7 +6490,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   aria-label={t("chat.changeReasoningLabel")}
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "8px 12px",
+                    padding: isMobile ? "0 10px" : "0 8px",
                     width: isMobile ? "auto" : undefined,
                     height: controlSize,
                     background: thinkingDropdownOpen ? "var(--bg-hover)" : "none",
@@ -6598,7 +6598,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   aria-label={t("chat.changeToolPreset")}
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "8px 12px",
+                    padding: isMobile ? "0 10px" : "0 8px",
                     width: isMobile ? "auto" : undefined,
                     height: controlSize,
                     background: toolDropdownOpen ? "var(--bg-hover)" : "none",
@@ -6686,9 +6686,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   }}
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "8px 12px",
+                    padding: isMobile ? "0 10px" : "0 8px",
                     width: isMobile ? "auto" : undefined,
-                    height: 32,
+                    height: controlSize,
                     background: isCompacting ? "rgba(239,68,68,0.08)" : compactQueued ? "rgba(217,119,6,0.1)" : "none",
                     border: "none",
                     borderRadius: 9,
@@ -6711,7 +6711,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                    data-aiti-shortkey="composer.compact"
                 >
                   {isCompacting ? (
-                    <><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="2" y="2" width="6" height="6" rx="1" fill="currentColor" /></svg><span style={{ whiteSpace: "nowrap" }}>{t("chat.compacting")}</span></>
+                    <><svg width="12" height="12" viewBox="0 0 10 10" fill="none"><rect x="2" y="2" width="6" height="6" rx="1" fill="currentColor" /></svg><span style={{ whiteSpace: "nowrap" }}>{t("chat.compacting")}</span></>
                   ) : compactQueued ? (
                     <><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg><span style={{ whiteSpace: "nowrap" }}>{t("chat.compactQueued")}</span></>
                   ) : (
@@ -6732,8 +6732,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                  aria-label={aborting ? t("chat.stopping") : t("chat.stopAgent")}
                  data-aiti-shortkey="core.agent.stop"
                 style={{
-                  display: "flex", alignItems: "center", gap: 6,
-                  padding: "8px 14px",
+                  display: "flex", alignItems: "center", gap: 5,
+                  padding: isMobile ? "8px 14px" : "0 10px",
                   height: controlSize,
                   background: "rgba(239,68,68,0.08)",
                   border: "1px solid rgba(239,68,68,0.3)",
@@ -6753,7 +6753,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     <path d="M12 21a9 9 0 0 1-9-9" opacity="0.45" />
                   </svg>
                 ) : (
-                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                  <svg width="12" height="12" viewBox="0 0 10 10" fill="none">
                     <rect x="1.5" y="1.5" width="7" height="7" rx="1.5" fill="currentColor" />
                   </svg>
                 )}
@@ -6813,7 +6813,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 one by one (the fold check above) — React never unmounts them,
                 so item state and subscriptions survive. display:flex + gap
                 mirrors the host row's spacing. */}
-            <div ref={attachExtToolsWrap} data-ext-tools-wrap="1" style={{ display: "flex", alignItems: "center", gap: 2 }}>
+            <div ref={attachExtToolsWrap} data-ext-tools-wrap="1" style={{ display: "flex", alignItems: "center", gap: 1 }}>
               <ExtSlot name="composerTools" extra={{
                 sessionId, cwd, streaming: isStreaming,
                 // Context-meter extension seam: context ratio bar + compaction tri-state + session-panel entry
@@ -6857,15 +6857,15 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     className="motion-open-up"
                     style={{
                       position: "absolute", bottom: "calc(100% + 6px)", right: 0, zIndex: 100,
+                      width: 196, maxWidth: "min(240px, calc(100vw - 32px))",
                       background: "var(--bg)", border: "1px solid var(--border)",
                       borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
                       padding: 6,
-                      maxWidth: "min(320px, calc(100vw - 32px))",
                       maxHeight: "min(420px, 60vh)", overflowY: "auto",
                     }}
                   >
                     <div ref={extPopupListRef} data-ext-tools-popup="1" style={{ display: "flex", flexDirection: "column", alignItems: "stretch", gap: 2 }}>
-                      <ExtSlot name="composerTools" extra={{
+                      <ExtSlot menu name="composerTools" extra={{
                         sessionId, cwd, streaming: isStreaming,
                         context: extSeamContext,
                         compact: extSeamCompact,
@@ -6885,6 +6885,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               mode={effectiveBottomMode}
               onClick={() => cycleBottomMode()}
               count={queueCount}
+              height={controlSize}
+              tapWidth={isMobile ? 44 : 20}
             />
           </div>
         </div>

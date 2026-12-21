@@ -1790,7 +1790,7 @@ function ExtComposerIconButton({ item }: { item: ExtUiItemRegistered }) {
       onMouseLeave={() => setHover(false)}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: 32, height: 32, padding: 0, flexShrink: 0,
+        width: 28, height: 28, padding: 0, flexShrink: 0,
         background: hover && !pending ? "var(--bg-hover)" : "none",
         border: "none", borderRadius: 9,
         color: "var(--text-muted)",
@@ -1875,6 +1875,46 @@ function ExtComposerChip({ item, currentSession, extra }: {
   );
 }
 
+/** Overflow menu row (desktop composer ⋮ popup): one 32px control plus its
+ *  short `meta.label`, laid out as a normal menu item. The extension keeps full
+ *  control of its own button; the host supplies the row frame and forwards
+ *  clicks that land on the label/padding to that button. */
+const EXT_MENU_ROW_STYLE: CSSProperties = {
+  display: "flex", alignItems: "center", gap: 8,
+  height: 32, minWidth: 0, padding: "0 6px", borderRadius: 7,
+  color: "var(--text)", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap",
+};
+function ExtComposerMenuRow({ item, currentSession, extra }: {
+  item: ExtUiItemRegistered;
+  currentSession?: { id: string; cwd: string; name?: string; firstMessage?: string } | null;
+  extra?: Record<string, unknown>;
+}) {
+  const shellRef = useRef<HTMLSpanElement>(null);
+  const [hover, setHover] = useState(false);
+  const label = translateExtItemText(item.extId, item.meta?.label);
+  return (
+    <span
+      ref={shellRef}
+      onClick={(e) => {
+        // The item's own control keeps its handler; the label and row padding
+        // forward to it so the whole row is clickable.
+        if ((e.target as HTMLElement).closest?.("button, a, input, select, textarea, [role='button']")) return;
+        shellRef.current?.querySelector<HTMLElement>("button, a, [role='button']")?.click();
+      }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{ ...EXT_MENU_ROW_STYLE, background: hover ? "var(--bg-hover)" : "none" }}
+    >
+      <span style={{ display: "inline-flex", width: 32, height: 32, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        {hasExtRender(item)
+          ? <item.render currentSession={currentSession} {...extra} />
+          : <ExtComposerIconButton item={item} />}
+      </span>
+      {label && <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>}
+    </span>
+  );
+}
+
 export function ExtSlot<S extends ExtSlotName>({
   name,
   currentSession = null,
@@ -1882,6 +1922,7 @@ export function ExtSlot<S extends ExtSlotName>({
   only,
   placement,
   labeled,
+  menu,
 }: {
   name: S;
   currentSession?: { id: string; cwd: string; name?: string; firstMessage?: string } | null;
@@ -1904,6 +1945,10 @@ export function ExtSlot<S extends ExtSlotName>({
    *  32px icon buttons next to the labelled core entries. Desktop rows never set
    *  this — they keep the icon-only control row. */
   labeled?: boolean;
+  /** Overflow menu (desktop composer ⋮ popup): one horizontal row per item,
+   *  32px control + `meta.label`, in registration order. Items without a label
+   *  keep their bare control. */
+  menu?: boolean;
 }) {
   const items = useExtSlotItems(name)
     // render is optional: declarative toolbar items are rendered by the host, and so are
@@ -1921,11 +1966,13 @@ export function ExtSlot<S extends ExtSlotName>({
   // declarative composerTools items fall back to the host-drawn icon button.
   const settled = useLabeledRowSettled(name, labeled);
   const renderItem = (it: ExtUiItemRegistered) =>
-    labeled
-      ? <ExtComposerChip item={it} currentSession={currentSession} extra={extra as Record<string, unknown>} />
-      : hasExtRender(it)
-        ? <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
-        : <ExtComposerIconButton item={it} />;
+    menu
+      ? <ExtComposerMenuRow item={it} currentSession={currentSession} extra={extra as Record<string, unknown>} />
+      : labeled
+        ? <ExtComposerChip item={it} currentSession={currentSession} extra={extra as Record<string, unknown>} />
+        : hasExtRender(it)
+          ? <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
+          : <ExtComposerIconButton item={it} />;
   // Framework-level extension identity stamping: only for "dialog-class"
   // slots (dialogs/pages, both position:fixed overlays), each item is wrapped
   // in a display:contents div stamped with

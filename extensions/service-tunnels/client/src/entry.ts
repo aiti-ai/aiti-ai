@@ -131,7 +131,7 @@ export default function register(ctx: {
       onMouseLeave: () => setHover(false),
       style: {
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: 32, height: 32, padding: 0, flexShrink: 0,
+        width: 28, height: 28, padding: 0, flexShrink: 0,
         background: isOpen ? "var(--bg-selected)" : hover ? "var(--bg-hover)" : "none",
         border: "none", borderRadius: 9,
         color: isOpen ? "var(--text)" : "var(--text-muted)",
