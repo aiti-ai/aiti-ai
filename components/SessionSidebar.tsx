@@ -77,7 +77,7 @@ import {
   type SidebarMenuIcon,
 } from "@/lib/sidebar-menus";
 import { shortenPath } from "@/lib/display-path";
-import { splitBeforeForkSuffix } from "@/lib/session-fork-name";
+import { splitForkSuffix } from "@/lib/session-fork-name";
 import {
   mergeProjectChoices,
   newSessionCwdIsGone,
@@ -128,7 +128,7 @@ import { SessionSearch } from "./SessionSearch.tsx";
 import { checkUnlistedRunningSessions } from "./session-catalog-helpers.ts";
 import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree.tsx";
 import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu.tsx";
-import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast.tsx";
+import { SidebarToast, type SidebarToastAction, type SidebarToastData, type SidebarToastTone } from "./SidebarToast.tsx";
 import {
   ArchiveIcon,
   ChangesIcon,
@@ -343,7 +343,6 @@ type SidebarMenuState =
 const ARCHIVE_OLDER_THAN_MS = 7 * 24 * 60 * 60 * 1000;
 /** The archive bar's "Delete archived over 30 days ago", by archive time. */
 const ARCHIVED_DELETE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
-const TOAST_TITLE_MAX = 28;
 
 /**
  * The files section below the sessions (the desktop's default layout). Its
@@ -413,12 +412,6 @@ function createTempSessionId(): string {
   return typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-}
-
-/** `title` cut to `max` code points and an ellipsis: an emoji is never cut in half. */
-function shortTitle(title: string, max: number): string {
-  const points = Array.from(title);
-  return points.length > max ? `${points.slice(0, max).join("")}…` : title;
 }
 
 /** The element that has focus, for the folder picker to give it back to (Ctrl+Alt+N's composer). */
@@ -653,10 +646,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   selectedSessionIdRef.current = selectedSessionId;
   const [toast, setToast] = useState<SidebarToastData | null>(null);
   const toastIdRef = useRef(0);
-  const showToast = useCallback((message: string, actions: SidebarToastAction[] = [], tail?: string) => {
+  const showToast = useCallback((
+    message: string,
+    actions: SidebarToastAction[] = [],
+    /** The second line (a session name, an error's cause), a kept-in-view suffix, and the success/error tone. */
+    opts?: { detail?: string; tail?: string; tone?: SidebarToastTone },
+  ) => {
     toastIdRef.current += 1;
-    setToast({ id: toastIdRef.current, message, ...(tail ? { tail } : {}), actions });
+    setToast({
+      id: toastIdRef.current,
+      message,
+      actions,
+      ...(opts?.detail !== undefined ? { detail: opts.detail } : {}),
+      ...(opts?.tail !== undefined ? { tail: opts.tail } : {}),
+      ...(opts?.tone ? { tone: opts.tone } : {}),
+    });
   }, []);
+
+  /** A bulk toast's second line: the first few names, then how many more. */
+  const previewTitles = useCallback((titles: readonly string[]): string => {
+    const shown = titles.slice(0, 3);
+    const rest = titles.length - shown.length;
+    const joined = shown.join(" · ");
+    return rest > 0 ? `${joined} ${t("sidebar.manyPreviewMore", { count: rest })}` : joined;
+  }, [t]);
   // The file explorer's notices (a move's Undo, an upload's result): the same
   // toast, at the bottom of the files rather than the sessions. A question
   // (Replace or Skip) waits for its answer: later notices queue behind it
@@ -672,7 +685,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
     toastIdRef.current += 1;
     const sticky = next.sticky || next.question;
-    setFileToast({ id: toastIdRef.current, message: next.message, actions: next.actions ?? [], ...(sticky ? { sticky: true } : {}) });
+    setFileToast({ id: toastIdRef.current, message: next.message, actions: next.actions ?? [], ...(next.tone ? { tone: next.tone } : {}), ...(sticky ? { sticky: true } : {}) });
   }, []);
   const showFileToast = useCallback((next: FileExplorerToast) => {
     if (fileQuestionShownRef.current) fileToastQueueRef.current.push(next);
@@ -1204,7 +1217,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         // it so it can show the placeholder / clear the stale URL.
         void onOpenById?.(initialSessionId, { initialRestore: true });
         onInitialRestoreDone?.();
-        if (initialSessionLinked) showToast(t("sidebar.sessionNotFound"));
+        if (initialSessionLinked) showToast(t("sidebar.sessionNotFound"), [], { tone: "error" });
       }
       const projects = getRecentProjects(allSessions);
       if (projects.length > 0) setSelectedCwd(projects[0].root);
@@ -1582,7 +1595,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   useEffect(() => {
     if (uiWriteFailures === shownUiWriteFailuresRef.current) return;
     shownUiWriteFailuresRef.current = uiWriteFailures;
-    showToast(t("sidebar.uiStateFailed", { error: uiStateError ?? "" }));
+    showToast(t("sidebar.toastSaveFailed"), [], { detail: uiStateError ?? "", tone: "error" });
   }, [uiWriteFailures, uiStateError, showToast, t]);
 
   // A drop, or Move up/down: the project goes next to another of its band.
@@ -1780,8 +1793,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       });
     }
     const message = archivable.length === 1
-      ? t("sidebar.archivedToast", { title: shortTitle(sessionRowTitle(archivable[0].root), TOAST_TITLE_MAX) })
+      ? t("sidebar.toastArchived")
       : t("sidebar.archivedManyToast", { count: archivable.length });
+    const detail = archivable.length === 1
+      ? sessionRowTitle(archivable[0].root)
+      : previewTitles(archivable.map((family) => sessionRowTitle(family.root)));
     showToast(message, [
       {
         id: "undo",
@@ -1796,8 +1812,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         },
       },
       { id: "view", label: t("sidebar.viewArchive"), onClick: () => openArchiveView() },
-    ]);
-  }, [applyUiState, focusAfterCommit, familyRowButton, openArchiveView, restoreUnread, showToast, snapshotUiState, t, unreadMarks, unreadSessionIds]);
+    ], { detail, tone: "success" });
+  }, [applyUiState, focusAfterCommit, familyRowButton, openArchiveView, previewTitles, restoreUnread, showToast, snapshotUiState, t, unreadMarks, unreadSessionIds]);
 
   // The row's archive button. A running family would come straight back, so
   // it is not archived (the row offers no button for it either).
@@ -1816,8 +1832,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       void applyUiState({ action: "set", ids: part, archived: false });
     }
     const message = families.length === 1
-      ? t("sidebar.restoredToast", { title: shortTitle(sessionRowTitle(families[0].root), TOAST_TITLE_MAX) })
+      ? t("sidebar.toastRestored")
       : t("sidebar.restoredManyToast", { count: families.length });
+    const detail = families.length === 1
+      ? sessionRowTitle(families[0].root)
+      : previewTitles(families.map((family) => sessionRowTitle(family.root)));
     showToast(message, [
       {
         id: "undo",
@@ -1830,8 +1849,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           focusAfterCommit(() => familyRowButton(families[0].root.id));
         },
       },
-    ]);
-  }, [applyUiState, familyRowButton, focusAfterCommit, showToast, snapshotUiState, t]);
+    ], { detail, tone: "success" });
+  }, [applyUiState, familyRowButton, focusAfterCommit, previewTitles, showToast, snapshotUiState, t]);
 
   const restoreFamily = useCallback((family: SessionFamily) => restoreFamilies([family]), [restoreFamilies]);
 
@@ -2026,18 +2045,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       const data = await res.json().catch(() => ({})) as { session?: SessionInfo; code?: string; error?: string };
       if (!res.ok || !data.session) {
         const { key, params } = forkFailureMessage(data.code, data.error ?? `HTTP ${res.status}`);
-        showToast(t(key, params));
+        showToast(t("sidebar.toastForkFailed"), [], { detail: t(key, params), tone: "error" });
         // Deleted elsewhere (the pi CLI, another window): its row goes.
         if (data.code === "not_found") void loadSessions();
         return;
       }
       const forked = data.session;
       // The copy's name ends in the suffix that tells it from its source: the
-      // toast's ellipsis cuts the name before it, never the suffix. A copy
-      // left unnamed (its source had no title) is cut as other toasts are.
+      // detail line's ellipsis cuts the name before it, never the suffix. A
+      // copy left unnamed (its source had no title) shows just the suffix.
       const title = sessionRowTitle(forked);
-      const { head: message, tail } = splitBeforeForkSuffix(t("sidebar.forkedToast", { title }), title)
-        ?? { head: t("sidebar.forkedToast", { title: shortTitle(title, TOAST_TITLE_MAX) }), tail: undefined };
+      const suffixSplit = splitForkSuffix(title);
       if (selectedSessionIdRef.current !== selectedAtClick) {
         // Another session was opened meanwhile: the user stays there. The
         // copy waits in its group, unread (so it shows beyond the group's
@@ -2046,13 +2064,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         const forkMarkedAt = serverClockRef.current!.toServer();
         setUnreadMarks((prev) => new Map(prev).set(forked.id, forkMarkedAt));
         void loadSessions();
-        showToast(message, [{ id: "open", label: t("sidebar.open"), onClick: () => openForkedRef.current(forked, null) }], tail);
+        showToast(t("sidebar.toastForked"), [{ id: "open", label: t("sidebar.open"), onClick: () => openForkedRef.current(forked, null) }], {
+          detail: suffixSplit?.base ?? title,
+          tail: suffixSplit?.suffix,
+          tone: "success",
+        });
         return;
       }
       openForkedRef.current(forked, row.key);
-      showToast(message, [], tail);
+      showToast(t("sidebar.toastForked"), [], { detail: suffixSplit?.base ?? title, tail: suffixSplit?.suffix, tone: "success" });
     } catch (error) {
-      showToast(t("sidebar.forkFailed", { error: errorMessage(error) }));
+      showToast(t("sidebar.toastForkFailed"), [], { detail: errorMessage(error), tone: "error" });
     } finally {
       forkingIdsRef.current.delete(source.id);
     }
@@ -2176,7 +2198,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     setMenu(null);
     if (ids.length === 0 || deletingRunsRef.current.has(runKey)) return;
     deletingRunsRef.current.add(runKey);
-    showToast(t("sidebar.deletingSessions"));
+    showToast(t("sidebar.deletingSessions"), [], { tone: "info" });
     try {
       const outcome = await deleteProjectSessions(ids, fetch);
       for (const id of outcome.deleted) {
@@ -2187,13 +2209,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       // current or pinned): focus that fell to the page with it moves on.
       void loadSessions().then(() => focusAfterCommit(focusTarget));
       if (outcome.error !== null) {
-        showToast(t("sidebar.deleteFailed", { error: outcome.error }));
+        showToast(t("sidebar.toastDeleteFailed"), [], { detail: outcome.error, tone: "error" });
         return;
       }
       const count = outcome.deletedRoots.length;
       const parts = [count === 1 ? t("sidebar.deletedOneToast") : t("sidebar.deletedManyToast", { count })];
       if (outcome.running.length > 0) parts.push(t("sidebar.keptRunningToast", { count: outcome.running.length }));
-      showToast(parts.join(" · "));
+      showToast(parts[0], [], { ...(parts.length > 1 ? { detail: parts[1] } : {}), tone: "success" });
     } finally {
       deletingRunsRef.current.delete(runKey);
     }
@@ -2496,7 +2518,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       openInFiles: () => openProjectInFiles(project),
       openInFileManager: () => {
         void openInFileManager({ cwd: project.root }).then((error) => {
-          if (error) showToast(error);
+          if (error) showToast(error, [], { tone: "error" });
         });
       },
       move: (anchorKey, position) => moveProject(project.key, anchorKey, position),

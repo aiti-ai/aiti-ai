@@ -105,6 +105,8 @@ interface Props {
 export interface FileExplorerToast {
   message: string;
   actions?: { id: string; label: string; onClick: () => void }[];
+  /** Success / error: picks the toast's icon and status color (default: a plain notice). */
+  tone?: "success" | "error";
   /** Stays until dismissed (failed uploads). */
   sticky?: boolean;
   /** Waits for an answer (an upload conflict's Replace or Skip): stays, and later notices wait behind it. */
@@ -1486,7 +1488,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       setUploadProgress(100);
       applyUploadResult(data, directory, notes);
     } catch (uploadFailure) {
-      notify({ message: errorMessage(uploadFailure) });
+      notify({ message: errorMessage(uploadFailure), tone: "error" });
     } finally {
       setUploadPhase("idle");
     }
@@ -1554,7 +1556,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
       await performUpload(items, "error", directory, notes);
     } catch (uploadFailure) {
-      notify({ message: errorMessage(uploadFailure) });
+      notify({ message: errorMessage(uploadFailure), tone: "error" });
     } finally {
       setUploadPhase("idle");
     }
@@ -1649,7 +1651,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         }],
       });
     } catch (failure) {
-      notify({ message: errorMessage(failure) });
+      notify({ message: errorMessage(failure), tone: "error" });
     }
   }, [cwd, notify, onEntryMoved, remapExpanded, t]);
   const performMoveRef = useRef(performMove);
@@ -1675,7 +1677,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           if (directory !== cwd) handleToggleExpanded(directory, true);
           setTreeRefreshKey((key) => key + 1);
         })
-        .catch((failure) => notify({ message: errorMessage(failure) }));
+        .catch((failure) => notify({ message: errorMessage(failure), tone: "error" }));
     },
     draggingPath,
     startDrag: (path) => { setMenu(null); setDraggingPath(path); },
@@ -1703,9 +1705,9 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       .then(() => {
         onEntryDeleted?.(node.fullPath);
         setTreeRefreshKey((key) => key + 1);
-        notify({ message: t("files.deletedEntry", { name: node.name }) });
+        notify({ message: t("files.deletedEntry", { name: node.name }), tone: "success" });
       })
-      .catch((failure) => notify({ message: errorMessage(failure) }));
+      .catch((failure) => notify({ message: errorMessage(failure), tone: "error" }));
   }, [notify, onEntryDeleted, t]);
 
   const menuItems = useMemo<SidebarMenuItem[] | undefined>(() => {
@@ -1718,8 +1720,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       onAtMention,
       onCopyPath: (fullPath) => {
         void copyText(fullPath).then(
-          () => notify({ message: t("files.copiedPath") }),
-          (failure) => notify({ message: errorMessage(failure) }),
+          () => notify({ message: t("files.copiedPath"), tone: "success" }),
+          (failure) => notify({ message: errorMessage(failure), tone: "error" }),
         );
       },
       onDownload: (target) => {

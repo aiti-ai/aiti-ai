@@ -2565,7 +2565,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         // Next.js dev surfaces console.error as an error overlay, but a failed open is a
         // normal, recoverable condition (e.g. ?session= pointing at an archived/deleted
         // session after a reload) — a toast is enough, no error-level noise.
-        piWebToastService.show(translate("sidebar.sessionNotFound"));
+        piWebToastService.show(translate("sidebar.sessionNotFound"), { tone: "error" });
         return false;
       }
     }

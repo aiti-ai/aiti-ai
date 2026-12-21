@@ -1418,9 +1418,12 @@
   padding-block: 4px;
 }
 
+.sidebar-files-toast-region .sidebar-toast-body {
+  flex: 1 1 120px;
+}
+
 .sidebar-files-toast-region .sidebar-toast-message {
   display: -webkit-box;
-  flex: 1 1 120px;
   padding: 4px 0;
   overflow-wrap: anywhere;
   white-space: normal;

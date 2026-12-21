@@ -142,15 +142,16 @@ export async function reopenDetached(sessionId: string): Promise<void> {
     if (r.status === 404 && !d?.error) throw new Error(t("sm.detachUnsupported") ?? "此 pi-web 版本未提供跨重启托管（需升级/重新构建宿主）");
     if (!r.ok) throw new Error(d?.reason || d?.error || `HTTP ${r.status}`);
     if (d?.already) {
-      showToast(t("sm.detachAlready") ?? "该会话已在运行：启动方式只能在启动时定型，请先结束它再重试。");
+      showToast(t("sm.detachAlready") ?? "该会话已在运行：启动方式只能在启动时定型，请先结束它再重试。", { tone: "info" });
       return;
     }
     showToast(
       `${t("sm.detachDone") ?? "已启动（agent 将跨重启存活）"}${d?.runner ? ` · ${d.runner}` : ""}`,
+      { tone: "success" },
     );
     void refreshSessions({ force: true }); // detach/inprocess done → bypass throttle
   } catch (e) {
-    showToast(`${t("sm.detachFailed") ?? "跨重启启动失败"}：${e instanceof Error ? e.message : String(e)}`);
+    showToast(`${t("sm.detachFailed") ?? "跨重启启动失败"}：${e instanceof Error ? e.message : String(e)}`, { tone: "error" });
   }
 }
 
@@ -170,13 +171,13 @@ export async function startInProcess(sessionId: string): Promise<void> {
     if (r.status === 404 && !d?.error) throw new Error(t("sm.inprocessUnsupported") ?? "此 pi-web 版本未提供进程内启动（需升级/重新构建宿主）");
     if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`);
     if (d?.already) {
-      showToast(t("sm.inprocessAlready") ?? "该会话已在运行。");
+      showToast(t("sm.inprocessAlready") ?? "该会话已在运行。", { tone: "info" });
       return;
     }
-    showToast(t("sm.inprocessDone") ?? "已以进程内方式启动（常规模式，不再跨重启）");
+    showToast(t("sm.inprocessDone") ?? "已以进程内方式启动（常规模式，不再跨重启）", { tone: "success" });
     void refreshSessions({ force: true }); // detach/inprocess done → bypass throttle
   } catch (e) {
-    showToast(`${t("sm.inprocessFailed") ?? "进程内启动失败"}：${e instanceof Error ? e.message : String(e)}`);
+    showToast(`${t("sm.inprocessFailed") ?? "进程内启动失败"}：${e instanceof Error ? e.message : String(e)}`, { tone: "error" });
   }
 }
 
@@ -206,16 +207,16 @@ export async function runAutoNameSession(sess: any) {
     if (isTuiOwnedAutoNameError(res.ok, d)) {
       // The terminal owns the file but its bridge could not be reached: degrade to a
       // manual rename with the same explanation.
-      showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
+      showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。", { tone: "info" });
       return;
     }
-    if (!res.ok || !d.title) showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`, 6000);
+    if (!res.ok || !d.title) showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`, { ms: 6000, tone: "error" });
     else {
       applySessionNameLocal(sess.id, d.title); // 就地更新 store（同重命名，不等列表刷新）
       void refreshSessions(); // 后台对齐
     }
   } catch (e) {
-    showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${e instanceof Error ? e.message : String(e)}`, 6000);
+    showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${e instanceof Error ? e.message : String(e)}`, { ms: 6000, tone: "error" });
   } finally { autoNameBusy.delete(sess.id); }
 }
 
@@ -277,17 +278,17 @@ export async function forkSession(sess: any, onForked?: (session: any) => void):
     });
     const data = await res.json().catch(() => ({})) as { session?: any; code?: string; error?: string };
     if (!res.ok || !data.session) {
-      showToast(forkFailureText(data.code, data.error ?? `HTTP ${res.status}`), 6000);
+      showToast(forkFailureText(data.code, data.error ?? `HTTP ${res.status}`), { ms: 6000, tone: "error" });
       // Deleted elsewhere (the pi CLI, another window): its row goes.
       if (data.code === "not_found") void refreshSessions({ force: true });
       return;
     }
     const forked = data.session;
-    showToast(t("sm.forkedToast", { title: sessionTitle(forked) }) ?? `Forked: ${sessionTitle(forked)}`);
+    showToast(t("sm.forkedToastTitle") ?? "Forked", { detail: sessionTitle(forked), tone: "success" });
     void refreshSessions({ force: true }); // the route invalidated the list: bypass the throttle
     onForked?.(forked);
   } catch (e) {
-    showToast(forkFailureText(undefined, e instanceof Error ? e.message : String(e)), 6000);
+    showToast(forkFailureText(undefined, e instanceof Error ? e.message : String(e)), { ms: 6000, tone: "error" });
   } finally {
     forkBusy.delete(id);
   }

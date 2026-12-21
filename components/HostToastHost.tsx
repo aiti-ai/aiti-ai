@@ -1,45 +1,126 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { getToasts, subscribeToasts, dismissToast } from "@/lib/pi-web-toast-store";
+import { useSyncExternalStore, useState } from "react";
+import { getToasts, subscribeToasts, dismissToast, pauseToast, resumeToast, type HostToastItem, type HostToastTone } from "@/lib/pi-web-toast-store";
 import { useI18n } from "@/hooks/useI18n";
 
 /**
  * Host-level toast rendering (top-right queue, non-modal, auto-dismiss).
- * Consumers = the host itself (e.g. when the bridge is busy and cannot auto-name) plus messages
- * shown by extensions via the `pi-web.toast` service.
- * Supports multiple concurrent toasts (each timed independently); each can be dismissed manually
- * with the ✕ button; styled consistently with chat.clearedToast.
+ * Consumers = the host itself plus messages shown by extensions via the
+ * `pi-web.toast` service. Two layouts:
+ *   - plain text (legacy): one line with a generic ℹ glyph — what simple
+ *     `show(text, { ms })` callers have always got;
+ *   - structured (`detail`/`note`/`tone` set): a tone icon, the status line,
+ *     the session name on its own line, an optional muted note, and a
+ *     countdown bar along the bottom. Hovering or focusing a toast pauses
+ *     its countdown (store-side) and freezes the bar with it.
+ * Supports multiple concurrent toasts (each timed independently); each can
+ * be dismissed manually with the ✕ button.
  */
+
+/** The pill is always dark, so tone colors are fixed rather than theme vars. */
+const TONE_COLOR: Record<HostToastTone, string> = {
+  success: "#4ade80",
+  error: "#f87171",
+  info: "#93c5fd",
+};
+
+function ToneIcon({ tone }: { tone: HostToastTone }) {
+  const color = TONE_COLOR[tone];
+  if (tone === "success") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
+        <circle cx="8" cy="8" r="7" fill="none" stroke={color} strokeWidth="1.4" />
+        <path d="M4.8 8.2l2.2 2.2 4.2-4.6" fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (tone === "error") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
+        <circle cx="8" cy="8" r="7" fill="none" stroke={color} strokeWidth="1.4" />
+        <path d="M8 4.4v4.4" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="8" cy="11.4" r="0.9" fill={color} />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
+      <circle cx="8" cy="8" r="7" fill="none" stroke={color} strokeWidth="1.4" />
+      <path d="M8 7.2v4" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="8" cy="4.6" r="0.9" fill={color} />
+    </svg>
+  );
+}
+
+function HostToastCard({ toast, closeLabel }: { toast: HostToastItem; closeLabel: string }) {
+  // Hover/focus pauses the store's countdown and freezes the bar where it
+  // stands; resuming restarts the timer in full, so the bar remounts (its
+  // `resumes` key) and animates from full again — the two stay in sync.
+  const [paused, setPaused] = useState(false);
+  const [resumes, setResumes] = useState(0);
+  const pause = () => { setPaused(true); pauseToast(toast.id); };
+  const resume = () => { setPaused(false); setResumes((n) => n + 1); resumeToast(toast.id); };
+
+  if (!toast.structured) {
+    return (
+      <div className="host-toast" role="status">
+        <span className="host-toast-glyph" aria-hidden="true">ℹ</span>
+        <span className="host-toast-body">{toast.text}</span>
+        <button
+          type="button"
+          aria-label={closeLabel}
+          title={closeLabel}
+          className="host-toast-close"
+          onClick={() => dismissToast(toast.id)}
+        >✕</button>
+      </div>
+    );
+  }
+
+  const tone: HostToastTone = toast.tone ?? "info";
+  return (
+    <div
+      className="host-toast host-toast-structured"
+      role="status"
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") pause(); }}
+      onPointerLeave={resume}
+      onFocus={pause}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) resume(); }}
+    >
+      <span className="host-toast-icon" style={{ color: TONE_COLOR[tone] }}><ToneIcon tone={tone} /></span>
+      <span className="host-toast-body">
+        <span className="host-toast-message" dir="auto" style={{ color: tone === "info" ? undefined : TONE_COLOR[tone] }}>{toast.text}</span>
+        {toast.detail !== undefined && <span className="host-toast-detail" dir="auto" title={toast.detail}>{toast.detail}</span>}
+        {toast.note !== undefined && <span className="host-toast-note" dir="auto">{toast.note}</span>}
+      </span>
+      <button
+        type="button"
+        aria-label={closeLabel}
+        title={closeLabel}
+        className="host-toast-close"
+        onClick={() => dismissToast(toast.id)}
+      >✕</button>
+      {toast.ms > 0 && (
+        <span
+          key={resumes}
+          className={`host-toast-progress${paused ? " is-paused" : ""}`}
+          style={{ animationDuration: `${toast.ms}ms`, color: TONE_COLOR[tone] }}
+          aria-hidden="true"
+        />
+      )}
+    </div>
+  );
+}
+
 export function HostToastHost() {
   const toasts = useSyncExternalStore(subscribeToasts, getToasts, getToasts);
   const { t } = useI18n();
   if (toasts.length === 0) return null;
   return (
-    <div style={{ position: "fixed", top: 14, right: 14, zIndex: 120, display: "flex", flexDirection: "column", gap: 8 }}>
+    <div className="host-toast-stack">
       {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          role="status"
-          style={{
-            display: "flex", alignItems: "center", gap: 8,
-            maxWidth: "min(420px, calc(100vw - 28px))",
-            background: "rgba(24,24,27,0.95)", border: "1px solid rgba(255,255,255,0.14)",
-            borderRadius: 10, boxShadow: "0 10px 32px rgba(0,0,0,0.4)",
-            padding: "9px 12px", fontSize: 12, color: "rgba(255,255,255,0.95)",
-            lineHeight: 1.45,
-          }}
-        >
-          <span style={{ fontSize: 13, flexShrink: 0 }}>ℹ️</span>
-          <span style={{ minWidth: 0 }}>{toast.text}</span>
-          <button
-            type="button"
-            aria-label={t("common.close")}
-            title={t("common.close")}
-            onClick={() => dismissToast(toast.id)}
-            style={{ background: "none", border: "none", color: "rgba(255,255,255,0.6)", cursor: "pointer", fontSize: 13, lineHeight: 1, padding: "2px 4px", flexShrink: 0 }}
-          >✕</button>
-        </div>
+        <HostToastCard key={toast.id} toast={toast} closeLabel={t("common.close")} />
       ))}
     </div>
   );

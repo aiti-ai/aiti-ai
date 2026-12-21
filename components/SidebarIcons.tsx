@@ -177,6 +177,17 @@ export function CheckIcon(props: SidebarIconProps) {
   return <SidebarIcon {...props}><path d="M20 6 9 17l-5-5" /></SidebarIcon>;
 }
 
+/** Alert: an exclamation mark in a circle — a toast that failed (a refused save/fork/delete). */
+export function AlertIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.2v5.3" />
+      <circle cx="12" cy="16.4" r="1" fill="currentColor" stroke="none" />
+    </SidebarIcon>
+  );
+}
+
 export function CloseIcon(props: SidebarIconProps) {
   return <SidebarIcon {...props}><path d="M18 6 6 18M6 6l12 12" /></SidebarIcon>;
 }

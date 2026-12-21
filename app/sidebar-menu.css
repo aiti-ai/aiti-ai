@@ -566,11 +566,12 @@ html[data-keyboard-open] .sidebar-sheet {
 }
 
 .sidebar-toast {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
-  height: 36px;
-  padding: 0 4px 0 12px;
+  gap: 7px;
+  min-height: 36px;
+  padding: 5px 6px 7px 10px;
   box-sizing: border-box;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -579,7 +580,61 @@ html[data-keyboard-open] .sidebar-sheet {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   font-size: 12px;
   pointer-events: auto;
+  overflow: hidden;
   animation: sidebar-toast-in 0.16s ease-out;
+}
+
+/* The tone icon column; the status line takes the same color (a green check
+   for a done deal, a red alert for a refused one). */
+.sidebar-toast-tone {
+  display: flex;
+  flex: none;
+}
+.sidebar-toast.is-success {
+  color: var(--ok, #16a34a);
+}
+.sidebar-toast.is-error {
+  color: var(--danger, #b71c1c);
+}
+.sidebar-toast.is-info .sidebar-toast-tone {
+  color: var(--text-dim);
+}
+
+/* The status line, then the session name on its own. */
+.sidebar-toast-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sidebar-toast-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* The second line: the session name (cut with an ellipsis) and a tail that
+   never shrinks (a fork's suffix, with its leading space). */
+.sidebar-toast-detail {
+  display: flex;
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.sidebar-toast-detail-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-toast-detail-tail {
+  flex: none;
+  white-space: pre;
 }
 
 @keyframes sidebar-toast-in {
@@ -618,9 +673,14 @@ html[data-keyboard-open] .sidebar-sheet {
   white-space: pre;
 }
 
-/* No box of its own unless a toast wraps (the files' toast, sidebar.css). */
+/* The action group: to the right of the body, centered against it; a files
+   toast's wrapped message lets it drop below as a group. */
 .sidebar-toast-buttons {
-  display: contents;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 
 .sidebar-toast-action {
@@ -684,7 +744,7 @@ html[data-keyboard-open] .sidebar-sheet {
   }
 
   .sidebar-toast {
-    height: 44px;
+    min-height: 44px;
   }
 
   .sidebar-toast-action {
@@ -704,6 +764,40 @@ html[data-keyboard-open] .sidebar-sheet {
   .sidebar-sheet-backdrop,
   .sidebar-toast {
     animation: none;
+  }
+
+  /* No shrinking bar either: the fixed timer still dismisses the toast. */
+  .sidebar-toast-progress {
+    display: none;
+  }
+}
+
+/* The countdown bar along the card's bottom edge; hovering freezes it (the
+   renderer toggles `is-paused` in step with the paused timer), resuming
+   remounts it so the animation restarts with the restarted timer. */
+.sidebar-toast-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.35;
+  transform-origin: left;
+  animation: sidebar-toast-countdown linear forwards;
+}
+
+.sidebar-toast-progress.is-paused {
+  animation-play-state: paused;
+}
+
+@keyframes sidebar-toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+
+  to {
+    transform: scaleX(0);
   }
 }
 

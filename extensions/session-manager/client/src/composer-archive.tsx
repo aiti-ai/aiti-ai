@@ -88,7 +88,7 @@ export function ComposerArchiveButton(props: SlotProps) {
     const r = await hideExtSession(rowId, true);
     if (!r.ok) {
       rollback();
-      showToast(r.error ? `${t("sm.archiveFailed")}：${r.error}` : t("sm.archiveFailed"));
+      showToast(r.error ? `${t("sm.archiveFailed")}：${r.error}` : t("sm.archiveFailed"), { tone: "error" });
       return;
     }
     resetViewIfArchived(bare, typeof liveRow?.cwd === "string" ? liveRow.cwd : props.cwd ?? undefined);
@@ -100,8 +100,8 @@ export function ComposerArchiveButton(props: SlotProps) {
       setBusy(true);
       try {
         const r = await cancelPending(bare);
-        if (r === "ok") showToast(t("sm.pendingCancelledUser"));
-        else if (r === "error") showToast(t("sm.archiveFailed"));
+        if (r === "ok") showToast(t("sm.pendingCancelledUser"), { tone: "info" });
+        else if (r === "error") showToast(t("sm.archiveFailed"), { tone: "error" });
         // "gone": archived/cancelled elsewhere → the store already dropped it, stay quiet.
       } finally { setBusy(false); }
       return;

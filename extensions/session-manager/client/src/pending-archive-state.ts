@@ -10,7 +10,7 @@
  * closed the page still sees "session archived" the next time the app opens.
  */
 import { apiUrl, getExtService, t, useEffect, useState } from "./host-shim";
-import { showToast } from "./toast";
+import { showToast, type ToastTone } from "./toast";
 import { refreshListChannels } from "./store";
 
 const API = "/api/extensions/session-manager/pending-archive";
@@ -128,7 +128,10 @@ export function resetViewIfArchived(sessionId: string, cwd?: string): void {
   } catch { /* old host without the ui callbacks: the list refresh below is the fallback */ }
 }
 
-/** Cancel-reason → i18n toast (shared by live events and the arm response). */
+/** Cancel-reason → i18n toast (shared by live events and the arm response):
+ *  the status line carries the reason, the session name drops to its own line.
+ *  A user/expired cancel is a plain notice; the rest mean the archive did not
+ *  happen and deserve the alert icon. */
 export function toastCancelReason(reason: string | undefined, title: string): void {
   const key = reason === "failed" ? "sm.pendingCancelFailed"
     : reason === "aborted" ? "sm.pendingCancelAborted"
@@ -137,15 +140,17 @@ export function toastCancelReason(reason: string | undefined, title: string): vo
     : reason === "unindexed" ? "sm.pendingCancelUnindexed"
     : reason === "user" ? "sm.pendingCancelledUser"
     : "sm.pendingCancelInterrupted";
-  showToast(key === "sm.pendingCancelledUser" ? t(key) : t(key, { title }));
+  showToast(t(key), { detail: title, tone: reason === "user" || reason === "expired" ? "info" : "error" });
 }
 
 function toastForEvent(event: PendingEvent): void {
   const title = event.title || event.sessionId.slice(0, 8);
   if (event.kind === "archived") {
-    showToast(event.skipped
-      ? t("sm.pendingArchivedSkipped", { title, count: event.skipped })
-      : t("sm.pendingArchived", { title }));
+    showToast(t("sm.pendingArchivedTitle"), {
+      detail: title,
+      ...(event.skipped ? { note: t("sm.pendingArchivedSkippedNote", { count: event.skipped }) } : {}),
+      tone: "success",
+    });
     refreshListChannels({ force: true });
     resetViewIfArchived(event.sessionId, event.cwd);
     return;

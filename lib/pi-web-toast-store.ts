@@ -1,5 +1,5 @@
 /**
- * Page-level unified toast service (pi-web.toast, 2026-09-13).
+ * Page-level unified toast service (pi-web.toast, 2026-09-13; structured tones 2026-12-22).
  *
  * Background: extensions used to build their own toasts (per-component state + setTimeout);
  * the host had no unified channel. This service lets the host (AppShell) own the top-right
@@ -8,9 +8,15 @@
  * `pi-web.session`.
  *
  * Semantics:
- *   - show(text, { ms }): enqueue one toast, auto-dismiss after 3s by default, returns an id;
+ *   - show(text, { ms, detail?, note?, tone? }): enqueue one toast, returns an id;
+ *   - a plain-text toast (no detail/note/tone) auto-dismisses after 3s — the legacy default,
+ *     kept so existing callers keep their timing;
+ *   - a structured toast (any of detail/note/tone) renders two or three lines with a tone
+ *     icon and a visible countdown bar, and stays longer: 15s, or 20s for errors;
+ *   - an explicit `ms` always wins; 0 means no auto-dismiss (close manually via ✕);
  *   - the queue supports multiple concurrent toasts (each with its own timer); the renderer
- *     can dismiss each individually via its ✕;
+ *     can dismiss each individually via its ✕ and pause its countdown while hovered/focused
+ *     (pause/resume below);
  *   - rendering and subscription belong to the host component HostToastHost (mounted by
  *     AppShell) — extensions only call show and never render.
  *
@@ -19,15 +25,28 @@
  * the effect phase).
  */
 
+export type HostToastTone = "success" | "error" | "info";
+
 export interface HostToastOptions {
-  /** Auto-dismiss delay in ms, default 3000. 0 means no auto-dismiss (close manually via ✕). */
+  /** Auto-dismiss delay in ms. 0 means no auto-dismiss (close manually via ✕). */
   ms?: number;
+  /** Second line: the session name (or the error's cause), ellipsized when too long. */
+  detail?: string;
+  /** Optional third line: a muted aside (a grace-period note, skipped-children count), wraps to two lines. */
+  note?: string;
+  /** Success / error / plain notice: picks the icon and the status color. */
+  tone?: HostToastTone;
 }
 
 export interface HostToastItem {
   id: number;
   text: string;
   ms: number;
+  detail?: string;
+  note?: string;
+  tone?: HostToastTone;
+  /** True when detail/note/tone turned this toast into the structured (multi-line) layout. */
+  structured?: boolean;
 }
 
 export interface HostToastService {
@@ -35,9 +54,25 @@ export interface HostToastService {
   show(text: string, opts?: HostToastOptions): number;
   /** Remove the given toast immediately (used by the renderer's ✕ button). */
   dismiss(id: number): void;
+  /** Stop the given toast's countdown (renderer: pointer entered / focus moved in). */
+  pause(id: number): void;
+  /** Resume the given toast's countdown from where it paused. */
+  resume(id: number): void;
+}
+
+/** Legacy plain-text toasts keep the old default; structured ones stay long enough to read. */
+const PLAIN_DEFAULT_MS = 3000;
+const STRUCTURED_DEFAULT_MS = 15_000;
+const STRUCTURED_ERROR_MS = 20_000;
+
+interface ToastTimer {
+  /** Epoch ms when the toast will fire (moving while running, fixed while paused). */
+  deadline: number;
+  timeout: ReturnType<typeof setTimeout> | null;
 }
 
 let toasts: HostToastItem[] = [];
+const timers = new Map<number, ToastTimer>();
 let nextId = 1;
 const listeners = new Set<() => void>();
 
@@ -58,24 +93,65 @@ export function subscribeToasts(cb: () => void): () => void {
   return () => { listeners.delete(cb); };
 }
 
+function clearTimer(id: number): void {
+  const timer = timers.get(id);
+  if (timer?.timeout) clearTimeout(timer.timeout);
+  timers.delete(id);
+}
+
 /** Remove the given toast (harmless when it does not exist). */
 export function dismissToast(id: number): void {
   if (!toasts.some((t) => t.id === id)) return;
+  clearTimer(id);
   toasts = toasts.filter((t) => t.id !== id);
   emit();
+}
+
+function startTimer(id: number, ms: number): void {
+  if (ms <= 0) return;
+  const timer: ToastTimer = { deadline: Date.now() + ms, timeout: null };
+  timers.set(id, timer);
+  timer.timeout = setTimeout(() => dismissToast(id), ms);
+}
+
+/** Stop the given toast's countdown; a later `resume` restarts it in full
+ *  (the same semantics as the sidebar's toast: hovering repeatedly keeps it
+ *  around, and its countdown bar restarts visibly with the timer). */
+export function pauseToast(id: number): void {
+  const timer = timers.get(id);
+  if (!timer || timer.timeout === null) return;
+  clearTimeout(timer.timeout);
+  timer.timeout = null;
+}
+
+/** Restart the given toast's countdown from its full duration. */
+export function resumeToast(id: number): void {
+  const timer = timers.get(id);
+  if (!timer || timer.timeout !== null) return;
+  const ms = toasts.find((t) => t.id === id)?.ms ?? 0;
+  if (ms <= 0) return;
+  timer.deadline = Date.now() + ms;
+  timer.timeout = setTimeout(() => dismissToast(id), ms);
 }
 
 /** ctx service implementation (registered by AppShell under the key `pi-web.toast`). */
 export const piWebToastService: HostToastService = {
   show(text, opts) {
-    const ms = opts?.ms ?? 3000;
+    const structured = opts?.detail !== undefined || opts?.note !== undefined || opts?.tone !== undefined;
+    const ms = opts?.ms ?? (structured ? (opts?.tone === "error" ? STRUCTURED_ERROR_MS : STRUCTURED_DEFAULT_MS) : PLAIN_DEFAULT_MS);
     const id = nextId++;
-    toasts = [...toasts, { id, text, ms }];
+    toasts = [...toasts, {
+      id, text, ms,
+      ...(opts?.detail !== undefined ? { detail: opts.detail } : {}),
+      ...(opts?.note !== undefined ? { note: opts.note } : {}),
+      ...(opts?.tone !== undefined ? { tone: opts.tone } : {}),
+      ...(structured ? { structured: true } : {}),
+    }];
     emit();
-    if (ms > 0) {
-      setTimeout(() => dismissToast(id), ms);
-    }
+    startTimer(id, ms);
     return id;
   },
   dismiss: dismissToast,
+  pause: pauseToast,
+  resume: resumeToast,
 };

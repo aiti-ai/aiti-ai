@@ -285,7 +285,7 @@ export function ArchiveMenuHost() {
           rollback();
           rollbacks.delete(id);
         }
-        if (skipped.size) showToast(t("sm.archiveSkipped", { count: skipped.size }));
+        if (skipped.size) showToast(t("sm.archiveSkipped", { count: skipped.size }), { tone: "info" });
         mainSkipped = skipped.has(canonicalId(sessionId));
       }
       closeArchiveMenu();
@@ -325,7 +325,11 @@ export function ArchiveMenuHost() {
         together && childIds.length ? childIds : [],
       );
       if (r.mode !== "pending") { setErr(t("sm.archiveFailed")); return; }
-      showToast(minutes === "3" ? t("sm.pendingArmed") : t("sm.pendingArmedGrace", { minutes }));
+      showToast(t("sm.pendingArmedTitle"), {
+        detail: title,
+        note: t("sm.pendingArmedNote", { minutes }),
+        tone: "success",
+      });
       closeArchiveMenu();
       closeSubMenu();
     } finally { setBusy(false); }
