@@ -62,38 +62,50 @@ test("up/down moves the focus, left/right flips enums", () => {
   assert.ok(text(panel).includes("takeover 下不适用"));
 });
 
-test("editing the address, confirming, then starting from the action row", () => {
+test("a focused text row types inline; Enter starts mid-typing", () => {
   const { panel, outcomes } = setup();
   panel.handleInput("\u001b[B"); // target
-  panel.handleInput("\u001b[B"); // address
-  panel.handleInput("\r");      // enter edit
+  panel.handleInput("\u001b[B"); // address → typing state right away
   panel.handleInput("x");
-  panel.handleInput("\r");      // confirm → action row
-  panel.handleInput("\r");      // start
+  panel.handleInput("\r");      // Enter always starts — no confirm step
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].action, "start");
   assert.equal(outcomes[0].values.address, "http://127.0.0.1:3000x");
 });
 
-test("escape cancels an edit without touching the value", () => {
+test("Enter starts from an enum row without moving anywhere", () => {
+  const { panel, outcomes } = setup();
+  panel.handleInput("\u001b[B"); // target (enum row)
+  panel.handleInput("\r");       // start right there
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].action, "start");
+});
+
+test("typing lands in the focused row; escape cancels the form", () => {
   const { panel, outcomes } = setup();
   panel.handleInput("\u001b[B");
-  panel.handleInput("\u001b[B");
-  panel.handleInput("\r");
-  panel.handleInput("zzz");
+  panel.handleInput("\u001b[B"); // address
+  panel.handleInput("zzz");      // typed inline
+  assert.ok(text(panel).includes("http://127.0.0.1:3000zzz"));
   panel.handleInput("\u001b");
-  assert.ok(text(panel).includes("http://127.0.0.1:3000"));
-  assert.equal(outcomes.length, 0);
+  assert.equal(outcomes[0].action, "cancel");
+});
+
+test("a text row takes s and r as characters; enum rows keep the shortcuts", () => {
+  const textRow = setup();
+  for (let i = 0; i < 7; i++) textRow.panel.handleInput("\u001b[B"); // → extra
+  textRow.panel.handleInput("s");
+  textRow.panel.handleInput("r");
+  assert.equal(textRow.outcomes.length, 0, "no save/reset while typing into a text row");
+  assert.ok(text(textRow.panel).includes("--port 3000sr"), "s/r must land in the extra args");
 });
 
 test("tab completes the address from the provided completions", () => {
   const { panel, outcomes } = setup({ initial: { address: "http://127.0.0.1:30" } });
   panel.handleInput("\u001b[B");
-  panel.handleInput("\u001b[B");
-  panel.handleInput("\r");
-  panel.handleInput("\t");
-  panel.handleInput("\r"); // confirm
-  panel.handleInput("\r"); // start
+  panel.handleInput("\u001b[B"); // address → typing
+  panel.handleInput("\t");      // first candidate
+  panel.handleInput("\r");      // start
   assert.equal(outcomes[0].values.address, "http://127.0.0.1:3000");
 });
 
@@ -123,11 +135,10 @@ test("port cycles through the completion candidates with left/right", () => {
   assert.ok(text(panel).includes("30142"), "port should move to the next candidate");
 });
 
-test("editing a text field lists its candidates under the row", () => {
+test("a focused text row lists its candidates under the row", () => {
   const { panel } = setup({ initial: { address: "http://127.0.0.1:30" } });
   panel.handleInput("\u001b[B"); // target
-  panel.handleInput("\u001b[B"); // address
-  panel.handleInput("\r");      // edit
+  panel.handleInput("\u001b[B"); // address → typing
   const out = text(panel);
   assert.ok(out.includes("http://127.0.0.1:3000"));
   assert.ok(out.includes("http://127.0.0.1:30142"));
@@ -136,12 +147,10 @@ test("editing a text field lists its candidates under the row", () => {
 test("tab cycles through the candidates", () => {
   const { panel, outcomes } = setup({ initial: { address: "http://127.0.0.1:30" } });
   panel.handleInput("\u001b[B");
-  panel.handleInput("\u001b[B");
-  panel.handleInput("\r");
-  panel.handleInput("\t"); // first candidate
-  panel.handleInput("\t"); // second candidate
-  panel.handleInput("\r"); // confirm
-  panel.handleInput("\r"); // start
+  panel.handleInput("\u001b[B"); // address → typing
+  panel.handleInput("\t");      // first candidate
+  panel.handleInput("\t");      // second candidate
+  panel.handleInput("\r");      // start
   assert.equal(outcomes[0].values.address, "http://127.0.0.1:30142");
 });
 

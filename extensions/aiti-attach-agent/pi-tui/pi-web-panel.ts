@@ -53,7 +53,6 @@ export interface SetupPanelOptions {
 const FIELDS = ["mode", "target", "address", "port", "domain", "scheme", "open", "extra"] as const;
 type FieldId = (typeof FIELDS)[number];
 const FIELD_COUNT = FIELDS.length;
-const ACTION_ROW = FIELD_COUNT;
 const LABEL_COL = 11;
 const NARROW = 58;
 const MAX_CANDIDATES = 5;
@@ -88,15 +87,11 @@ const ZH = {
   openYes: "打开",
   openNo: "不打开",
   takeoverTarget: "(takeover 下不适用)",
-  portHint: "←/→ 候选 · Enter 编辑",
+  portHint: "直接输入 · Tab 候选",
   domainHint: "(空 = 不用公网域名)",
   schemeHint: "(仅填域名时生效)",
-  edit: "[编辑]",
-  start: "启动",
   preview: "将执行：",
-  hint: "Enter 启动 · ←/→ 切换 · s 保存默认 · r 重置 · Esc 取消",
-  hintEdit: "Enter 确认 · Esc 取消 · Tab 候选",
-  hintAction: "Enter 启动 · s 保存默认 · r 重置 · Esc 取消",
+  hint: "↑/↓ 选行（文本行直接输入） · ←/→ 切换 · Tab 候选 · Enter 启动 · Esc 取消 · 枚举行：s 保存 / r 重置",
   installLine: (cmd: string) => `未装 pi-web？${cmd} · 连已有实例（含远程）：--base <url> · 文档：https://aiti.pw`,
   addressWarning: (address: string) => `⚠ ${address} 不可达（2 秒超时）`,
   runningTitle: "pi-web 桥 · 运行中",
@@ -137,15 +132,11 @@ const EN: typeof ZH = {
   openYes: "open",
   openNo: "don't open",
   takeoverTarget: "(n/a in takeover)",
-  portHint: "←/→ choices · Enter edit",
+  portHint: "type inline · Tab candidates",
   domainHint: "(empty = no public domain)",
   schemeHint: "(only used with a domain)",
-  edit: "[edit]",
-  start: "Start",
   preview: "Command: ",
-  hint: "Enter start · ←/→ change · s save default · r reset · Esc cancel",
-  hintEdit: "Enter confirm · Esc cancel · Tab candidates",
-  hintAction: "Enter start · s save default · r reset · Esc cancel",
+  hint: "↑/↓ rows (text rows type inline) · ←/→ change · Tab candidates · Enter start · Esc cancel · enum rows: s save / r reset",
   installLine: (cmd: string) => `No pi-web here? ${cmd} · use an existing instance (incl. remote): --base <url> · docs: https://aiti.pw`,
   addressWarning: (address: string) => `⚠ ${address} unreachable (2s timeout)`,
   runningTitle: "pi-web bridge · running",
@@ -173,8 +164,6 @@ function padTo(text: string, width: number): string {
 export class SetupPanel implements Component {
   private values: SetupValues;
   private focus = 0;
-  private editing: CompletionField | null = null;
-  private buffer = "";
   private completionItems: string[] = [];
   private completionIndex = -1;
   private readonly t: typeof ZH;
@@ -194,114 +183,116 @@ export class SetupPanel implements Component {
     this.t = (opts.lang ?? "zh") === "en" ? EN : ZH;
   }
 
-  /** The values as currently shown (an open editor wins over the stored value). */
+  /** The values as currently shown: a focused text row types straight into them. */
   private current(): SetupValues {
-    if (!this.editing) return { ...this.values };
-    return { ...this.values, [this.editing]: this.buffer };
+    return { ...this.values };
+  }
+
+  private get focusedField(): CompletionField {
+    return FIELDS[this.focus] as CompletionField;
+  }
+
+  /** True when the focused row is a text field: keys land in the value as typing. */
+  private get typing(): boolean {
+    return TEXT_FIELDS.has(FIELDS[this.focus]);
   }
 
   /** The panel caches nothing: every render reads the current state. */
   invalidate(): void {}
 
   handleInput(data: string): void {
-    if (this.editing) {
-      this.handleEditorInput(data);
-      return;
-    }
     if (matchesKey(data, Key.escape)) {
       this.finish({ action: "cancel" });
       return;
     }
-    if (matchesKey(data, Key.up) || data === "k") {
-      this.focus = (this.focus + FIELD_COUNT) % (FIELD_COUNT + 1);
+    // A focused text row is typing: k/j/h/l are characters there (domains and flags
+    // contain them). The arrow keys stay navigation on every row.
+    const nav = !this.typing;
+    if (matchesKey(data, Key.up) || (nav && data === "k")) {
+      this.move(-1);
       return;
     }
-    if (matchesKey(data, Key.down) || data === "j") {
-      this.focus = (this.focus + 1) % (FIELD_COUNT + 1);
+    if (matchesKey(data, Key.down) || (nav && data === "j")) {
+      this.move(1);
       return;
     }
-    if (matchesKey(data, Key.left) || data === "h") {
-      this.cycle();
-      return;
-    }
-    if (matchesKey(data, Key.right) || data === "l") {
+    if (matchesKey(data, Key.left) || matchesKey(data, Key.right) || (nav && (data === "h" || data === "l"))) {
       this.cycle();
       return;
     }
     if (matchesKey(data, Key.enter)) {
-      if (this.focus >= ACTION_ROW) {
-        this.finish({ action: "start", values: this.current() });
-        return;
-      }
-      const field = FIELDS[this.focus];
-      if (TEXT_FIELDS.has(field)) {
-        this.editing = field as CompletionField;
-        this.buffer = this.values[field as CompletionField];
-        this.refreshCompletions();
-        return;
-      }
+      // Enter always starts — from any row, mid-typing included. There is no dedicated
+      // start row to move to and no separate confirm step for the text you typed.
       this.finish({ action: "start", values: this.current() });
       return;
     }
-    if (data === "s") {
-      this.finish({ action: "save", values: this.current() });
-      return;
-    }
-    if (data === "r") {
-      this.finish({ action: "reset", values: this.current() });
-    }
-  }
-
-  private handleEditorInput(data: string): void {
-    if (matchesKey(data, Key.escape)) {
-      this.closeEditor();
-      return;
-    }
-    if (matchesKey(data, Key.enter)) {
-      this.values[this.editing!] = this.buffer.trim();
-      this.closeEditor();
-      this.focus = ACTION_ROW;
-      return;
-    }
     if (matchesKey(data, Key.tab)) {
-      if (this.completionItems.length > 0) {
-        this.completionIndex = (this.completionIndex + 1) % this.completionItems.length;
-        this.buffer = this.completionItems[this.completionIndex];
-      }
+      this.cycleCompletions();
       return;
     }
     if (matchesKey(data, Key.backspace)) {
-      this.buffer = this.buffer.slice(0, -1);
-      this.refreshCompletions();
+      if (this.typing) this.setFocusedValue(this.focusedValue.slice(0, -1));
+      return;
+    }
+    // Save/reset are shortcuts on enum rows only: a focused text row must accept
+    // "s" and "r" as characters (domains and flags contain both).
+    if (!this.typing && data === "s") {
+      this.finish({ action: "save", values: this.current() });
+      return;
+    }
+    if (!this.typing && data === "r") {
+      this.finish({ action: "reset", values: this.current() });
       return;
     }
     // Printable input only: keys are matched above, escape sequences and control
-    // bytes never enter the buffer (pasted text keeps its visible characters).
+    // bytes never enter the value (pasted text keeps its visible characters).
     const text = data
       .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
       .replace(/\x1b./g, "")
       .replace(/[\x00-\x1f\x7f]/g, "");
     if (text) {
-      this.buffer += text;
-      this.refreshCompletions();
+      if (this.typing) this.setFocusedValue(this.focusedValue + text);
+      return;
     }
   }
 
-  private closeEditor(): void {
-    this.editing = null;
-    this.buffer = "";
-    this.completionItems = [];
-    this.completionIndex = -1;
+  private move(delta: number): void {
+    this.focus = (this.focus + delta + FIELD_COUNT) % FIELD_COUNT;
+    // Focusing a text row IS typing: its candidates are live from the moment the
+    // cursor lands there (refreshCompletions clears them again on enum rows).
+    this.refreshCompletions();
+  }
+
+  private get focusedValue(): string {
+    return this.values[this.focusedField];
+  }
+
+  private setFocusedValue(value: string): void {
+    this.values[this.focusedField] = value;
+    this.refreshCompletions();
   }
 
   private refreshCompletions(): void {
-    if (!this.editing) {
+    if (!this.typing) {
       this.completionItems = [];
       this.completionIndex = -1;
       return;
     }
-    this.completionItems = (this.opts.completions?.(this.editing, this.buffer) ?? []).slice(0, 8);
+    this.completionItems = (this.opts.completions?.(this.focusedField, this.focusedValue) ?? []).slice(0, 8);
     this.completionIndex = -1;
+  }
+
+  private cycleCompletions(): void {
+    if (!this.typing) return;
+    // The candidate list is captured when the row is focused / typed into and then
+    // cycled as-is: re-filtering after each pick would shrink the list to the chosen
+    // prefix and Tab would stop moving (it would always re-pick the first item).
+    if (this.completionItems.length === 0) {
+      this.completionItems = (this.opts.completions?.(this.focusedField, this.focusedValue) ?? []).slice(0, 8);
+    }
+    if (this.completionItems.length === 0) return;
+    this.completionIndex = (this.completionIndex + 1) % this.completionItems.length;
+    this.values[this.focusedField] = this.completionItems[this.completionIndex];
   }
 
   private cycle(): void {
@@ -320,15 +311,19 @@ export class SetupPanel implements Component {
       case "open":
         this.values.open = !this.values.open;
         break;
-      case "port": {
-        const items = this.opts.completions?.("port", "") ?? [];
+      default: {
+        // ←/→ on a text row walks the FULL candidate list (empty prefix): cycling
+        // from "30141" must reach "3000", not bounce inside a prefix-filtered [30141].
+        // Tab keeps the prefix-filtered list (see cycleCompletions).
+        const text = field as CompletionField;
+        const items = (this.opts.completions?.(text, "") ?? []).slice(0, 8);
         if (items.length === 0) break;
-        const at = items.indexOf(this.values.port);
-        this.values.port = items[(at + 1) % items.length];
+        const at = items.indexOf(this.values[text]);
+        this.values[text] = items[(at + 1) % items.length];
+        this.completionItems = [];
+        this.completionIndex = -1;
         break;
       }
-      default:
-        break; // address / domain / extra are edited with Enter
     }
   }
 
@@ -361,7 +356,7 @@ export class SetupPanel implements Component {
     for (let i = 0; i < FIELD_COUNT; i++) {
       const field = FIELDS[i];
       for (const line of this.fieldLines(field, inner)) push(line, this.focus === i);
-      if (this.editing === field) {
+      if (this.focus === i && TEXT_FIELDS.has(field)) {
         for (const line of this.candidateLines()) push(line);
       }
     }
@@ -374,10 +369,8 @@ export class SetupPanel implements Component {
     }
     blank();
 
-    // Start action row, then the key hints.
-    push((this.focus === ACTION_ROW ? "❯ " : "  ") + this.t.start, this.focus === ACTION_ROW);
-    blank();
-    const hint = this.editing ? this.t.hintEdit : this.focus === ACTION_ROW ? this.t.hintAction : this.t.hint;
+    // Key hints: Enter starts from any row; there is no dedicated start row to move to.
+    const hint = this.t.hint;
     for (const line of wrapTextWithAnsi(hint, inner)) push(this.theme.fg("muted", line));
 
     // Fixed install footer, always the last content line inside the box: how to get a
@@ -439,26 +432,25 @@ export class SetupPanel implements Component {
       case "open":
         return `${acc("◂")} ${this.values.open ? this.t.openYes : this.t.openNo} ${acc("▸")}  ${muted(`${this.t.openYes} · ${this.t.openNo}`)}`;
       case "address": {
-        const editing = this.editing === "address";
-        const shown = editing ? this.buffer + "▏" : this.values.address || muted("(empty)");
+        const focused = this.focus === FIELDS.indexOf("address");
+        const shown = focused ? this.values.address + "▏" : this.values.address || muted("(empty)");
         const probed = (this.opts.probe?.checked?.length ?? 0) > 0;
-        const warn = !editing && this.values.target === "reuse" && this.values.address && probed && this.opts.probe?.reachable !== this.values.address
+        const warn = !focused && this.values.target === "reuse" && this.values.address && probed && this.opts.probe?.reachable !== this.values.address
           ? "\n" + this.theme.fg("warning", this.t.addressWarning(this.values.address))
           : "";
-        return shown + (editing ? "" : "  " + muted(this.t.edit)) + warn;
+        return shown + warn;
       }
       case "port": {
-        const editing = this.editing === "port";
-        return `${acc("◂")} ${editing ? this.buffer + "▏" : this.values.port || DEFAULT_WEB_PORT} ${acc("▸")}  ${muted(this.t.portHint)}`;
+        const focused = this.focus === FIELDS.indexOf("port");
+        return `${acc("◂")} ${focused ? this.values.port + "▏" : this.values.port || DEFAULT_WEB_PORT} ${acc("▸")}  ${muted(this.t.portHint)}`;
       }
       case "domain": {
-        const editing = this.editing === "domain";
-        return (editing ? this.buffer + "▏" : this.values.domain || muted(this.t.domainHint))
-          + (editing ? "" : "  " + muted(this.t.edit));
+        const focused = this.focus === FIELDS.indexOf("domain");
+        return focused ? this.values.domain + "▏" : this.values.domain || muted(this.t.domainHint);
       }
       case "extra": {
-        const editing = this.editing === "extra";
-        return (editing ? this.buffer + "▏" : this.values.extra || muted("(none)")) + (editing ? "" : "  " + muted(this.t.edit));
+        const focused = this.focus === FIELDS.indexOf("extra");
+        return focused ? this.values.extra + "▏" : this.values.extra || muted("(none)");
       }
       default:
         return "";
