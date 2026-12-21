@@ -17,7 +17,7 @@
 const fs = require("fs");
 const path = require("path");
 const records = require("./run-records");
-const { webRoot } = require("./web-paths");
+const webPaths = require("./web-paths");
 
 // Commands the launcher itself owns; an extension can never shadow them.
 const RESERVED = new Set(["start", "version", "status", "stop", "open", "update", "pi", "wrapper"]);
@@ -105,7 +105,7 @@ async function resolveTarget(argv = [], env = process.env, deps = {}) {
       ? record.webRoot
       : env.PI_WEB_EXTENSIONS_DIR
         ? path.dirname(path.resolve(env.PI_WEB_EXTENSIONS_DIR))
-        : webRoot(env);
+        : webPaths.webRoot(env);
 
   const extensionsRoot = rootOverride
     ? path.join(resolvedWebRoot, "extensions")
