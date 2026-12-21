@@ -26,6 +26,7 @@ import { openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
 import { FileTypeIcon as FileTypeIconBase } from "@aiti-ai/ext-shared/file-type-icons";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
 // FileTypeIconBase is typed `unknown`-returning (host h() flavor); retype so TSX accepts it.
 const FileTypeIcon = FileTypeIconBase as (props: { name: string; size?: number; dir?: boolean; tint?: boolean }) => any;
 import { ImageViewer } from "./image-viewer";
@@ -730,7 +731,7 @@ export function EditorApp(props: Record<string, any>) {
     try {
       if (typeof cwd === "string" && cwd) {
         const root = cwd.replace(/[\\/]+$/, "");
-        if (root && (fp === root || fp.startsWith(root + "/"))) return root;
+        if (root && pathIsWithin(root, fp)) return root;
       }
     } catch {}
     return fp.slice(0, fp.lastIndexOf("/")) || "/";

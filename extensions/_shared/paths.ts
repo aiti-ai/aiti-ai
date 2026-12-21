@@ -81,6 +81,33 @@ function windowsShellPath(path: string): string {
   return `${match[1].toUpperCase()}:\\${match[2]?.replaceAll("/", "\\") ?? ""}`;
 }
 
+/**
+ * Comparison key for a filesystem path string. On Windows both `/` and `\` separate
+ * components and the filesystem is case-insensitive, so separators collapse to `/` and the
+ * key is lowercased; elsewhere only `/` separates and case matters (a backslash is a legal
+ * filename character and must stay literal). Trailing separators are dropped.
+ */
+export function pathCompareKey(p: string, platform: NodeJS.Platform = process.platform): string {
+  let s = String(p ?? "");
+  if (platform === "win32") s = s.replace(/\\/g, "/").toLowerCase();
+  while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1);
+  return s;
+}
+
+/**
+ * Whether `child` is `parent` itself or lies under it, compared the way the platform's
+ * filesystem compares paths (separators + case, see pathCompareKey). Use this instead of
+ * `child.startsWith(parent + "/")`, which silently fails on Windows paths that mix `/` and
+ * `\` (git always reports `/`, Node's path APIs return `\`). Empty inputs never match.
+ */
+export function pathIsWithin(parent: string, child: string, platform: NodeJS.Platform = process.platform): boolean {
+  const a = pathCompareKey(parent, platform);
+  const b = pathCompareKey(child, platform);
+  if (!a || !b) return false;
+  if (b === a) return true;
+  return b.startsWith(a.endsWith("/") ? a : a + "/");
+}
+
 /** pi agent directory (sessions, credentials, settings). */
 export function agentDir(env: DirEnv = process.env, home: string = homedir()): string {
   const configured = env.PI_CODING_AGENT_DIR;

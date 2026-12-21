@@ -13,6 +13,7 @@ import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath
 import { watchDir } from "./folder-watch";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
 import { SearchHistoryClock, SearchHistoryList } from "@aiti-ai/ext-shared/search-history-ui";
 
 /** Search history: one local list group per project root + a global list, mirrored to the host KV. */
@@ -1491,7 +1492,7 @@ function TreeNode(o: any) {
   useEffect(()=>{ if(seqRef.current===parentSeq) return; seqRef.current=parentSeq; if(loaded){ reloadSubtree(); downSeqRef.current+=1; setDownSeq(downSeqRef.current); } }, [parentSeq, loaded, reloadSubtree]);
   // 目录内发生变更（新建/上传/删除）：已展开时 force 刷新本子树，再冒泡到根刷新。
   const handleChanged = useCallback((changedDir?: string)=>{
-    if(changedDir && (changedDir === node.fullPath || changedDir.startsWith(node.fullPath + "/"))) reloadSubtree();
+    if(changedDir && pathIsWithin(node.fullPath, changedDir)) reloadSubtree();
     onChanged?.(changedDir);
   }, [node.fullPath, reloadSubtree, onChanged]);
   // 目录菜单「刷新」：只递归刷新本目录子树（自拉 + 向下传播），不冒泡到根、不闪全树
@@ -2057,18 +2058,18 @@ export function FolderBrowser(props: any) {
   // 正文模式可见集：默认限当前 root 前缀（doc-center 的 under 按收集时 root 前缀匹配，子目录 root 下搜不到父 workspace 的文档，故在客户端过滤）；fullScope 开关看全部
   const visibleDocs = useMemo(() => {
     if (fullScope) return docItems;
-    const prefix = (root || "").replace(/\/+$/, "") + "/";
-    return docItems.filter(d => typeof d.path === "string" && d.path.startsWith(prefix));
+    const base = root || "/";
+    return docItems.filter(d => typeof d.path === "string" && pathIsWithin(base, d.path));
   }, [docItems, fullScope, root]);
   // 「在目录打开」：AppShell 派发 pi-web:folder-reveal → 在 root 内展开到目标并高亮滚动；
   // 新开 tab 时事件可能早于本组件挂载，挂载时从 window.__piFolderRevealLast 重放（10s 内）。
   const revealPath = useCallback((rootPath: string, target: string)=>{
-    if(!(target === rootPath || target.startsWith(rootPath + "/"))) return;
+    if(!pathIsWithin(rootPath, target)) return;
     const chain = [target];
     let cur: string | null = target === rootPath ? null : dirOf(target);
     for(let i=0; i<64 && cur; i++){
       if(cur === rootPath){ chain.push(cur); break; }
-      if(!(cur.startsWith(rootPath + "/"))) break;
+      if(!pathIsWithin(rootPath, cur)) break;
       chain.push(cur);
       const p = dirOf(cur);
       if(!p || p === cur) break;

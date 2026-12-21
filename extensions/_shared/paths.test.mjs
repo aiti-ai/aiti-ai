@@ -28,6 +28,8 @@ import {
   jitiCacheDir,
   modelsJsonPath,
   normalizeUserPath,
+  pathCompareKey,
+  pathIsWithin,
   piRoot,
   pkgDir,
   prodWebRoot,
@@ -38,6 +40,24 @@ import {
 
 const HOME = process.platform === "win32" ? "C:\\Users\\tester" : "/home/tester";
 const expectations = (rel) => join(HOME, ...rel.split("/"));
+
+test("pathCompareKey / pathIsWithin: Windows separators + case, POSIX literal backslash", () => {
+  assert.equal(pathCompareKey("D:\\Work\\Repo\\", "win32"), "d:/work/repo");
+  assert.equal(pathCompareKey("D:/Work/Repo", "win32"), "d:/work/repo");
+  assert.equal(pathCompareKey("/a/b/", "linux"), "/a/b");
+  assert.equal(pathCompareKey("/a\\b", "linux"), "/a\\b"); // backslash is a filename char on POSIX
+
+  // Mixed separators and case only fold on Windows.
+  assert.equal(pathIsWithin("D:\\repo", "d:\\repo\\sub\\f.ts", "win32"), true);
+  assert.equal(pathIsWithin("D:/repo", "D:\\REPO", "win32"), true);
+  assert.equal(pathIsWithin("D:\\repo", "D:\\repo2\\f.ts", "win32"), false); // segment boundary, not raw prefix
+  assert.equal(pathIsWithin("/repo", "/repo/sub", "linux"), true);
+  assert.equal(pathIsWithin("/repo", "/repo2", "linux"), false);
+  assert.equal(pathIsWithin("/repo", "/repo", "linux"), true);
+  assert.equal(pathIsWithin("/", "/anything", "linux"), true);
+  assert.equal(pathIsWithin("", "/a", "linux"), false);
+  assert.equal(pathIsWithin("/a", "", "linux"), false);
+});
 
 test("piRoot / webRoot: production and dev split", () => {
   assert.equal(piRoot(HOME), expectations(".pi"));

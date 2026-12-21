@@ -18,6 +18,7 @@ import {
   WorktreeProvisioningOverlay,
 } from "../worktree-provisioning";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
 import type { WorktreeRuntime } from "./use-worktree";
 
 /** refs 快照缓存（模块级，页面生命周期内）：切回已探测过的 cwd 立即显示、零请求。 */
@@ -95,7 +96,7 @@ export function useBranchChip(opts: {
     if (!svc) return;
     return svc((f: any) => {
       if (!f || typeof f.repo !== "string") return;
-      if (f.repo === cwd || cwd.startsWith(f.repo + "/")) {
+      if (pathIsWithin(f.repo, cwd)) {
         if (!refsCache.has(cwd)) return; // 未探测过：等用户点击；外部写操作不触发首次加载
         api.refs(cwd).then((r) => {
           if (r.status === 200 && r.data?.ok !== false) applyRefs(r.data);

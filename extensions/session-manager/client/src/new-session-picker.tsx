@@ -19,6 +19,7 @@ import { BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { makeT } from "@aiti-ai/ext-shared/git-ops-client/i18n";
 import { clampToViewport } from "@aiti-ai/ext-shared/popup-anchor";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
 import { useWorktree, type WorktreeEntry } from "./sidebar/use-worktree";
 import {
   createWorktreeWithApproval,
@@ -240,7 +241,7 @@ export function NewSessionPicker(props: PickerProps) {
     if (!svc) return;
     return svc((f: any) => {
       if (!f || typeof f.repo !== "string") return;
-      if (f.repo === cwd || f.repo === projectRoot || cwd.startsWith(f.repo + "/")) {
+      if (pathIsWithin(f.repo, cwd) || f.repo === projectRoot) {
         api.refs(cwd).then((r) => {
           if (r.status === 200 && r.data?.ok !== false) {
             setRefs({ current: r.data.current ?? null, detached: !!r.data.detached, branches: r.data.branches ?? [], remotes: r.data.remotes ?? [] });

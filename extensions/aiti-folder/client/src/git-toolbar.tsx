@@ -21,6 +21,7 @@ import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // initialization", measured 2026-11-24).
 import { BranchPanel, BranchChipBadge } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { useWorktree } from "@aiti-ai/ext-shared/git-ops-client/use-worktree";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
@@ -113,7 +114,7 @@ export function useFolderGit(root: string): FolderGit {
     if (!svc) return;
     return svc((f: any) => {
       if (!f || typeof f.repo !== "string") return;
-      if (root && (f.repo === root || root.startsWith(f.repo + "/"))) {
+      if (root && pathIsWithin(f.repo, root)) {
         void probe(root);
         setStatusBump((v) => v + 1);
       }

@@ -14,7 +14,7 @@
  */
 import { execFileAsync } from "@aiti-ai/ext-shared/exec-async";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, renameSync, rmSync } from "node:fs";
-import { join as pathJoin, dirname as pathDirname, resolve as pathResolve, relative as pathRelative, sep as pathSep } from "node:path";
+import { join as pathJoin, dirname as pathDirname, resolve as pathResolve, relative as pathRelative, sep as pathSep, isAbsolute as pathIsAbsolute } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 // @ts-ignore 纯 JS 模块（与 lib/*.test.mjs 共用；trace 任务源/编外仓支持，docs/aiti-git-trace-plan.md §6）
 import { findSubcommand, withRepoOpts, normalizeSource } from "./lib/git-args.mjs";
@@ -68,10 +68,12 @@ function safeRel(base: string, target: string): string {
   // 穿越判定：只看相对结果是否逃出 base（.. 前缀 / 绝对路径）。
   // 不得用 pathResolve(rel)===abs 兜底——服务进程 cwd 恰为 repo 根时，相对路径
   // 会恰好解析回 abs（如 pi-web dev server），被误判为穿越（2026-08-30 实测回归）。
-  if (rel.startsWith("..") || rel.startsWith("/")) {
+  if (rel.startsWith("..") || rel.startsWith("/") || pathIsAbsolute(rel)) {
     throw new Error("path outside repo: " + target);
   }
-  return rel === "" ? "." : rel;
+  // Normalize to git form: every consumer compares with git output ("/") or hands the path
+  // to a git pathspec, while path.relative is OS-native ("\\" on Windows).
+  return rel === "" ? "." : rel.split(pathSep).join("/");
 }
 
 function taskDir(): string {
@@ -291,7 +293,7 @@ function traceGuide(task: any): string {
 }
 
 async function buildSummary(task: any): Promise<string> {
-  const repo = task && task.repo ? (task.repo.split("/").slice(-2).join("/") || task.repo) : "";
+  const repo = task && task.repo ? (task.repo.split(/[\\/]/).slice(-2).join("/") || task.repo) : "";
   const anno = (task.annotations || []).filter((a: any) => !a.resolved)
     // 只汇入已勾选（selected）文件的标注——与页面勾选一致，排除的文件不入终审清单
     .filter((a: any) => (task.files || []).some((f: any) => f.path === a.file && f.selected));
@@ -1067,8 +1069,10 @@ export default {
           const rawFolder = (body && body.path) || (scope && scope.path) || "";
           if (!rawFolder) return json({ ok: false, error: "需要 path" }, 400);
           // scope.kind=file：仓库探测用父目录（path 可能是文件）——仅当无 body.path
+          // Both separators: a Windows absolute path from the client is "D:\\repo\\file.ts".
+          const cut = Math.max(rawFolder.lastIndexOf("/"), rawFolder.lastIndexOf("\\"));
           const folder = (!body || !body.path) && scope && scope.kind === "file"
-            ? (rawFolder.lastIndexOf("/") > 0 ? rawFolder.slice(0, rawFolder.lastIndexOf("/")) : "/")
+            ? (cut > 0 ? rawFolder.slice(0, cut) : "/")
             : rawFolder;
           const { repo } = await openRepo(folder);
           // 版本参数：base = 基线（branch/tag/commitid；缺省 HEAD）；ref2 设置即两版本对比模式

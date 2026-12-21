@@ -104,7 +104,15 @@ function projectAgentOptsFor(cwd: string, configPath: string): { backend?: strin
     for (const p of (cfg?.projects || []) as Array<Record<string, unknown>>) {
       const opts = (p.agent || {}) as Record<string, unknown>;
       const wd = String(opts.work_dir || "");
-      if (wd && (cwd === wd || cwd.startsWith(wd + "/"))) {
+      // Compare with platform-aware keys: on Windows both separators separate and the
+      // filesystem is case-insensitive (work_dir from config vs cwd from the session).
+      const norm = (p: string) => {
+        let s = p.replace(/\\/g, "/").replace(/\/+$/, "");
+        if (process.platform === "win32") s = s.toLowerCase();
+        return s;
+      };
+      const cw = norm(cwd), w = norm(wd);
+      if (w && (cw === w || cw.startsWith(w + "/"))) {
         const m = typeof opts.model === "string" ? opts.model : undefined;
         const b = typeof opts.backend === "string" ? opts.backend : undefined;
         const t = typeof opts.thinking === "string" ? opts.thinking : undefined;

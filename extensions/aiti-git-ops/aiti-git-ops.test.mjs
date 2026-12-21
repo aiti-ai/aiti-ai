@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const { default: ext } = await import("./index.ts");
-const { parseStatusZ, parseRemoteV, redactUrl } = await import("./git-engine.ts");
+const { parseStatusZ, parseRemoteV, redactUrl, toGitPath } = await import("./git-engine.ts");
 
 const WIN = process.platform === "win32"; // Windows 文件名禁 \n 与 " 与 >——异常名套件降子集
 const tmp = mkdtempSync(join(tmpdir(), "git-ops-"));
@@ -276,6 +276,23 @@ test("discard：rename 后新路径 + 异常文件名内容复原", async () => 
   assert.equal(r.status, 200);
   assert.equal(readFileSync(join(repo, "sp2 ace.txt"), "utf8"), "s1\n");
   assert.equal(readFileSync(join(repo, ARROW_FILE), "utf8"), "arrow1\n");
+});
+
+test("toGitPath：win32 归一为 /，POSIX 保留字面反斜杠", () => {
+  assert.equal(toGitPath("a\\b\\c.ts", "win32"), "a/b/c.ts");
+  assert.equal(toGitPath("a\\b", "linux"), "a\\b"); // on POSIX a backslash is a legal filename char
+});
+
+test("discard：已跟踪嵌套文件的修改只恢复内容，不删文件（win32 分隔符回归）", async () => {
+  mkdirSync(join(repo, "nested"), { recursive: true });
+  writeFileSync(join(repo, "nested", "tracked.txt"), "base\n");
+  git(["add", "nested/tracked.txt"]);
+  git(["commit", "-m", "add nested tracked"]);
+  writeFileSync(join(repo, "nested", "tracked.txt"), "dirty\n");
+  const r = await call(["git", "discard"], { cwd: repo, paths: ["nested/tracked.txt"] });
+  assert.equal(r.status, 200);
+  assert.equal(existsSync(join(repo, "nested", "tracked.txt")), true);
+  assert.equal(readFileSync(join(repo, "nested", "tracked.txt"), "utf8"), "base\n");
 });
 
 test("branch-delete：-d 安全删（未合并拒绝 / 合并后可删）", async () => {

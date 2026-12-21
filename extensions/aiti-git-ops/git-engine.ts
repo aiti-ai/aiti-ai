@@ -724,6 +724,12 @@ const relPaths = (repo: string, paths: unknown): string[] => {
   });
 };
 
+/** OS-native rel path → git pathspec form. Git always reports "/" separators; a backslash is
+ *  a separator only on Windows (on POSIX it is a legal filename char and must stay literal). */
+export function toGitPath(p: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? p.replace(/\\/g, "/") : p;
+}
+
 /** Nested dedup: when ["dir", "dir/f.txt"] are selected, drop dir/f.txt (moving dir makes the
  *  child path disappear). Comparison is slash-normalized: git paths use "/" while relPaths is
  *  OS-native ("\\" on Windows), and a missed pair would quarantine the same tree twice (the
@@ -733,7 +739,7 @@ function dedupNested(paths: string[]): string[] {
   const out: string[] = [];
   let kept = ""; // normalized last kept path
   for (const p of sorted) {
-    const n = stripTrailingSlashes(p.replace(/\\/g, "/"));
+    const n = stripTrailingSlashes(toGitPath(p));
     if (out.length === 0 || !(n === kept || n.startsWith(kept + "/"))) { out.push(p); kept = n; }
   }
   return out;
@@ -786,13 +792,16 @@ export async function gitDiscard(cwd: string, paths: string[]): Promise<{ ok: tr
   const repo = await repoRoot(cwd);
   const rels = dedupNested(relPaths(repo, paths));
   return queueRepo(repo, async () => {
+    // Every git-facing arg goes through toGitPath: git paths are "/"-separated, relPaths is
+    // OS-native ("\\" on Windows).
+    const gitRels = new Map(rels.map((p) => [p, toGitPath(p)]));
     const entries = await statusEntries(repo);
     // -uall lists untracked content per file, so a discarded directory matches through its
     // descendants (dedupNested keeps the dir itself). Normalize separators: git paths are
     // "/" while relPaths is OS-native ("\\" on Windows).
-    const untrackedPaths = entries.filter((e) => e.xy === "??").map((e) => e.path.replace(/\\/g, "/"));
+    const untrackedPaths = entries.filter((e) => e.xy === "??").map((e) => e.path); // status -z paths are already git form
     const isUntracked = (rel: string) => {
-      const r = rel.replace(/\\/g, "/").replace(/\/+$/, "");
+      const r = stripTrailingSlashes(toGitPath(rel));
       return untrackedPaths.some((p) => p === r || p.startsWith(r + "/"));
     };
     const tracked: string[] = [];
@@ -803,17 +812,19 @@ export async function gitDiscard(cwd: string, paths: string[]): Promise<{ ok: tr
     }
     const quarantined: string[] = [];
     if (tracked.length > 0) {
-      await run(repo, ["reset", "-q", "--", ...tracked]);
+      await run(repo, ["reset", "-q", "--", ...tracked.map((p) => gitRels.get(p) ?? p)]);
       let headFiles = new Set<string>();
       try {
         const ls = await run(repo, ["ls-tree", "-r", "-z", "--name-only", "HEAD"], 30_000);
         headFiles = new Set(ls.split("\0").filter(Boolean));
       } catch { /* 空仓库无 HEAD：tracked 全是新增 */ }
-      const inHead = tracked.filter((p) => headFiles.has(p));
-      const added = tracked.filter((p) => !headFiles.has(p));
+      // Compare in git form (toGitPath) or a modified nested file is mistaken for a staged
+      // new file and DELETED instead of restored (win32: M under a subdir → rm).
+      const inHead = tracked.filter((p) => headFiles.has(gitRels.get(p) ?? p));
+      const added = tracked.filter((p) => !headFiles.has(gitRels.get(p) ?? p));
       if (inHead.length > 0) {
         try {
-          await run(repo, ["checkout", "--", ...inHead]);
+          await run(repo, ["checkout", "--", ...inHead.map((p) => gitRels.get(p) ?? p)]);
         } catch (e) {
           gitErr(e, "丢弃已跟踪文件改动失败");
         }
@@ -1012,13 +1023,14 @@ export async function stashApply(cwd: string, index: number, opts: { pop?: boole
       // 部分提取：tracked restore --source（旧 git 回退 checkout <ref> --）；
       // untracked checkout <stash>^3（第三父）；条目保留不 drop
       const rels = dedupNested(relPaths(repo, opts.paths));
-      const wanted = new Set(rels);
+      // ls-tree lists git-form paths ("/") while rels are OS-native — compare in git form.
+      const wanted = new Set(rels.map((p) => toGitPath(p)));
       const untracked = new Set<string>();
       try {
         const ls = await run(repo, ["ls-tree", "-r", "-z", "--name-only", `${ref}^3`], 30_000);
         for (const l of ls.split("\0").filter(Boolean)) if (wanted.has(l)) untracked.add(l);
       } catch { /* 该 stash 无未跟踪部分 */ }
-      const tracked = rels.filter((p) => !untracked.has(p));
+      const tracked = rels.filter((p) => !untracked.has(toGitPath(p)));
       await restoreOrLegacy(
         repo,
         tracked.length > 0 ? [["restore", "--source", ref, "--", ...tracked]] : [],
