@@ -309,6 +309,22 @@ test("first user messages expose both branch actions and edit before their own e
   assert.match(navigateSource, /await loadSession\(sid\)/);
 });
 
+test("edit-from-here rewinds onto the edited entry, not an adjacency-derived branch point", () => {
+  const editSendSource = source.slice(
+    source.indexOf("  const handleEditFromStartSend = useCallback"),
+    source.indexOf("  const handleLeafChange = useCallback"),
+  );
+
+  // The pi tree path targets the edited user message itself: pi resolves a user target
+  // to its parent, exactly what editing means. A separately computed previous-assistant
+  // id (messages[idx-1] ↔ entryIds[idx-1]) can point at an abandoned branch when the two
+  // arrays drift, which is how a second edit pulled the old tail back into context.
+  assert.match(editSendSource, /type: "navigate_tree",\s*targetId: editEntryId/);
+  assert.doesNotMatch(editSendSource, /type: "navigate_tree",\s*targetId \}/);
+  // The mark-time leaf guess is not trusted after the rewind; the server reports the leaf.
+  assert.match(editSendSource, /setActiveLeafId\(null\);\s*await loadContext\(sid, null\);/);
+});
+
 test("history edits move the branch only when sent, so cancel or reload keeps it", () => {
   const sendSource = source.slice(
     source.indexOf("  const handleSend = useCallback"),

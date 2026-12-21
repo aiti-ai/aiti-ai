@@ -4248,10 +4248,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** Runs when "edit from here" is sent: first rewind the session to the branch point (first message → rebuild
    * from root), then send the edited message. The click-to-mark stage is purely frontend (prefill + highlight);
    * this is where it actually takes effect (nothing moves in place until sent).
-   * @param targetId rewind target: normally the previous assistant message's entryId; for the first message, the
-   * message's own entryId (parentId → root)
+   * @param targetId rewind target for the zcode-shaped fork contract only: the previous assistant message's
+   * entryId (empty for the first message). The pi tree path rewinds onto editEntryId instead.
    * @param leafId  leaf loaded after the rewind (first message = null → empty history)
-   * @param editEntryId the edited user message's own entryId (pi-shaped fork target; see the extFork branch) */
+   * @param editEntryId the edited user message's own entryId */
   const handleEditFromStartSend = useCallback(async (
     targetId: string,
     leafId: string | null,
@@ -4299,7 +4299,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return;
       }
       try {
-        await sendAgentCommand(sid, { type: "navigate_tree", targetId });
+        // Rewind onto the edited message itself: pi resolves a user (or custom) target
+        // to its parent, which is exactly what editing means, and it cannot be knocked
+        // off course by a stale messages↔entryIds adjacency the way a separately
+        // computed previous-assistant id can (2026-12-21: a second edit navigated to an
+        // assistant on the abandoned branch and pulled the whole old tail back into
+        // context).
+        await sendAgentCommand(sid, { type: "navigate_tree", targetId: editEntryId });
       } catch (e) {
         // Sending after a failed rewind would post the message to the wrong branch (the user believes it was
         // rewound) — abort this send and notify; the pending mark and input are kept for a retry.
@@ -4307,8 +4313,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         addNotice({ type: "error", message: t("session.editHereRollbackFailed") });
         return;
       }
-      setActiveLeafId(leafId);
-      await loadContext(sid, leafId);
+      // The rewind's leaf is the edited message's parent (or root): let the server
+      // report it instead of trusting the mark-time guess.
+      setActiveLeafId(null);
+      await loadContext(sid, null);
     }
     await handleSend(message, images);
   }, [handleSend, loadContext, addNotice, sessionCapabilities, onEditFromHereHandoff, t]);
