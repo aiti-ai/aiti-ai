@@ -159,6 +159,24 @@ export function parseDesktopManifest(raw: unknown): DesktopManifest | null {
   return { channels, ...(typeof source.notesUrl === "string" ? { notesUrl: source.notesUrl } : {}) };
 }
 
+export interface ResolvedDesktopChannel {
+  entry: DesktopManifestChannel | null;
+  /** The channel the entry actually came from (may be a fallback). */
+  channel: string;
+}
+
+/** The manifest entry to compare an install against.
+ *  A `stable` install falls back to `next` when the manifest has no stable
+ *  channel: before 1.0 every desktop build ships on `next`, and showing no
+ *  update at all is worse than showing the pre-release line. Any other
+ *  missing channel stays missing. */
+export function resolveDesktopChannel(manifest: DesktopManifest | null, channel: string): ResolvedDesktopChannel {
+  const direct = manifest?.channels?.[channel] ?? null;
+  if (direct) return { entry: direct, channel };
+  const fallback = channel === "stable" ? manifest?.channels?.next ?? null : null;
+  return fallback ? { entry: fallback, channel: "next" } : { entry: null, channel };
+}
+
 export interface DesktopCompat {
   /** This pi-web meets the floor the running desktop declares. */
   piWebMeetsDesktopMin: boolean;
@@ -269,9 +287,9 @@ export function evaluateDesktopUpdate({
   staged?: StagedDesktopUpdate | null;
 }): DesktopUpdateResponse {
   if (!identity.present) return desktopNotStarted();
-  const channel = manifest?.channels?.[identity.channel] ?? null;
-  const latestLauncher = channel?.launcher ?? null;
-  const latestShell = channel?.shell ?? null;
+  const resolved = resolveDesktopChannel(manifest, identity.channel);
+  const latestLauncher = resolved.entry?.launcher ?? null;
+  const latestShell = resolved.entry?.shell ?? null;
   const updateAvailable = Boolean(identity.launcherVersion && latestLauncher && isNewerStableVersion(latestLauncher, identity.launcherVersion));
   const shellUpdateAvailable = Boolean(identity.shellVersion && latestShell && isNewerStableVersion(latestShell, identity.shellVersion));
 
@@ -294,7 +312,7 @@ export function evaluateDesktopUpdate({
     updateAvailable,
     shell: { current: identity.shellVersion, latest: latestShell, updateAvailable: shellUpdateAvailable },
     installMode: identity.installMode,
-    channel: identity.channel,
+    channel: resolved.channel,
     detected: identity.detected === true ? true : undefined,
     actions,
     notesUrl: manifest?.notesUrl ?? null,

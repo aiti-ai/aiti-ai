@@ -57,7 +57,11 @@ function evaluate(
   });
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  // force=1 is the "Check again" button: skip the 12 h manifest cache so a
+  // just-fixed desktop.json is visible without restarting the server.
+  const force = new URL(request.url).searchParams.get("force") === "1";
+  const manifestSource = () => (force ? fetchManifest() : loadManifest());
   const identity = readDesktopIdentity();
   if (!identity.present) {
     // The server was not started by the desktop launcher — but a desktop app
@@ -68,14 +72,14 @@ export async function GET() {
     if (!detected) {
       return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: "", piWebMinDesktop: null, source: "skipped" }));
     }
-    const { manifest, source } = await loadManifest();
+    const { manifest, source } = await manifestSource();
     return NextResponse.json(evaluateDesktopUpdate({ identity: detected, manifest, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source, staged: readStagedDesktopUpdate() }));
   }
   if (SKIP_VERSION_CHECK) {
     return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "skipped", staged: readStagedDesktopUpdate() }));
   }
   try {
-    const { manifest, source } = await loadManifest();
+    const { manifest, source } = await manifestSource();
     return NextResponse.json(evaluate(manifest, source));
   } catch (error) {
     // The identity is still worth reporting: the UI can say the check failed.

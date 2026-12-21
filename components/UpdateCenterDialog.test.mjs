@@ -162,6 +162,7 @@ test("the update check runs once per page, in the pill that owns the update cent
   assert.match(source, /fetch\(apiUrl\("\/api\/app-update"\)/);
   assert.match(source, /apiUrl\(`\/api\/extensions\/aiti-extman\/updates\$\{force \? "\?force=1" : ""\}`\)/);
   assert.match(source, /apiUrl\(`\/api\/pi-update\?\$\{query\}`\)/);
+  assert.match(source, /apiUrl\(`\/api\/desktop-update\$\{force \? "\?force=1" : ""\}`\)/);
   // No polling: one check per page, one forced re-check when the dialog opens.
   assert.doesNotMatch(source, /setInterval|setTimeout\(\s*\(\)\s*=>\s*void loadAll/);
 });
@@ -178,6 +179,7 @@ test("the desktop app counts as an update source only when it asks for action", 
   assert.equal(count.count, 1);
   const t = (key, params) => `${key}${params ? ` ${JSON.stringify(params)}` : ""}`;
   assert.equal(desktopNote(base, t), "updateCenter.upToDate");
+  assert.equal(desktopNote({ ...base, latest: null }, t), "updateCenter.versionUnknown", "an unpublished channel is unknown, not up to date");
   assert.equal(desktopNote({ ...base, compat: { ...base.compat, piWebMeetsDesktopMin: false } }, t), 'updateCenter.desktopNeedsPiWeb {"version":">=0.22.0"}');
   assert.equal(desktopNote({ ...base, compat: { ...base.compat, desktopMeetsPiWebMin: false, requiredDesktop: "0.1.0" } }, t), 'updateCenter.piWebNeedsDesktop {"version":"0.1.0"}');
   assert.equal(desktopNote({ ...base, source: "unavailable" }, t), "updateCenter.desktopSourceUnavailable");

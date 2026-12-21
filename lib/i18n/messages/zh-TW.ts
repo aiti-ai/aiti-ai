@@ -260,6 +260,7 @@ export const zhTWLocale: LocalePlugin = {
     "updateCenter.desktopNeedsPiWeb": "請先更新 Pi Web：此桌面版需要 {version} 或更新。",
     "updateCenter.piWebNeedsDesktop": "請先更新桌面端：此 Pi Web 需要桌面版 {version} 或更新。",
     "updateCenter.desktopSourceUnavailable": "暫時拿不到桌面端發佈資訊，無從比較。",
+    "updateCenter.versionUnknown": "無版本資訊",
     "updateCenter.desktopStage": "暫存更新",
     "updateCenter.desktopApply": "套用更新",
     "updateCenter.desktopStaged": "已暫存 v{version}，重新啟動桌面應用程式後生效。",

@@ -124,8 +124,8 @@ async function fetchExtensionUpdates(force: boolean): Promise<ExtResult> {
   }
 }
 
-async function fetchDesktopUpdate(): Promise<DesktopUpdateResponse> {
-  return readJson<DesktopUpdateResponse>(await fetch(apiUrl("/api/desktop-update"), { cache: "no-store" }));
+async function fetchDesktopUpdate(force = false): Promise<DesktopUpdateResponse> {
+  return readJson<DesktopUpdateResponse>(await fetch(apiUrl(`/api/desktop-update${force ? "?force=1" : ""}`), { cache: "no-store" }));
 }
 
 /** Whether the desktop row asks for action (an update, or a compat gate to clear). */
@@ -157,7 +157,11 @@ export function desktopNote(value: DesktopUpdateResponse, t: Translate): string 
     return t("updateCenter.piWebNeedsDesktop", { version: value.compat.requiredDesktop });
   }
   if (value.source === "unavailable" || value.source === "skipped") return t("updateCenter.desktopSourceUnavailable");
-  if (!value.updateAvailable && !value.shell.updateAvailable) return t("updateCenter.upToDate");
+  if (!value.updateAvailable && !value.shell.updateAvailable) {
+    // A null latest means the manifest has no entry for this channel (or no
+    // shell version): that is unknown, not up to date.
+    return value.latest === null ? t("updateCenter.versionUnknown") : t("updateCenter.upToDate");
+  }
   return undefined;
 }
 
@@ -443,21 +447,31 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [guideOpen, setGuideOpen] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (forceDesktop = false) => {
     setApp({ status: "loading" });
     setExt({ status: "loading" });
     setPi({ status: "loading" });
     setDesktop({ status: "loading" });
-    const [appState, extState, piState, desktopState] = await Promise.allSettled([
-      fetchAppUpdate(),
-      fetchExtensionUpdates(true),
-      fetchPiStatus(cwd, true),
-      fetchDesktopUpdate(),
-    ]);
-    setDesktop(desktopState.status === "fulfilled" ? { status: "ready", data: desktopState.value } : { status: "error", error: errorText(desktopState.reason) });
-    setApp(appState.status === "fulfilled" ? { status: "ready", data: appState.value } : { status: "error", error: errorText(appState.reason) });
-    setExt(extState.status === "fulfilled" ? { status: "ready", data: extState.value } : { status: "error", error: errorText(extState.reason) });
-    setPi(piState.status === "fulfilled" ? { status: "ready", data: piState.value } : { status: "error", error: errorText(piState.reason) });
+    // Each source publishes as soon as it answers: the dialog opens while the
+    // slow ones (registry metadata for every extension, the pi package scan)
+    // are still running, and one slow source must not hide the fast rows.
+    const app = fetchAppUpdate().then(
+      (data) => setApp({ status: "ready", data }),
+      (error) => setApp({ status: "error", error: errorText(error) }),
+    );
+    const ext = fetchExtensionUpdates(true).then(
+      (data) => setExt({ status: "ready", data }),
+      (error) => setExt({ status: "error", error: errorText(error) }),
+    );
+    const pi = fetchPiStatus(cwd, true).then(
+      (data) => setPi({ status: "ready", data }),
+      (error) => setPi({ status: "error", error: errorText(error) }),
+    );
+    const desktop = fetchDesktopUpdate(forceDesktop).then(
+      (data) => setDesktop({ status: "ready", data }),
+      (error) => setDesktop({ status: "error", error: errorText(error) }),
+    );
+    await Promise.all([app, ext, pi, desktop]);
   }, [cwd]);
 
   useEffect(() => {
@@ -570,7 +584,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
       }
       if (action === "stage") {
         setRowResult("desktop", true, t("updateCenter.desktopStaged", { version: body.staged?.version ?? "?" }));
-        const refreshed = await fetchDesktopUpdate();
+        const refreshed = await fetchDesktopUpdate(true);
         setDesktop({ status: "ready", data: refreshed });
       } else {
         setRowResult("desktop", true, t("updateCenter.desktopApplied", { message: body.output || t("updateCenter.done") }));
@@ -701,7 +715,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   const refresh = useCallback(() => {
     setResults({});
     setProgress(null);
-    void loadAll();
+    void loadAll(true);
   }, [loadAll]);
 
   const busyAny = busy !== null;
@@ -945,7 +959,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
                 name={t("updateCenter.desktopShell")}
                 versions={`${desktop.data.shell.current ?? "—"}${desktop.data.shell.updateAvailable && desktop.data.shell.latest ? ` → ${desktop.data.shell.latest}` : ""}`}
                 badges={[]}
-                note={desktop.data.shell.latest === null && desktop.data.source === "manifest" ? t("updateCenter.upToDate") : undefined}
+                note={desktop.data.shell.latest === null && desktop.data.source === "manifest" ? t("updateCenter.versionUnknown") : undefined}
                 disabled={busyAny}
               />
             </UpdateSection>

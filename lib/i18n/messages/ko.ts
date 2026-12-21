@@ -317,6 +317,7 @@ export const koLocale: LocalePlugin = {
     "updateCenter.desktopNeedsPiWeb": "Pi Web을 먼저 업데이트하세요: 이 데스크톱 빌드는 {version} 이상이 필요합니다.",
     "updateCenter.piWebNeedsDesktop": "데스크톱 앱을 먼저 업데이트하세요: 이 Pi Web은 {version} 이상이 필요합니다.",
     "updateCenter.desktopSourceUnavailable": "지금은 데스크톱 릴리스 정보를 가져올 수 없습니다.",
+    "updateCenter.versionUnknown": "버전 정보 없음",
     "updateCenter.desktopStage": "업데이트 준비",
     "updateCenter.desktopApply": "업데이트 적용",
     "updateCenter.desktopStaged": "v{version} 준비 완료 - 데스크톱 앱을 다시 시작하면 적용됩니다.",

@@ -2011,6 +2011,7 @@ export const ruLocale: LocalePlugin = {
     "updateCenter.desktopNeedsPiWeb": "Сначала обновите Pi Web: этой сборке нужна версия {version} или новее.",
     "updateCenter.piWebNeedsDesktop": "Сначала обновите приложение: этой версии Pi Web нужен лаунчер {version} или новее.",
     "updateCenter.desktopSourceUnavailable": "Сведения о релизе приложения сейчас недоступны.",
+    "updateCenter.versionUnknown": "Нет сведений о версии",
     "updateCenter.desktopStage": "Подготовить обновление",
     "updateCenter.desktopApply": "Применить обновление",
     "updateCenter.desktopStaged": "Обновление v{version} подготовлено — перезапустите приложение, чтобы применить.",

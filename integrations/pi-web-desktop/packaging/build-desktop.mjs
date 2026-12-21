@@ -11,7 +11,7 @@
 //   node packaging/build-desktop.mjs --formats deb,rpm,appimage,tar.gz,zip,npm
 //   node packaging/build-desktop.mjs --platform win32 --formats nsis --shell-bin Orca.exe
 //   node packaging/build-desktop.mjs --platform darwin --formats dmg --shell-bin widget
-//   node packaging/build-desktop.mjs --manifest --channel stable
+//   node packaging/build-desktop.mjs --manifest --channel stable --shell-version 0.4.5
 //   node packaging/build-desktop.mjs --list                 # tools and formats
 //
 // Missing tooling skips a format with an install hint; --strict turns that into
@@ -104,7 +104,7 @@ function emitNpm({ outDir, log }) {
 
 async function main() {
   if (has("help") || has("h")) {
-    console.log("pi-web-desktop packaging: --platform <linux|win32|darwin> --formats <list> --out <dir> --shell-bin <path> --arch <x64|arm64> --version <v> --channel <name> --manifest[=file] --manifest-base-url <url> --strict --list");
+    console.log("pi-web-desktop packaging: --platform <linux|win32|darwin> --formats <list> --out <dir> --shell-bin <path> --shell-version <v> --arch <x64|arm64> --version <v> --channel <name> --manifest[=file] --manifest-base-url <url> --strict --list");
     return 0;
   }
   if (has("list")) {
@@ -121,6 +121,10 @@ async function main() {
 
   const outDir = option("out", join(LAUNCHER, "dist-desktop"));
   const shellBinary = option("shell-bin", process.env.AITI_DESKTOP_WIDGET_BIN || DEFAULT_SHELL);
+  // The shell version can be passed in: CI fetches a prebuilt widget where
+  // running the binary is not always possible (no exec bit in the npm tarball,
+  // GUI-subsystem exe). Executing it stays the local-build default.
+  const shellVersionOverride = option("shell-version", null);
   const version = option("version", pkg.version);
   const channel = option("channel", "stable");
   const strict = has("strict");
@@ -194,7 +198,7 @@ async function main() {
       channels: {
         [channel]: {
           launcher: version,
-          shell: shellVersion(shellBinary),
+          shell: shellVersionOverride ?? shellVersion(shellBinary),
           minPiWeb: floorOf(pkg.desktopCompat?.piWeb) ?? null,
           assets,
         },

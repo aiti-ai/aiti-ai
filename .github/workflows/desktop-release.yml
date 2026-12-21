@@ -120,6 +120,9 @@ jobs:
           TARBALL=$(ls *.tgz | head -1)
           tar xzf "$TARBALL"
           cp package/aiti-desktop-widget "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget"
+          # The tarball is authoritative for the shell version: executing the
+          # fetched binary is not reliable (npm may drop the exec bit).
+          echo "SHELL_VERSION=$(node -p 'require("./package/package.json").version')" >> "$GITHUB_ENV"
       - name: Fetch appimagetool
         run: |
           set -euo pipefail
@@ -133,6 +136,7 @@ jobs:
           set -euo pipefail
           node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
             --formats deb,rpm,appimage,tar.gz,zip \
+            --shell-version "$SHELL_VERSION" \
             --manifest="$LAUNCHER_DIR/dist-desktop/desktop-linux-${{ matrix.arch }}.json" \
             --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
             --channel next
@@ -180,6 +184,8 @@ jobs:
               "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget.exe"
             mv "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget.exe" \
               "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget-win32-$arch.exe"
+            VERSION=$(node -p 'require("./package/package.json").version')
+            echo "SHELL_VERSION=$VERSION" >> "$GITHUB_ENV"
             rm -f *.tgz && rm -rf package
           done
       - name: Package NSIS installers
@@ -189,6 +195,7 @@ jobs:
             node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
               --platform win32 --arch "$arch" --formats nsis \
               --shell-bin "$WIDGET_DIR/target/release/aiti-desktop-widget-win32-$arch.exe" \
+              --shell-version "$SHELL_VERSION" \
               --manifest="$LAUNCHER_DIR/dist-desktop/desktop-win32-$arch.json" \
               --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
               --channel next
@@ -229,6 +236,7 @@ jobs:
           fi
           tar xzf *.tgz
           cp package/aiti-desktop-widget "$GITHUB_WORKSPACE/$WIDGET_DIR/target/release/aiti-desktop-widget"
+          echo "SHELL_VERSION=$(node -p 'require("./package/package.json").version')" >> "$GITHUB_ENV"
       # Signing/notarization stay opt-in until a Developer ID certificate exists:
       # the packaging script ad-hoc signs and labels the dmg unsigned otherwise.
       - name: Package dmg
@@ -241,6 +249,7 @@ jobs:
           set -euo pipefail
           node "$LAUNCHER_DIR/packaging/build-desktop.mjs" \
             --platform darwin --formats dmg --arch "${{ matrix.arch }}" \
+            --shell-version "$SHELL_VERSION" \
             --manifest="$LAUNCHER_DIR/dist-desktop/desktop-darwin-${{ matrix.arch }}.json" \
             --manifest-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" \
             --channel next
@@ -295,14 +304,24 @@ jobs:
             const manifest = JSON.parse(fs.readFileSync(path.join('dist', name), 'utf8'));
             for (const [channel, entry] of Object.entries(manifest.channels || {})) {
               const current = out.channels[channel] || {};
+              // A platform that could not read a version (or the pi-web floor)
+              // must not overwrite the value another platform did read.
               out.channels[channel] = {
                 ...current,
                 ...entry,
+                shell: entry.shell ?? current.shell ?? null,
+                launcher: entry.launcher ?? current.launcher ?? null,
+                minPiWeb: entry.minPiWeb ?? current.minPiWeb ?? null,
                 assets: { ...(current.assets || {}), ...(entry.assets || {}) },
               };
             }
             if (!out.notesUrl && manifest.notesUrl) out.notesUrl = manifest.notesUrl;
             fs.rmSync(path.join('dist', name));
+          }
+          // Before 1.0 every desktop build ships on `next`; mirror it to `stable`
+          // so a stable install sees the same line instead of "no updates".
+          if (out.channels.next && !out.channels.stable && /^0\./.test(out.channels.next.launcher || '')) {
+            out.channels.stable = JSON.parse(JSON.stringify(out.channels.next));
           }
           fs.writeFileSync('dist/desktop.json', JSON.stringify(out, null, 2) + '\n');
           NODE

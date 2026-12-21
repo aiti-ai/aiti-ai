@@ -319,6 +319,7 @@ export const enMessages = {
   "updateCenter.desktopNeedsPiWeb": "Update Pi Web first: this desktop build needs {version} or newer.",
   "updateCenter.piWebNeedsDesktop": "Update the desktop app first: this Pi Web needs version {version} or newer.",
   "updateCenter.desktopSourceUnavailable": "Desktop release info is unavailable right now; nothing to compare against.",
+  "updateCenter.versionUnknown": "No version info",
   "updateCenter.desktopStage": "Stage update",
   "updateCenter.desktopApply": "Apply update",
   "updateCenter.desktopStaged": "Staged v{version} - restart the desktop app to use it.",
