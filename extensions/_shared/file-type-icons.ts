@@ -59,11 +59,9 @@ export const FILE_TYPE_ICON_NODES: Record<FileIconCategory, DockIconNode[]> = {
     { tag: "line", attrs: { x1: 17, y1: 9, x2: 17, y2: 15 } },
     { tag: "polyline", attrs: { points: "14.9 12.9 17 15 19.1 12.9" } },
   ],
-  html: [
-    { tag: "circle", attrs: { cx: 12, cy: 12, r: 10 } },
-    { tag: "line", attrs: { x1: 2, y1: 12, x2: 22, y2: 12 } },
-    { tag: "path", attrs: { d: "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" } },
-  ],
+  // HTML is a document with `<>` (same convention as code editors), not a globe:
+  // the globe reads as "web/browser" and is tinted HTML orange, which is confusing.
+  html: codeGlyph(),
   css: [
     { tag: "path", attrs: { d: "M10 3 8 21" } },
     { tag: "path", attrs: { d: "M16 3 14 21" } },
@@ -151,7 +149,7 @@ export const FILE_TYPE_ICON_NODES: Record<FileIconCategory, DockIconNode[]> = {
 /** Muted per-category tint; null = neutral (inherits --text-dim / currentColor). */
 export const FILE_ICON_TINT: Record<FileIconCategory, string | null> = {
   typescript: "#3178c6", javascript: "#b7791f", python: "#3572a5", code: "#7c8591",
-  json: "#8a94a0", markdown: "#9aa0a6", html: "#e44d26", css: "#42a5f5",
+  json: "#8a94a0", markdown: "#9aa0a6", html: "#e34f26", css: "#42a5f5",
   config: "#cb171e", image: "#a78bfa", video: "#c084fc", audio: "#34d399",
   archive: "#d97706", excel: "#107c41", sheet: "#0d9488", slides: "#d24726",
   word: "#2563eb", pdf: "#ef4444", text: null, shell: "#89e051",

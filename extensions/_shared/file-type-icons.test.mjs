@@ -60,6 +60,13 @@ test("every category has glyph nodes; tint palette is aligned", () => {
   }
 });
 
+test("html uses a document glyph tinted HTML5 orange, not a globe", () => {
+  const nodes = FILE_TYPE_ICON_NODES.html;
+  assert.ok(nodes.some((n) => n.tag === "path" && String(n.attrs.d).startsWith("M15 2H6")), "document silhouette");
+  assert.ok(!nodes.some((n) => n.tag === "circle"), "no globe circle");
+  assert.equal(FILE_ICON_TINT.html, "#e34f26");
+});
+
 test("decl markup: nodes serialized, tinted categories carry stroke", () => {
   const decl = fileTypeIconDecl("user-service.ts");
   assert.ok(decl.svg.startsWith("<path"));
