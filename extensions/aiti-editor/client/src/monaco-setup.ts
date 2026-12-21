@@ -282,6 +282,14 @@ export function setupTsDefaults(monaco: any): void {
     };
     t.typescriptDefaults.setCompilerOptions(opts);
     t.javascriptDefaults.setCompilerOptions(opts);
+    // Partial-mode diagnostics, matching VS Code for the Web when project-wide
+    // IntelliSense is unavailable: this worker has no tsconfig/node_modules context,
+    // so semantic and suggestion diagnostics are mostly false positives ("Cannot find
+    // module", missing React exports, implicit-any hints). Keep syntax validation plus
+    // completions/hover from the best-effort program.
+    const diagOptions = { noSemanticValidation: true, noSuggestionDiagnostics: true };
+    t.typescriptDefaults.setDiagnosticsOptions(diagOptions);
+    t.javascriptDefaults.setDiagnosticsOptions(diagOptions);
     t.typescriptDefaults.addExtraLib(REACT_TYPE_STUB, "ts:types/react.d.ts");
   } catch { /* 不阻塞编辑器 */ }
 }
