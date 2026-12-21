@@ -135,3 +135,108 @@ test("reload posts to the running instance's base path", async () => {
     globalThis.fetch = realFetch;
   }
 });
+
+async function captureOutput(fn) {
+  const out = [];
+  const err = [];
+  const log = console.log;
+  const error = console.error;
+  console.log = (...args) => out.push(args.join(" "));
+  console.error = (...args) => err.push(args.join(" "));
+  try {
+    const code = await fn();
+    return { code, out: out.join("\n"), err: err.join("\n") };
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+}
+
+test("list --json reports the installed row", async () => {
+  await run(context(["install", sourceDir, "--trust", "--no-reconcile", "--no-reload"]));
+  try {
+    const { code, out } = await captureOutput(() => run(context(["list", "--json"])));
+    assert.equal(code, 0);
+    const rows = JSON.parse(out);
+    const row = rows.find((item) => item.id === "hello-ext");
+    assert.equal(row.version, "1.0.0");
+    assert.equal(row.enabled, true);
+    assert.equal(row.source, sourceDir);
+  } finally {
+    await run(context(["remove", "hello-ext", "--no-reconcile", "--no-reload"]));
+  }
+});
+
+test("install --id puts the extension under the explicit id", async () => {
+  assert.equal(await run(context(["install", sourceDir, "--trust", "--id", "custom-id", "--no-reconcile", "--no-reload"])), 0);
+  assert.equal(existsSync(join(extensionsRoot, "custom-id", "package.json")), true);
+  await run(context(["remove", "custom-id", "--no-reconcile", "--no-reload"]));
+});
+
+test("host-incompatible installs are refused unless overridden", async () => {
+  const strict = join(sandbox, "strict-src");
+  mkdirSync(strict, { recursive: true });
+  writeFileSync(
+    join(strict, "package.json"),
+    JSON.stringify({ name: "@test/strict-ext", version: "1.0.0", aitiExtProtocol: "1.0", piWeb: { protocol: "1.0", host: ">=99.0.0", extensions: [{ id: "strict-ext", entry: "./index.ts" }] } }, null, 2),
+  );
+  writeFileSync(join(strict, "index.ts"), 'export default {\n  id: "strict-ext",\n};\n');
+  assert.equal(await run(context(["install", strict, "--trust", "--no-reconcile", "--no-reload"])), 1);
+  assert.equal(existsSync(join(extensionsRoot, "strict-ext")), false);
+  assert.equal(await run(context(["install", strict, "--trust", "--allow-incompatible-host", "--no-reconcile", "--no-reload"])), 0);
+  assert.equal(existsSync(join(extensionsRoot, "strict-ext")), true);
+  await run(context(["remove", "strict-ext", "--no-reconcile", "--no-reload"]));
+});
+
+test("update --check on a path install reports and changes nothing", async () => {
+  await run(context(["install", sourceDir, "--trust", "--no-reconcile", "--no-reload"]));
+  try {
+    const { code, out } = await captureOutput(() => run(context(["update", "--check"])));
+    assert.equal(code, 0);
+    assert.match(out, /hello-ext/);
+    assert.equal(existsSync(join(extensionsRoot, "hello-ext", "package.json")), true);
+  } finally {
+    await run(context(["remove", "hello-ext", "--no-reconcile", "--no-reload"]));
+  }
+});
+
+test("registry --json filters the online catalog", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      extensions: [
+        { id: "alpha", name: "Alpha", description: "first" },
+        { id: "beta", name: "Beta", description: "second" },
+      ],
+    }),
+  });
+  try {
+    const { code, out } = await captureOutput(() => run(context(["registry", "bet", "--json"])));
+    assert.equal(code, 0);
+    assert.deepEqual(JSON.parse(out).map((item) => item.id), ["beta"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("plugins --json compares declarations with settings.json", async () => {
+  const pluginSource = join(sandbox, "plugin-src");
+  mkdirSync(pluginSource, { recursive: true });
+  writeFileSync(
+    join(pluginSource, "package.json"),
+    JSON.stringify({ name: "@test/plugin-ext", version: "1.0.0", aitiExtProtocol: "1.0", piWeb: { protocol: "1.0", extensions: [{ id: "plugin-ext", entry: "./index.ts" }], piPlugins: ["@test/pi-sample@^1.0.0"] } }, null, 2),
+  );
+  writeFileSync(join(pluginSource, "index.ts"), 'export default {\n  id: "plugin-ext",\n};\n');
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: ["npm:@test/pi-sample@^1.0.0"] }, null, 2));
+  await run(context(["install", pluginSource, "--trust", "--no-reconcile", "--no-reload"]));
+  try {
+    const { code, out } = await captureOutput(() => run(context(["plugins", "--json"])));
+    assert.equal(code, 0);
+    const row = JSON.parse(out).find((item) => item.pkg === "@test/pi-sample");
+    assert.equal(row.spec, "^1.0.0");
+    assert.equal(row.inSync, true);
+  } finally {
+    await run(context(["remove", "plugin-ext", "--no-reconcile", "--no-reload"]));
+  }
+});

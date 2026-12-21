@@ -152,7 +152,7 @@ function extensionDeclarations(extDir) {
   const version = typeof pkg.version === "string" ? pkg.version : "";
   const out = [];
   for (const item of declared) {
-    if (!item || typeof item.name !== "string" || !NAMESPACE_RE.test(item.name)) continue;
+    if (!item || typeof item.name !== "string" || !NAMESPACE_RE.test(item.name) || RESERVED.has(item.name)) continue;
     if (typeof item.entry !== "string" || !item.entry.trim()) continue;
     const entryAbs = path.resolve(extDir, item.entry);
     if (!entryAbs.startsWith(path.resolve(extDir) + path.sep)) continue;

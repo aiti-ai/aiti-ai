@@ -185,3 +185,115 @@ test("namespacesHelp lists installed commands", async () => {
     tree.cleanup();
   }
 });
+
+test("optionValue: last wins, --name=value supported", () => {
+  assert.equal(cli.optionValue(["--port", "1", "--port", "2"], "--port"), "2");
+  assert.equal(cli.optionValue(["--base-path=/win"], "--base-path"), "/win");
+  assert.equal(cli.optionValue([], "--port"), undefined);
+});
+
+test("normalizeBasePath: empty, root and slashes", () => {
+  assert.equal(cli.normalizeBasePath(""), "");
+  assert.equal(cli.normalizeBasePath("/"), "");
+  assert.equal(cli.normalizeBasePath("win"), "/win");
+  assert.equal(cli.normalizeBasePath("/win/"), "/win");
+  assert.equal(cli.normalizeBasePath("//a/b//"), "/a/b");
+});
+
+test("reserved and malformed namespaces are never listed", () => {
+  const tree = tempTree();
+  try {
+    addExtension(tree.extensions, "weird-ext", {
+      cli: [
+        { name: "status", entry: "./cli.mjs" },
+        { name: "_private", entry: "./cli.mjs" },
+        { name: "UPPER", entry: "./cli.mjs" },
+        { name: "x".repeat(25), entry: "./cli.mjs" },
+        { name: "good-name", entry: "./cli.mjs" },
+      ],
+    });
+    const names = cli.listNamespaces([tree.extensions]).map((entry) => entry.name);
+    assert.deepEqual(names, ["good-name"]);
+  } finally {
+    tree.cleanup();
+  }
+});
+
+test("runNamespace: entry return value becomes the exit code", async () => {
+  const tree = tempTree();
+  try {
+    const extDir = addExtension(tree.extensions, "code-ext");
+    writeFileSync(join(extDir, "cli.mjs"), "export default async () => 7;\n");
+    const handled = await cli.runNamespace("hello", [], {
+      env: { PI_WEB_EXTENSIONS_DIR: tree.extensions },
+      bundledRoot: join(tree.root, "none"),
+      ...noRecords,
+      scheduleExit: false,
+    });
+    assert.equal(handled, true);
+    assert.equal(process.exitCode, 7);
+  } finally {
+    process.exitCode = 0;
+    tree.cleanup();
+  }
+});
+
+test("runNamespace: a thrown error reports the namespace and exits 1", async () => {
+  const tree = tempTree();
+  try {
+    const extDir = addExtension(tree.extensions, "boom-ext");
+    writeFileSync(join(extDir, "cli.mjs"), 'export default async () => { throw new Error("boom"); };\n');
+    const chunks = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk) => {
+      chunks.push(String(chunk));
+      return true;
+    };
+    try {
+      await cli.runNamespace("hello", [], {
+        env: { PI_WEB_EXTENSIONS_DIR: tree.extensions },
+        bundledRoot: join(tree.root, "none"),
+        ...noRecords,
+        scheduleExit: false,
+      });
+    } finally {
+      process.stderr.write = write;
+    }
+    assert.equal(process.exitCode, 1);
+    assert.match(chunks.join(""), /pi-web hello: boom/);
+  } finally {
+    process.exitCode = 0;
+    tree.cleanup();
+  }
+});
+
+test("runNamespace: duplicate providers warn on stderr and the first root wins", async () => {
+  const first = tempTree();
+  const second = tempTree();
+  try {
+    const winner = addExtension(first.extensions, "winner-ext", { version: "1.0.0" });
+    addExtension(second.extensions, "loser-ext", { version: "2.0.0" });
+    writeFileSync(join(winner, "cli.mjs"), "export default async () => 0;\n");
+    const chunks = [];
+    const write = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk) => {
+      chunks.push(String(chunk));
+      return true;
+    };
+    try {
+      await cli.runNamespace("hello", [], {
+        env: { PI_WEB_EXTENSIONS_DIR: first.extensions },
+        bundledRoot: second.extensions,
+        ...noRecords,
+        scheduleExit: false,
+      });
+    } finally {
+      process.stderr.write = write;
+    }
+    assert.match(chunks.join(""), /provided by several extensions/);
+    assert.match(chunks.join(""), /winner-ext/);
+  } finally {
+    first.cleanup();
+    second.cleanup();
+  }
+});
