@@ -3422,7 +3422,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const mobilePlusButton = (
     <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
       <MobileIconButton label={t("chat.plusPanel")} onClick={openInfoSheet} lift>
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
+        {/* 20px: the circle outline reads visually smaller than the solid-ish neighbours at the same box size (user feedback: looked smaller than the image button). */}
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
       </MobileIconButton>
       {modelSwitchPending && <span style={{ position: "absolute", top: 3, right: 3, width: 7, height: 7, borderRadius: 99, background: "#f59e0b" }} />}
     </span>
