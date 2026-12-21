@@ -387,7 +387,7 @@ test("buildLoginCommand：direct 直拼 / npx 通道 node+npx-cli 引号安全",
   const npx = buildLoginCommand({ kind: "npx", cmd: "/home/x/node", baseArgs: ["/opt/my tools/npx-cli.js", "-y", "@tencent-ai/codebuddy-code"] });
   assert.equal(npx, '/home/x/node "/opt/my tools/npx-cli.js" -y @tencent-ai/codebuddy-code');
   // Windows: executor is bash (Git Bash) -> backslash paths must be forward-slashed
-  assert.equal(posixToken("C:\\Users\\user\\AppData\\Roaming\\npm\\cbc", "win32"), "C:/Users/user/AppData/Roaming/npm/cbc");
+  assert.equal(posixToken("C:\\Users\\tester\\AppData\\Roaming\\npm\\cbc", "win32"), "C:/Users/tester/AppData/Roaming/npm/cbc");
   assert.equal(posixToken("C:\\Program Files\\nodejs\\node.exe", "win32"), '"C:/Program Files/nodejs/node.exe"');
   assert.equal(posixToken("/usr/local/bin/cbc", "linux"), "/usr/local/bin/cbc");
   assert.equal(codebuddyHome(), process.env.AITI_CODEBUDDY_HOME || join(process.env.HOME || "", ".codebuddy"));
