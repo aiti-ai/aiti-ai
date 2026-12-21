@@ -1658,28 +1658,32 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
               const isAi = task.kind === "ai";
               return (
                 <div key={task.key} style={{ border: "1px solid var(--border)", borderRadius: 12, padding: "12px 16px", opacity: task.enabled ? 1 : 0.55 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
-                      <KindIcon task={task} />
-                      <strong style={{ fontSize: 13.5, fontWeight: 600 }}>{taskDisplayName(task.key, task.name)}</strong>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-muted)" }}>
-                        <span style={{ width: 6, height: 6, borderRadius: "50%", background: badgeColor, flexShrink: 0 }} />
-                        {badgeText}
-                      </span>
-                    </div>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      {isAi && task.autoApprove === false && task.enabled === false && (
-                        <button style={btnStyle("color-mix(in srgb, var(--ok, #10b981) 15%, transparent)", "var(--ok, #10b981)")} onClick={() => act("/plans/" + task.id + "/approve")} title={t("dlg.approveTip")}>{t("dlg.approve")}</button>
-                      )}
-                      <button style={{ ...btnStyle("var(--accent, #3b82f6)", "var(--accent-contrast, #fff)"), display: "inline-flex", alignItems: "center", gap: 4, borderColor: "transparent" }}
-                        onClick={() => act(isAi ? "/plans/" + task.id + "/run" : "/schedules/" + encodeURIComponent(task.id) + "/run")}
-                        disabled={task.running}>{task.running ? "…" : <><Ic size={11} paths={ICONS.play} /> {t("dlg.run")}</>}</button>
-                      {/* no pause/enable on processed tasks: an exhausted plan has no future slot to resume */}
-                      {isAi && !task.done && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
-                      {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => { setRunsTaskKey(task.key); setShowRuns(true); }}>{t("run.title")}</button>}
-                      {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing(task)}>{t("dlg.edit")}</button>}
-                      {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing({ ...task, __copy: true })}>{t("dlg.copy")}</button>}
-                      {isAi && <button style={btnStyle("transparent", "var(--danger, #ef4444)")} onClick={async () => { if (await uiConfirm({ message: t("dlg.delConfirm", { name: task.name }), danger: true })) act("/plans/" + task.id, "DELETE"); }}>{t("dlg.delete")}</button>}
+                  {/* One structure for every card: kind icon | title + status, then the action row,
+                      then the meta row. Buttons never jump lines depending on the title length. */}
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0 }}>
+                    <KindIcon task={task} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, minWidth: 0 }}>
+                        <strong style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 600, overflowWrap: "anywhere" }}>{taskDisplayName(task.key, task.name)}</strong>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--text-muted)", whiteSpace: "nowrap", flexShrink: 0 }}>
+                          <span style={{ width: 6, height: 6, borderRadius: "50%", background: badgeColor, flexShrink: 0 }} />
+                          {badgeText}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 8 }}>
+                        {isAi && task.autoApprove === false && task.enabled === false && (
+                          <button style={btnStyle("color-mix(in srgb, var(--ok, #10b981) 15%, transparent)", "var(--ok, #10b981)")} onClick={() => act("/plans/" + task.id + "/approve")} title={t("dlg.approveTip")}>{t("dlg.approve")}</button>
+                        )}
+                        <button style={{ ...btnStyle("var(--accent, #3b82f6)", "var(--accent-contrast, #fff)"), display: "inline-flex", alignItems: "center", gap: 4, borderColor: "transparent" }}
+                          onClick={() => act(isAi ? "/plans/" + task.id + "/run" : "/schedules/" + encodeURIComponent(task.id) + "/run")}
+                          disabled={task.running}>{task.running ? "…" : <><Ic size={11} paths={ICONS.play} /> {t("dlg.run")}</>}</button>
+                        {/* no pause/enable on processed tasks: an exhausted plan has no future slot to resume */}
+                        {isAi && !task.done && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => act("/plans/" + task.id + "/" + (task.enabled ? "disable" : "enable"))}>{task.enabled ? t("dlg.pause") : t("dlg.enable")}</button>}
+                        <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => { setRunsTaskKey(task.key); setShowRuns(true); }}>{t("run.title")}</button>
+                        {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing(task)}>{t("dlg.edit")}</button>}
+                        {isAi && <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => setEditing({ ...task, __copy: true })}>{t("dlg.copy")}</button>}
+                        {isAi && <button style={btnStyle("transparent", "var(--danger, #ef4444)")} onClick={async () => { if (await uiConfirm({ message: t("dlg.delConfirm", { name: task.name }), danger: true })) act("/plans/" + task.id, "DELETE"); }}>{t("dlg.delete")}</button>}
+                      </div>
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: 12, marginTop: 8, fontSize: 11.5, color: "var(--text-muted)", flexWrap: "wrap", alignItems: "center" }}>
