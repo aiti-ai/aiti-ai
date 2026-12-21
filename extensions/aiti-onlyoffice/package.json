@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-onlyoffice",
   "version": "0.2.3",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Full-fidelity preview + editing for .docx/.xlsx/.pptx (OnlyOffice DocumentServer Docker backend). AGPL community edition, feature off by default",
   "displayNameI18n": {
     "en": "OnlyOffice Editor"
@@ -15,7 +19,6 @@
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts"
   },
   "keywords": [],
-  "author": "",
   "license": "MIT",
   "type": "commonjs",
   "devDependencies": {

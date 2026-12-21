@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-service-tunnels",
   "version": "0.4.6",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "aiti": {
     "kind": "ext",

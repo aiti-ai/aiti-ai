@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-editor",
   "version": "1.0.37",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Extensible editor — Monaco editing take over + save (mtime conflict 409 + whitelist/size checks) + archive extraction + unified image viewer (message images and file images unified, zoom · pinch · info panel · server-side OCR text selection)",
   "displayNameI18n": {
     "en": "File Editor"
@@ -17,7 +21,6 @@
     "prepack": "node tools/materialize-monaco.mjs"
   },
   "keywords": [],
-  "author": "",
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {

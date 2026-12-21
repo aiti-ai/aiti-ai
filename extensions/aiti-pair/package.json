@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-pair",
   "version": "0.1.16",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "description": "Device interconnect over the bridge — paired devices (phone browsers / other computers / agent sessions / injected pages) exchange messages and files.",
   "displayNameI18n": {

@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-cmd-log",
   "version": "0.1.8",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Browse the full output of past bash commands logged by pi-cmd-log: what `| tail` / `| head` discarded and pi's truncated long output, per session.",
   "displayNameI18n": {
     "en": "Command Log"

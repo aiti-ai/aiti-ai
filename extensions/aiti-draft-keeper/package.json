@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-draft-keeper",
   "version": "0.1.19",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Draft persistence and crash recovery for the composer — the sole owner of the composer draft state machine (v2 intent contract), shared slots across tabs, 7-day stale pruning.",
   "displayNameI18n": {
     "en": "Draft Keeper"

@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-agent-manager",
   "version": "0.2.20",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Unified aggregation of external agent login states + login action proxying + multi-account profiles (backup/alias/one-click switch) + account quota display — implements no login protocol at all",
   "displayNameI18n": {
     "en": "Agent Manager"

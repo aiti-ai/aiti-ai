@@ -16,6 +16,10 @@
     "zh-CN": "消息点击识别 —— 段落/标题/代码行点击 → 引用/复制/选项弹层 + 子句/行高亮"
   },
   "version": "0.1.26",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "piWeb": {
     "protocol": "1.0",
     "extensions": [

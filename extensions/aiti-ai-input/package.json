@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-ai-input",
   "version": "0.4.30",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "aiti": {
     "kind": "ext",

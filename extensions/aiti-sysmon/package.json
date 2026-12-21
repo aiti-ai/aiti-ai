@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-sysmon",
   "version": "0.2.9",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Server status viewer — sidebar dock panel for the pi-web host machine: CPU / memory / disk / network / temperature (systeminformation based)",
   "displayNameI18n": {
     "en": "Server Status Viewer"

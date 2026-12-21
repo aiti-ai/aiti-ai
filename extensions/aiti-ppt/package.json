@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-ppt",
   "version": "0.1.0",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "description": "HTML presentation deck to PPTX (editable or high-fidelity image) with in-browser preview, from pi-web.",
   "displayNameI18n": {

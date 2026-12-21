@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-ai-speek",
   "version": "0.2.15",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "description": "Voice reading of AI output — browser Web Speech / edge-tts / local TTS (Hojo-TTS-Light, OpenAI-compatible) with cache, voice cloning and pause/skip/stop",
   "displayNameI18n": {

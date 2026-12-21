@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-cursor-agent",
   "version": "0.1.24",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Drives Cursor Agent CLI sessions (agentKey: cursor) — stream-json print mode + --resume multi-turn; Cursor IDE sessions parsed read-only",
   "displayNameI18n": {
     "en": "Cursor CLI Session Backend"

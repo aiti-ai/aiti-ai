@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-prompts",
   "version": "0.1.23",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "description": "Prompt snippet collection — favorites/groups/session extraction/save-as-you-type",
   "displayNameI18n": {

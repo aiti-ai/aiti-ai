@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-updater",
   "version": "0.1.12",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "pi-web host upgrade panel — version state, two-phase (prefetch → commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
   "displayNameI18n": {
     "en": "Updater"

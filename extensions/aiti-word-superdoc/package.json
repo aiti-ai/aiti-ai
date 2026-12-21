@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-word-superdoc",
   "version": "0.1.21",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "Online .docx editing (SuperDoc: ProseMirror bidirectional docx). The AGPL is isolated within this extension — don't install it and it's simply not there",
   "displayNameI18n": {
     "en": "Word Editor"
@@ -15,7 +19,6 @@
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts"
   },
   "keywords": [],
-  "author": "",
   "license": "AGPL-3.0",
   "type": "commonjs",
   "dependencies": {

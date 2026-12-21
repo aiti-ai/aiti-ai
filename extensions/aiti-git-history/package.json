@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-git-history",
   "version": "0.1.4",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "piWeb": {
     "protocol": "1.0",

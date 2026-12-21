@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-sheet-univer",
   "version": "0.1.19",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "In-browser preview + editing for .xlsx/.xlsm (exceljs data layer + Univer view layer); read-only preview and one-click convert to .xlsx for .xls/.ods",
   "displayNameI18n": {
     "en": "Excel Editor"
@@ -15,7 +19,6 @@
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts"
   },
   "keywords": [],
-  "author": "",
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {

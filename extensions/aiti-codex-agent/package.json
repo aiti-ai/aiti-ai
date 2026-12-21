@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-codex-agent",
   "version": "0.1.25",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "description": "OpenAI Codex CLI driver — exec --json + resume integrated into All Sessions; dual-track auth (auth.json OAuth / openrouter env), live streaming and cold replay render identically-shaped native tool cards",
   "displayNameI18n": {
     "en": "Codex Session Backend"

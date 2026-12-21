@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-append-system",
   "version": "0.1.0",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "private": true,
   "type": "module",
   "description": "Two-level appended system prompt management (APPEND_SYSTEM.md): global ~/.pi/agent (all projects) + project <cwd>/.pi (this project only), editable in the browser",

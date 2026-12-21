@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/aiti-crash-fatal",
   "version": "0.0.3",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "description": "Fatal crash-testing extension (dev only): deliberately breaks one core file to verify the full recovery loop (global-error rescue page / partial startup failure / CLI watchdog)",
   "displayNameI18n": {
