@@ -182,8 +182,8 @@ test("normal run end starts the countdown, then archives through the pipeline", 
   } finally { t.cleanup(); }
 });
 
-test("an abnormal run end counts down; the deadline refuses to archive", async () => {
-  for (const verdict of ["failed", "aborted", "interrupted"]) {
+test("a failed/aborted run end counts down; the deadline refuses and cancels loudly", async () => {
+  for (const verdict of ["failed", "aborted"]) {
     const t = setup();
     try {
       t.calls.running.add(`s-${verdict}`);
@@ -201,6 +201,29 @@ test("an abnormal run end counts down; the deadline refuses to archive", async (
       assert.equal(t.instance.snapshot().items.length, 0, `${verdict}: entry removed at the deadline`);
     } finally { t.cleanup(); }
   }
+});
+
+test("an interrupted run end keeps waiting: the deadline returns the entry to waiting, the next normal settle archives", async () => {
+  const t = setup();
+  try {
+    t.calls.running.add("s-int");
+    t.row("s-int", "completed");
+    await t.instance.arm({ sessionId: "s-int" });
+    t.row("s-int", "interrupted");
+    t.instance.onRunEnd("s-int", "interrupted");
+    await t.clock.advance(180_000);
+    assert.deepEqual(t.calls.archive, [], "interrupted: never archived");
+    let item = t.instance.snapshot().items.find((x) => x.sessionId === "s-int");
+    assert.equal(item?.state, "waiting", "interrupted: back to waiting, not cancelled");
+    assert.equal(t.calls.published.map((p) => p.event).filter(Boolean).some((e) => e.kind === "cancelled"), false, "no loud cancel for an environmental cut");
+    // The next normal settle re-arms the countdown and archives at its deadline.
+    t.row("s-int", "completed");
+    t.instance.onRunEnd("s-int", "completed");
+    item = t.instance.snapshot().items.find((x) => x.sessionId === "s-int");
+    assert.equal(item?.state, "countdown", "the next normal run restarts the countdown");
+    await t.clock.advance(180_000);
+    assert.deepEqual(t.calls.archive.map((a) => a.sessionId), ["s-int"], "archived after the eventually-normal finish");
+  } finally { t.cleanup(); }
 });
 
 test("the grace value is re-read per countdown (extman edit applies without a reload)", async () => {
@@ -258,7 +281,7 @@ test("deadline verification refuses a session whose file says failed", async () 
   } finally { t.cleanup(); }
 });
 
-test("a watched run whose file did not catch up is not trusted at the deadline", async () => {
+test("a watched run whose file did not catch up goes back to waiting (not trusted at the deadline)", async () => {
   const t = setup();
   try {
     t.calls.running.add("s5b");
@@ -268,9 +291,8 @@ test("a watched run whose file did not catch up is not trusted at the deadline",
     t.instance.onRunEnd("s5b", "completed");
     await t.clock.advance(180_000);
     assert.deepEqual(t.calls.archive, []);
-    const event = t.calls.published.map((p) => p.event).filter(Boolean).pop();
-    assert.equal(event.kind, "cancelled");
-    assert.equal(event.reason, "interrupted");
+    assert.equal(t.instance.snapshot().items.find((x) => x.sessionId === "s5b")?.state, "waiting", "a lagging file is environmental: keep waiting");
+    assert.equal(t.calls.published.map((p) => p.event).filter(Boolean).some((e) => e.kind === "cancelled"), false);
   } finally { t.cleanup(); }
 });
 

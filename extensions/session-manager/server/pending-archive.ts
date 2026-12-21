@@ -488,19 +488,35 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
         let row: SessionLookupRow | null = null;
         try { row = (await opts.lookup?.(item.sessionId)) ?? null; } catch { row = null; }
         if (!row) { cancelInternal(item, "unindexed"); return; }
-        // Deadline verdict: only a normally finished run is archived. Anything else keeps the
-        // session (and tells the user why), so an unnoticed error is never archived away.
+        // Deadline verdict: only a normally finished run is archived; a failed/aborted one is
+        // cancelled loudly (an unnoticed error must not be swept away). An interrupted one
+        // (toolUse/pending/missing — usually an environmental cut, not the user giving up)
+        // goes back to waiting: the next settled run re-arms the countdown (the waiting sweep
+        // cancels stale entries after 6h), per "unfinished means keep waiting".
         const status = row.lastRun?.status;
         if (status !== "completed") {
-          cancelInternal(item, status === "failed" ? "failed" : status === "aborted" ? "aborted" : "interrupted");
+          if (status === "failed" || status === "aborted") {
+            cancelInternal(item, status);
+            return;
+          }
+          item.state = "waiting";
+          delete item.deadline;
+          delete item.settledAt;
+          save();
+          publish(null);
           return;
         }
         if (item.settledAt !== undefined) {
           // The countdown came from a run terminal event: the file must at least contain that
-          // run, otherwise it has not caught up and must not be trusted.
+          // run, otherwise it has not caught up and must not be trusted. The same waiting
+          // applies (a lagging file is environmental, not a verdict on the run).
           const terminalAt = typeof row.lastRun?.at === "string" ? Date.parse(row.lastRun.at) : NaN;
           if (!Number.isFinite(terminalAt) || terminalAt < item.settledAt - LAST_RUN_SKEW_MS) {
-            cancelInternal(item, "interrupted");
+            item.state = "waiting";
+            delete item.deadline;
+            delete item.settledAt;
+            save();
+            publish(null);
             return;
           }
         }
