@@ -15,7 +15,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "deploy": "node tools/deploy.mjs",
-    "build:client": "node tools/build.mjs"
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build.mjs"
   },
   "piWeb": {
     "protocol": "1.0",

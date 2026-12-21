@@ -10,7 +10,7 @@
     "zh-CN": "模型健康度探测 —— 对每个模型发极小探针消息，看是否可用 / 429 限流 / 异常；解析限流恢复时间（Retry-After 等），记录历史识别可用窗口；长期限流到期提醒（纯本地时间检查零探测）"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs"
   },

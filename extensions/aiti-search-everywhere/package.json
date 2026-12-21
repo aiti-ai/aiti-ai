@@ -10,7 +10,7 @@
     "zh-CN": "Pi Web 的统一搜索入口：命令、会话、文件集中在一个居中面板（Ctrl+P 或双击 Shift），融合 IDEA 的范围页签与 VS Code 的前缀操作符。"
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "watch": "node tools/build-client.mjs",
     "deploy": "node tools/deploy.mjs"
   },

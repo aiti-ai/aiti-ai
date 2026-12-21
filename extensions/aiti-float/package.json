@@ -10,7 +10,7 @@
     "zh-CN": "data-ext-float 契约接管 —— 拖拽/边缘缩放/位置持久化/点按置前/双击复位/自动最大化按钮，小屏自动全屏 + 系统返回关闭浮窗；DockStack 左栏统一区块栈服务"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs"
   },

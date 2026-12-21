@@ -10,7 +10,7 @@
     "zh-CN": "AI 输出语音朗读——可切音色/暂停/跳过/停止；默认浏览器 Web Speech，可选 edge-tts"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs",
     "test": "node --test tools/*.test.mjs"

@@ -14,7 +14,7 @@
     "en": "Queuing isn't scary; what's scary is forgetting what you wanted to say after queuing."
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs"
   },

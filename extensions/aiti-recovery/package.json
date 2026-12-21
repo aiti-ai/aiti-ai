@@ -10,7 +10,7 @@
     "zh-CN": "恢复 UI 扩展——队列恢复对话框（会话中断排队消息逐条决议）+ 重启恢复向导（中断会话两步处理），红线语义保留：绝不自动投递，续跑只发「继续」"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs"
   },

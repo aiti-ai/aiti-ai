@@ -11,7 +11,7 @@
     "zh-CN": "全插槽演示扩展 —— 框架验证用，覆盖每个扩展点"
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "test": "node --test",
     "deploy": "node tools/deploy.mjs"
   },

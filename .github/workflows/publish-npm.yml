@@ -313,6 +313,23 @@ jobs:
           path: publish-report.txt
           retention-days: 30
 
+      # Keep the CN mirror in step with what just shipped: npmmirror only
+      # refreshes on demand, and a lagging mirror is a 404 to every CN install.
+      # Covers every package published above (extensions, plugins, packages and
+      # standalone skills/ packages like ppt-deck), not just the main package.
+      - name: Sync npmmirror (all published specs)
+        if: ${{ inputs.registry == 'npmjs' && inputs.dry_run == 'false' }}
+        continue-on-error: true # the publish already happened; report the lag, do not fail the release
+        timeout-minutes: 45
+        run: |
+          SPECS=$(grep -oE '^\[published-spec\] \S+$' publish-report.txt | sed 's/^\[published-spec\] //' || true)
+          if [ -z "$SPECS" ]; then echo "no published specs in the report"; exit 0; fi
+          ARGS=()
+          while IFS= read -r spec; do ARGS+=(--spec "$spec"); done <<< "$SPECS"
+          echo "syncing $(( ${#ARGS[@]} / 2 )) spec(s):"
+          printf '%s\n' "$SPECS"
+          node scripts/sync-npmmirror.mjs "${ARGS[@]}" --timeout 1800
+
   # After a real official publish, fire aiti-docs' sync-ext-versions workflow
   # (repository_dispatch) so the docs-site extension catalog converges to the
   # versions that just shipped. Needs AITI_DOCS_TOKEN: a fine-grained PAT with

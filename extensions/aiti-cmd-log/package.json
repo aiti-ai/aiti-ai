@@ -13,7 +13,7 @@
     "en": "The part tail ate is still here."
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs"
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs"
   },
   "piWeb": {
     "protocol": "1.0",

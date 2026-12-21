@@ -10,7 +10,7 @@
     "zh-CN": "Pi Web 默认快捷键包——在 package.json 的 piWeb.keybindings 里声明键位，由宿主快捷键注册表读取：停用扩展即撤键位，用户可改键。"
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "watch": "node tools/build-client.mjs",
     "deploy": "node tools/deploy.mjs"
   },

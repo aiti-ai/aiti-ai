@@ -4,7 +4,7 @@
   "type": "module",
   "description": "方案先行提醒扩展——结合 aiti-git-trace 事件感知：md 变更绑定向导 + 大改未跟方案提醒 + 一键插入「更新方案文档：@file」",
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs",
     "test": "node --test"

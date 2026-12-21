@@ -675,6 +675,12 @@ if (TARGET === "official" && publishedPkgs.length) {
   }
 }
 
+// Machine-readable list of what actually shipped: registry mirror syncs (CI)
+// and post-release checks read these lines instead of parsing the report.
+if (publishedPkgs.length) {
+  for (const p of publishedPkgs) console.log(`[published-spec] ${p.fullName}@${p.version}`);
+}
+
 console.log("\n===== 发布报告 =====");
 for (const r of report) console.log(r);
 console.log(`\n发布 ${published} / 最新跳过 ${skippedUpToDate} / private 跳过 ${skippedPrivate} / 协议跳过 ${skippedProtocol} / 失败 ${failed}`);

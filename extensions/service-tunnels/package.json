@@ -20,7 +20,7 @@
   "homepage": "https://aiti.pw/extensions/service-tunnels.html",
   "license": "MIT",
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "deploy": "node tools/deploy.mjs",
     "test": "node --test server/*.test.mjs"
   },

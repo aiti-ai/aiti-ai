@@ -19,7 +19,7 @@
   },
   "type": "module",
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch:client": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs",
     "test": "node --experimental-strip-types --test aiti-updater.test.mjs"

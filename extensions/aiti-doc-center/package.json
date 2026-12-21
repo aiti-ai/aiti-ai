@@ -12,7 +12,7 @@
   "scripts": {
     "test": "node --experimental-strip-types --test doc-core.test.mjs doc-worker.test.mjs",
     "deploy": "node tools/deploy.mjs",
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "postbuild:client": "node tools/copy-worker.mjs",
     "watch": "vite build --watch --config vite.config.ts"
   },

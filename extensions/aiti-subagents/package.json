@@ -13,7 +13,7 @@
     "en": "The main agent does the thinking; the dirty work goes to the specialist."
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "watch": "node tools/build-client.mjs --watch"
   },
   "devDependencies": {

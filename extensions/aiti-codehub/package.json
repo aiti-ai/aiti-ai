@@ -14,7 +14,7 @@
     "en": "Requirements, branches and sessions in one place."
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "watch": "node tools/build-client.mjs --watch",
     "deploy": "node tools/deploy.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"

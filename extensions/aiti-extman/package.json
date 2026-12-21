@@ -15,7 +15,7 @@
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts"
   },
   "devDependencies": {

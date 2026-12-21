@@ -11,7 +11,7 @@
     "zh-CN": "AI token 用量统计 —— workspace/provider/model/key/时段多维报表，任意多维组合透视 + 桑基图 + CSV 导出，事件驱动零轮询，独立 SQLite 存储"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "build:server": "esbuild server/ingest-worker.ts --bundle --platform=node --format=esm --outfile=dist/ingest-worker.mjs --log-level=warning",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs"

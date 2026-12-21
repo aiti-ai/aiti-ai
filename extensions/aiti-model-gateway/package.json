@@ -26,7 +26,7 @@
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "deploy": "node tools/deploy.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },

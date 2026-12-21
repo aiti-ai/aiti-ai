@@ -10,7 +10,7 @@
     "zh-CN": "testagent-native（Windows 原生进程活体操控）可视面 —— broker 进程/会话/挂钩/事件流；原 aiti-wintrace（2026-11-07 改名）"
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "watch": "node tools/build-client.mjs --watch"
   },
   "devDependencies": {

@@ -19,7 +19,7 @@
     "zh-CN": "Git 历史浏览器——提交列表（消息/作者/路径/pickaxe 过滤）、文件历史（--follow 重命名跟随）、视口分段 blame、两版本对比、reflog 安全出口；数据全部走 aiti-git-ops 共享引擎"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
     "watch": "vite build --watch --config vite.config.ts",
     "deploy": "node tools/deploy.mjs"
   },

@@ -33,7 +33,7 @@
     "esbuild": "^0.25.12"
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "repository": {

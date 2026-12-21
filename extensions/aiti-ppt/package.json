@@ -24,7 +24,7 @@
     ]
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
     "prepack": "node tools/build-client.mjs",
     "watch": "vite build --watch --config vite.config.ts"
   },

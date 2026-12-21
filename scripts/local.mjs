@@ -10,7 +10,8 @@
  *   1. root deps      install when node_modules/next or node_modules/vite is missing
  *   2. pi plugins     write pi-plugins/* as local paths into ~/.pi/agent/settings.json
  *   3. ext deps       run bin/bundled-extensions-reconcile.js (shared node_modules + symlink)
- *   4. build clients  run each extension's build:client when its product is missing or stale
+ *   4. build clients  install each extension's local deps when missing, then run its
+ *                     build:client when the product is missing or stale
  *   5. start          next dev, or `next build` + `next start` with --prod
  *
  * No host env is introduced: PI_WEB_EXTENSIONS_DIR is never set, and deployment
@@ -41,6 +42,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { cpus, totalmem } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -191,6 +193,21 @@ function run(cmd, args, { cwd = REPO, env = process.env } = {}) {
     });
     child.on("error", (e) => resolveRun({ code: -1, output: `${output}\n${e.message}` }));
     child.on("close", (code) => resolveRun({ code: code ?? -1, output }));
+  });
+}
+
+/** npm install in one extension with live output. The install can run for
+ *  minutes (Windows especially); buffering it looks like a hang, so inherit
+ *  stdio and bound it with a timeout. */
+function installLocalDeps(ext, timeoutMs = 10 * 60 * 1000) {
+  const args = ["install", "--no-audit", "--no-fund", "--no-package-lock"];
+  return new Promise((resolveInstall) => {
+    const opts = { cwd: ext.dir, env: process.env, windowsHide: true, stdio: "inherit", timeout: timeoutMs };
+    const child = process.platform === "win32"
+      ? spawn([NPM, ...args].map(shQuote).join(" "), { ...opts, shell: true })
+      : spawn(NPM, args, opts);
+    child.on("close", (code, signal) => resolveInstall({ code: code ?? -1, signal }));
+    child.on("error", () => resolveInstall({ code: -1 }));
   });
 }
 
@@ -737,6 +754,34 @@ async function materializeAssets(ext) {
   }
 }
 
+/** Declared dependencies that neither the extension nor an ancestor node_modules
+ *  can resolve. Client builds (vite, markdown-docx, …) resolve from the
+ *  extension's own install; the shared root only carries server runtime deps. */
+function missingLocalDeps(ext) {
+  const declared = new Set([
+    ...Object.keys(ext.pkg.dependencies ?? {}),
+    ...Object.keys(ext.pkg.devDependencies ?? {}),
+  ]);
+  const req = createRequire(join(ext.dir, "package.json"));
+  const out = [];
+  for (const name of declared) {
+    try {
+      req.resolve(name);
+      continue;
+    } catch {
+      /* fall through to the package.json probe */
+    }
+    try {
+      req.resolve(`${name}/package.json`);
+      continue;
+    } catch {
+      /* fall through to the directory check */
+    }
+    if (!existsSync(join(ext.dir, "node_modules", ...name.split("/")))) out.push(name);
+  }
+  return out;
+}
+
 async function buildOne(ext) {
   const env = {
     ...process.env,
@@ -763,6 +808,23 @@ async function buildExtClients() {
   for (const ext of broken) log(`  rebuild ${ext.id} (${productProblem(ext)})`);
   if (todo.length === 0) return true;
 
+  // Client builds resolve vite and their other declared deps from the
+  // extension's own node_modules; the shared root only carries server runtime
+  // deps. Install up front so a fresh clone/checkout does not fail the build
+  // first and only retry afterwards.
+  if (!NO_INSTALL) {
+    for (const ext of todo) {
+      const missingDeps = missingLocalDeps(ext);
+      if (missingDeps.length === 0) continue;
+      const shown = missingDeps.slice(0, 4).join(", ") + (missingDeps.length > 4 ? ` +${missingDeps.length - 4}` : "");
+      log(`${ext.id}: installing local deps (missing ${shown})`);
+      const inst = await installLocalDeps(ext);
+      if (inst.code !== 0) {
+        warn(`${ext.id}: npm install failed${inst.signal === "SIGTERM" ? " (timed out)" : ""} — the build below reports what is missing`);
+      }
+    }
+  }
+
   const jobs = Math.max(1, Math.min(4, cpus().length || 1));
   let done = 0;
   const results = await runPool(todo, jobs, async (ext) => {
@@ -783,9 +845,9 @@ async function buildExtClients() {
     const retry = todo.filter((ext) => failedIds.has(ext.id));
     log(`installing local deps for ${retry.length} failed extension(s), then retrying`);
     for (const ext of retry) {
-      const inst = await run(NPM, ["install", "--no-audit", "--no-fund", "--no-package-lock"], { cwd: ext.dir });
+      const inst = await installLocalDeps(ext);
       if (inst.code !== 0) {
-        warn(`${ext.id}: npm install failed (${inst.output.split("\n").filter(Boolean).slice(-1)[0] ?? "unknown"})`);
+        warn(`${ext.id}: npm install failed${inst.signal === "SIGTERM" ? " (timed out)" : ""} — the retry below reports what is missing`);
       }
     }
     if (failed.some((f) => outputShowsExtSharedStaleness(f.output ?? ""))) {

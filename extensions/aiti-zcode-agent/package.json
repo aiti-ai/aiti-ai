@@ -13,7 +13,7 @@
     "en": "Where the GLM plan runs, that's where the panel watches it."
   },
   "scripts": {
-    "build:client": "node tools/build-client.mjs"
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs"
   },
   "aitiConfigs": {
     "configFiles": [
