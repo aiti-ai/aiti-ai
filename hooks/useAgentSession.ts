@@ -5739,7 +5739,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     dismissNotice,
     setNoticePaused,
     refreshSessionStats,
-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
+    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, loadModels, setActiveLeafId, setData, setMessages, loadContext,
     reloadCurrentSession,
     retrySessionLoad,
     scrollToBottom, scrollUserMsgToTop, scrollToMessage,

@@ -46,6 +46,9 @@ export type ExtModelEntry = {
   /** Right-aligned dim text in the model picker row (e.g. qoder billing coefficient "0.5x").
    *  Locale-neutral string rendered as-is; absent → host falls back to the provider id. */
   hint?: string;
+  /** Effective context window in tokens (per-model preference / feature / catalog default).
+   *  The host renders it compactly (200K, 1M) next to the row hint. */
+  contextWindow?: number;
   /** Server marked the model unavailable (gateway enable:false — quota exhausted / plan state).
    *  Disabled rows stay visible (greyed, not selectable) instead of being filtered out, so an
    *  all-models-disabled account no longer looks like a broken catalog. */

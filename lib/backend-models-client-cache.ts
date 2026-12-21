@@ -39,6 +39,7 @@ export interface CachedBackendModel {
   hint?: string;
   disabled?: boolean;
   badge?: { en: string; zh: string };
+  contextWindow?: number;
 }
 
 interface StorageLike {

@@ -245,7 +245,7 @@ interface Props {
   model?: { provider: string; modelId: string } | null;
   isAutoModelSelection?: boolean;
   modelNames?: Record<string, string>;
-  modelList?: { id: string; name: string; provider: string; providerName?: string; input?: string[]; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }[];
+  modelList?: { id: string; name: string; provider: string; providerName?: string; input?: string[]; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }[];
   modelError?: string | null;
   /** The session's folder, when it no longer exists (moved or renamed): said instead of a model error (#1422). */
   missingCwd?: string | null;
@@ -255,6 +255,10 @@ interface Props {
   modelScopeWarnings?: string[];
   /** Manually refresh the model catalog (passed by ChatWindow on the new-session page when the backend supports it; the refresh row is hidden by default) */
   onRefreshModels?: () => void;
+  /** Reload the model catalog in place (model-selector footer actions, e.g. after an extension changes catalog metadata). */
+  onReloadModels?: () => void;
+  /** Active backend type for the model-selector footer (existing session agent or new-session backend key). */
+  sessionBackendType?: string | null;
   modelsRefreshing?: boolean;
   /** Every available model, once loaded for the selector's "all" scope. */
   allModelList?: { id: string; name: string; provider: string; providerName?: string; note?: string }[] | null;
@@ -1721,7 +1725,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 
 const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   sessionId,
-  onSend, onAbort, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, gatewayRestartHint, onRefreshModels, modelsRefreshing,
+  onSend, onAbort, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, gatewayRestartHint, onRefreshModels, onReloadModels, sessionBackendType, modelsRefreshing,
   sessionCapabilities, onSwitchPermissionMode, permissionMode, permissionModes,
   contextPercent, contextUsage, onSessionStatsPanelOpen, onCompact, onAbortCompaction, isCompacting, compactError, compactResult, compactQueued, onCancelCompactQueue, modelSwitchPending, toolPreset, onToolPresetChange,  thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo, queuedMessages, tasks, inputHistory = [], onRecallQueue,
@@ -4494,7 +4498,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Build model options: prefer modelList (has provider info), fallback to modelNames
   const modelOptions: ModelSelectorOption[] = (() => {
     if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, status: m.disabled ? "disabled" : m.avail, ...(m.providerRL ? { providerRL: true } : {}), ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+      return modelList.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, status: m.disabled ? "disabled" : m.avail, ...(m.providerRL ? { providerRL: true } : {}), ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.badge ? { badge: m.badge } : {}), ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
     }
     return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
       provider: model?.provider ?? "unknown",
@@ -5987,6 +5991,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     pending={modelSwitchPending != null}
                     isAutoSelection={isAutoModelSelection}
                     onRefresh={onRefreshModels}
+                    onReloadModels={onReloadModels}
+                    sessionId={sessionId}
+                    backendType={sessionBackendType}
                     refreshing={modelsRefreshing}
                     hideIcon
                     ariaKeyShortcut={modelShortcutAria}
@@ -6439,6 +6446,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   pending={modelSwitchPending != null}
                   isAutoSelection={isAutoModelSelection}
                   onRefresh={onRefreshModels}
+                  onReloadModels={onReloadModels}
+                  sessionId={sessionId}
+                  backendType={sessionBackendType}
                   refreshing={modelsRefreshing}
                   defaultValue={defaultModel}
                   ariaKeyShortcut={modelShortcutAria}
@@ -6945,6 +6955,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       pending={modelSwitchPending != null}
                       isAutoSelection={isAutoModelSelection}
                       onRefresh={onRefreshModels}
+                      onReloadModels={onReloadModels}
+                      sessionId={sessionId}
+                      backendType={sessionBackendType}
                       refreshing={modelsRefreshing}
                       hideIcon
                       ariaKeyShortcut={modelShortcutAria}

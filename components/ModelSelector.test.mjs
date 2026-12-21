@@ -20,6 +20,7 @@ const {
   rememberRecentModel,
   pickRecentOptions,
   recentRowHint,
+  formatContextWindow,
   buildSelectorNavRows,
   selectorRowKey,
 } = await jiti.import("./ModelSelector.tsx");
@@ -316,6 +317,32 @@ test("ModelOptionButton shows name + provider suffix + availability status toget
   assert.match(html, /deepseek-v4-flash/);
   assert.match(html, /qoder-local/, "provider suffix must render (same on mobile)");
   assert.match(html, /429/, "rate-limit badge must render");
+});
+
+test("formatContextWindow compacts token counts", () => {
+  assert.equal(formatContextWindow(200000), "200K");
+  assert.equal(formatContextWindow(400000), "400K");
+  assert.equal(formatContextWindow(1000000), "1M");
+  assert.equal(formatContextWindow(1500000), "1.5M");
+  assert.equal(formatContextWindow(undefined), "");
+  assert.equal(formatContextWindow(0), "");
+});
+
+test("ModelOptionButton shows the effective context window next to an intact billing hint", async () => {
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { ModelOptionButton } = await jiti.import("./ModelSelector.tsx");
+  const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+  const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(ModelOptionButton, {
+    active: false,
+    label: "DeepSeek-Flash",
+    hint: "0.5x",
+    contextWindow: 1000000,
+    onClick: () => {},
+  })));
+  assert.match(html, /data-model-context-window="1000000"/);
+  assert.match(html, /1M/);
+  assert.match(html, /0\.5x/, "billing hint stays alongside the context window");
 });
 
 // ── Small-screen bottom row overflow prevention (2026-09-14) ──

@@ -205,7 +205,7 @@ export interface SessionProvider {
    * catalog is bound to a session (e.g. ACP requires session/new) and the
    * frontend falls back to its local list.
    */
-  listModels?(): Promise<Array<{ id: string; provider: string; label?: string; hint?: string; disabled?: boolean; badge?: { en: string; zh: string } }>>;
+  listModels?(): Promise<Array<{ id: string; provider: string; label?: string; hint?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }>>;
 
   /**
    * Manually refresh the model catalog (new-session page "refresh models"
@@ -214,7 +214,7 @@ export interface SessionProvider {
    * hides the button). Implementations own single-flight/timeout (shared with
    * startup probing); this contract adds no extra debounce.
    */
-  refreshModels?(): Promise<Array<{ id: string; provider: string; label?: string }>>;
+  refreshModels?(): Promise<Array<{ id: string; provider: string; label?: string; contextWindow?: number }>>;
 
   /**
    * Bring up a session handle. Implementations should be idempotent per

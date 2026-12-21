@@ -40,7 +40,7 @@ function asConcreteThinkingLevel(value?: string | null): ConcreteThinkingLevel |
 }
 
 export type SelectedModel = { provider: string; modelId: string };
-export type ModelEntry = { id: string; name: string; provider: string; providerName?: string; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; /** Right-aligned dim picker text from ext-agent catalogs (e.g. qoder billing "0.5x"); absent → provider id. */ hint?: string; /** Server-disabled ext model (quota/plan state); shown greyed and not selectable. */ disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/promo); host localizes. */ badge?: { en: string; zh: string } };
+export type ModelEntry = { id: string; name: string; provider: string; providerName?: string; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; /** Right-aligned dim picker text from ext-agent catalogs (e.g. qoder billing "0.5x"); absent → provider id. */ hint?: string; /** Server-disabled ext model (quota/plan state); shown greyed and not selectable. */ disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/promo); host localizes. */ badge?: { en: string; zh: string }; /** Effective context window in tokens; host renders it compactly in the picker row. */ contextWindow?: number };
 export type ModelsResponse = {
   models: Record<string, string>;
   modelList?: ModelEntry[];
@@ -471,8 +471,8 @@ export function useSessionModels(options: SessionModelsOptions) {
     //    A cached catalog (localStorage, slotted by provider type) is replayed synchronously first
     //    (stale-while-revalidate): the picker renders on first paint; the network result overwrites
     //    it on arrival and a non-empty answer rewrites the cache.
-    const applyBackendCatalog = (raw: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }>) => {
-      const list = raw.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+    const applyBackendCatalog = (raw: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }>) => {
+      const list = raw.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}), ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
       setModelList(list);
       setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
       setModelError(null);
@@ -495,7 +495,7 @@ export function useSessionModels(options: SessionModelsOptions) {
           apiUrl(`/api/session-backends?provider=${encodeURIComponent(newSessionBackend)}`),
           signal ? { signal } : undefined,
         );
-        const d = await res.json() as { models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }> | null; refreshable?: boolean };
+        const d = await res.json() as { models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }> | null; refreshable?: boolean };
         setModelsRefreshable(Boolean(d.refreshable));
         if (Array.isArray(d.models)) {
           if (d.models.length > 0) {
@@ -533,11 +533,11 @@ export function useSessionModels(options: SessionModelsOptions) {
     const backendCatalog = Boolean(session?.agent) && String(session?.agent ?? "").toLowerCase() !== "pi";
     if (!isNew && backendCatalog && sessionIdRef.current) {
       try {
-        const d = await sendAgentCommand<{ models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }> }>(
+        const d = await sendAgentCommand<{ models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string }; contextWindow?: number }> }>(
           sessionIdRef.current,
           { type: "list_models" },
         );
-        const list = (d.models ?? []).map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+        const list = (d.models ?? []).map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}), ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
         setModelList(list);
         setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
         setModelError(null);
@@ -596,14 +596,14 @@ export function useSessionModels(options: SessionModelsOptions) {
     try {
       const res = await fetch(apiUrl(`/api/session-backends?provider=${encodeURIComponent(newSessionBackend)}&refresh=1`));
       const d = await res.json() as {
-        models?: Array<{ id: string; provider: string; label?: string }> | null;
+        models?: Array<{ id: string; provider: string; label?: string; contextWindow?: number }> | null;
         refreshable?: boolean;
         error?: string;
       };
       if (!res.ok || !d.models || d.models.length === 0) {
         throw new Error(d.error || `HTTP ${res.status}`);
       }
-      const list = d.models.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider }));
+      const list = d.models.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
       setModelList(list);
       setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
       setModelsRefreshable(Boolean(d.refreshable));

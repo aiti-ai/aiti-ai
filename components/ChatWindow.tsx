@@ -647,7 +647,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleSetDefaultModel, handleSetDefaultThinkingLevel,
     handleRecallQueue, handleContinueQueue,
     handleBuiltinSlashCommand,
-    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, requestArgumentCompletions, loadAllModels, scrollToBottom,
+    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, requestArgumentCompletions, loadAllModels, loadModels, scrollToBottom,
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
@@ -661,6 +661,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     promptAnchorSpacerHeightRef,
     bottomComposerHeightRef,
   });
+  const reloadModels = useCallback(() => { void loadModels(); }, [loadModels]);
   // Message-image gallery: flatten the loaded transcript once per messages/entryIds change.
   // The getter stays referentially stable, so streaming transcript updates never re-render
   // image buttons just to hand them the latest list (it is read on click, not on render).
@@ -2470,6 +2471,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onForkMissingCwd={canForkMissingCwd ? openForkPicker : undefined}
       modelScopeWarnings={modelScopeWarnings}
       onRefreshModels={isNew && modelsRefreshable ? refreshModels : undefined}
+      onReloadModels={reloadModels}
+      sessionBackendType={isNew ? sessionBackend : (session?.agent ?? backendSource ?? null)}
       modelsRefreshing={modelsRefreshing}
       allModelList={allModelList}
       onLoadAllModels={isModelScopeActive ? loadAllModels : undefined}
