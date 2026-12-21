@@ -1717,6 +1717,56 @@ export function SessionsPanel(props: any) {
         }
         return items;
     };
+    // M1: external rows — live takeover (backend-extension continuation) + import.
+    // Rendered at the end of the meta line so they no longer reserve a trailing column.
+    const extRowActions = sess.agent && sess.agent !== "pi" ? (
+      <>
+        <button
+          title="打开(接管)——通过后端扩展继续此会话（需安装对应 ati-*-agent 扩展）"
+          disabled={isBusy(sess.id)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (isBusy(sess.id)) return;
+            const key = "live:" + sess.id;
+            markBusy(key);
+            void openLiveSession(sess.id, sess.cwd)
+              .then((r) => {
+                if (r.ok) {
+                  resolveSelectSession(props)?.({
+                    id: r.sessionId,
+                    path: "",
+                    cwd: sess.cwd ?? "",
+                    name: sessionTitle(sess),
+                    created: sess.created ?? new Date().toISOString(),
+                    modified: new Date().toISOString(),
+                    messageCount: sess.messageCount ?? 0,
+                    firstMessage: sess.firstMessage ?? "",
+                    transient: true,
+                  });
+                  collapsePanelIfCovering();
+                } else {
+                  showToast(
+                    (r.ok === false && r.reason === "no_provider")
+                      ? t("sm.openLive.noProvider", { agent: sess.agent ?? String(sess.id).split(":")[0] })
+                      : t("sm.openLive.failed", { error: (r.ok === false ? r.error : undefined) ?? (r.ok === false ? r.reason : undefined) }),
+                  );
+                }
+              })
+              .finally(() => markDone(key));
+          }}
+          style={{ ...miniBtn, opacity: isBusy(sess.id) ? 0.8 : 0.45, fontSize: 10, flexShrink: 0, color: ensureReadability("#a78bfa") }}
+        >{isBusy(sess.id) ? "⟳" : "⚡"}</button>
+        <button
+          title={t("sm.extViewHint")}
+          onClick={(e) => {
+            e.stopPropagation();
+            openExtViewer(sess.id);
+            collapsePanelIfCovering(); // 同行点击：仅小屏全屏浮窗会盖住查看器，那时才让位 cjk-ok
+          }}
+          style={{ ...miniBtn, opacity: 0.45, fontSize: 10, flexShrink: 0, color: ensureReadability("var(--ok, #22c55e)") }}
+        ><SIc name="arrowDown" size={10} /></button>
+      </>
+    ) : null;
     return (
     <div
       key={sess.id}
@@ -1736,7 +1786,7 @@ export function SessionsPanel(props: any) {
         openRowMenu(items, event.currentTarget, { x: event.clientX, y: event.clientY });
       }}
       style={{
-        display: "flex", alignItems: "center", gap: 8, padding: "7px 10px",
+        display: "flex", alignItems: "center", gap: 4, padding: "7px 10px",
         cursor: "pointer", borderRadius: 7,
         opacity: pending ? 0.45 : 1,
         pointerEvents: pending ? "none" : undefined,
@@ -1754,22 +1804,14 @@ export function SessionsPanel(props: any) {
           setSelection((prev) => { const n = new Set(prev); if (n.has(sess.id)) n.delete(sess.id); else n.add(sess.id); return n; });
         }}
         style={{
-          flexShrink: 0, cursor: "pointer", userSelect: "none", width: 16, textAlign: "center",
+          flexShrink: 0, cursor: "pointer", userSelect: "none", width: 14, textAlign: "center",
           // keep checkboxes half-visible during batch mode so select-all/invert
           // results stay readable; hover-reveal (0.25) otherwise
-          fontSize: 13, opacity: selection.has(sess.id) ? 1 : selection.size > 0 ? 0.6 : 0.25,
+          fontSize: 12, opacity: selection.has(sess.id) ? 1 : selection.size > 0 ? 0.6 : 0.25,
         }}
         onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
         onMouseLeave={(e) => { if (!selection.has(sess.id)) e.currentTarget.style.opacity = selection.size > 0 ? "0.6" : "0.25"; }}
       >{selection.has(sess.id) ? "☑" : "☐"}</span>
-      <div style={{ width: 14, flexShrink: 0, color: "var(--accent)", fontSize: 11, textAlign: "center" }}>
-        {pending ? "⏳" : s.running.has(sess.id) ? "⟳" : sess.archived ? "📦" : ""}
-      </div>
-      {/* M1: external-agent badge */}
-      {sess.planFirst && (
-        <span title="方案先行：已绑定方案文档（aiti-plan-first）" style={{ flexShrink: 0, display: "flex", alignItems: "center", color: "var(--ok, #3fb950)", border: "1px solid color-mix(in srgb, var(--ok, #3fb950) 33%, transparent)", borderRadius: 4, padding: "2px 4px", lineHeight: 1.5 }}><SIc name="clipboardList" size={10} /></span>
-      )}
-      {agentBadge(sess.agent)}
       <div style={{ flex: 1, minWidth: 0 }}>
         {renamingId === sess.id
           ? <input
@@ -1784,6 +1826,21 @@ export function SessionsPanel(props: any) {
               autoFocus={true}
             />
           : <div style={{ display: "flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+              {/* Status / source badges live inside the title line: the old fixed
+                  columns at both ends ate ~40% of a phone-width row. */}
+              {(pending || s.running.has(sess.id) || sess.archived) && (
+                <span
+                  title={pending ? (t("sm.pendingRemoval") ?? "正在移除…") : s.running.has(sess.id) ? t("sm.running") : t("sm.archived")}
+                  style={{ flexShrink: 0, color: "var(--accent)", fontSize: 11, lineHeight: 1 }}
+                >
+                  {pending ? "⏳" : s.running.has(sess.id) ? "⟳" : "📦"}
+                </span>
+              )}
+              {/* M1: external-agent badge */}
+              {sess.planFirst && (
+                <span title="方案先行：已绑定方案文档（aiti-plan-first）" style={{ flexShrink: 0, display: "flex", alignItems: "center", color: "var(--ok, #3fb950)", border: "1px solid color-mix(in srgb, var(--ok, #3fb950) 33%, transparent)", borderRadius: 4, padding: "2px 4px", lineHeight: 1.5 }}><SIc name="clipboardList" size={10} /></span>
+              )}
+              {agentBadge(sess.agent)}
               {/* §14.2.6: search hits render the snippet with <mark> highlights */}
               {searchHits
                 ? <span style={{ fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} dangerouslySetInnerHTML={{ __html: highlight(sess.firstMessage, q) }} />
@@ -1827,13 +1884,32 @@ export function SessionsPanel(props: any) {
                   {sess.lastRun.status === "failed" ? t("sm.runFailed") : sess.lastRun.status === "aborted" ? t("sm.runAborted") : t("sm.runInterrupted")}
                 </span>
               )}
+              {/* Row actions inline at the end of the title line (was a fixed right rail). */}
+              <TagEditPopover sessionId={sess.id} compact />
+              {(() => {
+                const items = buildRowMenuItems();
+                return items.length > 0 ? <RowMenu items={items} compact /> : null;
+              })()}
             </div>}
-        <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 1, fontSize: 11, color: "var(--text)", opacity: 0.72 }}>
-          <span style={{ fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 200 }}>{displayCwd(sess.cwd)}</span>
-          <span>{fmtRelative(sess.modified)}</span>
-          <span>{t("sm.msgCount", { count: sess.messageCount })}</span>
-          {/* §14.4.1 last-role badge */}
-          {sess.lastRole && <span title={`最后角色: ${sess.lastRole}`}>{roleBadge(sess.lastRole)}</span>}
+        {/* Meta line: text group truncates (cwd first), the row actions after it never wrap. */}
+        <div style={{ display: "flex", gap: 5, alignItems: "center", marginTop: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", gap: 5, alignItems: "center", flex: 1, minWidth: 0, fontSize: 11, color: "var(--text)", opacity: 0.72, whiteSpace: "nowrap", overflow: "hidden" }}>
+            <span title={sess.cwd} style={{ fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto", minWidth: 0 }}>{displayCwd(sess.cwd)}</span>
+            <span style={{ flexShrink: 0 }}>{fmtRelative(sess.modified)}</span>
+            <span style={{ flexShrink: 0 }}>{t("sm.msgCount", { count: sess.messageCount })}</span>
+            {/* §14.4.1 last-role badge */}
+            {sess.lastRole && <span title={`最后角色: ${sess.lastRole}`} style={{ flexShrink: 0, display: "flex" }}>{roleBadge(sess.lastRole)}</span>}
+          </div>
+          <StarButton
+            compact
+            sessionId={sess.id}
+            onToggle={(on) => void act(on ? "favorite" : "unfavorite", { sessionId: sess.id })}
+          />
+          {/* 单一 📦 ▾ → 原地展开 4 选项（已解决/未解决/直接/彻底删除）；仅未归档 + 非运行中的 pi 会话 cjk-ok */}
+          {(!sess.archived && (!sess.agent || sess.agent === "pi") && !s.running.has(sess.id)) && (
+            <ArchiveMenu compact sessionId={sess.id} />
+          )}
+          {extRowActions}
         </div>
         {/* §14.4.1 last message summary line */}
         {sess.lastMessage && (
@@ -1861,71 +1937,6 @@ export function SessionsPanel(props: any) {
           </div>
         )}
       </div>
-      <StarButton
-        sessionId={sess.id}
-        onToggle={(on) => void act(on ? "favorite" : "unfavorite", { sessionId: sess.id })}
-      />
-      <TagEditPopover sessionId={sess.id} />
-      {/* 单一 📦 ▾ → 原地展开 4 选项（已解决/未解决/直接/彻底删除）；仅未归档 + 非运行中的 pi 会话 */}
-      {(!sess.archived && (!sess.agent || sess.agent === "pi") && !s.running.has(sess.id)) && (
-        <ArchiveMenu sessionId={sess.id} />
-      )}
-      {/* M1: external rows — live takeover (backend-extension continuation) + import */}
-      {sess.agent && sess.agent !== "pi" && (
-        <>
-          <button
-            title="打开(接管)——通过后端扩展继续此会话（需安装对应 ati-*-agent 扩展）"
-            disabled={isBusy(sess.id)}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (isBusy(sess.id)) return;
-              const key = "live:" + sess.id;
-              markBusy(key);
-              void openLiveSession(sess.id, sess.cwd)
-                .then((r) => {
-                  if (r.ok) {
-                    resolveSelectSession(props)?.({
-                      id: r.sessionId,
-                      path: "",
-                      cwd: sess.cwd ?? "",
-                      name: sessionTitle(sess),
-                      created: sess.created ?? new Date().toISOString(),
-                      modified: new Date().toISOString(),
-                      messageCount: sess.messageCount ?? 0,
-                      firstMessage: sess.firstMessage ?? "",
-                      transient: true,
-                    });
-                    collapsePanelIfCovering();
-                  } else {
-                    showToast(
-                      (r.ok === false && r.reason === "no_provider")
-                        ? t("sm.openLive.noProvider", { agent: sess.agent ?? String(sess.id).split(":")[0] })
-                        : t("sm.openLive.failed", { error: (r.ok === false ? r.error : undefined) ?? (r.ok === false ? r.reason : undefined) }),
-                    );
-                  }
-                })
-                .finally(() => markDone(key));
-            }}
-            style={{ ...miniBtn, opacity: isBusy(sess.id) ? 0.8 : 0.45, fontSize: 10, flexShrink: 0, color: ensureReadability("#a78bfa") }}
-          >{isBusy(sess.id) ? "⟳" : "⚡"}</button>
-          <button
-            title={t("sm.extViewHint")}
-            onClick={(e) => {
-              e.stopPropagation();
-              openExtViewer(sess.id);
-              collapsePanelIfCovering(); // 同行点击：仅小屏全屏浮窗会盖住查看器，那时才让位
-            }}
-            style={{ ...miniBtn, opacity: 0.45, fontSize: 10, flexShrink: 0, color: ensureReadability("var(--ok, #22c55e)") }}
-          ><SIc name="arrowDown" size={10} /></button>
-        </>
-      )}
-      {/* 「⋯」更多菜单：编辑/生成名字/移动等低频操作。归档/彻底删除已收进行内 📦 ▾（ArchiveMenu），此处不再重复。
-          live pi 全量项经 buildLivePiRowMenuItems（row-menu.tsx）—— 与 SidebarDock 左栏行同一份菜单；
-          archived：重开（恢复并打开）/恢复/彻底删除（归档记录）+ 相关文档。外部 agent 行不提供（它们有专属的 ⚡/⬇）。 */}
-      {(() => {
-        const items = buildRowMenuItems();
-        return items.length > 0 ? <RowMenu items={items} /> : null;
-      })()}
     </div>
     );
   };

@@ -8,7 +8,7 @@ import { store, useStore, act, actPut, EMPTY_TAGS, ensureTags } from "./store";
 import { byIdMap, tagPath, sessionTagIds, descendantsLocal, inputStyle, ghostBtn, ensureReadability } from "./helpers";
 import { useFeature } from "./features";
 
-export function StarButton({ sessionId, onToggle }: { sessionId: string; onToggle: (on: boolean) => void }) {
+export function StarButton({ sessionId, onToggle, compact }: { sessionId: string; onToggle: (on: boolean) => void; compact?: boolean }) {
   // feature 门控（index.ts behavior.favorite-icons，默认关）：关闭时行内不显示收藏图标，
   // 收藏操作走 tag 下拉「收藏」项（tag-ui TagPicker，始终可用）。extman 切换即时生效。
   const show = useFeature("behavior.favorite-icons");
@@ -21,7 +21,7 @@ export function StarButton({ sessionId, onToggle }: { sessionId: string; onToggl
       onClick={(e) => { e.stopPropagation(); onToggle(!fav); }}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
-        width: 26, height: 26, padding: 0, flexShrink: 0,
+        width: compact ? 18 : 26, height: compact ? 18 : 26, padding: 0, flexShrink: 0,
         background: "none", border: "none", cursor: "pointer",
         color: fav ? ensureReadability("var(--warn, #f59e0b)") : "var(--text-muted)",
       }}
@@ -193,7 +193,7 @@ function openTagPopover(sessionId: string, rect: DOMRect) {
 /** 行内触发按钮（可安全随行 hover 卸载——状态在模块级）。
  *  「#」展示状态：有 tag → tag 色；无 tag 但有收藏 → 收藏黄（收藏图标默认关，
  *  收藏状态靠 # 体现）；既无 tag 也无收藏 → 默认灰。tag 优先于收藏。 */
-export function TagEditPopover({ sessionId }: { sessionId: string }) {
+export function TagEditPopover({ sessionId, compact }: { sessionId: string; compact?: boolean }) {
   const s = useStore();
   const data = s.tagData ?? EMPTY_TAGS;
   const tagIds = sessionTagIds(sessionId, data);
@@ -210,9 +210,9 @@ export function TagEditPopover({ sessionId }: { sessionId: string }) {
       }}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
-        width: 26, height: 26, padding: 0, flexShrink: 0,
+        width: compact ? 18 : 26, height: compact ? 18 : 26, padding: 0, flexShrink: 0,
         background: "none", border: "none", cursor: "pointer",
-        color: tagIds.length ? "var(--accent)" : (fav ? favColor : "var(--text-dim)"), fontSize: 13,
+        color: tagIds.length ? "var(--accent)" : (fav ? favColor : "var(--text-dim)"), fontSize: compact ? 12 : 13,
       }}
     >#</button>
   );

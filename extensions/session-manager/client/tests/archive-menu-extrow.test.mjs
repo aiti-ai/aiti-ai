@@ -57,17 +57,17 @@ export const jsx = (type, props) => ({ type, props });
 export const jsxs = jsx;
 export const jsxDEV = jsx;
 `;
-const HOST_SHIM_STUB = `export function t() { return undefined; }\n`;
+const HOST_SHIM_STUB = `export function t(key) { return key && key.startsWith("sm.archiveTag") ? key : undefined; }\nexport function getFeatures() { return {}; }\n`;
 /** store 桩：测试经 __setStore/__setKids 注入数据（不用 globalThis.__*，避免撞全局量灰名单门禁）。 */
 const STORE_STUB = `
+export const calls = { archive: [], assign: [] };
 let _store = { sessions: [], archived: [] };
 let _kids = [];
-export const calls = { archive: [] };
 export function __setStore(s) { _store = s; }
 export function __setKids(k) { _kids = k; }
 export function useStore() { return _store; }
 export function collectSubtreeIds() { return _kids; }
-export const act = async () => true;
+export const act = async (kind, args) => { calls.assign.push([kind, args]); return true; };
 export async function archiveSessions(ids) { calls.archive.push(ids); return { ok: true, skippedIds: [] }; }
 export const archiveExtSession = async () => ({ ok: true });
 export const deleteLiveSession = async () => null;
@@ -78,10 +78,16 @@ export function beginOptimisticRemoval() { return () => {}; }
 `;
 const CONFIRM_STUB = `export function showConfirm() {}\n`;
 const TOAST_STUB = `export function showToast() {}\n`;
-/** archive-menu imports the view hand-back after a real archive; the menu tests do not exercise it. */
-const PENDING_ARCHIVE_STUB = `export function resetViewIfArchived() {}\nexport function canonicalId(id) { return String(id ?? "").replace(/^pi:/, ""); }\n`;
+/** archive-menu imports the view hand-back after a real archive and armPending for running rows;
+ *  the ext-row tests do not exercise the view hand-back. */
+const PENDING_ARCHIVE_STUB = `
+export const calls = { arm: [] };
+export function resetViewIfArchived() {}
+export function canonicalId(id) { return String(id ?? "").replace(/^pi:/, ""); }
+export async function armPending(...args) { calls.arm.push(args); return { mode: "pending", item: { sessionId: args[0] } }; }
+`;
 const HELPERS_STUB = `export function ensureReadability(c) { return c; }\nexport const SIc = () => null;\n`;
-const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids, calls as storeCalls } from "./store.ts";\n`;
+const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids, calls as storeCalls } from "./store.ts";\nexport { calls as pendingCalls } from "./pending-archive-state.ts";\n`;
 
 /** 镜像源文件 + stub 同级依赖 → esbuild 打包 → 动态 import。 */
 async function loadArchiveMenu(t) {
@@ -129,6 +135,35 @@ function snapshot(tree) {
 }
 
 const TRIGGER = { getBoundingClientRect: () => ({ top: 80, bottom: 100, left: 60, right: 100, width: 40, height: 20 }) };
+
+/** Main popover div from the host's fragment tree. */
+function mainPopover(tree) {
+  const kids = tree?.props?.children;
+  return Array.isArray(kids) ? kids[0] : kids;
+}
+
+test("触发器在底部：菜单向上翻转，不盖住底栏", async (t) => {
+  const mod = await loadArchiveMenu(t);
+  globalThis.window = { innerWidth: 1600, innerHeight: 900 };
+  t.after(() => { delete globalThis.window; });
+  mod.__setStore({ sessions: [{ id: "main" }], archived: [], running: new Set() });
+  mod.__setKids([]);
+  mod.openArchiveMenuAt("main", { getBoundingClientRect: () => ({ top: 860, bottom: 880, left: 1500, right: 1540, width: 40, height: 20 }) });
+  const style = mainPopover(mod.ArchiveMenuHost()).props.style;
+  assert.equal(style.top, 714, "H = 32*4 + 2*3 + 8 = 142 → 860 - 142 - 4");
+});
+
+test("触发器 rect 全零（按钮已卸载）：菜单兜底在底部居中，不在左上角", async (t) => {
+  const mod = await loadArchiveMenu(t);
+  globalThis.window = { innerWidth: 1600, innerHeight: 900 };
+  t.after(() => { delete globalThis.window; });
+  mod.__setStore({ sessions: [{ id: "main" }], archived: [], running: new Set() });
+  mod.__setKids([]);
+  mod.openArchiveMenuAt("main", { getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) });
+  const style = mainPopover(mod.ArchiveMenuHost()).props.style;
+  assert.ok(style.top > 600, `expected the popover near the bottom, got top=${style.top}`);
+  assert.ok(style.left > 500, `expected horizontal centering, got left=${style.left}`);
+});
 
 /** 服务端实发名单（archiveCapableAgents() 结果节选）——测试里默认行都在名单内。 */
 const CAPABLE = ["claude", "qoder", "qodercn", "zcode", "codex"];
@@ -192,6 +227,50 @@ test("pi 行：空闲子会话照旧弹二级子菜单（点击不直接归档�
   clickItem(snap, "直接归档");
   await flush();
   assert.equal(snap.mod.storeCalls.archive.length, 0, "submenu opened instead of archiving");
+});
+
+/* ── Running: only the three archive items (no permanent delete); archive becomes pending-archive, tag runs first ── */
+test("运行中 pi 行：菜单无「彻底删除」，只留三个归档项", async (t) => {
+  const snap = await render(t, "main", [{ id: "main" }], [], CAPABLE, new Set(["pi:main"]));
+  for (const label of ["已解决归档", "未解决归档", "直接归档"]) {
+    assert.ok(snap.buttonTexts.some((x) => x.includes(label)), `应含「${label}」项，实际：${JSON.stringify(snap.buttonTexts)}`);
+  }
+  assert.equal(snap.buttonTexts.filter((x) => x.includes("彻底删除")).length, 0,
+    `运行中不得出现彻底删除，实际：${JSON.stringify(snap.buttonTexts)}`);
+});
+
+test("运行中 pi 行：已解决归档先打 tag，再置待归档（不立即归档）", async (t) => {
+  const snap = await render(t, "main", [{ id: "main" }], [], CAPABLE, new Set(["pi:main"]));
+  clickItem(snap, "已解决归档");
+  await flush();
+  assert.deepEqual(snap.mod.storeCalls.assign.at(-1), ["assign", { sessionId: "main", path: "sm.archiveTagResolved" }]);
+  assert.equal(snap.mod.pendingCalls.arm.at(-1)[0], "main", "arms a pending archive");
+  assert.equal(snap.mod.storeCalls.archive.length, 0, "never archives a running session now");
+});
+
+test("运行中 pi 行：直接归档只置待归档", async (t) => {
+  const snap = await render(t, "main", [{ id: "main" }], [], CAPABLE, new Set(["pi:main"]));
+  clickItem(snap, "直接归档");
+  await flush();
+  assert.equal(snap.mod.storeCalls.assign.length, 0, "direct archive assigns no tag");
+  assert.equal(snap.mod.pendingCalls.arm.at(-1)[0], "main");
+  assert.equal(snap.mod.storeCalls.archive.length, 0);
+});
+
+test("运行中 pi 行（带子会话）：二级菜单「同时待归档」把 childIds 交给服务器", async (t) => {
+  const snap = await render(t, "main", [{ id: "main" }, { id: "child" }], ["child"], CAPABLE, new Set(["pi:main"]));
+  clickItem(snap, "直接归档");
+  await flush();
+  assert.equal(snap.mod.storeCalls.archive.length, 0, "submenu opened instead of archiving");
+  // Re-render reads the module-level submenu state set by the click above.
+  const sub = snapshot(snap.mod.ArchiveMenuHost());
+  const i = sub.buttonTexts.findIndex((x) => x.includes("同时待归档 1 个子会话"));
+  assert.ok(i >= 0, `应含「同时待归档」项，实际：${JSON.stringify(sub.buttonTexts)}`);
+  sub.buttons[i].props.onClick();
+  await flush();
+  const arm = snap.mod.pendingCalls.arm.at(-1);
+  assert.equal(arm[0], "main");
+  assert.deepEqual(arm[3], ["child"], "childIds ride along to the server");
 });
 
 /* ── 能力门控：名单外的源不给「真归档」（点了必被服务端拒绝） ── */

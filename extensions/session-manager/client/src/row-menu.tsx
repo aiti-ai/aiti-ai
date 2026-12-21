@@ -434,7 +434,8 @@ export function buildExtRowMenuItems(opts: {
 }
 
 /** 「⋮」触发按钮（All Sessions 行内用；dock 行内自绘按钮直调 openRowMenu）。 */
-export function RowMenu(props: { items: MenuItem[] }) {
+export function RowMenu(props: { items: MenuItem[]; compact?: boolean }) {
+  const compact = props.compact === true;
   const [open, setOpen] = useState(rowMenuState.open);
   useEffect(() => {
     const l = () => setOpen(rowMenuState.open);
@@ -450,12 +451,12 @@ export function RowMenu(props: { items: MenuItem[] }) {
         onClick={(e) => { openRowMenu(props.items, e.currentTarget); }}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
-          width: 26, height: 22, padding: 0, flexShrink: 0,
-          background: open ? "var(--bg-hover)" : "var(--bg)",
-          border: "1px solid var(--border)",
-          borderRadius: 6, cursor: "pointer",
+          width: compact ? 20 : 26, height: compact ? 20 : 22, padding: 0, flexShrink: 0,
+          background: compact ? "none" : (open ? "var(--bg-hover)" : "var(--bg)"),
+          border: compact ? "none" : "1px solid var(--border)",
+          borderRadius: compact ? 5 : 6, cursor: "pointer",
           color: open ? "var(--text)" : "var(--text-dim)",
-          fontSize: 12, fontWeight: 700, lineHeight: 1,
+          fontSize: compact ? 13 : 12, fontWeight: 700, lineHeight: 1,
           opacity: open ? 1 : 0.7,
           transition: "background .12s, color .12s, opacity .12s, border-color .12s",
         }}

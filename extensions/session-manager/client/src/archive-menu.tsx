@@ -25,12 +25,12 @@
  */
 import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { t } from "./host-shim";
+import { getFeatures, t } from "./host-shim";
 import { act, archiveSessions, archiveExtSession, deleteLiveSession, hideExtSession, collectSubtreeIds, useStore, beginOptimisticRemoval } from "./store";
 import { isRunningId } from "./composer-archive.pure";
 import { showConfirm } from "./confirm-dialog";
 import { ensureReadability, SIc } from "./helpers";
-import { resetViewIfArchived, canonicalId } from "./pending-archive-state";
+import { armPending, resetViewIfArchived, canonicalId } from "./pending-archive-state";
 import { showToast } from "./toast";
 
 type Mode = "resolved" | "unresolved" | "direct" | "delete";
@@ -44,30 +44,62 @@ const SUB_MIN = 154;
 const ITEM_H = 32;
 const GAP = 2;
 
+/** Grace minutes from the extman feature (string, fractions allowed) for the arm toast. */
+function graceMinutes(): string {
+  const raw = getFeatures()["behavior.pending-archive-grace"];
+  const n = typeof raw === "string" ? Number(raw) : Number(raw ?? 3);
+  if (!Number.isFinite(n) || n < 0) return "3";
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+}
+
+/** Trigger geometry captured when the menu opens (plain rect, re-placed on viewport changes). */
+type AnchorRect = { top: number; left: number; right: number; bottom: number; width: number; height: number };
+
 /* ── 模块级弹层状态（单实例，同 tag-ui tagPopoverState 模式）── */
 const archiveMenuState = {
-  open: null as null | { sessionId: string; top: number; left: number },
+  open: null as null | { sessionId: string; anchor: AnchorRect; top: number; left: number; running?: boolean },
   subs: new Set<() => void>(),
 };
 export function closeArchiveMenu() {
   archiveMenuState.open = null;
   for (const l of archiveMenuState.subs) l();
 }
-/** 命令式打开（topbar 薄触发用）：懒加载方传入触发元素，取 rect 后与组件内 onClick 同路径。
- *  el 为 null（React 合成事件在异步回调里 currentTarget 已置空）时静默返回，不抛异常。 */
-export function openArchiveMenuAt(sessionId: string, el: HTMLElement | null) {
+/** Command-style open (topbar/composer thin triggers): takes the trigger element or a rect
+ *  captured synchronously at click time. Returns silently for a null trigger. */
+export function openArchiveMenuAt(sessionId: string, el: HTMLElement | DOMRect | null, opts?: { running?: boolean }) {
   if (!el) return;
-  openArchiveMenu(sessionId, el.getBoundingClientRect());
+  const rect = typeof (el as HTMLElement).getBoundingClientRect === "function"
+    ? (el as HTMLElement).getBoundingClientRect()
+    : (el as DOMRect);
+  openArchiveMenu(sessionId, rect, opts);
 }
-function openArchiveMenu(sessionId: string, rect: DOMRect) {
+
+/** Place the popover next to its trigger, flipping above when the lower half is tight.
+ *  A zero rect (trigger unmounted/hidden before the lazy chunk landed) anchors to the
+ *  bottom center instead of parking the menu in the top-left corner. */
+function placeMenu(rect: AnchorRect): { top: number; left: number } {
   const W = MENU_EST;
+  const H = ITEM_H * 4 + GAP * 3 + 8;
+  if (!rect.width && !rect.height && !rect.top && !rect.left) {
+    return {
+      top: Math.max(8, window.innerHeight - H - 72),
+      left: Math.max(8, Math.round(window.innerWidth / 2 - W / 2)),
+    };
+  }
   let left = rect.right - W;
   if (left < 8) left = 8;
   if (left + W > window.innerWidth - 8) left = window.innerWidth - W - 8;
   let top = rect.bottom + 4;
-  const H = ITEM_H * 4 + GAP * 3 + 8;
   if (top + H > window.innerHeight - 8) top = Math.max(8, rect.top - H - 4);
-  archiveMenuState.open = { sessionId, top, left };
+  return { top, left };
+}
+
+function openArchiveMenu(sessionId: string, rect: AnchorRect, opts?: { running?: boolean }) {
+  const { top, left } = placeMenu(rect);
+  archiveMenuState.open = {
+    sessionId, top, left, running: opts?.running === true,
+    anchor: { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+  };
   for (const l of archiveMenuState.subs) l();
 }
 
@@ -86,7 +118,7 @@ function closeSubMenu() {
 }
 
 /** 行内 📦 触发按钮（状态在模块级，可安全随行 hover 卸载）。 */
-export function ArchiveMenu({ sessionId }: { sessionId: string }) {
+export function ArchiveMenu({ sessionId, compact }: { sessionId: string; compact?: boolean }) {
   const [open, setOpen] = useState(archiveMenuState.open?.sessionId === sessionId);
   useEffect(() => {
     const l = () => setOpen(archiveMenuState.open?.sessionId === sessionId);
@@ -104,12 +136,12 @@ export function ArchiveMenu({ sessionId }: { sessionId: string }) {
       }}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
-        width: 32, height: 32, padding: 0, flexShrink: 0, fontSize: 13,
-        background: open ? "var(--bg-hover)" : "var(--bg-hover)",
-        border: "1px solid var(--border)", borderRadius: 7, cursor: "pointer",
+        width: compact ? 20 : 32, height: compact ? 20 : 32, padding: 0, flexShrink: 0, fontSize: 13,
+        background: compact ? "none" : (open ? "var(--bg-hover)" : "var(--bg-hover)"),
+        border: compact ? "none" : "1px solid var(--border)", borderRadius: compact ? 5 : 7, cursor: "pointer",
         color: open ? "var(--text)" : "var(--text-muted)",
       }}
-    ><SIc name="archive" size={14} /></button>
+    ><SIc name="archive" size={compact ? 13 : 14} /></button>
   );
 }
 
@@ -137,7 +169,7 @@ export function ArchiveMenuHost() {
   useEffect(() => {
     if (open && boxRef.current) setMenuW(Math.round(boxRef.current.getBoundingClientRect().width) || 0);
   }, [open]);
-  // 点击外部关闭：主菜单/子菜单内部与 📦 触发按钮（保 toggle 语义）放行。
+  // Click outside closes: main/sub menu internals and the trigger button (keep toggle semantics) pass through.
   useEffect(() => {
     if (!open && !sub) return;
     const onDown = (e: MouseEvent) => {
@@ -151,6 +183,21 @@ export function ArchiveMenuHost() {
     document.addEventListener("mousedown", onDown, true);
     return () => document.removeEventListener("mousedown", onDown, true);
   }, [open, sub]);
+  // Re-place on viewport changes (mobile keyboard, rotation): the anchor is the trigger's
+  // geometry at open time, so a shrunken viewport must not leave the popover off-screen.
+  useEffect(() => {
+    if (!open) return;
+    const onResize = () => {
+      const cur = archiveMenuState.open;
+      if (!cur) return;
+      const { top, left } = placeMenu(cur.anchor);
+      if (cur.top === top && cur.left === left) return;
+      archiveMenuState.open = { ...cur, top, left };
+      for (const l of archiveMenuState.subs) l();
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [open]);
   if (!open) return null;
 
   // ext 源行（zcode/cursor 等只读镜像行，agent 非 pi）：归档管线只认 pi 会话文件，
@@ -158,6 +205,10 @@ export function ArchiveMenuHost() {
   const openRow = [...(store.sessions ?? []), ...(store.archived ?? [])]
     .find((r) => String((r as { id?: unknown }).id) === open.sessionId) as { agent?: string } | undefined;
   const isExtRow = !!openRow?.agent && openRow.agent !== "pi";
+  // Running pi session: the menu keeps the three archive items only (no delete) and turns the
+  // archive into a pending archive. The composer passes its streaming state, the sidebar relies
+  // on the running set.
+  const isRunning = !isExtRow && (open.running === true || isRunningId(store.running, open.sessionId));
 
   // 该会话是否有子会话（subagents/forks）：渲染期算一次，决定 › 显示与 hover 展开
   const childIds = collectSubtreeIds(store.sessions, open.sessionId);
@@ -250,6 +301,36 @@ export function ArchiveMenuHost() {
     }
   };
 
+  /** Running session: the tag part executes immediately (it is effective right away), the
+   *  archive becomes a pending archive (fires after a normal finish, cancels on errors/stops). */
+  const armRun = async (mode: Mode, childIds: string[], together: boolean) => {
+    if (busy || !open) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      if (mode === "resolved" || mode === "unresolved") {
+        const tagPath = mode === "resolved" ? t("sm.archiveTagResolved") : t("sm.archiveTagUnresolved");
+        const ok = await act("assign", { sessionId: open.sessionId, path: tagPath });
+        if (!ok) { setErr(`${open.sessionId.slice(0, 8)} tag 失败`); return; }
+      }
+      const row = openRow as Record<string, unknown> | undefined;
+      const title = typeof row?.name === "string" && row.name
+        ? row.name
+        : typeof row?.firstMessage === "string" ? row.firstMessage.slice(0, 60) : undefined;
+      const minutes = graceMinutes();
+      const r = await armPending(
+        open.sessionId,
+        typeof row?.cwd === "string" ? row.cwd : undefined,
+        title,
+        together && childIds.length ? childIds : [],
+      );
+      if (r.mode !== "pending") { setErr(t("sm.archiveFailed")); return; }
+      showToast(minutes === "3" ? t("sm.pendingArmed") : t("sm.pendingArmedGrace", { minutes }));
+      closeArchiveMenu();
+      closeSubMenu();
+    } finally { setBusy(false); }
+  };
+
   const run = async (mode: Mode) => {
     if (busy || !open) return;
     setErr(null);
@@ -270,6 +351,7 @@ export function ArchiveMenuHost() {
       });
       return;
     }
+    if (isRunning) { await armRun(mode, [], false); return; }
     await doRun(open.sessionId, mode, [], false);
   };
 
@@ -453,10 +535,15 @@ export function ArchiveMenuHost() {
           </>
         ) : (
           <>
+            {isRunning && (
+              <div style={{ padding: "4px 9px", fontSize: 10, lineHeight: 1.35, maxWidth: 200, whiteSpace: "normal", color: "var(--text-muted)" }}>
+                {t("sm.archiveRunningHint")}
+              </div>
+            )}
             {item("resolved", <SIc name="checkCircle" size={13} />, t("sm.archiveResolved") ?? "已解决归档", ensureReadability("var(--ok, #22c55e)"), false)}
             {item("unresolved", <SIc name="helpCircle" size={13} />, t("sm.archiveUnresolved") ?? "未解决归档", ensureReadability("#64748b"), false)}
             {item("direct", <SIc name="archive" size={13} />, t("sm.archiveDirect") ?? "直接归档", ensureReadability("var(--warn, #f59e0b)"), false)}
-            {item("delete", <SIc name="trash" size={13} />, t("sm.archiveDelete") ?? "彻底删除", ensureReadability("var(--danger, #f87171)"), true)}
+            {!isRunning && item("delete", <SIc name="trash" size={13} />, t("sm.archiveDelete") ?? "彻底删除", ensureReadability("var(--danger, #f87171)"), true)}
           </>
         )}
         {err && !sub && (
@@ -480,7 +567,9 @@ export function ArchiveMenuHost() {
           </div>
           {/* 同时处理（默认推荐，放上面） */}
           <button
-            onClick={() => void doRun(open.sessionId, sub, count ? kidsFor(sub) : [], true)}
+            onClick={() => void (isRunning
+              ? armRun(sub, count ? kidsFor(sub) : [], true)
+              : doRun(open.sessionId, sub, count ? kidsFor(sub) : [], true))}
             disabled={busy}
             style={{
               display: "flex", width: "100%", padding: "6px 9px",
@@ -496,16 +585,20 @@ export function ArchiveMenuHost() {
               <span style={{ fontWeight: 700 }}>
                 {isDelete
                   ? (t("sm.childrenTogetherBtnDelete", { count }) ?? `同时删除 ${count} 个子会话`)
-                  : (t("sm.childrenTogetherBtnArchive", { count }) ?? `同时归档 ${count} 个子会话`)}
+                  : isRunning
+                    ? (t("sm.pendingChildrenTogetherBtn", { count }) ?? `同时待归档 ${count} 个子会话`)
+                    : (t("sm.childrenTogetherBtnArchive", { count }) ?? `同时归档 ${count} 个子会话`)}
               </span>
             </span>
             <span style={{ fontSize: 10, color: "var(--text-muted)", paddingLeft: 20 }}>
-              {t("sm.childrenHintTogether") ?? "连同主会话，先子后主"}
+              {isRunning ? t("sm.pendingChildrenHint") : (t("sm.childrenHintTogether") ?? "连同主会话，先子后主")}
             </span>
           </button>
           {/* 只处理主会话 */}
           <button
-            onClick={() => void doRun(open.sessionId, sub, childIds, false)}
+            onClick={() => void (isRunning
+              ? armRun(sub, childIds, false)
+              : doRun(open.sessionId, sub, childIds, false))}
             disabled={busy}
             style={{
               display: "flex", flexDirection: "column", alignItems: "stretch", gap: 1,
@@ -521,7 +614,9 @@ export function ArchiveMenuHost() {
               <span>
                 {isDelete
                   ? (t("sm.childrenKeepBtnDelete") ?? "只删除主会话")
-                  : (t("sm.childrenKeepBtnArchive") ?? "只归档主会话")}
+                  : isRunning
+                    ? (t("sm.pendingChildrenKeepBtn") ?? "只待归档主会话")
+                    : (t("sm.childrenKeepBtnArchive") ?? "只归档主会话")}
               </span>
             </span>
             <span style={{ fontSize: 10, color: "var(--text-muted)", paddingLeft: 20 }}>
