@@ -41,7 +41,22 @@ async function fetchManifest(): Promise<{ manifest: ReturnType<typeof parseDeskt
   }
 }
 
-const loadManifest = createRefreshingCache("pi-web:desktop-update-manifest", CACHE_TTL_MS, fetchManifest);
+const loadManifest = createRefreshingCache("pi-web:desktop-update-manifest", CACHE_TTL_MS, async () => {
+  const result = await fetchManifest();
+  // A failed fetch is not a value: throw so the cache keeps the last good
+  // manifest instead of serving "unavailable" for 12 h.
+  if (result.source !== "manifest") throw new Error("desktop manifest unavailable");
+  return result;
+});
+
+/** The manifest for this request; a force refresh never downgrades a cached one. */
+async function readManifest(force: boolean): Promise<{ manifest: ReturnType<typeof parseDesktopManifest>; source: "manifest" | "unavailable" }> {
+  try {
+    return await loadManifest({ force });
+  } catch {
+    return { manifest: null, source: "unavailable" };
+  }
+}
 
 function evaluate(
   manifest: ReturnType<typeof parseDesktopManifest>,
@@ -61,7 +76,6 @@ export async function GET(request: Request) {
   // force=1 is the "Check again" button: skip the 12 h manifest cache so a
   // just-fixed desktop.json is visible without restarting the server.
   const force = new URL(request.url).searchParams.get("force") === "1";
-  const manifestSource = () => (force ? fetchManifest() : loadManifest());
   const identity = readDesktopIdentity();
   if (!identity.present) {
     // The server was not started by the desktop launcher — but a desktop app
@@ -72,14 +86,14 @@ export async function GET(request: Request) {
     if (!detected) {
       return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: "", piWebMinDesktop: null, source: "skipped" }));
     }
-    const { manifest, source } = await manifestSource();
+    const { manifest, source } = await readManifest(force);
     return NextResponse.json(evaluateDesktopUpdate({ identity: detected, manifest, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source, staged: readStagedDesktopUpdate() }));
   }
   if (SKIP_VERSION_CHECK) {
     return NextResponse.json(evaluateDesktopUpdate({ identity, manifest: null, currentPiWeb: installedVersion(), piWebMinDesktop: readPiWebMinDesktop(), source: "skipped", staged: readStagedDesktopUpdate() }));
   }
   try {
-    const { manifest, source } = await manifestSource();
+    const { manifest, source } = await readManifest(force);
     return NextResponse.json(evaluate(manifest, source));
   } catch (error) {
     // The identity is still worth reporting: the UI can say the check failed.
