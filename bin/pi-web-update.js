@@ -8,6 +8,8 @@ const fs = require("fs");
 const os = require("os");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const windowsService = require("./windows-service");
 const { join } = path;
 
 const NPM_LATEST_URL = "https://registry.npmjs.org/@aiti-ai%2Fpi-web/latest";
@@ -3016,6 +3018,85 @@ async function runningForInstall(listRecords, installDir, options = {}) {
   return records.filter((record) => recordReferencesInstall(record, installDir, options));
 }
 
+// ---- Windows services around an update --------------------------------
+//
+// Replacing the install needs its server stopped. A service-managed server
+// cannot be stopped by killing its tree: that is denied without the service's
+// rights, and the manager restarts it even when the kill succeeds. Stop the
+// SERVICE for the update and start it again afterwards; anything not
+// service-managed keeps the old "Run `pi-web stop` first" refusal.
+
+/** Stop the services behind `running` servers.
+ *  Returns null when none is service-managed, `{ ok: false }` when a service was
+ *  found but could not be stopped, and `{ ok: true, services }` otherwise. */
+async function stopServicesForUpdate(running, {
+  platform = process.platform,
+  findService = windowsService.findOwningService,
+  stopService = windowsService.stopService,
+  error = console.error,
+} = {}) {
+  if (platform !== "win32" || running.length === 0) return null;
+  const services = [];
+  for (const record of running) {
+    const service = findService(record.stopPid ?? record.pid);
+    // selfInside: this CLI is part of that service (the upgrade assistant),
+    // so stopping it would end the very process doing the update.
+    if (!service || service.selfInside) continue;
+    if (services.some((kept) => kept.name === service.name)) continue;
+    const outcome = await stopService(service.name);
+    if (!outcome.ok) {
+      error(outcome.reason === "denied"
+        ? `Could not stop the Windows service "${service.name}" running pi-web: administrator rights are required.\n`
+          + "Run this command from an elevated prompt (\"Run as administrator\"), then retry."
+        : `The Windows service "${service.name}" running pi-web is still ${windowsService.serviceStateName(outcome.state)}; retry once it has stopped.`);
+      return { ok: false };
+    }
+    services.push(service);
+  }
+  return services.length > 0 ? { ok: true, services } : null;
+}
+
+/** Run `run` with the services behind the running servers stopped, and start
+ *  them again afterwards (also when the update fails - the service must not
+ *  stay down). */
+async function withServiceWindow(options, run) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32" || typeof options.listRecords !== "function") return run();
+  let running;
+  try {
+    running = await runningForInstall(options.listRecords, options.pkgDir, { platform });
+  } catch {
+    return run();
+  }
+  if (running.length === 0) return run();
+  const window = await stopServicesForUpdate(running, {
+    platform,
+    findService: options.findService ?? windowsService.findOwningService,
+    stopService: options.stopService ?? windowsService.stopService,
+    error: options.error ?? console.error,
+  });
+  if (!window) return run();
+  if (!window.ok) return 1;
+  const log = options.log ?? console.log;
+  for (const service of window.services) {
+    log(`Stopped the Windows service "${service.name}" for the update; it will be started again afterwards.`);
+  }
+  try {
+    return await run();
+  } finally {
+    const startService = options.startService ?? windowsService.startService;
+    for (const service of window.services) {
+      try {
+        const started = await startService(service.name);
+        if (started.ok) log(`Started the Windows service "${service.name}" again.`);
+        else log(`The Windows service "${service.name}" did not report running - start it yourself: sc start ${service.name}`);
+      } catch (startError) {
+        log(`Could not start the Windows service "${service.name}" (${startError.message}) - start it yourself: sc start ${service.name}`);
+      }
+    }
+  }
+}
+
 async function runArchiveUpdate({
   check,
   currentVersion,
@@ -3324,7 +3405,7 @@ async function runCommitMode(options) {
     out.emit({ ok: false, phase: "commit", channel, error: "unsupported-channel" });
     return 1;
   }
-  return withUpdateLock(options, async () => {
+  return withUpdateLock(options, () => withServiceWindow(options, async () => {
     let result;
     try {
       result = await handler({ ...options, out });
@@ -3341,7 +3422,7 @@ async function runCommitMode(options) {
     out.log(`pi-web is now on ${result.toVersion}; the previous install stays at ${result.backupPath}.`);
     out.log("Start it with: pi-web start");
     return 0;
-  });
+  }));
 }
 
 async function runRollbackMode(options) {
@@ -3353,7 +3434,7 @@ async function runRollbackMode(options) {
     out.emit({ ok: false, phase: "rollback", channel, error: "unsupported-channel" });
     return 1;
   }
-  return withUpdateLock(options, async () => {
+  return withUpdateLock(options, () => withServiceWindow(options, async () => {
     const result = await handler({ ...options, out });
     out.emit(result);
     if (!result.ok) {
@@ -3363,7 +3444,7 @@ async function runRollbackMode(options) {
     out.log(`Restored ${result.toVersion} at ${result.restoredDir}; ${result.keptDir} is left in place.`);
     out.log("Restart the server to finish the rollback: pi-web start");
     return 0;
-  });
+  }));
 }
 
 function runStatusMode(options) {
@@ -3421,7 +3502,7 @@ async function runUpdate(options) {
         ? runArchiveUpdate(options)
         : runNpmUpdate(options));
       if (mode === "check") return run();
-      return withUpdateLock(options, run);
+      return withUpdateLock(options, () => withServiceWindow(options, run));
     }
   }
 }
@@ -3579,6 +3660,8 @@ module.exports = {
   rollbackGit,
   rollbackNpm,
   runningForInstall,
+  stopServicesForUpdate,
+  withServiceWindow,
   runNpmInstall,
   runStreaming,
   runUpdate,
