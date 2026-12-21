@@ -403,11 +403,17 @@ export async function planMerge({ repoRoot, sessionId, baseCommit, viewRoot, fil
           const status = parts[i];
           const rel = parts[i + 1];
           if (stages.has(rel)) continue;
-          if (status === "D") clean.push({ rel, kind: "delete" });
+          if (status === "D") {
+            const dw = await planMergeReadBlob(store, ours, rel, capBytes);
+            clean.push({ rel, kind: "delete", ours: dw.text ?? undefined });
+          }
           else {
             const c = await planMergeReadBlob(store, mergedTree, rel, capBytes);
             if (c.text === null) clean.push({ rel, kind: "write", ...(c.large ? { oversized: true } : { binary: true }) });
-            else clean.push({ rel, kind: "write", content: c.text, mode: 0o100644 });
+            else {
+              const w = await planMergeReadBlob(store, ours, rel, capBytes);
+              clean.push({ rel, kind: "write", content: c.text, mode: 0o100644, ours: w.text ?? undefined });
+            }
           }
         }
         return { status: conflicts.length > 0 ? "conflict" : "merged", clean, conflicts, mergedTree };

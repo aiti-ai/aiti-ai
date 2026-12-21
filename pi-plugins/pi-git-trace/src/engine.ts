@@ -202,6 +202,10 @@ export interface PlanMergeCleanEntry {
 	kind: "write" | "delete";
 	content?: string;
 	mode?: number;
+	/** workspace content at merge time (the ours blob text); the acceptor re-checks
+	 *  the file still equals this before writing, so concurrent edits in the apply
+	 *  window turn into conflicts instead of silent overwrites */
+	ours?: string;
 	/** oversized or binary: no content carried; the caller falls back to the sandbox view */
 	oversized?: boolean;
 	binary?: boolean;
@@ -1111,7 +1115,8 @@ export class TraceEngine {
 						const rel = parts[i + 1]!;
 						if (stages.has(rel)) continue; // conflicts already collected from stage entries
 						if (status === "D") {
-							clean.push({ rel, kind: "delete" });
+							const dw = await readBlob(ours, rel);
+							clean.push({ rel, kind: "delete", ours: dw.text ?? undefined });
 						} else {
 							const c = await readBlob(mergedTree, rel);
 							if (c.text === null) {
@@ -1119,7 +1124,8 @@ export class TraceEngine {
 							} else {
 								const ls = await rt.git.tryRun(["ls-tree", mergedTree, "--", rel]);
 								const mode = parseInt((ls.stdout.split(/\s+/)[0] || "100644"), 8) || 0o100644;
-								clean.push({ rel, kind: "write", content: c.text, mode });
+								const w = await readBlob(ours, rel);
+								clean.push({ rel, kind: "write", content: c.text, mode, ours: w.text ?? undefined });
 							}
 						}
 					}
