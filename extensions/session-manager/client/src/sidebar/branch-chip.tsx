@@ -18,7 +18,8 @@ import {
   WorktreeProvisioningOverlay,
 } from "../worktree-provisioning";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
-import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
+import { startAiSession } from "@aiti-ai/ext-shared/git-ops-client/start-ai-session";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths-browser";
 import type { WorktreeRuntime } from "./use-worktree";
 
 /** refs 快照缓存（模块级，页面生命周期内）：切回已探测过的 cwd 立即显示、零请求。 */
@@ -206,6 +207,10 @@ export function useBranchChip(opts: {
           : worktree.remove(path, force);
       }}
       onWorktreeChanged={() => worktree.refresh()}
+      onPreviewMerge={(path, target) => worktree.previewMerge(path, target)}
+      onMergeWorktree={(path, options) => worktree.merge(path, options)}
+      onAbortMerge={(path, expectedTargetHead, targetBranch) => worktree.abortMerge(path, expectedTargetHead, targetBranch)}
+      onAiMerge={({ cwd, prompt }) => startAiSession(apiUrl, { cwd, prompt })}
       onChanged={() => {
         // checkout/stash 后 chip 分支名即时刷新
         api.refs(cwd).then((r) => {

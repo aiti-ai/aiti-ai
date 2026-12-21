@@ -21,7 +21,8 @@ import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // initialization", measured 2026-11-24).
 import { BranchPanel, BranchChipBadge } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { useWorktree } from "@aiti-ai/ext-shared/git-ops-client/use-worktree";
-import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
+import { startAiSession } from "@aiti-ai/ext-shared/git-ops-client/start-ai-session";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths-browser";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
@@ -455,6 +456,10 @@ export function GitBar(p: {
         onCreateWorktree={(b) => worktree.create(b)}
         onRemoveWorktree={(path, force) => worktree.remove(path, force)}
         onWorktreeChanged={() => worktree.refresh()}
+        onPreviewMerge={(path, target) => worktree.previewMerge(path, target)}
+        onMergeWorktree={(path, options) => worktree.merge(path, options)}
+        onAbortMerge={(path, head, target) => worktree.abortMerge(path, head, target)}
+        onAiMerge={({ cwd, prompt }) => startAiSession(apiUrl, { cwd, prompt })}
         worktreesLoading={worktree.loading}
         worktreesError={worktree.error}
         openFile={(fp) => openFile(fp, fp.split("/").pop())}

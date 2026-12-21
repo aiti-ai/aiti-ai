@@ -17,9 +17,10 @@ import { createPortal } from "react-dom";
 import { apiUrl, getLocale, getExtService, onExtServiceChange } from "./host-shim";
 import { BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
+import { startAiSession } from "@aiti-ai/ext-shared/git-ops-client/start-ai-session";
 import { makeT } from "@aiti-ai/ext-shared/git-ops-client/i18n";
 import { clampToViewport } from "@aiti-ai/ext-shared/popup-anchor";
-import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths-browser";
 import { useWorktree, type WorktreeEntry } from "./sidebar/use-worktree";
 import {
   createWorktreeWithApproval,
@@ -556,6 +557,10 @@ export function NewSessionPicker(props: PickerProps) {
               : worktree.remove(path, force);
           }}
           onWorktreeChanged={() => worktree.refresh()}
+          onPreviewMerge={(path, target) => worktree.previewMerge(path, target)}
+          onMergeWorktree={(path, options) => worktree.merge(path, options)}
+          onAbortMerge={(path, head, target) => worktree.abortMerge(path, head, target)}
+          onAiMerge={({ cwd, prompt }) => startAiSession(apiUrl, { cwd, prompt })}
           onChanged={() => {
             api.refs(cwd).then((r) => {
               if (r.status === 200 && r.data?.ok !== false) {

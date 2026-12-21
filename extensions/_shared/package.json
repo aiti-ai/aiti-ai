@@ -1,6 +1,10 @@
 {
   "name": "@aiti-ai/ext-shared",
   "version": "0.1.55",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
@@ -55,6 +59,7 @@
     "./overlay-back-client": "./overlay-back-client.ts",
     "./package.json": "./package.json",
     "./paths": "./paths.ts",
+    "./paths-browser": "./paths-browser.ts",
     "./permission-policy": "./permission-policy.ts",
     "./popup-anchor": "./popup-anchor.ts",
     "./reconcile-deps": "./reconcile-deps.mjs",
@@ -86,6 +91,7 @@
     "./git-ops-client/graph-view": "./git-ops-client/graph-view.tsx",
     "./git-ops-client/i18n": "./git-ops-client/i18n.mjs",
     "./git-ops-client/remote-dialog": "./git-ops-client/remote-dialog.tsx",
+    "./git-ops-client/start-ai-session": "./git-ops-client/start-ai-session.mjs",
     "./git-ops-client/use-worktree": "./git-ops-client/use-worktree.ts",
     "./pty-bun": "./pty-bun.ts",
     "./docx-to-markdown": "./docx-to-markdown.ts"

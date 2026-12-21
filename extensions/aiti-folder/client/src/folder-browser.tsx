@@ -13,7 +13,7 @@ import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath
 import { watchDir } from "./folder-watch";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
-import { pathIsWithin } from "@aiti-ai/ext-shared/paths";
+import { pathIsWithin } from "@aiti-ai/ext-shared/paths-browser";
 import { SearchHistoryClock, SearchHistoryList } from "@aiti-ai/ext-shared/search-history-ui";
 
 /** Search history: one local list group per project root + a global list, mirrored to the host KV. */
@@ -36,6 +36,7 @@ import { CommitPlanDialog } from "./git-plan";
 import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { BranchChipBadge, BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { useWorktree } from "@aiti-ai/ext-shared/git-ops-client/use-worktree";
+import { startAiSession } from "@aiti-ai/ext-shared/git-ops-client/start-ai-session";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
@@ -1276,6 +1277,10 @@ function NestedGitBar(p: {
           onCreateWorktree={(b) => worktree.create(b)}
           onRemoveWorktree={(path, force) => worktree.remove(path, force)}
           onWorktreeChanged={() => worktree.refresh()}
+          onPreviewMerge={(path, target) => worktree.previewMerge(path, target)}
+          onMergeWorktree={(path, options) => worktree.merge(path, options)}
+          onAbortMerge={(path, head, target) => worktree.abortMerge(path, head, target)}
+          onAiMerge={({ cwd, prompt }) => startAiSession(apiUrl, { cwd, prompt })}
           worktreesLoading={worktree.loading}
           worktreesError={worktree.error}
           openFile={(fp) => openFile(fp, fp.split("/").pop())}
