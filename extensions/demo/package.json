@@ -43,6 +43,13 @@
         "id": "demo-lazy",
         "entry": "./lazy/index.ts"
       }
+    ],
+    "cli": [
+      {
+        "name": "demo",
+        "entry": "./cli.ts",
+        "description": "Demo command namespace: hello / info / echo / fail (reference sample)"
+      }
     ]
   },
   "keywords": [
