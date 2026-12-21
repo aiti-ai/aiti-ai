@@ -186,7 +186,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
     () => [...(activeMathRehypePlugins ?? []), markdownDirectionPlugin],
     [activeMathRehypePlugins],
   );
-  // data:image and desktop-app links are allowed in both branches (img src → preview/viewer); file: only when an in-app file handler exists
+  // data:image and desktop-app links are allowed in both branches (img src → preview/viewer); file: links only when an in-app file handler exists (an image's file: source is always kept: the img renderers read it through the file API, #2159)
   const urlTransform = useMemo(() => createMarkdownUrlTransform(Boolean(onOpenFile)), [onOpenFile]);
   const hasClickHandlers = handlers.length > 0;
   // Clickable tags = union of what extensions declare (handler.tags; defaults to p/li/tr when undeclared). Core hardcodes no business rules —

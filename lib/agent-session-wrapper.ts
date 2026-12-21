@@ -1,3 +1,4 @@
+
 // AgentSessionWrapper: the fork's in-process wrapper around one pi AgentSession —
 // admission/parking, queue persistence and recovery, side chats, chat-only, project
 // trust, extension binding, web cards, the debug surface — extracted from
@@ -87,6 +88,9 @@ import { AGENT_EVENT_REPLAY_MAX_AGE_MS, isNestedToolExecutionEvent, liveToolExec
 import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues.ts";
 import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server.ts";
 import { readSessionToolSelection } from "./session-tool-selection.ts";
+import { isThinkingLevel } from "./thinking-levels.ts";
+import { writeUnflushedSession } from "./session-file-write.ts";
+
 
 
 // ============================================================================
@@ -159,9 +163,22 @@ type CommandPromptScope = {
 };
 const commandPromptScope = new AsyncLocalStorage<CommandPromptScope>();
 
+/** What `ctx.newSession()` takes, as pi's `ExtensionCommandContext` declares it. */
+type NewSessionOptionsLike = {
+  parentSession?: string;
+  setup?: (sessionManager: SessionManager) => Promise<void>;
+  withSession?: (ctx: unknown) => Promise<void>;
+};
+
+/** Starts a replacement session as the registry starts any (`startRpcSession()` in lib/rpc-manager.ts). */
+type StartNewSession = (sessionId: string, sessionFile: string, options: RpcSessionStartOptions) => Promise<AgentSessionWrapper>;
+
+/** How often a replaced source looks whether the command that replaced it has ended. */
+const REPLACED_SOURCE_POLL_MS = 50;
+
 type ExtensionCommandContextActionsLike = {
   waitForIdle: () => Promise<void>;
-  newSession: () => Promise<{ cancelled: boolean }>;
+  newSession: (options?: NewSessionOptionsLike) => Promise<{ cancelled: boolean }>;
   fork: () => Promise<{ cancelled: boolean }>;
   navigateTree: (targetId: string, options?: NavigateTreeOptions) => Promise<{ cancelled: boolean }>;
   switchSession: () => Promise<{ cancelled: boolean }>;
@@ -202,6 +219,11 @@ export type AgentSessionWrapperOptions = {
   afterSessionStart?: () => Promise<void>;
   /** The deferred model (#1240) and level afterSessionStart switches to; see pendingStartupModel(). */
   deferredStartupModel?: StartupModelTarget;
+  /**
+   * Starts the session an extension command's `ctx.newSession()` opens. Absent (a subagent, a
+   * side chat, a test wrapper), `ctx.newSession()` is cancelled, as before pi-web supported it.
+   */
+  startNewSession?: StartNewSession;
 };
 
 type StartupModelTarget = { provider: string; id: string; thinkingLevel?: string };
@@ -542,7 +564,9 @@ export class AgentSessionWrapper {
   // Prompts waiting for the running compaction to finish (ParkedPrompt above).
   private parkedDuringCompaction: ParkedPrompt[] = [];
   private activeMutatingCommands = 0;
-  private sessionReplacement: "fork" | "clone" | null = null;
+  private sessionReplacement: "fork" | "clone" | "new" | null = null;
+  /** The session an extension command's ctx.newSession() opened for this one; told to every stream that opens after. */
+  private replacedBy: string | null = null;
   private agentRunNeedsCompletion = false;
   // Whether the last run ended because it was stopped (pi 1.1's `agent_settled.aborted`), not finished.
   private lastRunAborted = false;
@@ -582,6 +606,7 @@ export class AgentSessionWrapper {
   private readonly mcpHost?: WrapperMcpHost;
   private readonly chatOnlyExtensionModel?: { provider: string; id: string };
   private readonly sideChat: boolean;
+  private readonly startNewSession?: StartNewSession;
   private readonly afterSessionStart?: () => Promise<void>;
   private deferredStartupModel: StartupModelTarget | null;
   // What the session was built on, so a model or level picked before the deferred switch stands.
@@ -706,6 +731,7 @@ export class AgentSessionWrapper {
     this.mcpHost = options.mcpHost;
     this.chatOnlyExtensionModel = options.chatOnlyExtensionModel;
     this.sideChat = options.sideChat === true;
+    this.startNewSession = options.startNewSession;
     this.afterSessionStart = options.afterSessionStart;
     this.deferredStartupModel = options.deferredStartupModel ?? null;
     this.builtOnModel = inner.model && `${inner.model.provider}/${inner.model.id}`;
@@ -2204,6 +2230,10 @@ export class AgentSessionWrapper {
     // the caller without an unsubscribe function on throw → the listener
     // leaked forever; reload re-attachment would amplify it into one copy per
     // reload). Same single-point isolation as emit()'s main dispatch loop.
+    if (this.replacedBy) {
+      try { listener({ type: "session_replaced", sessionId: this.sessionId, newSessionId: this.replacedBy }); }
+      catch (e) { console.error("[pi-web] failed to replay session_replaced:", e instanceof Error ? e.message : e); }
+    }
     for (const event of this.ui.pendingUiRequests.values()) {
       if (event.type === "extension_ui_request" && typeof event.id === "string") this.ui.startPendingDeadline(event.id);
       try { listener(event); } catch (e) { console.error("[pi-web] failed to replay pending UI request:", e instanceof Error ? e.message : e); }
@@ -2416,6 +2446,17 @@ export class AgentSessionWrapper {
       || this.inner.isStreaming
       || this.inner.isCompacting
       || this.pendingPromptCount > 0;
+  }
+
+  private async shutdownAfterSessionReplacement(replacement: "fork" | "clone" | "new"): Promise<void> {
+    try {
+      await this.shutdown();
+    } catch (error) {
+      console.error(
+        `[pi-web] ${replacement} succeeded, but source session shutdown failed:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
   }
 
   async send(command: Record<string, unknown>): Promise<unknown> {
@@ -4066,14 +4107,100 @@ export class AgentSessionWrapper {
     }
   }
 
+  /**
+   * `ctx.newSession()` of an extension command, as pi's runtime does it (`AgentSessionRuntime.newSession`):
+   * `session_before_switch` (reason "new") may cancel; the new session is created beside this one,
+   * linked to `parentSession`, started, set up, and handed to `withSession`. It is a session of its
+   * own with its own wrapper and id, never this wrapper's AgentSession swapped in place
+   * (docs/agents/sessions.md): the page follows it through `session_replaced`, as it follows a fork,
+   * and this session closes once the command that replaced it has ended.
+   */
+  private async runExtensionNewSession(options?: NewSessionOptionsLike): Promise<{ cancelled: boolean }> {
+    // Every refusal is `{ cancelled: true }`, all the extension API can say (#2155): a side chat or a
+    // subagent (no `startNewSession`), a closing wrapper, another replacement under way, or a source
+    // still streaming, compacting or running a `!` command.
+    const startNewSession = this.startNewSession;
+    const busy = () => !this._alive || this.closing || this.sessionReplacement !== null
+      || this.shellRunning || this.inner.isStreaming || this.inner.isCompacting;
+    if (!startNewSession || this.sideChat || busy()) return { cancelled: true };
+    const runner = this.inner.extensionRunner;
+    if (runner.hasHandlers?.("session_before_switch")) {
+      const result = await runner.emit?.({ type: "session_before_switch", reason: "new" }) as { cancel?: boolean } | undefined;
+      // A handler's cancel: nothing is written.
+      if (result?.cancel === true) return { cancelled: true };
+    }
+    // A handler may have waited on a dialog meanwhile.
+    if (busy()) return { cancelled: true };
+    const sessionManager = this.inner.sessionManager;
+    const currentSessionFile = this.inner.sessionFile;
+    if (!sessionManager.isPersisted() || !currentSessionFile) return { cancelled: true };
+
+    this.sessionReplacement = "new";
+    let replaced = false;
+    try {
+      // Beside the source, as a fork, and written now: pi would wait for a message, and the
+      // page and the registry open a session by its file.
+      // Linked to its source like a fork: the caller's parentSession, else the source itself.
+      const newManager = SessionManager.create(sessionManager.getCwd(), path.dirname(currentSessionFile), {
+        parentSession: options?.parentSession || currentSessionFile,
+      });
+      const newSessionFile = newManager.getSessionFile() as string;
+      if (!writeUnflushedSession(newManager, newSessionFile)) throw new Error("New session is missing a session header");
+      const newSessionId = newManager.getSessionId();
+      cacheSessionPath(newSessionId, newSessionFile);
+      invalidateSessionListCache();
+
+      // The model, level and tools this session runs on, as a recreated session keeps them.
+      const { model, thinkingLevel } = this.startupModel();
+      const toolNames = readSessionToolSelection(sessionManager.getEntries());
+      const next = await startNewSession(newSessionId, newSessionFile, {
+        ...(toolNames !== undefined ? { toolNames } : {}),
+        ...(model ? { initialModel: { provider: model.provider, modelId: model.id } } : {}),
+        allowInitialModelFallback: true,
+        ...(thinkingLevel && isThinkingLevel(thinkingLevel) ? { thinkingLevel } : {}),
+      });
+      await next.waitUntilReady();
+      if (options?.setup) {
+        await options.setup(next.inner.sessionManager);
+        next.inner.refreshContext?.();
+      }
+      replaced = true;
+      this.replacedBy = newSessionId;
+      invalidateSessionListCache();
+      // Before withSession: what it starts there (a kickoff prompt) streams to a page already on it.
+      this.emit({ type: "session_replaced", sessionId: this.sessionId, newSessionId });
+      void this.shutdownAfterReplacingCommand();
+      if (options?.withSession) {
+        const createContext = (next.inner as { createReplacedSessionContext?: () => unknown }).createReplacedSessionContext;
+        if (typeof createContext !== "function") throw new Error("The new session cannot give extensions its context");
+        await options.withSession(createContext.call(next.inner));
+      }
+      return { cancelled: false };
+    } finally {
+      if (!replaced && this._alive) this.sessionReplacement = null;
+    }
+  }
+
+  /** The source of `ctx.newSession()`: closed once the command (the prompt that runs it) has ended. */
+  private async shutdownAfterReplacingCommand(): Promise<void> {
+    while (this._alive && (this.isSessionRunningForReplacement() || this.activeMutatingCommands > 0)) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, REPLACED_SOURCE_POLL_MS);
+        timer.unref?.();
+      });
+    }
+    if (this._alive) await this.shutdownAfterSessionReplacement("new");
+  }
+
   /** Every open extension dialog and custom overlay gets the answer a closed one gets. */
+
   private createExtensionCommandContextActions(): ExtensionCommandContextActionsLike {
     return {
       waitForIdle: async () => {
         const agent = this.inner.agent as { waitForIdle?: () => Promise<void> };
         await agent.waitForIdle?.();
       },
-      newSession: async () => ({ cancelled: true }),
+      newSession: (options) => this.runExtensionNewSession(options),
       fork: async () => ({ cancelled: true }),
       navigateTree: async (targetId, options) => {
         const result = await this.navigateTreeKeepingToolSelection(targetId, {

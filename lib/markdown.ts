@@ -140,7 +140,9 @@ const markdownSanitizeSchema = {
     href: [...(defaultSchema.protocols?.href ?? []), "file", ...appLinkSchemes],
     // data: only allowed into src (media sources live in <img>/<video> etc. — contexts where scripts don't run); the
     // fine-grained data:image gate (only <img>, only image/*) is intercepted earlier by markdownDataImageUrlTransform.
-    src: [...(defaultSchema.protocols?.src ?? []), "data"],
+    // A drive-letter image becomes `file:///C:/…` (remarkWindowsFileLinks); the img renderers serve it through the
+    // file API, as they do `/abs/path.png` (#2159).
+    src: [...(defaultSchema.protocols?.src ?? []), "data", "file"],
   },
   strip: [...(defaultSchema.strip || []), "iframe", "object", "style", "form"],
 };
@@ -151,8 +153,11 @@ const markdownSanitizeSchema = {
  * filter writes `href=""`, a link to Pi Web itself that the chat opens in a
  * new tab.
  */
-export function markdownAppUrlTransform(value: string): string | undefined {
+export function markdownAppUrlTransform(value: string, key?: string): string | undefined {
   if (appLinkPattern.test(value)) return value;
+  // An image's `file:` source needs no in-app file handler: the img renderers
+  // read it through the file API, like a relative or `/abs` source.
+  if (key === "src" && /^file:/i.test(value)) return value;
   const safe = defaultUrlTransform(value);
   return safe || !value ? safe : undefined;
 }
@@ -182,7 +187,7 @@ export function markdownDataImageUrlTransform(value: string, key?: string, node?
 export function createMarkdownUrlTransform(openLocalFiles: boolean) {
   return (value: string, key?: string, node?: { tagName?: string }): string | undefined =>
     (/^file:/i.test(value) || BARE_FILE_LINE_HREF.test(value)) && !openLocalFiles
-      ? markdownAppUrlTransform(value)
+      ? markdownAppUrlTransform(value, key)
       : markdownUrlTransform(value, key, node);
 }
 
@@ -747,11 +752,12 @@ const remarkCurrencySafeMath: Plugin = function () {
 };
 
 // Drive letters otherwise look like unknown URL schemes to the sanitizer.
-// Rewrite only Markdown link destinations, before rehype and URL filtering.
+// Rewrite Markdown link, definition and image destinations, before rehype and
+// URL filtering (#1355, #2159).
 function remarkWindowsFileLinks() {
   return (tree: Root): void => {
     const walk = (node: Root | Content): void => {
-      if ((node.type === "link" || node.type === "definition") && /^\/?[A-Za-z]:\//.test(node.url)) {
+      if ((node.type === "link" || node.type === "definition" || node.type === "image") && /^\/?[A-Za-z]:\//.test(node.url)) {
         node.url = `file:///${node.url.replace(/^\//, "")}`;
       }
       if ("children" in node) node.children.forEach(walk);

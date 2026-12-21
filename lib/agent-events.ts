@@ -110,6 +110,8 @@ export type PiWebAgentEvent =
   | { type: "startup_error"; errorMessage: string }
   /** The session's runtime is gone: its owner shut it down, deleted it or the server stops. */
   | { type: "session_ended"; sessionId: string }
+  /** An extension command's `ctx.newSession()` opened `newSessionId` for this session: the page goes there, as after a fork. */
+  | { type: "session_replaced"; sessionId: string; newSessionId: string }
   | { type: "session_shutdown" }
   /** The handle behind the stream is gone (child crash, wrapper superseded, liveness probe):
    *  the stream forwards it and ends, so the page reconnects onto the current handle (fork). */

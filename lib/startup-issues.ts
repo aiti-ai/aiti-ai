@@ -37,8 +37,10 @@ export const STARTUP_ISSUE_LIMIT = 8;
 /** The loader may name the path with the other separator, and Windows paths differ in case. */
 function alreadyNames(message: string, path: string): boolean {
   if (message.includes(path)) return true;
-  if (process.platform !== "win32") return false;
-  const normalize = (value: string) => value.replace(/\\/g, "/").toLowerCase();
+  const normalize = (value: string) => {
+    const slashed = value.replace(/\\/g, "/");
+    return process.platform === "win32" ? slashed.toLowerCase() : slashed;
+  };
   return normalize(message).includes(normalize(path));
 }
 

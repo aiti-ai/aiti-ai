@@ -68,7 +68,7 @@ import { SessionRequestCardHost } from "./SessionRequestSlot.tsx";
 import { MarkdownBody } from "./MarkdownBody.tsx";
 import { ChatInput, getUserMessageDraftImages, getUserMessageText, type AttachedImage, type ChatInputHandle } from "./ChatInput.tsx";
 import { DirectoryPicker } from "./DirectoryPicker.tsx";
-import { ChatMinimap, useMessageRefs } from "./ChatMinimap.tsx";
+import { ChatMinimap, minimapHasRows, useMessageRefs } from "./ChatMinimap.tsx";
 import { MobileMinimap } from "./MobileMinimap.tsx";
 import { ExtSlot, useExtSlotItems } from "./ExtSlots.tsx";
 import { NewSessionWidgetZone, NewSessionWidgetsCustomize } from "./NewSessionWidgets.tsx";
@@ -1813,10 +1813,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // While a run goes, an extension message that opened it anchors its turn before the reply lands.
   const openTail = agentRunning || streamState.isStreaming;
   const turnAnchors = useMemo(() => getTurnAnchors(messages, { openTail }), [messages, openTail]);
-  const hasTurns = turnAnchors.some(Boolean);
-  useEffect(() => {
-    toolbarFeed.set({ hasTurns });
-  }, [hasTurns, toolbarFeed]);
   const turnRefCount = messages.reduce((count, message, idx) => count + (hasTurnRef(message, turnAnchors[idx]) ? 1 : 0), 0);
   // Stable Map identity: `messages` doesn't change during streaming updates
   // (the streaming message lives in streamState), so memoized MessageViews
@@ -1849,6 +1845,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const revealHistoryForMinimap = useCallback(() => {
     setVisibleCount((current) => Math.max(current, messages.length * 2));
   }, [messages.length]);
+  const hasTurns = minimapHasRows(turnAnchors.filter(Boolean).length, earlierTurnCount);
+  useEffect(() => {
+    toolbarFeed.set({ hasTurns });
+  }, [hasTurns, toolbarFeed]);
 
   const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !sessionBusy;
   // Backend usage seam: the stats-row quota chip and the session-info quota details own

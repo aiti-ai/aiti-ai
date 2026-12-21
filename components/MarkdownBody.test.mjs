@@ -348,6 +348,24 @@ test("opens markdown images in the shared image preview", () => {
   assert.match(remoteHtml, /<img[^>]+src="https:\/\/example\.com\/logo\.png"/);
 });
 
+test("shows an image at a Windows drive path through the file API (#2159)", () => {
+  for (const withHandler of [true, false]) {
+    const props = withHandler ? { cwd: "D:/repro" } : { cwd: "D:/repro", onOpenFile: undefined };
+    const html = renderMarkdown("![rel](image.png)\n\n![abs](<D:/repro/image.png>)", props);
+    // Fork semantics: a local image exchanges a ticket for its src on mount, so SSR has
+    // no src. What this test pins is that the drive path resolves as the relative path
+    // does (both local, neither dropped nor kept as a raw file: URL or remote preview).
+    assert.doesNotMatch(html, /src="file:/);
+    assert.doesNotMatch(html, /<button/);
+    const images = [...html.matchAll(/<img[^>]*alt="(rel|abs)"[^>]*>/g)].map((match) => match[0]);
+    assert.equal(images.length, 2);
+    for (const image of images) {
+      if (withHandler) assert.match(image, /cursor:\s*zoom-in/);
+      else assert.doesNotMatch(image, /cursor:\s*zoom-in/);
+    }
+  }
+});
+
 test("keeps linked markdown images as links instead of nested preview buttons", () => {
   const html = renderMarkdown("[![diagram](docs/tmp/diagram.png)](https://example.com/docs)");
 

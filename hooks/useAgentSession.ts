@@ -566,6 +566,7 @@ export interface ChatInputHandle {
   appendText: (text: string) => void;
   addImages: (files: File[]) => void;
   expandQueue?: () => void;
+  rekeyDraft?: (from: string, to: string) => void;
 }
 
 export interface AttachedFile {
@@ -2767,6 +2768,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         onSessionEnded?.(sid);
         return;
       }
+      case "session_replaced": {
+        // An extension command's ctx.newSession() (#2155): the page goes to the new session as
+        // after a fork, the composer's draft with it; this session closes once the command ends.
+        const sid = sessionIdRef.current;
+        if (!sid || event.sessionId !== sid || typeof event.newSessionId !== "string" || !event.newSessionId) return;
+        endedSessionRef.current = sid;
+        cancelEventStreamGrace();
+        closeEvents();
+        const input = opts.chatInputRef?.current;
+        if (input?.rekeyDraft) input.rekeyDraft(sid, event.newSessionId);
+        else rekeyDraft(sid, event.newSessionId);
+        onSessionForked?.(event.newSessionId);
+        return;
+      }
       case "connected": {
         dispatchStream({ type: "end" });
         // The server resolved the alias/placeholder id to the rebound handle (canonicalSessionId ≠ requested id):
@@ -3439,7 +3454,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, adoptRunStartedAt, applyExtensionDisplays, applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, canonicalizeSessionId, cancelEventStreamGrace, dispatchStream, enqueueDelta, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel, backendSource, closeEvents, sessionCapabilities?.getUsage, t]);
+  }, [addNotice, adoptRunStartedAt, applyExtensionDisplays, applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, backendSource, canonicalizeSessionId, cancelEventStreamGrace, chatInputRef, closeEvents, dispatch, dispatchStream, enqueueDelta, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onSessionForked, onToolEnd, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, sessionCapabilities?.getUsage, settleUiStage, syncLiveModel, t]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const respondToInteraction = useCallback(async (requestId: string, answer: {
