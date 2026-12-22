@@ -4649,6 +4649,14 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const extMoreRef = useRef<HTMLDivElement | null>(null);
   const extPopupListRef = useRef<HTMLDivElement | null>(null);
   const extFoldRoRef = useRef<ResizeObserver | null>(null);
+  // Inline display each item had before the fold hid it. Reveal must restore
+  // THAT value, not "": writing "" strips the declaration React put there
+  // (extension buttons carry display:flex inline), React's diff never re-applies
+  // an unchanged style key, and the item silently degrades to display:block
+  // (icons park at the left edge of their cell).
+  const extOrigDisplayRef = useRef(new Map<HTMLElement, string>());
+  // ⋮ popup rows: same save/restore contract as the inline fold (see below).
+  const popupOrigDisplayRef = useRef(new WeakMap<HTMLElement, string>());
   const checkExtFold = useCallback(() => {
     const row = controlsRowRef.current;
     const wrap = extToolsWrapRef.current;
@@ -4682,6 +4690,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (row.scrollWidth > row.clientWidth) {
         const lastVisible = [...items].reverse().find((el) => el.style.display !== "none" && widthOf(el) > 0);
         if (!lastVisible) break; // core controls alone overflow — nothing left to give
+        extOrigDisplayRef.current.set(lastVisible, lastVisible.style.display || "");
         lastVisible.style.display = "none";
         extFoldedElsRef.current.add(lastVisible);
         continue;
@@ -4694,7 +4703,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // set that fits unfolded could stay stuck one item short forever.
       const need = widthOf(firstHidden) + GAP + SLACK - (folded.size === 1 ? 34 : 0);
       if (spacer.offsetWidth >= need) {
-        firstHidden.style.display = "";
+        const orig = extOrigDisplayRef.current.get(firstHidden);
+        firstHidden.style.display = orig ?? "";
+        extOrigDisplayRef.current.delete(firstHidden);
         extFoldedElsRef.current.delete(firstHidden);
         continue;
       }
@@ -4702,7 +4713,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     // Drop elements whose extension went away while folded.
     for (const el of [...folded]) {
-      if (!wrap.contains(el)) folded.delete(el);
+      if (!wrap.contains(el)) { folded.delete(el); extOrigDisplayRef.current.delete(el); }
     }
     const hidden = folded.size;
     if (hidden !== extHiddenCountRef.current) {
@@ -4737,9 +4748,14 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!popup) return;
     const inlineKids = extToolsWrapRef.current ? Array.from(extToolsWrapRef.current.children) : [];
     const folded = extFoldedElsRef.current;
-    Array.from(popup.children).forEach((el, i) => {
+    (Array.from(popup.children) as HTMLElement[]).forEach((el, i) => {
       const twin = inlineKids[i];
-      (el as HTMLElement).style.display = twin instanceof HTMLElement && folded.has(twin) ? "" : "none";
+      const foldedNow = twin instanceof HTMLElement && folded.has(twin);
+      // Same contract as the inline fold above: remember the display React gave
+      // the row and restore it on reveal — never overwrite it with "".
+      if (!popupOrigDisplayRef.current.has(el)) popupOrigDisplayRef.current.set(el, el.style.display || "");
+      const orig = popupOrigDisplayRef.current.get(el) ?? "";
+      (el as HTMLElement).style.display = foldedNow ? "none" : orig;
     });
   }, [extMoreOpen, extHiddenCount]);
   // The ⋮ popup closes on any outside mousedown (same pattern as the thinking /
