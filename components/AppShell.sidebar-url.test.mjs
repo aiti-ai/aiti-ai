@@ -23,7 +23,7 @@ test("the sidebar's open state goes into this tab's address", () => {
   assert.match(source, /sidebarSearchQuery[^;]*\} from "@\/lib\/sidebar-open";/);
   assert.match(sync, /const query = sidebarSearchQuery\(searchParams\.toString\(\), sidebarOpen\);/);
   assert.match(sync, /if \(query === null\) return;/);
-  assert.match(sync, /router\.replace\(query \? `\$\{pathname\}\?\$\{query\}` : pathname, \{ scroll: false \}\);/);
+  assert.match(sync, /replaceLocationIfChanged\(router, query \? `\$\{pathname\}\?\$\{query\}` : pathname, \{ scroll: false \}\);/);
   // A replace, never a push: hiding the sidebar is not a page to go back to.
   assert.doesNotMatch(sync, /router\.push|router\.back/);
 });

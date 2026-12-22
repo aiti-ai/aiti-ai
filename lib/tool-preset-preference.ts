@@ -1,6 +1,6 @@
-import { CONFIGURED_TOOL_PRESET, isToolPreset, type ToolPreset } from "./tool-presets";
-import { getBrowserStorage } from "./browser-storage";
-import { readWorkspaceMap } from "./workspace-memory";
+import { CONFIGURED_TOOL_PRESET, isToolPreset, type ToolPreset } from "./tool-presets.ts";
+import { getBrowserStorage } from "./browser-storage.ts";
+import { readWorkspaceMap } from "./workspace-memory.ts";
 
 /**
  * The tool preset last picked in each project (`workspaceKeyOf`, so the worktrees of one repo

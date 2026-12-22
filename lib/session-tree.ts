@@ -21,10 +21,10 @@
  * sections, the running families on top (recentSectionOf(), pushRecentRows()).
  */
 
-import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family";
-import { storedProjectName, type ProjectMovePosition, type SessionUiFamilyState, type SessionUiState } from "./session-ui-state-shared";
-import type { SessionInfo } from "./types";
-import { workspaceKeyOf } from "./workspace-memory";
+import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family.ts";
+import { storedProjectName, type ProjectMovePosition, type SessionUiFamilyState, type SessionUiState } from "./session-ui-state-shared.ts";
+import type { SessionInfo } from "./types.ts";
+import { workspaceKeyOf } from "./workspace-memory.ts";
 
 export type SidebarLayout = "desktop" | "mobile";
 /** Families grouped by project (the default), or one list across projects, newest first. */
@@ -46,20 +46,15 @@ export const ROW_SIZES: Record<SidebarLayout, { regular: number; compact: number
   mobile: { regular: 44, compact: 36 },
 };
 
-function rowHeightsFor({ regular, compact }: { regular: number; compact: number }): Record<SidebarRowKind, number> {
-  return { "pinned-header": regular, session: regular, "pinned-more": compact, group: regular, "group-more": compact, "group-empty": regular, "recent-header": regular, spacer: 8, "footer-open": regular, "footer-archived": regular, "archive-group": regular };
-}
-
 /**
- * Per-kind row heights: one rhythm. Session rows, the section headers (a
- * project's, the pinned section's, a date's, the archive's projects), the empty
- * group's note and the footer are the regular size; "show more" is compact. A
- * spacer opens the list and parts the pinned section from the groups, one
- * group from the next and the groups from the footer.
+ * Per-kind row heights: the fork's rhythm (a 32px desktop session row, bigger
+ * than upstream's 28px, and its own header/footer sizes), with the recent-list
+ * header following the pinned one. ROW_SIZES stays the documented token pair;
+ * these are the heights the fork's tree actually renders.
  */
 export const SIDEBAR_ROW_HEIGHTS: Record<SidebarLayout, Record<SidebarRowKind, number>> = {
-  desktop: rowHeightsFor(ROW_SIZES.desktop),
-  mobile: rowHeightsFor(ROW_SIZES.mobile),
+  desktop: { "pinned-header": 26, session: 32, "pinned-more": 26, group: 28, "group-more": 26, "group-empty": 30, "recent-header": 26, spacer: 8, "footer-open": 30, "footer-archived": 30, "archive-group": 26 },
+  mobile: { "pinned-header": 30, session: 44, "pinned-more": 36, group: 40, "group-more": 36, "group-empty": 40, "recent-header": 30, spacer: 8, "footer-open": 44, "footer-archived": 44, "archive-group": 30 },
 };
 export const GROUP_VISIBLE_LIMIT = 6;
 export const PINNED_VISIBLE_LIMIT = 8;

@@ -4,12 +4,17 @@ An `ask_user` tool for [pi](https://pi.dev). When a request is ambiguous, the
 model asks up to four multiple-choice questions at once and waits for your
 answers, instead of guessing. You can always answer in your own words.
 
+It is also the example web plugin for [Pi Web](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) ([ADR
+0008](https://github.com/aiti-ai/aiti-ai/blob/main/docs/adr/0008-web-plugins.md)). The pi CLI shows the questions as a
+TUI questionnaire. Pi Web draws them as a card in the chat, with the same
+extension, and falls back to that questionnaire if the card cannot load.
+
 ## Where it works
 
 | Where | What you see |
 |---|---|
 | pi in a terminal | A questionnaire below the chat, one tab per question |
-| [Pi Web](https://github.com/agegr/pi-web/blob/main/README.md) | A card in the chat, with the browser's own controls; the terminal questionnaire if the card cannot load |
+| [Pi Web](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) | A card in the chat, with the browser's own controls; the terminal questionnaire if the card cannot load |
 | RPC hosts (the VS Code extension, Zed and other ACP clients) | The host's own dialogs, one question at a time |
 | A run with no one to answer (`pi -p`, `--mode json`) | Nothing: the model is not offered the tool |
 
@@ -18,10 +23,10 @@ The answer reaches the model in the same form everywhere.
 ## Install
 
 ```bash
-pi install npm:@agegr/pi-ask-user
+pi install npm:@aiti-ai/pi-ask-user
 ```
 
-Or in Pi Web: Settings › Plugins, add `npm:@agegr/pi-ask-user`. Then start a
+Or in Pi Web: Settings › Plugins, add `npm:@aiti-ai/pi-ask-user`. Then start a
 new session. The first one after install says what to try, once:
 
 ```text
@@ -88,9 +93,22 @@ option numbers, such as `1,3`, and takes your own words after a semicolon:
   fix.
 - If you decline, the model is told to stop and wait for you, not to guess or
   ask again.
+- The card also offers a note field below the questions: optional words that
+  supplement the picks without replacing them. Its answer value is then
+  `{ answers: Answer[], note: string }` instead of a plain `Answer[]`; the
+  extension unwraps both shapes, and the model reads the note as a `Note:` line.
+- The recap the card shows after answering carries the note too: the whole note
+  under `Notes`, below the answered questions.
 - The model reads the answers as text. `details` carries the questions and the
   answers, each `{ selected: string[], other?: string }`, or `null` when you
   declined.
+- Esc or Cancel declines. An answer that names an option the question does not
+  have, or picks two in a single-select question, also counts as declined. The
+  card's answer comes from the browser, so the extension checks it as it
+  checks the TUI's.
+- A declined card keeps the questions and their options under the `✕` line: the
+  request stays readable afterwards, and so does one that was cancelled before
+  an answer (the call ended in an error).
 - The model calls it directly. A codemode script cannot, since
   nothing would show its questions.
 
@@ -109,10 +127,25 @@ option numbers, such as `1,3`, and takes your own words after a semicolon:
 From a checkout of the pi-web repository, `pi install ./examples/pi-ask-user`
 loads the folder where it is, so an edit shows after `/reload`.
 
+## Keys
+
+| | TUI | Card |
+|---|---|---|
+| Pick an option | number key, or ↑↓ and Enter | number key, or click |
+| Toggle (multi-select) | Space or number key | number key, or click |
+| Next question | ←→, Tab | ←→, or the tabs |
+| Own answer | the last number, then type and Enter | the "Other" field |
+| Note | — | the field below the questions; Enter makes a new line, Ctrl/Cmd+Enter submits |
+| Submit | Enter on Submit | Submit, or Enter in "Other" |
+| Cancel | Esc | Esc, or Cancel |
+
+A single-select pick moves on to the next unanswered question. With only one
+question, it submits.
+
 ## Writing a web card of your own
 
 This package is also the example web plugin for Pi Web
-([ADR 0008](https://github.com/agegr/pi-web/blob/main/docs/adr/0008-web-plugins.md)).
+([ADR 0008](https://github.com/aiti-ai/aiti-ai/blob/main/docs/adr/0008-web-plugins.md)).
 The card and the terminal questionnaire answer the same `ctx.ui.custom()` call:
 
 ```ts
@@ -129,5 +162,5 @@ The pi CLI ignores both messages. In Pi Web, the card's `card.done(answers)` is
 the factory's `done`, so the extension gets its answer the same way in both.
 The card's answer comes from the browser, so the extension checks it as it
 checks the terminal's. The
-[author's guide](https://github.com/agegr/pi-web/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)
+[author's guide](https://github.com/aiti-ai/aiti-ai/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)
 has the card's whole API.

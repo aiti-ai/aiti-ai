@@ -1,7 +1,8 @@
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
+import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { randomUUID } from "node:crypto";
 import { invalidateModelsCache } from "@/lib/models-cache";
-import { createLoginOptions, createModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { createLoginOptions } from "@/lib/model-runtime";
 import { errorMessage } from "@/lib/errors";
 import { hasAvailableModel, saveProviderDefaultAfterAuth } from "@/lib/provider-default-model";
 
@@ -25,7 +26,8 @@ export async function POST(
   const { provider } = await params;
   const { token, code } = (await req.json()) as { token?: string; code?: string };
 
-  if (!token || !code) {
+  // code may be an empty string: e.g. the qoder global-edition login PAT prompt hints "submit empty = browser device-code login"
+  if (!token || code === undefined) {
     return Response.json({ error: "token and code required" }, { status: 400 });
   }
 
@@ -76,7 +78,7 @@ export async function GET(
 
   const stream = new ReadableStream({
     async start(controller) {
-      const modelRuntime = await createModelRuntimeWithExtensions();
+      const modelRuntime = await getModelRuntimeWithExtensions();
       if (!modelRuntime.getProvider(provider)?.auth.oauth) {
         send(controller, { type: "error", message: `Unknown provider: ${provider}` });
         close(controller);

@@ -68,6 +68,30 @@ Removing a worktree does not delete:
 
 If the worktree has uncommitted or untracked files, Git refuses the removal. Pi Web then offers a force remove action. Force removal discards the uncommitted files in that checkout, so use it only when you no longer need those changes.
 
+## Merging a Worktree
+
+The `⋯` menu on a non-main worktree row offers **Merge…** and **Merge & clean up…**. Both open a merge card with two selectors: the source worktree (the row you clicked) and the target worktree (the main checkout by default). The preview runs against the target worktree's checked-out branch and refreshes when either side changes:
+
+- **Already merged into the target** — only a cleanup is left.
+- **Fast-forward possible** — the target can simply move to the worktree's commits.
+- **Clean merge** — both sides have commits; a merge commit is created.
+- **Conflicts** — list of the files that would conflict.
+- **Cannot merge** — for example the target checkout has uncommitted changes or an unfinished merge.
+
+When a merge is possible you choose **Fast-forward** (only offered when it is possible) or **Merge commit**. Nothing is pushed to a remote.
+
+When the preview is blocked or conflicting, **Always hand the merge to AI** is preselected: the local buttons could not run anyway, so the AI handoff is one click away. Uncheck it to go back to the local options.
+
+When the target checkout has uncommitted changes, the card lists them. Checking a file strikes it through and adds it to the AI prompt as a file you do not need: it is only a note for the AI (which decides whether to restore or delete it), the card itself deletes nothing.
+
+`Merge & clean up…` additionally removes the worktree and deletes its branch with `git branch -d` after a successful merge. A branch that is not fully merged, or a worktree with uncommitted files, is kept and the reason is reported.
+
+### Conflicting merges and AI
+
+On a conflict you can type guidance for an AI and press **Hand to AI**: Pi Web starts a new AI session with a prompt that asks it to run the merge, resolve the conflicts, stage the result and finish the merge commit. The session starts in the current page's cwd by default; the folder selector in the handoff block switches it to the merge target checkout (**Git folder**) or a custom absolute path. The checkbox **Always hand the merge to AI** skips the local attempt entirely and only sends the generated prompt. With **Clean up after the AI merge succeeds** the prompt also allows the session to remove the worktree and branch once the merge is complete and the worktree is clean.
+
+If a merge was started and left in conflict, **Abort merge** restores the target checkout (it only aborts the merge that started from the recorded HEAD).
+
 ## Sessions and Worktrees
 
 Pi Web groups sessions by project root, so sessions from the main checkout and linked worktrees appear together.

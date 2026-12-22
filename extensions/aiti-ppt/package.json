@@ -1,0 +1,70 @@
+{
+  "name": "@aiti-ai/aiti-ppt",
+  "version": "0.1.0",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "HTML presentation deck to PPTX (editable or high-fidelity image) with in-browser preview, from pi-web.",
+  "displayNameI18n": {
+    "en": "PPT Export"
+  },
+  "descriptionI18n": {
+    "zh-CN": "HTML 演示 → PPTX（可编辑 / 图片双模式），带浏览器内预览与下载"
+  },
+  "soul": "讲清楚一件事，比排满一页更重要。",
+  "soulI18n": {
+    "en": "Making one point clear beats filling a page."
+  },
+  "aitiExtProtocol": "1.0",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ppt",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "prepack": "node tools/build-client.mjs",
+    "watch": "vite build --watch --config vite.config.ts"
+  },
+  "files": [
+    "index.ts",
+    "icon.svg",
+    "skills",
+    "dist",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ppt"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "keywords": [
+    "aiti-ext",
+    "ppt",
+    "pptx",
+    "presentation",
+    "slides",
+    "html-to-pptx",
+    "pptx-to-html",
+    "dom-to-pptx"
+  ],
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.53",
+    "@aiti-ai/ppt-deck": "^0.1.0"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "license": "MIT",
+  "contentHash": "a8bb376cdb7b6d3a"
+}

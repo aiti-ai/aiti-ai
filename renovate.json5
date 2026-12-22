@@ -1,0 +1,90 @@
+{
+  // Mend Renovate configuration. Inert until the Renovate GitHub App is
+  // installed on this repository (https://github.com/apps/renovate).
+  //
+  // Ground rules baked in below:
+  //   - Pull requests open automatically (no Dependency Dashboard tick
+  //     needed) — the maintainer has no time to babysit the dashboard; the
+  //     cooldown below is the safety margin instead.
+  //   - Supply-chain cooldown: releases younger than minimumReleaseAge are
+  //     never picked up.
+  //   - First-party package versions belong to the release train
+  //     (tools/publish-all.mjs), not to a bot.
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard"],
+
+  // This repository is a fork (upstream: pi-web). Renovate skips forked
+  // repositories in autodiscover mode unless the fork opts in explicitly.
+  "forkProcessing": "enabled",
+
+  "timezone": "Asia/Shanghai",
+  "schedule": ["before 9am on monday"],
+  "prHourlyLimit": 2,
+  "prConcurrentLimit": 5,
+  "labels": ["dependencies"],
+
+  // Cooldown against freshly published (potentially compromised) releases.
+  "minimumReleaseAge": "1 day",
+
+  // Build artifacts and vendored trees are never dependency sources.
+  "ignorePaths": [
+    ".worktrees/**",
+    "vendor/**",
+    "tmp/**",
+    "test-results/**",
+    ".next/**",
+    ".next-dev/**",
+    ".next-prod/**"
+  ],
+
+  "packageRules": [
+    // One grouped weekly PR for GitHub Actions bumps. Actions are locked via
+    // .github/workflows/actions.lock (gh actions-lock): readable exact-version
+    // tags, immutable commit execution. After merging an action bump, re-run
+    // `gh actions-lock` to refresh the lockfile.
+    { "matchManagers": ["github-actions"], "groupName": "github-actions" },
+
+    // Base images across Dockerfile / docker/.
+    { "matchManagers": ["docker"], "groupName": "docker base images" },
+
+    // First-party packages version exclusively through the release train;
+    // a bot bump would reference unpublished versions and break installs.
+    { "matchPackageNames": ["/^@aiti-ai\\//"], "enabled": false },
+
+    // The pi runtime releases in lockstep and is deeply integrated with the
+    // host; one grouped PR keeps the three packages on the same version so
+    // the upgrade is integration-tested (1.7.0 -> 1.8.0 broke fork/codemode/
+    // compaction suites) before merging.
+    {
+      "matchPackageNames": ["/^@earendil-works\\//"],
+      "groupName": "pi runtime (lockstep)"
+    },
+
+    // Next.js carries a local patch (patches/next+16.4.6.patch) and a history
+    // of upgrade surprises; keep the pair in one PR so they move together.
+    {
+      "matchPackageNames": ["next", "eslint-config-next"],
+      "groupName": "next"
+    },
+
+    // TypeScript 7 ships a native compiler whose API is still unstable (no
+    // tsserver, no stable TypeChecker), so typescript-eslint — and everything
+    // built on it, including eslint-config-next — caps the peer range at
+    // <6.1.0. Keep typescript majors out of bot scope until that lands.
+    { "matchPackageNames": ["typescript"], "matchUpdateTypes": ["major"], "enabled": false },
+
+    // tts-polyphone crate (Cargo) and Maven package versions move with their
+    // own tag-driven release trains; leave them out of bot scope for now.
+    { "matchManagers": ["cargo", "maven"], "enabled": false }
+  ],
+
+  // package-lock.json and bun.lock are both maintained here; renovate keeps
+  // the lockfiles it touches coherent.
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 5am on the first day of the month"]
+  },
+
+  // Security update PRs bypass schedules but still go through the dashboard.
+  "vulnerabilityAlerts": { "enabled": true, "labels": ["security"] }
+}

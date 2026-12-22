@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { createJiti } from "jiti";
 import { chromium } from "playwright";
-
-const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
-const React = await jiti.import("react");
-const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { MarkdownBody } = await jiti.import("../components/MarkdownBody.tsx");
-const { I18nProvider } = await jiti.import("../hooks/useI18n.tsx");
 
 const examples = [
   "پیاده‌سازی درسته. خلاصه: **defect قطعی پیدا نکردم**.",
@@ -31,9 +25,12 @@ const examples = [
 // Use layout and text ranges: the CSS direction alone does not show the
 // paragraph order or where the browser placed its text.
 export async function checkChatBidi(page) {
-  const markup = renderToStaticMarkup(React.createElement(
-    I18nProvider, null, React.createElement(MarkdownBody, null, examples),
-  ));
+  // Rendered in its own process: run.mjs's many jiti instances each load a React copy, and
+  // in that module graph MarkdownBody's i18n context is not the provider's (see the renderer).
+  const markup = execFileSync(process.execPath, [fileURLToPath(new URL("./chat-bidi-render.mjs", import.meta.url))], {
+    input: examples,
+    encoding: "utf8",
+  });
   const positions = await page.evaluate((html) => {
     function textBounds(node, start = 0, end = node.length) {
       const range = document.createRange();

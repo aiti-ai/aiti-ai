@@ -1,0 +1,311 @@
+/**
+ * The editor itself: text + pasted/dropped screenshots, rendered once for the float
+ * and the docked faces (the host draft is the single source of truth; this component
+ * never keeps a second long-lived copy).
+ */
+import { useRef, useState } from "react";
+import type { CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
+import { extSvc, t } from "./host-shim";
+import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
+import type { DelayedValue, DraftImage } from "./types";
+
+const MAX_IMAGES = 10;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function formatTarget(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = new Date();
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return sameDay
+    ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+
+
+function fileToImage(file: File): Promise<DraftImage | null> {
+  if (!file.type.startsWith("image/") || file.size > MAX_IMAGE_BYTES) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result || "");
+      const comma = url.indexOf(",");
+      resolve(comma > 0 ? { data: url.slice(comma + 1), mimeType: file.type } : null);
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function imagesFromFiles(files: File[]): Promise<DraftImage[]> {
+  const images = await Promise.all(files.map(fileToImage));
+  return images.filter((image): image is DraftImage => image !== null);
+}
+
+function addImages(images: DraftImage[]): void {
+  const service = hostDraft();
+  const current = service?.get();
+  if (!service || !current || images.length === 0) return;
+  service.write({ images: [...current.images, ...images].slice(0, MAX_IMAGES), rev: current.rev });
+}
+
+function removeImage(index: number): void {
+  const service = hostDraft();
+  const current = service?.get();
+  if (!service || !current) return;
+  service.write({ images: current.images.filter((_, i) => i !== index), rev: current.rev });
+}
+
+export function DraftPad({ compact = false }: { compact?: boolean }) {
+  const snapshot = useHostDraft();
+  const service = hostDraft();
+  const caps = service?.capabilities?.() ?? { openFullPage: false, sendAndSwitch: false, sendInBackground: false };
+  const live = useChatOptions();
+  const [dragOver, setDragOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [delayed, setDelayed] = useState<DelayedValue | null>(null);
+  const [sent, setSent] = useState<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const text = snapshot?.text ?? "";
+  const images = snapshot?.images ?? [];
+  const hasContent = Boolean(text.trim()) || images.length > 0;
+  const renderDelayedSend = extSvc<{ get?: (name: string) => unknown }>("pi-web.ui")
+    ?.get?.("renderDelayedSend") as ((props: { value: DelayedValue | null; onChange: (value: DelayedValue | null) => void }) => ReactNode) | undefined;
+  // The AI-input voice affix, embedded from its own extension (same element as the
+  // main composer's mic) instead of a second speech implementation.
+  const renderVoiceAffix = extSvc<{ renderAffix?: () => unknown }>("aiti-ai-input.voice")?.renderAffix;
+  const clearDraft = () => {
+    const current = hostDraft()?.get();
+    if (!current) return;
+    hostDraft()?.write({ text: "", images: [], rev: current.rev });
+    setSent(null);
+  };
+  const runSend = async (mode: "stay" | "switch"): Promise<void> => {
+    if (!service || !hasContent) return;
+    if (mode === "switch") { service.sendAndSwitch(); return; }
+    if (commandLike) return;
+    setBusy(true);
+    try {
+      const result = await service.sendInBackground({ delayed });
+      setSent(result);
+      // A scheduled send consumed the time: the next draft starts unscheduled.
+      if (result.ok && result.scheduledAt) setDelayed(null);
+    } finally { setBusy(false); }
+  };
+  const target = snapshot?.cwd ?? "";
+  const commandLike = /^\s*[/!]/.test(text);
+  // Live values of the chat on screen win (the pad inherits the current session);
+  // the parked snapshot is the fallback when no chat has reported yet.
+  const model = live?.model ?? snapshot?.choices?.model;
+  const reasoning = live?.thinkingLevel ?? snapshot?.choices?.thinkingLevel;
+  const agent = live?.agentLabel ?? snapshot?.backend;
+  const tools = live?.toolPreset ?? snapshot?.toolPreset;
+  const permission = live?.permissionMode ?? snapshot?.permissionMode;
+  // Bottom line: what will apply to the new session. Read-only here; a click goes
+  // back to the new-session home page where every option can be changed.
+  const optionText = [
+    model ? t("pad.optModel", { value: "label" in model ? model.label : `${model.provider}/${model.modelId}` }) : null,
+    reasoning ? t("pad.optReasoning", { value: reasoning }) : null,
+    permission ? t("pad.optPermission", { value: permission }) : null,
+    agent ? t("pad.optAgent", { value: agent }) : null,
+    tools ? t("pad.optTools", { value: tools }) : null,
+  ].filter(Boolean).join(" · ");
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files: File[] = [];
+    for (const item of Array.from(event.clipboardData?.items ?? [])) {
+      if (item.kind !== "file") continue;
+      const file = item.getAsFile();
+      if (file && file.type.startsWith("image/")) files.push(file);
+    }
+    if (files.length === 0) return; // plain text: the textarea handles it
+    event.preventDefault();
+    void imagesFromFiles(files).then(addImages);
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragOver(false);
+    const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => file.type.startsWith("image/"));
+    if (files.length > 0) {
+      void imagesFromFiles(files).then(addImages);
+      return;
+    }
+    const dropped = event.dataTransfer?.getData("text/plain") ?? "";
+    if (dropped && snapshot) service?.write({ text: text ? `${text}\n\n${dropped}` : dropped, rev: snapshot.rev });
+  };
+
+  const pad = compact ? 8 : 10;
+  const btn = (disabled: boolean): CSSProperties => ({
+    padding: "4px 9px",
+    borderRadius: 6,
+    border: "1px solid var(--border, #e0e0e0)",
+    background: disabled ? "transparent" : "var(--bg-subtle, #f5f5f5)",
+    color: disabled ? "var(--text-muted, #999)" : "var(--text, #222)",
+    fontSize: 11.5,
+    cursor: disabled ? "not-allowed" : "pointer",
+    fontFamily: "inherit",
+    whiteSpace: "nowrap",
+  });
+
+  return (
+    <div
+      data-composer-surface="aiti-session-draft"
+      onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={onDrop}
+      style={{
+        display: "flex", flexDirection: "column", gap: 6, minHeight: 0, flex: 1,
+        outline: dragOver ? "1px dashed var(--accent, #2563eb)" : "none", outlineOffset: -2,
+      }}
+    >
+      {target ? (
+        <button
+          type="button"
+          onClick={() => service?.openFullPage()}
+          title={t("pad.target") + " · " + t("pad.home")}
+          style={{
+            alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
+            whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
+            color: "var(--text-muted, #777)", fontSize: 11, fontFamily: "inherit",
+          }}
+        >
+          {target}
+        </button>
+      ) : null}
+
+      {images.length > 0 ? (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 5, flexShrink: 0 }}>
+          {images.map((image, index) => (
+            <span key={image.mimeType + index} style={{ position: "relative", display: "inline-flex" }}>
+              <img
+                src={`data:${image.mimeType};base64,${image.data}`}
+                alt={t("pad.images") + " " + (index + 1)}
+                style={{ width: 42, height: 42, objectFit: "cover", borderRadius: 5, border: "1px solid var(--border, #e0e0e0)" }}
+              />
+              <button
+                type="button"
+                aria-label={t("pad.removeImage")}
+                title={t("pad.removeImage")}
+                onClick={() => removeImage(index)}
+                style={{
+                  position: "absolute", top: -5, right: -5, width: 15, height: 15, borderRadius: "50%",
+                  border: "none", background: "var(--bg-panel, #fff)", color: "var(--text-muted, #666)",
+                  boxShadow: "0 0 0 1px var(--border, #ddd)", fontSize: 10, lineHeight: "15px", padding: 0, cursor: "pointer",
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      <div style={{ position: "relative", display: "flex", flex: 1, minHeight: compact ? 64 : 96 }}>
+        <textarea
+          ref={textareaRef}
+          data-chat-input="1"
+          value={text}
+          placeholder={snapshot ? t("pad.pasteHint") : t("pad.empty")}
+          onChange={(event) => {
+            if (!snapshot) return;
+            if (sent) setSent(null);
+            service?.write({ text: event.target.value, rev: snapshot.rev });
+          }}
+          onPaste={onPaste}
+          onKeyDown={(event) => {
+            if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
+            event.preventDefault();
+            void runSend(event.shiftKey ? "switch" : "stay");
+          }}
+          style={{
+            flex: 1, width: "100%", minHeight: 0, resize: "none", padding: "7px 8px 30px",
+            borderRadius: 7, border: "1px solid var(--border, #ddd)", background: "var(--bg, #fff)",
+            color: "var(--text, #222)", fontSize: 12.5, lineHeight: 1.45, fontFamily: "inherit",
+            outline: "none", boxSizing: "border-box",
+          }}
+        />
+        {/* Composer-style corner actions: clear + the embedded voice affix. */}
+        <div style={{ position: "absolute", right: 4, bottom: 4, display: "flex", alignItems: "center", gap: 2 }}>
+          <button
+            type="button"
+            onClick={clearDraft}
+            disabled={!hasContent}
+            title={t("pad.clearInput")}
+            aria-label={t("pad.clearInput")}
+            style={{
+              width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center",
+              padding: 0, background: "none", border: "none", borderRadius: 6,
+              color: hasContent ? "var(--text-muted, #777)" : "var(--text-dim, #aaa)",
+              cursor: hasContent ? "pointer" : "default", fontSize: 14, lineHeight: 1,
+            }}
+          >
+            ×
+          </button>
+          {renderVoiceAffix ? (renderVoiceAffix() as ReactNode) : null}
+        </div>
+      </div>
+      {/* Composer-surface marker for aiti-ai-input: its suggestion bar and ghost text
+          anchor to the focused [data-chat-input] inside the nearest surface. */}
+      <div data-ac-bar="1" style={{ display: "none", width: "100%" }} />
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+        {/* The host's own delayed-send control sits inline with the pad actions. */}
+        {renderDelayedSend ? renderDelayedSend({ value: delayed, onChange: setDelayed }) : null}
+        <span style={{ fontSize: 10.5, color: "var(--text-muted, #888)", marginRight: "auto", whiteSpace: "nowrap" }}>
+          {t("pad.count", { images: images.length, chars: text.length })}
+        </span>
+        {sent?.ok && !text.trim() && images.length === 0 ? (
+          <span aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--ok, #10b981)" }}>
+            ✓ {sent.scheduledAt ? t("pad.scheduled", { time: formatTarget(sent.scheduledAt) }) : t("pad.sent")}
+            {sent.sessionId ? (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id: sent.sessionId } }))}
+                style={{ ...btn(false), padding: "1px 6px" }}
+              >
+                {t("pad.openSent")}
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+        {sent && !sent.ok && sent.error ? (
+          <span role="alert" title={sent.error} style={{ fontSize: 10.5, color: "var(--danger, #d9534f)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {sent.error}
+          </span>
+        ) : null}
+        <button type="button" style={btn(!caps.openFullPage || !snapshot)} disabled={!caps.openFullPage || !snapshot} onClick={() => service?.openFullPage()}>
+          {t("pad.home")}
+        </button>
+        <button
+          type="button"
+          style={btn(!caps.sendInBackground || busy || commandLike || !hasContent)}
+          disabled={!caps.sendInBackground || busy || commandLike || !hasContent}
+          title={commandLike ? t("pad.commandOnly") : undefined}
+          onClick={() => { void runSend("stay"); }}
+        >
+          {busy ? "…" : t("pad.sendStay")}
+        </button>
+        <button type="button" style={btn(!caps.sendAndSwitch || busy || !hasContent || delayed !== null)} disabled={!caps.sendAndSwitch || busy || !hasContent || delayed !== null} title={delayed !== null ? t("pad.delayNoSwitch") : undefined} onClick={() => { void runSend("switch"); }}>
+          {t("pad.sendSwitch")}
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => service?.openFullPage()}
+        title={t("pad.options") + " · " + t("pad.home")}
+        style={{
+          alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
+          whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
+          color: "var(--text-muted, #777)", fontSize: 10.5, fontFamily: "inherit", textAlign: "left",
+        }}
+      >
+        {optionText || t("pad.optionsHint")}
+      </button>
+      </div>
+    </div>
+  );
+}

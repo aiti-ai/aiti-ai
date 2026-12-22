@@ -1,0 +1,50 @@
+{
+  "name": "@aiti-ai/aiti-session-draft",
+  "version": "0.1.0",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Floating, dockable draft pad for the next new session: keep collecting text and screenshots while reading an old session, then send or hand the whole draft to the full new-session page",
+  "displayNameI18n": {
+    "en": "New Session Draft Pad"
+  },
+  "descriptionI18n": {
+    "zh-CN": "新会话草稿台 —— 在旧会话里阅读时持续收集文字与截图，浮窗/停靠/最小化常驻，准备好后直接发送或整份移交到完整新会话页"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.56"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-session-draft",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "soul": "你在旧会话里看，它在旁边接着；不用来回切。",
+  "soulI18n": {
+    "en": "You read in the old session; it keeps the next one ready beside you."
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-session-draft"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

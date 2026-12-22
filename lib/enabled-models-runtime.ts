@@ -14,9 +14,9 @@ import {
   type EnabledModelsProviderView,
   type EnabledModelsView,
   type PatternResolution,
-} from "./enabled-models";
-import { getProjectTrustStatus } from "./project-trust";
-import { runtimeHome } from "./runtime-home";
+} from "./enabled-models.ts";
+import { getProjectTrustStatus } from "./project-trust.ts";
+import { runtimeHome } from "./runtime-home.ts";
 
 /**
  * SDK adapter for the pure `enabledModels` editor in `lib/enabled-models.ts`.

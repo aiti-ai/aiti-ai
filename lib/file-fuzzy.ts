@@ -6,7 +6,7 @@
 // into tool paths, and pi's file tools take a path as given since 1.11.0, so
 // `@src/app.ts` would name a file in a folder called `@src`.
 
-import { splitAtPath } from "./at-path";
+import { splitAtPath } from "./at-path.ts";
 
 export interface AtQueryMatch {
   /** Index of the token in the text: its "@", or the path once a folder row removed it */
@@ -275,6 +275,11 @@ export function buildFileLineMentionText(entryPath: string, startLine: number, e
   const lastLine = Math.max(1, Math.max(startLine, endLine));
   const lineSuffix = firstLine === lastLine ? `:${firstLine}` : `:${firstLine}-${lastLine}`;
   return `${pathText(entryPath)}${lineSuffix} `;
+}
+
+/** Mentions for several file paths (the fork's .pi-attachments and explorer uploads). */
+export function buildFileAtMentionsText(entryPaths: string[]): string {
+  return entryPaths.map((entryPath) => buildAtMentionText(entryPath, false)).join("");
 }
 
 /** Mentions for several entries; a folder's ends in `/`. */
