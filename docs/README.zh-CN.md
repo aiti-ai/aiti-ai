@@ -210,7 +210,7 @@ irm https://aiti.pw/install.ps1 | iex                        # Windows PowerShel
 - **[扩展注册表](https://aiti.pw/extensions/)**：全部内置扩展，按分类浏览
 - **[aiti-devtools](https://aiti.pw/devtools/)**：页面注入式 AI 调试：注入 SDK、MCP 桥、IDE 插件
 - **[产品矩阵](https://aiti.pw/products/)**与**[路线图](https://aiti.pw/roadmaps/master-plan.html)**
-- **[ARCHITECTURE.zh-CN.md](./ARCHITECTURE.zh-CN.md)**与 **[docs/index.zh-CN.md](./index.zh-CN.md)**
+- **[ARCHITECTURE.zh-CN.md](../ARCHITECTURE.zh-CN.md)**与 **[docs/index.zh-CN.md](./index.zh-CN.md)**
 - **[Releases](https://github.com/aiti-ai/aiti-ai/releases)**与[变更历史](https://aiti.pw/changelogs/)
 
 ## 为什么选 aiti？
