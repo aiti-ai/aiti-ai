@@ -53,6 +53,35 @@ const html = (body: string, status = 200): Response =>
     },
   });
 
+function hostMatches(host: string, allowedHosts: string[]): boolean {
+  return allowedHosts.some((h) => host === h || host.endsWith("." + h));
+}
+
+/** Fetch an allow-listed URL, re-checking the host on every redirect hop: a provider
+ *  CDN may legitimately redirect, but it must never leave the provider's allow-list
+ *  (otherwise the initial check is bypassed into an SSRF). */
+async function fetchAllowlisted(start: URL, allowedHosts: string[], maxHops = 3): Promise<Response> {
+  let url = start;
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(url, { redirect: "manual" });
+    if (res.status < 300 || res.status >= 400) return res;
+    const location = res.headers.get("location");
+    if (!location) return res;
+    await res.body?.cancel().catch(() => {});
+    if (hop >= maxHops) {
+      throw new ForgeHttpError("Too many redirects while fetching the attachment", { status: 502, code: "network" });
+    }
+    let next: URL;
+    try { next = new URL(location, url); } catch {
+      throw new ForgeHttpError("Attachment redirect has an invalid location", { status: 502, code: "network" });
+    }
+    if ((next.protocol !== "http:" && next.protocol !== "https:") || !hostMatches(next.hostname, allowedHosts)) {
+      throw new ForgeHttpError("Attachment redirect is not allow-listed", { status: 502, code: "network" });
+    }
+    url = next;
+  }
+}
+
 async function bodyJson(req: Request): Promise<Record<string, unknown>> {
   try {
     const data = await req.json();
@@ -609,7 +638,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
             workitemId: String(ref.workitemId || id),
             fileId,
           });
-          const upstream = await fetch(resolved.url, { redirect: "follow" });
+          const upstream = await fetchAllowlisted(new URL(resolved.url), fp.allowedHosts);
           if (!upstream.ok) continue;
           const buf = Buffer.from(await upstream.arrayBuffer());
           n += 1;
@@ -648,8 +677,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
       const fileId = String(q.get("fileId") || "");
       const download = q.get("download") === "1";
 
-      const hostAllowed = (host: string): boolean =>
-        fp.allowedHosts.some((h) => host === h || host.endsWith("." + h));
+      const hostAllowed = (host: string): boolean => hostMatches(host, fp.allowedHosts);
 
       let source: string;
       let name = fileId;
@@ -681,7 +709,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
       let srcUrl: URL;
       try { srcUrl = new URL(source); } catch { throw new ForgeHttpError("Invalid file URL", { status: 502, code: "network" }); }
 
-      const upstream = await fetch(srcUrl, { redirect: "follow" });
+      const upstream = await fetchAllowlisted(srcUrl, fp.allowedHosts);
       if (!upstream.ok) {
         const status = upstream.status === 401 || upstream.status === 403 ? 401 : 502;
         return json({ ok: false, error: `Attachment fetch failed (HTTP ${upstream.status})` }, status);

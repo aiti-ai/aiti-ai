@@ -62,6 +62,16 @@ export function getPiWebChangelogUrl(locale?: string | null): string {
   return String(locale ?? "").toLowerCase().startsWith("zh") ? PI_WEB_CHANGELOG_URL : PI_WEB_CHANGELOG_URL_EN;
 }
 
+// The pi runtime ships inside pi-web and cannot be upgraded on its own, so the
+// runtime row's guide is the install page's "Pi runtime" section (same locale
+// split as the changelog: zh at the root, en under /en).
+export const PI_WEB_INSTALL_GUIDE_URL = "https://aiti.pw/guide/install.html#pi-runtime";
+export const PI_WEB_INSTALL_GUIDE_URL_EN = "https://aiti.pw/en/guide/install.html#pi-runtime";
+
+export function getPiWebInstallGuideUrl(locale?: string | null): string {
+  return String(locale ?? "").toLowerCase().startsWith("zh") ? PI_WEB_INSTALL_GUIDE_URL : PI_WEB_INSTALL_GUIDE_URL_EN;
+}
+
 export function getPiWebUpdateGuideUrl(version: string): string | null {
   if (!parseAppVersion(version)) return null;
   return PI_WEB_UPDATE_GUIDE_URL;

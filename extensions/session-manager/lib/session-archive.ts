@@ -13,11 +13,11 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { brotliCompressSync, brotliDecompressSync, brotliDecompress, constants as zlibConstants } from "node:zlib";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync,
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync,
   unlinkSync, rmSync, openSync, readSync, closeSync, renameSync, utimesSync,
 } from "node:fs";
 import { promises as fsp } from "node:fs";
-import { join, dirname } from "node:path";
+import { isAbsolute, join, dirname } from "node:path";
 
 const MAGIC = "PWARC1\n";
 const FOOTER_MAGIC = 0x43524157; // "WARC" as u32
@@ -125,6 +125,19 @@ export function writeArchiveFromBytes(packagePath: string, files: ArchiveByteEnt
   return { entries };
 }
 
+/** A manifest entry is data read back from a package file: accept only absolute,
+ *  NUL-free, non-escaping paths and well-formed hash/ranges, so a crafted package
+ *  cannot steer writes or deletes outside its own archive bookkeeping. */
+function isValidArchiveEntry(e: unknown): e is ArchiveFileEntry {
+  const x = e as ArchiveFileEntry;
+  if (!x || typeof x.sessionId !== "string" || typeof x.path !== "string") return false;
+  if (!x.path || x.path.includes("\0") || !isAbsolute(x.path)) return false;
+  if (x.path.split(/[\\/]+/).includes("..")) return false;
+  if (typeof x.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(x.sha256)) return false;
+  for (const n of [x.offset, x.size, x.brotliSize]) if (!Number.isSafeInteger(n) || n < 0) return false;
+  return true;
+}
+
 export function readArchiveManifest(packagePath: string): ArchiveManifest | null {
   try {
     const st = statSync(packagePath);
@@ -139,7 +152,9 @@ export function readArchiveManifest(packagePath: string): ArchiveManifest | null
     readSync(fd2, buf, 0, len, st.size - 8 - len);
     closeSync(fd2);
     const m = JSON.parse(buf.toString("utf8")) as ArchiveManifest;
-    return m.version === 1 ? m : null;
+    if (m.version !== 1 || !Array.isArray(m.files)) return null;
+    m.files = m.files.filter(isValidArchiveEntry);
+    return m;
   } catch {
     return null;
   }
@@ -214,7 +229,10 @@ export function archiveExtractDir(configDir: string): string {
  * event loop per open for a 13k-message archive).
  */
 function extractCachePath(configDir: string, sessionId: string, entry: ArchiveFileEntry): string {
-  return join(archiveExtractDir(configDir), `${sessionId}.${entry.sha256.slice(0, 16)}.jsonl`);
+  // A manifest-supplied sessionId must not add path separators or `..` to the cache
+  // file name; keep it readable but restrict it to a single safe component.
+  const safe = String(sessionId).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+$/, "_").slice(0, 80) || "_";
+  return join(archiveExtractDir(configDir), `${safe}.${entry.sha256.slice(0, 16)}.jsonl`);
 }
 
 /** The cached copy of this exact entry is already on disk (size check doubles as a sanity gate). */
@@ -369,6 +387,8 @@ export function restoreFromArchive(configDir: string, sessionId: string): string
   if (!hit) return null;
   const raw = extractFromArchive(hit.packagePath, hit.entry);
   if (createHash("sha256").update(raw).digest("hex") !== hit.entry.sha256) return null;
+  // Never write through a symlink planted at the stored path.
+  try { if (lstatSync(hit.entry.path).isSymbolicLink()) return null; } catch { /* path does not exist yet */ }
   mkdirSync(dirname(hit.entry.path), { recursive: true });
   writeFileSync(hit.entry.path, raw);
   // Best-effort package rewrite: even if it fails the file is live on disk,

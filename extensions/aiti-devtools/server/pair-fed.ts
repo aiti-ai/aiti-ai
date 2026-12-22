@@ -67,7 +67,7 @@ export function createPairFed(opts: {
     const saved = loadCred();
     const r = await fedFetch("/bridge/pair/register", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ peerId: saved && saved.peerId, name: "pi-web 桥", ua: "pair-fed relay" }),
+      body: JSON.stringify({ peerId: saved && saved.peerId, token: saved && saved.token, name: "pi-web 桥", ua: "pair-fed relay" }),
     }).then((x) => x.json());
     if (!r || !r.ok) throw new Error("fed register 失败: " + JSON.stringify(r).slice(0, 120));
     cred = { peerId: r.peerId, token: r.token };
@@ -170,14 +170,16 @@ export function createPairFed(opts: {
       let off = 0;
       while (off < info.size) {
         const n = readSync(fd, buf, 0, Math.min(CHUNK, info.size - off), off);
-        const cr = await fedFetch("/bridge/pair/file/chunk/" + init.fileId + "?n=" + Math.floor(off / CHUNK), {
+        const cr = await fedFetch("/bridge/pair/file/chunk/" + init.fileId + "?n=" + Math.floor(off / CHUNK)
+          + "&peer=" + encodeURIComponent(c.peerId) + "&token=" + encodeURIComponent(c.token), {
           method: "POST", body: buf.subarray(0, n),
         }).then((x) => x.json());
         if (!cr || cr.error) throw new Error("fed chunk: " + JSON.stringify(cr).slice(0, 120));
         off += n;
       }
     } finally { closeSync(fd); }
-    const done = await fedFetch("/bridge/pair/file/complete/" + init.fileId, { method: "POST" }).then((x) => x.json());
+    const done = await fedFetch("/bridge/pair/file/complete/" + init.fileId
+      + "?peer=" + encodeURIComponent(c.peerId) + "&token=" + encodeURIComponent(c.token), { method: "POST" }).then((x) => x.json());
     if (!done || !done.ok) throw new Error("fed complete: " + JSON.stringify(done).slice(0, 120));
     return { ok: true, fileId: init.fileId };
   }

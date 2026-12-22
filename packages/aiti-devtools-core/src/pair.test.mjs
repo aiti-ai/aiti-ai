@@ -79,25 +79,42 @@ test("file relay: init/chunk/complete (page identity) + size cap rejection", asy
   assert.ok(init.ok && init.fileId);
   const bad = await (await H("/bridge/pair/file/init", { method: "POST", body: JSON.stringify({ instanceId: "ai-wrong", secret: "x", to: "all", name: "x", size: 1 }) })).json();
   assert.ok(String(bad.error).indexOf("bad instanceId") === 0, "unknown instanceId rejected");
-  const c1 = await (await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0", { method: "POST", body: content.subarray(0, 1000) })).json();
+  const c1 = await (await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&instanceId=" + encodeURIComponent(SELF_ID), { method: "POST", body: content.subarray(0, 1000) })).json();
   assert.ok(c1.ok && c1.bytes === 1000);
-  const c2 = await (await H("/bridge/pair/file/chunk/" + init.fileId + "?n=1", { method: "POST", body: content.subarray(1000) })).json();
+  const c2 = await (await H("/bridge/pair/file/chunk/" + init.fileId + "?n=1&instanceId=" + encodeURIComponent(SELF_ID), { method: "POST", body: content.subarray(1000) })).json();
   assert.ok(c2.ok && c2.bytes === content.length);
   // 未 complete 前下载 → 409
   assert.equal((await H("/bridge/pair/file/" + init.fileId + "?instanceId=" + SELF_ID + "&secret=" + SELF_SECRET, {})).status, 409, "not ready -> no download");
-  const done = await (await H("/bridge/pair/file/complete/" + init.fileId, { method: "POST" })).json();
+  const done = await (await H("/bridge/pair/file/complete/" + init.fileId + "?instanceId=" + encodeURIComponent(SELF_ID), { method: "POST" })).json();
   assert.ok(done.ok && done.file.size === content.length);
   // 超限
   const big = await (await H("/bridge/pair/file/init", { method: "POST", body: JSON.stringify({ ...AUTH, to: "all", name: "big.bin", size: 300 * 1024 * 1024 }) })).json();
   assert.ok(big.error, "over 200MB cap rejected");
 });
 
+test("file chunk/complete require the uploader identity", async () => {
+  const { H, AUTH } = mkPair("file-auth");
+  const content = Buffer.from("AUTH-CHUNK");
+  const init = await (await H("/bridge/pair/file/init", { method: "POST", body: JSON.stringify({ ...AUTH, to: "all", name: "a.bin", size: content.length }) })).json();
+  assert.ok(init.ok);
+  const anon = await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0", { method: "POST", body: content });
+  assert.equal(anon.status, 401, "chunk without identity -> 401");
+  const other = await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&instanceId=" + OTHER_ID, { method: "POST", body: content });
+  assert.equal(other.status, 403, "chunk from a non-uploader -> 403");
+  const ok = await (await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&instanceId=" + encodeURIComponent(SELF_ID), { method: "POST", body: content })).json();
+  assert.ok(ok.ok);
+  const anonDone = await H("/bridge/pair/file/complete/" + init.fileId, { method: "POST" });
+  assert.equal(anonDone.status, 401, "complete without identity -> 401");
+  const done = await (await H("/bridge/pair/file/complete/" + init.fileId + "?instanceId=" + encodeURIComponent(SELF_ID), { method: "POST" })).json();
+  assert.ok(done.ok);
+});
+
 test("file download receiver check (A4 normalization): receiver passes via pageId / bare iid / device name, stranger rejected", async () => {
   const { p, H, AUTH } = mkPair("dl");
   const content = Buffer.from("RECEIVER-DOWNLOAD-OK");
   const init = await (await H("/bridge/pair/file/init", { method: "POST", body: JSON.stringify({ ...AUTH, to: OTHER_ID + "/host", name: "a.bin", size: content.length }) })).json();
-  await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0", { method: "POST", body: content });
-  await H("/bridge/pair/file/complete/" + init.fileId, { method: "POST" });
+  await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&instanceId=" + encodeURIComponent(SELF_ID), { method: "POST", body: content });
+  await H("/bridge/pair/file/complete/" + init.fileId + "?instanceId=" + encodeURIComponent(SELF_ID), { method: "POST" });
   const url = (iid) => "/bridge/pair/file/" + init.fileId + "?instanceId=" + encodeURIComponent(iid) + "&secret=x";
   // receiver via full pageId form — 403 before the fix
   assert.equal((await H(url(OTHER_ID + "/host"), {})).status, 200, "receiver pageId-form download 200 (fix #2)");
@@ -118,8 +135,8 @@ test("file download receiver check: to=device name (listDevices row) -> receiver
   const { H, AUTH } = mkPair("dl-name");
   const content = Buffer.from("BY-NAME-DOWNLOAD");
   const init = await (await H("/bridge/pair/file/init", { method: "POST", body: JSON.stringify({ ...AUTH, to: "其他页面 · Chrome", name: "n.bin", size: content.length }) })).json();
-  await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0", { method: "POST", body: content });
-  await H("/bridge/pair/file/complete/" + init.fileId, { method: "POST" });
+  await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&instanceId=" + encodeURIComponent(SELF_ID), { method: "POST", body: content });
+  await H("/bridge/pair/file/complete/" + init.fileId + "?instanceId=" + encodeURIComponent(SELF_ID), { method: "POST" });
   const dl = await H("/bridge/pair/file/" + init.fileId + "?instanceId=" + OTHER_ID + "&secret=x", {});
   assert.equal(dl.status, 200, "to=device name -> that named device can download");
   const dl2 = await H("/bridge/pair/file/" + init.fileId + "?instanceId=" + SELF_ID + "&secret=x", {});
@@ -131,14 +148,20 @@ test("listPeers outputs explicitly registered external web devices (A2: peers ke
   assert.deepEqual(p.listPeers(), [], "no pair devices initially");
   const reg = await (await H("/bridge/pair/register", { method: "POST", body: JSON.stringify({ name: "外部手机", ua: "test" }) })).json();
   assert.ok(reg.ok && reg.peerId && reg.token, "register works (fed relay compat)");
-  // idempotent peerId reuse
-  const reg2 = await (await H("/bridge/pair/register", { method: "POST", body: JSON.stringify({ peerId: reg.peerId, name: "外部手机" }) })).json();
-  assert.equal(reg2.peerId, reg.peerId, "peerId idempotent reuse");
+  // idempotent peerId reuse requires the original token
+  const reg2 = await (await H("/bridge/pair/register", { method: "POST", body: JSON.stringify({ peerId: reg.peerId, token: reg.token, name: "外部手机" }) })).json();
+  assert.equal(reg2.peerId, reg.peerId, "peerId idempotent reuse with token");
+  assert.equal(reg2.token, reg.token, "same token on proof")
   const rows = p.listPeers();
   assert.equal(rows.length, 1, "one pair device row");
   assert.equal(rows[0].id, reg.peerId, "id=peerId");
   assert.equal(rows[0].kind, "pair", "kind=pair");
   assert.equal(rows[0].pending, 0, "pending field exposed");
+  // A caller that knows the peerId but not its token gets a fresh identity, never the old token.
+  const forged = await (await H("/bridge/pair/register", { method: "POST", body: JSON.stringify({ peerId: reg.peerId, name: "冒名" }) })).json();
+  assert.notEqual(forged.peerId, reg.peerId, "existing peerId without proof is not reused");
+  assert.notEqual(forged.token, reg.token, "existing token is never disclosed");
+  assert.equal(p.listPeers().length, 2, "fresh identity is a separate pair device");
   void AUTH;
 });
 
@@ -177,8 +200,8 @@ test("sweep: expired relay file cleared from registry + disk + expired custom na
   const dataDir = tmpDir("sweep");
   const { p, H, AUTH } = mkPair("sweep", { dataDir });
   const init = await (await H("/bridge/pair/file/init", { method: "POST", body: JSON.stringify({ ...AUTH, to: "all", name: "a.bin", size: 10 }) })).json();
-  await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0", { method: "POST", body: Buffer.alloc(10, 7) });
-  await H("/bridge/pair/file/complete/" + init.fileId, { method: "POST" });
+  await H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&instanceId=" + encodeURIComponent(SELF_ID), { method: "POST", body: Buffer.alloc(10, 7) });
+  await H("/bridge/pair/file/complete/" + init.fileId + "?instanceId=" + encodeURIComponent(SELF_ID), { method: "POST" });
   const info = p.getFileInfo(init.fileId);
   await H("/bridge/pair/name", { method: "POST", body: JSON.stringify({ ...AUTH, name: "临时代号" }) });
   assert.ok(p.nameFor(SELF_ID));

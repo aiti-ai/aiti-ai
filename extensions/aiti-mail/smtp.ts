@@ -95,14 +95,22 @@ export function parseAddressList(s: string): { name: string; address: string }[]
   return out;
 }
 
+/** Strip characters that would start a new SMTP command or header line (CR/LF/NUL):
+ *  addresses and hostnames are data, not protocol text. */
+export function stripHeaderInjection(value: string): string {
+  return String(value ?? "").replace(/[\r\n\u0000]+/g, " ").trim();
+}
+
 /** 地址 → 头部形态：有名字 → `Name <addr>`（名字含非 ASCII 时 RFC 2047 编码）；否则裸地址。 */
 export function formatAddress(a: { name: string; address: string }): string {
-  if (!a.name) return a.address;
+  const address = stripHeaderInjection(a.address);
+  const name = stripHeaderInjection(a.name);
+  if (!name) return address;
   // 纯 ASCII 名字直接用（引号包起防特殊字符）；否则 encoded-word
-  if (/^[\x20-\x7e]*$/.test(a.name)) {
-    return /^[\w .-]*$/.test(a.name) ? `${a.name} <${a.address}>` : `"${a.name.replace(/"/g, "")}" <${a.address}>`;
+  if (/^[\x20-\x7e]*$/.test(name)) {
+    return /^[\w .-]*$/.test(name) ? `${name} <${address}>` : `"${name.replace(/"/g, "")}" <${address}>`;
   }
-  return `${encodeRfc2047(a.name)} <${a.address}>`;
+  return `${encodeRfc2047(name)} <${address}>`;
 }
 
 // ───────────────────────── 纯函数：RFC 2047 / MIME ─────────────────────────
@@ -301,7 +309,7 @@ export async function sendMail(cfg: SmtpConfig, mail: OutgoingMail): Promise<{ m
     checkReply("问候", await conn.readReply()); // 220 banner
 
     const ehlo = async () => {
-      conn.write("EHLO " + hostname());
+      conn.write("EHLO " + stripHeaderInjection(hostname()));
       const r = await conn.readReply();
       checkReply("EHLO", r);
       return r.join("\n").toUpperCase();
@@ -333,12 +341,13 @@ export async function sendMail(cfg: SmtpConfig, mail: OutgoingMail): Promise<{ m
       }
     }
 
-    const from = mail.from;
+    const from = stripHeaderInjection(mail.from);
     conn.write("MAIL FROM:<" + from + ">");
     checkReply("MAIL FROM", await conn.readReply());
     for (const rcpt of mail.to) {
-      conn.write("RCPT TO:<" + rcpt + ">");
-      checkReply("RCPT TO " + rcpt, await conn.readReply());
+      const to = stripHeaderInjection(rcpt);
+      conn.write("RCPT TO:<" + to + ">");
+      checkReply("RCPT TO " + to, await conn.readReply());
     }
     conn.write("DATA");
     checkReply("DATA", await conn.readReply()); // 354

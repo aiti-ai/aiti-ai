@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, existsSync, readdirSync, statSync, writeFileSync, symlinkSync } from "fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, existsSync, readdirSync, statSync, writeFileSync, symlinkSync, linkSync } from "fs";
 import { spawnSync } from "child_process";
 import { tmpdir as osTmpdir } from "os";
 // macOS /var → /private/var 符号链接：服务端落位路径走 realpath，断言基准须同口径
@@ -17,7 +17,7 @@ import { rmRf } from "@aiti-ai/ext-shared/test-rm-rf";
 
 const {
   classifyArchive, sanitizeArchivePath, isJunkPath, detectSingleRootFromDir,
-  pickFinalName, handleWorkspaceUpload, handleCapabilities,
+  pickFinalName, handleWorkspaceUpload, handleCapabilities, assertExtractedTreeSafe,
 } = await import("./workspace-upload.ts");
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
@@ -223,6 +223,22 @@ test("tar 含越界符号链接：整包拒绝且零落盘", async () => {
     rmRf(target);
     rmRf(outside);
     rmRf(src);
+  }
+});
+
+test("硬链接包含：树内互链放行，指向树外的硬链接拒绝", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "wsu-link-"));
+  const dir = join(parent, "extract");
+  try {
+    mkdirSync(dir);
+    writeFileSync(join(parent, "outside.txt"), "secret");
+    writeFileSync(join(dir, "a.txt"), "x");
+    try { linkSync(join(dir, "a.txt"), join(dir, "b.txt")); } catch { return; } // no hardlink privilege: skip
+    await assertExtractedTreeSafe(dir); // internal pair: nlink=2, both occurrences inside
+    try { linkSync(join(parent, "outside.txt"), join(dir, "c.txt")); } catch { return; }
+    await assert.rejects(() => assertExtractedTreeSafe(dir), /越界硬链接/);
+  } finally {
+    rmRf(parent);
   }
 });
 

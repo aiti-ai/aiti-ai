@@ -17,7 +17,7 @@ import { checkCommand, COMMAND_DICT, describeCommand, extractCommandsFromText, l
 import { createRunner, type RunOptions } from "./runner.js";
 import { createPiCommands } from "./pi-commands.js";
 import { fullLogStream, readIncrement, readWindow, resolveSource, type FullLogRef } from "./full-log.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 let audit: ReturnType<typeof createAudit> | null = null;
 let store: ReturnType<typeof createStore> | null = null;
@@ -44,17 +44,25 @@ function COMMAND_DICT_GROUPS() {
 }
 
 // 危险命令一次性确认 token（用后即弃 + 3s 过期，防重放）
-const confirmTokens = new Map<string, number>(); // token -> expires
-export function issueConfirmToken(): string {
+// Bound to the exact command + cwd the user was shown: a token issued for one
+// command cannot authorize a different one.
+const confirmTokens = new Map<string, { expires: number; bind: string }>();
+function confirmBind(command: string, cwd?: unknown): string {
+  return createHash("sha256").update(command + "\0" + String(cwd || "")).digest("hex");
+}
+export function issueConfirmToken(bind = ""): string {
   const t = "ct_" + randomBytes(16).toString("hex");
-  confirmTokens.set(t, Date.now() + 3000);
+  confirmTokens.set(t, { expires: Date.now() + 3000, bind });
   return t;
 }
-export function consumeConfirmToken(t: string): boolean {
-  const exp = confirmTokens.get(t);
-  if (!exp) return false;
+export function consumeConfirmToken(t: string, bind = ""): boolean {
+  const rec = confirmTokens.get(t);
+  if (!rec) return false;
+  if (Date.now() >= rec.expires) { confirmTokens.delete(t); return false; }
+  // Mismatch keeps the token: the command the user actually approved can still run.
+  if (rec.bind && rec.bind !== bind) return false;
   confirmTokens.delete(t);
-  return Date.now() < exp;
+  return true;
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -1361,10 +1369,12 @@ export default {
         const danger = (await checkCommand(cmd)).danger;
         const isDanger = danger.length > 0 || body.confirm === true;
         const confirmToken = body.confirmToken ? String(body.confirmToken) : null;
+        const confirmCwd = body.cwd ? String(body.cwd) : "";
+        const bind = confirmBind(cmd, confirmCwd);
         if (isDanger && !confirmToken) {
-          return json({ ok: false, needConfirm: true, confirmToken: issueConfirmToken(), danger, reason: "危险命令需确认" }, 403);
+          return json({ ok: false, needConfirm: true, confirmToken: issueConfirmToken(bind), danger, reason: "危险命令需确认" }, 403);
         }
-        if (confirmToken && !consumeConfirmToken(confirmToken)) {
+        if (confirmToken && !consumeConfirmToken(confirmToken, bind)) {
           return json({ ok: false, error: "确认 token 无效或已过期，请重新确认" }, 403);
         }
         // source 收口（§3.1）：未知归 unknown；缺省兜底 manual + sourceDefaulted 审计标记

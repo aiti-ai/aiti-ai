@@ -468,6 +468,38 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
   var __aitiState = { raw: null, chg: null, blocks: [] };
   var chgRanges = ${changesJson};
   var __mdChg = [];
+  // Sanitize marked output before it reaches this same-origin iframe's DOM: raw HTML in a
+  // markdown document must not become script in the editor's origin (event handlers,
+  // javascript: URLs, script/iframe/object embeds).
+  var __AITI_BAD_TAGS = { script:1, iframe:1, object:1, embed:1, applet:1, base:1, meta:1, link:1, frame:1, frameset:1, style:1 };
+  var __AITI_URL_ATTRS = { href:1, src:1, action:1, formaction:1, poster:1, background:1 };
+  function __aitiSafeUrl(v, isSrc){
+    var s = String(v || ""), clean = "";
+    for (var q = 0; q < s.length; q++) { var cc = s.charCodeAt(q); if (cc > 32) clean += s.charAt(q); }
+    s = clean.toLowerCase();
+    if (!s || s.charAt(0) === "#") return true;
+    var colon = s.indexOf(":");
+    if (colon < 0) return true; // relative path / query
+    var scheme = s.slice(0, colon);
+    if (scheme === "http" || scheme === "https" || scheme === "mailto" || scheme === "tel") return true;
+    if (scheme === "data" && isSrc && s.slice(5, 11) === "image/") return true;
+    return false;
+  }
+  function __aitiSanitize(root){
+    var els = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (__AITI_BAD_TAGS[String(el.tagName || "").toLowerCase()]) { if (el.parentNode) el.parentNode.removeChild(el); continue; }
+      var attrs = el.attributes || [];
+      for (var a = attrs.length - 1; a >= 0; a--) {
+        var nm = String(attrs[a].name || "").toLowerCase();
+        var vl = String(attrs[a].value || "");
+        var drop = nm.indexOf("on") === 0 || nm === "srcdoc" || nm === "style" || nm === "data";
+        if (!drop && (__AITI_URL_ATTRS[nm] || nm.slice(-4) === "href")) drop = !__aitiSafeUrl(vl, nm === "src");
+        if (drop) el.removeAttribute(attrs[a].name);
+      }
+    }
+  }
   // 统一标题 id（对齐 TOC 锚点算法），供滚动同步/锚点跳转
   // 模板字符串内须双重转义：否则生成脚本的 \\w 会变成字面量 w，英文/数字锚点全部丢失。
   var slug = function(t){ return String(t).toLowerCase().replace(/[^\\w\\u4e00-\\u9fff]+/g,"-").replace(/^-|-$/g,"") || "section"; };
@@ -482,6 +514,7 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
   function __aitiParseBlocks(raw){
     var tmp = document.createElement("div");
     tmp.innerHTML = marked.parse(raw);
+    __aitiSanitize(tmp);
     ${pvScript ? "for (var pv = 0; pv < tmp.children.length; pv++) pvFixEl(tmp.children[pv]);" : ""}
     var nodes = Array.prototype.slice.call(tmp.children);
     var sigs = [];

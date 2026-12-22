@@ -951,11 +951,12 @@ async function handleApi(req: Request, path: string[], url: URL): Promise<Respon
   }
 
   // ── Two auth planes ──
-  // admin/* (token/config/usage management): trusts the HOST-layer auth only — browser
-  // and CLI clients reach pi-web through the operator's proxy/tunnel (Authelia etc.) and
-  // the host isApiRequestAllowed gate; requiring a gateway token here would force the
-  // panel into paste-a-token flows for no added protection. Gateway tokens gate the
-  // DATA surface (v1/*) that external agents use — that is where untrusted clients are.
+  // admin/* (token/config/usage management): trusts the HOST-layer auth only. AI/web
+  // requests reach pi-web through the operator's login layer (service-tunnels, Authelia,
+  // or PI_WEB_PASSWORD) and the host isApiRequestAllowed gate; requiring a gateway token
+  // here would force the panel into paste-a-token flows for no added protection. Gateway
+  // tokens gate the DATA surface (v1/*) that external agents use — that is where
+  // untrusted clients are.
   const isAdminRoute = route.startsWith("admin/");
   // (admin routes themselves never reach the v1 handlers below; subject is filled so the
   // caller identity is always an Authenticated shape.)

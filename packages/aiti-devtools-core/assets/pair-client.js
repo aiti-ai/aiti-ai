@@ -678,7 +678,7 @@
         function next() {
           if (off >= file.size) return complete();
           var slice = file.slice(off, Math.min(off + CHUNK, file.size));
-          return fetch(base + '/bridge/pair/file/chunk/' + fileId + '?n=' + Math.floor(off / CHUNK), { method: 'POST', body: slice })
+          return fetch(base + '/bridge/pair/file/chunk/' + fileId + '?n=' + Math.floor(off / CHUNK) + '&instanceId=' + encodeURIComponent(idt.instanceId) + '&pageId=' + encodeURIComponent(getPageId() || ''), { method: 'POST', body: slice })
             .then(function (resp) { return resp.json().catch(function () { return null; }); })
             .then(function (cr) {
               if (!cr || cr.error) throw new Error((cr && cr.error) || T.chunkFail);
@@ -688,7 +688,7 @@
             });
         }
         function complete() {
-          return http('/bridge/pair/file/complete/' + fileId, {}).then(function (cr) {
+          return http('/bridge/pair/file/complete/' + fileId + '?instanceId=' + encodeURIComponent(idt.instanceId) + '&pageId=' + encodeURIComponent(getPageId() || ''), {}).then(function (cr) {
             if (!cr || !cr.ok) throw new Error((cr && cr.error) || T.completeFail);
             pushHistory({ id: 'local_' + Date.now(), type: 'file', from: { id: idt.instanceId, kind: 'page', name: myName }, to: to || 'all', file: { fileId: fileId, name: file.name, size: file.size, mime: mime }, ts: Date.now() }, true);
             return { fileId: fileId };

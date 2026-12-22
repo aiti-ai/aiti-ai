@@ -1045,6 +1045,9 @@ export function initRouting(ctx) {
     return list;
   };
 
+  // Privileged __dbg channel: only the host page itself (location.origin, which also
+  // covers its same-origin iframes) and the configured AI window origin may drive it.
+  // Any other frame or opener is dropped here, before dispatch.
   ctx.onHostMessage = function (e) {
     if (ctx.trustedOrigins().indexOf(e.origin) < 0) return;
     ctx.handleClientMessage(e.data, e.source);

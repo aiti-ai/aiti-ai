@@ -159,8 +159,15 @@ function homeDir(): string {
 /** 解析可执行文件绝对路径：PATH 优先（command -v / where），再查常见安装目录 */
 export async function resolveBin(bin: string): Promise<string | null> {
   if (IS_WIN) return win.winResolveBin(bin);
-  const v = await runCmd("sh", ["-c", `command -v ${bin} 2>/dev/null`]).catch(() => "");
-  if (v.trim()) return v.trim();
+  // PATH lookup in-process, never `sh -c "command -v ${bin}"`: the name is data,
+  // not shell text (a crafted name must not become a second command).
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const d of pathDirs) {
+    const p = path.join(d, bin);
+    try {
+      if (fs.statSync(p).isFile()) { fs.accessSync(p, fs.constants.X_OK); return p; }
+    } catch { /* keep looking */ }
+  }
   const dirs = [
     path.join(homeDir(), ".local", "bin"),
     "/usr/local/bin", "/usr/bin", "/usr/sbin", "/bin", "/sbin",
@@ -1712,7 +1719,7 @@ async function ensureHeadlessNum(num: number, resolution?: string): Promise<bool
     const { authFile, busFile, runtimeDir } = headlessBase(num);
     ensureDir(path.dirname(authFile), 0o700); ensureDir(runtimeDir, 0o700);
     if (fs.existsSync(authFile)) fs.rmSync(authFile, { force: true });
-    await execFilePromise("sh", ["-c", `XAUTHORITY=${authFile} xauth generate :${num} . trusted 2>/dev/null; XAUTHORITY=${authFile} xauth add :${num} . $(xxd -l 16 -p /dev/urandom) 2>/dev/null || XAUTHORITY=${authFile} xauth generate :${num} . trusted`], 4000);
+    await execFilePromise("sh", ["-c", `export XAUTHORITY=${shq(authFile)}; xauth generate :${num} . trusted 2>/dev/null; xauth add :${num} . $(xxd -l 16 -p /dev/urandom) 2>/dev/null || xauth generate :${num} . trusted`], 4000);
     if (!findSocket(num)) {
       const xvfbBin = await resolveBin("Xvfb");
       if (xvfbBin) {
@@ -1723,7 +1730,7 @@ async function ensureHeadlessNum(num: number, resolution?: string): Promise<bool
     await sleep(800);
     // dbus + at-spi (idempotent: reruns are harmless) — dbus-daemon --nofork / at-spi-bus-launcher run
     // in the FOREGROUND, supervised by the survivor wrapper (unit mode = systemd MainPID; bare = the detached sh itself).
-    await spawnSurvivor(`dbus-${num}`, `[ -S ${busFile} ] || exec dbus-daemon --session --nofork --address=unix:path=${busFile}`,
+    await spawnSurvivor(`dbus-${num}`, `[ -S ${shq(busFile)} ] || exec dbus-daemon --session --nofork --address=unix:path=${shq(busFile)}`,
       { XDG_RUNTIME_DIR: runtimeDir });
     const atspiBin = await resolveBin("at-spi-bus-launcher");
     if (atspiBin) {
@@ -1751,7 +1758,7 @@ async function ensureHeadlessNum(num: number, resolution?: string): Promise<bool
       const tried: string[] = [];
       for (const cand of wmCandidates(wmSel.wm)) {
         if (!(await resolveBin(cand))) { tried.push(`${cand}: not installed`); continue; }
-        await spawnSurvivor(`wm-${num}-${cand}`, `exec ${cand}`,
+        await spawnSurvivor(`wm-${num}-${cand}`, `exec ${shq(cand)}`,
           { DISPLAY: `:${num}`, XAUTHORITY: authFile, XDG_RUNTIME_DIR: runtimeDir, DBUS_SESSION_BUS_ADDRESS: `unix:path=${busFile}` });
         await sleep(1500);
         if (await displayHasWm(`:${num}`, authFile)) {
@@ -1784,7 +1791,7 @@ async function ensureHeadlessNum(num: number, resolution?: string): Promise<bool
       for (const cand of COMPOSITORS) {
         if (!(await resolveBin(cand))) continue;
         const flags = cand === "xcompmgr" ? "" : "--backend xrender --no-vsync";
-        await spawnSurvivor(`comp-${num}-${cand}`, `exec ${cand} ${flags}`.trim(),
+        await spawnSurvivor(`comp-${num}-${cand}`, `exec ${shq(cand)} ${flags}`.trim(),
           { DISPLAY: `:${num}`, XAUTHORITY: authFile, XDG_RUNTIME_DIR: runtimeDir, DBUS_SESSION_BUS_ADDRESS: `unix:path=${busFile}` });
         await sleep(600);
         if (await procOnDisplay(cand, `:${num}`)) {

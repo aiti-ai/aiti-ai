@@ -264,7 +264,7 @@ export async function updateCli(cliId: string): Promise<UpdateAnswer> {
   if (entry && answer.installedAfter !== undefined) {
     entry.installedVersion = answer.installedAfter;
     entry.behind = isBehind(answer.installedAfter, entry.latestVersion);
-    entry.state = entry.behind ? "update-available" : entry.installedAfter ? "current" : entry.state;
+    entry.state = entry.behind ? "update-available" : answer.installedAfter ? "current" : entry.state;
     entry.checkedAt = Date.now();
   }
   return answer;

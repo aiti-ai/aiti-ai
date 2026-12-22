@@ -100,8 +100,8 @@ test("pair E2E：双桥隔离 → 联邦并集 → 双向文本（from 保留）
   const body = Buffer.from(content, "utf8");
   const init = await (await B.POST("/bridge/pair/file/init", { peer: "p_b_dev", token: tokB, to: fedTarget, name: "two-hop.txt", size: body.length, mime: "text/plain" })).json();
   assert.ok(init.ok, "file init: " + JSON.stringify(init));
-  await B.H("/bridge/pair/file/chunk/" + init.fileId + "?n=0", { method: "POST", body: body });
-  const doneResp = await (await B.POST("/bridge/pair/file/complete/" + init.fileId)).json();
+  await B.H("/bridge/pair/file/chunk/" + init.fileId + "?n=0&peer=p_b_dev&token=" + encodeURIComponent(tokB), { method: "POST", body: body });
+  const doneResp = await (await B.POST("/bridge/pair/file/complete/" + init.fileId + "?peer=p_b_dev&token=" + encodeURIComponent(tokB))).json();
   assert.ok(doneResp.ok, "本地中转 complete");
   // 重放：index.ts 在 complete 拦截后自动调 fedSendFile；E2E 显式调用（同函数同参数）
   const info = B.b.pair().getFileInfo(init.fileId);
@@ -118,8 +118,8 @@ test("pair E2E：双桥隔离 → 联邦并集 → 双向文本（from 保留）
   const fileContent2 = "代理下载直读 " + Date.now();
   const fileBody = Buffer.from(fileContent2, "utf8");
   const initA = await (await A.POST("/bridge/pair/file/init", { peer: "p_a_sender", token: regA2.token, to: relayPeer.id, name: "proxy-dl.txt", size: fileBody.length, mime: "text/plain" })).json();
-  await A.H("/bridge/pair/file/chunk/" + initA.fileId + "?n=0", { method: "POST", body: fileBody });
-  await A.POST("/bridge/pair/file/complete/" + initA.fileId);
+  await A.H("/bridge/pair/file/chunk/" + initA.fileId + "?n=0&peer=p_a_sender&token=" + encodeURIComponent(regA2.token), { method: "POST", body: fileBody });
+  await A.POST("/bridge/pair/file/complete/" + initA.fileId + "?peer=p_a_sender&token=" + encodeURIComponent(regA2.token));
   await new Promise((r) => setTimeout(r, 1500));
   const inboxB2 = await (await B.H("/bridge/pair/inbox?peer=p_b_dev&token=" + tokB)).json();
   const fmB = inboxB2.pending.find((m) => m.type === "file" && m.file && m.file.name === "proxy-dl.txt");

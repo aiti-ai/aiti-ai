@@ -15,7 +15,7 @@ import { dataRoot as dataRootPath } from "@aiti-ai/ext-shared/paths";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync, openSync, closeSync, readSync, appendFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SERVICE_DIR = (() => {
@@ -386,13 +386,22 @@ export interface SaveVoiceOptions {
  * Persist reference audio as 24 kHz mono WAV and return the voices.json entry.
  * WAV uploads are stored as-is; anything else goes through ffmpeg (absent -> actionable error).
  */
+/** A voice id becomes a file name under voicesDir: allow exactly one safe segment. */
+export function isSafeVoiceId(id: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id) && id !== "." && id !== "..";
+}
+
 export async function saveVoice(opts: SaveVoiceOptions): Promise<VoiceEntry> {
   const { paths, audio } = opts;
   if (audio.buf.length > 10 * 1024 * 1024) throw new Error("reference audio is larger than 10MB");
+  const id = String(opts.id || "");
+  // The only caller slugifies the name, but this is the last join before disk: never
+  // let an id carry separators or `..` into voicesDir.
+  if (!isSafeVoiceId(id)) throw new Error("invalid voice id");
   const isRiff = audio.buf.length > 12 && audio.buf.toString("ascii", 0, 4) === "RIFF";
   mkdirSync(paths.voicesDir, { recursive: true });
-  const target = join(paths.voicesDir, `${opts.id}.wav`);
-  const tmp = join(paths.voicesDir, `.${opts.id}.upload`);
+  const target = join(paths.voicesDir, `${id}.wav`);
+  const tmp = join(paths.voicesDir, `.${id}.upload`);
   writeFileSync(tmp, audio.buf);
   try {
     if (isRiff) {
@@ -421,7 +430,7 @@ export async function saveVoice(opts: SaveVoiceOptions): Promise<VoiceEntry> {
     throw new Error(`reference audio should be 3-30s (got ${duration.toFixed(1)}s)`);
   }
   const entry: VoiceEntry = {
-    id: opts.id,
+    id,
     label: opts.label,
     ref_audio: target,
     ref_text: opts.refText,
@@ -443,8 +452,11 @@ export function deleteVoiceEntry(paths: ServicePaths, id: string): boolean {
   const hit = list.find((v) => v.id === id);
   if (!hit) return false;
   writeVoiceEntries(paths, list.filter((v) => v.id !== id));
-  if (hit.ref_audio && String(hit.ref_audio).startsWith(paths.voicesDir)) {
-    try { unlinkSync(hit.ref_audio); } catch { /* already gone */ }
+  // Boundary-aware containment: a plain startsWith would also accept a sibling
+  // directory such as `<voicesDir>-evil`.
+  const rel = hit.ref_audio ? relative(paths.voicesDir, String(hit.ref_audio)) : "";
+  if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+    try { unlinkSync(String(hit.ref_audio)); } catch { /* already gone */ }
   }
   return true;
 }

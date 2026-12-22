@@ -13,6 +13,7 @@ import type {
 } from "@/lib/api-types";
 import type { Translate } from "@/lib/i18n/types";
 import { apiUrl } from "@/lib/base-path";
+import { getPiWebInstallGuideUrl } from "@/lib/app-update";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { getExtClientService, onExtClientServiceChange, reloadExtensions } from "./ExtSlots.tsx";
@@ -434,7 +435,7 @@ interface DialogProps {
 }
 
 export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const [app, setApp] = useState<SectionState<AppUpdateResponse>>({ status: "loading" });
   const [ext, setExt] = useState<SectionState<ExtResult>>({ status: "loading" });
@@ -901,7 +902,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
                           : t("updateCenter.piRuntimeFollowApp")
                   }
                   actionLabel={pi.data.runtime.updateAvailable ? t("updateCenter.updateGuide") : undefined}
-                  onAction={pi.data.runtime.updateAvailable ? () => setGuideOpen(true) : undefined}
+                  onAction={pi.data.runtime.updateAvailable ? () => window.open(getPiWebInstallGuideUrl(locale), "_blank", "noopener") : undefined}
                   disabled={busyAny}
                 />
                 {pi.data.plugins.error && <span style={{ ...META_STYLE, color: "var(--danger)" }}>{t("updateCenter.checkFailed", { message: pi.data.plugins.error })}</span>}

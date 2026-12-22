@@ -13,13 +13,35 @@ export function loadVendorGlobal(url: string, globalName: string, factory?: (g: 
   if (w[globalName]) return Promise.resolve(w[globalName]);
   const key = globalName + "|" + url;
   if (_vendorPromises[key]) return _vendorPromises[key];
+  // First-party assets only: never turn a bad caller-supplied URL into a
+  // cross-origin remote-code loader.
+  let src: string;
+  try {
+    const u = new URL(url, window.location.href);
+    if (u.origin !== window.location.origin) throw new Error("cross-origin");
+    src = u.toString();
+  } catch {
+    return Promise.reject(new Error("vendor 加载失败: " + url));
+  }
   const p = new Promise((resolve, reject) => {
-    fetch(url, { cache: "no-store" })
+    fetch(src, { cache: "no-store" })
       .then((r) => { if (!r.ok) throw new Error("vendor 加载失败: " + url); return r.text(); })
       .then((code) => {
-        try { new Function("exports", "module", "define", code)(undefined, undefined, undefined); } catch {}
-        if (w[globalName]) resolve(factory ? factory(w[globalName]) : w[globalName]);
-        else reject(new Error("vendor 全局未挂载: " + globalName));
+        // Controlled execution as a blob script (no new Function/eval): the IIFE
+        // shadows the UMD probes, forcing the globalThis mount branch.
+        const blobUrl = URL.createObjectURL(new Blob([
+          "(function(){var exports=void 0,module=void 0,define=void 0;\n" + code + "\n})();",
+        ], { type: "text/javascript" }));
+        const script = document.createElement("script");
+        const done = () => { URL.revokeObjectURL(blobUrl); script.remove(); };
+        script.src = blobUrl;
+        script.onload = () => {
+          done();
+          if (w[globalName]) resolve(factory ? factory(w[globalName]) : w[globalName]);
+          else reject(new Error("vendor 全局未挂载: " + globalName));
+        };
+        script.onerror = () => { done(); reject(new Error("vendor 脚本执行失败: " + url)); };
+        document.head.appendChild(script);
       })
       .catch(reject);
   });

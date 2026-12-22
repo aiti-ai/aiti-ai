@@ -25,7 +25,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { networkInterfaces, userInfo } from "node:os";
 
 // ============================================================================
@@ -3432,7 +3432,17 @@ const ext = {
         const runsDir = join(homeDir(), ".svc-assistant", "service-runs");
         let dir: string | null = null;
         try {
-          dir = runId ? join(runsDir, runId) : readdirSync(runsDir).sort().reverse().map((n) => join(runsDir, n))[0] ?? null;
+          if (runId) {
+            // runId is a caller-supplied query value: keep it inside the runs root
+            // (it is only a timestamp directory name in practice).
+            const candidate = resolve(runsDir, runId);
+            if (candidate !== runsDir && !candidate.startsWith(runsDir + sep)) {
+              return jsonResponse({ error: "invalid runId" }, 400);
+            }
+            dir = candidate;
+          } else {
+            dir = readdirSync(runsDir).sort().reverse().map((n) => join(runsDir, n))[0] ?? null;
+          }
         } catch {
           dir = null;
         }

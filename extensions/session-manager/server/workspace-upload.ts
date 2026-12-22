@@ -258,11 +258,17 @@ function extractZip(file: string, dest: string): Promise<{ entries: number; byte
 /** Post-extraction containment check for the system-tool channels (tar/unrar/7z): the tools
  *  have their own path defenses, but not every version refuses archive-created links that point
  *  outside the destination. Reject the whole upload when the extracted tree contains an escaping
- *  symlink or a special file (fifo/socket/device). Regular files and directories are fine.
- *  The archive is extracted into an empty staging dir, so anything found here came from it. */
-async function assertExtractedTreeSafe(dir: string): Promise<void> {
+ *  symlink or regular file, a hard-linked inode that also has links outside the tree, or a
+ *  special file (fifo/socket/device). The archive is extracted into an empty staging dir, so
+ *  anything found here came from it. */
+export async function assertExtractedTreeSafe(dir: string): Promise<void> {
   const rootReal = await fsp.realpath(dir);
   const stack = [dir];
+  // Regular files grouped by inode: hard links internal to the archive are fine
+  // (nlink == occurrences inside the tree); a file whose inode also has links
+  // outside the tree is not (nlink > occurrences). ino is 0 on filesystems that
+  // do not expose inode numbers (some Windows setups), in which case we skip it.
+  const inodes = new Map<string, { count: number; nlink: number; sample: string }>();
   while (stack.length > 0) {
     const d = stack.pop()!;
     let items: fs.Dirent[];
@@ -282,7 +288,24 @@ async function assertExtractedTreeSafe(dir: string): Promise<void> {
         stack.push(p);
       } else if (!st.isFile()) {
         throw new UploadError(`压缩包含特殊文件（拒绝解压）：${p.slice(dir.length + 1)}`, 400);
+      } else {
+        let real: string;
+        try { real = await fsp.realpath(p); } catch { real = resolve(p); }
+        if (real !== rootReal && !real.startsWith(rootReal + sep)) {
+          throw new UploadError(`压缩包含越界文件（拒绝解压）：${p.slice(dir.length + 1)}`, 400);
+        }
+        if (st.ino !== 0) {
+          const key = `${st.dev}:${st.ino}`;
+          const rec = inodes.get(key) ?? { count: 0, nlink: st.nlink, sample: p };
+          rec.count += 1;
+          inodes.set(key, rec);
+        }
       }
+    }
+  }
+  for (const rec of inodes.values()) {
+    if (rec.nlink > rec.count) {
+      throw new UploadError(`压缩包含越界硬链接（拒绝解压）：${rec.sample.slice(dir.length + 1)}`, 400);
     }
   }
 }
