@@ -4,7 +4,7 @@
  * never keeps a second long-lived copy).
  */
 import { useRef, useState } from "react";
-import type { CSSProperties, ClipboardEvent, DragEvent } from "react";
+import type { CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { extSvc, t } from "./host-shim";
 import { hostDraft, useHostDraft } from "./host-draft";
 import type { DelayedValue, DraftImage } from "./types";
@@ -71,7 +71,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const images = snapshot?.images ?? [];
   const hasContent = Boolean(text.trim()) || images.length > 0;
   const renderDelayedSend = extSvc<{ get?: (name: string) => unknown }>("pi-web.ui")
-    ?.get?.("renderDelayedSend") as ((props: { value: DelayedValue | null; onChange: (value: DelayedValue | null) => void }) => unknown) | undefined;
+    ?.get?.("renderDelayedSend") as ((props: { value: DelayedValue | null; onChange: (value: DelayedValue | null) => void }) => ReactNode) | undefined;
   const runSend = async (mode: "stay" | "switch"): Promise<void> => {
     if (!service || !hasContent) return;
     if (mode === "switch") { service.sendAndSwitch(); return; }
