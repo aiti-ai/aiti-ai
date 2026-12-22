@@ -3948,6 +3948,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     void (async () => {
       const gate = await runComposerGate(draft.text, draft.images.length);
       if (gate.cancel) return;
+      // The gate can wait on a dialog: never overwrite edits made meanwhile.
+      const latest = getNewSessionDraft();
+      if (!latest || latest.rev !== draft.rev) return;
       const submitted = runComposerSubmit(gate.text, draft.images.length);
       const finalText = applyChatHooksToText(chatHooksRef.current, submitted);
       if (!finalText.trim() && draft.images.length === 0) return;
@@ -3965,11 +3968,17 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (!draft) return { ok: false, error: "empty draft" };
     if (/^\s*[/!]/.test(draft.text)) return { ok: false, error: "command draft: use the full page" };
     try {
-      const prepared = await runNewSessionPreparers(newSessionPreparersRef.current, draft.cwd);
+      // Same order as the live composer: pre-send gate and hooks first, preparers after
+      // (a cancelled gate must not leave a worktree or checkout behind).
       const gate = await runComposerGate(draft.text, draft.images.length);
-      if (gate.cancel) return { ok: false, error: "cancelled" };
+      if (gate.cancel) return { ok: false };
       const submitted = runComposerSubmit(gate.text, draft.images.length);
       const finalText = applyChatHooksToText(chatHooksRef.current, submitted);
+      const latest = getNewSessionDraft();
+      if (!latest || latest.rev !== draft.rev) return { ok: false, error: "draft changed" };
+      const prepared = await runNewSessionPreparers(newSessionPreparersRef.current, draft.cwd);
+      const afterPrepare = getNewSessionDraft();
+      if (!afterPrepare || afterPrepare.rev !== draft.rev) return { ok: false, error: "draft changed" };
       const images = draft.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
       let detach = true;
       try { detach = localStorage.getItem("pi-web:new-session-detach") !== "0"; } catch { /* storage disabled */ }
@@ -3995,8 +4004,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       if (!response.ok) return { ok: false, error: data?.error ?? `HTTP ${response.status}` };
       setRefreshKey((key) => key + 1);
       // Keep the pad open and empty (user decision: send again right away); the sent
-      // row with its session link lives in the extension.
-      writeNewSessionDraft({ text: "", images: [] });
+      // row with its session link lives in the extension. Edits made while the request
+      // was in flight are newer than what was sent: never wipe them.
+      if (getNewSessionDraft()?.rev === draft.rev) writeNewSessionDraft({ text: "", images: [] });
       return { ok: true, sessionId: data?.sessionId };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };

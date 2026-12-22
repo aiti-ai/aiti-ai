@@ -56,8 +56,9 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
 
   const text = snapshot?.text ?? "";
   const images = snapshot?.images ?? [];
+  const hasContent = Boolean(text.trim()) || images.length > 0;
   const runSend = async (mode: "stay" | "switch"): Promise<void> => {
-    if (!service) return;
+    if (!service || !hasContent) return;
     if (mode === "switch") { service.sendAndSwitch(); return; }
     if (commandLike) return;
     setBusy(true);
@@ -174,6 +175,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         placeholder={snapshot ? t("pad.pasteHint") : t("pad.empty")}
         onChange={(event) => {
           if (!snapshot) return;
+          if (sent) setSent(null);
           service?.write({ text: event.target.value, rev: snapshot.rev });
         }}
         onPaste={onPaste}
@@ -217,19 +219,19 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
             {sent.error}
           </span>
         ) : null}
-        <button type="button" style={btn(!caps.openFullPage)} disabled={!caps.openFullPage} onClick={() => service?.openFullPage()}>
+        <button type="button" style={btn(!caps.openFullPage || !snapshot)} disabled={!caps.openFullPage || !snapshot} onClick={() => service?.openFullPage()}>
           {t("pad.fullPage")}
         </button>
         <button
           type="button"
-          style={btn(!caps.sendInBackground || busy || commandLike)}
-          disabled={!caps.sendInBackground || busy || commandLike}
+          style={btn(!caps.sendInBackground || busy || commandLike || !hasContent)}
+          disabled={!caps.sendInBackground || busy || commandLike || !hasContent}
           title={commandLike ? t("pad.commandOnly") : undefined}
           onClick={() => { void runSend("stay"); }}
         >
           {busy ? "…" : t("pad.sendStay")}
         </button>
-        <button type="button" style={btn(!caps.sendAndSwitch || busy)} disabled={!caps.sendAndSwitch || busy} onClick={() => { void runSend("switch"); }}>
+        <button type="button" style={btn(!caps.sendAndSwitch || busy || !hasContent)} disabled={!caps.sendAndSwitch || busy || !hasContent} onClick={() => { void runSend("switch"); }}>
           {t("pad.sendSwitch")}
         </button>
       </div>
