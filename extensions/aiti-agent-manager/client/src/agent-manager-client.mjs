@@ -266,6 +266,9 @@ export function registerAgentManagerClient(ctx, config) {
           const r = await fetch(ctx.apiUrl("/api/session-backends"), { cache: "no-store" });
           const d = await r.json();
           if (!stopped) setBackends(d);
+          // The list alone carries no versions: load the cached check snapshot
+          // (non-forced; the server answers from its TTL cache in milliseconds).
+          if (!stopped) void checkBackends(false);
         } catch { /* keep the previous list */ }
       })();
       return () => { stopped = true; };
