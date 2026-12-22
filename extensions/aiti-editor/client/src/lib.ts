@@ -301,10 +301,21 @@ export function loadVendorGlobal(url: string, globalName: string, factory?: (g: 
     fetch(url, { cache: 'no-store' })
       .then((r) => { if (!r.ok) throw new Error(t("vendor 加载失败：{url}", { url })); return r.text(); })
       .then((code) => {
-        try { new Function('exports', 'module', 'define', code)(undefined, undefined, undefined); }
-        catch {}
-        if (w[globalName]) resolve(factory ? factory(w[globalName]) : w[globalName]);
-        else reject(new Error(t("vendor 全局未挂载：{name}", { name: globalName })));
+        // Controlled execution as a blob script (no new Function/eval): the IIFE
+        // shadows the UMD probes, forcing the globalThis mount branch.
+        const blobUrl = URL.createObjectURL(new Blob([
+          '(function(){var exports=void 0,module=void 0,define=void 0;\n' + code + '\n})();',
+        ], { type: 'text/javascript' }));
+        const script = document.createElement('script');
+        const done = () => { URL.revokeObjectURL(blobUrl); script.remove(); };
+        script.src = blobUrl;
+        script.onload = () => {
+          done();
+          if (w[globalName]) resolve(factory ? factory(w[globalName]) : w[globalName]);
+          else reject(new Error(t("vendor 全局未挂载：{name}", { name: globalName })));
+        };
+        script.onerror = () => { done(); reject(new Error(t("vendor 加载失败：{url}", { url }))); };
+        document.head.appendChild(script);
       })
       .catch(reject);
   });
