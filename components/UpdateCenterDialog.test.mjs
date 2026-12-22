@@ -124,8 +124,8 @@ test("the runtime row explains the follow-app policy instead of offering a fake 
   assert.match(source, /t\("updateCenter\.piRuntimeFollowApp"\)/);
   assert.match(source, /t\("updateCenter\.piRuntimeUpstream", \{ version: pi\.data\.runtime\.latestVersion \}\)/);
   assert.match(source, /t\("updateCenter\.piRuntimePath"\)/);
-  // The only runtime action is the app update path (decision D1).
-  assert.match(source, /onAction=\{pi\.data\.runtime\.updateAvailable \? \(\) => setGuideOpen\(true\) : undefined\}/);
+  // The runtime action opens the docs' pi-runtime section (it ships with the app).
+  assert.match(source, /onAction=\{pi\.data\.runtime\.updateAvailable \? \(\) => window\.open\(getPiWebInstallGuideUrl\(locale\), "_blank", "noopener"\) : undefined\}/);
   assert.doesNotMatch(source, /npm install|npmInstall|--prefix/);
 });
 
