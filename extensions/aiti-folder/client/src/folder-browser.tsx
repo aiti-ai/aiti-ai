@@ -1288,7 +1288,9 @@ function NestedGitBar(p: {
       ) : null}
       {syncTarget ? (
         <SyncDialog root={dir} remote={syncTarget.remote} branch={syncTarget.branch}
-          onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncTarget(null)} />
+          onRun={runSyncPlan} onForce={runForcePush}
+          // Adopt the dialog's fresh refs on close (same reason as the root GitBar).
+          onClose={() => { setSyncTarget(null); git.refresh(); }} />
       ) : null}
       <RemoteDialog apiUrl={apiUrl} cwd={dir} open={remoteOpen} locale={getLocale()}
         onClose={() => setRemoteOpen(false)}
@@ -2286,6 +2288,17 @@ export function FolderBrowser(props: any) {
   // git 工具面（git-ops M3）：引擎在位探测 + refs + `aiti-git-ops:changed:*` topic 订阅；
   // statusBump 追加进 /api/git/status 拉取依赖——引擎写操作/checkout 后树徽标即时刷新（零轮询）。
   const folderGit = useFolderGit(root);
+  // Parent explorer refresh key (a run / tool end while the sidebar is visible): the same signal
+  // already refreshes the dirty badges below, and the branch / ahead-behind chip is git state
+  // too. Without this it stays stale when external activity (a terminal, another agent) never
+  // emits the engine's changed topic. The key is held back while the sidebar is closed.
+  const refreshGitRefs = folderGit.refresh;
+  const gitKeySeenRef = useRef(props.gitRefreshKey);
+  useEffect(() => {
+    if (gitKeySeenRef.current === props.gitRefreshKey) return;
+    gitKeySeenRef.current = props.gitRefreshKey;
+    refreshGitRefs();
+  }, [props.gitRefreshKey, refreshGitRefs]);
   // ── Nested-repo status merge (plan §3.5): each mounted NestedGit reports its repo's dirty
   // rows here; merged into the badge maps so files inside nested repos get GitBadges and their
   // ancestors get the change dot. Compare-guarded: identical reports keep the Map reference
@@ -2339,7 +2352,9 @@ export function FolderBrowser(props: any) {
     return () => { c = true; };
   }, [root, roots, refreshKey]);
   const toggle = useCallback((fp: string,o: boolean)=>{ setExpanded(p=>{ const n=new Set(p); if(o) n.add(fp); else n.delete(fp); return n; }); }, []);
-  const doRefresh = useCallback(()=>{ setRefreshKey(k=>k+1); setGitBump(k=>k+1); setRefreshDone(true); setTimeout(()=>setRefreshDone(false), 1500); }, []);
+  // The refresh button must also re-probe the git refs: the ahead/behind chip only updates on
+  // engine events, so external git activity would otherwise leave it stale behind a refresh.
+  const doRefresh = useCallback(()=>{ setRefreshKey(k=>k+1); setGitBump(k=>k+1); refreshGitRefs(); setRefreshDone(true); setTimeout(()=>setRefreshDone(false), 1500); }, [refreshGitRefs]);
   // 变更文件行「加入 .gitignore」（untracked 新文件）：引擎 ignore-add → 通知位反馈 → 刷新变更
   // （必须定义在 doRefresh 之后：useCallback deps 数组立即求值，const 前置引用会 TDZ 崩溃）
   const handleGitIgnore = useCallback(async (rel: string) => {

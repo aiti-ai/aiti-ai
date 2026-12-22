@@ -107,6 +107,22 @@ export function useFolderGit(root: string): FolderGit {
     return () => { cancelled = true; };
   }, [root, probe]);
 
+  // External git activity (a terminal, another agent/session, a push from elsewhere) writes the
+  // repo directly and never emits the engine topic above, so without this the branch /
+  // ahead-behind chip would stay stale forever. Re-probe when the page is focused again or
+  // becomes visible (user-driven, zero polling).
+  useEffect(() => {
+    if (!root) return;
+    const onFocus = () => { void probe(root); };
+    const onVisible = () => { if (document.visibilityState === "visible") void probe(root); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [root, probe]);
+
   // Topic subscription (frames look like { type: "aiti-git-ops:changed:<hash>", kind, summary,
   // repo }): refresh only when repo covers this folder. The service is absent when the event bus
   // is off → no subscription; the bar then refreshes on mount and after each action.
@@ -476,7 +492,10 @@ export function GitBar(p: {
       ) : null}
       {syncTarget ? (
         <SyncDialog root={root} remote={syncTarget.remote} branch={syncTarget.branch}
-          onRun={runSyncPlan} onForce={runForcePush} onClose={() => setSyncTarget(null)} />
+          onRun={runSyncPlan} onForce={runForcePush}
+          // The dialog re-probes refs on open: adopt its fresh counts on close (the chip may have
+          // been stale, e.g. after external git activity the engine topic never reported).
+          onClose={() => { setSyncTarget(null); git.refresh(); }} />
       ) : null}
       {/* Remote management: CRUD + fetch here; Pull/Push hand off to SyncDialog above. */}
       <RemoteDialog apiUrl={apiUrl} cwd={root} open={remoteOpen} locale={getLocale()}
