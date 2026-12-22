@@ -159,6 +159,11 @@ test("M0+M2: /run source 收口、/shell 后端建会话、/history groupBy", as
   assert.equal(danger.status, 403);
   assert.equal(danger.body.needConfirm, true);
   assert.ok(danger.body.confirmToken);
+  // The token is bound to the exact command the user was shown.
+  const wrongCmd = await api(ext, "POST", "/run", { command: "rm -rf /tmp/x-other", confirmToken: danger.body.confirmToken });
+  assert.equal(wrongCmd.status, 403, "token for another command is rejected");
+  const confirmed = await api(ext, "POST", "/run", { command: "rm -rf /tmp/x-nonexistent", confirmToken: danger.body.confirmToken });
+  assert.equal(confirmed.body.ok, true, "same command with the token runs");
 
   // groupBy=source 汇总（等会话异步退出 → 审计落盘）
   await waitFor(() => {
