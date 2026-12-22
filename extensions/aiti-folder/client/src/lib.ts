@@ -63,6 +63,17 @@ function entriesKey(dirPath: string, showIgnored?: boolean): string {
 }
 function pruneEntries() { const now = Date.now(); for (const [k, v] of entriesCache) if (now - v.ts > ENTRIES_TTL) entriesCache.delete(k); }
 export function invalidateEntries(dirPath?: string) { if (dirPath) { entriesCache.delete(entriesKey(dirPath)); entriesCache.delete(entriesKey(dirPath, true)); } else entriesCache.clear(); }
+/** Drop every cached listing at or below dirPath (both show-ignored variants). Used after a
+ *  nested git write (pull/checkout/merge): the non-recursive dir watch only sees direct children,
+ *  so deeper listings stay cached and would come back stale on the next expand. */
+export function invalidateEntriesUnder(dirPath: string) {
+  const base = (normSlash(dirPath) || "").replace(/\/+$/, "");
+  if (!base) { entriesCache.clear(); return; }
+  for (const k of [...entriesCache.keys()]) {
+    const p = k.replace(/#si1$/, "");
+    if (p === base || p.startsWith(base + "/")) entriesCache.delete(k);
+  }
+}
 /** 同步读缓存（不发起请求）；无新鲜缓存返回 null */
 export function peekList(dirPath: string, showIgnored?: boolean): FolderList | null {
   pruneEntries();

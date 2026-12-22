@@ -9,7 +9,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } fr
 import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale, createPortal, showToast } from "./host-shim";
 import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlockCollapsed, usePresent, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
-import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
+import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, invalidateEntriesUnder, groupContentMatches, type SearchTreeNode } from "./lib";
 import { watchDir } from "./folder-watch";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
@@ -1498,6 +1498,16 @@ function TreeNode(o: any) {
     reloadSubtree();
     if(loaded){ downSeqRef.current+=1; setDownSeq(downSeqRef.current); }
   }, [loaded, reloadSubtree]);
+  // Nested-repo git writes (pull/checkout/merge/commit…) add/remove files at any depth of the
+  // subtree. The dir watch is non-recursive, so deep changes never produce a frame: reload the
+  // subtree ourselves (nested scan + downward propagation), drop its cached listings (a
+  // collapsed/unmounted dir must not come back stale on the next expand), then keep notifying
+  // the outer repo so its badges / submodule pointer refresh as before.
+  const handleNestedGitChanged = useCallback(()=>{
+    invalidateEntriesUnder(node.fullPath);
+    handleRefreshTree();
+    onGitChanged();
+  }, [node.fullPath, handleRefreshTree, onGitChanged]);
   // Directory live watch (borrow plan §2.4): watch expanded dirs only (DSH perf discipline); frame →
   // invalidate cache + force-reload this subtree; trailing throttle merges bursts. Ignored dirs are
   // not watched at all: their churn never changes a listing or a git badge. `onLiveChange` lets the
@@ -1604,7 +1614,7 @@ function TreeNode(o: any) {
       </div>
       {/* Nested git repo chip + inline changes section (mounted when the parent scan flagged this dir) */}
       {(node.isDir && isGitRepo) ? (
-        <NestedGit dir={node.fullPath} indent={indent} bump={scanSeq} onStatus={onNestedStatus} onGitChanged={onGitChanged}
+        <NestedGit dir={node.fullPath} indent={indent} bump={scanSeq} onStatus={onNestedStatus} onGitChanged={handleNestedGitChanged}
           onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash}
           onRequestDiscard={onRequestDiscard || ((o: any) => { void uiConfirm({ title: o.title, message: o.message, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (ok) o.run(); }); })}
           t={tt} cwd={cwd} />
