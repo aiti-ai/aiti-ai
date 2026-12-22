@@ -184,12 +184,14 @@ import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-p
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { parkedNewSessionDraftKey } from "@/lib/draft-store";
-import { setChatOptions } from "@/lib/chat-options-store";
+import { getChatOptions, setChatOptions } from "@/lib/chat-options-store";
+import { fetchHostingInfo } from "@/lib/hosting-info";
 import {
   getNewSessionDraft,
   newSessionDraftService,
   publishParkedNewSessionDraft,
   publishRestoredNewSessionDraft,
+  resolveNewSessionDetach,
   setNewSessionDraftDelegates,
   writeNewSessionDraft,
   type NewSessionDraftChoices,
@@ -197,6 +199,7 @@ import {
 import { runComposerGate, runComposerSubmit } from "@/lib/composer/bus";
 import { applyChatHooksToText } from "@/lib/composer/chat-hooks";
 import { buildNewSessionRequest } from "@/lib/new-session-request";
+import { isThinkingLevel } from "@/lib/thinking-levels";
 import { buildDelayedSendPlanPayload, type DelayedSendValue } from "@/lib/delayed-send";
 import { DelayedSendControl } from "./DelayedSendControl.tsx";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
@@ -3967,8 +3970,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   //    surface while the user reads an old session. Slot I/O stays in lib/new-session-draft;
   //    this only supplies the page-level actions.
   const carryDraftOptions = (draft: NonNullable<ReturnType<typeof getNewSessionDraft>>) => {
-    setCarriedNewSessionChoices(draft.choices as NewSessionChoices | null);
-    setCarriedNewSessionBackend(draft.backend);
+    // Same live-first fallback as the pad's options line: the full page opens on
+    // what the pad displayed instead of resetting to the workspace defaults.
+    const live = getChatOptions();
+    setCarriedNewSessionChoices(draft.choices
+      ? draft.choices as NewSessionChoices
+      : live.model
+        ? {
+            model: { provider: live.model.provider, modelId: live.model.modelId },
+            thinkingLevel: isThinkingLevel(live.thinkingLevel) ? live.thinkingLevel : null,
+          }
+        : null);
+    setCarriedNewSessionBackend(draft.backend ?? live.backend);
     setCarriedNewSessionToolPreset(isToolPreset(draft.toolPreset) ? draft.toolPreset : null);
   };
   const newSessionDraftSvcRef = useRef<{
@@ -4032,8 +4045,25 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const afterPrepare = getNewSessionDraft();
       if (!afterPrepare || afterPrepare.rev !== draft.rev) return { ok: false, error: "draft changed" };
       const images = draft.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
+      // The pad's options line already prefers the live chat over the parked draft;
+      // creation uses the same values, or the new session silently opens with another
+      // backend than the one displayed (a web session while the pad says spawn).
+      const live = getChatOptions();
+      const backend = draft.backend ?? live.backend;
+      const model = draft.choices?.model
+        ?? (live.model ? { provider: live.model.provider, modelId: live.model.modelId } : null);
+      // "auto" is the display default, not a level the request accepts.
+      const thinkingLevel = draft.choices?.thinkingLevel
+        ?? (isThinkingLevel(live.thinkingLevel) ? live.thinkingLevel : null);
+      const toolPreset = draft.toolPreset ?? live.toolPreset;
       let detach = true;
       try { detach = localStorage.getItem("pi-web:new-session-detach") !== "0"; } catch { /* storage disabled */ }
+      // Inherit the hosting of the session the pad was opened over (one read of the
+      // hosting route, no polling): a new session started while reading a detached
+      // one stays detached instead of silently downgrading to in-process.
+      if (!detach && selectedSession?.id) {
+        detach = resolveNewSessionDetach(detach, (await fetchHostingInfo(selectedSession.id))?.mode);
+      }
       // Delayed send: same plan payload the fresh composer's DelayedSendControl builds,
       // posted to the scheduler instead of creating the session now.
       if (delayed) {
@@ -4044,8 +4074,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           at: delayed.at,
           repeat: delayed.repeat,
           cwd: prepared.cwd,
-          model: draft.choices?.model ? `${draft.choices.model.provider}/${draft.choices.model.modelId}` : null,
-          backend: draft.backend,
+          model: model ? `${model.provider}/${model.modelId}` : null,
+          backend,
           detach,
           images: draft.images.map(({ data, mimeType }) => ({ data, mimeType })),
         });
@@ -4069,11 +4099,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           ...buildNewSessionRequest({
             cwd: prepared.cwd,
             request: prepared.request,
-            toolPreset: isToolPreset(draft.toolPreset) ? draft.toolPreset : "configured",
-            backend: draft.backend,
+            toolPreset: isToolPreset(toolPreset) ? toolPreset : "configured",
+            backend,
             detach,
-            model: draft.choices?.model ?? null,
-            thinkingLevel: draft.choices?.thinkingLevel ?? null,
+            model,
+            thinkingLevel,
           }),
         }),
       });

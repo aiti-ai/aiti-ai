@@ -138,6 +138,16 @@ export function mergeDraftText(current: string, added: string): string {
   return `${current}\n\n${next}`;
 }
 
+/**
+ * Detach flag for a session the pad creates: the composer's own preference, or
+ * detached when the session the pad was opened over is hosted detached. Reading
+ * a survive-restart session should not silently create a web-hosted one; the
+ * reverse direction is not inherited (an in-process session keeps the preference).
+ */
+export function resolveNewSessionDetach(preference: boolean, hostingMode: string | null | undefined): boolean {
+  return preference || hostingMode === "subprocess-detached";
+}
+
 /** Append valid images, de-duplicated by content and capped like the composer. */
 export function mergeDraftImages(current: ChatDraftImage[], added: ChatDraftImage[]): ChatDraftImage[] {
   const out = current.slice(0, MAX_ATTACHED_IMAGES).map((image) => ({ ...image }));
