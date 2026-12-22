@@ -47,7 +47,7 @@ const stateListeners = new Set<() => void>();
 function notify() { for (const l of stateListeners) l(); }
 // dock v3（P2 批）：面板显隐收口展示状态机——patch.panelOpen 路由到 openFloat/closePanel，
 // state.panelOpen 不再是渲染开关（渲染门控走 useGate）；其余字段照旧合并。
-import { useGate, usePresent, DockBody, openFloat, closePanel, seedDockDefault, isSidebarDockState, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
+import { useGate, usePresent, DockBody, openFloat, closePanel, seedDockDefault, isSidebarDockState, sidebarZoneOf, present, dockPref, setDockPref, clearDockPref } from "@aiti-ai/ext-shared/ext-float-dock";
 // dock 头工具条 v3：face 声明按钮（新建/刷新/分组），内容实现命令（模块级 setState）+ 状态上报
 import { useDockCommands, useDockHeaderState, useDockHeaderStateOf, requestDockCommand, writeBlockCollapsed } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
@@ -158,8 +158,10 @@ const sendPrompt = async (text: string, mode: any, id?: string) => {
   if (!text || !text.trim()) return;
   sendChat && sendChat(text, mode);
   showToast(mode === "steer" ? t("已发送（steer 插队）") : t("已发送（followUp 排队）"));
-  if (id) fetch(api("/prompts/" + id + "/touch"), { method: "POST" }).catch(() => {});
+  if (id) fetch(api("/prompts/touch/" + id), { method: "POST" }).catch(() => {});
   refresh();
+  // Small screens: the panel covers the whole chat, so close it after sending.
+  if (smallScreen) setState({ panelOpen: false });
 };
 // Scheduled run: delegate to the ⏰ Tasks page's prefilled create (create a pending plan directly when aiti-ai-schedule is not loaded)
 const schedulePrompt = (p: any) => {
@@ -838,15 +840,29 @@ function PromptsPanel(props: Record<string, any>) {
 }
 
 // ---------- 注册入口组件 ----------
-/** 跨扩展打开入口（plan-first 等经 window 事件 aiti-prompts-open 调用）：
- *  { edit: true, prompt: { id, name, text, groupId?, tags? } } → 直接弹出该 prompt 的编辑弹层；
- *  无参/非编辑 → 打开收藏库主面板。 */
-export function __openExternal(opts: { edit?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean } } = {}) {
+/** Cross-extension open entry (plan-first etc. via the window event aiti-prompts-open):
+ *  { edit: true, prompt: {...} } → open that prompt's editor;
+ *  { float: true } → show the favorites dialog as a popup without permanently
+ *  changing the user's dock preference;
+ *  no args → open the favorites panel per the existing open path. */
+export function __openExternal(opts: { edit?: boolean; float?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean } } = {}) {
   if (opts.edit && opts.prompt) {
     setState({ save: { mode: "edit", id: opts.prompt.id, name: opts.prompt.name, text: opts.prompt.text, groupId: opts.prompt.groupId || "", tags: (opts.prompt.tags || []).join(","), suggest: opts.prompt.suggest !== false } });
-  } else {
-    setState({ panelOpen: true, tab: "library" });
+    return;
   }
+  if (opts.float) {
+    // Transient float: present("float") remembers the float preference, so put the
+    // previous preference back immediately. The panel stays floating until closed.
+    try {
+      const prev = dockPref(PANEL_KEY);
+      present(PANEL_KEY, "float");
+      if (prev) setDockPref(PANEL_KEY, prev as Parameters<typeof setDockPref>[1]);
+      else clearDockPref(PANEL_KEY); // no previous preference: leave none behind
+      setState({ tab: "library" });
+      return;
+    } catch { /* fall back to the normal open */ }
+  }
+  setState({ panelOpen: true, tab: "library" });
 }
 
 /** 懒加载 v2 两段式：静态条目点击转发用（模块级 setState 直开收藏库） */

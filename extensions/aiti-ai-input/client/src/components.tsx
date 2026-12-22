@@ -213,7 +213,7 @@ export function MarksBar() {
 }
 
 // 收藏联想宿主：sug 处理器由 initSuggest(ctx.apiUrl) 创建、entry 装配时传入
-export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug: { onInput: (e: Event) => void; onKeyDown: (e: KeyboardEvent) => void; sugClose: () => void; onHostValueWritten?: () => Promise<void>; onCommandsArrived?: () => void; SUG: { timer: any; ta: HTMLTextAreaElement | null; items: any[]; anchor: { ta: HTMLTextAreaElement; left: number; top: number; scrollTop: number } | null } }; menuOpen?: boolean; commandsCount?: number }) {
+export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug: { onInput: (e: Event) => void; onComposerPointerDown?: (ta: HTMLTextAreaElement) => void; onKeyDown: (e: KeyboardEvent) => void; sugClose: () => void; onHostValueWritten?: () => Promise<void>; onCommandsArrived?: () => void; SUG: { timer: any; ta: HTMLTextAreaElement | null; items: any[]; anchor: { ta: HTMLTextAreaElement; left: number; top: number; scrollTop: number } | null } }; menuOpen?: boolean; commandsCount?: number }) {
   // The host menu (slash picker / command argument palette) owns the composer: drop the candidates.
   useEffect(() => {
     if (menuOpen) sug.sugClose();
@@ -235,6 +235,13 @@ export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug:
     // 真实输入法 compositionend 后无 input:N 事件 → 组合上屏靠它补一次联想排程
     // （compositionend 的 isComposing 为 undefined，能通过 sugOnInput 的检查正常排程）
     const onComposition = (e: Event) => { if (e.type === "compositionend") sug.onInput(e); };
+    // User-initiated focus only: a pointer press on the composer. Programmatic
+    // focus (page open / new session autofocus) must NOT pop the prompt list.
+    const onPointerDown = (e: Event) => {
+      const pe = e as PointerEvent;
+      if (typeof pe.button === "number" && pe.button !== 0) return; // primary button / touch only
+      if (isChatInput(e.target)) sug.onComposerPointerDown?.(e.target as HTMLTextAreaElement);
+    };
     const onBlur = (e: Event) => { if (isChatInput(e.target)) setTimeout(sug.sugClose, 150); };
     // 候选面板/建议条 fixed 锚定 textarea：聊天区流式滚动不改输入框的屏幕位置 →
     // 候选词不消失（AI 一有新输出、聊天区一滚就 sugClose = 正在浏览的候选被误杀）；
@@ -246,12 +253,14 @@ export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug:
     document.addEventListener("input", onInput, true);
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("compositionend", onComposition, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("blur", onBlur, true);
     document.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("input", onInput, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("compositionend", onComposition, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("blur", onBlur, true);
       document.removeEventListener("scroll", onScroll, true);
       if (sug.SUG.timer) clearTimeout(sug.SUG.timer);
