@@ -134,7 +134,7 @@ function renderedHeadingIndexes(nodes: readonly PreviewAstNode[]): Map<PreviewAs
     // A footnote's text renders at the reply's end.
     if (node.type === "footnoteDefinition") return;
     if (node.type === "heading" && typeof node.depth === "number" && node.depth <= 3) indexes.set(node, next++);
-    else if (node.type === "html") next += node.value?.replace(/<!--[\s\S]*?-->/g, "").match(/<h[1-3](?=[\s/>])/gi)?.length ?? 0;
+    else if (node.type === "html") next += node.value?.replace(/<!--[\s\S]*?(?:-->|$)/g, "").match(/<h[1-3](?=[\s/>])/gi)?.length ?? 0;
     node.children?.forEach(visit);
   };
   nodes.forEach(visit);

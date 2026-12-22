@@ -223,7 +223,12 @@ function cleanCell(html: string): string {
   const s = String(html || "")
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<\/?[a-zA-Z][^>]*>/g, "");
-  return decodeEntities(s).replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+  // Entities decode into markup (`&lt;script&gt;` becomes a real tag), so strip
+  // once more after decoding, comments first (an unclosed one eats the rest).
+  return decodeEntities(s)
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+    .replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
 function htmlTableToMarkdown(table: string): string {
@@ -769,6 +774,7 @@ function cellPlainText(text: string): string {
   return String(text || "")
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<[^>]+>/g, "")
+    .replace(/<[^>]*$/, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/`/g, "")

@@ -19,7 +19,7 @@ export function releaseUrl(source: AgentCliReleaseSource | undefined): string | 
     case "npm":
       // Always the public registry: this is a read-only lookup of a public
       // release, independent of the machine's configured install registry.
-      return `${NPM_REGISTRY}/${source.package.replace("/", "%2f")}/${source.tag ?? "latest"}`;
+      return `${NPM_REGISTRY}/${source.package.replaceAll("/", "%2f")}/${source.tag ?? "latest"}`;
     case "github":
       return `${GITHUB_RELEASES_LATEST}/${source.repo}/releases/latest`;
     case "acp-registry":

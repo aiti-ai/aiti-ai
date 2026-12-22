@@ -329,6 +329,13 @@ async function validatePaths(
   const ignored = await gitCheckIgnored(repoRoot, paths);
   const valid: string[] = [];
   for (const rel of paths) {
+    // Reject anything that cannot be relative before it reaches fs paths:
+    // absolute paths, Windows drive letters, backslash separators and `..`
+    // segments never resolve below the repo root.
+    if (!rel || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || rel.split("/").includes("..") || rel.includes("\\")) {
+      warnings.push(`${label}: skipped "${rel}" (outside the repository)`);
+      continue;
+    }
     const absolute = join(repoRoot, rel);
     let stats;
     try {
@@ -447,7 +454,9 @@ function withApprovalsLock<T>(fn: () => Promise<T>): Promise<T> {
 async function readApprovalFile(path: string): Promise<ApprovalFile> {
   try {
     const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<ApprovalFile>;
-    const repos: Record<string, ApprovalEntry> = {};
+    // Null prototype: a crafted `"__proto__"` key in the stored JSON must not
+    // reach Object.prototype through the assignments below.
+    const repos = Object.create(null) as Record<string, ApprovalEntry>;
     for (const [key, value] of Object.entries(parsed.repos ?? {})) {
       if (!isPlainRecord(value)) continue;
       const setup = Array.isArray(value.setup) ? value.setup.filter((v): v is string => typeof v === "string") : [];
