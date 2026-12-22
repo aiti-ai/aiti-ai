@@ -1,63 +1,98 @@
 /**
- * aiti-ctx-meter client（纯 mjs，ctx.h + ctx hooks，免 vite——范式照 aiti-msg-smart/aiti-draft-keeper）。
+ * aiti-ctx-meter client (plain mjs, ctx.h + ctx hooks, no vite build step).
  *
- * 插槽消费（docs/aiti-ctx-meter-plan.md §6）：
- *   - compactLead   桌面比例条（压缩按钮左邻位，v0.1.2 自 composerTools 迁此）
- *   - modelInfoLead  小屏比例条（展开态输入行 + InfoSheet 模型行，宿主渲染点）
+ * Slot consumers (docs/aiti-ctx-meter-plan.md §6):
+ *   - compactLead    desktop ring (left of the compact button)
+ *   - modelInfoLead  small-screen ring (expanded composer row + InfoSheet model row)
  *
- * 红线：无轮询（percent 由宿主 state 事件驱动经 extra 直达）；
- *       工具条禁 emoji（指示条为内联 SVG，extman 条目图标走 icons/meter-vertical.svg）。
+ * Red lines: no polling (percent arrives through host state events via extra);
+ *            no emoji in the toolbar (the indicator is an inline SVG).
  */
 
-// ── ctx 捕获（register 注入后组件才可用）──
+// ── ctx capture (components only render after register injects these) ──
 let h = null;
 let ctxT = null;
 
-// ── 纯函数（aiti-ctx-meter.test.mjs 钉住）──
+// ── pure helpers (pinned by aiti-ctx-meter.test.mjs) ──
 
-/** percent（0-100）→ 填充高度 px；clamp 0-100、下限 2px 可见、非数字 0。 */
-export function barFillHeight(percent, innerH) {
-  if (typeof percent !== "number" || !Number.isFinite(percent)) return 0;
+/** Radius of a size×size ring with the given stroke width (never negative). */
+export function ringRadius(size, stroke) {
+  return Math.max(0, (size - stroke) / 2);
+}
+
+/** Arc length of a ring (the strokeDasharray value). */
+export function ringCircumference(radius) {
+  return 2 * Math.PI * radius;
+}
+
+/** percent (0-100) → strokeDashoffset: 0 = full ring, circumference = empty. Non-numbers read as empty. */
+export function ringDashOffset(percent, radius) {
+  const circumference = ringCircumference(radius);
+  if (typeof percent !== "number" || !Number.isFinite(percent)) return circumference;
   const p = Math.max(0, Math.min(100, percent));
-  if (p <= 0) return 0;
-  return Math.min(innerH, Math.max(2, Math.round((p / 100) * innerH)));
+  return circumference * (1 - p / 100);
 }
 
-/** 比例条旁整数百分比；无数据 "--"。 */
-export function barPercentLabel(percent) {
-  return typeof percent === "number" && Number.isFinite(percent) ? String(Math.round(percent)) : "--";
+/** Percent readout next to the ring: integer from 10%, one decimal below so a low usage stays readable. */
+export function ringPercentLabel(percent) {
+  if (typeof percent !== "number" || !Number.isFinite(percent)) return "--";
+  const p = Math.max(0, Math.min(100, percent));
+  if (p === 0) return "0";
+  if (p < 9.95) return p.toFixed(1);
+  return String(Math.round(p));
 }
 
-/** 窗口大小紧凑格式（200000→200K / 1500000→1.5M）。 */
-export function formatWindow(n) {
+/** Token count, compact: 999, 14.8k, 985k, 1M, 1.5M (same shape as the host's stats numbers). */
+export function formatCompactTokens(n) {
   if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return "";
-  if (n >= 1e6) return (n % 1e6 ? (n / 1e6).toFixed(1) : String(n / 1e6)) + "M";
-  if (n >= 1000) return Math.round(n / 1000) + "K";
-  return String(n);
+  const one = (v) => (v >= 100 ? String(Math.round(v)) : Number.isInteger(v) ? String(v) : v.toFixed(1));
+  if (n >= 1e6) return one(n / 1e6) + "M";
+  if (n >= 1e3) return one(n / 1e3) + "k";
+  return String(Math.round(n));
 }
 
-/**
- * 小屏（modelInfoLead，宿主 extra.isMobile）只显示比例条本体——数字文案省位，
- * 给右侧按钮排让宽（瓶颈位）；桌面 compactLead 仍显示整数百分比。
- * 百分比数值仍保留在 title/aria-label（悬浮可见，无障碍不丢信息）。
- */
+/** Used/window (percent) readout, e.g. "14.8k/1M (1.5%)"; degrades to whatever the host reported. */
+export function contextSummaryText(context) {
+  if (!context) return "";
+  const percent = typeof context.percent === "number" && Number.isFinite(context.percent)
+    ? context.percent.toFixed(1) + "%"
+    : "?%";
+  const window = context.contextWindow > 0 ? formatCompactTokens(context.contextWindow) : "";
+  const tokens = typeof context.tokens === "number" && context.tokens >= 0 ? formatCompactTokens(context.tokens) : "";
+  if (tokens && window) return `${tokens}/${window} (${percent})`;
+  if (window) return `${percent} / ${window}`;
+  return percent;
+}
+
+/** Tokens left in the window; null when the host did not report both numbers. */
+export function remainingTokens(context) {
+  if (!context) return null;
+  const { tokens, contextWindow } = context;
+  if (typeof tokens !== "number" || !Number.isFinite(tokens)) return null;
+  if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0) return null;
+  return Math.max(0, Math.round(contextWindow - tokens));
+}
+
+function tOr(tr, key, fallback) {
+  const v = tr ? tr(key) : "";
+  return v || fallback;
+}
+
+/** aria-label / fallback title: summary plus the compaction state. */
+export function meterLabelText(context, compact, tr) {
+  if (!context) return tOr(tr, "meter.none", "No context data yet (idle or external backend)");
+  const parts = [contextSummaryText(context)];
+  if (compact && compact.isCompacting) parts.push(tOr(tr, "meter.compacting", "Compacting…"));
+  else if (compact && compact.compactQueued) parts.push(tOr(tr, "meter.queued", "Compaction queued"));
+  return parts.join(" · ");
+}
+
+/** Keep the integer label on desktop; the small-screen slot drops it to save width (title keeps it). */
 export function shouldShowPercentLabel(isMobile) {
   return !isMobile;
 }
 
-/** tooltip：percent 一位小数 + 窗口 + 压缩三态附加行；无数据走 i18n meter.none。 */
-export function barTitleText(context, compact, tr) {
-  if (!context) return (tr && tr("meter.none")) || "暂无上下文数据（空闲会话或外部后端）";
-  const percent = typeof context.percent === "number" && Number.isFinite(context.percent)
-    ? context.percent.toFixed(1)
-    : "--";
-  let s = `${percent}% · 窗口 ${formatWindow(context.contextWindow) || "--"}`;
-  if (compact && compact.isCompacting) s += " · " + ((tr && tr("meter.compacting")) || "压缩中…");
-  else if (compact && compact.compactQueued) s += " · " + ((tr && tr("meter.queued")) || "压缩已排队");
-  return s;
-}
-
-// ── 呼吸动画（critical 档；prefers-reduced-motion 关——对齐宿主 ctx-urgency-breathe 先例）──
+// ── breathing animation (critical tier; off under prefers-reduced-motion, matching the host) ──
 const BREATHE_CSS =
   "@keyframes aiti-ctx-meter-breathe{from{opacity:1}to{opacity:.45}}" +
   "@media (prefers-reduced-motion:reduce){[data-aiti-ctx-breathe]{animation:none!important}}";
@@ -70,7 +105,7 @@ function ensureBreatheStyle() {
   document.head.appendChild(el);
 }
 
-// ctx.t 未命中返回 key 原文 → 经 tr() 归空串交给调用方中文兜底（aiti-msg-smart 同款）
+// ctx.t misses return the key text → tr() maps that to "" so the caller's fallback wins
 function makeTr() {
   if (typeof ctxT !== "function") return () => "";
   return (k) => {
@@ -81,27 +116,102 @@ function makeTr() {
 
 const FALLBACK_URGENCY = { level: "calm", color: "var(--text-muted)", bg: "none", border: "var(--border)" };
 
-// ── 比例条 SVG（方正块：轨道 + 自底向上填充，无拟物描边/触点；viewBox 10×12，与其他图标比例一致）──
-function BarGlyph({ percent, color, w, h: sh }) {
-  const innerH = 8.5;
-  const innerBottom = 10.25;
-  const fh = barFillHeight(percent, innerH);
-  return h("svg", { width: w, height: sh, viewBox: "0 0 10 12", "aria-hidden": "true", style: { flexShrink: 0 } },
-    h("rect", { x: 0.5, y: 0.5, width: 9, height: 11, rx: 2.25, fill: "var(--border)" }),
-    fh > 0 ? h("rect", { x: 1.75, y: innerBottom - fh, width: 6.5, height: fh, rx: 1.25, fill: color }) : null,
+// ── ring glyph (track at 25% opacity + progress arc, rotated so 0% starts at 12 o'clock) ──
+const RING_STROKE = 2;
+
+function RingGlyph({ percent, color, size }) {
+  const radius = ringRadius(size, RING_STROKE);
+  const circumference = ringCircumference(radius);
+  const center = size / 2;
+  const hasArc = typeof percent === "number" && Number.isFinite(percent) && percent > 0;
+  return h("svg", {
+    width: size,
+    height: size,
+    viewBox: `0 0 ${size} ${size}`,
+    "aria-hidden": "true",
+    style: { flexShrink: 0, transform: "rotate(-90deg)" },
+  },
+    h("circle", {
+      cx: center, cy: center, r: radius,
+      fill: "none", stroke: "currentColor", strokeWidth: RING_STROKE, opacity: 0.25,
+    }),
+    hasArc ? h("circle", {
+      cx: center, cy: center, r: radius,
+      fill: "none", stroke: color, strokeWidth: RING_STROKE,
+      strokeLinecap: "round",
+      strokeDasharray: circumference,
+      strokeDashoffset: ringDashOffset(percent, radius),
+      style: { transition: "stroke-dashoffset 0.3s ease" },
+    }) : null,
   );
 }
 
-/**
- * 竖向比例条（compactLead / modelInfoLead 共用）。
- * @param {object} props 插槽 extra：{ sessionId, cwd, context, compact, openSessionInfo, isMobile }
- *   context 为 null（外部后端/idle）→ 空轨道灰态不可点；
- *   isMobile（modelInfoLead）→ 只渲染条本体（v0.1.4，数字省位，tooltip 仍含数值）。
- *   openSessionInfo 已服务化（宿主 extra 不再喂）：rp 优先 → "pi-web.composer"
- *   服务兜底（slot extra 回调解耦方案批次 B，2026-09-16）。
- */
-/** 扩展 ctx（register 时存）——MeterBar 经 ctx.getExtService 读宿主 "pi-web.composer" 服务。 */
+// ── hover card (portal: the composer clips its own overflow) ──
+const TOOLTIP_WIDTH = 248;
+const TOOLTIP_GAP = 8;
+/** Below this viewport y there is no room above the button, so the card flips under it. */
+const TOOLTIP_FLIP_Y = 140;
+
+function tooltipPosition(rect) {
+  const vw = (typeof document !== "undefined" && document.documentElement.clientWidth) || 0;
+  const left = Math.max(TOOLTIP_GAP, Math.min(rect.right - TOOLTIP_WIDTH, vw - TOOLTIP_WIDTH - TOOLTIP_GAP));
+  const above = rect.top > TOOLTIP_FLIP_Y;
+  return { left, top: above ? rect.top - TOOLTIP_GAP : rect.bottom + TOOLTIP_GAP, above };
+}
+
+function MeterTooltip({ pos, context, compact, clickable, tr }) {
+  if (!pos) return null;
+  const summary = contextSummaryText(context);
+  const remaining = remainingTokens(context);
+  const rowStyle = { display: "flex", justifyContent: "space-between", gap: 12, marginTop: 4, color: "var(--text-muted)" };
+  const card = h("div", {
+    role: "tooltip",
+    style: {
+      position: "fixed",
+      left: pos.left,
+      top: pos.top,
+      transform: pos.above ? "translateY(-100%)" : undefined,
+      width: TOOLTIP_WIDTH,
+      boxSizing: "border-box",
+      padding: "10px 12px",
+      background: "var(--bg, #fff)",
+      color: "var(--text)",
+      border: "1px solid var(--border)",
+      borderRadius: 10,
+      boxShadow: "0 8px 24px rgba(0,0,0,0.16)",
+      fontSize: 12,
+      lineHeight: 1.5,
+      whiteSpace: "normal",
+      zIndex: 2147483000,
+      pointerEvents: "none",
+    },
+  },
+    h("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 } },
+      h("span", { style: { fontWeight: 600 } }, tOr(tr, "meter.title", "Context")),
+      summary ? h("span", { style: { color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" } }, summary) : null,
+    ),
+    !context ? h("div", { style: { marginTop: 4, color: "var(--text-muted)" } }, tOr(tr, "meter.none", "No context data yet (idle or external backend)")) : null,
+    remaining !== null ? h("div", { style: rowStyle },
+      h("span", null, tOr(tr, "meter.remaining", "Remaining")),
+      h("span", { style: { fontVariantNumeric: "tabular-nums" } }, formatCompactTokens(remaining)),
+    ) : null,
+    compact && (compact.isCompacting || compact.compactQueued) ? h("div", {
+      style: { marginTop: 4, color: compact.isCompacting ? "var(--danger)" : "var(--warning)" },
+    }, compact.isCompacting
+      ? tOr(tr, "meter.compacting", "Compacting…")
+      : tOr(tr, "meter.queued", "Compaction queued")) : null,
+    clickable ? h("div", {
+      style: { marginTop: 6, color: "var(--text-dim)", fontSize: 11 },
+    }, tOr(tr, "meter.openStats", "Click for session stats")) : null,
+  );
+  const portal = meterExtCtx && meterExtCtx.createPortal;
+  return portal && typeof document !== "undefined" ? portal(card, document.body) : card;
+}
+
+// ── ring button (compactLead / modelInfoLead share it) ──
+/** Extension ctx captured at register time (services, hooks, portal). */
 let meterExtCtx = null;
+
 function resolveOpenSessionInfo(rp) {
   if (typeof rp?.openSessionInfo === "function") return rp.openSessionInfo;
   try {
@@ -109,9 +219,10 @@ function resolveOpenSessionInfo(rp) {
     const svc = getSvc ? getSvc("pi-web.composer") : null;
     const fn = svc?.get ? svc.get("openSessionInfo") : null;
     if (typeof fn === "function") return fn;
-  } catch { /* 服务缺席/未就绪——不可点降级 */ }
+  } catch { /* service absent or not ready — the ring just stays non-clickable */ }
   return undefined;
 }
+
 function MeterBar(props) {
   ensureBreatheStyle();
   const { context, compact, isMobile } = props || {};
@@ -122,15 +233,32 @@ function MeterBar(props) {
   const breathe = has && urg.level === "critical" && !(compact && compact.isCompacting) && !(compact && compact.compactQueued);
   const clickable = has && typeof openSessionInfo === "function";
   const tr = makeTr();
-  const title = barTitleText(context, compact, tr);
+  const label = meterLabelText(context, compact, tr);
   const showLabel = shouldShowPercentLabel(isMobile);
+  const [tipPos, setTipPos] = meterExtCtx.useState(null);
+
+  const showTip = (el) => {
+    if (!el || typeof el.getBoundingClientRect !== "function") return;
+    setTipPos(tooltipPosition(el.getBoundingClientRect()));
+  };
+  const hideTip = () => setTipPos(null);
+
   return h("button", {
     type: "button",
-    title,
-    "aria-label": title,
+    "aria-label": label,
     "data-aiti-ctx-breathe": breathe ? "1" : undefined,
     "data-aiti-ctx-meter": "1",
-    onClick: clickable ? () => openSessionInfo() : undefined,
+    onClick: clickable ? () => { hideTip(); openSessionInfo(); } : undefined,
+    onMouseEnter: (e) => {
+      if (clickable) e.currentTarget.style.background = "var(--bg-hover, rgba(128,128,128,0.12))";
+      showTip(e.currentTarget);
+    },
+    onMouseLeave: (e) => {
+      e.currentTarget.style.background = "none";
+      hideTip();
+    },
+    onFocus: (e) => showTip(e.currentTarget),
+    onBlur: hideTip,
     style: {
       display: "inline-flex",
       alignItems: "center",
@@ -149,18 +277,17 @@ function MeterBar(props) {
       animation: breathe ? "aiti-ctx-meter-breathe 1.2s ease-in-out infinite alternate" : undefined,
       touchAction: "manipulation",
     },
-    onMouseEnter: (e) => { if (clickable) e.currentTarget.style.background = "var(--bg-hover, rgba(128,128,128,0.12))"; },
-    onMouseLeave: (e) => { e.currentTarget.style.background = "none"; },
   },
-    h(BarGlyph, { percent, color: urg.color, w: isMobile ? 9 : 12.5, h: isMobile ? 10.8 : 15 }),
-    showLabel ? h("span", { style: { whiteSpace: "nowrap" } }, barPercentLabel(percent)) : null,
+    h(RingGlyph, { percent, color: urg.color, size: isMobile ? 14 : 16 }),
+    showLabel ? h("span", { style: { whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" } }, ringPercentLabel(percent)) : null,
+    h(MeterTooltip, { pos: tipPos, context, compact, clickable, tr }),
   );
 }
 
 export default function register(ctx) {
   h = ctx.h;
   ctxT = ctx.t;
-  meterExtCtx = ctx; // MeterBar 服务兜底用（getExtService("pi-web.composer")）
+  meterExtCtx = ctx; // MeterBar reads hooks / services / portal from it
 
   const disposes = [];
   const safeRegister = (slot, items) => {
@@ -168,13 +295,13 @@ export default function register(ctx) {
       const d = ctx.registerItems(slot, items);
       if (typeof d === "function") disposes.push(d);
     } catch (e) {
-      // 宿主过旧（缺 modelInfoLead 等新插槽）→ 降级为不显示，不抛不白屏
-      console.warn(`[aiti-ctx-meter] registerItems(${slot}) 失败:`, (e && e.message) || e);
+      // Older host without the slot (e.g. modelInfoLead) → degrade to hidden instead of a white screen
+      console.warn(`[aiti-ctx-meter] registerItems(${slot}) failed:`, (e && e.message) || e);
     }
   };
-  // 桌面比例条：压缩按钮左邻位（compactLead，v0.1.2 自 composerTools 行尾迁此）
+  // Desktop ring: left of the compact button (compactLead)
   safeRegister("compactLead", [{ id: "ctx-meter", render: MeterBar }]);
-  // 小屏比例条：展开态输入行 + InfoSheet 模型行（宿主 modelInfoLead 两处渲染点）
+  // Small-screen ring: expanded composer row + InfoSheet model row (modelInfoLead renders in both)
   safeRegister("modelInfoLead", [{ id: "ctx-meter", render: MeterBar }]);
   return () => {
     for (const d of disposes) {
