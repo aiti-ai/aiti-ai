@@ -244,7 +244,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           >
             ×
           </button>
-          {renderVoiceAffix ? renderVoiceAffix() : null}
+          {renderVoiceAffix ? (renderVoiceAffix() as ReactNode) : null}
         </div>
       </div>
       {/* Composer-surface marker for aiti-ai-input: its suggestion bar and ghost text

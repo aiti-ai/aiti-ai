@@ -179,18 +179,18 @@ try {
   function voiceTargetTa(): HTMLTextAreaElement | null {
     try {
       const active = document.activeElement;
-      if (active && active.tagName === "TEXTAREA" && active.hasAttribute("data-chat-input")) return active;
+      if (active && active.tagName === "TEXTAREA" && active.hasAttribute("data-chat-input")) return active as HTMLTextAreaElement;
       const surface = active && active.closest ? active.closest("[data-composer-surface]") : null;
-      const inSurface = surface ? surface.querySelector("textarea[data-chat-input]") : null;
+      const inSurface = surface ? surface.querySelector<HTMLTextAreaElement>("textarea[data-chat-input]") : null;
       if (inSurface) return inSurface;
     } catch (e) {}
     try {
-      const affix = [...document.querySelectorAll("[data-composer-affix]")].find((el) => el.offsetParent !== null);
+      const affix = [...document.querySelectorAll("[data-composer-affix]")].find((el) => (el as HTMLElement).offsetParent !== null);
       const surface = affix && affix.closest ? affix.closest("[data-composer-surface]") : null;
-      const inSurface = surface ? surface.querySelector("textarea[data-chat-input]") : null;
+      const inSurface = surface ? surface.querySelector<HTMLTextAreaElement>("textarea[data-chat-input]") : null;
       if (inSurface) return inSurface;
     } catch (e) {}
-    return document.querySelector("textarea[data-chat-input]");
+    return document.querySelector<HTMLTextAreaElement>("textarea[data-chat-input]");
   }
 
   const l2Commit = (text: string, multi = false) => {
