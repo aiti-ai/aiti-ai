@@ -78,6 +78,27 @@ test("provider filtering keeps unrelated backends out", async () => {
   assert.equal(probes(), 2);
 });
 
+test("a single-backend check does not make a full check look fresh", async () => {
+  // A second, distinct executable (missing on purpose): grouping is per
+  // executable, so sharing process.execPath would merge the two providers.
+  globalThis.__sessionProviders.set("test/other", {
+    type: "test/other",
+    label: "Other",
+    maxCapabilities: {},
+    cli: { program: "/nonexistent/other-cli", release: { kind: "none" } },
+  });
+  try {
+    await POST(req({ providerTypes: ["test/fake"], force: true }));
+    const res = await POST(req({}));
+    const data = await res.json();
+    // A partial cache would answer with the one CLI it already knows.
+    assert.equal(data.clis.length, 2);
+    assert.ok(data.clis.some((c) => c.providerTypes.includes("test/other")));
+  } finally {
+    globalThis.__sessionProviders.delete("test/other");
+  }
+});
+
 test("the check endpoint requires JSON", async () => {
   const res = await POST(new Request("http://127.0.0.1/api/agent-cli/check", {
     method: "POST",
