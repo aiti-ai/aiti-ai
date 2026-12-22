@@ -1045,6 +1045,9 @@ export default {
       //（同对象身份 → createSession/listModels 闭包保持，宿主 Map 同 key 覆盖）
       const codexProvider = {
         type: "codex",
+        ...(codexReady
+          ? { cli: { program: codexBin, release: { kind: "npm", package: "@openai/codex" }, update: { kind: "self", args: ["update"] } } }
+          : {}),
         label: "OpenAI Codex CLI",
         agentKey: "codex",
         reapable: true, // CLI process spawned by pi-web (idle reap, E6)

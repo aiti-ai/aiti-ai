@@ -1385,6 +1385,8 @@ type CcScanSlot = {
     maxCapabilities: SessionCapabilitiesLike;
     available?: boolean;
     installHint?: string;
+    /** CLI check/update metadata (host SessionProvider.cli). */
+    cli?: Record<string, unknown>;
     listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
     listProfiles?: () => Promise<Array<{ name: string; path: string }>>;
     createSession(options: {
@@ -1417,6 +1419,8 @@ function scanCcBackends(
       // Model Gateway posture: claude carries the model in every request and set_model
       // forwards any string → switching gateway models is a hot switch ("rpc").
       maxCapabilities: { ...capsFor(member), gateway: "rpc" as const },
+      // CLI metadata: the executable this member starts and its own update command.
+      ...(bin ? { cli: { program: bin, release: { kind: "npm", package: "@anthropic-ai/claude-code" }, update: { kind: "self", args: ["update"] } } } : {}),
       // Availability snapshot: false = CLI missing → dropdown entry greyed out;
       // refreshed on rescan.
       ...(bin ? {} : { available: false as const, installHint: "claude CLI (npm i -g @anthropic-ai/claude-code)" }),

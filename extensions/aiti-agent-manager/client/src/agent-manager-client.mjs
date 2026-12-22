@@ -100,10 +100,21 @@ export function registerAgentManagerClient(ctx, config) {
   // 懒加载（clientImmediately:false）下 toolbar 静态条目点击时面板组件可能尚未挂载：
   // 记 pending，挂载 effect 消费——避免首点失效。
   let pendingOpen = false;
-  function requestOpen() {
+  let pendingView = null;
+  let moduleSetView = null;
+  function requestOpen(view) {
+    if (view) {
+      if (moduleSetView) moduleSetView(view);
+      else pendingView = view;
+    }
     if (moduleSetOpen) moduleSetOpen(true);
     else pendingOpen = true;
   }
+  // Cross-extension entry (the Backend dropdown's "Manage agents…"): callers
+  // materialize this client on demand, then call this service.
+  ctx.registerExtService?.("aiti-agent-manager.open", (opts) => {
+    requestOpen(opts?.view === "backends" ? "backends" : null);
+  });
 
   // ── 稳定子组件（定义提升到 register 作用域，⚠ 勿移回 AgentManagerPanel 内！）──
   // 2026-09-13 焦点窃取事故：子组件内联定义在父组件函数体内时，父组件每次渲染都会生成
@@ -199,11 +210,20 @@ export function registerAgentManagerClient(ctx, config) {
     const [refreshNonce, setRefreshNonce] = useState(0);
     const [confirmDel, setConfirmDel] = useState(null);      // {agent, alias} 删除账号档二次确认
     const [confirmLogout, setConfirmLogout] = useState(null); // agent 登出二次确认
+    const [view, setView] = useState(pendingView === "backends" ? "backends" : "accounts");
+    const [backends, setBackends] = useState(null);
+    const [cliChecks, setCliChecks] = useState({});
+    const [cliBusy, setCliBusy] = useState(null);
 
     useEffect(() => {
       moduleSetOpen = setOpen;
+      moduleSetView = setView;
       if (pendingOpen) { pendingOpen = false; setOpen(true); }
-      return () => { if (moduleSetOpen === setOpen) moduleSetOpen = null; };
+      if (pendingView) { setView(pendingView); pendingView = null; }
+      return () => {
+        if (moduleSetOpen === setOpen) moduleSetOpen = null;
+        if (moduleSetView === setView) moduleSetView = null;
+      };
     }, []);
 
     // 打开期间 3s 轮询聚合状态（弹窗期例外）；关闭即停；refreshNonce 变化 = 操作后立即刷新
@@ -224,6 +244,55 @@ export function registerAgentManagerClient(ctx, config) {
     }, [open, refreshNonce]);
 
     const refresh = () => setRefreshNonce((n) => n + 1);
+
+    // Backend list for the Backends view (no polling: read when the view opens).
+    useEffect(() => {
+      if (!open || view !== "backends") return;
+      let stopped = false;
+      (async () => {
+        try {
+          const r = await fetch(ctx.apiUrl("/api/session-backends"), { cache: "no-store" });
+          const d = await r.json();
+          if (!stopped) setBackends(d);
+        } catch { /* keep the previous list */ }
+      })();
+      return () => { stopped = true; };
+    }, [open, view]);
+
+    async function checkBackends(force) {
+      setCliBusy("check");
+      try {
+        const r = await fetch(ctx.apiUrl("/api/agent-cli/check"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ force: !!force }),
+          cache: "no-store",
+        });
+        const d = await r.json();
+        const map = {};
+        for (const c of d?.clis ?? []) for (const type of c.providerTypes ?? []) map[type] = c;
+        setCliChecks(map);
+      } catch { /* leave previous answers */ } finally { setCliBusy(null); }
+    }
+
+    async function updateBackend(cliId) {
+      setCliBusy(cliId);
+      try {
+        const r = await fetch(ctx.apiUrl("/api/agent-cli/update"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cliId }),
+          cache: "no-store",
+        });
+        const d = await r.json();
+        setNotice(d?.ok
+          ? { ok: true, text: t("am.backends.updated", { version: d.installedAfter ?? "?" }) }
+          : { ok: false, text: t("am.backends.failed", { error: d?.error ?? d?.command ?? `HTTP ${r.status}` }) });
+        await checkBackends(true);
+      } catch (e) {
+        setNotice({ ok: false, text: t("am.backends.failed", { error: e?.message || String(e) }) });
+      } finally { setCliBusy(null); }
+    }
 
     async function call(actionKey, p, init) {
       setBusy(actionKey);
@@ -289,8 +358,16 @@ export function registerAgentManagerClient(ctx, config) {
       h("div", { className: "am-body" },
         reqError && h("div", { className: "am-error" }, reqError),
         notice && h("div", { className: "am-notice" }, notice.text),
-        !agents.length && h("div", { className: "am-empty" }, t("am.loading")),
-        ...agents.map((a) => hAgentRow(a)),
+        h("div", { className: "am-actions" },
+          h("button", { className: "am-btn is-sm" + (view === "accounts" ? " is-primary" : ""), onClick: () => setView("accounts") }, t("am.tab.accounts")),
+          h("button", { className: "am-btn is-sm" + (view === "backends" ? " is-primary" : ""), onClick: () => setView("backends") }, t("am.tab.backends")),
+        ),
+        view === "backends"
+          ? hBackendRows()
+          : [
+              !agents.length && h("div", { className: "am-empty", key: "loading" }, t("am.loading")),
+              ...agents.map((a) => hAgentRow(a)),
+            ],
         hPiHost(data?.piHost),
         h("div", { className: "am-foot" },
           t("am.foot")),
@@ -320,6 +397,33 @@ export function registerAgentManagerClient(ctx, config) {
         ),
       ),
     );
+
+    function hBackendRows() {
+      const providers = backends?.providers ?? [];
+      if (!providers.length) return [h("div", { className: "am-empty", key: "empty" }, t("am.backends.empty"))];
+      return providers.map((p) => {
+        const c = cliChecks[p.type];
+        const line = [p.cliId, c?.installedVersion ? `v${c.installedVersion}` : null, c?.behind ? `↑ ${c.latestVersion ?? "?"}` : null, p.installHint]
+          .filter(Boolean).join(" · ");
+        return h("div", { className: "am-row", key: p.type },
+          h("div", { className: "am-title" }, p.label,
+            h("span", { className: "am-meta" }, ` ${p.type}`),
+            p.available === false ? h("span", { className: "am-meta" }, ` · ${t("am.backends.missing")}`) : null),
+          line ? h("div", { className: "am-meta" }, line) : null,
+          h("div", { className: "am-actions" },
+            h("button", { className: "am-btn is-sm", disabled: cliBusy !== null, onClick: () => void checkBackends(true) }, t("am.backends.check")),
+            c?.update?.runnable
+              ? h("button", {
+                  className: "am-btn is-sm is-primary",
+                  disabled: cliBusy !== null,
+                  title: c.update.command,
+                  onClick: () => void updateBackend(c.id),
+                }, cliBusy === c.id ? t("am.backends.updating") : t("am.backends.update"))
+              : null,
+          ),
+        );
+      });
+    }
 
     // §9.5 步 5：pi 宿主订阅 provider（auth.json 只读，无 provider 时整组隐藏）
     function hPiHost(piHost) {

@@ -224,6 +224,20 @@ export default {
           return Object.keys(patch).length > 0 ? patch : undefined;
         },
       });
+      // CLI metadata for the Backend dropdown / badge / manager: the bundled SDK is
+      // pi-web's own copy (managed, no check); a PATH or env pi is the user's install.
+      const piCli = resolveForkCli(spec);
+      const piCliDescriptor = piCli
+        ? piCli.origin === "bundled SDK"
+          ? { program: piCli.runner, programArgs: piCli.args, managed: true as const }
+          : {
+              program: piCli.runner,
+              programArgs: piCli.args,
+              release: { kind: "npm" as const, package: "@earendil-works/pi-coding-agent" },
+              update: { kind: "npm-global" as const, package: "@earendil-works/pi-coding-agent" },
+              installHint: "npm install -g @earendil-works/pi-coding-agent",
+            }
+        : undefined;
       lastKeys = [
         ctx.sessionProviders.register({
           type: "spawn",
@@ -240,6 +254,7 @@ export default {
           // handle adopts the live process on reattach (see PiSpawnHandle.attach).
           detachable: true,
           maxCapabilities: capabilitiesFor(spec),
+          ...(piCliDescriptor ? { cli: piCliDescriptor } : {}),
           // Single-writer claim (2026-11-22 steer-loss forensics): a session file
           // this backend spawned must NEVER be opened by the core's local runtime
           // (startRpcSession twin) — the twin accepts prompts into a session whose

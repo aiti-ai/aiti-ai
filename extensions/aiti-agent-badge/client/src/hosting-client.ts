@@ -33,6 +33,22 @@ export type ProcessInfo = {
   rssBytes?: number;
 };
 
+/** One backend CLI's cached check snapshot (see /api/agent-cli/check). */
+export type AgentCliSnapshot = {
+  id: string;
+  program: string;
+  programArgs?: string[];
+  providerTypes?: string[];
+  managed?: boolean;
+  installHint?: string;
+  installedVersion?: string | null;
+  latestVersion?: string | null;
+  behind?: boolean;
+  state?: string;
+  inUse?: boolean;
+  update?: { runnable: boolean; command?: string };
+};
+
 export type HostingInfo = {
   ok: true;
   sessionId: string;
@@ -67,6 +83,8 @@ export type HostingInfo = {
   modes: HostingModeOption[];
   /** Existing important directories of the agent; absent when none resolved. */
   directories?: AgentDirectoryInfo[];
+  /** Cached CLI check for this backend (versions/update); the panel refreshes it on demand. */
+  cli?: AgentCliSnapshot;
   /** Best-effort process start time + RSS for the live pid. */
   processInfo?: ProcessInfo;
 };
