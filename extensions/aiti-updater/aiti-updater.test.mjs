@@ -659,6 +659,11 @@ test("GET service/pipeline?runId=missing → 404", async () => {
   assert.equal(res.status, 404);
 });
 
+test("GET service/pipeline?runId=../../etc → 400（不得越出 runs 目录）", async () => {
+  const res = await api("GET", "service/pipeline?runId=../../etc");
+  assert.equal(res.status, 400);
+});
+
 test("GET service/pipeline：空 runs 目录 → 404", async () => {
   // No runId with an empty runs dir is covered by the 404 (the runs dir always exists — earlier tests created it)
   const res = await api("GET", "service/pipeline?runId=does-not-exist");
