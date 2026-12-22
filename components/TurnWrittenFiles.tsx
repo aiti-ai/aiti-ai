@@ -25,13 +25,15 @@ export function TurnWrittenFiles({ files, onOpenFile, onRevealFile, cwd }: {
   const { t } = useI18n();
   const menu = useContextMenu();
   const target = useRef<{ filePath: string; element: HTMLElement } | null>(null);
+  // Touch long press stays with the browser (same ruling as message file chips): on a
+  // phone it selects the path text instead of popping the menu over the selection.
   const trigger = useContextMenuTrigger(menu.open, () => {
     const current = target.current;
     if (!current) return null;
     const items = fileChipMenuItems(current.filePath, t, { cwd, onOpen: onOpenFile, onReveal: onRevealFile });
     if (items.length === 0) return null;
     return { items, opts: { ariaLabel: t("ctx.aria.file"), surface: "file-chip", element: current.element } };
-  });
+  }, { touchLongPress: false });
   if (files.length === 0) return null;
 
   return (

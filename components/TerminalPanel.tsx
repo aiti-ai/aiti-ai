@@ -520,6 +520,9 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       <div
         className="terminal-xterm"
         data-ctx-surface="terminal"
+        // Deliberately intercepts touch long presses too (unlike the message/file-chip
+        // surfaces): xterm.js has no usable mobile text selection, so this menu is the
+        // only practical copy path on a phone.
         onContextMenuCapture={(event) => {
           event.preventDefault();
           event.stopPropagation();
