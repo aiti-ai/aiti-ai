@@ -8,7 +8,7 @@
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { DEFAULT_RULES } from "@aiti-ai/tts-polyphone";
-import { createPortal, t } from "./host-shim";
+import { createPortal, t, showToast } from "./host-shim";
 import { getRootSessionId, subscribeRootSession } from "./session-svc";
 import {
   getState, subscribe, setSettings, toggleFollow, setBarVisible,
@@ -135,7 +135,6 @@ function ensureStyles() {
   .aisp-drift button{font-size:10px;padding:2px 6px;border:1px solid var(--accent,#3b82f6);border-radius:99px;background:color-mix(in srgb,var(--accent,#3b82f6) 10%,transparent);color:var(--accent,#3b82f6);cursor:pointer;white-space:nowrap;}
   .aisp-drift button:hover{background:color-mix(in srgb,var(--accent,#3b82f6) 22%,transparent);}
   .aisp-queue .aisp-ab-jump{color:var(--accent,#3b82f6);border-bottom:1px dotted var(--accent,#3b82f6);cursor:pointer;}
-  .aisp-toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:2147483200;max-width:min(540px,calc(100vw - 24px));padding:8px 14px;border-radius:8px;background:color-mix(in srgb, var(--danger, #ef4444) 95%, transparent);color:#fff;font-size:12px;line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.25);cursor:pointer;}
 
   /* local TTS engine block */
   .aisp-box{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border,#ddd);border-radius:8px;background:color-mix(in srgb,var(--bg-hover,#f4f4f5) 55%,transparent);}
@@ -789,24 +788,17 @@ function useMessagePicker() {
   return open;
 }
 
-// ── 朗读失败提示 toast（播放条上方，5s 自动消失）───────────────────────────
+// Speech failures go to the system toast queue (2026-12-22): one design for the whole app.
 function FailToast(): any {
   const st = useSpeekState();
   const ft = st.failToast;
-  const [seen, setSeen] = useState(null);
-  useEffect(() => { if (ft && ft.ts !== seen?.ts) setSeen(ft); }, [ft?.ts]);
+  const seenTs = useRef<any>(null);
   useEffect(() => {
-    if (!seen || !seen.ts) return;
-    const t = setTimeout(() => setSeen(null), 6000);
-    return () => clearTimeout(t);
-  }, [seen?.ts]);
-  if (!seen) return null;
-  return createPortal(
-    <div className="aisp-toast" role="alert" onClick={() => setSeen(null)}>
-      ⚠ {seen.text}
-    </div>,
-    document.body,
-  );
+    if (!ft || !ft.ts || ft.ts === seenTs.current) return;
+    seenTs.current = ft.ts;
+    showToast(ft.text, { tone: "error", ms: 6000 });
+  }, [ft?.ts]);
+  return null;
 }
 
 function MessagePicker({ sessionId }): any {
