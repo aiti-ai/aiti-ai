@@ -292,6 +292,16 @@ if (!POSTPROCESS_ONLY) {
     }
     if (failed.length) throw new Error(`扩展构建失败: ${failed.join(", ")}`);
     console.log(`[release] 扩展 dist: built ${built}`);
+    // Monaco AMD assets: served verbatim by the host and gitignored, so a staging
+    // tree built from `git archive HEAD` never carries them. Materialize from the
+    // extension's installed node_modules (fingerprint-idempotent) before packing;
+    // without this the archive's editor 404s on monaco/vs/loader.js.
+    {
+      const editorDir = join(extRoot, "aiti-editor");
+      const materialize = join(editorDir, "tools", "materialize-monaco.mjs");
+      if (!existsSync(materialize)) throw new Error("aiti-editor: tools/materialize-monaco.mjs missing — the archive would 404 on monaco loader.js");
+      run("node tools/materialize-monaco.mjs", editorDir, "materialize Monaco (aiti-editor)");
+    }
     run("npm pack --pack-destination " + JSON.stringify(stage), stage, "npm pack（主包）");
     tgzPath = join(stage, `aiti-ai-pi-web-${VERSION}.tgz`);
   }
@@ -338,6 +348,7 @@ const listing = execSync(`find . -path ./node_modules -prune -o -type f -print`,
 const count = (re) => (listing.match(new RegExp(re, "gm")) || []).length;
 const checks = {
   "扩展 dist 文件": count("^\\./extensions/[^/]+/dist/[^/]+$"),
+  "monaco/vs/loader.js（编辑器资产）": count("^\\./extensions/aiti-editor/monaco/vs/loader\\.js$"),
   ".next 条目": count("^\\./\\.next/"),
   "bin/pi-web.js": count("^\\./bin/pi-web\\.js$"),
 };
