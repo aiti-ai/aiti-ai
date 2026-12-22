@@ -13,9 +13,9 @@
 // Scope: text files under .next only. Build telemetry (trace/trace-build/diagnostics) is
 // excluded from the package via package.json `files` and needs no rewriting here.
 
-import { readdirSync, readFileSync, writeFileSync, statSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync, statSync, existsSync, lstatSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, dirname, relative, resolve, isAbsolute } from "node:path";
 
 const root = process.cwd();
 const nextDir = join(root, ".next");
@@ -94,4 +94,35 @@ function walk(dir) {
 }
 
 walk(nextDir);
-console.log(`[sanitize] .next scanned=${scanned} rewritten=${rewritten} pathRefsNeutralized=${hits}`);
+
+// Record Turbopack's serverExternalPackages links (`.next/node_modules/<pkg>-<hash>`
+// -> build machine's node_modules path). npm pack drops nested node_modules, so the
+// launcher's pre-start hook recreates them from this manifest in the install.
+const shims = {};
+const shimRoot = join(nextDir, "node_modules");
+if (existsSync(shimRoot)) {
+  const visit = (dir, relPrefix) => {
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const p = join(dir, entry.name);
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      let stat = null;
+      try { stat = lstatSync(p); } catch { continue; }
+      if (stat.isSymbolicLink()) {
+        let target = "";
+        try { target = readlinkSync(p); } catch { continue; }
+        const absolute = isAbsolute(target) ? resolve(target) : resolve(dirname(p), target);
+        const relTarget = relative(root, absolute).split("\\").join("/");
+        if (relTarget && !relTarget.startsWith("..") && !isAbsolute(relTarget)) shims[rel] = relTarget;
+        continue;
+      }
+      if (entry.isDirectory() && entry.name.startsWith("@")) visit(p, rel);
+    }
+  };
+  visit(shimRoot, "");
+}
+if (Object.keys(shims).length > 0) {
+  writeFileSync(join(nextDir, "external-shims.json"), JSON.stringify(shims, null, 2) + "\n");
+}
+console.log(`[sanitize] .next scanned=${scanned} rewritten=${rewritten} pathRefsNeutralized=${hits} externalShims=${Object.keys(shims).length}`);
