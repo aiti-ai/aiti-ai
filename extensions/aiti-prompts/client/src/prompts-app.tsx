@@ -272,6 +272,7 @@ function SaveDialog() {
   const [groupId, setGroupId] = useState("");
   const [tags, setTags] = useState("");
   const [suggest, setSuggest] = useState(true);
+  const [quiet, setQuiet] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [quickNew, setQuickNew] = useState(false);
@@ -289,6 +290,7 @@ function SaveDialog() {
     setGroupId(save.groupId || "");
     setTags(save.tags || "");
     setSuggest(save.suggest !== false);
+    setQuiet(save.quiet === true);
     setErr(null); setSaved(false); setQuickNew(false); setQuickParent(null); setGrpOpen(false);
   }, [save]);
   if (!save) return null;
@@ -299,7 +301,7 @@ function SaveDialog() {
     return parts.join(" / ") || t("未分组");
   };
   const doSave = async () => {
-    const body = { name: name.trim() || undefined, text, groupId: groupId || null, tags: tags.split(/[,，]/).map((s) => s.trim()).filter(Boolean), suggest: suggest !== false };
+    const body = { name: name.trim() || undefined, text, groupId: groupId || null, tags: tags.split(/[,，]/).map((s) => s.trim()).filter(Boolean), suggest: suggest !== false, quiet: quiet === true };
     if (!text.trim()) { setErr(t("内容不能为空")); return; }
     let r: any;
     if (save.mode === "edit" && save.id) {
@@ -391,6 +393,12 @@ function SaveDialog() {
             <span style={{ position: "absolute", top: 2, left: suggest ? 16 : 2, width: 14, height: 14, borderRadius: "50%", background: "#fff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left .15s" }} />
           </span>
           <span style={{ fontSize: 12, color: "var(--text)" }}>{suggest ? t("参与智能提示（aiti-ai-input 联想/补全）") : t("不参与智能提示")}</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: "pointer" }} onClick={() => setQuiet(!quiet)} title={t("空输入不提示；短词搜索需约 2 倍匹配字数")}>
+          <span style={{ position: "relative", width: 32, height: 18, borderRadius: 999, background: quiet ? "#4f46e5" : "var(--border)", flexShrink: 0, transition: "background .15s" }}>
+            <span style={{ position: "absolute", top: 2, left: quiet ? 16 : 2, width: 14, height: 14, borderRadius: "50%", background: "#fff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left .15s" }} />
+          </span>
+          <span style={{ fontSize: 12, color: "var(--text)" }}>{quiet ? t("已静默（空输入不提示，短词加严 2 倍）") : t("静默（空输入不提示，短词加严 2 倍）")}</span>
         </div>
         {err && <p style={{ ...smallStyle, color: "var(--danger, #ef4444)", margin: "8px 0 0" }}>{String(err)}</p>}
         <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
@@ -626,7 +634,7 @@ function PromptsPanel(props: Record<string, any>) {
         <div className="aiti-pp-prow-name" style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.4, wordBreak: "break-word" }}>{p.name}</div>
         <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.5 }}>{String(p.text).replace(/\s+/g, " ").slice(0, 70)}</div>
         <div style={{ fontSize: 10, color: "var(--text-dim)" }}>
-          {(SOURCE_LABEL[p.source] || "") + (p.useCount ? " · ×" + p.useCount : "") + (p.tags && p.tags.length ? " · #" + p.tags.join(" #") : "")}
+          {(SOURCE_LABEL[p.source] || "") + (p.useCount ? " · ×" + p.useCount : "") + (p.quiet ? " · " + t("静默") : "") + (p.tags && p.tags.length ? " · #" + p.tags.join(" #") : "")}
         </div>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: smallScreen ? 4 : 6, flexShrink: 0 }}>
@@ -635,7 +643,7 @@ function PromptsPanel(props: Record<string, any>) {
         {smallScreen && <span style={{ flex: 1 }} />}
         <button onClick={() => schedulePrompt(p)} style={mobileBtn} title={t("定时执行：创建调度计划（预填本条 prompt）")}><Ic size={12} paths={ICONS.clock} /></button>
         <button onClick={() => copyPrompt(p.text)} style={mobileBtn} title={t("复制")}><Ic size={12} paths={ICONS.copy} /></button>
-        <button onClick={() => setState({ save: { mode: "edit", id: p.id, name: p.name, text: p.text, groupId: p.groupId || "", tags: (p.tags || []).join(","), suggest: p.suggest !== false } })} style={mobileBtn} title={t("编辑")}><Ic size={12} paths={ICONS.pencil} /></button>
+        <button onClick={() => setState({ save: { mode: "edit", id: p.id, name: p.name, text: p.text, groupId: p.groupId || "", tags: (p.tags || []).join(","), suggest: p.suggest !== false, quiet: p.quiet === true } })} style={mobileBtn} title={t("编辑")}><Ic size={12} paths={ICONS.pencil} /></button>
         <button onClick={async () => { if (await uiConfirm({ message: t("删除 prompt「") + p.name + "」？", danger: true })) { fetch(api("/prompts/" + p.id), { method: "DELETE" }).then(() => setState({ refreshTick: state.refreshTick + 1 })); } }} style={mobileBtnDanger} title={t("删除")}><Ic size={12} paths={ICONS.trash} /></button>
       </div>
     </div>
@@ -863,9 +871,9 @@ function PromptsPanel(props: Record<string, any>) {
  *  { float: true } → show the favorites dialog as a popup without permanently
  *  changing the user's dock preference;
  *  no args → open the favorites panel per the existing open path. */
-export function __openExternal(opts: { edit?: boolean; float?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean } } = {}) {
+export function __openExternal(opts: { edit?: boolean; float?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean; quiet?: boolean } } = {}) {
   if (opts.edit && opts.prompt) {
-    setState({ save: { mode: "edit", id: opts.prompt.id, name: opts.prompt.name, text: opts.prompt.text, groupId: opts.prompt.groupId || "", tags: (opts.prompt.tags || []).join(","), suggest: opts.prompt.suggest !== false } });
+    setState({ save: { mode: "edit", id: opts.prompt.id, name: opts.prompt.name, text: opts.prompt.text, groupId: opts.prompt.groupId || "", tags: (opts.prompt.tags || []).join(","), suggest: opts.prompt.suggest !== false, quiet: opts.prompt.quiet === true } });
     return;
   }
   if (opts.float) {

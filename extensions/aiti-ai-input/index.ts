@@ -1027,6 +1027,7 @@ export default {
         "qp.toggle": "空输入时提示",
         "qp.toggleTitle": "输入框为空时是否弹出 Prompt 收藏（与扩展管理里的同名功能开关同步）",
         "qp.close": "关闭",
+        "qp.quietTitle": "静默此 Prompt：空输入不再提示；短词匹配需 2 倍字数",
         "aux.title": "其他辅助 AI 用量",
         "aux.voiceFix": "AI 语音修正",
         "aux.complete": "AI 续写",
@@ -1159,6 +1160,7 @@ export default {
         "qp.toggle": "Hint when empty",
         "qp.toggleTitle": "Whether an empty input shows saved prompts (same switch as in the extension manager)",
         "qp.close": "Close",
+        "qp.quietTitle": "Quiet this prompt: no empty-input hint; short matches need twice the text",
         "aux.title": "Other auxiliary AI usage",
         "aux.voiceFix": "AI voice fix",
         "aux.complete": "AI continuation",
@@ -1783,16 +1785,18 @@ export default {
         const looseRaw = parseInt(String(featureGet("suggest.looseLen", "")), 10);
         const threshold = Number.isFinite(looseRaw) && looseRaw >= 0 ? looseRaw : 10;
         if (threshold <= 0 || q.length > threshold) return true; // 长输入/关闭严格过滤 → 现有匹配
-        let weight = 0; // ①加权长度（同 acEffLen：CJK/全角 1.5、其他 1）
+        let weight = 0; // ① weighted length (same as acEffLen: CJK/full-width 1.5, others 1)
         const cjk = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u3040-\u30FF\uAC00-\uD7AF\u{20000}-\u{2FA1F}]/u;
         for (const ch of q) weight += cjk.test(ch) ? 1.5 : 1;
-        if (weight < SUGGEST_MIN_WEIGHT) return false;
+        // Quiet rows (the composer list's ×) need twice the match to surface on short input.
+        const mult = row && row.quiet === true ? 2 : 1;
+        if (weight < SUGGEST_MIN_WEIGHT * mult) return false;
         if (!row) return false;
         const name = String(row.name ?? "").trim();
         const content = String(row.cmd ?? row.text ?? "").trim(); // 主内容：命令正文 / prompt 正文
         const base = Math.min(name.length || Infinity, content.length || Infinity);
         if (!Number.isFinite(base)) return false; // 只有 tags 命中（无标题无正文）→ 短输入不放行
-        return q.length * SUGGEST_COVER_NUM >= base; // ②覆盖度：q 达标题/内容较短者的 1/4
+        return q.length * SUGGEST_COVER_NUM >= base * mult; // coverage: q reaches 1/4 of the shorter field (1/2 for quiet rows)
       };
 
       // GET /suggest?q=<前缀>&limit=<n> → 静态 provider 聚合；无命中 → aiFallback

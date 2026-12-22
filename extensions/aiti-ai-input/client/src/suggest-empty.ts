@@ -51,6 +51,7 @@ export function emptyPromptCandidates(
     const text = typeof r.text === "string" ? r.text : "";
     const name = typeof r.name === "string" && r.name ? r.name : firstLine(text);
     if (!text && !name) continue;
+    if (r.quiet === true) continue; // quiet prompts stay out of the empty hint
     out.push({
       ...(row as Record<string, unknown>),
       kind: "prompt",

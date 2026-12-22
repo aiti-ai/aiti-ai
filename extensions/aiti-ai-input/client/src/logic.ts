@@ -258,8 +258,9 @@ let pickSugItemUser = null;  // session/command/arg pill dispatch (initSuggest i
 let pickEmptyUser = null;    // suggest-empty（“让 AI 生成”）分派（register 注入）
 let runCmdUser = null;       // cmd 候选 ⚡ 一键执行分派（register 注入；依赖 SUG 闭包与 AC.apiUrl）
 let runAppUser = null;       // app 候选执行分派（initSuggest 注入；含条件清空输入框，依赖 SUG 闭包）
+let quietPromptUser = null;  // empty list × (initSuggest injects: hide row + persist quiet)
 function barSet(kind, list) {
-  BARP.items = [...BARP.items.filter((x) => x.tag !== kind), ...list.map((i) => ({ tag: kind, type: i.type, short: i.short, full: i.full, rich: i.rich, hot: i.hot, item: i.item }))];
+  BARP.items = [...BARP.items.filter((x) => x.tag !== kind), ...list.map((i) => ({ tag: kind, type: i.type, short: i.short, full: i.full, rich: i.rich, hot: i.hot, item: i.item, quietable: i.quietable }))];
   barRender();
 }
 function barClear(kind) {
@@ -324,6 +325,17 @@ function barRender() {
     }
     const tail = it.type === "ai" ? "↘" : it.type === "voice" ? "替换" : barIsLong(it) ? "⊕ 占位" : "";
     const row = acBarRow(barLabel(it.type), barDisplay(it), () => barPick(it), { tail, long: barIsLong(it), multiLine: barMulti(it), rich: it.rich, hot: it.hot });
+    // Empty prompt list: a quiet × on each saved row (same switch the prompt panel can restore).
+    if (it.quietable && it.type === "prompt" && it.item && it.item.id) {
+      const quietBtn = document.createElement("span");
+      quietBtn.textContent = "×";
+      quietBtn.title = t("qp.quietTitle");
+      quietBtn.style.cssText = "flex-shrink:0;font-size:14px;line-height:1;color:var(--text-dim,#9ca3af);padding:0 2px;cursor:pointer;";
+      const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+      quietBtn.addEventListener("pointerdown", (e) => { swallow(e); quietPromptUser?.(it.item.id); });
+      quietBtn.addEventListener("click", swallow);
+      row.appendChild(quietBtn);
+    }
     // suggest ⚡ 一键执行（§3.4；cmd 候选 + feature 开）：独立小胶囊（button 不嵌套），
     // 点按分派 runCmdUser（sugRunCmd 两段式确认），与「填入」胶囊并列
     if (it.type === "cmd" && AC.feats.suggestRun && runCmdUser && it.item) {
@@ -1274,7 +1286,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
       if (x.kind === "command") return { type: "command", short: "/" + x.name, full: "", hot: i === SUG.idx, item: x };
       if (x.kind === "arg") return { type: "arg", short: x.value || x.name, full: "", hot: i === SUG.idx, item: x };
       const t = x.kind === "cmd" ? (x.cmd || "") : (x.text || "");
-      return { type: x.kind === "cmd" ? "cmd" : "prompt", short: x.name, full: t, hot: i === SUG.idx, item: x };
+      return { type: x.kind === "cmd" ? "cmd" : "prompt", short: x.name, full: t, hot: i === SUG.idx, item: x, quietable: SUG.empty };
     });
     barSet("suggest", list);
     if (ACbar) ACbar.style.display = "flex";
@@ -1442,6 +1454,23 @@ export function initSuggest(apiUrl: (p: string) => string) {
     row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
     return row;
   }
+  /** Empty list's quiet ×: drop the row and persist quiet:true (silent by design).
+   *  Quiet prompts stay out of empty hints and need 2x the match on short
+   *  queries; the prompt panel's edit dialog can restore them. */
+  function quietPrompt(id) {
+    if (!id) return;
+    SUG.items = (SUG.items || []).filter((x) => x.id !== id);
+    SUG.idx = -1;
+    if (!SUG.items.length) sugClose();
+    else sugRender();
+    try {
+      void fetch(SUG.apiUrl("/api/extensions/aiti-prompts/prompts/" + encodeURIComponent(String(id))), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ quiet: true }),
+      }).catch(() => {});
+    } catch (e) { /* old host / prompts absent: local hide only */ }
+  }
+  quietPromptUser = quietPrompt;
   function setQuickPromptsEnabled(enabled: boolean) {
     AC.feats.quickPrompts = enabled;
     try {
@@ -1592,6 +1621,19 @@ export function initSuggest(apiUrl: (p: string) => string) {
         //（sugApply 同步移除 popup，合成 click 目标已脱离文档，防穿透到下方元素）
         row.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); sugApply(it); };
         row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+        // Empty prompt list: a quiet × on each saved row.
+        if (SUG.empty && it.kind === "prompt" && it.id) {
+          const quietBtn = document.createElement("button");
+          quietBtn.type = "button";
+          quietBtn.textContent = "×";
+          quietBtn.title = t("qp.quietTitle");
+          quietBtn.setAttribute("aria-label", t("qp.quietTitle"));
+          quietBtn.style.cssText = "flex-shrink:0;align-self:center;border:none;background:transparent;color:var(--text-dim,#9ca3af);cursor:pointer;font-size:16px;line-height:1;padding:2px 6px;border-radius:6px;font-family:inherit;";
+          const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+          quietBtn.addEventListener("pointerdown", (e) => { swallow(e); quietPrompt(it.id); });
+          quietBtn.addEventListener("click", swallow);
+          row.appendChild(quietBtn);
+        }
         target.appendChild(row);
       });
     // 定位：下方空间不足则向上弹（输入框贴底时向下弹会被视口裁掉，候选看不全）
@@ -2137,7 +2179,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
   function onComposerPointerDown(ta) {
     if (!isChatInput(ta)) return;
     if (AC.extra && AC.extra.menuOpen) return;
-    if (SUG.empty || composerHasAttachedImages()) return; // already showing / image attached
+    if (composerHasAttachedImages()) return; // an image counts as input
     scheduleEmptyShow(SUG_EMPTY_FOCUS_DELAY);
   }
   /** Clipboard payload carries an image file (paste of a screenshot / copied image). */
