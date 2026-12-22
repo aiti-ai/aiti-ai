@@ -63,15 +63,27 @@ export interface NewSessionDraftService {
   subscribe(cb: (snapshot: NewSessionDraftSnapshot | null) => void): () => void;
   openFullPage(): void;
   sendAndSwitch(): void;
-  sendInBackground(): void;
+  sendInBackground(): Promise<NewSessionSendResult>;
   /** What this host/page can actually do (an older host or an unset delegate disables a button). */
-  capabilities(): { openFullPage: boolean; send: boolean };
+  capabilities(): NewSessionDraftCapabilities;
+}
+
+export interface NewSessionSendResult {
+  ok: boolean;
+  sessionId?: string;
+  error?: string;
+}
+
+export interface NewSessionDraftCapabilities {
+  openFullPage: boolean;
+  sendAndSwitch: boolean;
+  sendInBackground: boolean;
 }
 
 export interface NewSessionDraftDelegates {
   openFullPage?: () => void;
   sendAndSwitch?: () => void;
-  sendInBackground?: () => void;
+  sendInBackground?: () => Promise<NewSessionSendResult>;
 }
 
 const PARKED_PREFIX = "parked-new:";
@@ -282,9 +294,10 @@ export const newSessionDraftService: NewSessionDraftService = {
   subscribe: subscribeNewSessionDraft,
   openFullPage: () => delegates.openFullPage?.(),
   sendAndSwitch: () => delegates.sendAndSwitch?.(),
-  sendInBackground: () => delegates.sendInBackground?.(),
+  sendInBackground: () => delegates.sendInBackground?.() ?? Promise.resolve({ ok: false, error: "unsupported" }),
   capabilities: () => ({
     openFullPage: Boolean(delegates.openFullPage),
-    send: Boolean(delegates.sendAndSwitch || delegates.sendInBackground),
+    sendAndSwitch: Boolean(delegates.sendAndSwitch),
+    sendInBackground: Boolean(delegates.sendInBackground),
   }),
 };

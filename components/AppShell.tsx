@@ -30,7 +30,7 @@ import { openFileTab, openFolderTab, saveFileViewerState, findDormantFileFacePat
 import { SettingsSectionIcon } from "./SettingsSectionIcon.tsx";
 import { BootResumeControls } from "./BootResumeControls.tsx";
 import dynamic from "next/dynamic";
-import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText } from "./ExtSlots.tsx";
+import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText, useChatHooks } from "./ExtSlots.tsx";
 import { FilePanelMoreMenu, RecentList, RecentDropdown, type CloseAction } from "./FilePanelMoreMenu.tsx";
 import { FILE_RECENTS_EVENT, clearRecents, fetchRecents, forgetRecent, recordRecent } from "@/lib/file-recents-client";
 import type { RecentEntry, RecentKind } from "@/lib/file-recents-shared";
@@ -189,8 +189,14 @@ import {
   publishParkedNewSessionDraft,
   publishRestoredNewSessionDraft,
   setNewSessionDraftDelegates,
+  writeNewSessionDraft,
   type NewSessionDraftChoices,
 } from "@/lib/new-session-draft";
+import { runComposerGate, runComposerSubmit } from "@/lib/composer/bus";
+import { applyChatHooksToText } from "@/lib/composer/chat-hooks";
+import { buildNewSessionRequest } from "@/lib/new-session-request";
+import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
+import { isToolPreset } from "@/lib/tool-presets";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { buildAtMentionsText, buildAtMentionText, buildFileLineMentionText } from "@/lib/file-fuzzy";
@@ -679,6 +685,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     newSessionChoicesRef.current = choices;
     setCarriedNewSessionChoices(null);
   }, []);
+  // Fresh-prompt pipeline (the draft pad's background send): the same preparer list and
+  // chat hooks the ChatWindow collects, so the background request matches a normal one.
+  const chatHooks = useChatHooks();
+  const chatHooksRef = useRef(chatHooks);
+  chatHooksRef.current = chatHooks;
+  const newSessionPreparers: NewSessionPreparer[] = useExtSlotItems("newSessionPreparers")
+    .filter((item) => typeof item.meta?.prepare === "function")
+    .map((item) => ({ id: item.id, prepare: item.meta!.prepare as NewSessionPreparer["prepare"] }));
+  const newSessionPreparersRef = useRef(newSessionPreparers);
+  newSessionPreparersRef.current = newSessionPreparers;
+  // A prompt handed to the fresh composer by "Create & switch": consumed once by ChatWindow.
+  const [pendingNewSessionPrompt, setPendingNewSessionPrompt] = useState<{ text: string; images?: Array<{ data: string; mimeType: string }> } | null>(null);
   const [initialCwdStatus, setInitialCwdStatus] = useState<"idle" | "validating" | "ready" | "error">(
     () => initialNavigation.requestedCwd ? "validating" : "idle",
   );
@@ -2175,6 +2193,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
     // A sidebar pick still waiting for its view yields to this one (上游 v0.21.0 融合)。
     noteSessionNavigation();
+    // Leaving a fresh composer drops a not-yet-consumed "create & switch" prompt: the draft
+    // itself is parked below, so nothing is lost and it must not fire on a later visit.
+    setPendingNewSessionPrompt(null);
     if (!isRestore) {
       userPickedSessionRef.current = true;
       // Armed BEFORE the sidebar cwd-sync effect can fire (same tick as the pick).
@@ -3832,6 +3853,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const newSessionDraftKey = selectedSession === null && effectiveNewSessionCwd
     ? `new:${newSessionDraftId}:${effectiveNewSessionCwd}`
     : null;
+  // A "Create & switch" prompt rides the fresh composer once (see the send delegate).
+  const freshSessionPrompt = selectedSession === null && newSessionCwd ? pendingNewSessionPrompt : null;
   useLayoutEffect(() => {
     activeNewSessionDraftKeyRef.current = newSessionDraftKey;
   }, [newSessionDraftKey]);
@@ -3873,18 +3896,90 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   //    fresh-composer draft as one object (text/images/choices), editable from another
   //    surface while the user reads an old session. Slot I/O stays in lib/new-session-draft;
   //    this only supplies the page-level actions.
-  const newSessionDraftSvcRef = useRef({ openFullPage: () => {} });
+  const newSessionDraftSvcRef = useRef<{
+    openFullPage: () => void;
+    sendAndSwitch: () => void;
+    sendInBackground: () => Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+  }>({
+    openFullPage: () => {},
+    sendAndSwitch: () => {},
+    sendInBackground: async () => ({ ok: false, error: "unsupported" }),
+  });
+  const tempNewSessionId = () => typeof crypto.randomUUID === "function" ? crypto.randomUUID() : fallbackRandomId();
   newSessionDraftSvcRef.current.openFullPage = () => {
     const draft = getNewSessionDraft();
     if (!draft) return;
-    const tempId = typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : fallbackRandomId();
-    handleNewSession(tempId, draft.cwd);
+    handleNewSession(tempNewSessionId(), draft.cwd);
+  };
+  // "Create & switch": run the composer's pre-send chain here (the fresh page's auto-submit
+  // starts at useAgentSession.handleSend, so ChatInput's gate/hooks would otherwise be
+  // skipped), write the final text back to the draft, then open the page and let its
+  // initialPrompt submit it. The box and the prompt hold the same text, so a failed send
+  // restores without duplicating.
+  newSessionDraftSvcRef.current.sendAndSwitch = () => {
+    const draft = getNewSessionDraft();
+    if (!draft) return;
+    void (async () => {
+      const gate = await runComposerGate(draft.text, draft.images.length);
+      if (gate.cancel) return;
+      const submitted = runComposerSubmit(gate.text, draft.images.length);
+      const finalText = applyChatHooksToText(chatHooksRef.current, submitted);
+      if (!finalText.trim() && draft.images.length === 0) return;
+      writeNewSessionDraft({ text: finalText, images: draft.images });
+      setPendingNewSessionPrompt({ text: finalText, ...(draft.images.length ? { images: draft.images } : {}) });
+      handleNewSession(tempNewSessionId(), draft.cwd);
+    })();
+  };
+  // "Create & stay": no ChatWindow; AppShell runs the same preparer pipeline, the same
+  // composer pre-send chain and the same request builder as the fresh composer, then one
+  // POST that creates and prompts. A slash/bang draft belongs to the real composer.
+  newSessionDraftSvcRef.current.sendInBackground = async () => {
+    const draft = getNewSessionDraft();
+    if (!draft) return { ok: false, error: "empty draft" };
+    if (/^\s*[/!]/.test(draft.text)) return { ok: false, error: "command draft: use the full page" };
+    try {
+      const prepared = await runNewSessionPreparers(newSessionPreparersRef.current, draft.cwd);
+      const gate = await runComposerGate(draft.text, draft.images.length);
+      if (gate.cancel) return { ok: false, error: "cancelled" };
+      const submitted = runComposerSubmit(gate.text, draft.images.length);
+      const finalText = applyChatHooksToText(chatHooksRef.current, submitted);
+      const images = draft.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
+      let detach = true;
+      try { detach = localStorage.getItem("pi-web:new-session-detach") !== "0"; } catch { /* storage disabled */ }
+      const response = await fetch(apiUrl("/api/agent/new"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "prompt",
+          message: finalText,
+          ...(images.length ? { images } : {}),
+          ...buildNewSessionRequest({
+            cwd: prepared.cwd,
+            request: prepared.request,
+            toolPreset: isToolPreset(draft.toolPreset) ? draft.toolPreset : "configured",
+            backend: draft.backend,
+            detach,
+            model: draft.choices?.model ?? null,
+            thinkingLevel: draft.choices?.thinkingLevel ?? null,
+          }),
+        }),
+      });
+      const data = await response.json().catch(() => null) as { sessionId?: string; error?: string } | null;
+      if (!response.ok) return { ok: false, error: data?.error ?? `HTTP ${response.status}` };
+      setRefreshKey((key) => key + 1);
+      // Keep the pad open and empty (user decision: send again right away); the sent
+      // row with its session link lives in the extension.
+      writeNewSessionDraft({ text: "", images: [] });
+      return { ok: true, sessionId: data?.sessionId };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   };
   useEffect(() => {
     setNewSessionDraftDelegates({
       openFullPage: () => newSessionDraftSvcRef.current.openFullPage(),
+      sendAndSwitch: () => newSessionDraftSvcRef.current.sendAndSwitch(),
+      sendInBackground: () => newSessionDraftSvcRef.current.sendInBackground(),
     });
     const dispose = registerExtClientService("pi-web", "pi-web.newSessionDraft", newSessionDraftService);
     return () => {
@@ -6774,13 +6869,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onEditFromHereHandoff={handoffToSession}
               onForkHandoff={handoffToSession}
               onSessionIdCanonicalized={handleSessionIdCanonicalized}
-              onInitialPromptConsumed={() => setPendingQuotePrompt((prev) => (prev && prev.sessionId === selectedSession?.id ? null : prev))}
+              onInitialPromptConsumed={() => {
+                if (freshSessionPrompt) setPendingNewSessionPrompt(null);
+                setPendingQuotePrompt((prev) => (prev && prev.sessionId === selectedSession?.id ? null : prev));
+              }}
               onSideSession={handleSideSession}
               mobileMinimapOpen={mobileMinimapOpen}
               onMobileMinimapClose={closeMobileMinimap}
               onAskInNewChat={handleAskInNewChat}
-              initialPrompt={pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.text : undefined}
-              initialPromptImages={pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.images : undefined}
+              initialPrompt={freshSessionPrompt?.text ?? (pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.text : undefined)}
+              initialPromptImages={freshSessionPrompt?.images?.length
+                ? freshSessionPrompt.images.map((image) => ({ ...image, previewUrl: `data:${image.mimeType};base64,${image.data}` }))
+                : (pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.images : undefined)}
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
               onToolbarFeed={handleToolbarFeed}

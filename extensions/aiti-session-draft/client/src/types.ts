@@ -37,8 +37,8 @@ export interface HostDraftService {
   subscribe(cb: (snapshot: DraftSnapshot | null) => void): () => void;
   openFullPage(): void;
   sendAndSwitch(): void;
-  sendInBackground(): void;
-  capabilities(): { openFullPage: boolean; send: boolean };
+  sendInBackground(): Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+  capabilities(): { openFullPage: boolean; sendAndSwitch: boolean; sendInBackground: boolean };
 }
 
 /** This extension's own service, consumed by e.g. aiti-msg-smart. */

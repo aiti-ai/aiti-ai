@@ -48,13 +48,16 @@ function removeImage(index: number): void {
 export function DraftPad({ compact = false }: { compact?: boolean }) {
   const snapshot = useHostDraft();
   const service = hostDraft();
-  const caps = service?.capabilities?.() ?? { openFullPage: false, send: false };
+  const caps = service?.capabilities?.() ?? { openFullPage: false, sendAndSwitch: false, sendInBackground: false };
   const [dragOver, setDragOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<{ ok: boolean; sessionId?: string; error?: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const text = snapshot?.text ?? "";
   const images = snapshot?.images ?? [];
   const target = snapshot?.cwd ?? "";
+  const commandLike = /^\s*[/!]/.test(text);
   const model = snapshot?.choices?.model;
   const optionText = [
     model ? `${model.provider}/${model.modelId}` : null,
@@ -177,13 +180,42 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         <span style={{ fontSize: 10.5, color: "var(--text-muted, #888)", marginRight: "auto", whiteSpace: "nowrap" }}>
           {t("pad.count", { images: images.length, chars: text.length })}
         </span>
+        {sent?.ok && !text.trim() && images.length === 0 ? (
+          <span aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--ok, #10b981)" }}>
+            ✓ {t("pad.sent")}
+            {sent.sessionId ? (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id: sent.sessionId } }))}
+                style={{ ...btn(false), padding: "1px 6px" }}
+              >
+                {t("pad.openSent")}
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+        {sent && !sent.ok && sent.error ? (
+          <span role="alert" title={sent.error} style={{ fontSize: 10.5, color: "var(--danger, #d9534f)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {sent.error}
+          </span>
+        ) : null}
         <button type="button" style={btn(!caps.openFullPage)} disabled={!caps.openFullPage} onClick={() => service?.openFullPage()}>
           {t("pad.fullPage")}
         </button>
-        <button type="button" style={btn(!caps.send)} disabled={!caps.send} onClick={() => service?.sendInBackground()}>
-          {t("pad.sendStay")}
+        <button
+          type="button"
+          style={btn(!caps.sendInBackground || busy || commandLike)}
+          disabled={!caps.sendInBackground || busy || commandLike}
+          title={commandLike ? t("pad.commandOnly") : undefined}
+          onClick={async () => {
+            if (!service) return;
+            setBusy(true);
+            try { setSent(await service.sendInBackground()); } finally { setBusy(false); }
+          }}
+        >
+          {busy ? "…" : t("pad.sendStay")}
         </button>
-        <button type="button" style={btn(!caps.send)} disabled={!caps.send} onClick={() => service?.sendAndSwitch()}>
+        <button type="button" style={btn(!caps.sendAndSwitch || busy)} disabled={!caps.sendAndSwitch || busy} onClick={() => service?.sendAndSwitch()}>
           {t("pad.sendSwitch")}
         </button>
       </div>

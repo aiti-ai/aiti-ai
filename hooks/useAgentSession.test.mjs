@@ -17,6 +17,7 @@ const messageViewSource = await jitiSource(new URL("../components/MessageView.ts
 const appShellSource = await jitiSource(new URL("../components/AppShell.tsx", import.meta.url));
 const toolbarFeedSource = await jitiSource(new URL("../lib/chat-toolbar-feed.ts", import.meta.url));
 const chatLazyLoadSource = await jitiSource(new URL("../lib/chat-lazy-load.ts", import.meta.url));
+const requestBuilderSource = await jitiSource(new URL("../lib/new-session-request.ts", import.meta.url));
 
 test("keeps the session event stream open through the idle grace window", () => {
   const finishSource = source.slice(
@@ -215,7 +216,10 @@ test("sessions the user never overrode follow pi's configured defaultTools (#700
   );
 
   // A new session must omit toolNames entirely rather than pin pi-web's own preset.
-  assert.match(ensureSource, /\.\.\.\(toolNames !== undefined \? \{ toolNames \} : \{\}\),/);
+  // The field assembly lives in the shared request builder (the background send uses it too).
+  assert.match(ensureSource, /const request = buildNewSessionRequest\(\{/);
+  assert.match(ensureSource, /body: JSON\.stringify\(\{ type: "ensure_session", \.\.\.request \}\)/);
+  assert.match(requestBuilderSource, /\.\.\.\(toolNames !== undefined \? \{ toolNames \} : \{\}\)/);
   assert.doesNotMatch(ensureSource, /^ +toolNames,$/m);
   assert.match(ensureSource, /sessionToolsPinnedRef\.current = toolNames !== undefined/);
 

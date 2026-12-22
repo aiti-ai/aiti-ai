@@ -21,6 +21,7 @@ const draftStore = {
  *  unit tests in lib/new-session-draft.test.mjs). */
 function installDraftHelpers(context) {
   context.newSessionChoicesRef = context.newSessionChoicesRef ?? { current: null };
+  context.setPendingNewSessionPrompt = context.setPendingNewSessionPrompt ?? (() => {});
   context.parkNewSessionDraft = (previousKey, cwd) => {
     if (!previousKey) return;
     context.apiRekeyDraft(previousKey, `parked-new:${cwd}`);
