@@ -25,13 +25,22 @@ function OpenButton() {
         const cwd = extSvc<{ getCwd?: () => string | null }>("pi-web.newSession")?.getCwd?.() ?? null;
         openPadFor(cwd);
       }}
+      onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-hover, #262626)"; e.currentTarget.style.color = "var(--text, #ddd)"; }}
+      onMouseLeave={(e: any) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted, #777)"; }}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
-        minWidth: 26, height: 26, padding: "0 6px", background: "none", border: "none",
-        color: "var(--text-muted, #777)", cursor: "pointer", fontSize: 13, borderRadius: 5,
+        width: 28, height: 28, padding: 0, flexShrink: 0, background: "none", border: "none",
+        color: "var(--text-muted, #777)", cursor: "pointer", borderRadius: 9,
+        transition: "background 0.12s, color 0.12s",
       }}
     >
-      ✎
+      {/* Same 15px stroke-icon family as the other composer-row buttons: the old
+          unicode ✎ rendered in a symbol font (thin serif on Windows) and broke the
+          row's visual rhythm. */}
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
     </button>
   );
 }

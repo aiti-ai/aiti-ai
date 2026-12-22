@@ -117,10 +117,15 @@ function makeTr() {
 const FALLBACK_URGENCY = { level: "calm", color: "var(--text-muted)", bg: "none", border: "var(--border)" };
 
 // ── ring glyph (track at 25% opacity + progress arc, rotated so 0% starts at 12 o'clock) ──
+// Stroke tracks the host icon family: composer-row icons are lucide-style 24-unit
+// glyphs drawn at 15px (2 units → 1.25px effective), so the ring matches that weight
+// instead of reading heavier than its neighbours.
 const RING_STROKE = 2;
+const ringStrokeFor = (size) => (size * RING_STROKE) / 24;
 
 function RingGlyph({ percent, color, size }) {
-  const radius = ringRadius(size, RING_STROKE);
+  const stroke = ringStrokeFor(size);
+  const radius = ringRadius(size, stroke);
   const circumference = ringCircumference(radius);
   const center = size / 2;
   const hasArc = typeof percent === "number" && Number.isFinite(percent) && percent > 0;
@@ -133,11 +138,11 @@ function RingGlyph({ percent, color, size }) {
   },
     h("circle", {
       cx: center, cy: center, r: radius,
-      fill: "none", stroke: "currentColor", strokeWidth: RING_STROKE, opacity: 0.25,
+      fill: "none", stroke: "currentColor", strokeWidth: stroke, opacity: 0.25,
     }),
     hasArc ? h("circle", {
       cx: center, cy: center, r: radius,
-      fill: "none", stroke: color, strokeWidth: RING_STROKE,
+      fill: "none", stroke: color, strokeWidth: stroke,
       strokeLinecap: "round",
       strokeDasharray: circumference,
       strokeDashoffset: ringDashOffset(percent, radius),
@@ -278,7 +283,7 @@ function MeterBar(props) {
       touchAction: "manipulation",
     },
   },
-    h(RingGlyph, { percent, color: urg.color, size: isMobile ? 14 : 16 }),
+    h(RingGlyph, { percent, color: urg.color, size: isMobile ? 14 : 15 }),
     showLabel ? h("span", { style: { whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" } }, ringPercentLabel(percent)) : null,
     h(MeterTooltip, { pos: tipPos, context, compact, clickable, tr }),
   );
