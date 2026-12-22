@@ -228,6 +228,9 @@ function cleanCell(html: string): string {
   return decodeEntities(s)
     .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
     .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+    // A table cell is plain text: no markup may survive, so drop every
+    // remaining "<" outright rather than trusting multi-character strips.
+    .replace(/</g, "")
     .replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
@@ -775,6 +778,7 @@ function cellPlainText(text: string): string {
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<[^>]+>/g, "")
     .replace(/<[^>]*$/, "")
+    .replace(/</g, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/`/g, "")
