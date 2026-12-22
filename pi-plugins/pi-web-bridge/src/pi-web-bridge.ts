@@ -468,14 +468,6 @@ export async function answerUiCommand(
   }
 }
 
-/** Linear trailing-slash trim: a `\/+$` regex pass is quadratic-in-theory on
- *  adversarial input, so do it with charCodeAt instead. */
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47 /* "/" */) end--;
-  return value.slice(0, end);
-}
-
 /**
  * One-shot reachability probe for candidate pi-web base URLs: GET <base>/api/ping with a
  * hard timeout, all candidates in parallel, first one that answers wins. No timers, no
@@ -490,7 +482,7 @@ export async function probePiWeb(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 2000;
   const checked = [...new Set(
-    candidates.map((c) => stripTrailingSlashes(c.trim())).filter(Boolean),
+    candidates.map((c) => c.trim().replace(/\/+$/, "")).filter(Boolean),
   )];
   if (checked.length === 0) return { checked };
   const results = await Promise.allSettled(checked.map(async (base) => {
@@ -513,7 +505,7 @@ export async function probePiWeb(
  */
 export function reconcileAddressWithProbe(address: string, probe: { reachable?: string; checked: string[] }): string {
   if (!probe.reachable) return address;
-  const trimmed = stripTrailingSlashes(address.trim());
+  const trimmed = address.trim().replace(/\/+$/, "");
   if (!trimmed || !probe.checked.includes(trimmed)) return address;
   return probe.reachable;
 }
