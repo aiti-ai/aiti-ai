@@ -48,6 +48,7 @@ try {
   let l2Visualizer: HTMLCanvasElement | null = null;
   let l2CandRow: HTMLDivElement | null = null;   // 合并面板的文本行（波形 + 文本同窗）
   let l2Mode: "hold" | "toggle" = "toggle";      // 触发模式：触摸=hold（上滑取消）/ 鼠标=toggle（再点结束/Esc）
+  let l2TargetTa: HTMLTextAreaElement | null = null; // the box this recording belongs to (pinned at start)
   let l2StartAt = 0;                             // 面板计时起点
   let l2PanelTimer: ReturnType<typeof setInterval> | null = null;
   let l2PanelKind: "server" | "webapi" = "server";   // 当前面板由哪条通道打开（决定引擎 chip 文案）
@@ -172,12 +173,32 @@ try {
   };
   // 提交文本到输入框（幂等，只有一次）：录入结束补句末标点（中文 。/ 其他语言 .，已带句末标点不重复）；
   // 且不自动换行——在光标处插入（有选区则替换选区），插入完光标落到新文本后面，由用户自己控制分段。
+  /** The textarea the voice text belongs to: the focused composer surface first (the
+   *  draft pad is a second surface), then the visible affix's surface, then the main
+   *  composer. A bare querySelector would always pick the first textarea in the DOM. */
+  function voiceTargetTa(): HTMLTextAreaElement | null {
+    try {
+      const active = document.activeElement;
+      if (active && active.tagName === "TEXTAREA" && active.hasAttribute("data-chat-input")) return active;
+      const surface = active && active.closest ? active.closest("[data-composer-surface]") : null;
+      const inSurface = surface ? surface.querySelector("textarea[data-chat-input]") : null;
+      if (inSurface) return inSurface;
+    } catch (e) {}
+    try {
+      const affix = [...document.querySelectorAll("[data-composer-affix]")].find((el) => el.offsetParent !== null);
+      const surface = affix && affix.closest ? affix.closest("[data-composer-surface]") : null;
+      const inSurface = surface ? surface.querySelector("textarea[data-chat-input]") : null;
+      if (inSurface) return inSurface;
+    } catch (e) {}
+    return document.querySelector("textarea[data-chat-input]");
+  }
+
   const l2Commit = (text: string, multi = false) => {
     if (l2Committed && !multi) return;   // 一次性模式：防双写；分句模式（multi）允许多次接续
     const t = String(text || "").trim();
     if (!t) return;
     if (!multi) l2Committed = true;
-    const ta = document.querySelector("textarea[data-chat-input]");
+    const ta = l2TargetTa ?? voiceTargetTa();
     if (!ta) return;
     let out = t;
     // 分句模式：中间句也补句末标点（每句独立成句）；一次性模式同现有
@@ -891,6 +912,9 @@ try {
 
   const l2StartRecord = async (opts?: { mode?: "hold" | "toggle" }) => {
     if (l2Recording || l2Starting) return;
+    // Pin the destination now: focus can move while the mic records, but the text
+    // belongs to the composer the user started from.
+    l2TargetTa = voiceTargetTa();
     l2Mode = opts?.mode === "hold" ? "hold" : "toggle";
     l2Canceled = false;   // 新轮复位：取消标记不得污染本轮（互斥检查误判放弃 + 广播带 canceled）
     // webapi first (asr.webapi, default off; panel probe gates enabling): try built-in recognition
@@ -899,7 +923,7 @@ try {
     if ((AC.feats as any).asrWebapi === true && SR && !webapiUnavailable()) {
       l2Starting = true;   // 仅 webapi 异步窗口需要该互斥门闩；server 直调有自己的互斥
       const gen = ++l2Gen;
-      const ta = document.querySelector("textarea[data-chat-input]");
+      const ta = voiceTargetTa();
       if (!ta) { l2Starting = false; return; }
       l2StartWebApi(gen, () => {
         if (gen !== l2Gen) return;
@@ -961,7 +985,7 @@ try {
     const gen = l2Gen;
     // 自愈探测：异步不阻塞录音——服务未运行则服务端自动拉起，面板提示本次走兑底
     try { void l2EnsureAsr(gen); } catch {}
-    const ta = document.querySelector("textarea[data-chat-input]");
+    const ta = voiceTargetTa();
     if (!ta) { l2Starting = false; return; }
     let stream: MediaStream | null = null;
     try {
