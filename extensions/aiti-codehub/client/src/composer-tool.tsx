@@ -167,7 +167,7 @@ export function ComposerRuleButton(props: { sessionId?: string | null; cwd?: str
         onMouseLeave={(e: any) => { if (!open) e.currentTarget.style.background = "none"; }}
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
-          width: props.isMobile ? 36 : 28, height: props.isMobile ? 36 : 28, padding: 0,
+          width: props.isMobile ? 36 : 24, height: props.isMobile ? 36 : 28, padding: 0,
           background: open ? "var(--bg-hover)" : "none", border: "none", borderRadius: 9,
           color: count > 0 ? "var(--accent)" : "var(--text-muted)", cursor: "pointer",
           fontFamily: "var(--font-mono)", fontSize: 14, fontWeight: 600, lineHeight: 1, flexShrink: 0,

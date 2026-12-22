@@ -1769,10 +1769,10 @@ export class ExtItemBoundary extends Component<
 }
 
 /** Declarative composer-row entry (manifest ui.composerTools[] static declaration of a lazy
- *  extension: meta.icon + meta.onClick, no render): the host draws the 32×32 icon button and
+ *  extension: meta.icon + meta.onClick, no render): the host draws the 24×28 icon button and
  *  the click goes through the static forwarder (materialize → the registered item's
  *  meta.onClick), so a lazy extension can occupy the row before its bundle loads. Looks
- *  identical to the registered composerTools buttons (hover tint / radius 9 / 32px). */
+ *  identical to the registered composerTools buttons (hover tint / radius 9 / 24×28). */
 function ExtComposerIconButton({ item }: { item: ExtUiItemRegistered }) {
   const [hover, setHover] = useState(false);
   const icon = item.meta?.icon;
@@ -1790,7 +1790,7 @@ function ExtComposerIconButton({ item }: { item: ExtUiItemRegistered }) {
       onMouseLeave={() => setHover(false)}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: 28, height: 28, padding: 0, flexShrink: 0,
+        width: 24, height: 28, padding: 0, flexShrink: 0,
         background: hover && !pending ? "var(--bg-hover)" : "none",
         border: "none", borderRadius: 9,
         color: "var(--text-muted)",

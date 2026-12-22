@@ -42,7 +42,7 @@ export function createRunningEntry(kit, store) {
       "aria-label": t("cmd.app.entry.title"),
       style: {
         position: "relative", display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-        width: 28, height: 28, padding: 0, background: hover ? "var(--bg-hover)" : "none",
+        width: 24, height: 28, padding: 0, background: hover ? "var(--bg-hover)" : "none",
         border: "none", borderRadius: 9, cursor: "pointer",
         color: active ? "var(--accent)" : "var(--text-muted)",
         transition: "background 0.12s, color 0.12s",

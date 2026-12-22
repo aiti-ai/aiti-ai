@@ -1774,6 +1774,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // see the draftKey effect below), so the box always starts empty.
   // The controls row under the composer: a finger's 44px on a phone.
   const controlSize = isMobile ? 44 : 28;
+  // Icon-only row buttons use a tighter desktop cell (24px) so the 15px glyphs sit
+  // closer together; labeled chips keep controlSize. Mobile keeps the 44px touch size.
+  const iconControlSize = isMobile ? 44 : 24;
   const stackedComposer = stacksComposerLayout(compact, isMobile, isStreaming);
   const enterSendMode = useEnterSendMode();
   const [value, setValue] = useState("");
@@ -6382,7 +6385,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               title={t("chat.attachFile")}
               style={{
                 flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                width: controlSize, height: controlSize, padding: 0,
+                width: iconControlSize, height: controlSize, padding: 0,
                 background: "none", border: "none",
                 borderRadius: 9,
                 color: attachedFiles.length ? "var(--accent)" : "var(--text-muted)",
@@ -6408,7 +6411,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               title={t("chat.attachFiles")}
               style={{
                 flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
-                width: controlSize, height: controlSize, padding: 0,
+                width: iconControlSize, height: controlSize, padding: 0,
                 background: "none", border: "none",
                 borderRadius: 9,
                 color: attachedImages.length ? "var(--accent)" : "var(--text-muted)",
@@ -6787,7 +6790,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                  aria-label={soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                  width: controlSize,
+                  width: iconControlSize,
                   height: controlSize,
                   padding: 0,
                   background: "none",

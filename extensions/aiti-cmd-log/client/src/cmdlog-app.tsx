@@ -1986,7 +1986,7 @@ export function ComposerEntry() {
       onClick={toggleDock}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 28, height: 28, padding: 0, borderRadius: 9, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : hover ? "var(--bg-hover)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : hover ? "var(--text)" : "var(--text-muted, inherit)", transition: "background 0.12s, color 0.12s" }}
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 24, height: 28, padding: 0, borderRadius: 9, cursor: "pointer", border: "1px solid " + (active ? "var(--accent, #4c8dd8)" : "transparent"), background: active ? "color-mix(in srgb, var(--accent, #4c8dd8) 14%, transparent)" : hover ? "var(--bg-hover)" : "transparent", color: active ? "var(--accent, #4c8dd8)" : hover ? "var(--text)" : "var(--text-muted, inherit)", transition: "background 0.12s, color 0.12s" }}
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="4" width="18" height="16" rx="2" />

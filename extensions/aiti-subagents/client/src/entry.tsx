@@ -584,7 +584,7 @@ function LaunchSubagentButton(props: { sessionId?: string | null; currentSession
       onMouseLeave={(e) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted)"; }}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: props.isMobile ? 36 : 28, height: props.isMobile ? 36 : 28,
+        width: props.isMobile ? 36 : 24, height: props.isMobile ? 36 : 28,
         background: "none", border: "none", borderRadius: 9,
         color: "var(--text-muted)", cursor: "pointer", padding: 0,
         transition: "background 0.12s, color 0.12s",

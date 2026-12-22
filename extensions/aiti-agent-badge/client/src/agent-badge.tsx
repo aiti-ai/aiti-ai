@@ -73,7 +73,7 @@ export function AgentBadge(props: { sessionId?: string | null; isMobile?: boolea
           display: "inline-flex",
           alignItems: "center",
           justifyContent: "center",
-          width: 28,
+          width: 24,
           height: 28,
           padding: 0,
           background: hover || open ? "var(--bg-hover, #262626)" : "none",

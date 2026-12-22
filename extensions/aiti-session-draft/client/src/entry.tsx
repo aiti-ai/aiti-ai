@@ -29,7 +29,7 @@ function OpenButton() {
       onMouseLeave={(e: any) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted, #777)"; }}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
-        width: 28, height: 28, padding: 0, flexShrink: 0, background: "none", border: "none",
+        width: 24, height: 28, padding: 0, flexShrink: 0, background: "none", border: "none",
         color: "var(--text-muted, #777)", cursor: "pointer", borderRadius: 9,
         transition: "background 0.12s, color 0.12s",
       }}

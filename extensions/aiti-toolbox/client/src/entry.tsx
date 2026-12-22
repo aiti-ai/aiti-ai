@@ -79,7 +79,7 @@ function ToolboxButton(props: {
       onClick={() => openToolbox(snapshot)}
       style={{
         display: "inline-flex", alignItems: "center", justifyContent: "center",
-        width: props.isMobile ? 36 : 28,
+        width: props.isMobile ? 36 : 24,
         height: props.isMobile ? 36 : 28,
         padding: 0,
         background: hover || state.open ? "var(--bg-hover, #262626)" : "none",

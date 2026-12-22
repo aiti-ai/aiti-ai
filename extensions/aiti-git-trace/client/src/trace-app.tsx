@@ -210,7 +210,7 @@ export function TimelineComposerButton(props?: any) { bindSession(props);
       onClick={() => openPanel("timeline", { sessionId: sid })}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-        width: 28, height: 28, padding: 0,
+        width: 24, height: 28, padding: 0,
         background: "none", border: "none", borderRadius: 9,
         color: "var(--text-muted)", cursor: "pointer",
         transition: "background 0.12s, color 0.12s",

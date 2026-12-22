@@ -1457,7 +1457,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       <span style={{ position: "relative", display: "inline-flex" }}>
         <button type="button" disabled data-session-display-pending="1"
           aria-label={t("会话显示环境")} title={t("会话显示环境")}
-          style={{ width: 28, height: 28, border: "none", background: "none", color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: 0.5 }}>
+          style={{ width: 24, height: 28, border: "none", background: "none", color: C.muted, cursor: "default", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: 0.5 }}>
           <Ic size={15} paths={ICONS.monitor} />
         </button>
       </span>
@@ -1475,7 +1475,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label + pendingHint}
         onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover, rgba(128,128,128,0.12))"; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
-        style={{ width: 28, height: 28, border: "none", background: "none", borderRadius: 9, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0, transition: "background 0.12s" }}>
+        style={{ width: 24, height: 28, border: "none", background: "none", borderRadius: 9, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0, transition: "background 0.12s" }}>
         <Ic size={15} paths={ICONS.monitor} />
       </button>
       {open ? (
