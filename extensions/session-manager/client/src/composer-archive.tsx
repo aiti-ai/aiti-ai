@@ -106,9 +106,10 @@ export function ComposerArchiveButton(props: SlotProps) {
       setBusy(true);
       try {
         const r = await cancelPending(bare);
-        if (r === "ok") showToast(t("sm.pendingCancelledUser"), { tone: "info" });
-        else if (r === "error") showToast(t("sm.archiveFailed"), { tone: "error" });
-        // "gone": archived/cancelled elsewhere → the store already dropped it, stay quiet.
+        // "ok": the button flipping out of its pending state is the feedback — no toast
+        // (the server event stays silent client-side too). "gone": already settled
+        // elsewhere → the store already dropped it, stay quiet. Only a failure talks.
+        if (r === "error") showToast(t("sm.archiveFailed"), { tone: "error" });
       } finally { setBusy(false); }
       return;
     }

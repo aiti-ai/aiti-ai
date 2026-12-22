@@ -2,12 +2,14 @@
  * Pending-archive client state (composer toolbar archive button).
  *
  * Page-level module state: every open tab renders the button from the same snapshot.
- * Data flow is event driven — one GET on first watch (with `since` to replay notifications
- * that landed while no page was open), then the `sm:pending-archive` bus topic only.
+ * Data flow is event driven — one GET on first watch (with `since` for a silent state sync),
+ * then the `sm:pending-archive` bus topic only.
  *
- * Notification replay: the server keeps a small event ring (archived / cancelled). The client
- * remembers the last seen `seq` in localStorage, so a user who armed a pending archive and
- * closed the page still sees "session archived" the next time the app opens.
+ * Toasts are live-only: they fire for events that arrive on the bus while the page is open
+ * (archive success / system cancels such as failed or aborted runs). The initial snapshot
+ * never toasts — what happened while the page was closed is state, not a notification — and
+ * user-initiated cancels stay silent everywhere (the clicking tab has its button-state
+ * feedback). The localStorage `seq` bookmark only guards against a duplicated bus delivery.
  */
 import { apiUrl, getExtService, t, useEffect, useState } from "./host-shim";
 import { showToast, type ToastTone } from "./toast";
@@ -15,8 +17,6 @@ import { refreshListChannels } from "./store";
 
 const API = "/api/extensions/session-manager/pending-archive";
 const SEEN_KEY = "sm.pending-archive.seen-seq";
-/** Replay window for events that landed while the page was closed. */
-const REPLAY_MAX_AGE_MS = 24 * 3600_000;
 
 export interface PendingRow {
   sessionId: string;
@@ -128,19 +128,17 @@ export function resetViewIfArchived(sessionId: string, cwd?: string): void {
   } catch { /* old host without the ui callbacks: the list refresh below is the fallback */ }
 }
 
-/** Cancel-reason → i18n toast (shared by live events and the arm response):
- *  the status line carries the reason, the session name drops to its own line.
- *  A user/expired cancel is a plain notice; the rest mean the archive did not
- *  happen and deserve the alert icon. */
+/** Cancel-reason → i18n toast: the status line carries the reason, the session name drops
+ *  to its own line. An expired cancel is a plain notice; the rest mean the archive did not
+ *  happen and deserve the alert icon. User cancels never reach this (filtered upstream). */
 export function toastCancelReason(reason: string | undefined, title: string): void {
   const key = reason === "failed" ? "sm.pendingCancelFailed"
     : reason === "aborted" ? "sm.pendingCancelAborted"
     : reason === "expired" ? "sm.pendingCancelExpired"
     : reason === "archive-failed" ? "sm.pendingCancelArchiveFailed"
     : reason === "unindexed" ? "sm.pendingCancelUnindexed"
-    : reason === "user" ? "sm.pendingCancelledUser"
     : "sm.pendingCancelInterrupted";
-  showToast(t(key), { detail: title, tone: reason === "user" || reason === "expired" ? "info" : "error" });
+  showToast(t(key), { detail: title, tone: reason === "expired" ? "info" : "error" });
 }
 
 function toastForEvent(event: PendingEvent): void {
@@ -158,13 +156,22 @@ function toastForEvent(event: PendingEvent): void {
   toastCancelReason(event.reason, title);
 }
 
+/** Live events worth a toast: an archive success or a system cancel (failed / aborted / …)
+ *  tells the user something they did not cause. A user cancel is silent — the clicking tab
+ *  already has the button-state feedback, and other tabs learn nothing actionable from it. */
+function toastworthy(event: PendingEvent): boolean {
+  return event.kind === "archived" || (event.kind === "cancelled" && event.reason !== "user");
+}
+
+/** Live bus frame: toast once (the seq bookmark guards against a duplicated delivery).
+ *  Initial loads never toast — they sync `seen` silently (see ensurePendingWatch). */
 function applyEvent(event: PendingEvent | null | undefined, seen: number): number {
   if (!event || typeof event.seq !== "number") return seen;
   if (event.seq <= seen) return seen;
   // Mark seen first: a throwing toast/list-refresh must not replay the same notification on
   // every frame (the event ring is the source of truth, the UI side effects are best effort).
   markSeen(event.seq);
-  if (event.at && Date.now() - event.at <= REPLAY_MAX_AGE_MS) {
+  if (toastworthy(event)) {
     try { toastForEvent(event); } catch { /* best effort */ }
   }
   return event.seq;
@@ -207,7 +214,11 @@ export function ensurePendingWatch(): void {
       if (!data) return;
       state.loaded = true;
       setItems(data.items ?? [], data.seq);
-      for (const event of data.events ?? []) seen = applyEvent(event, seen);
+      // Snapshot sync is silent: toasts fire only for events arriving live on the bus while
+      // the page is open — never as a replay of what happened while it was closed.
+      for (const event of data.events ?? []) {
+        if (typeof event?.seq === "number" && event.seq > seen) { seen = event.seq; markSeen(seen); }
+      }
     })
     .catch(() => {
       // Offline / transient host error: allow the next mount to retry (no polling).
