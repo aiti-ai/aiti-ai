@@ -458,7 +458,7 @@ function CliRow(props: { info: HostingInfo }) {
       <button type="button" onClick={check} disabled={busy !== null} style={{ ...miniButtonStyle, cursor: busy ? "default" : "pointer" }}>
         {busy === "check" ? tOr("badge.cli.checking", "Checking…") : tOr("badge.cli.check", "Check")}
       </button>
-      {cli?.behind || (cli?.update?.runnable && cli?.latestVersion) ? (
+      {cli?.behind ? (
         <button
           type="button"
           onClick={update}
