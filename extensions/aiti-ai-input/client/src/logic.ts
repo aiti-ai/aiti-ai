@@ -1521,28 +1521,24 @@ export function initSuggest(apiUrl: (p: string) => string) {
         header.append(title);
         const right = document.createElement("span");
         right.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex-shrink:0;";
-        if (SUG.empty) {
-          // In the empty-prompt list the header carries the on/off switch for the
-          // same feature extman manages (persisted server-side).
-          const opt = document.createElement("button");
-          opt.type = "button";
-          opt.textContent = (AC.feats.quickPrompts ? "☑ " : "☐ ") + t("qp.toggle");
-          opt.title = t("qp.toggleTitle");
-          opt.style.cssText = "border:1px solid var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:999px;padding:1px 8px;font-size:11px;line-height:1.6;cursor:pointer;font-family:inherit;white-space:nowrap;";
-          opt.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); setQuickPromptsEnabled(!AC.feats.quickPrompts); };
-          right.append(opt);
-        }
+        // Every suggest popup carries the same switch (the feature extman manages,
+        // persisted server-side) and a close button.
+        const opt = document.createElement("button");
+        opt.type = "button";
+        opt.textContent = (AC.feats.quickPrompts ? "☑ " : "☐ ") + t("qp.toggle");
+        opt.title = t("qp.toggleTitle");
+        opt.style.cssText = "border:1px solid var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:999px;padding:1px 8px;font-size:11px;line-height:1.6;cursor:pointer;font-family:inherit;white-space:nowrap;";
+        opt.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); setQuickPromptsEnabled(!AC.feats.quickPrompts); };
+        right.append(opt);
         right.append(hint);
-        if (SUG.empty) {
-          const x = document.createElement("button");
-          x.type = "button";
-          x.textContent = "✕";
-          x.title = t("qp.close");
-          x.setAttribute("aria-label", t("qp.close"));
-          x.style.cssText = "border:none;background:transparent;color:inherit;cursor:pointer;font-size:12px;line-height:1;padding:2px 4px;font-family:inherit;";
-          x.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); sugClose(); };
-          right.append(x);
-        }
+        const x = document.createElement("button");
+        x.type = "button";
+        x.textContent = "✕";
+        x.title = t("qp.close");
+        x.setAttribute("aria-label", t("qp.close"));
+        x.style.cssText = "border:none;background:transparent;color:inherit;cursor:pointer;font-size:12px;line-height:1;padding:2px 4px;font-family:inherit;";
+        x.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); sugClose(); };
+        right.append(x);
         header.append(right);
         pop.appendChild(header);
       }
@@ -1668,6 +1664,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     // 高亮跟随（重建后重设 idx 项背景——简化：重建即高亮 idx）
   }
   async function sugTrigger(q, ta, anchorStart, caret, kind) {
+    SUG.title = ""; // a new query owns the header (the empty list sets its own title)
     SUG.q = q; SUG.ta = ta; SUG.anchorStart = anchorStart; SUG.anchorCaret = caret;
     // idx=-1: never preselect a candidate (the choice always belongs to the user) — moved is set
     // only by explicit ↑↓/Tab selection; Enter honors moved only, so a plain Enter = normal send
