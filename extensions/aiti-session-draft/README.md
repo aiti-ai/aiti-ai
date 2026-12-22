@@ -1,25 +1,49 @@
 # @aiti-ai/aiti-session-draft
 
-> Floating, dockable draft pad for the next new session: keep collecting text and screenshots while reading an old session, then send or hand the whole draft to the full new-session page.
+> Floating, dockable draft pad for the next new session: keep collecting text and screenshots while reading an old session, then send in the background or hand the whole draft to the full new-session page.
 
 English · [简体中文](./README.zh-CN.md)
+
+## About aiti
+
+This package is part of the **aiti** ecosystem — a personal AI development workbench powered by [pi](https://pi.dev): **aiti-agent** (a self-hosted web workbench built on the open-source [pi-web](https://github.com/aiti-ai/aiti-ai)) plus debug injection into mainstream dev tools (aiti-devtools) and a rich extension system.
+
+- Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
+- Site: <https://aiti.pw>
+
+Category: Chat enhancements · Tags: `draft` · `new-session` · `composer` · `pad` · `dock`
 
 ## What it does
 
 When a fresh composer has content and you open any old session, the draft is parked instead of disappearing. This extension shows that parked draft as a pad you can keep writing in:
 
-- **Paste or drop screenshots and text** while the old session stays open.
-- **Float, dock right, dock left (DockStack), or minimize** to a corner bar.
-- **Join from other extensions**: the client service `aiti-session-draft` exposes `add / open / getState / subscribe`; `aiti-msg-smart`'s "new session" action routes here when the pad is available.
-- **Send without switching**: the host runs the normal new-session pipeline (preparers, model/tool options, server checks) in the background and clears the draft on success.
-- **Or go home**: every character and image goes back to the real new-session composer where all options are editable.
+- **Paste or drop text and screenshots** while the old session stays open (up to 10 images, 10 MB each).
+- **Float, dock right, dock left (DockStack) or minimize** to a corner bar; reattach after a refresh.
+- **Create & stay** (`Ctrl/Cmd+Enter`): the host runs the normal new-session pipeline (preparers, composer gate and hooks, model/tool options, server checks) in the background and clears the draft on success; the pad stays open and empty for the next one.
+- **Create & switch** (`Ctrl/Cmd+Shift+Enter`): open the real new-session page and auto-submit the draft there, so the reply is immediately visible.
+- **Home**: hand every character and image back to the fresh composer, where every option is editable.
+- **Selected content**: sending a selection to "New session" (aiti-msg-smart) also lands in this pad.
+- **Options line**: the model / reasoning / permission / agent / tools that will apply, inherited from the chat on screen when the parked draft has none.
 
-The draft itself is not a copy: it is the host's parked new-session slot (`parked-new:<cwd>`), so crash recovery, the next fresh composer and this pad all read and write the same object.
+The draft is not a copy: it is the host's parked new-session slot (`parked-new:<cwd>`), so crash recovery, the next fresh composer and this pad all read and write the same object.
+
+## Contracts
+
+- Host client service `pi-web.newSessionDraft`: `get / write / add / openAt / clear / subscribe / openFullPage / sendAndSwitch / sendInBackground / getOptions / subscribeOptions / capabilities`.
+- Extension client service `aiti-session-draft.pad`: `add / open / openFor / getState / subscribe` — other extensions (e.g. aiti-msg-smart's "new session" action) route their collected content here.
+- Composer surface marker `data-composer-surface="aiti-session-draft"`: aiti-ai-input anchors its suggestion bar and ghost text to the focused pad input.
+- Pure client extension: no server hook; sending goes through host services, never around preparers or checks.
 
 ## Requirements
 
 - pi-web with the `pi-web.newSessionDraft` client service (this repository's host).
 - Optional enhancers: `aiti-float` (drag/resize/dock), `aiti-draft-keeper` (draft slots), `session-manager` (sidebar DockStack), `aiti-ai-input` (inline suggestions).
+
+## Install
+
+Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app extension manager (ExtMan / App Center).
+
+Manual install: place this package at `~/.pi/web/extensions/aiti-session-draft/` and reload pi-web.
 
 ## Development
 
@@ -27,6 +51,12 @@ The draft itself is not a copy: it is the host's parked new-session slot (`parke
 npm run build:client   # vite build -> dist/aiti-session-draft.mjs
 node tools/deploy.mjs --dev
 ```
+
+## Documentation
+
+- Documentation (English): <https://aiti.pw/en/extensions/aiti-session-draft.html>
+- 文档（中文）: <https://aiti.pw/extensions/aiti-session-draft.html>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 
