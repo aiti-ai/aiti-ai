@@ -115,7 +115,9 @@
     ".next-deploy/types/**/*.ts",
     ".next-deploy/dev/types/**/*.ts",
     ".next-fix/types/**/*.ts",
-    ".next-fix/dev/types/**/*.ts"
+    ".next-fix/dev/types/**/*.ts",
+    ".next-check/types/**/*.ts",
+    ".next-check/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
