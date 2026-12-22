@@ -140,14 +140,20 @@ export async function checkExtensionDialogs(page, artifacts, width) {
 
     for (const mode of ["select", "confirm", "input", "editor"]) {
       const dialog = await start(mode);
-      assert.ok(await page.locator(":focus").evaluate(element => element.closest('[role="dialog"]')));
+      // A request ignores a dismissal for its first moment (DIALOG_DISMISS_GRACE_MS):
+      // wait until Cancel arms before relying on any dismissal below.
+      const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+      await page.waitForFunction((button) => !button.disabled, await cancel.elementHandle());
       if (mode === "input" || mode === "editor") {
         await dialog.getByRole("textbox").fill("Preserved draft");
         await dialog.getByRole("button", { name: "Collapse", exact: true }).click();
         await page.getByRole("button", { name: new RegExp(`Awaiting response.*E2E ${mode}`) }).click();
         assert.equal(await dialog.getByRole("textbox").inputValue(), "Preserved draft");
       }
-      if (mode === "input" || mode === "editor") await dialog.getByRole("button", { name: "Cancel", exact: true }).focus();
+      // Focus the armed Cancel so Escape reaches the dialog from inside it, wherever
+      // the mode put focus (input and editor focus their textbox).
+      await cancel.focus();
+      assert.ok(await page.locator(":focus").evaluate(element => element.closest('[role="dialog"]')));
       const before = commands.length;
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });

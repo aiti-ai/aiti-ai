@@ -4,12 +4,16 @@ import { revealSidebar, showSidebarFiles } from "./sidebar.mjs";
 // Loaded by the page by a relative URL, as a page opened from disk loads it.
 export const filePanelStylesheet = "body { background-color: rgb(1, 2, 3); }";
 
-/** Hide the right panel from the top-bar toggle. On a phone the full-screen
- *  panel covers that toggle, so dispatch the click directly instead of aiming
- *  at covered coordinates. */
-export const hideRightPanel = (page) => page
-  .getByRole("button", { name: "Hide right panel", exact: true })
-  .evaluate((el) => el.click());
+/** Hide the right panel. On a phone the full-screen panel covers the top-bar
+ *  toggle and carries its own hide button, so prefer that one when present and
+ *  dispatch the click directly instead of aiming at covered coordinates. */
+export const hideRightPanel = async (page) => {
+  const phoneHide = page.locator("[data-mobile-panel-hide]");
+  const target = (await phoneHide.count()) > 0
+    ? phoneHide
+    : page.getByRole("button", { name: "Hide right panel", exact: true });
+  await target.evaluate((el) => el.click());
+};
 
 export const filePanelFixture = `<!doctype html><html><head><link rel="stylesheet" href="preview.css"><script>
 localStorage.setItem("number", 42);
