@@ -939,6 +939,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.backendNotInstalled": "{label} — 未安裝",
     "chat.filterBackends": "篩選後端…",
     "chat.backendMissing": "未安裝",
+    "badge.cli.managed": "已託管",
     "chat.manageAgents": "管理 agent…",
     "chat.rescanBackends": "⟳ 重新掃描後端（發現新安裝的 CLI）",
     "chat.rescanningBackends": "正在重新掃描後端…",

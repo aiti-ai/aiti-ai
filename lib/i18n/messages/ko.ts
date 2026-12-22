@@ -966,6 +966,7 @@ export const koLocale: LocalePlugin = {
     "chat.backendNotInstalled": "{label} — not installed",
     "chat.filterBackends": "Filter backends…",
     "chat.backendMissing": "not installed",
+    "badge.cli.managed": "관리됨",
     "chat.manageAgents": "Manage agents…",
     "chat.rescanBackends": "⟳ Rescan backends (pick up new CLIs)",
     "chat.rescanningBackends": "Rescanning backends…",

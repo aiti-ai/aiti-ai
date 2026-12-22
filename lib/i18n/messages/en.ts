@@ -968,6 +968,7 @@ export const enMessages = {
   "chat.backendNotInstalled": "{label} — not installed",
   "chat.filterBackends": "Filter backends…",
   "chat.backendMissing": "not installed",
+  "badge.cli.managed": "managed",
   "chat.manageAgents": "Manage agents…",
   "chat.rescanBackends": "⟳ Rescan backends (pick up new CLIs)",
   "chat.rescanningBackends": "Rescanning backends…",

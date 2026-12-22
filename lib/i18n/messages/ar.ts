@@ -1918,5 +1918,6 @@ export const arLocale: LocalePlugin = {
     "i18n.taskFinished": "انتهت المهمة.",
     "i18n.attentionNeeded": "يحتاج Pi إلى انتباهك",
     "i18n.extensionInputNeeded": "يوجد امتداد ينتظر إدخالك.",
+    "badge.cli.managed": "مُدار",
   },
 };

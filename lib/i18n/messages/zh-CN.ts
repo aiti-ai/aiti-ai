@@ -1008,6 +1008,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.backendNotInstalled": "{label} — 未安装",
     "chat.filterBackends": "筛选后端…",
     "chat.backendMissing": "未安装",
+    "badge.cli.managed": "已托管",
     "chat.manageAgents": "管理 agent…",
     "chat.rescanBackends": "⟳ 重新扫描后端（发现新安装的 CLI）",
     "chat.rescanningBackends": "正在重新扫描后端…",
