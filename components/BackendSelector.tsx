@@ -399,7 +399,7 @@ function BackendRow(props: {
           {check.installedVersion}
         </span>
       ) : check?.managed ? (
-        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, fontSize: 10, color: "var(--text-dim)" }}>{t("badge.cli.managed")}</span>
+        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, fontSize: 10, color: "var(--text-dim)" }}>{t("chat.backendManaged")}</span>
       ) : null}
     </button>
   );
