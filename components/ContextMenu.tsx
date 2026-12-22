@@ -135,20 +135,24 @@ export interface ContextMenuTriggerOptions {
 
 /**
  * Whether a contextmenu event came from a touch long press rather than a mouse
- * right-click or the keyboard. Chrome says so on sourceCapabilities; elsewhere the
- * last press's pointer type decides. Some Android browsers dispatch the long-press
- * contextmenu only after the finger lifts (the press pointer is gone) or without a
- * usable sourceCapabilities, so anything but a recorded mouse press counts as touch:
- * where this gate runs, touch contextmenus are being left to the browser anyway.
- * The keyboard's Shift+F10 / context-menu key fires its contextmenu at 0,0 — the
- * one no-press case that must open the menu. sourceCapabilities wins over the
- * coordinates: a touch long-press near the viewport's top-left corner also reads 0,0.
+ * right-click or the keyboard — used where touch contextmenus are being left to
+ * the browser, so the safe bias is "treat unknown shapes as touch". Event forensics
+ * are unreliable on vendor shells: HuaweiBrowser synthesizes the long-press
+ * contextmenu without coordinates (it reads 0,0 like the keyboard) and without a
+ * usable sourceCapabilities, so the decision leans on the presses on record:
+ * only a fresh mouse right-click, or a 0,0 signature with no touch press in the
+ * last seconds (the keyboard's Shift+F10), may open the menu. A real touch press
+ * always precedes a long-press contextmenu within seconds — that shadow is what
+ * keeps the vendor's synthetic event classified as touch.
  */
-export function isTouchContextMenu(event: MouseEvent, pressPointerType: string | null): boolean {
+export function isTouchContextMenu(event: MouseEvent, lastTouchPressAt: number | null, lastRightClickAt: number | null): boolean {
   const source = (event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
-  if (source && typeof source.firesTouchEvents === "boolean") return source.firesTouchEvents;
-  if (event.clientX === 0 && event.clientY === 0) return false;
-  return pressPointerType !== "mouse";
+  // Only a positive firesTouchEvents is trusted; vendor shells have been seen
+  // dispatching the long-press contextmenu with the flag false or absent.
+  if (source && source.firesTouchEvents === true) return true;
+  if (lastRightClickAt !== null && Date.now() - lastRightClickAt < 5000) return false;
+  if (event.clientX === 0 && event.clientY === 0 && (lastTouchPressAt === null || Date.now() - lastTouchPressAt >= 5000)) return false;
+  return true;
 }
 
 /**
@@ -170,9 +174,12 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
   openRef.current = open;
   const touchLongPressRef = useRef(options.touchLongPress ?? true);
   touchLongPressRef.current = options.touchLongPress ?? true;
-  // Pointer type of the press in flight: a touch long press also fires contextmenu,
-  // which must not open the menu when the long press is left to the browser.
-  const lastPointerType = useRef<string | null>(null);
+  // Presses on record for the contextmenu gate below: when a touch long press is
+  // left to the browser, only a fresh mouse right-click or a keyboard-shaped 0,0
+  // contextmenu with no touch in play may still open the menu (details on
+  // isTouchContextMenu). Timestamps, never booleans, so records go stale on their own.
+  const lastTouchPressAt = useRef<number | null>(null);
+  const lastRightClickAt = useRef<number | null>(null);
   const pressRef = useRef<{ x: number; y: number; element: HTMLElement; removeScroll: () => void } | null>(null);
 
   const press = useRef(createLongPress({
@@ -195,17 +202,14 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
     pressRef.current = null;
   }, []);
 
-  // pointerup ends the press for good but keeps the pointer type: some Android
-  // browsers dispatch the long-press contextmenu only after the finger lifts, and
-  // it must still be recognized as touch. The next pointerdown replaces the value,
-  // and a mouse right-click always records "mouse" first, so a stale "touch" never
-  // blocks a real right-click.
+  // pointerup ends the press for good; the gate below works on press timestamps,
+  // which go stale on their own, so nothing is cleared here.
   const onPointerUp = useCallback(() => {
     cancelPress();
   }, [cancelPress]);
 
   const onContextMenu = useCallback((event: ReactMouseEvent<HTMLElement>) => {
-    if (!touchLongPressRef.current && isTouchContextMenu(event.nativeEvent, lastPointerType.current)) return;
+    if (!touchLongPressRef.current && isTouchContextMenu(event.nativeEvent, lastTouchPressAt.current, lastRightClickAt.current)) return;
     const target = buildRef.current();
     if (!target) return;
     event.preventDefault();
@@ -214,7 +218,15 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
   }, []);
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
-    lastPointerType.current = event.pointerType;
+    if (event.pointerType === "mouse" || event.pointerType === "pen") {
+      // macOS ctrl+click fires contextmenu with button 0 — count it as a right-click.
+      if (event.button === 2 || (event.button === 0 && event.ctrlKey)) lastRightClickAt.current = Date.now();
+    } else {
+      // A touch/pen-tip press: any long-press contextmenu synthesized after it —
+      // coordinates or not, capabilities or not — must read as touch.
+      lastTouchPressAt.current = Date.now();
+      lastRightClickAt.current = null;
+    }
     if (event.pointerType === "mouse" || event.button !== 0) return;
     if (!touchLongPressRef.current) return;
     if (isTextEntryTarget(event.target as HTMLElement) || hasTextSelection()) return;

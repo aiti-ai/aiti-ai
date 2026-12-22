@@ -55,19 +55,23 @@ test("touch long press can be left to the browser's own text selection", () => {
   assert.match(source, /if \(!touchLongPressRef\.current\) return;/);
   // The contextmenu a touch long press fires is ignored too, or the menu would pop
   // anyway on Android.
-  assert.match(source, /if \(!touchLongPressRef\.current && isTouchContextMenu\(event\.nativeEvent, lastPointerType\.current\)\) return;/);
+  assert.match(source, /if \(!touchLongPressRef\.current && isTouchContextMenu\(event\.nativeEvent, lastTouchPressAt\.current, lastRightClickAt\.current\)\) return;/);
 });
 
 test("isTouchContextMenu tells a touch long press from a right-click or the keyboard", () => {
-  assert.equal(isTouchContextMenu({ sourceCapabilities: { firesTouchEvents: true } }, "mouse"), true);
-  assert.equal(isTouchContextMenu({ sourceCapabilities: { firesTouchEvents: false } }, "touch"), false);
-  assert.equal(isTouchContextMenu({}, "touch"), true);
-  assert.equal(isTouchContextMenu({}, "pen"), true);
-  assert.equal(isTouchContextMenu({}, "mouse"), false);
-  // No press recorded and no sourceCapabilities (some Android browsers dispatch the
-  // long-press contextmenu after the lift, press pointer gone): assume touch — where
-  // this gate runs, touch contextmenus are being left to the browser anyway.
-  assert.equal(isTouchContextMenu({ clientX: 12, clientY: 30 }, null), true);
-  // The keyboard's context-menu key fires its contextmenu at 0,0 — not touch.
-  assert.equal(isTouchContextMenu({ clientX: 0, clientY: 0 }, null), false);
+  const now = Date.now();
+  assert.equal(isTouchContextMenu({ sourceCapabilities: { firesTouchEvents: true } }, null, null), true);
+  assert.equal(isTouchContextMenu({ sourceCapabilities: { firesTouchEvents: false } }, null, now), false);
+  // A fresh mouse right-click opens even with capabilities absent.
+  assert.equal(isTouchContextMenu({ clientX: 20, clientY: 20 }, null, now), false);
+  // Vendor shells (HuaweiBrowser) synthesize the long-press contextmenu at 0,0
+  // without sourceCapabilities — the fresh touch press keeps it classified as touch.
+  assert.equal(isTouchContextMenu({ clientX: 0, clientY: 0 }, now - 600, null), true);
+  // Same for one carrying coordinates after the finger lifted.
+  assert.equal(isTouchContextMenu({ clientX: 12, clientY: 30 }, now - 600, null), true);
+  // The keyboard's Shift+F10: 0,0 with no touch press anywhere in the window.
+  assert.equal(isTouchContextMenu({ clientX: 0, clientY: 0 }, null, null), false);
+  assert.equal(isTouchContextMenu({ clientX: 0, clientY: 0 }, now - 60000, null), false);
+  // Anything unknown with coordinates and no press record is treated as touch.
+  assert.equal(isTouchContextMenu({ clientX: 12, clientY: 30 }, null, null), true);
 });
