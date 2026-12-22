@@ -335,7 +335,7 @@ export async function planMerge({ repoRoot, sessionId, baseCommit, viewRoot, fil
         return { args, env: { ...env, GIT_INDEX_FILE: idx } };
       };
       try {
-        const run = async (args2, opts2 = {}) => {
+        const run = async (args2, opts2: { input?: string | Buffer } = {}) => {
           const { args, env } = idxPrefix();
           try {
             return await execFileAsync("git", [...args, ...args2], { cwd: store.workTree, env, input: opts2.input, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
