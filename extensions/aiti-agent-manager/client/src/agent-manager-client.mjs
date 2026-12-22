@@ -103,6 +103,7 @@ export function registerAgentManagerClient(ctx, config) {
   let pendingView = null;
   let pendingUpdate = null;
   let moduleSetView = null;
+  let moduleSetPending = null;
   function requestOpen(view) {
     if (view) {
       if (moduleSetView) moduleSetView(view);
@@ -115,7 +116,11 @@ export function registerAgentManagerClient(ctx, config) {
   // materialize this client on demand, then call this service. `update` asks the
   // Backends view to start that CLI's update once the list is loaded.
   ctx.registerExtService?.("aiti-agent-manager.open", (opts) => {
-    if (opts?.update && opts?.providerType) pendingUpdate = { providerType: opts.providerType };
+    if (opts?.update && opts?.providerType) {
+      const target = { providerType: opts.providerType };
+      if (moduleSetPending) moduleSetPending(target);
+      else pendingUpdate = target;
+    }
     requestOpen(opts?.view === "backends" ? "backends" : null);
   });
 
@@ -215,17 +220,21 @@ export function registerAgentManagerClient(ctx, config) {
     const [confirmLogout, setConfirmLogout] = useState(null); // agent 登出二次确认
     const [view, setView] = useState(pendingView === "backends" ? "backends" : "accounts");
     const [backends, setBackends] = useState(null);
+    const [pendingUpdateState, setPendingUpdateState] = useState(null);
     const [cliChecks, setCliChecks] = useState({});
     const [cliBusy, setCliBusy] = useState(null);
 
     useEffect(() => {
       moduleSetOpen = setOpen;
       moduleSetView = setView;
+      moduleSetPending = setPendingUpdateState;
       if (pendingOpen) { pendingOpen = false; setOpen(true); }
       if (pendingView) { setView(pendingView); pendingView = null; }
+      if (pendingUpdate) { setPendingUpdateState(pendingUpdate); pendingUpdate = null; }
       return () => {
         if (moduleSetOpen === setOpen) moduleSetOpen = null;
         if (moduleSetView === setView) moduleSetView = null;
+        if (moduleSetPending === setPendingUpdateState) moduleSetPending = null;
       };
     }, []);
 
@@ -265,12 +274,12 @@ export function registerAgentManagerClient(ctx, config) {
     // "↑ version" click in the Backend picker: start that CLI's update once the
     // Backends list (with its cliId) is loaded.
     useEffect(() => {
-      if (!open || view !== "backends" || !pendingUpdate || !backends) return;
-      const target = pendingUpdate;
-      pendingUpdate = null;
+      if (!open || view !== "backends" || !pendingUpdateState || !backends) return;
+      const target = pendingUpdateState;
+      setPendingUpdateState(null);
       const provider = (backends.providers ?? []).find((p) => p.type === target.providerType);
       if (provider?.cliId) void updateBackend(provider.cliId);
-    }, [open, view, backends]);
+    }, [open, view, backends, pendingUpdateState]);
 
     async function checkBackends(force) {
       setCliBusy("check");
