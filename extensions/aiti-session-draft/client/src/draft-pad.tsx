@@ -66,11 +66,15 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const target = snapshot?.cwd ?? "";
   const commandLike = /^\s*[/!]/.test(text);
   const model = snapshot?.choices?.model;
+  const reasoning = snapshot?.choices?.thinkingLevel;
+  // Bottom line: what will apply to the new session. Read-only here; a click opens
+  // the full page where every option can be changed.
   const optionText = [
-    model ? `${model.provider}/${model.modelId}` : null,
-    snapshot?.backend,
-    snapshot?.toolPreset,
-    target,
+    model ? t("pad.optModel", { value: `${model.provider}/${model.modelId}` }) : null,
+    reasoning ? t("pad.optReasoning", { value: reasoning }) : null,
+    snapshot?.backend ? t("pad.optBackend", { value: snapshot.backend }) : null,
+    snapshot?.toolPreset ? t("pad.optTools", { value: snapshot.toolPreset }) : null,
+    snapshot?.permissionMode ? t("pad.optPermission", { value: snapshot.permissionMode }) : null,
   ].filter(Boolean).join(" · ");
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -121,18 +125,18 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         outline: dragOver ? "1px dashed var(--accent, #2563eb)" : "none", outlineOffset: -2,
       }}
     >
-      {optionText ? (
+      {target ? (
         <button
           type="button"
           onClick={() => service?.openFullPage()}
-          title={t("pad.options") + " · " + t("pad.fullPage")}
+          title={t("pad.target") + " · " + t("pad.fullPage")}
           style={{
             alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
             whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
             color: "var(--text-muted, #777)", fontSize: 11, fontFamily: "inherit",
           }}
         >
-          {optionText}
+          {target}
         </button>
       ) : null}
 
@@ -189,7 +193,8 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           anchor to the focused [data-chat-input] inside the nearest surface. */}
       <div data-ac-bar="1" style={{ display: "none", width: "100%" }} />
 
-      <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", flexShrink: 0 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
         <span style={{ fontSize: 10.5, color: "var(--text-muted, #888)", marginRight: "auto", whiteSpace: "nowrap" }}>
           {t("pad.count", { images: images.length, chars: text.length })}
         </span>
@@ -227,6 +232,19 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         <button type="button" style={btn(!caps.sendAndSwitch || busy)} disabled={!caps.sendAndSwitch || busy} onClick={() => { void runSend("switch"); }}>
           {t("pad.sendSwitch")}
         </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => service?.openFullPage()}
+        title={t("pad.options") + " · " + t("pad.fullPage")}
+        style={{
+          alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
+          whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
+          color: "var(--text-muted, #777)", fontSize: 10.5, fontFamily: "inherit", textAlign: "left",
+        }}
+      >
+        {optionText || t("pad.optionsHint")}
+      </button>
       </div>
     </div>
   );

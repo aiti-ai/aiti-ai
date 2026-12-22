@@ -459,7 +459,7 @@ function parkNewSessionDraft(
   previousKey: string | null,
   cwd: string,
   choices?: NewSessionDraftChoices | null,
-  options?: { backend?: string | null; toolPreset?: string | null },
+  options?: { backend?: string | null; toolPreset?: string | null; permissionMode?: string | null },
 ): void {
   if (!previousKey) return;
   apiRekeyDraft(previousKey, parkedNewSessionDraftKey(cwd));
@@ -467,6 +467,7 @@ function parkNewSessionDraft(
     choices: choices ?? null,
     backend: options?.backend ?? null,
     toolPreset: options?.toolPreset ?? null,
+    permissionMode: options?.permissionMode ?? null,
   });
 }
 
@@ -698,8 +699,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // and carried back by a draft-pad handoff (same once-only pattern as the model picks).
   const [carriedNewSessionBackend, setCarriedNewSessionBackend] = useState<string | null>(null);
   const [carriedNewSessionToolPreset, setCarriedNewSessionToolPreset] = useState<ToolPreset | null>(null);
-  const newSessionOptionsRef = useRef<{ backend: string | null; toolPreset: ToolPreset }>({ backend: null, toolPreset: "configured" });
-  const handleNewSessionOptionsChange = useCallback((options: { backend: string | null; toolPreset: ToolPreset }) => {
+  const newSessionOptionsRef = useRef<{ backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }>({ backend: null, toolPreset: "configured", permissionMode: null });
+  const handleNewSessionOptionsChange = useCallback((options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }) => {
     newSessionOptionsRef.current = options;
     setCarriedNewSessionBackend(null);
     setCarriedNewSessionToolPreset(null);

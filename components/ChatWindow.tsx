@@ -142,7 +142,7 @@ interface Props {
   initialNewSessionBackend?: string | null;
   initialNewSessionToolPreset?: ToolPreset | null;
   /** A fresh composer reports the options that belong to its draft (draft-pad snapshot). */
-  onNewSessionOptionsChange?: (options: { backend: string | null; toolPreset: ToolPreset }) => void;
+  onNewSessionOptionsChange?: (options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }) => void;
   onAgentEnd?: (end: AgentEndInfo) => void;
   onSessionEnded?: (sessionId: string) => void;
   onToolEnd?: (toolName: string) => void;
@@ -668,8 +668,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // The draft pad snapshots these with the parked draft; report only on the fresh composer.
   useEffect(() => {
     if (!isNew) return;
-    onNewSessionOptionsChange?.({ backend: sessionBackend, toolPreset });
-  }, [isNew, sessionBackend, toolPreset, onNewSessionOptionsChange]);
+    onNewSessionOptionsChange?.({ backend: sessionBackend, toolPreset, permissionMode: permissionMode ?? null });
+  }, [isNew, sessionBackend, toolPreset, permissionMode, onNewSessionOptionsChange]);
   const reloadModels = useCallback(() => { void loadModels(); }, [loadModels]);
   // Message-image gallery: flatten the loaded transcript once per messages/entryIds change.
   // The getter stays referentially stable, so streaming transcript updates never re-render

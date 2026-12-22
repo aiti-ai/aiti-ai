@@ -74,11 +74,22 @@ function FloatPanel() {
       data-ext-float-min-w={360}
       data-ext-float-min-h={240}
       data-ext-float-full="1"
+      data-ext-float-pos="asis"
       data-ext-float-dock={`${sidebarZoneOf(PAD_KEY)} right-panel`}
       role="dialog"
       aria-label={t("pad.title")}
       style={{
         position: "fixed",
+        // First appearance only (data-ext-float-pos="asis"): right side, lower middle,
+        // clear of the message column's reading line and above the composer/send row.
+        right: 16,
+        bottom: 200,
+        // Fallback box (float overrides it): the first position is measured from the
+        // rendered rect, so the width must be known before float takes over.
+        width: 520,
+        maxWidth: "calc(100vw - 32px)",
+        height: 430,
+        maxHeight: "calc(100dvh - 32px)",
         display: "flex",
         flexDirection: "column",
         background: "var(--bg-panel, #fff)",
@@ -128,7 +139,6 @@ function FloatPanel() {
       <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 10, display: "flex", flexDirection: "column" }}>
         <DraftPad />
       </div>
-      {snapshot ? <div style={{ padding: "0 10px 8px", fontSize: 10.5, color: "var(--text-muted, #888)" }}>{countText(snapshot)}</div> : null}
     </div>
   );
 }

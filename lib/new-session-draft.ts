@@ -40,6 +40,8 @@ export interface NewSessionDraftSnapshot {
   choices: NewSessionDraftChoices | null;
   backend: string | null;
   toolPreset: string | null;
+  /** Permission mode the fresh composer reported (null until a backend declares one). */
+  permissionMode: string | null;
   /** Bumped on every park/restore/write: a writer holding an older rev is stale. */
   rev: number;
   updatedAt: number;
@@ -154,7 +156,7 @@ function sanitizeImages(images: readonly ChatDraftImage[] | undefined): ChatDraf
 /** Read the parked slot into a snapshot (null when empty). */
 export function readParkedNewSessionDraft(
   cwd: string,
-  meta: { choices?: NewSessionDraftChoices | null; backend?: string | null; toolPreset?: string | null } = {},
+  meta: { choices?: NewSessionDraftChoices | null; backend?: string | null; toolPreset?: string | null; permissionMode?: string | null } = {},
 ): NewSessionDraftSnapshot | null {
   const key = parkedNewSessionDraftKey(cwd);
   const draft = getDraftApi()?.getDraft(key);
@@ -170,6 +172,7 @@ export function readParkedNewSessionDraft(
     choices: meta.choices ?? null,
     backend: meta.backend ?? null,
     toolPreset: meta.toolPreset ?? null,
+    permissionMode: meta.permissionMode ?? null,
     rev: ++revCounter,
     updatedAt: Date.now(),
   };
@@ -178,7 +181,7 @@ export function readParkedNewSessionDraft(
 /** The fresh composer's draft was just parked: publish it for the pad. */
 export function publishParkedNewSessionDraft(
   cwd: string,
-  meta: { choices?: NewSessionDraftChoices | null; backend?: string | null; toolPreset?: string | null } = {},
+  meta: { choices?: NewSessionDraftChoices | null; backend?: string | null; toolPreset?: string | null; permissionMode?: string | null } = {},
 ): void {
   setSnapshot(readParkedNewSessionDraft(cwd, meta));
 }
@@ -224,6 +227,7 @@ export function addToNewSessionDraft(payload: { text?: string; images?: ChatDraf
         choices: null,
         backend: null,
         toolPreset: null,
+        permissionMode: null,
         rev: ++revCounter,
         updatedAt: Date.now(),
       };
@@ -250,6 +254,7 @@ export function openNewSessionDraftAt(cwd: string, opts: { create?: boolean } = 
     choices: null,
     backend: null,
     toolPreset: null,
+    permissionMode: null,
     rev: ++revCounter,
     updatedAt: Date.now(),
   });
