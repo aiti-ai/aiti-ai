@@ -224,7 +224,7 @@ async function setStandaloneExtensionEnabled(
   ));
   if (!resource) return false;
   const baseDir = resource.metadata.baseDir ?? (scope === "project" ? join(cwd, CONFIG_DIR_NAME) : agentDir);
-  const pattern = resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path);
+  const pattern = (resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path)).split(sep).join("/");
   const settings = scope === "project" ? settingsManager.getProjectSettings() : settingsManager.getGlobalSettings();
   // A plain entry is what lists a settings path; dropping it with the
   // overrides (as the TUI's user-scope toggle does) would drop the extension
