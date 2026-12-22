@@ -114,3 +114,16 @@ test("shows a custom panel's lines whole instead of scrolling when they are wide
   assert.match(customSource, /width: card \? "min\(920px, 100%\)" : "max-content",\s+minWidth: "min\(920px, 100%\)"/);
   assert.doesNotMatch(customSource.slice(0, customSource.indexOf("\n}\n")), /toggleFull|extensionMaximize/);
 });
+
+test("a dialog that just appeared ignores a dismissal for a moment", () => {
+  // A tap or a back gesture under way when the dialog opened is not an answer to it:
+  // the first DIALOG_DISMISS_GRACE_MS of a request ignore Esc and the Cancel button.
+  const dialogOnly = dialogSource.slice(0, dialogSource.indexOf("function ExtensionCustomPanel"));
+  assert.match(dialogOnly, /const \[dismissArmed, setDismissArmed\] = useState\(false\)/);
+  assert.match(dialogOnly, /setTimeout\(\(\) => setDismissArmed\(true\), DIALOG_DISMISS_GRACE_MS\)/);
+  // Re-armed per request: the head of the queue changes without the component unmounting.
+  assert.match(dialogOnly, /\}, \[request\.id\]\);/);
+  // Esc keeps its preventDefault (an unhandled Escape stops the agent) but only answers when armed.
+  assert.match(dialogOnly, /event\.preventDefault\(\);\s+event\.stopPropagation\(\);\s+if \(dismissArmed\) onRespond\(request, \{ cancelled: true \}\);/);
+  assert.match(dialogOnly, /disabled=\{!dismissArmed\}/);
+});

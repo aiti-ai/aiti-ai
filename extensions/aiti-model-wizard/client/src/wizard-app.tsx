@@ -9,7 +9,7 @@
  * 架构：toolbar 🧙 按钮 → 独立置顶 dialog（pages slot）+ banners
  */
 import { useState, useEffect, useCallback, useRef } from "react";
-import { apiUrl, extSvc, regSvc, getCtx, t as ti, srvFix } from "./host-shim";
+import { apiUrl, extSvc, regSvc, getCtx, t as ti, srvFix, showToast } from "./host-shim";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { currentUiLocale } from "@aiti-ai/ext-shared/ext-display-names";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
@@ -1119,7 +1119,22 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   const [savedMsg, setSavedMsg] = useState("");       // 行内反馈消息（持续显示，手动点下次操作才清）
   const [missingInfo, setMissingInfo] = useState<any>(null);  // 缺参数的模型 {provider, models:[{id,name}]}（保存后弹 AI 助手补全）
   const rootRef = useRef<HTMLDivElement | null>(null);       // 向导弹窗根节点（ai-helper fill 回填定位 dialogEl 用）
-  const [toast, setToast] = useState<any>(null);            // {msg, ok} 顶部覆盖层，自动 4s 消失
+  // The panel's own top overlay is gone (2026-12-22): the old { msg, ok } calls go to
+  // the system toast queue. `null` dismisses the last one, so the existing auto-clear
+  // timers keep their exact dwell times.
+  const lastToastId = useRef<number | null>(null);
+  const setToast = useCallback((v: { msg: string; ok: boolean } | null) => {
+    const svc = extSvc<{ show?: (t: string, o?: { tone?: string }) => unknown; dismiss?: (id: number) => void }>("pi-web.toast");
+    if (lastToastId.current !== null) {
+      try { svc?.dismiss?.(lastToastId.current); } catch { /* old host */ }
+      lastToastId.current = null;
+    }
+    if (!v || !svc?.show) return;
+    try {
+      const id = svc.show(v.msg, { tone: v.ok ? "success" : "error" });
+      lastToastId.current = typeof id === "number" ? id : null;
+    } catch { /* old host */ }
+  }, []);
   const [reverseRes, setReverseRes] = useState<any>(null);  // URL 输入的自动反向匹配+探测结果 {candidates, detect, url, usedKey}
   const [probeKey, setProbeKey] = useState("");        // 带 key 重新探测的输入
   const [reprobing, setReprobing] = useState(false);
@@ -4875,9 +4890,6 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         <CheckupDialog st={checkupSt} onClose={() => setCheckupSt(null)} onFix={(prov: string) => { setCheckupSt(null); selectNode({ type: "provider", provider: prov }); }} onRerun={runCheckup} />
       ) : null}
       {cfgOpen ? <SettingsDialog onClose={() => setCfgOpen(false)} /> : null}
-      {toast ? (
-        <div style={{ position: "fixed", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 2147483199, width: "max-content", maxWidth: "calc(100vw - 20px)", padding: "7px 14px", borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: "0 8px 24px rgba(0,0,0,.25)", background: toast.ok ? "rgba(22,163,74,.97)" : "rgba(220,38,38,.97)", color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>{toast.msg}</div>
-      ) : null}
       {viewParam && !viewParam.embedded && paramPresent === "floating" ? (
         <ParamDialog
           data={viewParam}

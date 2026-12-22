@@ -64,5 +64,10 @@ test("isTouchContextMenu tells a touch long press from a right-click or the keyb
   assert.equal(isTouchContextMenu({}, "touch"), true);
   assert.equal(isTouchContextMenu({}, "pen"), true);
   assert.equal(isTouchContextMenu({}, "mouse"), false);
-  assert.equal(isTouchContextMenu({}, null), false);
+  // No press recorded and no sourceCapabilities (some Android browsers dispatch the
+  // long-press contextmenu after the lift, press pointer gone): assume touch — where
+  // this gate runs, touch contextmenus are being left to the browser anyway.
+  assert.equal(isTouchContextMenu({ clientX: 12, clientY: 30 }, null), true);
+  // The keyboard's context-menu key fires its contextmenu at 0,0 — not touch.
+  assert.equal(isTouchContextMenu({ clientX: 0, clientY: 0 }, null), false);
 });

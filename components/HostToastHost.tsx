@@ -18,15 +18,16 @@ import { useI18n } from "@/hooks/useI18n";
  * be dismissed manually with the ✕ button.
  */
 
-/** The pill is always dark, so tone colors are fixed rather than theme vars. */
+/** The card follows the theme now, so the tones are the theme's status tokens. */
 const TONE_COLOR: Record<HostToastTone, string> = {
-  success: "#4ade80",
-  error: "#f87171",
-  info: "#93c5fd",
+  success: "var(--ok)",
+  error: "var(--danger)",
+  warn: "var(--warn)",
+  info: "var(--accent)",
 };
 
 function ToneIcon({ tone }: { tone: HostToastTone }) {
-  const color = TONE_COLOR[tone];
+  const color = "currentColor";
   if (tone === "success") {
     return (
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
@@ -41,6 +42,15 @@ function ToneIcon({ tone }: { tone: HostToastTone }) {
         <circle cx="8" cy="8" r="7" fill="none" stroke={color} strokeWidth="1.4" />
         <path d="M8 4.4v4.4" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
         <circle cx="8" cy="11.4" r="0.9" fill={color} />
+      </svg>
+    );
+  }
+  if (tone === "warn") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}>
+        <path d="M8 1.9 14.9 14H1.1z" fill="none" stroke={color} strokeWidth="1.3" strokeLinejoin="round" />
+        <path d="M8 6v3.6" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="8" cy="11.7" r="0.9" fill={color} />
       </svg>
     );
   }
@@ -94,6 +104,18 @@ function HostToastCard({ toast, closeLabel }: { toast: HostToastItem; closeLabel
         {toast.detail !== undefined && <span className="host-toast-detail" dir="auto" title={toast.detail}>{toast.detail}</span>}
         {toast.note !== undefined && <span className="host-toast-note" dir="auto">{toast.note}</span>}
       </span>
+      {toast.actions !== undefined && toast.actions.length > 0 && (
+        <span className="host-toast-actions">
+          {toast.actions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="host-toast-action"
+              onClick={() => { dismissToast(toast.id); action.onClick(); }}
+            >{action.label}</button>
+          ))}
+        </span>
+      )}
       <button
         type="button"
         aria-label={closeLabel}

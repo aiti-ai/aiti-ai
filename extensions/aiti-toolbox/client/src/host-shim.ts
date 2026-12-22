@@ -104,6 +104,28 @@ export function getExtService<T>(key: string): T | undefined {
   const fn = _ctx?.getExtService as ((name: string) => T | undefined) | undefined;
   return typeof fn === "function" ? fn(key) : undefined;
 }
+
+/** One action button on a toast (Undo, View…). The toast closes before it runs. */
+export interface HostToastAction { id: string; label: string; onClick: () => void; }
+/** The host toast's structured options (see pi-web's HostToastOptions). */
+export interface HostToastOptions {
+  ms?: number;
+  detail?: string;
+  note?: string;
+  tone?: "success" | "error" | "warn" | "info";
+  actions?: HostToastAction[];
+}
+
+/** The system's one toast queue (`pi-web.toast`). An old host without the
+ *  service gets a console line instead of a silent loss. */
+export function showToast(text: string, opts?: number | HostToastOptions): void {
+  const o = typeof opts === "number" ? { ms: opts } : opts;
+  try {
+    const svc = getExtService<{ show?: (t: string, o?: HostToastOptions) => unknown }>("pi-web.toast");
+    if (svc?.show) { svc.show(text, o); return; }
+  } catch { /* old host: fall through */ }
+  if (typeof console !== "undefined") console.info("[toast]", text, o ?? "");
+}
 /** onExtServiceChange(cb): subscribe to service up/down transitions. */
 export function onExtServiceChange(cb: (key: string, phase: "up" | "down") => void): () => void {
   const fn = _ctx?.onExtServiceChange as ((cb: (key: string, phase: "up" | "down") => void) => () => void) | undefined;

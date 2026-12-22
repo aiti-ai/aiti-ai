@@ -25,7 +25,15 @@
  * the effect phase).
  */
 
-export type HostToastTone = "success" | "error" | "info";
+export type HostToastTone = "success" | "error" | "warn" | "info";
+
+/** One button on a toast (Undo, View, Retry…). A toast's action is one-shot: the
+ *  toast is dismissed first, then the handler runs (same contract as the sidebar toast). */
+export interface HostToastAction {
+  id: string;
+  label: string;
+  onClick: () => void;
+}
 
 export interface HostToastOptions {
   /** Auto-dismiss delay in ms. 0 means no auto-dismiss (close manually via ✕). */
@@ -36,6 +44,8 @@ export interface HostToastOptions {
   note?: string;
   /** Success / error / plain notice: picks the icon and the status color. */
   tone?: HostToastTone;
+  /** Optional action buttons, rendered before the ✕. */
+  actions?: HostToastAction[];
 }
 
 export interface HostToastItem {
@@ -45,7 +55,8 @@ export interface HostToastItem {
   detail?: string;
   note?: string;
   tone?: HostToastTone;
-  /** True when detail/note/tone turned this toast into the structured (multi-line) layout. */
+  actions?: HostToastAction[];
+  /** True when detail/note/tone/actions turned this toast into the structured (multi-line) layout. */
   structured?: boolean;
 }
 
@@ -137,7 +148,8 @@ export function resumeToast(id: number): void {
 /** ctx service implementation (registered by AppShell under the key `pi-web.toast`). */
 export const piWebToastService: HostToastService = {
   show(text, opts) {
-    const structured = opts?.detail !== undefined || opts?.note !== undefined || opts?.tone !== undefined;
+    const structured = opts?.detail !== undefined || opts?.note !== undefined || opts?.tone !== undefined
+      || (opts?.actions?.length ?? 0) > 0;
     const ms = opts?.ms ?? (structured ? (opts?.tone === "error" ? STRUCTURED_ERROR_MS : STRUCTURED_DEFAULT_MS) : PLAIN_DEFAULT_MS);
     const id = nextId++;
     toasts = [...toasts, {
@@ -145,6 +157,7 @@ export const piWebToastService: HostToastService = {
       ...(opts?.detail !== undefined ? { detail: opts.detail } : {}),
       ...(opts?.note !== undefined ? { note: opts.note } : {}),
       ...(opts?.tone !== undefined ? { tone: opts.tone } : {}),
+      ...(opts?.actions?.length ? { actions: opts.actions } : {}),
       ...(structured ? { structured: true } : {}),
     }];
     emit();

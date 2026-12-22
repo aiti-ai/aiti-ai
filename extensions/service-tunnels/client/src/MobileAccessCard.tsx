@@ -10,7 +10,7 @@
  * mobile-card.test.mjs 用 esbuild bundle + 断言覆盖。
  */
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useI18n, apiUrl } from "./host-shim";
+import { useI18n, apiUrl, showToast } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock";
 import { qrDataUrl, downloadQrPng } from "./qr";
 import { FaceCaptureModal } from "./face-capture";
@@ -105,7 +105,6 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   const [error, setError] = useState("");
   const [totpQr, setTotpQr] = useState<string | null>(null);
   const [faceOpen, setFaceOpen] = useState(false);
-  const [toast, setToast] = useState("");
   const recoRef = useRef<Reco | null>(null);
   const aliveRef = useRef(true);
 
@@ -195,17 +194,17 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
     if (chans.length === 1) {
       setReadyUrl(upgradeToPageProto(chans[0].url, pageHttps()));
       setView("ready");
-      if (deepToast) setToast(deepToast);
+      if (deepToast) showToast(deepToast);
       return;
     }
     let remembered: { id?: string; tier?: string; tunnel?: string } | null = null;
     try { remembered = JSON.parse(localStorage.getItem(REMEMBER_KEY) ?? "null"); } catch { /* ignore */ }
     const { candidate: pick, rememberedGone } = pickCandidate(d, remembered);
-    if (!pick) { setView("unsafe"); if (deepToast) setToast(deepToast); return; }
+    if (!pick) { setView("unsafe"); if (deepToast) showToast(deepToast); return; }
     setCandidate(pick);
     setTunnelTool(pickTunnelTool(pick, remembered?.tunnel ?? null));
-    if (rememberedGone) setToast(t("mobile.rememberedGone"));
-    else if (deepToast) setToast(deepToast);
+    if (rememberedGone) showToast(t("mobile.rememberedGone"));
+    else if (deepToast) showToast(deepToast);
     setTier((pick.https) ? "face" : "password"); // Q1：https 候选默认刷脸档
     setView(d.hasUsers ? "expose-only" : "first");
   }, [t]);
@@ -284,7 +283,7 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
       // 幂等：同名已存在也继续（R9）——手机登录用原密码，toast 说明；其余错误停下
       if (add.error) {
         if (!/exist|already|已存在|registered/i.test(String(add.error))) { setError(String(add.error)); return; }
-        setToast(t("mobile.accountExists"));
+        showToast(t("mobile.accountExists"));
       }
       const params = tierParams(tier);
       if (params.needTotp) {
@@ -413,7 +412,6 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
 
           {/* —— entry source: the original expose wizard, unchanged (§3.1 v3) —— */}
           {source === "entry" && (<>
-          {toast && <div style={{ ...row, color: "var(--text-muted)", fontSize: 11 }}>{toast}</div>}
           {error && <div style={{ ...row, color: "var(--danger, #f87171)", fontSize: 11 }}>{error}</div>}
 
           {/* loading */}

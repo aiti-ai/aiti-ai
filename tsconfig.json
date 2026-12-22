@@ -113,7 +113,9 @@
     ".next-audit/types/**/*.ts",
     ".next-audit/dev/types/**/*.ts",
     ".next-deploy/types/**/*.ts",
-    ".next-deploy/dev/types/**/*.ts"
+    ".next-deploy/dev/types/**/*.ts",
+    ".next-fix/types/**/*.ts",
+    ".next-fix/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

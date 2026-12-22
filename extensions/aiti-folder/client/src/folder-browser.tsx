@@ -6,7 +6,7 @@
  * 开放点：window.__aitiFolder.registerAction（其他扩展注册目录级工具条按钮）。
  */
 import { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } from "react";
-import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale, createPortal } from "./host-shim";
+import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale, createPortal, showToast } from "./host-shim";
 import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlockCollapsed, usePresent, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
@@ -1091,7 +1091,6 @@ function NestedGitBar(p: {
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncTarget, setSyncTarget] = useState<{ remote?: string; branch?: string } | null>(null);
   const [remoteOpen, setRemoteOpen] = useState(false);
-  const [toast, setToast] = useState<{ err?: string; ok?: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -1120,7 +1119,7 @@ function NestedGitBar(p: {
    *  pull failure aborts before any push. Returns the error so the dialog shows it inline. */
   const runSyncPlan = useCallback(async (plan: SyncPlan): Promise<string | null> => {
     if (syncBusy) return null;
-    setSyncBusy(true); setToast(null);
+    setSyncBusy(true);
     const scope = syncTarget?.remote ? { remote: syncTarget.remote, branch: syncTarget.branch } : {};
     try {
       if (plan.pull) {
@@ -1134,7 +1133,7 @@ function NestedGitBar(p: {
         const r = await api.push(dir, syncTarget?.remote ? { remote: syncTarget.remote, branch: syncTarget.branch, fromHead: true } : {});
         if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
       }
-      setToast({ ok: plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓" });
+      showToast(plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓", { tone: "success" });
       git.refresh();
       p.onChanged();
       return null;
@@ -1144,7 +1143,7 @@ function NestedGitBar(p: {
   /** Force push (history rewrite): fetch → backup/<date> at the upstream tip → push it → force. */
   const runForcePush = useCallback(async (backupName: string): Promise<string | null> => {
     if (syncBusy) return null;
-    setSyncBusy(true); setToast(null);
+    setSyncBusy(true);
     const remote = syncTarget?.remote || "origin";
     const branch = syncTarget?.branch;
     try {
@@ -1159,7 +1158,7 @@ function NestedGitBar(p: {
       if (bp.status !== 200) return bp.data?.error ?? "HTTP " + bp.status;
       const fp = await api.push(dir, branch ? { remote, branch, force: true, fromHead: true } : { remote, force: true });
       if (fp.status !== 200) return fp.data?.error ?? "HTTP " + fp.status;
-      setToast({ ok: ct("git.forcePushDone", { backup: backupName }) });
+      showToast(ct("git.forcePushDone", { backup: backupName }), { tone: "success" });
       git.refresh();
       p.onChanged();
       return null;
@@ -1171,7 +1170,7 @@ function NestedGitBar(p: {
       repo: dir, action: info.action || "git remote", remote: info.remote, branch: info.branch, error: info.error,
     }, escalateLang(getLocale()));
     const ok = handoffToComposer(text, extSvc);
-    if (!ok) setToast({ err: ct("git.aiHandoffFail") });
+    if (!ok) showToast(ct("git.aiHandoffFail"), { tone: "error" });
     return ok;
   }, [dir]);
 
@@ -1223,12 +1222,6 @@ function NestedGitBar(p: {
         style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", height: 18, width: 20, padding: 0,
           border: "none", background: menuOpen ? "var(--bg-selected)" : "none", color: menuOpen ? "var(--accent)" : "var(--text-dim)",
           cursor: "pointer", borderRadius: 4, fontSize: 12, fontWeight: 700, lineHeight: 1, flexShrink: 0 }}>…</button>
-      {toast ? (
-        <span title={toast.err ?? toast.ok} onClick={() => setToast(null)}
-          style={{ fontSize: 10, color: toast.err ? "var(--danger, #f87171)" : "var(--text-dim)", cursor: "pointer", maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontFamily: "var(--font-mono)", flexShrink: 1 }}>
-          {toast.err ? "⚠ " + toast.err : toast.ok}
-        </span>
-      ) : null}
       {/* Unified git menu (menu-unify plan M1): core engine items + host-injected extras.
           Anchored popovers (BranchPanel/GraphView) resolve the menu rect while it is still in
           the DOM — GitMenu calls onClose() then the handler synchronously (same-tick). */}
@@ -1253,7 +1246,7 @@ function NestedGitBar(p: {
               { key: "gr", label: "Git Review", accent: true, onSelect: () => { void openGitReview({ kind: "directory", path: dir }); } },
               ...(histSvc ? [{ key: "gh", label: "Git History", accent: true, onSelect: () => { void openGitHistory(dir); } }] : []),
               ...(p.onOpenFolder ? [{ key: "tab", label: ct("git.openAsFolderTab"), onSelect: () => { const n = lastSeg(dir) || dir; if (p.onOpenFolder) p.onOpenFolder(dir, n); } }] : []),
-              { key: "ot", label: tt("files.openTerminal"), onSelect: () => { void openTerminal(dir).then((err) => { if (err) setToast({ err }); }); } },
+              { key: "ot", label: tt("files.openTerminal"), onSelect: () => { void openTerminal(dir).then((err) => { if (err) showToast(err, { tone: "error" }); }); } },
               { key: "nw", label: tt("files.openNewWindow"), onSelect: () => { openNewWindow("folder", dir); } },
               ...(open ? [{ key: "cl", label: ct("git.collapseChanges"), onSelect: () => p.onToggleOpen() }] : []),
             ]} />

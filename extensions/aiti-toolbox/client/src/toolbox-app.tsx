@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { apiUrl, getExtService, getLocale, onExtServiceChange, tOr } from "./host-shim";
+import { apiUrl, getExtService, getLocale, onExtServiceChange, tOr, showToast } from "./host-shim";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
@@ -165,7 +165,6 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [toast, setToast] = useState<string | null>(null);
   const [bodyView, setBodyView] = useState<{ key: string; text: string } | null>(null);
   const [bodyLoading, setBodyLoading] = useState(false);
   const [detailExtraRows, setDetailExtraRows] = useState<Record<string, Array<{ label: string; value: string }>>>({});
@@ -178,12 +177,6 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   const [checking, setChecking] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
-
-  const showToast = useCallback((message?: string) => {
-    if (!message) return;
-    setToast(message);
-    setTimeout(() => setToast((current) => (current === message ? null : current)), 2400);
-  }, []);
 
   // ── lazy tab loading (one fetch per tab per panel lifetime, refreshKey re-reads) ──
   useEffect(() => {
@@ -510,7 +503,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {actions.map((action) => (
-            <ActionButton key={action.id} action={action} onResult={(result) => showToast(result.message)} />
+            <ActionButton key={action.id} action={action} onResult={(result) => { if (result.message) showToast(result.message); }} />
           ))}
           {isRepo && !installed.has(node.meta.pkg ?? "") ? (
             <button
@@ -904,18 +897,6 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
           </div>
         </div>
       </div>
-
-      {toast ? (
-        <div style={{
-          position: "fixed", left: "50%", bottom: 84, transform: "translateX(-50%)",
-          zIndex: 400, padding: "8px 14px", borderRadius: 9,
-          background: "rgba(20,20,20,0.94)", color: "#fff", fontSize: 12.5,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.35)", pointerEvents: "none",
-          maxWidth: "80vw", textAlign: "center",
-        }}>
-          {toast}
-        </div>
-      ) : null}
     </>
   );
 }

@@ -18,6 +18,7 @@ import type { AttachedFile } from "@/hooks/useAgentSession";
 import { normalizeCustomPanelLines, stripAnsi, TUI_CURSOR_MARKER_RE } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
+import { DIALOG_DISMISS_GRACE_MS } from "@/lib/dialog-dismiss-grace";
 import { apiUrl, withBasePath } from "@/lib/base-path";
 import { collectMessageImages, LOCATE_MESSAGE_EVENT, type GalleryImage, type LocateMessageDetail } from "@/lib/message-image-gallery";
 import { ImageGalleryProvider } from "./ImageGalleryContext.tsx";
@@ -1047,10 +1048,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (items.length === 0) return null;
     return { items, opts: { ariaLabel: t("ctx.aria.message"), surface: "message", element } };
   }, [t, chatInputRef, sessionIdRef, session?.id, onAskInNewChat, isNew, sessionCap, forkFromMessage, runColdAction, handleFork]);
-  // On a phone the long press belongs to the browser: it starts text selection there,
-  // and a menu popping up on top of it blocks the selection handles. Mouse right-click
-  // and the keyboard still open the menu.
-  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu, { touchLongPress: !isMobile });
+  // A touch long press always belongs to the browser: it starts text selection there,
+  // and a menu popping up on top of it blocks the selection handles. Viewport width
+  // cannot gate this — a zoomed-out or desktop-mode phone reports a wide CSS viewport,
+  // which brought the interception back on real phones — so it is off unconditionally.
+  // Mouse right-click and the keyboard still open the menu.
+  const messageMenuTrigger = useContextMenuTrigger(messageMenu.open, buildMessageMenu, { touchLongPress: false });
 
   // Send: with a pending marker, rewind the session first (the point where it actually
   // takes effect), then send the edited message.
@@ -3998,6 +4001,15 @@ function ExtensionDialog({
   const { t } = useI18n();
   const [value, setValue] = useState(request.method === "editor" ? request.prefill ?? "" : "");
   const [collapsed, setCollapsed] = useState(false);
+  // A dialog that just appeared ignores a dismissal for a moment (DIALOG_DISMISS_GRACE_MS):
+  // a tap or a back gesture under way when it opened is not an answer to it. Re-armed for
+  // each request, since the head of the queue changes without the component unmounting.
+  const [dismissArmed, setDismissArmed] = useState(false);
+  useEffect(() => {
+    setDismissArmed(false);
+    const timer = setTimeout(() => setDismissArmed(true), DIALOG_DISMISS_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [request.id]);
   // Dialogs open at the historical width and grow only when their own content cannot
   // fit (a code block or table that would scroll sideways), so no extension has to ask
   // for room. The maximize button is the user's own override for this dialog (#947).
@@ -4075,9 +4087,11 @@ function ExtensionDialog({
     <div
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        // Kept from bubbling even while the dialog is too new to be dismissed: an Escape
+        // nothing handles stops the running agent (the global shortcut).
         event.preventDefault();
         event.stopPropagation();
-        onRespond(request, { cancelled: true });
+        if (dismissArmed) onRespond(request, { cancelled: true });
       }}
       style={{
         position: "absolute",
@@ -4327,13 +4341,15 @@ function ExtensionDialog({
           <button
             autoFocus={request.method === "confirm" || (request.method === "select" && request.options.length === 0)}
             onClick={() => onRespond(request, { cancelled: true })}
+            disabled={!dismissArmed}
             style={{
               padding: "6px 10px",
               borderRadius: 6,
               border: "1px solid var(--border)",
               background: "var(--bg)",
               color: "var(--text-muted)",
-              cursor: "pointer",
+              cursor: dismissArmed ? "pointer" : "default",
+              opacity: dismissArmed ? 1 : 0.5,
             }}
           >
              {t("chat.cancel")}

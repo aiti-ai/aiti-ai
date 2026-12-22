@@ -42,7 +42,7 @@
 - **VNC**：`vncCreate(id,displayNum)` 按 displayNum 复用一个 live 实例，非默认屏 id = `d<num>`；`vncStatus(displayNum)`、`/vnc-session {displayNum}` 按屏。
 - **按屏 resolve**：`resolve(..., {displayNum})` 只返回 env，**绝不**写 `process.env` 或全局 `session-env.json`；默认 resolve 行为不变。
 - **会话绑定**：宿主文件 `pi-web-session-display.json`（`lib/session-display.ts` + `/api/sessions/[id]/display`）。bash 在 `project-command-env` 的 sanitize 之后注入；stdio MCP 在 `mcp-transport` 的 base env 注入（条目自己的 `env` 最后覆盖）。pi 子进程/跨重启会话由 `ext-shared/agent-spawn-env.ts` 在 spawn 时读取同一文件（`aiti-pi-agent` 传 sessionId），所以改动在重启会话后生效；外部 CLI 仍未覆盖。Windows/macOS 返回 `{}` 且 API 拒绝数字。
-- **UI**：`composerTools` 的 `SessionDisplayPicker` 在 Win/mac（或 status 未确认支持时）**完全不渲染**——无禁用态、无「仅 Linux」说明、无「跟随默认」占位。桌面端按钮**不带文字**，只靠图标颜色区分：灰 `#94a3b8`=auto（跟随默认）、绿 `#22c55e`=真实系统桌面（`:1`/Wayland，选择时捕获 env）、靛 `#a5b4fc`=虚拟屏；小屏/移动端改为文字 chip「会话显示环境」，颜色仍表示状态。`ui.clientImmediately = true`，否则懒加载会让按钮在首次打开面板前不存在。
+- **UI**：`composerTools` 的 `SessionDisplayPicker` 在 Win/mac（或 status 未确认支持时）**完全不渲染**——无禁用态、无「仅 Linux」说明、无「跟随默认」占位。桌面端按钮**不带文字**，只靠图标颜色区分：灰 `#94a3b8`=auto（跟随默认）、绿 `#22c55e`=真实系统桌面（`:1`/Wayland，选择时捕获 env）、靛 `#a5b4fc`=虚拟屏；移动端「+」网格中宿主已在图标下渲染「会话显示环境」标签，按钮本体保持图标（颜色仍表示状态），不要再重复文字。`ui.clientImmediately = true`，否则懒加载会让按钮在首次打开面板前不存在。
 - **新会话页预选（2026-12-18）**：还没有 sessionId 时选择器同样渲染（只探 `/status`），选择先存进 `client/src/new-session-display.ts`（sessionStorage 镜像，标题带「待应用」）；`newSessionPreparers` 条目把它作为 `request.sessionDisplay` 混进 `POST /api/agent/new`。宿主在创建时解析（`lib/session-display-request.ts`）：本地 in-process 在返回前写绑定；spawn 后端把 env 作为 `sessionEnv` 传给 `agentSpawnEnv`（排在显示模式快照与会话绑定之后，首个 pi 子进程即生效），创建后再持久化绑定供重启沿用。
 - **集成点**：`scripts/ui-env-wrap.mjs`（部署到 `~/.pi/bin/ui-env-wrap`）给 pi-web 外的独立进程自动占屏；它只写 stderr，绝不污染 MCP stdout。
 
@@ -113,6 +113,31 @@ ServerInit，浏览器端表现就是「一直连接中/反复重连」。只有
   headless `start` 在 Windows 优先起服务；`stop` 只停自管进程与**非 sys** 桥（系统服务不属于我们，不擅停）。
 - **密码纪律**：只由用户在掩码框里输入（`uiPrompt({inputType:"password", maxLength:8})`），**绝不写死**、
   也**不进 argv**（安装后写注册表，避免出现在进程列表与 MSI 日志）。
+
+## Windows 多屏 VNC 端点与快速布局（2026-12-20）
+
+方案：内部文档 `aiti-ui-env-windows-multiscreen-vnc-plan.md`。
+
+- **每屏一个 RFB 端口**：TightVNC 的 `ExtraPorts = 端口:WxH+X+Y,...` 在**一个 server 进程**里为每块屏开一个端点，
+  等价于 Linux 的「每屏一个 x11vnc」。映射由扩展自动生成（`assignVncPorts`：同一显示器 id 保持原端口，
+  被别的程序占用的端口跳过），用户不接触坐标/端口。
+- **一律使用内置补丁版 `tvnserver`**（`assets/tvnserver-2.7.10-aiti1.exe`，sha256 钉在 `PATCHED_TVNSERVER`）：
+  原版会把额外端口裁剪到主屏高度、且不接受负坐标（主屏左侧/上方的屏）。补丁版由扩展从私有目录
+  `cache/tightvnc-aiti/` 以**应用模式**运行，读 **HKCU** `SOFTWARE\TightVNC\Server`，无需 UAC；
+  系统安装的 TightVNC（服务，5900）只探测不动。
+- **单实例互斥**：TightVNC 不允许两个 server 同时跑。若已有别的实例在运行，`winEnsureAppVnc` 返回
+  `another TightVNC app instance is running`（**绝不自动杀**）；面板给「停止其它实例」按钮（需确认）。
+- **自动同步**：显示器签名（`monitorSignature` = 排序后的 `id+rect+primary` 哈希）变化才重写 ExtraPorts
+  并 `-controlapp -reload`；`/monitors` 返回 `vncSync`（`inSync`、当前端口映射、server 状态）。
+  布局/驱动数量变化后 API 动作会自动跑一次同步。
+- **验证不看「端口在听」，只看帧缓冲尺寸**：`/monitors` 的 `vnc-ports` 动作对每个端点做 RFB 握手，
+  断言 `ServerInit` 的宽高 = 该屏矩形（`checks[]` / `allOk`）。原版 server 会在这里报尺寸不符。
+- **快速布局**（`/monitors` 的 `layout` 动作）：`side-by-side-h` / `side-by-side-v` / `diagonal`（默认推荐，
+  只在一个角接触，鼠标不会被吸到邻屏）/ `restore`。实现 = `SetDisplayConfig` 只改 source mode 位置，
+  分辨率/刷新率/主屏不动（无需管理员）。首次改动前把原布局存 `cache/win-layout-backup.json`，`restore` 用后即删。
+  `open-display-settings` 动作打开系统显示设置（`ms-settings:display`）。
+- **DPI 空间**：`winMonitors()` 的矩形是 per-monitor DPI aware 的物理像素，与 TightVNC 帧缓冲同一坐标空间
+  （已用 fork 的 `_test/monitors.py` 校准）；映射直接使用，不要再乘/除缩放。
 
 ## 安装包下载层（2026-12-11 定）
 

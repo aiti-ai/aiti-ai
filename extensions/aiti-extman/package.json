@@ -16,7 +16,7 @@
   "dependencies": {
     "pinyin-pro": "^3.29.5",
     "yauzl": "^3.4.0",
-    "@aiti-ai/ext-shared": "^0.1.39"
+    "@aiti-ai/ext-shared": "^0.1.55"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",

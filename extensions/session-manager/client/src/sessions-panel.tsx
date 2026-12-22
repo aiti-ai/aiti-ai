@@ -1884,12 +1884,15 @@ export function SessionsPanel(props: any) {
                   {sess.lastRun.status === "failed" ? t("sm.runFailed") : sess.lastRun.status === "aborted" ? t("sm.runAborted") : t("sm.runInterrupted")}
                 </span>
               )}
-              {/* Row actions inline at the end of the title line (was a fixed right rail). */}
-              <TagEditPopover sessionId={sess.id} compact />
-              {(() => {
-                const items = buildRowMenuItems();
-                return items.length > 0 ? <RowMenu items={items} compact /> : null;
-              })()}
+              {/* Row actions inline at the end of the title line (was a fixed right rail).
+                  marginLeft:auto keeps them flush right even when the title is short. */}
+              <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                <TagEditPopover sessionId={sess.id} compact />
+                {(() => {
+                  const items = buildRowMenuItems();
+                  return items.length > 0 ? <RowMenu items={items} compact /> : null;
+                })()}
+              </span>
             </div>}
         {/* Meta line: text group truncates (cwd first), the row actions after it never wrap. */}
         <div style={{ display: "flex", gap: 5, alignItems: "center", marginTop: 1, minWidth: 0 }}>

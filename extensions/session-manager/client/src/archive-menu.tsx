@@ -27,7 +27,8 @@ import { useState, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { getFeatures, t } from "./host-shim";
 import { act, archiveSessions, archiveExtSession, deleteLiveSession, hideExtSession, collectSubtreeIds, useStore, beginOptimisticRemoval } from "./store";
-import { isRunningId } from "./composer-archive.pure";
+import { isRunningId, sameBareSessionId } from "./composer-archive.pure";
+import { onChatSessionChange } from "./chat-session-binding";
 import { showConfirm } from "./confirm-dialog";
 import { ensureReadability, SIc } from "./helpers";
 import { armPending, resetViewIfArchived, canonicalId } from "./pending-archive-state";
@@ -101,6 +102,15 @@ function openArchiveMenu(sessionId: string, rect: AnchorRect, opts?: { running?:
     anchor: { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
   };
   for (const l of archiveMenuState.subs) l();
+}
+
+/** Close a popover still bound to a session other than `id` (the visible session changed).
+ *  Exported for the host surfaces and tests (the React test stub never runs effects). */
+export function closeIfStaleFor(id: string): void {
+  if (archiveMenuState.open && !sameBareSessionId(archiveMenuState.open.sessionId, id)) {
+    closeArchiveMenu();
+    closeSubMenu();
+  }
 }
 
 /* ── 二级子菜单状态（有子会话时展开；同 tag 模式模块级单实例）── */
@@ -183,6 +193,11 @@ export function ArchiveMenuHost() {
     document.addEventListener("mousedown", onDown, true);
     return () => document.removeEventListener("mousedown", onDown, true);
   }, [open, sub]);
+  // The popover is module-level state that survives navigation — close it when the visible
+  // session switches away from the one it was opened against, or a stale binding would act
+  // on the wrong session (2026-12-22: a popover opened on session A archived A while B was
+  // on screen).
+  useEffect(() => onChatSessionChange(closeIfStaleFor), []);
   // Re-place on viewport changes (mobile keyboard, rotation): the anchor is the trigger's
   // geometry at open time, so a shrunken viewport must not leave the popover off-screen.
   useEffect(() => {
@@ -203,12 +218,17 @@ export function ArchiveMenuHost() {
   // ext 源行（zcode/cursor 等只读镜像行，agent 非 pi）：归档管线只认 pi 会话文件，
   // 对这些行走归档必然 skipped 报错——菜单替换为「从列表移除」（视图层归档，源数据不动）。
   const openRow = [...(store.sessions ?? []), ...(store.archived ?? [])]
-    .find((r) => String((r as { id?: unknown }).id) === open.sessionId) as { agent?: string } | undefined;
+    .find((r) => String((r as { id?: unknown }).id) === open.sessionId) as
+    { agent?: string; name?: string; firstMessage?: string } | undefined;
   const isExtRow = !!openRow?.agent && openRow.agent !== "pi";
   // Running pi session: the menu keeps the three archive items only (no delete) and turns the
   // archive into a pending archive. The composer passes its streaming state, the sidebar relies
   // on the running set.
   const isRunning = !isExtRow && (open.running === true || isRunningId(store.running, open.sessionId));
+  // What the popover is bound to, in human terms: the popover can outlive a navigation, so
+  // the header names its target and a successful archive names it again in the toast.
+  const targetTitle = openRow?.name
+    || (typeof openRow?.firstMessage === "string" ? openRow.firstMessage.slice(0, 80) : "");
 
   // 该会话是否有子会话（subagents/forks）：渲染期算一次，决定 › 显示与 hover 展开
   const childIds = collectSubtreeIds(store.sessions, open.sessionId);
@@ -287,6 +307,7 @@ export function ArchiveMenuHost() {
         }
         if (skipped.size) showToast(t("sm.archiveSkipped", { count: skipped.size }), { tone: "info" });
         mainSkipped = skipped.has(canonicalId(sessionId));
+        if (!mainSkipped) showToast(t("sm.archivedToast", { name: targetTitle || sessionId.slice(0, 8) }), { tone: "success" });
       }
       closeArchiveMenu();
       closeSubMenu();
@@ -450,6 +471,15 @@ export function ArchiveMenuHost() {
           display: "flex", flexDirection: "column", gap: GAP,
         }}
       >
+        {/* Target header: the binding is captured at open time and can outlive a navigation —
+            naming it makes a stale binding visible before an option is tapped. */}
+        <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 9px 2px", minWidth: 0, maxWidth: 260 }}>
+          <SIc name="archive" size={12} />
+          <span
+            title={targetTitle || open.sessionId}
+            style={{ fontSize: 10.5, color: "var(--text-dim,#999)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}
+          >{targetTitle || open.sessionId.slice(0, 8)}</span>
+        </div>
         {isExtRow ? (
           <>
             {hasKids ? (

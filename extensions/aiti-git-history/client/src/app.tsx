@@ -11,7 +11,7 @@
  * an agent about a commit. Theme: host CSS vars only — zero hardcoded colors.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { apiUrl, t as hostT, extSvc, extEnsureMaterialized, extOnSvcChange, locale, hostCtx } from "./host-shim";
+import { apiUrl, t as hostT, extSvc, extEnsureMaterialized, extOnSvcChange, locale, hostCtx, showToast } from "./host-shim";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { assignLanes, parseGraphRows } from "@aiti-ai/ext-shared/git-ops-client/graph-lanes";
 import { graphLineStyle, GraphLaneArt, GraphRefChip } from "@aiti-ai/ext-shared/git-ops-client/graph-art";
@@ -60,7 +60,6 @@ export function GitHistoryApp() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
 
   // commits view
   const [filters, setFilters] = useState({ ref: "", author: "", path: "", grep: "", pickaxe: "", since: "", until: "" });
@@ -106,7 +105,7 @@ export function GitHistoryApp() {
   }, [busy]);
 
   const afterWrite = useCallback(() => {
-    setToast(t("gh.done"));
+    showToast(t("gh.done"));
     // branch may have moved: refresh refs
     if (repo) api.refs(repo).then((r: any) => {
       if (r.status === 200) { setBranches(r.data?.branches ?? []); setCurrent(r.data?.current ?? ""); setRepoDir(r.data?.repo ?? repo); }
@@ -261,7 +260,7 @@ export function GitHistoryApp() {
       open = extSvc<(o: any) => void>("aiti-git-review.open");
       work = extSvc<() => void>("aiti-git-review.work");
     }
-    if (!open) { setToast("aiti-git-review unavailable"); return; }
+    if (!open) { showToast("aiti-git-review unavailable", { tone: "error" }); return; }
     open({ path: repoDir || repo, base: payload.base, ref2: payload.ref2, ...(payload.files?.length ? { files: payload.files } : {}) });
     if (typeof work === "function") { try { work(); } catch { /* noop */ } return; }
     const off = extOnSvcChange((key, phase) => {
@@ -332,7 +331,7 @@ export function GitHistoryApp() {
 
   const copyText = useCallback(async (s: string) => {
     try { await navigator.clipboard.writeText(s); } catch { /* clipboard unavailable: silent */ }
-    setToast("copied ✓");
+    showToast("copied ✓");
   }, []);
 
   if (!open) return null;
@@ -708,12 +707,6 @@ export function GitHistoryApp() {
         <div style={{ flexShrink: 0, padding: "6px 14px", fontSize: 11, color: "var(--text)", background: "color-mix(in srgb, var(--danger, var(--text)) 8%, transparent)", borderTop: "1px solid var(--border)", overflowWrap: "anywhere" as const }}>
           {t("gh.errorPrefix")}：{error}
           <button type="button" onClick={() => setError(null)} style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "0 4px" }}>✕</button>
-        </div>
-      ) : null}
-      {toast ? (
-        <div style={{ flexShrink: 0, padding: "6px 14px", fontSize: 11, color: "var(--text-muted)", borderTop: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ flex: 1 }}>{toast}</span>
-          <button type="button" onClick={() => setToast(null)} style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: 0 }}>✕</button>
         </div>
       ) : null}
     </div>

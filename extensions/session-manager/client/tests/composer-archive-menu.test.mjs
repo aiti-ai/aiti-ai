@@ -84,7 +84,7 @@ async function loadComposer(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const src = join(dir, "client", "src");
   mkdirSync(src, { recursive: true });
-  for (const file of ["composer-archive.tsx", "composer-archive.pure.ts"]) {
+  for (const file of ["composer-archive.tsx", "composer-archive.pure.ts", "chat-session-binding.ts"]) {
     writeFileSync(join(src, file), readFileSync(join(srcRoot, file), "utf8"));
   }
   writeFileSync(join(src, "host-shim.ts"), HOST_SHIM_STUB);
