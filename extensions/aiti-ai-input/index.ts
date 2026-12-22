@@ -1024,6 +1024,8 @@ export default {
         "qp.appLabel": "Prompt 应用 · 快速输入",
         "qp.appHint": "管理常用 prompts",
         "qp.appTitle": "打开 Prompt 收藏（管理常用 prompts）",
+        "qp.toggle": "空输入时提示",
+        "qp.toggleTitle": "输入框为空时是否弹出 Prompt 收藏（与扩展管理里的同名功能开关同步）",
         "aux.title": "其他辅助 AI 用量",
         "aux.voiceFix": "AI 语音修正",
         "aux.complete": "AI 续写",
@@ -1153,6 +1155,8 @@ export default {
         "qp.appLabel": "Prompts · quick fill",
         "qp.appHint": "Manage saved prompts",
         "qp.appTitle": "Open Prompt favorites to manage saved prompts",
+        "qp.toggle": "Hint when empty",
+        "qp.toggleTitle": "Whether an empty input shows saved prompts (same switch as in the extension manager)",
         "aux.title": "Other auxiliary AI usage",
         "aux.voiceFix": "AI voice fix",
         "aux.complete": "AI continuation",
@@ -1360,6 +1364,19 @@ export default {
         return json({ ok: true, asrProvider: pv.provider, asrProviderReady: pv.providerReady, asrEngines, autoComplete: enabled("autocomplete.enabled", true), localOnly: enabled("autocomplete.localOnly", false), suggest: enabled("suggest.enabled", false), suggestRun: featureGet("ai-input.suggestRun", false) === true, ctx: size, minChars: Number.isFinite(minCharsParsed) && minCharsParsed >= 0 ? minCharsParsed : 3, voiceFix: enabled("voice.fix", false), voiceIndicator: enabled("voice.indicator", false), asrStreaming: enabled("asr.streaming", true), asrVad: enabled("asr.vad", true), asrSplit: enabled("asr.split", true), asrPass2: enabled("asr.pass2", true), asrHotwordsCount: Number.isFinite(hwCountRaw) && hwCountRaw >= 0 ? hwCountRaw : 100, asrHotwordsIncludeUser: enabled("asr.hotwords.includeUser", true), asrHotwordsIncludeAi: enabled("asr.hotwords.includeAi", true), toolbar: enabled("toolbar.enabled", false), voiceInput: enabled("voice.enabled", false), asrModelStream: sval("asr.model.stream") || "iic/SenseVoiceSmall", asrModelOffline: sval("asr.model.offline") || "Qwen/Qwen3-ASR-0.6B",
         // 小声识别辅助：静音判定阈值 + 输入增益（面板「通用配置」可调）
         asrVadRms: sval("asr.vad.rms") || "0.005", asrInputGain: sval("asr.inputGain") || "1", sessionReference: enabled("suggest.sessionReference", true) });
+      }
+
+      // POST /quick-prompts/enabled { enabled } → persist the empty-composer hint switch
+      // (same feature extman manages; the browser client applies it optimistically).
+      if (p[0] === "quick-prompts" && p[1] === "enabled" && p.length === 2 && req.method === "POST") {
+        const body = await req.json().catch(() => null);
+        const enabled = !(body && body.enabled === false);
+        const reg = (globalThis as Record<string, unknown>).__piWebExt as {
+          setFeatureFlag?: (extId: string, fid: string, enabled: boolean) => boolean;
+        } | undefined;
+        if (!reg?.setFeatureFlag) return json({ ok: false, error: "registry setter 不可用" }, 500);
+        const next = reg.setFeatureFlag("aiti-ai-input", "quickPrompts.enabled", enabled);
+        return json({ ok: true, enabled: next !== false });
       }
 
       // ---------- ASR 二次识别代理（2-pass 第二遍，离线精修，最终文本） ----------

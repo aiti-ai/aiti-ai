@@ -1442,6 +1442,16 @@ export function initSuggest(apiUrl: (p: string) => string) {
     row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
     return row;
   }
+  function setQuickPromptsEnabled(enabled: boolean) {
+    AC.feats.quickPrompts = enabled;
+    try {
+      void fetch(SUG.apiUrl("/api/extensions/aiti-ai-input/quick-prompts/enabled"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      }).catch(() => {});
+    } catch (e) { /* old host: local only */ }
+    if (SUG.popup) sugRender(); // paint the new checkbox state in place
+  }
   function sugBuildPopup() {
     const ta = SUG.ta; if (!ta) return;
     if (!SUG.items.length) {
@@ -1469,7 +1479,19 @@ export function initSuggest(apiUrl: (p: string) => string) {
         const hint = document.createElement("span");
         hint.textContent = "Tab / Enter";
         hint.style.cssText = "font-family:var(--font-mono,ui-monospace,monospace)";
-        header.append(title, hint);
+        if (SUG.empty) {
+          // In the empty-prompt list the header carries the on/off switch for the
+          // same feature extman manages (persisted server-side).
+          const opt = document.createElement("button");
+          opt.type = "button";
+          opt.textContent = (AC.feats.quickPrompts ? "☑ " : "☐ ") + t("qp.toggle");
+          opt.title = t("qp.toggleTitle");
+          opt.style.cssText = "border:1px solid var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:999px;padding:1px 8px;font-size:11px;line-height:1.6;cursor:pointer;font-family:inherit;white-space:nowrap;";
+          opt.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); setQuickPromptsEnabled(!AC.feats.quickPrompts); };
+          header.append(title, opt, hint);
+        } else {
+          header.append(title, hint);
+        }
         pop.appendChild(header);
       }
       let lastGroup = null;
