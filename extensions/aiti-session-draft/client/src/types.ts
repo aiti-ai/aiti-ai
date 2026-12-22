@@ -39,7 +39,7 @@ export interface HostDraftService {
   subscribe(cb: (snapshot: DraftSnapshot | null) => void): () => void;
   openFullPage(): void;
   sendAndSwitch(): void;
-  sendInBackground(): Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+  sendInBackground(options?: { delayedAt?: number | null }): Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
   capabilities(): { openFullPage: boolean; sendAndSwitch: boolean; sendInBackground: boolean };
 }
 
@@ -47,6 +47,8 @@ export interface HostDraftService {
 export interface SessionDraftService {
   add(payload: { text?: string; images?: DraftImage[]; cwd?: string; source?: string }): boolean;
   open(): void;
+  /** Open the pad for a cwd (start an empty draft when none exists); false = fall back. */
+  openFor(cwd?: string | null): boolean;
   getState(): { snapshot: DraftSnapshot | null; minimized: boolean };
   subscribe(cb: () => void): () => void;
 }

@@ -195,6 +195,7 @@ import {
 import { runComposerGate, runComposerSubmit } from "@/lib/composer/bus";
 import { applyChatHooksToText } from "@/lib/composer/chat-hooks";
 import { buildNewSessionRequest } from "@/lib/new-session-request";
+import { buildDelayedSendPlanPayload } from "@/lib/delayed-send";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
 import { isToolPreset, type ToolPreset } from "@/lib/tool-presets";
 import { sendAgentCommand } from "@/lib/agent-client";
@@ -2421,6 +2422,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
 
   useGlobalKeyboardShortcuts({
     onNewSession: (cwd: string) => {
+      // Ctrl+Alt+N follows the toolbar New button: the draft pad is the default
+      // surface when installed (soft dependency, absent = the original page).
+      const pad = getExtClientService<{ openFor?: (cwd: string) => boolean }>("aiti-session-draft.pad");
+      if (pad?.openFor?.(cwd)) return;
       if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);
     },
     activeCwd,
@@ -3924,7 +3929,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const newSessionDraftSvcRef = useRef<{
     openFullPage: () => void;
     sendAndSwitch: () => void;
-    sendInBackground: () => Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+    sendInBackground: (options?: { delayedAt?: number | null }) => Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
   }>({
     openFullPage: () => {},
     sendAndSwitch: () => {},
@@ -3963,10 +3968,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // "Create & stay": no ChatWindow; AppShell runs the same preparer pipeline, the same
   // composer pre-send chain and the same request builder as the fresh composer, then one
   // POST that creates and prompts. A slash/bang draft belongs to the real composer.
-  newSessionDraftSvcRef.current.sendInBackground = async () => {
+  newSessionDraftSvcRef.current.sendInBackground = async (options) => {
     const draft = getNewSessionDraft();
     if (!draft) return { ok: false, error: "empty draft" };
     if (/^\s*[/!]/.test(draft.text)) return { ok: false, error: "command draft: use the full page" };
+    const delayedAt = typeof options?.delayedAt === "number" && options.delayedAt > 0 ? options.delayedAt : null;
+    if (delayedAt !== null && delayedAt <= Date.now()) return { ok: false, error: translate("chat.delayedSendExpired") };
     try {
       // Same order as the live composer: pre-send gate and hooks first, preparers after
       // (a cancelled gate must not leave a worktree or checkout behind).
@@ -3982,6 +3989,31 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const images = draft.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }));
       let detach = true;
       try { detach = localStorage.getItem("pi-web:new-session-detach") !== "0"; } catch { /* storage disabled */ }
+      // Delayed send: same plan payload the fresh composer's DelayedSendControl builds,
+      // posted to the scheduler instead of creating the session now.
+      if (delayedAt !== null) {
+        const snippet = finalText.replace(/\s+/g, " ").slice(0, 48);
+        const payload = buildDelayedSendPlanPayload({
+          name: translate("chat.delayedSendPlanName", { text: snippet }),
+          message: finalText,
+          at: delayedAt,
+          repeat: null,
+          cwd: prepared.cwd,
+          model: draft.choices?.model ? `${draft.choices.model.provider}/${draft.choices.model.modelId}` : null,
+          backend: draft.backend,
+          detach,
+          images: draft.images.map(({ data, mimeType }) => ({ data, mimeType })),
+        });
+        const scheduled = await fetch(apiUrl("/api/extensions/aiti-ai-schedule/plans"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const scheduleResult = await scheduled.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+        if (!scheduled.ok || !scheduleResult?.ok) return { ok: false, error: scheduleResult?.error ?? `HTTP ${scheduled.status}` };
+        if (getNewSessionDraft()?.rev === draft.rev) writeNewSessionDraft({ text: "", images: [] });
+        return { ok: true, scheduledAt: delayedAt };
+      }
       const response = await fetch(apiUrl("/api/agent/new"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4016,7 +4048,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     setNewSessionDraftDelegates({
       openFullPage: () => newSessionDraftSvcRef.current.openFullPage(),
       sendAndSwitch: () => newSessionDraftSvcRef.current.sendAndSwitch(),
-      sendInBackground: () => newSessionDraftSvcRef.current.sendInBackground(),
+      sendInBackground: (options) => newSessionDraftSvcRef.current.sendInBackground(options),
     });
     const dispose = registerExtClientService("pi-web", "pi-web.newSessionDraft", newSessionDraftService);
     return () => {

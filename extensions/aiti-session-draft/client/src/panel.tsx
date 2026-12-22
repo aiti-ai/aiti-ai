@@ -184,6 +184,19 @@ function MiniBar({ snapshot }: { snapshot: DraftSnapshot }) {
  */
 const LAST_CWD_KEY = "aiti-session-draft:lastCwd";
 
+/** Open the pad for `cwd`: reattach an existing draft, or start an empty one there.
+ *  Returns false when there is nothing to show (no cwd and no draft) so callers can
+ *  fall back to the full new-session page. */
+export function openPadFor(cwd?: string | null): boolean {
+  const service = hostDraft();
+  let ok = Boolean(service?.get());
+  if (!ok && cwd) ok = service?.openAt(cwd, { create: true }) ?? false;
+  if (!ok) return false;
+  setMinimized(false);
+  openFloat(PAD_KEY);
+  return true;
+}
+
 export function DraftPadDialogs() {
   const snapshot = useHostDraft();
   const present = usePresent(PAD_KEY);

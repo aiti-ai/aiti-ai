@@ -12,6 +12,33 @@ import type { DraftImage } from "./types";
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+function toLocalInput(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromLocalInput(value: string): number | null {
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function formatTarget(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = new Date();
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return sameDay
+    ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Next 5-minute mark, so the native picker starts somewhere useful. */
+function defaultDelayedAt(): number {
+  const step = 5 * 60 * 1000;
+  return Math.ceil((Date.now() + step) / step) * step;
+}
+
 function fileToImage(file: File): Promise<DraftImage | null> {
   if (!file.type.startsWith("image/") || file.size > MAX_IMAGE_BYTES) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -51,7 +78,8 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const caps = service?.capabilities?.() ?? { openFullPage: false, sendAndSwitch: false, sendInBackground: false };
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<{ ok: boolean; sessionId?: string; error?: string } | null>(null);
+  const [delayedAt, setDelayedAt] = useState<number | null>(null);
+  const [sent, setSent] = useState<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const text = snapshot?.text ?? "";
@@ -62,7 +90,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
     if (mode === "switch") { service.sendAndSwitch(); return; }
     if (commandLike) return;
     setBusy(true);
-    try { setSent(await service.sendInBackground()); } finally { setBusy(false); }
+    try { setSent(await service.sendInBackground({ delayedAt })); } finally { setBusy(false); }
   };
   const target = snapshot?.cwd ?? "";
   const commandLike = /^\s*[/!]/.test(text);
@@ -195,6 +223,34 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           anchor to the focused [data-chat-input] inside the nearest surface. */}
       <div data-ac-bar="1" style={{ display: "none", width: "100%" }} />
 
+      <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", flexShrink: 0 }}>
+        <button
+          type="button"
+          onClick={() => setDelayedAt((current) => current === null ? defaultDelayedAt() : null)}
+          title={t("pad.delay")}
+          aria-pressed={delayedAt !== null}
+          style={{
+            ...btn(false),
+            color: delayedAt !== null ? "var(--accent, #2563eb)" : "var(--text-muted, #777)",
+            borderColor: delayedAt !== null ? "var(--accent, #2563eb)" : "var(--border, #e0e0e0)",
+          }}
+        >
+          ⏰ {delayedAt !== null ? formatTarget(delayedAt) : t("pad.delay")}
+        </button>
+        {delayedAt !== null ? (
+          <>
+            <input
+              type="datetime-local"
+              aria-label={t("pad.delay")}
+              value={toLocalInput(delayedAt)}
+              onChange={(event) => { const next = fromLocalInput(event.target.value); if (next !== null) setDelayedAt(next); }}
+              style={{ fontSize: 11, padding: "2px 4px", borderRadius: 5, border: "1px solid var(--border, #e0e0e0)", background: "var(--bg, #fff)", color: "var(--text, #222)", fontFamily: "inherit" }}
+            />
+            <button type="button" onClick={() => setDelayedAt(null)} aria-label={t("pad.delayClear")} title={t("pad.delayClear")} style={btn(false)}>✕</button>
+          </>
+        ) : null}
+      </div>
+
       <div style={{ display: "flex", flexDirection: "column", gap: 3, flexShrink: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
         <span style={{ fontSize: 10.5, color: "var(--text-muted, #888)", marginRight: "auto", whiteSpace: "nowrap" }}>
@@ -202,7 +258,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         </span>
         {sent?.ok && !text.trim() && images.length === 0 ? (
           <span aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--ok, #10b981)" }}>
-            ✓ {t("pad.sent")}
+            ✓ {sent.scheduledAt ? t("pad.scheduled", { time: formatTarget(sent.scheduledAt) }) : t("pad.sent")}
             {sent.sessionId ? (
               <button
                 type="button"
@@ -231,7 +287,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         >
           {busy ? "…" : t("pad.sendStay")}
         </button>
-        <button type="button" style={btn(!caps.sendAndSwitch || busy || !hasContent)} disabled={!caps.sendAndSwitch || busy || !hasContent} onClick={() => { void runSend("switch"); }}>
+        <button type="button" style={btn(!caps.sendAndSwitch || busy || !hasContent || delayedAt !== null)} disabled={!caps.sendAndSwitch || busy || !hasContent || delayedAt !== null} title={delayedAt !== null ? t("pad.delayNoSwitch") : undefined} onClick={() => { void runSend("switch"); }}>
           {t("pad.sendSwitch")}
         </button>
       </div>

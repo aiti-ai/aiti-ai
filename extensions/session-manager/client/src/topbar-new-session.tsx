@@ -28,7 +28,12 @@ export function TopbarNewSession({ cwd }: Props) {
       data-aiti-shortkey="core.session.new"
       title={t("sm.newSessionIn", { path: cwd })}
       aria-label={t("sm.newSession")}
-      onClick={() => { startNewSessionAt(getExtService<NewSessionService>("pi-web.newSession"), cwd); }}
+      onClick={() => {
+        // Default to the draft pad when it is installed (same surface as the sidebar +).
+        const pad = getExtService<{ openFor?: (path: string) => boolean }>("aiti-session-draft.pad");
+        if (pad?.openFor?.(cwd)) return;
+        startNewSessionAt(getExtService<NewSessionService>("pi-web.newSession"), cwd);
+      }}
       onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
       onMouseLeave={(e) => { e.currentTarget.style.color = "var(--text-muted)"; }}
       style={{

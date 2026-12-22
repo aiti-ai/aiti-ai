@@ -10,7 +10,7 @@
  */
 import { __setCtx, extSvc, regSvc, t } from "./host-shim";
 import { declareDockZones, openFloat, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
-import { DraftPadDialogs, DraftPadRightFace, DraftPadSidebarFace, PAD_KEY } from "./panel";
+import { DraftPadDialogs, DraftPadRightFace, DraftPadSidebarFace, PAD_KEY, openPadFor } from "./panel";
 import { isMinimized, setMinimized, subscribeUi } from "./ui-store";
 import { hostDraft } from "./host-draft";
 import type { SessionDraftService } from "./types";
@@ -23,9 +23,7 @@ function OpenButton() {
       aria-label={t("pad.title")}
       onClick={() => {
         const cwd = extSvc<{ getCwd?: () => string | null }>("pi-web.newSession")?.getCwd?.() ?? null;
-        if (cwd) hostDraft()?.openAt(cwd, { create: true });
-        setMinimized(false);
-        openFloat(PAD_KEY);
+        openPadFor(cwd);
       }}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
@@ -60,7 +58,8 @@ export default function register(ctx: Record<string, any>): void {
 
   const service: SessionDraftService = {
     add: (payload) => hostDraft()?.add(payload) ?? false,
-    open: () => { setMinimized(false); openFloat(PAD_KEY); },
+    open: () => { openPadFor(); },
+    openFor: (cwd) => openPadFor(cwd),
     getState: () => ({ snapshot: hostDraft()?.get() ?? null, minimized: isMinimized() }),
     subscribe: (cb) => {
       const offHost = hostDraft()?.subscribe(cb);
