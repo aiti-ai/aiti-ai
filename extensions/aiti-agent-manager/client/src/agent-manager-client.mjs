@@ -307,9 +307,12 @@ export function registerAgentManagerClient(ctx, config) {
           cache: "no-store",
         });
         const d = await r.json();
+        // A failed installer explains itself on its last output lines (npm's EEXIST,
+        // permission errors); the command alone is not enough to act on.
+        const tail = String(d?.output ?? "").trim().split("\n").filter(Boolean).slice(-2).join(" ");
         setNotice(d?.ok
           ? { ok: true, text: t("am.backends.updated", { version: d.installedAfter ?? "?" }) }
-          : { ok: false, text: t("am.backends.failed", { error: d?.error ?? d?.command ?? `HTTP ${r.status}` }) });
+          : { ok: false, text: t("am.backends.failed", { error: d?.error ?? (tail || d?.command || `HTTP ${r.status}`) }) });
         await checkBackends(true);
       } catch (e) {
         setNotice({ ok: false, text: t("am.backends.failed", { error: e?.message || String(e) }) });
