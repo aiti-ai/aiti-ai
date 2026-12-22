@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-sheet-univer",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -10,7 +10,7 @@
     "en": "Excel Editor"
   },
   "descriptionI18n": {
-    "zh-CN": ".xlsx/.xlsm 在线预览+编辑（exceljs 数据面 + Univer 视图面）；.xls/.ods 只读预览与一键转 .xlsx"
+    "zh-CN": ".xlsx/.xlsm \u5728\u7ebf\u9884\u89c8+\u7f16\u8f91\uff08exceljs \u6570\u636e\u9762 + Univer \u89c6\u56fe\u9762\uff09\uff1b.xls/.ods \u53ea\u8bfb\u9884\u89c8\u4e0e\u4e00\u952e\u8f6c .xlsx"
   },
   "main": "index.ts",
   "scripts": {
@@ -45,7 +45,7 @@
       }
     ]
   },
-  "contentHash": "33a060c0bc89f8a5",
+  "contentHash": "6316027af2068e83",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

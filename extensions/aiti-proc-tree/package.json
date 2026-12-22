@@ -1,20 +1,20 @@
 {
   "name": "@aiti-ai/aiti-proc-tree",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Child-process tree manager — list every process the pi-web ecosystem spawns (terminals, tunnels, subagents, external agents), with CPU/memory and subtree stop; samples only while the panel is open",
+  "description": "Child-process tree manager \u2014 list every process the pi-web ecosystem spawns (terminals, tunnels, subagents, external agents), with CPU/memory and subtree stop; samples only while the panel is open",
   "displayNameI18n": {
     "en": "Process Tree"
   },
   "descriptionI18n": {
-    "zh-CN": "子进程管理——树形列出 pi-web 生态派生的子进程（终端/隧道/子代理/外部 Agent），实时 CPU/内存，可结束单进程或整棵子树；面板打开才采样，折叠即停"
+    "zh-CN": "\u5b50\u8fdb\u7a0b\u7ba1\u7406\u2014\u2014\u6811\u5f62\u5217\u51fa pi-web \u751f\u6001\u6d3e\u751f\u7684\u5b50\u8fdb\u7a0b\uff08\u7ec8\u7aef/\u96a7\u9053/\u5b50\u4ee3\u7406/\u5916\u90e8 Agent\uff09\uff0c\u5b9e\u65f6 CPU/\u5185\u5b58\uff0c\u53ef\u7ed3\u675f\u5355\u8fdb\u7a0b\u6216\u6574\u68f5\u5b50\u6811\uff1b\u9762\u677f\u6253\u5f00\u624d\u91c7\u6837\uff0c\u6298\u53e0\u5373\u505c"
   },
-  "soul": "谁在跑、吃多少、从哪来——一棵树看全，点一下就能停。",
+  "soul": "\u8c01\u5728\u8dd1\u3001\u5403\u591a\u5c11\u3001\u4ece\u54ea\u6765\u2014\u2014\u4e00\u68f5\u6811\u770b\u5168\uff0c\u70b9\u4e00\u4e0b\u5c31\u80fd\u505c\u3002",
   "soulI18n": {
-    "en": "Who is running, how much it eats, where it came from — one tree, one click to stop."
+    "en": "Who is running, how much it eats, where it came from \u2014 one tree, one click to stop."
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
@@ -42,7 +42,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "contentHash": "dd5093297964428c",
+  "contentHash": "1c12cd6ae2efd47a",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

@@ -1,18 +1,18 @@
 {
   "name": "@aiti-ai/aiti-subagents",
-  "version": "0.4.26",
+  "version": "0.4.27",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Subagent fleet — Fleet observation / run control / agent management / concurrency config — fork engine, tools belong to upstream pi-subagents",
+  "description": "Subagent fleet \u2014 Fleet observation / run control / agent management / concurrency config \u2014 fork engine, tools belong to upstream pi-subagents",
   "displayNameI18n": {
     "en": "Subagents"
   },
   "descriptionI18n": {
-    "zh-CN": "子代理舰队 Fleet 观测/运行控制/Agent 管理/并发配置——fork 引擎，工具归上游 pi-subagents"
+    "zh-CN": "\u5b50\u4ee3\u7406\u8230\u961f Fleet \u89c2\u6d4b/\u8fd0\u884c\u63a7\u5236/Agent \u7ba1\u7406/\u5e76\u53d1\u914d\u7f6e\u2014\u2014fork \u5f15\u64ce\uff0c\u5de5\u5177\u5f52\u4e0a\u6e38 pi-subagents"
   },
-  "soul": "主 agent 负责思考，脏活累活分给专职的它。",
+  "soul": "\u4e3b agent \u8d1f\u8d23\u601d\u8003\uff0c\u810f\u6d3b\u7d2f\u6d3b\u5206\u7ed9\u4e13\u804c\u7684\u5b83\u3002",
   "soulI18n": {
     "en": "The main agent does the thinking; the dirty work goes to the specialist."
   },
@@ -36,7 +36,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "d2df2572dc11d888",
+  "contentHash": "42fdbcf3f8c1568b",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

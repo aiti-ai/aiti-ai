@@ -1,7 +1,7 @@
 {
   "name": "@aiti-ai/pi-session-search",
-  "version": "0.1.4",
-  "description": "Give the pi agent session_search / session_read tools: full-text search across past sessions (optionally every agent family via a pi-web session-manager index) and read original messages — recover context lost to compaction, find how something was done before. A pi package.",
+  "version": "0.1.5",
+  "description": "Give the pi agent session_search / session_read tools: full-text search across past sessions (optionally every agent family via a pi-web session-manager index) and read original messages \u2014 recover context lost to compaction, find how something was done before. A pi package.",
   "keywords": [
     "pi",
     "pi-package",
@@ -47,5 +47,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "fcebac049d6953be"
+  "contentHash": "fe94cfcd1fc93e07"
 }

@@ -1,12 +1,12 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.56",
+  "version": "0.1.57",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
+  "description": "pi-web extension shared layer (_shared packaged in place) \u2014 per-file exposure via exports subpaths",
   "exports": {
     "./agent-accounts": "./agent-accounts.ts",
     "./agent-capabilities": "./agent-capabilities.ts",
@@ -98,7 +98,7 @@
   },
   "license": "MIT",
   "aitiExtProtocol": "1.0",
-  "contentHash": "8e12abaa5efceb96",
+  "contentHash": "6ea560daf15b494a",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

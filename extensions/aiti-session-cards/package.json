@@ -1,20 +1,20 @@
 {
   "name": "@aiti-ai/aiti-session-cards",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Session request card extension — full UI for interaction-primitive cards (zcode plan approval / AskUser / omp OAuth / generic fallback) and tool authorization cards",
+  "description": "Session request card extension \u2014 full UI for interaction-primitive cards (zcode plan approval / AskUser / omp OAuth / generic fallback) and tool authorization cards",
   "displayNameI18n": {
     "en": "Session Request Cards (approval/Q&A/authorization)"
   },
   "descriptionI18n": {
-    "zh-CN": "会话请求卡扩展——交互元语卡（zcode 方案审批 / AskUser / omp OAuth / generic 兜底）与工具授权卡完整 UI，自 pi-web core 外迁（agent 能力 UI 去核化 P1）"
+    "zh-CN": "\u4f1a\u8bdd\u8bf7\u6c42\u5361\u6269\u5c55\u2014\u2014\u4ea4\u4e92\u5143\u8bed\u5361\uff08zcode \u65b9\u6848\u5ba1\u6279 / AskUser / omp OAuth / generic \u515c\u5e95\uff09\u4e0e\u5de5\u5177\u6388\u6743\u5361\u5b8c\u6574 UI\uff0c\u81ea pi-web core \u5916\u8fc1\uff08agent \u80fd\u529b UI \u53bb\u6838\u5316 P1\uff09"
   },
-  "soul": "agent 求你作答的卡片，长什么样由扩展说了算。",
+  "soul": "agent \u6c42\u4f60\u4f5c\u7b54\u7684\u5361\u7247\uff0c\u957f\u4ec0\u4e48\u6837\u7531\u6269\u5c55\u8bf4\u4e86\u7b97\u3002",
   "soulI18n": {
-    "en": "The cards where an agent begs you for an answer — what they look like is the extension's call."
+    "en": "The cards where an agent begs you for an answer \u2014 what they look like is the extension's call."
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
@@ -34,7 +34,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "35630e175049db45",
+  "contentHash": "1e731c656c3b6493",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

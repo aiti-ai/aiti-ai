@@ -1,16 +1,16 @@
 {
   "name": "@aiti-ai/aiti-extman",
-  "version": "0.1.32",
+  "version": "0.1.33",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Extension manager — search / enable-disable / install / online registry",
+  "description": "Extension manager \u2014 search / enable-disable / install / online registry",
   "displayNameI18n": {
     "en": "Extension Manager"
   },
   "descriptionI18n": {
-    "zh-CN": "扩展管理器 —— 搜索/启停/安装/在线注册表"
+    "zh-CN": "\u6269\u5c55\u7ba1\u7406\u5668 \u2014\u2014 \u641c\u7d22/\u542f\u505c/\u5b89\u88c5/\u5728\u7ebf\u6ce8\u518c\u8868"
   },
   "homepage": "https://aiti.pw/extensions/aiti-extman.html",
   "dependencies": {
@@ -25,7 +25,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "管扩展的，也该是个扩展。",
+  "soul": "\u7ba1\u6269\u5c55\u7684\uff0c\u4e5f\u8be5\u662f\u4e2a\u6269\u5c55\u3002",
   "soulI18n": {
     "en": "The one managing extensions should be an extension itself."
   },
@@ -46,7 +46,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "41579967b137e7fd",
+  "contentHash": "2bfdb37c4a1a149c",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

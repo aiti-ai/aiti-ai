@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-attach-agent",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -10,11 +10,11 @@
     "en": "Attach Session Backend"
   },
   "descriptionI18n": {
-    "zh-CN": "Socket 附着已运行 agent 进程 —— 连接 pi TUI bridge；支持环境变量全自动（PI_WEB_BRIDGE_AUTO=1 任何 CLI 会话自动上桥）；followUp 排队回显 + 图片附件透传 + 空闲超时退出"
+    "zh-CN": "Socket \u9644\u7740\u5df2\u8fd0\u884c agent \u8fdb\u7a0b \u2014\u2014 \u8fde\u63a5 pi TUI bridge\uff1b\u652f\u6301\u73af\u5883\u53d8\u91cf\u5168\u81ea\u52a8\uff08PI_WEB_BRIDGE_AUTO=1 \u4efb\u4f55 CLI \u4f1a\u8bdd\u81ea\u52a8\u4e0a\u6865\uff09\uff1bfollowUp \u6392\u961f\u56de\u663e + \u56fe\u7247\u9644\u4ef6\u900f\u4f20 + \u7a7a\u95f2\u8d85\u65f6\u9000\u51fa"
   },
-  "soul": "不抢方向盘——agent 已经在跑，附着上去看就好。",
+  "soul": "\u4e0d\u62a2\u65b9\u5411\u76d8\u2014\u2014agent \u5df2\u7ecf\u5728\u8dd1\uff0c\u9644\u7740\u4e0a\u53bb\u770b\u5c31\u597d\u3002",
   "soulI18n": {
-    "en": "Don't grab the steering wheel — the agent is already running; attach to it and watch."
+    "en": "Don't grab the steering wheel \u2014 the agent is already running; attach to it and watch."
   },
   "piWeb": {
     "protocol": "1.0",
@@ -29,7 +29,7 @@
     "@aiti-ai/ext-shared": "^0.1.29"
   },
   "license": "MIT",
-  "contentHash": "ae55c56e2b9ecd5f",
+  "contentHash": "a8ded1bf93c97efe",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

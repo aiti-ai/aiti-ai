@@ -4,18 +4,18 @@
   "devDependencies": {
     "esbuild": "^0.25.12"
   },
-  "soul": "AI 说得再好，抄起来也挺费劲。",
+  "soul": "AI \u8bf4\u5f97\u518d\u597d\uff0c\u6284\u8d77\u6765\u4e5f\u633a\u8d39\u52b2\u3002",
   "soulI18n": {
     "en": "However well the AI says it, copying it is still a chore."
   },
-  "description": "Message click recognition — paragraph/heading/code-line clicks → quote/copy/option popups + clause/line highlighting",
+  "description": "Message click recognition \u2014 paragraph/heading/code-line clicks \u2192 quote/copy/option popups + clause/line highlighting",
   "displayNameI18n": {
     "en": "Message Intelligence"
   },
   "descriptionI18n": {
-    "zh-CN": "消息点击识别 —— 段落/标题/代码行点击 → 引用/复制/选项弹层 + 子句/行高亮"
+    "zh-CN": "\u6d88\u606f\u70b9\u51fb\u8bc6\u522b \u2014\u2014 \u6bb5\u843d/\u6807\u9898/\u4ee3\u7801\u884c\u70b9\u51fb \u2192 \u5f15\u7528/\u590d\u5236/\u9009\u9879\u5f39\u5c42 + \u5b50\u53e5/\u884c\u9ad8\u4eae"
   },
-  "version": "0.1.26",
+  "version": "0.1.27",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -30,7 +30,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "834c42bb9bd67156",
+  "contentHash": "2efb01a2645f0d72",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

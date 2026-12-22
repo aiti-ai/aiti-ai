@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-onlyoffice",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -10,7 +10,7 @@
     "en": "OnlyOffice Editor"
   },
   "descriptionI18n": {
-    "zh-CN": ".docx/.xlsx/.pptx 完整保真预览+编辑（OnlyOffice DocumentServer Docker 后端）。AGPL 社区版，feature 默认关"
+    "zh-CN": ".docx/.xlsx/.pptx \u5b8c\u6574\u4fdd\u771f\u9884\u89c8+\u7f16\u8f91\uff08OnlyOffice DocumentServer Docker \u540e\u7aef\uff09\u3002AGPL \u793e\u533a\u7248\uff0cfeature \u9ed8\u8ba4\u5173"
   },
   "main": "index.ts",
   "scripts": {
@@ -38,7 +38,7 @@
       }
     ]
   },
-  "contentHash": "3418979e8232b2e9",
+  "contentHash": "a3b816cbf4cbcf77",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

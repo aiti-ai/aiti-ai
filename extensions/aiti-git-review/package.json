@@ -1,17 +1,17 @@
 {
   "name": "@aiti-ai/aiti-git-review",
-  "version": "0.2.23",
+  "version": "0.2.24",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "Dedicated to reviewing uncommitted changes — Monaco diff workspace (side-by-side/merged/new-only/outline) + line-level annotations (must/suggest/question) + anchor flag-line re-mapping (stays valid while editing mid-review) + summary final-review checklist + AI pre-review (aiti_review_* tools injected only into review sessions, zero tools day-to-day)",
+  "description": "Dedicated to reviewing uncommitted changes \u2014 Monaco diff workspace (side-by-side/merged/new-only/outline) + line-level annotations (must/suggest/question) + anchor flag-line re-mapping (stays valid while editing mid-review) + summary final-review checklist + AI pre-review (aiti_review_* tools injected only into review sessions, zero tools day-to-day)",
   "displayNameI18n": {
     "en": "Git Review"
   },
   "descriptionI18n": {
-    "zh-CN": "专职审核未提交变更 —— Monaco diff 工作区（并排/合并/纯新/大纲）+ 行级标注（必须/建议/疑问）+ anchor 标志行重映射（边审边改不失效）+ 汇总终审清单 + AI 预审（aiti_review_* 工具只注入评审会话，日常零工具）"
+    "zh-CN": "\u4e13\u804c\u5ba1\u6838\u672a\u63d0\u4ea4\u53d8\u66f4 \u2014\u2014 Monaco diff \u5de5\u4f5c\u533a\uff08\u5e76\u6392/\u5408\u5e76/\u7eaf\u65b0/\u5927\u7eb2\uff09+ \u884c\u7ea7\u6807\u6ce8\uff08\u5fc5\u987b/\u5efa\u8bae/\u7591\u95ee\uff09+ anchor \u6807\u5fd7\u884c\u91cd\u6620\u5c04\uff08\u8fb9\u5ba1\u8fb9\u6539\u4e0d\u5931\u6548\uff09+ \u6c47\u603b\u7ec8\u5ba1\u6e05\u5355 + AI \u9884\u5ba1\uff08aiti_review_* \u5de5\u5177\u53ea\u6ce8\u5165\u8bc4\u5ba1\u4f1a\u8bdd\uff0c\u65e5\u5e38\u96f6\u5de5\u5177\uff09"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
@@ -21,7 +21,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "作为人类，这是我对抗ai的最后倔犟了",
+  "soul": "\u4f5c\u4e3a\u4eba\u7c7b\uff0c\u8fd9\u662f\u6211\u5bf9\u6297ai\u7684\u6700\u540e\u5014\u729f\u4e86",
   "soulI18n": {
     "en": "As a human, this is my last stubborn stand against AI."
   },
@@ -43,7 +43,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "66877523ee9f0884",
+  "contentHash": "f41af65d37b634ea",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

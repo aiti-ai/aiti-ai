@@ -1,17 +1,17 @@
 {
   "name": "@aiti-ai/aiti-acp-agent",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "A universal ACP driver — one adapter connects all Agent Client Protocol agents (26 built-in with auto-detection + custom backend panel + permission cards/queue/model catalog)",
+  "description": "A universal ACP driver \u2014 one adapter connects all Agent Client Protocol agents (26 built-in with auto-detection + custom backend panel + permission cards/queue/model catalog)",
   "displayNameI18n": {
     "en": "ACP Session Backend"
   },
   "descriptionI18n": {
-    "zh-CN": "泛用 ACP 驱动 —— 一个适配器接所有 Agent Client Protocol agent（26 家内置自动探测，对齐 agent-shell 全量清单 + 自定义后端面板 + 授权卡/队列/模型目录）"
+    "zh-CN": "\u6cdb\u7528 ACP \u9a71\u52a8 \u2014\u2014 \u4e00\u4e2a\u9002\u914d\u5668\u63a5\u6240\u6709 Agent Client Protocol agent\uff0826 \u5bb6\u5185\u7f6e\u81ea\u52a8\u63a2\u6d4b\uff0c\u5bf9\u9f50 agent-shell \u5168\u91cf\u6e05\u5355 + \u81ea\u5b9a\u4e49\u540e\u7aef\u9762\u677f + \u6388\u6743\u5361/\u961f\u5217/\u6a21\u578b\u76ee\u5f55\uff09"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
@@ -20,7 +20,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "协议统一了，适配器只需要写一次。",
+  "soul": "\u534f\u8bae\u7edf\u4e00\u4e86\uff0c\u9002\u914d\u5668\u53ea\u9700\u8981\u5199\u4e00\u6b21\u3002",
   "soulI18n": {
     "en": "Once the protocol is unified, the adapter only needs to be written once."
   },
@@ -42,7 +42,7 @@
     "@aiti-ai/ext-shared": "^0.1.41"
   },
   "license": "MIT",
-  "contentHash": "d0e516c76de8e736",
+  "contentHash": "38d98f0ffb815be4",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

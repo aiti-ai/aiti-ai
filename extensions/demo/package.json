@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/demo",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -12,7 +12,7 @@
     "en": "Demo"
   },
   "descriptionI18n": {
-    "zh-CN": "全插槽演示扩展 —— 框架验证用，覆盖每个扩展点"
+    "zh-CN": "\u5168\u63d2\u69fd\u6f14\u793a\u6269\u5c55 \u2014\u2014 \u6846\u67b6\u9a8c\u8bc1\u7528\uff0c\u8986\u76d6\u6bcf\u4e2a\u6269\u5c55\u70b9"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
@@ -26,7 +26,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "框架先有例子，人才有样子。",
+  "soul": "\u6846\u67b6\u5148\u6709\u4f8b\u5b50\uff0c\u4eba\u624d\u6709\u6837\u5b50\u3002",
   "soulI18n": {
     "en": "The framework needs examples before people have a model to follow."
   },
@@ -78,5 +78,5 @@
   "publishConfig": {
     "access": "public"
   },
-  "contentHash": "37109873c216e18a"
+  "contentHash": "87a501fd55970afe"
 }

@@ -1,18 +1,18 @@
 {
   "name": "@aiti-ai/aiti-cursor-agent",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Drives Cursor Agent CLI sessions (agentKey: cursor) — stream-json print mode + --resume multi-turn; Cursor IDE sessions parsed read-only",
+  "description": "Drives Cursor Agent CLI sessions (agentKey: cursor) \u2014 stream-json print mode + --resume multi-turn; Cursor IDE sessions parsed read-only",
   "displayNameI18n": {
     "en": "Cursor CLI Session Backend"
   },
   "descriptionI18n": {
-    "zh-CN": "驱动 Cursor Agent CLI 会话（agentKey: cursor）——stream-json print 模式 + --resume 多轮；Cursor IDE 会话只读解析"
+    "zh-CN": "\u9a71\u52a8 Cursor Agent CLI \u4f1a\u8bdd\uff08agentKey: cursor\uff09\u2014\u2014stream-json print \u6a21\u5f0f + --resume \u591a\u8f6e\uff1bCursor IDE \u4f1a\u8bdd\u53ea\u8bfb\u89e3\u6790"
   },
-  "soul": "把 Cursor 的 agent 也接进 pi-web 的会话宇宙。",
+  "soul": "\u628a Cursor \u7684 agent \u4e5f\u63a5\u8fdb pi-web \u7684\u4f1a\u8bdd\u5b87\u5b99\u3002",
   "soulI18n": {
     "en": "Bring Cursor's agent into pi-web's session universe too."
   },
@@ -38,7 +38,7 @@
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
-  "contentHash": "08cadf684dbe8b2c",
+  "contentHash": "848f621eb8faa82a",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

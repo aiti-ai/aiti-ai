@@ -1,19 +1,19 @@
 {
   "name": "@aiti-ai/aiti-queue-keeper",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "Full queue panel for the composer (queuePanel-slot takeover): banners, row operations (move / drag / steer-send / to-followUp / recall / delete) and a recycle bin — fully client-side.",
+  "description": "Full queue panel for the composer (queuePanel-slot takeover): banners, row operations (move / drag / steer-send / to-followUp / recall / delete) and a recycle bin \u2014 fully client-side.",
   "displayNameI18n": {
     "en": "Queue Keeper"
   },
   "descriptionI18n": {
-    "zh-CN": "队列面板接管 —— 完整队列 UI（横幅/行操作/拖拽排序/回收站/撤销条/导入导出），core 回到上游同形兜底"
+    "zh-CN": "\u961f\u5217\u9762\u677f\u63a5\u7ba1 \u2014\u2014 \u5b8c\u6574\u961f\u5217 UI\uff08\u6a2a\u5e45/\u884c\u64cd\u4f5c/\u62d6\u62fd\u6392\u5e8f/\u56de\u6536\u7ad9/\u64a4\u9500\u6761/\u5bfc\u5165\u5bfc\u51fa\uff09\uff0ccore \u56de\u5230\u4e0a\u6e38\u540c\u5f62\u515c\u5e95"
   },
-  "soul": "排队不可怕，可怕的是排完队忘了自己要说什么。",
+  "soul": "\u6392\u961f\u4e0d\u53ef\u6015\uff0c\u53ef\u6015\u7684\u662f\u6392\u5b8c\u961f\u5fd8\u4e86\u81ea\u5df1\u8981\u8bf4\u4ec0\u4e48\u3002",
   "soulI18n": {
     "en": "Queuing isn't scary; what's scary is forgetting what you wanted to say after queuing."
   },
@@ -35,7 +35,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "39394a35ba27e309",
+  "contentHash": "7c8ced3b80ca69b3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-cmd-log",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
@@ -10,9 +10,9 @@
     "en": "Command Log"
   },
   "descriptionI18n": {
-    "zh-CN": "浏览 pi-cmd-log 记录的 bash 命令全量输出：被 `| tail` / `| head` 丢弃的部分、pi 截断的长输出，按会话索引"
+    "zh-CN": "\u6d4f\u89c8 pi-cmd-log \u8bb0\u5f55\u7684 bash \u547d\u4ee4\u5168\u91cf\u8f93\u51fa\uff1a\u88ab `| tail` / `| head` \u4e22\u5f03\u7684\u90e8\u5206\u3001pi \u622a\u65ad\u7684\u957f\u8f93\u51fa\uff0c\u6309\u4f1a\u8bdd\u7d22\u5f15"
   },
-  "soul": "被 tail 吃掉的那段，还在这里。",
+  "soul": "\u88ab tail \u5403\u6389\u7684\u90a3\u6bb5\uff0c\u8fd8\u5728\u8fd9\u91cc\u3002",
   "soulI18n": {
     "en": "The part tail ate is still here."
   },
@@ -72,5 +72,5 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "contentHash": "07c034407b3972f7"
+  "contentHash": "79840754137539cc"
 }

@@ -1,18 +1,18 @@
 {
   "name": "@aiti-ai/aiti-draft-keeper",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Draft persistence and crash recovery for the composer — the sole owner of the composer draft state machine (v2 intent contract), shared slots across tabs, 7-day stale pruning.",
+  "description": "Draft persistence and crash recovery for the composer \u2014 the sole owner of the composer draft state machine (v2 intent contract), shared slots across tabs, 7-day stale pruning.",
   "displayNameI18n": {
     "en": "Draft Keeper"
   },
   "descriptionI18n": {
-    "zh-CN": "草稿持久化 + 恢复接管 —— composer 契约 v2 唯一所有者（applyIntent 唯一写入口）、多标签共享槽位、无贡献不回写防震荡、pruneStale 7 天清理、水合后恢复"
+    "zh-CN": "\u8349\u7a3f\u6301\u4e45\u5316 + \u6062\u590d\u63a5\u7ba1 \u2014\u2014 composer \u5951\u7ea6 v2 \u552f\u4e00\u6240\u6709\u8005\uff08applyIntent \u552f\u4e00\u5199\u5165\u53e3\uff09\u3001\u591a\u6807\u7b7e\u5171\u4eab\u69fd\u4f4d\u3001\u65e0\u8d21\u732e\u4e0d\u56de\u5199\u9632\u9707\u8361\u3001pruneStale 7 \u5929\u6e05\u7406\u3001\u6c34\u5408\u540e\u6062\u590d"
   },
-  "soul": "崩溃可以带走页面，带不走你打到一半的话。",
+  "soul": "\u5d29\u6e83\u53ef\u4ee5\u5e26\u8d70\u9875\u9762\uff0c\u5e26\u4e0d\u8d70\u4f60\u6253\u5230\u4e00\u534a\u7684\u8bdd\u3002",
   "soulI18n": {
     "en": "A crash can take the page away, but not the words you were halfway through typing."
   },
@@ -29,7 +29,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "0ae39e556113eadc",
+  "contentHash": "c2de5131a09e7b7b",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

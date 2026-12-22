@@ -1,18 +1,18 @@
 {
   "name": "@aiti-ai/aiti-git-ops",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "publisher": {
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Whitelisted git write engine — checkout precheck / stash / plan breakpoints / audit / changed topic, consumed by folder and session-manager",
+  "description": "Whitelisted git write engine \u2014 checkout precheck / stash / plan breakpoints / audit / changed topic, consumed by folder and session-manager",
   "displayNameI18n": {
     "en": "Git Ops (shared git operations engine)"
   },
   "descriptionI18n": {
-    "zh-CN": "白名单 git 写引擎——checkout 预检 / stash / plan 断点 / 审计 / changed topic，供 folder 与 session-manager 消费"
+    "zh-CN": "\u767d\u540d\u5355 git \u5199\u5f15\u64ce\u2014\u2014checkout \u9884\u68c0 / stash / plan \u65ad\u70b9 / \u5ba1\u8ba1 / changed topic\uff0c\u4f9b folder \u4e0e session-manager \u6d88\u8d39"
   },
-  "soul": "一处写仓，处处安全。",
+  "soul": "\u4e00\u5904\u5199\u4ed3\uff0c\u5904\u5904\u5b89\u5168\u3002",
   "soulI18n": {
     "en": "One place to write the repo, every place stays safe."
   },
@@ -29,7 +29,7 @@
     "@aiti-ai/ext-shared": "^0.1.48"
   },
   "license": "MIT",
-  "contentHash": "14aeb6b381904b7e",
+  "contentHash": "9582a50606ad162e",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
