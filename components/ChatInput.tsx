@@ -15,6 +15,7 @@ import {
   type DraftSnapshot as ChatDraft,
   getDraftApi,
 } from "@/lib/composer/draft-api";
+import { applyChatHooksToText } from "@/lib/composer/chat-hooks";
 import {
   MAX_ATTACHED_IMAGE_BYTES,
   MAX_ATTACHED_IMAGES,
@@ -3103,19 +3104,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Unified entry for extension chat hooks: Enter send / steer / queue (follow-up)
   // all pass through here — [element N]/[answer N]/[error N] placeholders are
   // replaced on every send path (devtools extension: candidate content + source prefix)
-  const applyChatHooks = useCallback((text: string): string => {
-    const chatHooks = chatHooksRef.current ?? [];
-    let finalMsg = text;
-    for (const hk of chatHooks) {
-      if (typeof hk.preSend === "function") {
-        try {
-          const r = hk.preSend(finalMsg);
-          if (r && typeof r.text === "string") finalMsg = r.text;
-        } catch { /* a failing hook must not block sending */ }
-      }
-    }
-    return finalMsg;
-  }, []);
+  const applyChatHooks = useCallback((text: string): string => applyChatHooksToText(chatHooksRef.current, text), []);
   useLayoutEffect(() => {
     if (builtinCommandPending) {
       const cancelRestore = (event: PointerEvent) => {

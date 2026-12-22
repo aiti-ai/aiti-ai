@@ -45,6 +45,7 @@ import { snapshotOfSessionRead } from "@/lib/session-view-prefetch";
 import { getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
+import { buildNewSessionRequest } from "@/lib/new-session-request";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { useExtensionUi, type ExtensionUiCustomRequest, type ExtensionUiDialogRequest } from "@/hooks/useExtensionUi";
 import { useSessionModels } from "@/hooks/useSessionModels";
@@ -448,6 +449,8 @@ export interface UseAgentSessionOptions {
   deferInitialScroll?: boolean;
   /** A fresh composer's model and reasoning picks to start with: the composer it replaces had them. */
   initialNewSessionChoices?: NewSessionChoices | null;
+  /** A fresh composer's tool preset to start with (draft-pad handoff); consumed once. */
+  initialToolPreset?: ToolPreset | null;
   /** A fresh composer reports its own model and reasoning picks, on mount and as they change. */
   onNewSessionChoicesChange?: (choices: NewSessionChoices) => void;
   /** The page's translator, for the notices the hook writes itself. */
@@ -641,6 +644,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // New-session backend (providerType): mirrored in a ref so the ensureNewSession callback stays stable.
   const newSessionBackendRef = useRef<string | null | undefined>(opts.newSessionBackend);
   newSessionBackendRef.current = opts.newSessionBackend;
+  // Carried once by a handoff: the first fresh-session layout effect takes it, later ones
+  // fall back to the stored preference.
+  const initialToolPresetRef = useRef<ToolPreset | null>(opts.initialToolPreset ?? null);
   // Mirrored like the backend itself: ensureNewSession's identity must stay stable.
   const newSessionDetachRef = useRef<boolean | undefined>(opts.newSessionDetach);
   newSessionDetachRef.current = opts.newSessionDetach;
@@ -1259,6 +1265,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   useLayoutEffect(() => {
     if (!existingSessionId && (!isNew || sessionIdRef.current)) return;
+    const carried = initialToolPresetRef.current;
+    if (carried) {
+      initialToolPresetRef.current = null;
+      setToolPresetState(carried);
+      return;
+    }
     setToolPresetState(getPreferredToolPreset());
   }, [existingSessionId, isNew, setToolPresetState]);
 
@@ -1983,25 +1995,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // so pi resolves settings.json defaultTools instead of being pinned to ours (#700).
       const toolNames = getToolNamesForPreset(toolPreset);
       sessionToolsPinnedRef.current = toolNames !== undefined;
-      const backend = newSessionBackendRef.current;
+      // Shared with the draft pad's background send: one builder, no drift.
+      const request = buildNewSessionRequest({
+        cwd: prepared.cwd,
+        request: prepared.request,
+        toolPreset,
+        backend: newSessionBackendRef.current,
+        detach: newSessionDetachRef.current,
+        model: selectedModel,
+        thinkingLevel: selectedThinkingLevel,
+      });
       const res = await fetch(apiUrl("/api/agent/new"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cwd: prepared.cwd,
-          type: "ensure_session",
-          // Extension contributions (e.g. the display picked before the session
-          // existed); cwd/type are reserved and already filtered out.
-          ...(prepared.request ?? {}),
-          ...(toolNames !== undefined ? { toolNames } : {}),
-          ...(backend ? { providerType: backend } : {}),
-          // Only meaningful with a provider; the host decides whether it applies.
-          ...(backend && newSessionDetachRef.current !== undefined ? { detach: newSessionDetachRef.current } : {}),
-          ...(selectedModel ? { provider: selectedModel.provider, modelId: selectedModel.modelId } : {}),
-          ...(selectedThinkingLevel
-            ? { thinkingLevel: selectedThinkingLevel }
-            : {}),
-        }),
+        body: JSON.stringify({ type: "ensure_session", ...request }),
       });
       if (!res.ok) {
         // The server's reason (a project folder that no longer exists, a model Chat only

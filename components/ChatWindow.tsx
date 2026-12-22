@@ -94,7 +94,7 @@ import { useIsMobile, useIsCompact } from "@/hooks/useIsMobile";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
 import type { DebugClientSession } from "@/lib/debug-types";
-import type { ToolEntry } from "@/lib/tool-presets";
+import type { ToolEntry, ToolPreset } from "@/lib/tool-presets";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import type { BackendUsageSnapshot } from "@/lib/ext/types";
 import { getHomeDir, subscribeHomeDir } from "@/lib/home-dir";
@@ -138,6 +138,11 @@ interface Props {
   /** A fresh composer's model and reasoning picks, carried from the composer it replaces. */
   initialNewSessionChoices?: NewSessionChoices | null;
   onNewSessionChoicesChange?: (choices: NewSessionChoices) => void;
+  /** A fresh composer's backend/tool preset to start with (draft-pad handoff). */
+  initialNewSessionBackend?: string | null;
+  initialNewSessionToolPreset?: ToolPreset | null;
+  /** A fresh composer reports the options that belong to its draft (draft-pad snapshot). */
+  onNewSessionOptionsChange?: (options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }) => void;
   onAgentEnd?: (end: AgentEndInfo) => void;
   onSessionEnded?: (sessionId: string) => void;
   onToolEnd?: (toolName: string) => void;
@@ -397,7 +402,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialNewSessionBackend, initialNewSessionToolPreset, onNewSessionOptionsChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -484,7 +489,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     homeDir && root.startsWith(homeDir) ? `~${root.slice(homeDir.length)}` : root;
   const backendWorkspace = newSessionWorkspace ?? newSessionCwd ?? null;
   const [sessionBackend, setSessionBackend] = useState<string | null>(() =>
-    getWorkspaceBackend(backendWorkspace),
+    initialNewSessionBackend !== undefined && initialNewSessionBackend !== null
+      ? initialNewSessionBackend
+      : getWorkspaceBackend(backendWorkspace),
   );
   // The workspace can also move without remounting this window (the sidebar syncs
   // the active project in place): follow it with that workspace's own memory
@@ -649,7 +656,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
-    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), onNewSessionDelayedScheduled: (info) => setDelayedSendScheduled(info), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
+    newSessionDetach: detachNewSession, newSessionDelayedSend: delayedSend, onNewSessionDelayedConsumed: () => setDelayedSend(null), onNewSessionDelayedScheduled: (info) => setDelayedSendScheduled(info), newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialToolPreset: initialNewSessionToolPreset, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
     modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen,
     onOpenSettings, t,
     // The five granular reports ride through toolbarReports: each shim fills the
@@ -659,6 +666,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     promptAnchorSpacerHeightRef,
     bottomComposerHeightRef,
   });
+  // The draft pad snapshots these with the parked draft; report only on the fresh composer.
+  useEffect(() => {
+    if (!isNew) return;
+    onNewSessionOptionsChange?.({ backend: sessionBackend, toolPreset, permissionMode: permissionMode ?? null });
+  }, [isNew, sessionBackend, toolPreset, permissionMode, onNewSessionOptionsChange]);
   const reloadModels = useCallback(() => { void loadModels(); }, [loadModels]);
   // Message-image gallery: flatten the loaded transcript once per messages/entryIds change.
   // The getter stays referentially stable, so streaming transcript updates never re-render
@@ -1982,9 +1994,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, []);
   // The manager's client is lazy: materialize it, then use the service it registers
   // (a plain click on the dropdown entry is an interaction moment).
-  const openAgentManager = useCallback(() => {
+  const openAgentManager = useCallback((opts?: { view?: string; providerType?: string; update?: boolean }) => {
     void ensureExtMaterialized("aiti-agent-manager")
-      .then(() => getExtClientService<(opts?: { view?: string }) => void>("aiti-agent-manager.open")?.({ view: "backends" }))
+      .then(() => getExtClientService<(options?: { view?: string; providerType?: string; update?: boolean }) => void>("aiti-agent-manager.open")?.(opts ?? { view: "backends" }))
       .catch(() => {});
   }, []);
   useScrollbarVisibility(scrollContainerRef, Boolean(session?.id) || !isEmptyNew);
@@ -3360,21 +3372,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     onOpen={checkBackendClis}
                     cliChecks={backendCliChecks}
                     note={backendRescanNote}
+                    onRescan={backendRescanable ? () => { void rescanBackends(); } : undefined}
+                    rescanning={backendsRescanning}
+                    onUpdateCli={(providerType) => openAgentManager({ view: "backends", providerType, update: true })}
                     actions={[
+                      { key: "manage-agents", label: t("chat.manageAgents"), onClick: () => openAgentManager({ view: "backends" }), primary: true },
                       ...backendExtraOptions.map((item) => ({
                         key: `ext:${item.id}`,
                         label: item.meta?.label ?? item.id,
                         onClick: () => item.meta?.onClick?.(),
                       })),
-                      { key: "manage-agents", label: t("chat.manageAgents"), onClick: openAgentManager },
-                      ...(backendRescanable
-                        ? [{
-                            key: "rescan",
-                            label: backendsRescanning ? t("chat.rescanningBackends") : t("chat.rescanBackends"),
-                            onClick: () => { void rescanBackends(); },
-                            disabled: backendsRescanning,
-                          }]
-                        : []),
                     ]}
                   />
                 </span>

@@ -51,6 +51,7 @@ function promptSuggest(store: PromptStore | null, q: string, limit: number): unk
   if (lq) items = items.filter((it) =>
     it.name.toLowerCase().includes(lq) || it.text.toLowerCase().includes(lq) ||
     (it.tags || []).some((t) => t.toLowerCase().includes(lq)));
+  else items = items.filter((it) => it.quiet !== true); // empty hints skip quiet prompts
   const rank = (it: (typeof items)[number]): number => {
     if (!lq) return 0;
     if (it.name.toLowerCase().startsWith(lq)) return 3;
@@ -67,6 +68,8 @@ function promptSuggest(store: PromptStore | null, q: string, limit: number): unk
   return items.slice(0, Math.max(1, Math.min(limit || 6, 20))).map((it) => ({
     id: it.id, kind: "prompt", name: it.name, text: it.text,
     groupId: it.groupId || null, useCount: it.useCount || 0, lastUsedAt: it.lastUsedAt || null, source: it.source || null,
+    // The aggregator doubles its short-query strictness for quiet rows.
+    quiet: it.quiet === true,
   }));
 }
 
@@ -171,6 +174,10 @@ export default {
       "删除分组「": "Delete group \"",
       "刷新": "Refresh",
       "参与智能提示（aiti-ai-input 联想/补全）": "Include in smart suggestions (aiti-ai-input hints/completion)",
+      "静默": "Quiet",
+      "空输入不提示；短词搜索需约 2 倍匹配字数": "Hidden from empty hints; short searches need about twice the match",
+      "已静默（空输入不提示，短词加严 2 倍）": "Quiet (hidden from empty hints; short matches need 2×)",
+      "静默（空输入不提示，短词加严 2 倍）": "Quiet (hide from empty hints; short matches need 2×)",
       "发送通道不可用：": "Send channel unavailable: ",
       "发送（followUp 排队：agent 全部收尾后投递）": "Send (followUp: delivered after the agent wraps up)",
       "发送（steer 插队：agent 忙时优先应答）": "Send (steer: answered first while the agent is busy)",
@@ -483,6 +490,7 @@ export default {
           tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
           // suggest 缺省按 source 判定（store：manual/input 开 / session 关）；显式传才覆盖
           suggest: body.suggest === undefined ? undefined : (body.suggest === true || body.suggest === "true"),
+          quiet: body.quiet === undefined ? undefined : (body.quiet === true || body.quiet === "true"),
           source: body.source || "manual",
           meta: body.meta && typeof body.meta === "object" ? body.meta : undefined,
         }) }, 201);
@@ -502,6 +510,7 @@ export default {
           groupId: body.groupId !== undefined ? (body.groupId ? String(body.groupId) : null) : undefined,
           tags: body.tags !== undefined ? body.tags.map(String) : undefined,
           suggest: body.suggest !== undefined ? body.suggest === true || body.suggest === "true" : undefined,
+          quiet: body.quiet !== undefined ? (body.quiet === true || body.quiet === "true") : undefined,
         });
         if (!updated) return json({ ok: false, error: "unknown prompt" }, 404);
         return json({ ok: true, prompt: updated });

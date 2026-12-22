@@ -382,6 +382,26 @@ export function createKeeperCore(opts) {
         log("rejected -> " + resolvedKey.slice(0, 24));
         return;
       }
+      if (intent.type === "write") {
+        // Foreign-key write (parked new-session draft edited by the draft-pad extension).
+        // Deliberately never touches currentKey / the live composer: the pad is a view over
+        // a parked slot, and the mounted input owns its own key.
+        const resolvedKey = aliases.get(intent.key) ?? intent.key;
+        const effectiveCurrent = aliases.get(currentKey) ?? currentKey;
+        if (resolvedKey === effectiveCurrent) return; // the live composer stays the owner
+        if (!intent.draft || (!intent.draft.value && !(intent.draft.images ?? []).length)) {
+          clearSlot(resolvedKey);
+          known.set(resolvedKey, null);
+          knownImages.set(resolvedKey, null);
+        } else {
+          setDraft(resolvedKey, {
+            value: String(intent.draft.value ?? ""),
+            images: (intent.draft.images ?? []).map((im) => ({ ...im })),
+          });
+        }
+        log("write -> " + resolvedKey.slice(0, 24));
+        return;
+      }
       log("unknown intent " + intent.type);
     } catch (e) {
       log("applyIntent ERR: " + (e && e.message));

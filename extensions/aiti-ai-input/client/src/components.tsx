@@ -74,7 +74,19 @@ function composerSvcFallback(): Record<string, unknown> {
 export function AutocompleteHost(props: Record<string, unknown>) {
   AC.extra = { ...composerSvcFallback(), ...props }; // 每渲染更新（含 cwd/isStreaming/menuOpen/model + 服务兜底回调）
   useEffect(() => {
-    setAcBar(document.getElementById("aiti-sug-bar"));
+    // The bar follows the surface that owns the focused textarea (multi-surface
+    // composers: the draft pad renders its own [data-ac-bar]).
+    const acBarFor = (target: Element | null): HTMLElement | null => {
+      try {
+        const surface = target && target.closest ? target.closest("[data-composer-surface]") : null;
+        const local = surface ? surface.querySelector("[data-ac-bar]") : null;
+        if (local) return local as HTMLElement;
+      } catch (e) {}
+      return document.getElementById("aiti-sug-bar");
+    };
+    setAcBar(acBarFor(document.activeElement));
+    const onFocusIn = (e: Event) => { if (isChatInput(e.target)) setAcBar(acBarFor(e.target as Element)); };
+    document.addEventListener("focusin", onFocusIn, true);
     acUpdateCoarse();
     const onViewChange = () => { acUpdateCoarse(); };
     document.addEventListener("resize", onViewChange);
@@ -105,6 +117,7 @@ export function AutocompleteHost(props: Record<string, unknown>) {
       document.removeEventListener("compositionend", onComposition, true);
       document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("blur", onBlur, true);
+      document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("resize", onViewChange);
       document.removeEventListener("orientationchange", onViewChange);
       acClearTimer();

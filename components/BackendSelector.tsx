@@ -32,13 +32,15 @@ export type BackendOption = {
   installHint?: string;
 };
 
-/** A management entry pinned to the panel's bottom (ACP manager, agent manager, rescan). */
+/** A management entry pinned to the panel's bottom (ACP manager, agent manager). */
 export type BackendAction = {
   key: string;
   label: string;
   onClick: () => void;
   disabled?: boolean;
   title?: string;
+  /** The primary entry gets the filled treatment. */
+  primary?: boolean;
 };
 
 /** Short version marker appended to a backend's label. */
@@ -66,6 +68,11 @@ export function BackendSelector(props: {
   cliChecks?: Record<string, BackendCliCheck>;
   /** Bottom-pinned management entries in display order. */
   actions?: BackendAction[];
+  /** Rescan entry: rendered as an icon beside the filter, not as a footer row. */
+  onRescan?: () => void;
+  rescanning?: boolean;
+  /** A behind CLI's version marker was clicked: open its update in the manager. */
+  onUpdateCli?: (providerType: string) => void;
   /** Transient note shown under the trigger (rescan outcome). */
   note?: string | null;
 }) {
@@ -77,7 +84,6 @@ export function BackendSelector(props: {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const localLabel = t("chat.backendPiBuiltIn");
@@ -112,8 +118,7 @@ export function BackendSelector(props: {
   // Keep the highlighted row visible.
   useEffect(() => {
     if (!open || highlight < 0) return;
-    const row = listRef.current?.querySelector(`[data-backend-row="${highlight}"]`);
-    row?.scrollIntoView({ block: "nearest" });
+    listRef.current?.querySelector(`[data-backend-row="${highlight}"]`)?.scrollIntoView({ block: "nearest" });
   }, [open, highlight]);
 
   const choose = (type: string) => {
@@ -123,10 +128,9 @@ export function BackendSelector(props: {
 
   const move = (delta: number) => {
     if (rows.length === 0) return;
-    setHighlight((current) => {
-      const next = current < 0 ? (delta > 0 ? 0 : rows.length - 1) : (current + delta + rows.length) % rows.length;
-      return next;
-    });
+    setHighlight((current) =>
+      current < 0 ? (delta > 0 ? 0 : rows.length - 1) : (current + delta + rows.length) % rows.length,
+    );
   };
 
   const onFilterKeyDown = (event: React.KeyboardEvent) => {
@@ -169,21 +173,6 @@ export function BackendSelector(props: {
     whiteSpace: "nowrap",
     opacity: disabled && !active ? 0.55 : undefined,
   });
-
-  const actionStyle: CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    gap: 7,
-    width: "100%",
-    padding: "8px 12px",
-    background: "none",
-    border: "none",
-    borderTop: "1px solid var(--border)",
-    color: "var(--text-muted)",
-    cursor: "pointer",
-    fontSize: 12,
-    textAlign: "left",
-  };
 
   return (
     <div ref={rootRef} style={{ position: "relative", minWidth: 0, display: "inline-flex", flexDirection: "column" }}>
@@ -272,9 +261,8 @@ export function BackendSelector(props: {
                 </button>
               </div>
             )}
-            <div style={{ flexShrink: 0, padding: "6px 8px", borderBottom: "1px solid var(--border)" }}>
+            <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", borderBottom: "1px solid var(--border)" }}>
               <input
-                ref={inputRef}
                 value={filter}
                 onChange={(event) => {
                   setFilter(event.target.value);
@@ -291,7 +279,7 @@ export function BackendSelector(props: {
                 spellCheck={false}
                 style={{
                   boxSizing: "border-box",
-                  width: "100%",
+                  flex: 1,
                   minWidth: isMobile ? 0 : 220,
                   padding: "5px 8px",
                   border: "1px solid var(--border)",
@@ -303,6 +291,32 @@ export function BackendSelector(props: {
                   fontSize: 11,
                 }}
               />
+              {props.onRescan ? (
+                <button
+                  type="button"
+                  onClick={props.onRescan}
+                  disabled={props.rescanning}
+                  title={props.rescanning ? t("chat.rescanningBackends") : t("chat.rescanBackends")}
+                  aria-label={props.rescanning ? t("chat.rescanningBackends") : t("chat.rescanBackends")}
+                  style={{
+                    flexShrink: 0,
+                    width: 26,
+                    height: 26,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    background: "none",
+                    border: "1px solid var(--border)",
+                    borderRadius: 5,
+                    color: "var(--text-muted)",
+                    cursor: props.rescanning ? "default" : "pointer",
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ animation: props.rescanning ? "spin 0.9s linear infinite" : undefined }}>
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
+                  </svg>
+                </button>
+              ) : null}
             </div>
             <div ref={listRef} style={{ minHeight: 0, overflowY: "auto", ...(isMobile ? { flex: 1 } : null) }}>
               {rows.length === 0 ? (
@@ -310,8 +324,8 @@ export function BackendSelector(props: {
               ) : rows.map((row, index) => {
                 const check = props.cliChecks?.[row.type];
                 const active = (row.type || null) === (props.value ?? null);
-                const disabled = row.type !== "" && props.options.find((option) => option.type === row.type)?.available === false;
-                const hint = row.type ? props.options.find((option) => option.type === row.type)?.installHint : undefined;
+                const option = row.type ? props.options.find((entry) => entry.type === row.type) : undefined;
+                const disabled = option?.available === false;
                 return (
                   <BackendRow
                     key={row.type || "__local__"}
@@ -321,7 +335,8 @@ export function BackendSelector(props: {
                     highlighted={highlight === index}
                     disabled={Boolean(disabled)}
                     check={check}
-                    hint={hint}
+                    hint={option?.installHint}
+                    onUpdateCli={props.onUpdateCli}
                     style={rowStyle}
                     onClick={() => { if (!disabled) choose(row.type); }}
                   />
@@ -329,7 +344,7 @@ export function BackendSelector(props: {
               })}
             </div>
             {props.actions?.length ? (
-              <div style={{ flexShrink: 0 }}>
+              <div style={{ flexShrink: 0, display: "flex", gap: 6, padding: "6px 8px", borderTop: "1px solid var(--border)" }}>
                 {props.actions.map((action) => (
                   <button
                     key={action.key}
@@ -337,9 +352,24 @@ export function BackendSelector(props: {
                     disabled={action.disabled}
                     title={action.title}
                     onClick={() => { action.onClick(); close(false); }}
-                    style={{ ...actionStyle, cursor: action.disabled ? "default" : "pointer", opacity: action.disabled ? 0.6 : 1 }}
+                    style={{
+                      flex: action.primary ? "1 1 auto" : "0 1 auto",
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      padding: "5px 10px",
+                      borderRadius: 6,
+                      border: "1px solid var(--border)",
+                      background: action.primary ? "var(--bg-selected)" : "none",
+                      color: action.primary ? "var(--text)" : "var(--text-muted)",
+                      fontWeight: action.primary ? 600 : 400,
+                      fontSize: 11.5,
+                      cursor: action.disabled ? "default" : "pointer",
+                      opacity: action.disabled ? 0.6 : 1,
+                    }}
                     onMouseEnter={(event) => { if (!action.disabled) event.currentTarget.style.background = "var(--bg-hover)"; }}
-                    onMouseLeave={(event) => { event.currentTarget.style.background = "none"; }}
+                    onMouseLeave={(event) => { event.currentTarget.style.background = action.primary ? "var(--bg-selected)" : "none"; }}
                   >
                     {action.label}
                   </button>
@@ -353,7 +383,7 @@ export function BackendSelector(props: {
   );
 }
 
-/** One option row: check mark, label, CLI version/update marker, agent key, install hint. */
+/** One option row: check mark, label, CLI version/update marker, install hint. */
 function BackendRow(props: {
   row: { type: string; label: string };
   index: number;
@@ -362,45 +392,79 @@ function BackendRow(props: {
   disabled: boolean;
   check?: BackendCliCheck;
   hint?: string;
+  onUpdateCli?: (providerType: string) => void;
   style: (active: boolean, hovered: boolean, disabled: boolean) => CSSProperties;
   onClick: () => void;
 }) {
   const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
   const { check } = props;
+  const markerStyle: CSSProperties = {
+    marginLeft: "auto",
+    flexShrink: 0,
+    paddingLeft: 14,
+    fontSize: 10,
+    fontVariantNumeric: "tabular-nums",
+  };
+  // A div, not a button: the version marker is its own button, and nested
+  // buttons are invalid HTML (hydration error). Keyboard users still get the
+  // row through tabIndex + Enter/Space.
   return (
-    <button
-      type="button"
+    <div
       role="option"
+      tabIndex={props.disabled ? -1 : 0}
       aria-selected={props.active}
+      aria-disabled={props.disabled || undefined}
       data-backend-row={props.index}
-      disabled={props.disabled || undefined}
       title={props.hint}
-      onClick={props.onClick}
+      onClick={() => { if (!props.disabled) props.onClick(); }}
+      onKeyDown={(event) => {
+        if (props.disabled) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          props.onClick();
+        }
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      style={props.style(props.active, hovered || props.highlighted, props.disabled)}
+      style={{ ...props.style(props.active, hovered || props.highlighted, props.disabled), boxSizing: "border-box" }}
     >
       {props.active
         ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true"><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
         : <span style={{ width: 10, flexShrink: 0 }} />}
       <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{props.row.label}</span>
       {props.disabled ? (
-        <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, color: "var(--text-dim)", padding: "0 6px", borderRadius: 999, border: "1px solid var(--border)" }}>
+        <span style={{ ...markerStyle, fontWeight: 700, color: "var(--text-dim)", padding: "0 6px", borderRadius: 999, border: "1px solid var(--border)" }}>
           {t("chat.backendMissing")}
         </span>
       ) : null}
       {check?.behind && check.latestVersion ? (
-        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, fontSize: 10, fontWeight: 600, color: "var(--warning, #b45309)", fontVariantNumeric: "tabular-nums" }} title={check.update?.command}>
+        <button
+          type="button"
+          title={check.update?.command ?? t("chat.backendUpdateHint")}
+          aria-label={t("chat.backendUpdateAria", { version: check.latestVersion })}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onUpdateCli?.(props.row.type);
+          }}
+          style={{
+            ...markerStyle,
+            background: "none",
+            border: "none",
+            padding: "0 0 0 14px",
+            color: "var(--warning, #b45309)",
+            fontWeight: 600,
+            cursor: "pointer",
+            fontFamily: "inherit",
+          }}
+        >
           ↑ {check.latestVersion}
-        </span>
+        </button>
       ) : check?.installedVersion ? (
-        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, fontSize: 10, color: "var(--text-dim)", fontVariantNumeric: "tabular-nums" }}>
-          {check.installedVersion}
-        </span>
+        <span style={{ ...markerStyle, color: "var(--text-dim)" }}>{check.installedVersion}</span>
       ) : check?.managed ? (
-        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, fontSize: 10, color: "var(--text-dim)" }}>{t("badge.cli.managed")}</span>
+        <span style={{ ...markerStyle, color: "var(--text-dim)" }}>{t("chat.backendManaged")}</span>
       ) : null}
-    </button>
+    </div>
   );
 }

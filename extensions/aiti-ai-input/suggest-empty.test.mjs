@@ -35,6 +35,7 @@ test("emptyPromptCandidates: welcome page (no session) lists no prompt rows", ()
 test("emptyPromptCandidates: maps rows, falls back to the first line, caps at the limit", () => {
   const rows = [
     { id: "p1", name: "Plan first", text: "write a plan first", providerLabel: "Prompt" },
+    { id: "p4", name: "Quiet one", text: "hidden from the empty hint", quiet: true },
     { id: "p2", name: "", text: "second line\nmore", providerLabel: "Prompt" },
     { id: "p3", name: "Third", text: "three", providerLabel: "Prompt" },
     null,

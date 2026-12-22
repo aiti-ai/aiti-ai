@@ -276,6 +276,11 @@ export function SidebarContentDock(props: Record<string, any>) {
   const handleNewSessionClick = useCallback(() => {
     const cwd = cwdRef.current ?? cwdState;
     if (!cwd) return;
+    // The draft pad (when installed) is the default new-session surface: it keeps the
+    // current session open and carries the draft across; its Full page action covers
+    // the old behavior. Absent/disabled pad = the original new-session page.
+    const pad = getExtService<{ openFor?: (cwd: string) => boolean }>("aiti-session-draft.pad");
+    if (pad?.openFor?.(cwd)) return;
     const tempId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;

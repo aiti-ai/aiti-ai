@@ -181,14 +181,14 @@ export async function resolveBin(bin: string): Promise<string | null> {
   return null;
 }
 
-/** 探测 TCP 端口监听（Linux: ss 优先回退 netstat；macOS: BSD netstat -an -p tcp；Windows: netstat -an LISTENING） */
+/** Detect TCP port listening (Linux/macOS: loopback connect; Windows: netstat -an LISTENING) */
 export async function portListening(port: number): Promise<boolean> {
   if (IS_WIN) return win.winPortListening(port);
   if (IS_MAC) return mac.macPortListening(port);
-  const out = await runCmd("ss", ["-tln"]).catch(() => "");
-  if (out) return new RegExp(`:${port}\\s`).test(out) || new RegExp(`:${port}$`).test(out);
-  const net = await runCmd("netstat", ["-tln"]).catch(() => "");
-  return new RegExp(`:${port}\\s`).test(net) || new RegExp(`:${port}$`).test(net);
+  // Loopback connect instead of spawning ss/netstat: a connect success means something
+  // accepts on that port, which is all the callers care about. No external process.
+  if (!port || port <= 0) return false;
+  return tcpReachable("127.0.0.1", port, 500);
 }
 
 /** 任意 host:port TCP 可达性探测（外部 VNC/RDP 目标用；本机端口用 portListening 即可）。
@@ -270,13 +270,20 @@ const XAUTH_HINTS = [
 // ─────────────────────────── 探测 ───────────────────────────
 
 let probeCache: { at: number; desktop: ProbeInfo; headless: ProbeInfo } | null = null;
-const PROBE_TTL = 1500;
+const PROBE_TTL = 10000;
+let probeInFlight: Promise<{ desktop: ProbeInfo; headless: ProbeInfo }> | null = null;
 
 export async function probeAll(refresh = false): Promise<{ desktop: ProbeInfo; headless: ProbeInfo }> {
   if (!refresh && probeCache && Date.now() - probeCache.at < PROBE_TTL) return probeCache;
-  const [desktop, headless] = await Promise.all([probeDesktop(), probeHeadless(refresh)]);
-  probeCache = { at: Date.now(), desktop, headless };
-  return probeCache;
+  // Single-flight: concurrent callers (status runs resolve()/listDisplays() in parallel,
+  // both of which probe again) share one probe run instead of doubling the spawns.
+  if (!refresh && probeInFlight) return probeInFlight;
+  const p = Promise.all([probeDesktop(), probeHeadless(refresh)]).then(([desktop, headless]) => {
+    probeCache = { at: Date.now(), desktop, headless };
+    return probeCache;
+  }).finally(() => { if (probeInFlight === p) probeInFlight = null; });
+  if (!refresh) probeInFlight = p;
+  return p;
 }
 
 async function probeDesktop(): Promise<ProbeInfo> {
@@ -1002,12 +1009,13 @@ export async function listDisplays(): Promise<DisplayInfo[]> {
   } catch { /* ignore */ }
   nums.add(envDisplayNum());
   const live = await vncList();
-  const out: DisplayInfo[] = [];
-  for (const num of [...nums].filter((n) => n > 0).sort((a, b) => a - b)) {
+  const sorted = [...nums].filter((n) => n > 0).sort((a, b) => a - b);
+  // Per-display probes in parallel (each spawns ps/xprop; serial here dominated status latency).
+  const out: DisplayInfo[] = await Promise.all(sorted.map(async (num) => {
     const p = await probeDisplay(num);
     const entry = reg[String(num)];
     const vnc = live.find((i) => !i.sys && i.displayNum === num);
-    out.push({
+    return {
       ...(entry || { num, createdAt: "" }),
       num,
       display: ":" + num,
@@ -1016,8 +1024,8 @@ export async function listDisplays(): Promise<DisplayInfo[]> {
       wm: p.wm,
       atspi: p.atspi,
       ...(vnc ? { vnc: { id: vnc.id, rfbPort: vnc.rfbPort, webPort: vnc.webPort, tcp: vnc.tcp, web: vnc.web } } : {}),
-    });
-  }
+    };
+  }));
   return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.num - b.num);
 }
 
@@ -3115,9 +3123,12 @@ export async function installStatus(locale?: string | null): Promise<InstallStat
   }
   const tools = ["Xvfb", "openbox", "x11vnc", "dbus-daemon", "at-spi-bus-launcher", "xauth", "xdpyinfo", "xdotool"] as const;
   const t: Record<string, boolean> = {};
+  // One batched sh probes every tool in a single spawn (was: one spawn per tool, serial).
+  const script = `for tool in ${tools.join(" ")}; do command -v "$tool" >/dev/null 2>&1 && echo "$tool"; done`;
+  const hit = await runCmd("sh", ["-c", script]).catch(() => "");
+  const found = new Set(hit.split("\n").map((s) => s.trim()).filter(Boolean));
   for (const tool of tools) {
-    const hit = await runCmd("sh", ["-c", `command -v ${tool} >/dev/null 2>&1 && echo yes`]).catch(() => "");
-    t[tool] = hit.trim() === "yes";
+    t[tool] = found.has(tool);
     // PATH 不含 /usr/libexec 等常见位置时的兜底
     if (!t[tool]) {
       const known = ["/usr/bin/" + tool, "/usr/sbin/" + tool, "/usr/libexec/" + tool].find((p) => { try { return fs.existsSync(p); } catch { return false; } });
@@ -3127,13 +3138,18 @@ export async function installStatus(locale?: string | null): Promise<InstallStat
   // VNC web 层 = 自写 node vnc-bridge（零依赖）；检查文件已部署
   try { t["vnc-bridge"] = fs.existsSync(cachePath("vnc-bridge.mjs")); } catch { t["vnc-bridge"] = false; }
   const units: InstallStatus["units"] = {};
-  for (const name of ["ui-env-xvfb", "ui-env-bus", "ui-env-wm", "ui-env-vnc"]) {
+  const unitNames = ["ui-env-xvfb", "ui-env-bus", "ui-env-wm", "ui-env-vnc"];
+  const unitChecks = unitNames.map((name) => {
     const userOk = fs.existsSync(`${homeDir()}/.config/systemd/user/${name}.service`);
     const sysOk = fs.existsSync(`/etc/systemd/system/${name}.service`);
-    if (!userOk && !sysOk) { units[name] = "missing"; continue; }
-    const r = await execFilePromise("systemctl", [...(userOk ? ["--user"] : []), "is-active", name], 4000);
-    units[name] = r.err ? "inactive" : (r.out.trim() === "active" ? "active" : "inactive");
-  }
+    if (!userOk && !sysOk) return { name, state: "missing" as const };
+    return { name, cmd: execFilePromise("systemctl", [...(userOk ? ["--user"] : []), "is-active", name], 4000) };
+  });
+  await Promise.all(unitChecks.map(async (c) => {
+    if ("state" in c) { units[c.name] = c.state; return; }
+    const r = await c.cmd;
+    units[c.name] = r.err ? "inactive" : (r.out.trim() === "active" ? "active" : "inactive");
+  }));
   return { os: osName, tools: t, units };
 }
 

@@ -1740,7 +1740,16 @@ export default function register(ctx) {
       // （恒保持当前）；cwd 优先 info.cwd（core 广播），缺省 __piWebCwd。
       const onNewSession = (quote) => {
         const cwd2 = cwd || (typeof window !== "undefined" && window.__piWebCwd) || undefined;
+        // The draft pad (aiti-session-draft) is the preferred destination: it keeps the
+        // user in the current session and lets them keep collecting. Fall back to the
+        // full new-session page when the pad is absent or cannot take a draft.
+        let addedToPad = false;
         try {
+          addedToPad = ctx.getExtService?.("aiti-session-draft.pad")?.add({
+            text: deco(quote), cwd: cwd2, source: "msg-smart",
+          }) === true;
+        } catch (e) { addedToPad = false; }
+        if (!addedToPad) try {
           openNewSession({
             text: deco(quote),
             targetDir: cwd2 || "", // 无目标目录 → resolve 恒返回当前 cwd（零 fetch）

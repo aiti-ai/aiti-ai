@@ -7,7 +7,7 @@ test("a branch question forks at the quoted entry and hands the prompt to the ne
   const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
   assert.match(shellSource, /type: "fork_branch"/);
-  assert.match(shellSource, /initialPrompt=\{pendingQuotePrompt\?\.sessionId === selectedSession\?\.id/);
+  assert.match(shellSource, /initialPrompt=\{freshSessionPrompt\?\.text \?\? \(pendingQuotePrompt\?\.sessionId === selectedSession\?\.id/);
   assert.equal((shellSource.match(/<ChatWindow\b/g) ?? []).length, 1);
   // The fork/image-only handoff passes an explicit fallback so `handleSend` receives a string.
   assert.match(chatSource, /onInitialPromptConsumed\?\.\(\);\s*void handleSend\(initialPrompt(?:\s*\?\?\s*"")?, initialPromptImages\)/);

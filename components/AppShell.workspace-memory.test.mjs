@@ -14,6 +14,26 @@ const draftStore = {
   clearDraft(...a) { console.error("TRACE clearDraft", a[0], new Error().stack.split("\n")[2]?.trim()); return draftStoreRaw.clearDraft(...a); },
 };
 
+
+/** The AppShell callbacks under test delegate draft parking to module-level helpers and
+ *  publish snapshots to the draft-pad service. The VM evaluates only the callback bodies,
+ *  so give it the same slot semantics; publishing is a no-op (the service has its own
+ *  unit tests in lib/new-session-draft.test.mjs). */
+function installDraftHelpers(context) {
+  context.newSessionChoicesRef = context.newSessionChoicesRef ?? { current: null };
+  context.newSessionOptionsRef = context.newSessionOptionsRef ?? { current: { backend: null, toolPreset: "configured" } };
+  context.setPendingNewSessionPrompt = context.setPendingNewSessionPrompt ?? (() => {});
+  context.parkNewSessionDraft = (previousKey, cwd) => {
+    if (!previousKey) return;
+    context.apiRekeyDraft(previousKey, `parked-new:${cwd}`);
+  };
+  context.restoreNewSessionDraft = (cwd, draftKey) => {
+    context.apiRekeyDraft(`parked-new:${cwd}`, draftKey);
+  };
+  context.publishParkedNewSessionDraft = () => {};
+  context.publishRestoredNewSessionDraft = () => {};
+}
+
 function callbackBody(name, nextName) {
   const start = source.indexOf(`const ${name} = useCallback`);
   const end = source.indexOf(`\n  const ${nextName}`, start);
@@ -149,7 +169,8 @@ test("New restores the draft after session navigation and workspace auto-restore
           context[state] = typeof value === "function" ? value(context[state]) : value;
         };
       }
-      vm.runInContext(stripTypeScriptTypes(`${callbacks}
+      installDraftHelpers(context);
+  vm.runInContext(stripTypeScriptTypes(`${callbacks}
         globalThis.navigate = { handleCwdChange, handleSelectSession, handleNewSession };
       `), context);
       // Run the actual hook cleanup with the outgoing mount's captured draft key.
@@ -281,6 +302,7 @@ test("New in another project adopts it up front and parks the composer's draft",
     context.activeFileTabId = null;
     context.rightPanelOpen = false;
   };
+  installDraftHelpers(context);
   vm.runInContext(stripTypeScriptTypes(`${callbacks}
     globalThis.navigate = { handleCwdChange, handleSelectSession, handleNewSession };
   `), context);
@@ -385,6 +407,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     context.activeFileTabId = null;
     context.rightPanelOpen = false;
   };
+  installDraftHelpers(context);
   vm.runInContext(stripTypeScriptTypes(`${callbacks}
     globalThis.navigate = { handleCwdChange, handleNewSession };
   `), context);
@@ -495,6 +518,7 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     };
   }
   context.changeFileWorkspace = () => {};
+  installDraftHelpers(context);
   vm.runInContext(stripTypeScriptTypes(`${callbacks}
     globalThis.navigate = { handleNewSession };
   `), context);

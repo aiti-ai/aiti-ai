@@ -3954,6 +3954,10 @@ span.token.table {
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  /* Take the free space so the close button sits on the card's right edge
+     even when this toast is shorter than its neighbours (the stack stretches
+     every card to the widest one). */
+  flex: 1;
 }
 .host-toast-message {
   font-weight: 600;

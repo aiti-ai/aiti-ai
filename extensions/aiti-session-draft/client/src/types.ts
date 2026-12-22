@@ -1,0 +1,54 @@
+/** Shapes shared with the host `pi-web.newSessionDraft` service (lib/new-session-draft.ts). */
+
+export interface DraftImage {
+  data: string;
+  mimeType: string;
+}
+
+export interface DraftChoices {
+  model: { provider: string; modelId: string } | null;
+  thinkingLevel: string | null;
+}
+
+export interface DraftSnapshot {
+  key: string;
+  cwd: string;
+  text: string;
+  images: DraftImage[];
+  choices: DraftChoices | null;
+  backend: string | null;
+  toolPreset: string | null;
+  /** Mirrors the host draft snapshot's permission mode (optional: older hosts omit it). */
+  permissionMode?: string | null;
+  rev: number;
+  updatedAt: number;
+}
+
+export interface DraftPatch {
+  text?: string;
+  images?: DraftImage[];
+  rev?: number;
+}
+
+export interface HostDraftService {
+  get(): DraftSnapshot | null;
+  write(patch: DraftPatch): boolean;
+  add(payload: { text?: string; images?: DraftImage[]; cwd?: string }): boolean;
+  openAt(cwd: string, opts?: { create?: boolean }): boolean;
+  clear(): void;
+  subscribe(cb: (snapshot: DraftSnapshot | null) => void): () => void;
+  openFullPage(): void;
+  sendAndSwitch(): void;
+  sendInBackground(options?: { delayedAt?: number | null }): Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
+  capabilities(): { openFullPage: boolean; sendAndSwitch: boolean; sendInBackground: boolean };
+}
+
+/** This extension's own service, consumed by e.g. aiti-msg-smart. */
+export interface SessionDraftService {
+  add(payload: { text?: string; images?: DraftImage[]; cwd?: string; source?: string }): boolean;
+  open(): void;
+  /** Open the pad for a cwd (start an empty draft when none exists); false = fall back. */
+  openFor(cwd?: string | null): boolean;
+  getState(): { snapshot: DraftSnapshot | null; minimized: boolean };
+  subscribe(cb: () => void): () => void;
+}

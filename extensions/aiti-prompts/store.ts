@@ -32,6 +32,8 @@ export interface PromptItem {
   /** 是否参与 aiti-ai-input 智能提示（suggest 联想/补全的来源；false=不提示；缺省/true=提示，默认开）
    * 会话来源（source=session：消息收藏/会话提取）未显式指定时默认 false（系统自动导入的条目不污染提示来源） */
   suggest?: boolean;
+  /** Quiet: left out of empty-composer hints; short-query suggestions need ~2x the match. */
+  quiet?: boolean;
   createdAt: number;
   lastUsedAt?: number;
   useCount?: number;
