@@ -100,10 +100,15 @@ export function createPairModule(deps: {
   function register(msg: any, meta?: { ip?: string | null }) {
     const now = Date.now();
     const name = safeName(String((msg && msg.name) || "")).slice(0, 40) || "Device";
-    const pid = (msg && msg.peerId && String(msg.peerId)) || genId("p_");
+    const requested = (msg && msg.peerId && String(msg.peerId)) || "";
+    const proof = String((msg && msg.token) || "");
     const dev = (msg && msg.device && typeof msg.device === "object") ? msg.device : null;
     const devLabel = dev ? [dev.browser || "?", dev.os || "", dev.screen || ""].filter(Boolean).join(" · ") : null;
-    let p = peers.get(pid);
+    // Re-registering an existing peerId requires its token: without proof we mint a
+    // fresh identity instead of handing the existing peer's token to the caller.
+    let p = requested ? peers.get(requested) : undefined;
+    if (p && (!p.token || proof !== p.token)) p = undefined;
+    const pid = p ? p.peerId : (requested && !peers.has(requested) ? requested : genId("p_"));
     if (!p) {
       if (devLabel) console.log(TAG + "   device: " + devLabel + (dev && dev.lang ? " · " + dev.lang : ""));
       p = { peerId: pid, token: "t_" + randomBytes(18).toString("hex"), name, ua: String((msg && msg.ua) || "").slice(0, 200), device: dev, deviceLabel: devLabel, lastSeen: now, writer: null, offlineAt: null, inbox: [], ip: (meta && meta.ip) || null, regAt: now };
@@ -409,6 +414,16 @@ export function createPairModule(deps: {
     return pp ? { id: pp.peerId, name: pp.name, kind: "pair" } : null;
   }
 
+  /** Identity for raw-body routes (file chunk/complete) that carry credentials in the query. */
+  function identityQuery(searchParams: URLSearchParams): any {
+    return {
+      instanceId: searchParams.get("instanceId") || "",
+      pageId: searchParams.get("pageId") || "",
+      peer: searchParams.get("peer") || "",
+      token: searchParams.get("token") || "",
+    };
+  }
+
     // POST /bridge/pair/name {instanceId, secret, pageId, name} — per-page custom device name (B3/decision #4; in-memory, swept after TTL)
     if (seg[0] === "name" && method === "POST") {
       const msg = await req.json().catch(() => null);
@@ -442,12 +457,20 @@ export function createPairModule(deps: {
       }
       if (seg[1] === "chunk" && method === "POST") {
         const fileId = String(seg[2] || "");
+        const from = requestIdentity(identityQuery(searchParams));
+        const owner = getFileInfo(fileId);
+        if (!from) return json({ ok: false, error: "unauthorized (send instanceId or peer/token)" }, 401);
+        if (!owner || owner.from.id !== from.id) return json({ ok: false, error: "forbidden (not the uploader)" }, 403);
         const buf = Buffer.from(await req.arrayBuffer());
         const r = fileChunk(fileId, buf);
         return r.ok ? json(r) : json(r, 400);
       }
       if (seg[1] === "complete" && method === "POST") {
         const fileId = String(seg[2] || "");
+        const from = requestIdentity(identityQuery(searchParams));
+        const owner = getFileInfo(fileId);
+        if (!from) return json({ ok: false, error: "unauthorized (send instanceId or peer/token)" }, 401);
+        if (!owner || owner.from.id !== from.id) return json({ ok: false, error: "forbidden (not the uploader)" }, 403);
         const r = fileComplete(fileId);
         if (!r.ok) return json(r, 400);
         // 投递 file-meta 给接收方（跨 kind 路由在 bridge）
