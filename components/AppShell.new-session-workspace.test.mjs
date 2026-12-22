@@ -70,13 +70,13 @@ test("explicit context changes clear the staged target; same-cwd identity hydrat
   assert.ok(clear > hydrationReturn, "handleCwdChange clear must come after the same-cwd hydration early return");
 });
 
-test("extension entries are built into the Backend dropdown (management entry in the list, not outside the selector)", () => {
+test("extension entries are built into the Backend picker's pinned actions", () => {
   assert.match(chatWindow, /useExtSlotItems\("newSessionBackendOptions"\)/);
-  assert.match(chatWindow, /BACKEND_EXT_OPTION_PREFIX/);
-  assert.match(chatWindow, /backendExtraOptions\.map\(\(item\) => \(/);
-  // selecting an extension entry: run its action and reset the dropdown (current backend unchanged)
-  assert.match(chatWindow, /e\.target\.value = sessionBackend \?\? ""/);
-  assert.match(chatWindow, /\.meta\?\.onClick\?\.\(\)/);
+  assert.match(chatWindow, /<BackendSelector/);
+  assert.match(chatWindow, /actions=\{\[/);
+  assert.match(chatWindow, /backendExtraOptions\.map\(\(item\) => \(\{/);
+  // selecting an extension entry runs its action; the picker closes without changing the backend
+  assert.match(chatWindow, /onClick: \(\) => item\.meta\?\.onClick\?\.\(\)/);
   // the old outside-the-selector slot is fully retired
   assert.doesNotMatch(chatWindow, /newSessionBackendBar/);
   assert.match(extTypes, /"newSessionBackendOptions"/);

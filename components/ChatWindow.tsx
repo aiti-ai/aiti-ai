@@ -20,6 +20,7 @@ import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { DIALOG_DISMISS_GRACE_MS } from "@/lib/dialog-dismiss-grace";
 import { apiUrl, withBasePath } from "@/lib/base-path";
+import { BackendSelector } from "./BackendSelector.tsx";
 import { collectMessageImages, LOCATE_MESSAGE_EVENT, type GalleryImage, type LocateMessageDetail } from "@/lib/message-image-gallery";
 import { ImageGalleryProvider } from "./ImageGalleryContext.tsx";
 import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
@@ -253,18 +254,6 @@ const CHAT_COLUMN_PADDING = 16;
  * agent-starter has a runner; default on (the point of the feature).
  */
 const NEW_SESSION_DETACH_KEY = "pi-web:new-session-detach";
-/** Option value prefix for extension entries (newSessionBackendOptions) in the
- *  new-session Backend dropdown. Selecting one runs the entry's action (e.g. opening
- *  ACP agent management) without changing the current backend selection. */
-const BACKEND_EXT_OPTION_PREFIX = "__ext_opt__:";
-/** Option value for the dropdown's built-in "rescan backends" entry: re-runs
- *  backend registration scans (POST /api/session-backends/rescan) to pick up
- *  CLIs installed after the host booted, without changing the current
- *  backend selection (same mechanics as BACKEND_EXT_OPTION_PREFIX entries). */
-const BACKEND_RESCAN_OPTION_VALUE = "__rescan_backends__";
-/** Option value for the dropdown's "manage agents" entry: materializes aiti-agent-manager
- *  on demand and opens its Backends view; never changes the backend selection. */
-const BACKEND_MANAGE_AGENTS_OPTION_VALUE = "__manage_agents__";
 /** Shared look for the new-session Workspace / Backend dropdowns. */
 const NEW_SESSION_SELECT_STYLE: CSSProperties = {
   padding: "4px 8px",
@@ -3330,79 +3319,33 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               {(backendOptions.length > 0 || backendExtraOptions.length > 0 || backendRescanable) && (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0, maxWidth: "100%" }}>
                   <span style={{ color: "var(--text-muted)" }}>{t("chat.newSessionBackend")}</span>
-                  <select
-                    value={sessionBackend ?? ""}
-                    onPointerDown={checkBackendClis}
-                    onFocus={checkBackendClis}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      // "Manage agents…": open the manager, keep the selection.
-                      if (raw === BACKEND_MANAGE_AGENTS_OPTION_VALUE) {
-                        e.target.value = sessionBackend ?? "";
-                        openAgentManager();
-                        return;
-                      }
-                      // Built-in "rescan backends" entry: re-runs backend registration
-                      // scans (newly installed CLIs) without changing the current
-                      // backend selection — same mechanics as extension entries.
-                      if (raw === BACKEND_RESCAN_OPTION_VALUE) {
-                        e.target.value = sessionBackend ?? "";
-                        void rescanBackends();
-                        return;
-                      }
-                      // Extension entry (e.g. "Manage ACP Agents…"): not a backend option —
-                      // after running its action, reset the dropdown; the current backend
-                      // selection is unchanged.
-                      if (raw.startsWith(BACKEND_EXT_OPTION_PREFIX)) {
-                        e.target.value = sessionBackend ?? "";
-                        backendExtraOptions.find((it) => `${BACKEND_EXT_OPTION_PREFIX}${it.id}` === raw)?.meta?.onClick?.();
-                        return;
-                      }
-                      const v = raw || null;
-                      setSessionBackend(v);
-                      setWorkspaceBackend(backendWorkspace, v);
+                  <BackendSelector
+                    options={backendOptions}
+                    value={sessionBackend}
+                    onChange={(next) => {
+                      setSessionBackend(next);
+                      setWorkspaceBackend(backendWorkspace, next);
                     }}
-                    style={NEW_SESSION_SELECT_STYLE}
-                  >
-                    <option value="">{t("chat.backendPiBuiltIn")}</option>
-                    {backendOptions.map((b) => {
-                      const check = backendCliChecks[b.type];
-                      const suffix = check?.behind
-                        ? ` · ${check.installedVersion ?? "?"} ↑`
-                        : check?.installedVersion
-                          ? ` · ${check.installedVersion}`
-                          : "";
-                      return (
-                        <option
-                          key={b.type}
-                          value={b.type}
-                          disabled={b.available === false}
-                          title={b.installHint ?? (check?.behind && check.latestVersion ? `→ ${check.latestVersion}` : undefined)}
-                        >
-                          {b.available === false ? t("chat.backendNotInstalled", { label: b.label }) : b.label}{suffix}
-                        </option>
-                      );
-                    })}
-                    {/* Backend management entries are an extension point: each backend
-                        extension contributes its own entries as the dropdown's last items
-                        via the newSessionBackendOptions slot (e.g. the ACP agent
-                        extension's agent management); core knows nothing about specific
-                        backends. */}
-                    {backendExtraOptions.map((item) => (
-                      <option key={item.id} value={`${BACKEND_EXT_OPTION_PREFIX}${item.id}`}>
-                        {item.meta?.label ?? item.id}
-                      </option>
-                    ))}
-                    <option value={BACKEND_MANAGE_AGENTS_OPTION_VALUE}>{t("chat.manageAgents")}</option>
-                    {/* Built-in last entry: re-run backend registration scans to pick up
-                        CLIs installed after the host booted (core knows nothing about
-                        specific backends — extensions opt in via server.rescanBackends). */}
-                    {backendRescanable && (
-                      <option value={BACKEND_RESCAN_OPTION_VALUE} disabled={backendsRescanning}>
-                        {backendsRescanning ? t("chat.rescanningBackends") : t("chat.rescanBackends")}
-                      </option>
-                    )}
-                  </select>
+                    onOpen={checkBackendClis}
+                    cliChecks={backendCliChecks}
+                    note={backendRescanNote}
+                    actions={[
+                      ...backendExtraOptions.map((item) => ({
+                        key: `ext:${item.id}`,
+                        label: item.meta?.label ?? item.id,
+                        onClick: () => item.meta?.onClick?.(),
+                      })),
+                      { key: "manage-agents", label: t("chat.manageAgents"), onClick: openAgentManager },
+                      ...(backendRescanable
+                        ? [{
+                            key: "rescan",
+                            label: backendsRescanning ? t("chat.rescanningBackends") : t("chat.rescanBackends"),
+                            onClick: () => { void rescanBackends(); },
+                            disabled: backendsRescanning,
+                          }]
+                        : []),
+                    ]}
+                  />
                 </span>
               )}
               {(() => {
