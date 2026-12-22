@@ -5,7 +5,7 @@
  * is visible — the dock block collapsed or the browser tab hidden stops the loop.
  * The server holds no timers; the client cadence is the only sampling driver.
  */
-import { useEffect, useMemo, useState, useRef, apiUrl, t, extFeatures, onFeatureChange, getExtService, ensureMaterialized } from "./host-shim";
+import { useEffect, useMemo, useState, useRef, apiUrl, t, extFeatures, onFeatureChange, getExtService, ensureMaterialized, showToast } from "./host-shim";
 import { usePresent, useBlockCollapsed, DockBody, isSidebarDockState, sidebarZoneOf, declareDockZones, seedDockDefault, seedBlockCollapsedDefault, present, useDockHeaderState, useDockHeaderStateOf, type DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
@@ -670,7 +670,6 @@ function ProcTreeApp() {
   const [expandedOnce, setExpandedOnce] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
-  const [toast, setToast] = useState<string | null>(null);
   // NOTE: the programmatic-focus effects live right after useSnapshot() below —
   // they read `data`, and a dependency array referencing it before its
   // declaration crashes with a TDZ ReferenceError during render.
@@ -761,14 +760,14 @@ function ProcTreeApp() {
     if (typeof svc === "function") { svc(node.sessionId, node.label); return; }
     const legacy = (window as any).__aitiCmd;
     if (legacy && typeof legacy.openSession === "function") legacy.openSession(node.sessionId, node.label);
-    else setToast(t("打开终端") + " · aiti-cmd");
+    else showToast(t("打开终端") + " · aiti-cmd");
   };
 
   const openServices = () => {
     ensureMaterialized("service-tunnels");
     const svc = getExtService<(tab?: string, opts?: any) => void>("service-tunnels.open-dialog");
     if (typeof svc === "function") svc("ports");
-    else setToast(t("打开服务面板") + " · service-tunnels");
+    else showToast(t("打开服务面板") + " · service-tunnels");
   };
 
   const doKill = async (node: ProcNode, mode: "single" | "subtree") => {
@@ -802,8 +801,7 @@ function ProcTreeApp() {
         return;
       }
       if (failed.length) { await uiAlert({ message: t("部分失败") + " · " + failed.map((x: any) => x.pid).join(", "), kind: "error" }); }
-      setToast(t("已结束") + " · " + node.label);
-      window.setTimeout(() => setToast(null), 2500);
+      showToast(t("已结束") + " · " + node.label, { tone: "success" });
     } catch (e: any) {
       await uiAlert({ message: String(e?.message || e), kind: "error" });
     }
@@ -945,8 +943,6 @@ function ProcTreeApp() {
       ) : null}
       </div>{/* end of the drawer-aware reflow wrapper */}
 
-      {toast ? <div style={{ position: "absolute", left: 10, bottom: 28, padding: "4px 8px", borderRadius: 6, background: "color-mix(in srgb, var(--accent,#4c8bf5) 20%, transparent)", fontSize: 10 }}>{toast}</div> : null}
-
       {selected != null ? (
         <DetailDrawer
           pid={selected}
@@ -955,7 +951,7 @@ function ProcTreeApp() {
           onTerminal={(node) => { openTerminal(node); }}
           onOpenSession={openAgentSession}
           onKill={doKill}
-          onNotify={(msg) => { setToast(msg); window.setTimeout(() => setToast(null), 3500); }}
+          onNotify={(msg) => showToast(msg)}
         />
       ) : null}
     </div>

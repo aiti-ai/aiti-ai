@@ -5,7 +5,7 @@
  * M2：Markdown 双模式（编辑/预览 tab + Ctrl+B/I） + 注册表开放（window.__aitiEditor）
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { apiUrl, editorBase, ensureEditorTicket, ticketedEditorPath, extSvc, getTopicItems, regSvc, t } from "./host-shim.ts";
+import { apiUrl, editorBase, ensureEditorTicket, ticketedEditorPath, extSvc, getTopicItems, regSvc, t, showToast as showHostToast } from "./host-shim.ts";
 import { createTicketedApi } from "./ticket-api";
 import { getCtx, editorRefHolder } from "./env";
 import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTheme, describeMonacoError, stepIndex } from "./lib";
@@ -328,15 +328,11 @@ export function EditorApp(props: Record<string, any>) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<any>(null);
-  // 瞬时反馈（@ 提及等）走 toast：自动消失、不占标题栏
-  const [toast, setToast] = useState<any>(null);
-  const toastTimerRef = useRef<any>(null);
+  // Transient feedback (@ mentions etc.) goes to the system toast: auto-dismiss, no title-bar space.
+  // The old (kind, text) signature is kept for the provider/preview props; kinds map to tones.
   const showToast = useCallback((kind: string, text: string) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ kind, text });
-    toastTimerRef.current = setTimeout(() => { toastTimerRef.current = null; setToast(null); }, 2400);
+    showHostToast(text, { tone: kind === "err" ? "error" : kind === "warn" ? "warn" : "success" });
   }, []);
-  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
 
   // ── Word import (.docx → Markdown): hidden file input + preview dialog state ──
   const importInputRef = useRef<any>(null);
@@ -3023,14 +3019,6 @@ export function EditorApp(props: Record<string, any>) {
           showToast={showToast}
           watchEnabled={props.watchEnabled !== false}
         />
-        {/* 能力联动 toast（第三方分支提前 return，主 return 的 toast 不可达） */}
-        {toast && (
-          <div style={{ position: "fixed", top: 40, left: "50%", transform: "translateX(-50%)", zIndex: 700,
-            pointerEvents: "none", maxWidth: "70%", padding: "6px 14px", borderRadius: 999,
-            background: toast.kind === "err" ? "rgba(220,38,38,0.92)" : toast.kind === "warn" ? "rgba(217,119,6,0.92)" : "rgba(22,101,52,0.92)",
-            color: "#fff", fontSize: 12, lineHeight: 1.4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-            boxShadow: "0 4px 14px rgba(0,0,0,0.25)" }}>{toast.text}</div>
-        )}
       </>
     );
   }
@@ -3686,14 +3674,6 @@ export function EditorApp(props: Record<string, any>) {
             </div>
           </div>
         </div>
-      )}
-      {/* 瞬时反馈 toast：挂在根容器（任意 phase 可见） */}
-      {toast && (
-        <div style={{ position: "absolute", top: 40, left: "50%", transform: "translateX(-50%)", zIndex: 700,
-          pointerEvents: "none", maxWidth: "70%", padding: "6px 14px", borderRadius: 999,
-          background: toast.kind === "err" ? "rgba(220,38,38,0.92)" : toast.kind === "warn" ? "rgba(217,119,6,0.92)" : "rgba(22,101,52,0.92)",
-          color: "#fff", fontSize: 12, lineHeight: 1.4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-          boxShadow: "0 4px 14px rgba(0,0,0,0.25)" }}>{toast.text}</div>
       )}
     </div>
   );

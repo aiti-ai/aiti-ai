@@ -12,7 +12,7 @@
  *   (the endpoint is the engine, so folder adds no server route).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile, getLocale, createPortal } from "./host-shim";
+import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile, getLocale, createPortal, showToast } from "./host-shim";
 import { ct, currentLocale } from "./comp-i18n";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
@@ -183,7 +183,6 @@ export function GitBar(p: {
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [initBusy, setInitBusy] = useState(false);
   const [initErr, setInitErr] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const ab = git.refs?.aheadBehind ?? null;
@@ -211,7 +210,7 @@ export function GitBar(p: {
         setInitErr(String(r.data?.error || "HTTP " + r.status));
         return;
       }
-      setToast(ct("git.initDone", { branch: String(r.data?.branch || "") }));
+      showToast(ct("git.initDone", { branch: String(r.data?.branch || "") }), { tone: "success" });
       git.refresh();
       p.onChanged?.();
     } finally {
@@ -222,7 +221,7 @@ export function GitBar(p: {
   const askAiInit = useCallback(() => {
     if (!initErr) return;
     const text = buildGitOpsFailureText({ repo: root, action: "git init", error: initErr }, escalateLang(getLocale()));
-    if (!handoffToComposer(text, extSvc)) setToast(ct("git.aiHandoffFail"));
+    if (!handoffToComposer(text, extSvc)) showToast(ct("git.aiHandoffFail"), { tone: "error" });
   }, [initErr, root]);
 
   const askAiRemote = useCallback((info: { error: string; action?: string; remote?: string; branch?: string }): boolean => {
@@ -230,7 +229,7 @@ export function GitBar(p: {
       repo: root, action: info.action || "git remote", remote: info.remote, branch: info.branch, error: info.error,
     }, escalateLang(getLocale()));
     const ok = handoffToComposer(text, extSvc);
-    if (!ok) setToast(ct("git.aiHandoffFail"));
+    if (!ok) showToast(ct("git.aiHandoffFail"), { tone: "error" });
     return ok;
   }, [root]);
 
@@ -257,7 +256,7 @@ export function GitBar(p: {
           : {});
         if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
       }
-      setToast(plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓");
+      showToast(plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓", { tone: "success" });
       git.refresh();
       p.onChanged?.();
       return null;
@@ -286,7 +285,7 @@ export function GitBar(p: {
       if (bp.status !== 200) return bp.data?.error ?? "HTTP " + bp.status;
       const fp = await api.push(root, branch ? { remote, branch, force: true, fromHead: true } : { remote, force: true });
       if (fp.status !== 200) return fp.data?.error ?? "HTTP " + fp.status;
-      setToast(ct("git.forcePushDone", { backup: backupName }));
+      showToast(ct("git.forcePushDone", { backup: backupName }), { tone: "success" });
       git.refresh();
       p.onChanged?.();
       return null;
@@ -316,7 +315,6 @@ export function GitBar(p: {
             background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: initBusy ? 0.6 : 1 }}>
           {initBusy ? ct("git.initRunning") : ct("git.initAction")}
         </button>
-        {toast ? <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{toast}</span> : null}
       </div>
     );
   }
@@ -385,10 +383,10 @@ export function GitBar(p: {
           cursor: "pointer", fontSize: 12, fontWeight: 700, padding: "2px 5px", borderRadius: 4 }}>
         ⋯
       </button>
-      {toast || error ? (
-        <span title={error ?? toast} onClick={() => { setToast(null); setError(null); }}
-          style={{ fontSize: 10, color: error ? "var(--text)" : "var(--text-dim)", cursor: "pointer", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontFamily: "var(--font-mono)" }}>
-          {error ? "⚠ " + error : toast}
+      {error ? (
+        <span title={error} onClick={() => setError(null)}
+          style={{ fontSize: 10, color: "var(--text)", cursor: "pointer", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontFamily: "var(--font-mono)" }}>
+          ⚠ {error}
         </span>
       ) : null}
 

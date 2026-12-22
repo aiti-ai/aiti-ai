@@ -116,7 +116,7 @@ ServerInit，浏览器端表现就是「一直连接中/反复重连」。只有
 
 ## Windows 多屏 VNC 端点与快速布局（2026-12-20）
 
-方案：aiti-dev `docs/aiti-ui-env-windows-multiscreen-vnc-plan.md`。
+方案：内部文档 `aiti-ui-env-windows-multiscreen-vnc-plan.md`。
 
 - **每屏一个 RFB 端口**：TightVNC 的 `ExtraPorts = 端口:WxH+X+Y,...` 在**一个 server 进程**里为每块屏开一个端点，
   等价于 Linux 的「每屏一个 x11vnc」。映射由扩展自动生成（`assignVncPorts`：同一显示器 id 保持原端口，

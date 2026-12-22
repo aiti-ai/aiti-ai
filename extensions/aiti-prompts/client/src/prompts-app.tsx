@@ -10,7 +10,7 @@
  * 架构：模块级 state 仓库 + listener 订阅（useStateOf 桥接 React 重渲染）。
  */
 import { useState, useEffect, useRef } from "react";
-import { apiUrl, extSvc, t } from "./host-shim";
+import { apiUrl, extSvc, t, showToast } from "./host-shim";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
@@ -41,7 +41,6 @@ const state: Record<string, any> = {
   collapsed: {},             // 分组折叠
   editingGroup: null,        // 分组编辑
   err: null,
-  toast: null,
   refreshTick: 0,
 };
 const stateListeners = new Set<() => void>();
@@ -68,15 +67,8 @@ function setState(patch: Record<string, any>) {
   Object.assign(state, patch); notify();
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-function showToast(msg: string) {
-  if (toastTimer) clearTimeout(toastTimer);
-  setState({ toast: msg, err: null });
-  toastTimer = setTimeout(() => { if (state.toast) setState({ toast: null }); }, 2500);
-}
 function showErr(msg: string) {
-  if (toastTimer) clearTimeout(toastTimer);
-  setState({ err: String(msg), toast: null });
+  setState({ err: String(msg) });
 }
 
 // 发送出口（register 时绑定 ctx.sendChatMessage）
@@ -548,7 +540,6 @@ function PromptsPanel(props: Record<string, any>) {
   const collapsed = useStateOf("collapsed");
   const editingGroup = useStateOf("editingGroup");
   const err = useStateOf("err");
-  const toast = useStateOf("toast");
   const refreshTick = useStateOf("refreshTick");
   const sessionPicker = useStateOf("sessionPicker");
   const importOpen = useStateOf("importOpen");
@@ -688,7 +679,6 @@ function PromptsPanel(props: Record<string, any>) {
             {floating && <button onClick={() => setState({ panelOpen: false })} style={{ ...btnStyle, padding: "2px 8px", display: "inline-flex" }} aria-label={t("关闭")}><Ic size={12} paths={ICONS.x} /></button>}
           </div>
         </div>
-        {toast && <p style={{ ...smallStyle, color: "#16a34a", marginBottom: 6 }}>{toast}</p>}
         {err && <p style={{ ...smallStyle, color: "var(--danger, #ef4444)", marginBottom: 6 }}>{String(err)}</p>}
 
         {/* 收藏库 */}
