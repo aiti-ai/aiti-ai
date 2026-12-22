@@ -3818,7 +3818,7 @@ const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
   // Availability snapshot: false = CLI missing → dropdown entry greyed out;
   // refreshed on rescan. createSession fails with an install pointer when
   // invoked without the binary.
-  ...(bin ? {} : { available: false as const, installHint: QODER_INSTALL_HINT }),
+  ...(bin ? { cli: { program: bin } } : { available: false as const, installHint: QODER_INSTALL_HINT }),
   // 静态目录（新建页选后端时给选择器供数据；无会话即可取，WASM 未就绪时仅 pi 目录）——上次使用的模型置顶
   listModels: async () => [...await qoderStaticCatalog(await ensureClient(), v.stateKey, { variant: v.variant, env: process.env }), ...gatewayModelEntries(await readPiModels())],
   // The core may host this backend's `--acp` process in a detachable wrapper; the
