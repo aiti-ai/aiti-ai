@@ -79,7 +79,9 @@ test("branch navigation cancels the pending mark automatically", () => {
   //  trailing destructured fields after activeLeafId so new fields don't turn
   //  the test red. The fork's argument-completion restore inserts
   //  requestArgumentCompletions before loadAllModels.)
-  assert.match(source, /loadSlashCommands(?:, requestArgumentCompletions)?(?:, loadAllModels)?, scrollToBottom,\n\s+loadContext, activeLeafId(?:, \w+)*,\n\s+\} = useAgentSession\(/);
+  // Any additional destructured fields between the anchors are fine (the list
+  // keeps growing); the anchors themselves must still come from useAgentSession.
+  assert.match(source, /loadSlashCommands(?:, \w+)*, scrollToBottom,\n\s+loadContext, activeLeafId(?:, \w+)*,\n\s+\} = useAgentSession\(/);
 });
 
 test("suppresses composer draft writes while a pending mark is active", () => {
