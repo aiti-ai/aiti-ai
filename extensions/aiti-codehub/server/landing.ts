@@ -6,8 +6,20 @@
  * provider's redirect). It reads code/state, clears the query string, then POSTs to the
  * same-origin exchange endpoint and renders the result.
  */
+/** JSON that is safe inside an inline <script>: JSON.stringify leaves `</script>`
+ *  intact, and the HTML parser (not the JS parser) would close the script element
+ *  early. Escape the HTML-significant characters and the JS line separators. */
+function scriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 export function landingHtml(providerId: string): string {
-  const p = JSON.stringify(providerId);
+  const p = scriptJson(providerId);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CodeHub · OAuth</title><style>
 body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#111;color:#eee;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}

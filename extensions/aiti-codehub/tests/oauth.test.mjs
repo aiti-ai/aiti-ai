@@ -59,6 +59,12 @@ test("landingUrl appends the middleware path and preserves basePath", () => {
   assert.match(html, /history\.replaceState/);
 });
 
+test("landing page keeps a hostile provider id inside the script element", () => {
+  const html = landingHtml("</script><script>alert(1)</script>");
+  assert.equal(html.includes("</script><script>alert(1)"), false, "no early script close");
+  assert.ok(html.includes('var provider = "\\u003c/script\\u003e'), "provider is escaped for HTML parsing");
+});
+
 test("default callback uses oauthCallbackBase (30141 by default); page mode uses the request origin", async () => {
   const t = tempStore();
   const oldBase = process.env.PI_WEB_BASE_PATH;
