@@ -988,6 +988,8 @@ export default {
         // in-flight CLI turn then survives a restart); adoption via `attached`.
         detachable: true,
         maxCapabilities: CURSOR_CAPABILITIES,
+        // CLI metadata: the executable this backend starts ("cursor"), updated by Cursor's own installer.
+        ...(cursorReady ? { cli: { program: cursorBin, update: { kind: "manual", command: "https://cursor.com/install" } } } : {}),
         // Availability snapshot: false = CLI missing → dropdown entry greyed out
         ...(cursorReady ? {} : { available: false as const, installHint: "Cursor Agent CLI (https://cursor.com/install)" }),
         // 静态目录（新建页选后端时给选择器供数据；无会话即可取）——上次使用的模型置顶

@@ -232,6 +232,14 @@ export async function winTightVncSetPassword(pw: string): Promise<{ ok: boolean;
   return { ok: true };
 }
 
+/** TightVNC app-mode (HKCU) auth password: same DES scheme as the service. The
+ *  app instance reads HKCU, the service reads HKLM. */
+export async function winTightVncSetAppPassword(pw: string): Promise<{ ok: boolean; error?: string }> {
+  const p = String(pw ?? "").trim().slice(0, 8);
+  if (!p) return { ok: false, error: "empty password" };
+  return winSetRegistryVncPassword(["HKCU:\\SOFTWARE\\TightVNC\\Server"], "Password", p, "E8 4A D6 60 C4 72 1A E0");
+}
+
 export async function winTightVncService(action: "start" | "stop"): Promise<{ ok: boolean; error?: string; state: WinServiceState }> {
   if ((await winServiceState(TIGHTVNC_SERVICE)) === "missing") {
     return { ok: false, error: tr("zh-CN", "srv.win.tvnc.not-installed"), state: "missing" };

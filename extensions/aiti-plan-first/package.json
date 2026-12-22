@@ -48,6 +48,6 @@
     "en": "Plan First"
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.22"
+    "@aiti-ai/ext-shared": "^0.1.55"
   }
 }

@@ -17,6 +17,7 @@
  */
 import { execFileAsync, queueRepo } from "@aiti-ai/ext-shared/exec-async";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, copyFileSync, renameSync, appendFileSync, openSync, writeSync, closeSync, statSync, unlinkSync } from "node:fs";
+import { lstat as fspLstat, readFile as fspReadFile, readlink as fspReadlink } from "node:fs/promises";
 import { join as pathJoin, resolve as pathResolve, dirname as pathDirname, sep as pathSep } from "node:path";
 import { createHash } from "node:crypto";
 import { homedir as osHomedir } from "node:os";
@@ -288,6 +289,142 @@ export function readTreeReset(store, commit) {
 /** 记账 commit（当前 index 状态；落到会话分支，追加式历史；同仓串行） */
 export function recordCommit(store, message) {
   return queueRepo(pathResolve(store.gitDir), () => commitToSessionBranch(store, message));
+}
+
+// ---------- plan-sandbox three-way merge (fusion plan section 4.10; read-only store, never writes the real workspace) ----------
+
+/** planMerge result: clean carries merged content/deletions, conflicts carry base/ours/theirs */
+
+async function planMergeReadBlob(store, treeish, rel, capBytes) {
+  const size = await runGit(store, ["cat-file", "-s", `${treeish}:${rel}`], { allowFail: true });
+  if (size.code !== 0) return { text: null, binary: false, large: false };
+  if (Number(size.stdout.trim()) > capBytes) return { text: null, binary: false, large: true };
+  const r = await runGit(store, ["cat-file", "blob", `${treeish}:${rel}`], { allowFail: true });
+  if (r.code !== 0) return { text: null, binary: false, large: false };
+  return { text: r.stdout, binary: r.stdout.includes("\0"), large: false };
+}
+
+/**
+ * Declared-set three-way merge (web-side read-only implementation; same algorithm as the pi-git-trace planMerge).
+ * base = sandbox seal point (caller passes manifest.baseCommit); ours = current workspace; theirs = base + declared set.
+ * ours is expressed as a temp commit parented on base (read-tree base -> add all -> commit-tree),
+ * matching the ours-boundary semantics without attribution issues; strictly read-only store, never writes the real workspace.
+ */
+export async function planMerge({ repoRoot, sessionId, baseCommit, viewRoot, files, deletions, maxFileKB }) {
+  const unavailable = (reason) => ({ status: "unavailable", clean: [], conflicts: [], reason });
+  if (!repoRoot || !storeOk(repoRoot)) return unavailable("no store");
+  const base = String(baseCommit || "").trim();
+  if (!/^[0-9a-f]{40,64}$/.test(base)) return unavailable("bad base");
+  const store = storeOf(repoRoot, sessionId);
+  const capBytes = (Number(maxFileKB) > 0 ? Number(maxFileKB) : 2048) * 1024;
+  try {
+    return await queueRepo(pathResolve(store.gitDir), async () => {
+      const baseOk = await runGit(store, ["cat-file", "-e", `${base}^{commit}`], { allowFail: true });
+      if (baseOk.code !== 0) return unavailable("base not found");
+      // ours: workspace state (incl. untracked; addAllSafe respects excludes and explicit-track yields)
+      await addAllSafe(store);
+      const oursTree = (await runGit(store, ["write-tree"])).stdout.trim();
+      const parentRes = await runGit(store, ["rev-parse", "--verify", "--quiet", sessionBranch(store)], { allowFail: true });
+      const parent = parentRes.code === 0 && parentRes.stdout.trim() ? parentRes.stdout.trim() : base;
+      const ours = (await runGit(store, ["commit-tree", oursTree, "-p", parent, "-m", "plan merge ours"])).stdout.trim();
+      // theirs: base + declared set (temp index, never touches the session index)
+      const idx = pathJoin(store.gitDir, `plan-merge-${process.pid}-${Date.now()}.idx`);
+      const idxStore = { ...store, sessionId: store.sessionId };
+      const idxPrefix = () => {
+        const { args, env } = gitPrefix(idxStore);
+        return { args, env: { ...env, GIT_INDEX_FILE: idx } };
+      };
+      try {
+        const run = async (args2, opts2: { input?: string | Buffer } = {}) => {
+          const { args, env } = idxPrefix();
+          try {
+            return await execFileAsync("git", [...args, ...args2], { cwd: store.workTree, env, input: opts2.input, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+          } catch (e) {
+            throw e;
+          }
+        };
+        const runFail = async (args2) => {
+          try { return { code: 0, stdout: await run(args2) }; }
+          catch (e) { return { code: e.status ?? 1, stdout: String(e.stdout ?? ""), stderr: String(e.stderr ?? "") }; }
+        };
+        await run(["read-tree", base]);
+        for (const rel of files) {
+          const abs = pathJoin(viewRoot, rel);
+          let st;
+          try { st = await fspLstat(abs); } catch { return unavailable(`missing view file: ${rel}`); }
+          if (st.isDirectory()) return unavailable(`directory deliverable: ${rel}`);
+          let oid; let mode;
+          if (st.isSymbolicLink()) {
+            oid = (await run(["hash-object", "-w", "--stdin", "--path", abs], { input: await fspReadlink(abs) })).trim();
+            mode = "120000";
+          } else {
+            const content = await fspReadFile(abs);
+            oid = (await run(["hash-object", "-w", "--stdin", "--path", abs], { input: content })).trim();
+            mode = st.mode & 0o111 ? "100755" : "100644";
+          }
+          await run(["update-index", "--add", "--cacheinfo", `${mode},${oid},${rel}`]);
+        }
+        for (const rel of deletions) await run(["update-index", "--force-remove", "--", rel]);
+        const tipTree = (await run(["write-tree"])).trim();
+        const tip = (await run(["commit-tree", tipTree, "-p", base, "-m", "plan-sandbox declared tip"])).trim();
+        // zdiff3 markers need git >= 2.35; older git exits 129 -> retry plain.
+        let mt = await runFail(["-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", "--messages", `--merge-base=${base}`, ours, tip]);
+        if (mt.code === 129) mt = await runFail(["merge-tree", "--write-tree", "--messages", ours, tip]);
+        if (mt.code !== 0 && mt.code !== 1) return unavailable(`merge-tree failed: ${mt.stderr.slice(0, 200)}`);
+        const lines = mt.stdout.split("\n");
+        const mergedTree = (lines[0] || "").trim();
+        if (!/^[0-9a-f]{40,64}$/.test(mergedTree)) return unavailable("merge-tree produced no tree");
+        const stages = new Map();
+        for (const l of lines) {
+          const m = /^\d{6} [0-9a-f]+ ([123])\t(.+)$/.exec(l);
+          if (!m) continue;
+          if (!stages.has(m[2])) stages.set(m[2], new Set());
+          stages.get(m[2]).add(Number(m[1]));
+        }
+        const clean = [];
+        const conflicts = [];
+        for (const [rel, st] of stages) {
+          const b = st.has(1) ? await planMergeReadBlob(store, base, rel, capBytes) : null;
+          const o = st.has(2) ? await planMergeReadBlob(store, ours, rel, capBytes) : null;
+          const t = st.has(3) ? await planMergeReadBlob(store, tip, rel, capBytes) : null;
+          const binary = !!(b?.binary || o?.binary || t?.binary);
+          const large = !!(b?.large || o?.large || t?.large);
+          conflicts.push({
+            rel,
+            kind: binary ? "binary" : large ? "too-large" : st.has(1) && st.has(2) && st.has(3) ? "content" : st.has(2) && st.has(3) ? "add-add" : st.has(2) ? "modify-delete" : st.has(3) ? "delete-modify" : "other",
+            base: b?.text ?? null,
+            ours: o?.text ?? null,
+            theirs: t?.text ?? null,
+          });
+        }
+        const dt = await runFail(["diff-tree", "-r", "--name-status", "--no-commit-id", "-z", ours, mergedTree]);
+        if (dt.code !== 0) return unavailable("diff-tree failed");
+        const parts = dt.stdout.split("\0").filter(Boolean);
+        for (let i = 0; i + 1 < parts.length; i += 2) {
+          const status = parts[i];
+          const rel = parts[i + 1];
+          if (stages.has(rel)) continue;
+          if (status === "D") {
+            const dw = await planMergeReadBlob(store, ours, rel, capBytes);
+            clean.push({ rel, kind: "delete", ours: dw.text ?? undefined });
+          }
+          else {
+            const c = await planMergeReadBlob(store, mergedTree, rel, capBytes);
+            if (c.text === null) clean.push({ rel, kind: "write", ...(c.large ? { oversized: true } : { binary: true }) });
+            else {
+              const w = await planMergeReadBlob(store, ours, rel, capBytes);
+              clean.push({ rel, kind: "write", content: c.text, mode: 0o100644, ours: w.text ?? undefined });
+            }
+          }
+        }
+        return { status: conflicts.length > 0 ? "conflict" : "merged", clean, conflicts, mergedTree };
+      } finally {
+        try { unlinkSync(idx); } catch { /* temp index cleanup best-effort */ }
+      }
+    });
+  } catch {
+    return unavailable("merge failed");
+  }
 }
 
 // ---------- 回撤流（§5.3） ----------

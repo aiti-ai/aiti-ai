@@ -80,7 +80,7 @@ import { TagsAssignDialogHost } from "./tags-assign";
 import { ConfirmDialogHost } from "./confirm-dialog";
 import { RelatedDocsHost } from "./related-docs";
 import { SessionExportHost } from "./export-dialog";
-import { ToastHost, showToast } from "./toast";
+import { showToast } from "./toast";
 import { TagPopoverHost, SidebarRowTags } from "./tag-ui";
 import { SidebarEntry, ToolbarSearch } from "./entries";
 import { SidebarDock } from "./sidebar-dock";
@@ -602,8 +602,6 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
     { id: "row-menu", render: RowMenuHostLazy },
     // 移动会话弹窗宿主（move-dialog.tsx）：面板/dock 行菜单「移动到…」同一弹窗（showMoveDialog 触发）
     { id: "move-dialog", render: MoveDialogHostLazy },
-    // 轻量非模态提示宿主（toast.tsx）：桥占用无法自动命名等降级原因说明
-    { id: "toast", render: ToastHost },
   ]);
   ctx.registerItems?.("sessionTopbar", [{ id: "tags", render: TopbarTags, meta: { label: "i18n:it.tags.label", icon: "icons/tag.svg" } }]);
   // 「项目 / Projects」左栏接管（宿主 SessionSidebar 项目区替换渲染；无 cwd 时显示全部，

@@ -2118,7 +2118,23 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!onRecallOne) return null;
     const entry = await onRecallOne(kind, index);
     if (!entry) return null;
-    recalledRef.current = { kind, index, text: entry.text, images: entry.images };
+    // Attachments ride along with the text: a recalled entry's images go back
+    // into the composer (visible, removable, re-sent on requeue) instead of
+    // living only in recalledRef, where the edit box showed none of them.
+    const recalledImages = draftImagesToAttachedImages(entry.images);
+    if (recalledImages.length > 0) {
+      setAttachedImages((prev) => {
+        if (mode === "replace") prev.forEach(revokeImagePreview);
+        const next = [...(mode === "replace" ? [] : prev), ...recalledImages].slice(0, MAX_ATTACHED_IMAGES);
+        attachedImagesRef.current = next;
+        return next;
+      });
+    }
+    // Images now in the composer need no requeue fallback; anything the
+    // composer could not take (invalid / over the cap) still rides along from
+    // recalledRef so a requeue never drops it.
+    const imagesInComposer = recalledImages.length === (entry.images?.length ?? 0);
+    recalledRef.current = { kind, index, text: entry.text, images: imagesInComposer ? undefined : entry.images };
     setRecalledVisible(true);
     const ta = textareaRef.current;
     const current = mode === "replace" ? "" : (ta ? ta.value : value);

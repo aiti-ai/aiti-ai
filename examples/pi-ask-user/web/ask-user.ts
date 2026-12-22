@@ -94,6 +94,8 @@ const OTHER_KEY_LABEL = "Other";
 /** The tallest a multiline field (own answer, note) grows, in pixels; longer text scrolls inside it. */
 const MAX_FIELD_HEIGHT = 200;
 const MAX_NOTE_CHARS = 2000;
+/** A card that just appeared ignores a dismissal this long (the same window as Pi Web's dialogs). */
+const DISMISS_GRACE_MS = 600;
 
 /**
  * Fit a multiline field to its content, up to the cap, then let it scroll.
@@ -193,6 +195,17 @@ export default function askUserCard(initial: Card) {
   let focusAfterRender: number | null = null;
   // The question last drawn, so a redraw of the same one does not ease in again.
   let shownTab = -1;
+  // A dismissal (Esc, Cancel) right after the card appeared is not meant: a tap or a back
+  // gesture under way when it opened. A dismissal reads as DECLINED (../answers.ts), and the
+  // model stops, so the first moment is ignored and the card stays to be answered.
+  let dismissArmed = false;
+  let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+  function armDismissal() {
+    dismissArmed = false;
+    if (dismissTimer !== undefined) clearTimeout(dismissTimer);
+    dismissTimer = setTimeout(() => { dismissArmed = true; }, DISMISS_GRACE_MS);
+  }
+  if (card.waiting) armDismissal();
 
   const style = el("style");
   style.textContent = CSS;
@@ -454,7 +467,7 @@ export default function askUserCard(initial: Card) {
     bar.append(el("span", "hint", keys));
     const cancel = el("button", "button", STR.cancel);
     cancel.type = "button";
-    cancel.onclick = () => card.cancel();
+    cancel.onclick = () => { if (dismissArmed) card.cancel(); };
     const send = el("button", "button primary", STR.submit);
     send.type = "button";
     send.onclick = submit;
@@ -496,7 +509,7 @@ export default function askUserCard(initial: Card) {
     if (event.key === "Escape") {
       event.preventDefault();
       if (inInput || inNote) (event.target as HTMLElement).blur();
-      else card.cancel();
+      else if (dismissArmed) card.cancel();
       return;
     }
     // Plain Enter keeps its newline inside the note; Ctrl/Cmd+Enter submits from anywhere.
@@ -547,10 +560,14 @@ export default function askUserCard(initial: Card) {
     update(next: Card) {
       const wasWaiting = card.waiting;
       card = next;
-      if (card.waiting && !wasWaiting) focusAfterRender = 0;
+      if (card.waiting && !wasWaiting) {
+        focusAfterRender = 0;
+        armDismissal();
+      }
       render();
     },
     dispose() {
+      if (dismissTimer !== undefined) clearTimeout(dismissTimer);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("focus", onFrameFocus);
       style.remove();

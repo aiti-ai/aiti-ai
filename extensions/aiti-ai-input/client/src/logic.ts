@@ -29,6 +29,7 @@
 
 // ---------- 模块级状态（跨组件共享；listener 模式） ----------
 import { extSvc, getCtx, t } from "./host-shim";
+import { emptyPromptCandidates, emptySuggestLimit, emptySuggestVisible, promptAppCandidate } from "./suggest-empty";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 import { sessionReferenceToken } from "../../server/session-reference.mjs";
@@ -177,7 +178,7 @@ const AC = {
   anchor: null, // 灰字显示时的输入框视口快照（scroll 时比对锚点是否真移动）
   // features（extman 管理）：host 统一维护共享 store（manifest 一次拉取，ctx.getFeatures 读）；
   // extman 变更 → host patch store → ctx.onFeatureChange 通知 → 重读——零请求/零轮询。
-  feats: { autoComplete: true, localOnly: false, minChars: 3, suggest: false, suggestRun: false, commandHints: true, sessionReference: true, ctx: "medium", voiceEnabled: false, voiceFix: false, voiceIndicator: false, asrStreaming: true, asrVad: true, asrSplit: true, asrPass2: true, asrWebapi: false, asrModelStream: "iic/SenseVoiceSmall" },
+  feats: { autoComplete: true, localOnly: false, minChars: 3, suggest: false, suggestRun: false, commandHints: true, sessionReference: true, quickPrompts: true, ctx: "medium", voiceEnabled: false, voiceFix: false, voiceIndicator: false, asrStreaming: true, asrVad: true, asrSplit: true, asrPass2: true, asrWebapi: false, asrModelStream: "iic/SenseVoiceSmall" },
   getFeatures: null, onFeatureChange: null,
 };
 // 当前会话模型（跟聊天界面的 model 走，不写死）：ChatInput props → AC.extra.model
@@ -665,6 +666,8 @@ function syncAcFeatures() {
     commandHints: map["ai-input.commandHints"] !== false,
     // `#` session reference (on by default; when off, # only runs normal suggestions)
     sessionReference: map["suggest.sessionReference"] !== false,
+    // Empty-composer prompt favorites (the existing suggestion UI; default on)
+    quickPrompts: map["quickPrompts.enabled"] !== false,
     ctx: map["autocomplete.ctx.large"] === true ? "large" : map["autocomplete.ctx.small"] === true ? "small" : "medium",
     // 顶级总闸：语音输入法（🎤 贴在输入框上的按钮）——**默认关**（未完全测好，显式开启才挂按钮）
     voiceEnabled: map["voice.enabled"] === true,
@@ -1148,7 +1151,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
   const MAX_SESSION_REFERENCES = 8;
   const SUG = {
     ta: null, items: [], idx: 0, q: "", title: "", anchorStart: 0, anchorCaret: 0,
-    popup: null, moved: false, timer: null, aborter: null, apiUrl,
+    popup: null, moved: false, empty: false, timer: null, aborter: null, apiUrl,
     anchor: null, // 候选显示时的输入框视口快照（scroll 时比对锚点是否真移动）
   };
   const sugActiveTa = () => {
@@ -1199,11 +1202,15 @@ export function initSuggest(apiUrl: (p: string) => string) {
         .filter((s) => s.id);
     } catch (e) { return []; }
   }
-  async function sugFetch(q) {
+  async function sugFetch(q, opts: { empty?: boolean; limit?: number } = {}) {
     // 开页方案 §6：同词 10s 内复用缓存 + 在途合流（删除重打同词不再打服务端）
-    const cached = reqCacheGet("sug", q);
+    // The empty state gets its own cache lane (no query word, limit-dependent).
+    const empty = opts.empty === true;
+    const limit = opts.limit || 8;
+    const key = empty ? "\u0000empty:" + limit : q;
+    const cached = reqCacheGet("sug", key);
     if (cached) return cached;
-    const inflightKey = "sug\n" + q;
+    const inflightKey = "sug\n" + key;
     const infl = reqCache.inflight.get(inflightKey);
     if (infl) return infl;
     if (SUG.aborter) SUG.aborter.abort();
@@ -1211,8 +1218,9 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const p = (async () => {
       try {
         // POST：q 走 body 不进 URL（GET ?q= 会把输入词明文落 nginx access_log）
+        const payload = empty ? { q: "", limit, empty: true } : { q, limit: 8 };
         const r = await fetch(SUG.apiUrl("/api/extensions/aiti-ai-input/suggest"),
-          { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ q, limit: 8 }),
+          { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload),
             signal: ctrl.signal, cache: "no-store" });
         if (!r.ok) return null;
         return await r.json();
@@ -1221,7 +1229,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     reqCache.inflight.set(inflightKey, p);
     try {
       const d = await p;
-      if (d && d.ok) reqCachePut("sug", q, d);
+      if (d && d.ok) reqCachePut("sug", key, d);
       return d;
     } finally { reqCache.inflight.delete(inflightKey); }
   }
@@ -1434,6 +1442,16 @@ export function initSuggest(apiUrl: (p: string) => string) {
     row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
     return row;
   }
+  function setQuickPromptsEnabled(enabled: boolean) {
+    AC.feats.quickPrompts = enabled;
+    try {
+      void fetch(SUG.apiUrl("/api/extensions/aiti-ai-input/quick-prompts/enabled"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      }).catch(() => {});
+    } catch (e) { /* old host: local only */ }
+    if (SUG.popup) sugRender(); // paint the new checkbox state in place
+  }
   function sugBuildPopup() {
     const ta = SUG.ta; if (!ta) return;
     if (!SUG.items.length) {
@@ -1461,7 +1479,32 @@ export function initSuggest(apiUrl: (p: string) => string) {
         const hint = document.createElement("span");
         hint.textContent = "Tab / Enter";
         hint.style.cssText = "font-family:var(--font-mono,ui-monospace,monospace)";
-        header.append(title, hint);
+        header.append(title);
+        const right = document.createElement("span");
+        right.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex-shrink:0;";
+        if (SUG.empty) {
+          // In the empty-prompt list the header carries the on/off switch for the
+          // same feature extman manages (persisted server-side).
+          const opt = document.createElement("button");
+          opt.type = "button";
+          opt.textContent = (AC.feats.quickPrompts ? "☑ " : "☐ ") + t("qp.toggle");
+          opt.title = t("qp.toggleTitle");
+          opt.style.cssText = "border:1px solid var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:999px;padding:1px 8px;font-size:11px;line-height:1.6;cursor:pointer;font-family:inherit;white-space:nowrap;";
+          opt.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); setQuickPromptsEnabled(!AC.feats.quickPrompts); };
+          right.append(opt);
+        }
+        right.append(hint);
+        if (SUG.empty) {
+          const x = document.createElement("button");
+          x.type = "button";
+          x.textContent = "✕";
+          x.title = t("qp.close");
+          x.setAttribute("aria-label", t("qp.close"));
+          x.style.cssText = "border:none;background:transparent;color:inherit;cursor:pointer;font-size:12px;line-height:1;padding:2px 4px;font-family:inherit;";
+          x.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); sugClose(); };
+          right.append(x);
+        }
+        header.append(right);
         pop.appendChild(header);
       }
       let lastGroup = null;
@@ -1577,7 +1620,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     // idx=-1: never preselect a candidate (the choice always belongs to the user) — moved is set
     // only by explicit ↑↓/Tab selection; Enter honors moved only, so a plain Enter = normal send
     // (popup open too, e.g. a single candidate the user doesn't want to complete with).
-    SUG.idx = -1; SUG.moved = false;
+    SUG.idx = -1; SUG.moved = false; SUG.empty = false;
     if (kind === "session") {
       // `#` session reference: the picker lists sessions only — no prompt/command/app candidates.
       const hits = await sugFetchSessions(q);
@@ -1618,6 +1661,50 @@ export function initSuggest(apiUrl: (p: string) => string) {
     acClearGhost();     // 清 AC 旧灰字/建议，防双弹覆盖
     sugRender();
   }
+  /** Open the prompt favorites app: materialize the lazy extension, then dispatch its open event. */
+  function openPromptsApp() {
+    const fire = () => { try { window.dispatchEvent(new CustomEvent("aiti-prompts-open", { detail: { float: true } })); } catch (e) { /* no window */ } };
+    try {
+      const c = getCtx() as { ensureMaterialized?: (id: string) => unknown } | null;
+      const ensure = c && c.ensureMaterialized;
+      if (typeof ensure === "function") {
+        Promise.resolve(ensure("aiti-prompts")).catch(() => {}).then(fire);
+        return;
+      }
+    } catch (e) { /* fall through to a plain dispatch */ }
+    fire();
+  }
+
+  /**
+   * Empty/whitespace composer: feed saved prompts + the prompt app entry into the
+   * existing suggestion UI (popup on desktop, pill bar on phones). No new display.
+   * The welcome page (no session yet) lists only the app entry.
+   */
+  async function sugTriggerEmpty(ta) {
+    if (!AC.feats.quickPrompts || composerHasAttachedImages()) { sugClose(); return; }
+    const hasSession = Boolean(AC.extra && AC.extra.sessionId);
+    SUG.q = ""; SUG.ta = ta; SUG.anchorStart = 0; SUG.anchorCaret = 0;
+    SUG.idx = -1; SUG.moved = false; SUG.empty = true;
+    let rows: unknown[] = [];
+    if (hasSession && AC.feats.suggest) {
+      const data = await sugFetch("", { empty: true, limit: emptySuggestLimit(isCoarse) });
+      // Superseded by typing, blur, a newer trigger or a closed popup.
+      if (!SUG.empty || SUG.ta !== ta || String(ta.value ?? "").trim()) return;
+      rows = data && Array.isArray(data.results) ? data.results : [];
+    }
+    if (SUG.ta !== ta || String(ta.value ?? "").trim()) return;
+    const items = emptyPromptCandidates(rows, { hasSession, limit: emptySuggestLimit(isCoarse) });
+    items.push(promptAppCandidate({
+      label: t("qp.appLabel"), hint: t("qp.appHint"), title: t("qp.appTitle"), open: openPromptsApp,
+    }));
+    SUG.title = t("qp.title");
+    SUG.items = items;
+    sugActive = true;
+    acClearGhost();
+    sugRender();
+    bumpEmptyAutoClose();
+  }
+
   // 应用命令查询（aiti-app-center.commands 客户端服务）：缺席 → 一次性 ensureMaterialized 拉起
   // （attempted 标志防禁用态重试风暴；服务 up 事件清标志——entry 订阅；down 无需处理，每次现判空）
   async function sugQueryApps(q) {
@@ -1634,11 +1721,43 @@ export function initSuggest(apiUrl: (p: string) => string) {
       return Array.isArray(r) ? r : [];
     } catch (e) { return []; }
   }
+  // Empty-composer timers: after a send/clear the list waits a few seconds (typing
+  // cancels it); once shown it closes itself when left alone.
+  const SUG_EMPTY_FOCUS_DELAY = 500;
+  const SUG_EMPTY_CLEAR_DELAY = 4000;
+  const SUG_EMPTY_AUTOCLOSE = 10000;
+  let emptyShowTimer = null;
+  let emptyAutoCloseTimer = null;
+  function cancelEmptyShow() {
+    if (emptyShowTimer) { clearTimeout(emptyShowTimer); emptyShowTimer = null; }
+  }
+  function scheduleEmptyShow(delay) {
+    cancelEmptyShow();
+    emptyShowTimer = setTimeout(() => {
+      emptyShowTimer = null;
+      const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
+      if (!ta || document.activeElement !== ta) return;
+      if (SUG.empty) return;
+      if (composerHasAttachedImages()) return; // an attached image counts as input
+      if (!emptySuggestVisible(ta.value, false, AC.feats.quickPrompts)) return;
+      void sugTriggerEmpty(ta);
+    }, delay);
+  }
+  function bumpEmptyAutoClose() {
+    if (emptyAutoCloseTimer) { clearTimeout(emptyAutoCloseTimer); emptyAutoCloseTimer = null; }
+    if (!SUG.empty) return;
+    emptyAutoCloseTimer = setTimeout(() => {
+      emptyAutoCloseTimer = null;
+      if (SUG.empty) sugClose();
+    }, SUG_EMPTY_AUTOCLOSE);
+  }
   function sugClose() {
     sugActive = false;
+    cancelEmptyShow();
+    if (emptyAutoCloseTimer) { clearTimeout(emptyAutoCloseTimer); emptyAutoCloseTimer = null; }
     if (SUG.popup) { SUG.popup.remove(); SUG.popup = null; }
     if (SUG.aborter) SUG.aborter.abort();
-    SUG.items = []; SUG.ta = null; SUG.q = ""; SUG.anchor = null;
+    SUG.items = []; SUG.ta = null; SUG.q = ""; SUG.anchor = null; SUG.empty = false;
     barClear("suggest"); // 只清收藏/命令候选项（保留 AI 续写 / 语音修复候选）
   }
   function sugSetTa(value, caret, ta) {
@@ -1783,6 +1902,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
       const n = SUG.items.length || 1;
       // ↑↓=用户显式选择（只切高亮不上屏）：未选择时 ↓ 进入第一条、↑ 进入最后一条；已选择则循环步进
       SUG.moved = true;
+      bumpEmptyAutoClose();
       if (SUG.idx < 0) SUG.idx = e.key === "ArrowDown" ? 0 : n - 1;
       else SUG.idx = e.key === "ArrowDown" ? (SUG.idx + 1) % n : (SUG.idx - 1 + n) % n;
       sugRender(); return;
@@ -1795,6 +1915,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
       const n = SUG.items.length;
       if (!n) { if (AC.feats.suggest) sugAiFallback(); return; }
       SUG.moved = true;
+      bumpEmptyAutoClose();
       const step = e.shiftKey ? -1 : 1;
       SUG.idx = SUG.idx < 0 ? (step > 0 ? 0 : n - 1) : (SUG.idx + step + n) % n;
       sugRender(); return;
@@ -1867,6 +1988,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     SUG.anchorCaret = target.end;
     SUG.idx = -1;
     SUG.moved = false;
+    SUG.empty = false;
     SUG.items = list.map((it) => ({
       kind: "arg",
       value: String(it.value ?? ""),
@@ -1910,6 +2032,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     SUG.anchorCaret = value.length;
     SUG.idx = -1;
     SUG.moved = false;
+    SUG.empty = false;
     SUG.items = items;
     sugActive = true;
     acClearGhost();
@@ -1931,7 +2054,13 @@ export function initSuggest(apiUrl: (p: string) => string) {
       if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }
       const caret = ta.selectionStart ?? ta.value.length;
       const w = sugWordAt(ta.value, caret);
-      if (!w) { sugClose(); return; }
+      if (!w) {
+        // Empty composer: the prompt provider fills the existing suggestion UI, but
+        // only after a pause (a just-sent message must not pop the list right back).
+        if (emptySuggestVisible(ta.value, false, AC.feats.quickPrompts)) scheduleEmptyShow(SUG_EMPTY_CLEAR_DELAY);
+        else sugClose();
+        return;
+      }
       // `#` session search: no minimum-length gate (an empty query lists the most recent
       // sessions) and the session picker owns the word until it closes.
       if (w.kind === "session") {
@@ -1957,6 +2086,8 @@ export function initSuggest(apiUrl: (p: string) => string) {
   async function sugOnInput(e) {
     const ta = e.target;
     if (!isChatInput(ta)) return;
+    // Leaving the empty state (typing anything) closes its list and cancels a pending show.
+    if (String(ta.value ?? "").trim()) { cancelEmptyShow(); if (SUG.empty) sugClose(); }
     // Command context first: the argument palette is this extension's own popup, so a host menu
     // state from the previous render must not swallow the schedule.
     if (inCommandContext(ta)) { sugSchedule(ta); return; }
@@ -1984,7 +2115,10 @@ export function initSuggest(apiUrl: (p: string) => string) {
     sugClose();       // stale candidates (includes aborter canceling in-flight requests + barClear("suggest"))
     nlRefresh();      // wrap-pill recompute (if the pills aren't wanted either after clearing candidates → acHideBar collapses the whole bar)
     await acFeatures(false);
-    if (AC.feats.suggest || AC.feats.commandHints) sugSchedule(ta);
+    // Programmatic writes (send-clear / draft restore) are not a user click: after a
+    // send-clear wait before listing; a non-empty value keeps the normal suggest path.
+    if (!String(ta.value ?? "").trim()) scheduleEmptyShow(SUG_EMPTY_CLEAR_DELAY);
+    else if (AC.feats.suggest || AC.feats.commandHints) sugSchedule(ta);
     if (AC.feats.autoComplete) acReschedule(); // ghost continuation: clear old + reschedule (internally acClearTimer/acClearGhost)
   }
   // The host slash-command list often lands AFTER the palette already rendered (typing "/" on a
@@ -1997,7 +2131,38 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if (!ta || !SUG.ta) return;
     if (inCommandContext(ta)) sugSchedule(ta);
   }
-  return { onInput: sugOnInput, onKeyDown: sugOnKey, sugClose, onHostValueWritten, onCommandsArrived, SUG };
+  // Pointer press on the composer (the user's own click): wait a beat, then list
+  // saved prompts. Programmatic focus never reaches here, so opening a page or a
+  // new session (autofocus) does not pop the list.
+  function onComposerPointerDown(ta) {
+    if (!isChatInput(ta)) return;
+    if (AC.extra && AC.extra.menuOpen) return;
+    if (SUG.empty || composerHasAttachedImages()) return; // already showing / image attached
+    scheduleEmptyShow(SUG_EMPTY_FOCUS_DELAY);
+  }
+  /** Clipboard payload carries an image file (paste of a screenshot / copied image). */
+  function clipboardHasImage(e) {
+    const dt = e && e.clipboardData;
+    if (!dt) return false;
+    const files = dt.files ? (Array.from(dt.files) as Array<{ type?: string }>) : [];
+    if (files.some((f) => f && /^image\//.test(String(f.type || "")))) return true;
+    const items = dt.items ? (Array.from(dt.items) as Array<{ kind?: string; type?: string }>) : [];
+    return items.some((it) => it && it.kind === "file" && /^image\//.test(String(it.type || "")));
+  }
+  /** The host renders one marker per attached composer image (context-menu surface);
+   *  read-only probe, so an image counts as input for the empty prompt list. A
+   *  different host without the marker simply reads as "no images". */
+  function composerHasAttachedImages() {
+    try { return Boolean(document.querySelector('[data-ctx-surface="composer-image"]')); } catch (e) { return false; }
+  }
+  function onPaste(e) {
+    if (!isChatInput(e.target)) return;
+    if (!clipboardHasImage(e)) return;
+    // A pasted image is input too: close the empty prompt list now, and the
+    // attachment probe keeps it closed while the image stays in the composer.
+    sugClose();
+  }
+  return { onInput: sugOnInput, onComposerPointerDown, onPaste, onKeyDown: sugOnKey, sugClose, onHostValueWritten, onCommandsArrived, SUG };
 }
 
 export {

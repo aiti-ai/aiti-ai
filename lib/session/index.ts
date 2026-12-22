@@ -295,6 +295,32 @@ function queueSeedFor(sessionFile: string | undefined): QueueSeedEntry[] | undef
   }
 }
 
+
+/**
+ * Reuse an alive handle already attached to a detached wrapper.
+ *
+ * `attachDetachedSessionOnce` only dedupes concurrent flights; once one attach
+ * has settled, any later attach door (a second openExternalSession call, a
+ * hosting probe, another read route) reached `wrapper.attach` again. The
+ * wrapper serves MANY clients, so every attach spawned a second handle on the
+ * same agent: events synthesized by the handle that issued a prompt never
+ * reached the handle whose listener fed the page's SSE stream (messages
+ * appeared as live chunks and vanished at turn end until a reopen), and an
+ * adopted duplicate reported itself session-ready before the freshly spawned
+ * CLI had finished session/load, so prompts were answered "Session not found".
+ * One native session has exactly one handle per pi-web process.
+ */
+function findAliveHandleForNativeId(nativeId: string): SessionHandle | undefined {
+  if (!nativeId) return undefined;
+  const suffix = `:${nativeId}`;
+  for (const [, handle] of listAllHandles()) {
+    if (!handle.alive()) continue;
+    const id = handle.id ?? "";
+    if (id === nativeId || id.endsWith(suffix)) return handle;
+  }
+  return undefined;
+}
+
 function attachDetachedSessionOnce(
   sessionId: string,
   sessionFile?: string,
@@ -329,6 +355,11 @@ async function attachDetachedSession(
   const nativeId = nativeSessionId(sessionId);
   const entry = wrapper.describe(nativeId);
   if (!entry) return { status: "none" };
+  // This process already drives the wrapper through a live handle: reusing it is the
+  // same single-client contract as the bridge path below. Attaching again would add a
+  // second handle on the shared wrapper (see findAliveHandleForNativeId).
+  const existingHandle = findAliveHandleForNativeId(nativeId);
+  if (existingHandle) return { status: "attached", handle: existingHandle };
   if (!(await wrapper.holds(nativeId))) return { status: "none" };
   // Exact provider first (the one that spawned the process), then other
   // providers that opted into detachable hosting. A backend that ignores
@@ -439,6 +470,15 @@ export async function openExternalSession(
       const header = await findSessionHeaderById(sid);
       if (header?.cwd) options = { ...options, cwd: header.cwd };
     } catch { /* best-effort: providers fall back to their own workspace resolution */ }
+  }
+  // A handle already alive in this process owns the backend session (any spelling of
+  // the id): reuse it instead of attaching the wrapper a second time.
+  if (sid) {
+    const aliveExisting = findAliveHandleForNativeId(sid);
+    if (aliveExisting) {
+      putHandleAt(compositeId, aliveExisting);
+      return aliveExisting;
+    }
   }
   // Detached recovery first: a wrapper-hosted agent outlived the old instance, so
   // reopening the session must attach to it instead of spawning a second agent.

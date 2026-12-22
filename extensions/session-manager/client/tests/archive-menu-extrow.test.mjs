@@ -87,7 +87,7 @@ export function canonicalId(id) { return String(id ?? "").replace(/^pi:/, ""); }
 export async function armPending(...args) { calls.arm.push(args); return { mode: "pending", item: { sessionId: args[0] } }; }
 `;
 const HELPERS_STUB = `export function ensureReadability(c) { return c; }\nexport const SIc = () => null;\n`;
-const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids, calls as storeCalls } from "./store.ts";\nexport { calls as pendingCalls } from "./pending-archive-state.ts";\n`;
+const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids, calls as storeCalls } from "./store.ts";\nexport { calls as pendingCalls } from "./pending-archive-state.ts";\nexport { noteChatSession, onChatSessionChange } from "./chat-session-binding.ts";\n`;
 
 /** 镜像源文件 + stub 同级依赖 → esbuild 打包 → 动态 import。 */
 async function loadArchiveMenu(t) {
@@ -97,6 +97,7 @@ async function loadArchiveMenu(t) {
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, "archive-menu.tsx"), readFileSync(join(srcRoot, "archive-menu.tsx"), "utf8"));
   writeFileSync(join(src, "composer-archive.pure.ts"), readFileSync(join(srcRoot, "composer-archive.pure.ts"), "utf8"));
+  writeFileSync(join(src, "chat-session-binding.ts"), readFileSync(join(srcRoot, "chat-session-binding.ts"), "utf8"));
   writeFileSync(join(src, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(src, "store.ts"), STORE_STUB);
   writeFileSync(join(src, "confirm-dialog.ts"), CONFIRM_STUB);
@@ -163,6 +164,25 @@ test("触发器 rect 全零（按钮已卸载）：菜单兜底在底部居中�
   const style = mainPopover(mod.ArchiveMenuHost()).props.style;
   assert.ok(style.top > 600, `expected the popover near the bottom, got top=${style.top}`);
   assert.ok(style.left > 500, `expected horizontal centering, got left=${style.left}`);
+});
+
+test("会话切换后，仍绑定旧会话的弹层立即失效关闭（2026-12-22 错归档漏洞）", async (t) => {
+  const mod = await loadArchiveMenu(t);
+  globalThis.window = { innerWidth: 1600, innerHeight: 900 };
+  t.after(() => { delete globalThis.window; });
+  mod.__setStore({ sessions: [{ id: "main" }], archived: [], running: new Set() });
+  mod.__setKids([]);
+  // Wire the same rule the real host wires in an effect (the React test stub no-ops effects):
+  // visible-session change → close a popover bound to another session.
+  mod.onChatSessionChange(mod.closeIfStaleFor);
+  mod.noteChatSession("main"); // chat surface reports the visible session (initial)
+  mod.openArchiveMenuAt("main", TRIGGER);
+  assert.ok(mainPopover(mod.ArchiveMenuHost()), "popover open before the switch");
+  mod.noteChatSession("other"); // user moved to another session
+  assert.equal(mod.ArchiveMenuHost(), null, "stale popover closed after the visible session switched");
+  mod.openArchiveMenuAt("main", TRIGGER);
+  mod.noteChatSession("pi:main"); // same session under the prefixed spelling keeps it open
+  assert.ok(mainPopover(mod.ArchiveMenuHost()), "same session under a pi: prefixed id keeps the popover");
 });
 
 /** 服务端实发名单（archiveCapableAgents() 结果节选）——测试里默认行都在名单内。 */

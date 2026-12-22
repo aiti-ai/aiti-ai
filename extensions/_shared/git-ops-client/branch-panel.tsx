@@ -181,10 +181,14 @@ export function BranchPanel(p: BranchPanelProps) {
     preview: MergePreview | null;
     previewError: string | null;
     alwaysAi: boolean;
+    /** The user toggled alwaysAi by hand: a re-preview no longer overrides it. */
+    alwaysAiTouched: boolean;
     aiCleanup: boolean;
     prompt: string;
     conflicts: string[];
     discard: string[];
+    aiCwdMode: "cwd" | "target" | "custom";
+    aiCwdCustom: string;
     mergeStarted: boolean;
   } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -411,7 +415,7 @@ export function BranchPanel(p: BranchPanelProps) {
           loading: false,
           preview,
           previewError: r?.error ?? null,
-          alwaysAi: prev.alwaysAi || preview?.state === "conflict" || preview?.state === "blocked",
+          alwaysAi: prev.alwaysAiTouched ? prev.alwaysAi : (preview?.state === "conflict" || preview?.state === "blocked"),
         };
       });
     })();
@@ -421,7 +425,7 @@ export function BranchPanel(p: BranchPanelProps) {
   const openWtMerge = useCallback((entry: { path: string; branch?: string; isMain?: boolean }, cleanup: boolean) => {
     setWtMenu(null);
     const targetBranch = (p.worktrees ?? []).find((w) => w.isMain)?.branch ?? "";
-    setWtMerge({ entry, cleanup, targetBranch, loading: true, preview: null, previewError: null, alwaysAi: false, aiCleanup: false, prompt: "", conflicts: [], discard: [], mergeStarted: false });
+    setWtMerge({ entry, cleanup, targetBranch, loading: true, preview: null, previewError: null, alwaysAi: false, alwaysAiTouched: false, aiCleanup: false, prompt: "", conflicts: [], discard: [], aiCwdMode: "cwd", aiCwdCustom: "", mergeStarted: false });
     loadWtPreview(entry, targetBranch);
   }, [loadWtPreview, p.worktrees]);
 
@@ -467,7 +471,9 @@ export function BranchPanel(p: BranchPanelProps) {
     });
     if (r?.result) {
       setWtMerge(null);
-      setToast(m.cleanup ? t("mergeCleanupDone") : t("mergeDone"));
+      const cleanupErrors = r.result.cleanup?.errors ?? [];
+      if (cleanupErrors.length > 0) setError(cleanupErrors.join("; "));
+      setToast(m.cleanup && cleanupErrors.length === 0 ? t("mergeCleanupDone") : t("mergeDone"));
       p.onWorktreeChanged?.();
       p.onChanged?.();
       return;
@@ -484,11 +490,11 @@ export function BranchPanel(p: BranchPanelProps) {
     if (!m?.preview?.targetHead) return;
     const r = await p.onAbortMerge?.(m.entry.path, m.preview.targetHead, m.targetBranch || undefined);
     if (r?.error) { setError(r.error); return; }
-    setWtMerge((prev) => prev ? { ...prev, mergeStarted: false, conflicts: [] } : prev);
     setToast(t("mergeAborted"));
     p.onWorktreeChanged?.();
     p.onChanged?.();
-  }), [run, wtMerge, p, t]);
+    loadWtPreview(m.entry, m.targetBranch);
+  }), [run, wtMerge, p, t, loadWtPreview]);
 
   /** Build the handoff prompt and let the consumer start the AI session. */
   const submitWtAi = useCallback(() => run(async () => {
@@ -512,7 +518,10 @@ export function BranchPanel(p: BranchPanelProps) {
       userPrompt: m.prompt,
       autoCleanup: m.cleanup && m.aiCleanup,
     });
-    const r = await p.onAiMerge?.({ cwd: targetPath, prompt });
+    const aiCwd = m.aiCwdMode === "target" ? targetPath
+      : m.aiCwdMode === "custom" ? (m.aiCwdCustom.trim() || p.cwd)
+        : p.cwd;
+    const r = await p.onAiMerge?.({ cwd: aiCwd, prompt });
     if (r?.error) { setError(r.error); return; }
     setWtMerge(null);
     setToast(r?.sessionId ? t("aiMergeStarted", r.sessionId.slice(0, 8)) : t("aiMergeStartedShort"));
@@ -996,7 +1005,7 @@ export function BranchPanel(p: BranchPanelProps) {
                     </div>
                   ) : null}
                   <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: m.alwaysAi ? "var(--text)" : "var(--text-muted)", cursor: "pointer" }}>
-                    <input type="checkbox" checked={m.alwaysAi} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, alwaysAi: e.target.checked } : prev)} />
+                    <input type="checkbox" checked={m.alwaysAi} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, alwaysAi: e.target.checked, alwaysAiTouched: true } : prev)} />
                     {t("mergeAlwaysAi")}
                   </label>
                   {showPrompt ? (
@@ -1005,6 +1014,23 @@ export function BranchPanel(p: BranchPanelProps) {
                       <textarea value={m.prompt} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, prompt: e.target.value } : prev)}
                         placeholder={t("mergePromptPlaceholder")} rows={3}
                         style={{ boxSizing: "border-box", width: "100%", resize: "vertical", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 11, padding: "5px 8px", outline: "none" }} />
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span style={{ fontSize: 10.5, color: "var(--text-dim)", flexShrink: 0 }}>{t("mergeAiCwd")}</span>
+                        <select value={m.aiCwdMode}
+                          title={m.aiCwdMode === "target" ? (m.preview?.targetPath ?? p.projectRoot ?? p.cwd) : m.aiCwdMode === "custom" ? m.aiCwdCustom : p.cwd}
+                          onChange={(e) => setWtMerge((prev) => prev ? { ...prev, aiCwdMode: e.target.value as "cwd" | "target" | "custom" } : prev)}
+                          style={{ ...selectStyle, height: 22, flex: 1 }}>
+                          <option value="cwd">{t("mergeAiCwdCurrent")}</option>
+                          <option value="target">{t("mergeAiCwdTarget")}</option>
+                          <option value="custom">{t("mergeAiCwdCustom")}</option>
+                        </select>
+                      </div>
+                      {m.aiCwdMode === "custom" ? (
+                        <input value={m.aiCwdCustom}
+                          onChange={(e) => setWtMerge((prev) => prev ? { ...prev, aiCwdCustom: e.target.value } : prev)}
+                          placeholder={t("mergeAiCwdPlaceholder")}
+                          style={{ boxSizing: "border-box", width: "100%", height: 25, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 10.5, fontFamily: "var(--font-mono)", padding: "0 8px", outline: "none" }} />
+                      ) : null}
                       {m.alwaysAi ? (
                         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, color: "var(--text-muted)", cursor: "pointer" }}>
                           <input type="checkbox" checked={m.aiCleanup} onChange={(e) => setWtMerge((prev) => prev ? { ...prev, aiCleanup: e.target.checked } : prev)} />
@@ -1030,7 +1056,7 @@ export function BranchPanel(p: BranchPanelProps) {
                     {showPrompt ? (
                       <button type="button" disabled={busy} onClick={() => void submitWtAi()} style={miniBtn(busy)}>{t("mergeToAi")}</button>
                     ) : null}
-                    {m.mergeStarted ? (
+                    {m.mergeStarted || m.preview?.mergeInProgressFromSource ? (
                       <button type="button" disabled={busy} onClick={() => void submitWtAbort()} style={secondary}>{t("mergeAbort")}</button>
                     ) : null}
                     <button type="button" onClick={() => setWtMerge(null)} style={secondary}>{t("cancel")}</button>

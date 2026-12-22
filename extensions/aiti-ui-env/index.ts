@@ -19,6 +19,7 @@
  */
 import * as env from "./lib/env.js";
 import * as winDisplay from "./lib/win-display.js";
+import * as win from "./lib/win.js";
 import { normalizeLocale, tr, uiI18n } from "./lib/i18n.js";
 import { promises as fsPromises } from "node:fs";
 import { join as pathJoin, dirname as pathDirname } from "node:path";
@@ -1217,6 +1218,8 @@ export default {
         const body = req.method === "POST" ? await parseBody(req) : {};
         const act = String(body.action || "list");
         if (act === "list") {
+          if (env.IS_WIN) await winDisplay.winAutoSyncVncPorts(cache).catch(() => null);
+          const ports = env.IS_WIN ? await winDisplay.winVncPortsState(cache).catch(() => null) : null;
           return json({
             ok: true,
             platform: process.platform,
@@ -1224,7 +1227,8 @@ export default {
             monitors: await m.listDisplays().catch(() => []),
             adapters: env.IS_WIN ? await winDisplay.winAdapters(cache, true).catch(() => []) : [],
             vdd: env.IS_WIN ? await winDisplay.winVddInfo(cache).catch(() => null) : null,
-            vncPorts: env.IS_WIN ? winDisplay.loadVncPortMap(cache) : [],
+            vncPorts: ports ? ports.savedEntries : [],
+            vncSync: ports,
           });
         }
         if (!env.IS_WIN) return json({ ok: false, error: "Windows monitor management is only available on Windows" }, 400);
@@ -1235,7 +1239,8 @@ export default {
           const w = winDisplay.writeVddSettings({ count, resolution: body.resolution ? String(body.resolution) : undefined, refresh: Number(body.refresh) || undefined });
           if (!w.ok) return json({ ok: false, error: w.error, path: w.path }, 400);
           const r = await winDisplay.winRestartVdd(cache, body.elevate !== false);
-          return json({ ok: r.ok, settings: w.path, count, needsAdmin: !!r.needsAdmin, error: r.error, log: r.log }, r.ok ? 200 : 409);
+          const vncSync = r.ok ? await winDisplay.winApplyVncPorts(cache).catch(() => null) : null;
+          return json({ ok: r.ok, settings: w.path, count, needsAdmin: !!r.needsAdmin, error: r.error, log: r.log, vncSync }, r.ok ? 200 : 409);
         }
         if (act === "install") {
           const r = await winDisplay.winInstallVdd({
@@ -1246,10 +1251,55 @@ export default {
           });
           return json(r, r.ok ? 200 : 409);
         }
-        if (act === "restart") return json(await winDisplay.winRestartVdd(cache, body.elevate !== false));
+        if (act === "restart") {
+          const r = await winDisplay.winRestartVdd(cache, body.elevate !== false);
+          const vncSync = r.ok ? await winDisplay.winApplyVncPorts(cache).catch(() => null) : null;
+          return json({ ...r, vncSync });
+        }
+        if (act === "vnc-app") {
+          const sub = String(body.sub || "status");
+          if (sub === "status") return json({ ok: true, app: await winDisplay.winAppVncState(cache) });
+          if (sub === "start") return json(await winDisplay.winEnsureAppVnc(cache, m.getDataDir()));
+          if (sub === "stop") {
+            // Explicit user action (panel confirms): stop the app-mode TightVNC
+            // server; the service on 5900 is a different instance and stays up.
+            const app = await winDisplay.winAppVncState(cache);
+            if (!app.running) return json({ ok: true, app });
+            const exe = app.exe || winDisplay.findPatchedTvnServer(cache)?.path;
+            if (!exe) return json({ ok: false, error: "no tvnserver to control" }, 400);
+            const r = await win.winExec(exe, ["-controlapp", "-shutdown"], 15000);
+            for (let i = 0; i < 10; i++) {
+              await new Promise((res) => setTimeout(res, 400));
+              if (!(await winDisplay.winAppVncState(cache)).running) break;
+            }
+            const after = await winDisplay.winAppVncState(cache);
+            return json({ ok: !after.running, code: r.code, log: r.out.trim().slice(-200), app: after }, after.running ? 409 : 200);
+          }
+          return json({ ok: false, error: "vnc-app sub must be status|start|stop" }, 400);
+        }
         if (act === "vnc-ports") {
-          const r = await winDisplay.winApplyVncPorts(cache, { elevate: body.elevate === true });
-          return json(r, r.ok ? 200 : r.needsAdmin ? 409 : 400);
+          const r = await winDisplay.winApplyVncPorts(cache, { force: body.force === true });
+          if (!r.ok) return json(r, 400);
+          // Verify every endpoint announces its monitor rectangle: a stock
+          // server crops an extra port to the main screen, so "the port is
+          // listening" is not evidence that the mapping took effect.
+          const checks: { port: number; index: number; expect: string; got: string; ok: boolean }[] = [];
+          const want = r.entries.map((e) => e.port);
+          if (want.length) {
+            for (let i = 0; i < 12; i++) {
+              const up = await winDisplay.winListeningPorts(Math.min(...want), Math.max(...want));
+              if (want.every((p) => up.includes(p))) break;
+              await new Promise((res) => setTimeout(res, 500));
+            }
+            const pw = env.vncPassword() || undefined;
+            for (const e of r.entries) {
+              const probe = await env.rfbProbe(e.port, { password: pw, refresh: true });
+              const expect = `${e.rect.w}x${e.rect.h}`;
+              const got = probe.ok ? `${probe.width}x${probe.height}` : probe.stage;
+              checks.push({ port: e.port, index: e.index, expect, got, ok: probe.ok && got === expect });
+            }
+          }
+          return json({ ...r, checks, allOk: checks.every((c) => c.ok) });
         }
         if (act === "uninstall") return json(await winDisplay.winUninstallVdd(cache, body.elevate !== false));
         if (act === "share") {
@@ -1268,6 +1318,16 @@ export default {
           const r = await winDisplay.winPlaceWindow(cache, [pid], mon.rect, { maximize: body.maximize === true });
           return json({ ...r, monitor: mon.id, rect: mon.rect }, r.ok ? 200 : 400);
         }
+        if (act === "layout") {
+          const kind = String(body.kind || "diagonal");
+          if (!["side-by-side-h", "side-by-side-v", "diagonal", "restore"].includes(kind)) {
+            return json({ ok: false, error: "layout kind must be side-by-side-h, side-by-side-v, diagonal or restore" }, 400);
+          }
+          const r = await winDisplay.winApplyLayout(cache, kind as winDisplay.WinLayoutKind | "restore");
+          const vncSync = r.ok ? await winDisplay.winApplyVncPorts(cache).catch(() => null) : null;
+          return json({ ...r, vncSync }, r.ok ? 200 : 400);
+        }
+        if (act === "open-display-settings") return json(await winDisplay.winOpenDisplaySettings());
         return json({ ok: false, error: "unknown monitors action: " + act }, 400);
       }
 

@@ -1020,6 +1020,13 @@ export default {
         "suggest.appToggleOn": "开",
         "suggest.appToggleOff": "关",
         "suggest.appRunTitle": "点击直接执行（应用命令，不填入输入框）",
+        "qp.title": "常用 Prompt",
+        "qp.appLabel": "Prompt 应用 · 快速输入",
+        "qp.appHint": "管理常用 prompts",
+        "qp.appTitle": "打开 Prompt 收藏（管理常用 prompts）",
+        "qp.toggle": "空输入时提示",
+        "qp.toggleTitle": "输入框为空时是否弹出 Prompt 收藏（与扩展管理里的同名功能开关同步）",
+        "qp.close": "关闭",
         "aux.title": "其他辅助 AI 用量",
         "aux.voiceFix": "AI 语音修正",
         "aux.complete": "AI 续写",
@@ -1097,6 +1104,7 @@ export default {
         "feat.autocomplete.ctx.medium": "Context: medium (~2.9k per call, default)",
         "feat.autocomplete.ctx.large": "Context: large (~5.5k per call)",
         "feat.suggest.enabled": "Prompt/command suggestions (in the suggest area)",
+        "feat.quickPrompts.enabled": "Saved prompts while the input is empty (reuses the suggestion layer)",
         "feat.ai-input.commandHints": "App command hints (suggest apps/panels/toggles from App Center while typing; click to run)",
         "feat.suggest.looseLen": "Short-input strict-filter threshold (loose matching only beyond this many chars)",
         "feat.ai-input.suggestRun": "One-click ⚡ run for suggest commands (run button next to candidates, dangerous ones confirmed twice)",
@@ -1144,6 +1152,13 @@ export default {
         "suggest.appToggleOn": "on",
         "suggest.appToggleOff": "off",
         "suggest.appRunTitle": "Click to run (app command; nothing is inserted into the input)",
+        "qp.title": "Saved prompts",
+        "qp.appLabel": "Prompts · quick fill",
+        "qp.appHint": "Manage saved prompts",
+        "qp.appTitle": "Open Prompt favorites to manage saved prompts",
+        "qp.toggle": "Hint when empty",
+        "qp.toggleTitle": "Whether an empty input shows saved prompts (same switch as in the extension manager)",
+        "qp.close": "Close",
         "aux.title": "Other auxiliary AI usage",
         "aux.voiceFix": "AI voice fix",
         "aux.complete": "AI continuation",
@@ -1176,6 +1191,8 @@ export default {
     { id: "autocomplete.ctx.large", label: "上下文：大（~5.5k/次）", group: "auto-complete/context", default: false },
     // 组：收藏联想（建议区内嵌候选，词云端显示收藏/命令；关则仅剩 AI 续写与语音修复）
     { id: "suggest.enabled", label: "收藏/命令联想（建议区显示）", group: "suggest", default: true },
+    // Empty composer: saved prompts + the prompt app entry in the existing suggestion UI
+    { id: "quickPrompts.enabled", label: "空输入时显示 Prompt 收藏（复用联想弹层）", group: "suggest", default: true, description: "输入框为空（或仅空白）且聚焦时，在现有联想弹层/建议条中列出常用 Prompt 收藏和一个「Prompt 应用」入口；点收藏填入输入框，点应用打开 Prompt 收藏弹窗。" },
     // 应用命令提示（应用中心清单 → suggest kind="app" 候选：点击/↑↓+Enter 直接执行；方案 docs/aiti-ai-input-app-command-hints-plan.md）
     { id: "ai-input.commandHints", label: "应用命令提示（输入时联想应用中心的应用/面板/开关，点击直接执行）", group: "suggest", default: true, description: "与收藏/命令联想独立的开关：输入词命中应用清单（工具条动作/面板/管理入口/功能开关）时在联想弹窗尾部追加「应用」候选，点击或 ↑↓/Tab 选中后回车直接执行，不向输入框插入文本。→ 自动接受会跳过应用候选（防误执行）。" },
     // `#` session reference (typing # at line start / after whitespace → session picker; picking inserts [title](#session:uuid), expanded by the host on send)
@@ -1349,6 +1366,19 @@ export default {
         return json({ ok: true, asrProvider: pv.provider, asrProviderReady: pv.providerReady, asrEngines, autoComplete: enabled("autocomplete.enabled", true), localOnly: enabled("autocomplete.localOnly", false), suggest: enabled("suggest.enabled", false), suggestRun: featureGet("ai-input.suggestRun", false) === true, ctx: size, minChars: Number.isFinite(minCharsParsed) && minCharsParsed >= 0 ? minCharsParsed : 3, voiceFix: enabled("voice.fix", false), voiceIndicator: enabled("voice.indicator", false), asrStreaming: enabled("asr.streaming", true), asrVad: enabled("asr.vad", true), asrSplit: enabled("asr.split", true), asrPass2: enabled("asr.pass2", true), asrHotwordsCount: Number.isFinite(hwCountRaw) && hwCountRaw >= 0 ? hwCountRaw : 100, asrHotwordsIncludeUser: enabled("asr.hotwords.includeUser", true), asrHotwordsIncludeAi: enabled("asr.hotwords.includeAi", true), toolbar: enabled("toolbar.enabled", false), voiceInput: enabled("voice.enabled", false), asrModelStream: sval("asr.model.stream") || "iic/SenseVoiceSmall", asrModelOffline: sval("asr.model.offline") || "Qwen/Qwen3-ASR-0.6B",
         // 小声识别辅助：静音判定阈值 + 输入增益（面板「通用配置」可调）
         asrVadRms: sval("asr.vad.rms") || "0.005", asrInputGain: sval("asr.inputGain") || "1", sessionReference: enabled("suggest.sessionReference", true) });
+      }
+
+      // POST /quick-prompts/enabled { enabled } → persist the empty-composer hint switch
+      // (same feature extman manages; the browser client applies it optimistically).
+      if (p[0] === "quick-prompts" && p[1] === "enabled" && p.length === 2 && req.method === "POST") {
+        const body = await req.json().catch(() => null);
+        const enabled = !(body && body.enabled === false);
+        const reg = (globalThis as Record<string, unknown>).__piWebExt as {
+          setFeatureFlag?: (extId: string, fid: string, enabled: boolean) => boolean;
+        } | undefined;
+        if (!reg?.setFeatureFlag) return json({ ok: false, error: "registry setter 不可用" }, 500);
+        const next = reg.setFeatureFlag("aiti-ai-input", "quickPrompts.enabled", enabled);
+        return json({ ok: true, enabled: next !== false });
       }
 
       // ---------- ASR 二次识别代理（2-pass 第二遍，离线精修，最终文本） ----------
@@ -1693,7 +1723,7 @@ export default {
       // 后端扩展点（仿 aiti-msg-smart 的 topic/registerRecognizer 注册模式）：
       //   扩展在 server 里 POST /api/extensions/aiti-ai-input/providers { id, path, label?, rank? }
       //   → 本扩展 /suggest 聚合时并行调它。内置 aiti-cmd（命令⚡，rank 0）+ aiti-prompts（📌，rank 1）。
-      interface SuggestProvider { id: string; path: string; label: string; rank: number; }
+      interface SuggestProvider { id: string; path: string; label: string; rank: number; emptyQuery?: boolean; }
       const providerStore = (globalThis as Record<string, unknown>).__aitiSuggestProviders as
         Map<string, SuggestProvider> | undefined;
       if (!providerStore) (globalThis as Record<string, unknown>).__aitiSuggestProviders = new Map();
@@ -1701,9 +1731,14 @@ export default {
       // 内置静态 provider（命令优先——有匹配就不走 AI）
       const builtin: Record<string, SuggestProvider> = {
         "aiti-cmd": { id: "aiti-cmd", path: "commands/suggest", label: "命令", rank: 0 },
-        "aiti-prompts": { id: "aiti-prompts", path: "prompts/suggest", label: "Prompt", rank: 1 },
+        "aiti-prompts": { id: "aiti-prompts", path: "prompts/suggest", label: "Prompt", rank: 1, emptyQuery: true },
       };
-      for (const [k, v] of Object.entries(builtin)) if (!providers.has(k)) providers.set(k, v);
+      for (const [k, v] of Object.entries(builtin)) {
+        // Builtins are authoritative: upgrade a stale entry left in the process-global map
+        // (e.g. registered before a field like emptyQuery existed) instead of keeping it.
+        const cur = providers.get(k);
+        providers.set(k, cur ? { ...cur, ...v } : v);
+      }
 
       // 单 provider 拉取（限时 2s，失败/404 跳过）——server 端 fetch 需要绝对 URL：由 req.url 取 origin + basePath
       const reqUrl = new URL(req.url || "http://localhost", "http://localhost");
@@ -1767,13 +1802,18 @@ export default {
         const body = await req.json().catch(() => null);
         const q = (body && typeof body.q === "string" ? body.q : "").trim();
         const limit = Math.min(Math.max(parseInt(String(body && body.limit), 10) || 8, 1), 20);
-        if (!q) return json({ ok: true, results: [], aiFallback: false, note: "空查询不联想" });
-        const per = Math.max(1, Math.ceil(limit / Math.max(providers.size, 1)));
-        const provs = [...providers.values()].sort((a, b) => a.rank - b.rank);
+        // Explicit empty-composer mode: only providers opting in (emptyQuery) run,
+        // the short-query filter is skipped and there is no AI fallback.
+        const empty = Boolean(body && body.empty === true && !q);
+        if (!q && !empty) return json({ ok: true, results: [], aiFallback: false, note: "空查询不联想" });
+        const allProviders = [...providers.values()];
+        const provs = (empty ? allProviders.filter((prov) => prov.emptyQuery === true) : allProviders).sort((a, b) => a.rank - b.rank);
+        if (!provs.length) return json({ ok: true, q, results: [], staticHits: 0, aiFallback: false });
+        const per = Math.max(1, Math.ceil(limit / Math.max(provs.length, 1)));
         const batches = await Promise.all(provs.map(async (prov) =>
           (await fromHandler(prov, q, per)) ?? (await fetchProvider(prov, q, per))));
         // 短输入严格过滤（见上方 suggestStrictPass）：先过滤再排序/统计，避免空转
-        const filtered = batches.flat().filter((r: any) => suggestStrictPass(q, r && typeof r === "object" ? r as Record<string, unknown> : null));
+        const filtered = empty ? batches.flat() : batches.flat().filter((r: any) => suggestStrictPass(q, r && typeof r === "object" ? r as Record<string, unknown> : null));
         const results = filtered.sort(
           (a, b) => (a.rank - b.rank) || ((b.useCount || 0) - (a.useCount || 0)) || ((b.runCount || 0) - (a.runCount || 0)));
         const staticHits = results.length;
@@ -1784,10 +1824,10 @@ export default {
           try {
             const auditDir = join(dirname(configDir), "cache");
             await mkdir(auditDir, { recursive: true });
-            await appendFile(join(auditDir, "audit.jsonl"), JSON.stringify({ at: new Date().toISOString(), action: "suggest", qLen: q.length, qHash: createHash("sha256").update(q).digest("hex").slice(0, 12), staticHits, aiFallback: staticHits === 0 }) + "\n");
+            await appendFile(join(auditDir, "audit.jsonl"), JSON.stringify({ at: new Date().toISOString(), action: "suggest", qLen: q.length, qHash: createHash("sha256").update(q).digest("hex").slice(0, 12), staticHits, aiFallback: !empty && staticHits === 0 }) + "\n");
           } catch { /* 审计可选 */ }
         })();
-        return json({ ok: true, q, results: results.slice(0, limit), staticHits, aiFallback: staticHits === 0 });
+        return json({ ok: true, q, results: results.slice(0, limit), staticHits, aiFallback: !empty && staticHits === 0 });
       }
 
       // GET /providers → 注册表
@@ -1802,6 +1842,7 @@ export default {
           id: String(body.id), path: String(body.path),
           label: body.label ? String(body.label) : String(body.id),
           rank: typeof body.rank === "number" ? body.rank : providers.size,
+          emptyQuery: body.emptyQuery === true ? true : undefined,
         });
         return json({ ok: true, provider: providers.get(String(body.id)) }, 201);
       }

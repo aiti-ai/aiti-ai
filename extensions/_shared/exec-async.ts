@@ -25,8 +25,8 @@ export interface ExecAsyncOpts {
    *  timeout error shape) */
   timeoutMs?: number;
   maxBuffer?: number;
-  /** stdin input (e.g. sqlcipher decryption): a string is written then auto-ended */
-  input?: string;
+  /** stdin input: a string or Buffer is written then auto-ended */
+  input?: string | Buffer;
 }
 
 /** execFileSync-compatible error shape: callers' catch (e) { e.stderr/e.stdout/e.status } works as-is */

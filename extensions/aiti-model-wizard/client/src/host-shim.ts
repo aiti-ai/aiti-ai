@@ -26,6 +26,28 @@ export function extSvc<T = unknown>(key: string): T | undefined {
   return (_ctx as any)?.getExtService?.(key) as T | undefined;
 }
 
+/** One action button on a toast (Undo, View…). The toast closes before it runs. */
+export interface HostToastAction { id: string; label: string; onClick: () => void; }
+/** The host toast's structured options (see pi-web's HostToastOptions). */
+export interface HostToastOptions {
+  ms?: number;
+  detail?: string;
+  note?: string;
+  tone?: "success" | "error" | "warn" | "info";
+  actions?: HostToastAction[];
+}
+
+/** The system's one toast queue (`pi-web.toast`). An old host without the
+ *  service gets a console line instead of a silent loss. */
+export function showToast(text: string, opts?: number | HostToastOptions): void {
+  const o = typeof opts === "number" ? { ms: opts } : opts;
+  try {
+    const svc = extSvc<{ show?: (t: string, o?: HostToastOptions) => unknown }>("pi-web.toast");
+    if (svc?.show) { svc.show(text, o); return; }
+  } catch { /* old host: fall through */ }
+  if (typeof console !== "undefined") console.info("[toast]", text, o ?? "");
+}
+
 /** DI 方案 P2：注册跨扩展客户端服务（ctx.registerExtService 的 shim 封装；返回 disposer，旧宿主返回 null） */
 export function regSvc(key: string, impl: unknown): (() => void) | null {
   const c = _ctx as any;

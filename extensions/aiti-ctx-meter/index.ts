@@ -1,32 +1,40 @@
 /**
- * aiti-ctx-meter · 输入区上下文比例条指示器（纯 client，无 server 段）。
+ * aiti-ctx-meter · input-area context ring indicator (client-only, no server segment).
  *
- * 方案 docs/aiti-ctx-meter-plan.md：
- *   - compactLead（桌面）：压缩按钮左邻位竖向比例条，显示 context %（extra.context.urgency 着色）
- *   - modelInfoLead（小屏两处，宿主新插槽）：ModelSelector 前同款比例条
- *   - 点击 → extra.openSessionInfo() 打开宿主会话统计面板（token 明细 + 三态压缩按钮）
+ * Plan: docs/aiti-ctx-meter-plan.md
+ *   - compactLead (desktop): ring left of the compact button, showing context % (colored by extra.context.urgency)
+ *   - modelInfoLead (small screen, two host render points): the same ring before the ModelSelector
+ *   - hover / focus → a card with used/window tokens, the remaining window and the compaction state
+ *   - click → extra.openSessionInfo() opens the host session stats panel (token breakdown + compaction button)
  *
- * 注：余额/额度展示已统一收归宿主 provider-usage 面板（2026-09-13 去重）；
- * 本扩展不再接管 sessionStats 插槽。
+ * Balance/quota display belongs to the host provider-usage panel (deduplicated 2026-09-13);
+ * this extension no longer takes over the sessionStats slot.
  *
- * 数据全部来自插槽 extra（context/compact/openSessionInfo）——percent 随宿主 state 事件驱动，
- * 宿主只透传零展示逻辑（方案 §4）；压缩三态接缝 = streamingActions 提案压缩子集（方案 §5）。
+ * All data arrives through slot extra (context/compact) on host state events: zero polling,
+ * and the host carries no presentation logic (plan §4). The compaction three-state seam is the
+ * streamingActions proposal's compaction subset (plan §5).
  */
 export default {
   id: "aiti-ctx-meter",
-  name: "上下文比例条（context %）",
+  name: "上下文圆环（context %）",
   icon: "icons/meter-vertical.svg",
   client: "dist/aiti-ctx-meter-client.mjs",
   ui: {
     i18n: {
       en: {
         "ext.displayName": "Context Meter (context %)",
+        "meter.title": "Context",
         "meter.none": "No context data yet (idle or external backend)",
+        "meter.remaining": "Remaining",
+        "meter.openStats": "Click for session stats",
         "meter.compacting": "Compacting…",
         "meter.queued": "Compaction queued",
       },
       "zh-CN": {
+        "meter.title": "上下文",
         "meter.none": "暂无上下文数据（空闲会话或外部后端）",
+        "meter.remaining": "剩余",
+        "meter.openStats": "点击查看会话统计",
         "meter.compacting": "压缩中…",
         "meter.queued": "压缩已排队",
       },

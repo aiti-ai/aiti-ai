@@ -10,7 +10,7 @@
  * 架构：模块级 state 仓库 + listener 订阅（useStateOf 桥接 React 重渲染）。
  */
 import { useState, useEffect, useRef } from "react";
-import { apiUrl, extSvc, t } from "./host-shim";
+import { apiUrl, extSvc, t, showToast } from "./host-shim";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
@@ -41,14 +41,13 @@ const state: Record<string, any> = {
   collapsed: {},             // 分组折叠
   editingGroup: null,        // 分组编辑
   err: null,
-  toast: null,
   refreshTick: 0,
 };
 const stateListeners = new Set<() => void>();
 function notify() { for (const l of stateListeners) l(); }
 // dock v3（P2 批）：面板显隐收口展示状态机——patch.panelOpen 路由到 openFloat/closePanel，
 // state.panelOpen 不再是渲染开关（渲染门控走 useGate）；其余字段照旧合并。
-import { useGate, usePresent, DockBody, openFloat, closePanel, seedDockDefault, isSidebarDockState, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
+import { useGate, usePresent, DockBody, openFloat, closePanel, seedDockDefault, isSidebarDockState, sidebarZoneOf, present, dockPref, setDockPref, clearDockPref } from "@aiti-ai/ext-shared/ext-float-dock";
 // dock 头工具条 v3：face 声明按钮（新建/刷新/分组），内容实现命令（模块级 setState）+ 状态上报
 import { useDockCommands, useDockHeaderState, useDockHeaderStateOf, requestDockCommand, writeBlockCollapsed } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
@@ -68,15 +67,8 @@ function setState(patch: Record<string, any>) {
   Object.assign(state, patch); notify();
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-function showToast(msg: string) {
-  if (toastTimer) clearTimeout(toastTimer);
-  setState({ toast: msg, err: null });
-  toastTimer = setTimeout(() => { if (state.toast) setState({ toast: null }); }, 2500);
-}
 function showErr(msg: string) {
-  if (toastTimer) clearTimeout(toastTimer);
-  setState({ err: String(msg), toast: null });
+  setState({ err: String(msg) });
 }
 
 // 发送出口（register 时绑定 ctx.sendChatMessage）
@@ -115,6 +107,9 @@ const topbarBtnStyle: any = {
 };
 const miniBtn: any = { ...btnStyle, padding: "1px 7px", fontSize: 11 };
 const miniBtnDanger: any = { ...miniBtn, color: "var(--danger, #ef4444)" };
+// Small screens: 28px square icon buttons (real tap targets) + one filled accent action.
+const iconBtn: any = { ...miniBtn, padding: 0, width: 28, height: 28, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 };
+const accentBtn: any = { ...btnStyle, background: "#4f46e5", color: "#fff", border: "none", display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 };
 const SOURCE_LABEL: Record<string, string> = { manual: t("手动"), input: t("收藏输入"), session: t("会话") };
 
 // lucide 图标（与系统内建线条图标同风格）
@@ -134,6 +129,7 @@ const ICONS = {
   copy: ["M8 8H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2", "M14 2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6l-4-4z", "M14 2v6h6"],
   trash: ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"],
   folder: ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"],
+  folderPlus: ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z", "M12 10v6", "M9 13h6"],
   upload: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M17 8l-5-5-5 5", "M12 3v12"],
   download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3"],
   clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z", "M12 6v6l4 2"],
@@ -166,8 +162,10 @@ const sendPrompt = async (text: string, mode: any, id?: string) => {
   if (!text || !text.trim()) return;
   sendChat && sendChat(text, mode);
   showToast(mode === "steer" ? t("已发送（steer 插队）") : t("已发送（followUp 排队）"));
-  if (id) fetch(api("/prompts/" + id + "/touch"), { method: "POST" }).catch(() => {});
+  if (id) fetch(api("/prompts/touch/" + id), { method: "POST" }).catch(() => {});
   refresh();
+  // Small screens: the panel covers the whole chat, so close it after sending.
+  if (smallScreen) setState({ panelOpen: false });
 };
 // Scheduled run: delegate to the ⏰ Tasks page's prefilled create (create a pending plan directly when aiti-ai-schedule is not loaded)
 const schedulePrompt = (p: any) => {
@@ -548,7 +546,6 @@ function PromptsPanel(props: Record<string, any>) {
   const collapsed = useStateOf("collapsed");
   const editingGroup = useStateOf("editingGroup");
   const err = useStateOf("err");
-  const toast = useStateOf("toast");
   const refreshTick = useStateOf("refreshTick");
   const sessionPicker = useStateOf("sessionPicker");
   const importOpen = useStateOf("importOpen");
@@ -619,22 +616,28 @@ function PromptsPanel(props: Record<string, any>) {
   const filtered = prompts.filter((p: any) => !q || (p.name + " " + p.text + " " + (p.tags || []).join(" ") + " " + groupPathOf(p.groupId)).toLowerCase().includes(q.toLowerCase()));
   const commandsOf = (gid?: string) => filtered.filter((p: any) => p.groupId === gid);
   const ungrouped = filtered.filter((p: any) => !p.groupId);
+  // Compact controls on small screens: icon-only secondary actions, 28px tap targets.
+  const mobileBtn = smallScreen ? iconBtn : miniBtn;
+  const mobileBtnDanger = smallScreen ? { ...iconBtn, color: "var(--danger, #ef4444)" } : miniBtnDanger;
 
   const renderPromptRow = (p: any, depth: number) => (
-    <div key={p.id} style={{ display: "flex", alignItems: "center", gap: smallScreen ? 4 : 8, padding: "5px 8px", borderRadius: 6, background: "var(--bg-hover)", border: "1px solid var(--border)", marginLeft: smallScreen ? Math.min(depth * 10, 40) : depth * 18, flexWrap: smallScreen ? "wrap" : undefined }}>
-      <div className="aiti-pp-prow" style={{ flex: 1, minWidth: 0, borderRadius: 4 }} title={t("点击发送（⏳ 排队，等同「⏳ 排队」按钮）")} onClick={() => sendPrompt(p.text, "followUp", p.id)}>
-        <div className="aiti-pp-prow-name" style={{ fontSize: 12, fontWeight: 600 }}>{p.name + " "}</div>
-        <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{String(p.text).replace(/\s+/g, " ").slice(0, 70)}</div>
+    <div key={p.id} style={{ display: "flex", flexDirection: smallScreen ? "column" : "row", alignItems: smallScreen ? "stretch" : "center", gap: smallScreen ? 6 : 8, padding: smallScreen ? "8px 10px" : "5px 8px", borderRadius: 8, background: "var(--bg-hover)", border: "1px solid var(--border)", marginLeft: smallScreen ? Math.min(depth * 8, 24) : depth * 18 }}>
+      <div className="aiti-pp-prow" style={{ flex: 1, minWidth: 0, borderRadius: 4, padding: "1px 2px" }} title={t("点击发送（⏳ 排队，等同「⏳ 排队」按钮）")} onClick={() => sendPrompt(p.text, "followUp", p.id)}>
+        <div className="aiti-pp-prow-name" style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.4, wordBreak: "break-word" }}>{p.name}</div>
+        <div style={{ fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.5 }}>{String(p.text).replace(/\s+/g, " ").slice(0, 70)}</div>
         <div style={{ fontSize: 10, color: "var(--text-dim)" }}>
           {(SOURCE_LABEL[p.source] || "") + (p.useCount ? " · ×" + p.useCount : "") + (p.tags && p.tags.length ? " · #" + p.tags.join(" #") : "")}
         </div>
       </div>
-      <button onClick={() => sendPrompt(p.text, "steer", p.id)} style={{ ...btnStyle, background: "#4f46e5", color: "#fff", border: "none", padding: smallScreen ? "2px 7px" : "5px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("发送（steer 插队：agent 忙时优先应答）")}><Ic size={13} paths={ICONS.send} />{t("插队")}</button>
-      <button onClick={() => sendPrompt(p.text, "followUp", p.id)} style={{ ...btnStyle, background: "#0284c7", color: "#fff", border: "none", padding: smallScreen ? "2px 7px" : "5px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("发送（followUp 排队：agent 全部收尾后投递）")}><Ic size={12} paths={ICONS.listOrdered} />{t("排队")}</button>
-      <button onClick={() => schedulePrompt(p)} style={{ ...miniBtn, flexShrink: 0, display: "inline-flex" }} title={t("定时执行：创建调度计划（预填本条 prompt）")}><Ic size={12} paths={ICONS.clock} /></button>
-      <button onClick={() => copyPrompt(p.text)} style={{ ...miniBtn, flexShrink: 0, display: "inline-flex" }} title={t("复制")}><Ic size={12} paths={ICONS.copy} /></button>
-      <button onClick={() => setState({ save: { mode: "edit", id: p.id, name: p.name, text: p.text, groupId: p.groupId || "", tags: (p.tags || []).join(","), suggest: p.suggest !== false } })} style={{ ...miniBtn, flexShrink: 0, display: "inline-flex" }} title={t("编辑")}><Ic size={12} paths={ICONS.pencil} /></button>
-      <button onClick={async () => { if (await uiConfirm({ message: t("删除 prompt「") + p.name + "」？", danger: true })) { fetch(api("/prompts/" + p.id), { method: "DELETE" }).then(() => setState({ refreshTick: state.refreshTick + 1 })); } }} style={{ ...miniBtnDanger, flexShrink: 0, display: "inline-flex" }} title={t("删除")}><Ic size={12} paths={ICONS.trash} /></button>
+      <div style={{ display: "flex", alignItems: "center", gap: smallScreen ? 4 : 6, flexShrink: 0 }}>
+        <button onClick={() => sendPrompt(p.text, "steer", p.id)} style={{ ...accentBtn, padding: smallScreen ? "4px 10px" : "5px 10px", fontSize: smallScreen ? 12 : undefined }} title={t("发送（steer 插队：agent 忙时优先应答）")}><Ic size={13} paths={ICONS.send} />{t("插队")}</button>
+        <button onClick={() => sendPrompt(p.text, "followUp", p.id)} style={{ ...btnStyle, padding: smallScreen ? "4px 10px" : "5px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4, fontSize: smallScreen ? 12 : undefined }} title={t("发送（followUp 排队：agent 全部收尾后投递）")}><Ic size={12} paths={ICONS.listOrdered} />{t("排队")}</button>
+        {smallScreen && <span style={{ flex: 1 }} />}
+        <button onClick={() => schedulePrompt(p)} style={mobileBtn} title={t("定时执行：创建调度计划（预填本条 prompt）")}><Ic size={12} paths={ICONS.clock} /></button>
+        <button onClick={() => copyPrompt(p.text)} style={mobileBtn} title={t("复制")}><Ic size={12} paths={ICONS.copy} /></button>
+        <button onClick={() => setState({ save: { mode: "edit", id: p.id, name: p.name, text: p.text, groupId: p.groupId || "", tags: (p.tags || []).join(","), suggest: p.suggest !== false } })} style={mobileBtn} title={t("编辑")}><Ic size={12} paths={ICONS.pencil} /></button>
+        <button onClick={async () => { if (await uiConfirm({ message: t("删除 prompt「") + p.name + "」？", danger: true })) { fetch(api("/prompts/" + p.id), { method: "DELETE" }).then(() => setState({ refreshTick: state.refreshTick + 1 })); } }} style={mobileBtnDanger} title={t("删除")}><Ic size={12} paths={ICONS.trash} /></button>
+      </div>
     </div>
   );
 
@@ -646,17 +649,17 @@ function PromptsPanel(props: Record<string, any>) {
       const cmdCount = commandsOf(g.id).length;
       const isCollapsed = !!collapsed[g.id];
       rows.push(
-        <div key={"g" + g.id} className="aiti-pp-treerow" style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", borderRadius: 6, cursor: "pointer", marginLeft: smallScreen ? Math.min(depth * 10, 40) : depth * 18 }} onClick={() => setState({ collapsed: { ...collapsed, [g.id]: !isCollapsed } })}>
+        <div key={"g" + g.id} className="aiti-pp-treerow" style={{ display: "flex", alignItems: "center", gap: 6, padding: smallScreen ? "6px 6px" : "5px 8px", borderRadius: 6, cursor: "pointer", marginLeft: smallScreen ? Math.min(depth * 8, 24) : depth * 18, minHeight: 32 }} onClick={() => setState({ collapsed: { ...collapsed, [g.id]: !isCollapsed } })}>
           <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: isCollapsed ? "none" : "rotate(90deg)", transition: "transform 0.15s", color: "var(--text-dim)", visibility: (subCount || cmdCount) ? "visible" : "hidden" }}>
             <polyline points="4 2.5 7.5 6 4 9.5" />
           </svg>
-          <span style={{ fontSize: 12, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5 }}><Ic size={12} paths={ICONS.folder} />{g.name}</span>
-          <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{cmdCount + (subCount ? "+" + subCount + t("子") : "")}</span>
-          <span style={{ marginLeft: "auto", display: "flex", gap: 2 }} onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: g.id, tags: "" } })} style={{ ...miniBtn, background: "#4f46e5", color: "#fff", border: "none", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("在此分组新建收藏（分组已预选）")}><Ic size={12} paths={ICONS.plus} />{t("收藏")}</button>
-            <button onClick={() => setState({ editingGroup: { name: "", parentId: g.id } })} style={{ ...miniBtn, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("在此分组下新建子分组")}><Ic size={12} paths={ICONS.plus} />{t("子组")}</button>
-            <button onClick={() => setState({ editingGroup: { id: g.id, name: g.name, parentId: g.parentId } })} style={{ ...miniBtn, display: "inline-flex" }} title={t("重命名/移动")}><Ic size={11} paths={ICONS.pencil} /></button>
-            <button onClick={async () => { if (await uiConfirm({ message: t("删除分组「") + g.name + t("」及其子分组？组内 prompt 将移入未分组"), danger: true })) { fetch(api("/groups/" + g.id), { method: "DELETE" }).then(() => setState({ refreshTick: state.refreshTick + 1 })); } }} style={{ ...miniBtnDanger, display: "inline-flex" }} title={t("删除分组")}><Ic size={11} paths={ICONS.trash} /></button>
+          <span style={{ fontSize: 12, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}><Ic size={12} paths={ICONS.folder} /><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</span></span>
+          <span style={{ fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{cmdCount + (subCount ? "+" + subCount + t("子") : "")}</span>
+          <span style={{ marginLeft: "auto", display: "flex", gap: 2, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: g.id, tags: "" } })} style={{ ...mobileBtn, background: "#4f46e5", color: "#fff", border: "none", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("在此分组新建收藏（分组已预选）")}><Ic size={12} paths={ICONS.bookmark} />{!smallScreen && t("收藏")}</button>
+            <button onClick={() => setState({ editingGroup: { name: "", parentId: g.id } })} style={{ ...mobileBtn, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("在此分组下新建子分组")}><Ic size={12} paths={ICONS.folderPlus} />{!smallScreen && t("子组")}</button>
+            <button onClick={() => setState({ editingGroup: { id: g.id, name: g.name, parentId: g.parentId } })} style={mobileBtn} title={t("重命名/移动")}><Ic size={11} paths={ICONS.pencil} /></button>
+            <button onClick={async () => { if (await uiConfirm({ message: t("删除分组「") + g.name + t("」及其子分组？组内 prompt 将移入未分组"), danger: true })) { fetch(api("/groups/" + g.id), { method: "DELETE" }).then(() => setState({ refreshTick: state.refreshTick + 1 })); } }} style={mobileBtnDanger} title={t("删除分组")}><Ic size={11} paths={ICONS.trash} /></button>
           </span>
         </div>,
       );
@@ -669,26 +672,30 @@ function PromptsPanel(props: Record<string, any>) {
   };
 
   const shellStyle = smallScreen
-    ? { position: "fixed", inset: 0, zIndex: 320, background: "var(--bg-panel)", display: "flex", flexDirection: "column", padding: 10, color: "var(--text)", fontFamily: "inherit" }
+    ? { position: "fixed", inset: 0, zIndex: 320, background: "var(--bg-panel)", display: "flex", flexDirection: "column", color: "var(--text)", fontFamily: "inherit" }
     : { position: "fixed", inset: 0, zIndex: 320, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", padding: 8 } as any;
 
   const panelStyle = smallScreen
-    ? { width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0, padding: 10, borderRadius: 0, color: "var(--text)", fontFamily: "inherit" }
+    ? { width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0, padding: "10px 12px", paddingBottom: "calc(10px + env(safe-area-inset-bottom))", borderRadius: 0, color: "var(--text)", fontFamily: "inherit" }
     : { width: "min(880px, 94vw)", height: "min(80vh, 860px)", display: "flex", flexDirection: "column", minHeight: 0, padding: 14, borderRadius: 10, background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text)", fontFamily: "inherit" } as any;
 
   const panelInner = (
     <>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, flexWrap: "wrap", gap: 6 }}>
-          {floating && <b style={{ fontSize: 14, display: "inline-flex", alignItems: "center", gap: 6 }}><Ic size={14} paths={ICONS.bookmark} />{t("pp.title")}</b>}
-          <div style={{ display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap", marginLeft: floating ? undefined : "auto" }}>
-            <button onClick={() => setState({ tab: "library" })} style={{ ...btnStyle, padding: "3px 10px", background: tab === "library" ? "#4f46e5" : "transparent", color: tab === "library" ? "#fff" : "var(--text)", border: "1px solid " + (tab === "library" ? "#4f46e5" : "var(--border)") }}>{t("收藏库")}</button>
-            <button onClick={() => setState({ tab: "extract" })} style={{ ...btnStyle, padding: "3px 10px", background: tab === "extract" ? "#4f46e5" : "transparent", color: tab === "extract" ? "#fff" : "var(--text)", border: "1px solid " + (tab === "extract" ? "#4f46e5" : "var(--border)") }}>{t("会话提取")}</button>
-            {/* dock 模式：刷新已上提 dock 头（头工具条 v3），此处不再重复 */}
-            {!isDock && <button onClick={() => setState({ refreshTick: state.refreshTick + 1 })} style={{ ...btnStyle, padding: "2px 8px", display: "inline-flex", alignItems: "center" }} title={t("刷新")}><Ic size={12} paths={ICONS.refreshCw} /></button>}
-            {floating && <button onClick={() => setState({ panelOpen: false })} style={{ ...btnStyle, padding: "2px 8px", display: "inline-flex" }} aria-label={t("关闭")}><Ic size={12} paths={ICONS.x} /></button>}
+        {floating && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+            <b style={{ fontSize: 14, display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}><Ic size={14} paths={ICONS.bookmark} />{t("pp.title")}</b>
+            <span style={{ flex: 1 }} />
+            <button onClick={() => setState({ panelOpen: false })} style={{ ...btnStyle, padding: "2px 8px", display: "inline-flex", flexShrink: 0 }} aria-label={t("关闭")}><Ic size={12} paths={ICONS.x} /></button>
           </div>
+        )}
+        <div style={{ display: "flex", gap: 4, alignItems: "center", marginBottom: 8, marginLeft: floating ? undefined : "auto" }}>
+          <div style={{ display: "flex", gap: 4, flex: smallScreen ? 1 : undefined }}>
+            <button onClick={() => setState({ tab: "library" })} style={{ ...btnStyle, padding: smallScreen ? "7px 10px" : "3px 10px", flex: smallScreen ? 1 : undefined, background: tab === "library" ? "#4f46e5" : "transparent", color: tab === "library" ? "#fff" : "var(--text)", border: "1px solid " + (tab === "library" ? "#4f46e5" : "var(--border)") }}>{t("收藏库")}</button>
+            <button onClick={() => setState({ tab: "extract" })} style={{ ...btnStyle, padding: smallScreen ? "7px 10px" : "3px 10px", flex: smallScreen ? 1 : undefined, background: tab === "extract" ? "#4f46e5" : "transparent", color: tab === "extract" ? "#fff" : "var(--text)", border: "1px solid " + (tab === "extract" ? "#4f46e5" : "var(--border)") }}>{t("会话提取")}</button>
+          </div>
+          {/* dock mode: the promoted dock header (header toolbar v3) refreshes itself; nothing to repeat here */}
+          {!isDock && <button onClick={() => setState({ refreshTick: state.refreshTick + 1 })} style={{ ...btnStyle, padding: "2px 8px", display: "inline-flex", alignItems: "center", flexShrink: 0, ...(smallScreen ? { width: 36, height: 36, justifyContent: "center" } : {}) }} title={t("刷新")}><Ic size={12} paths={ICONS.refreshCw} /></button>}
         </div>
-        {toast && <p style={{ ...smallStyle, color: "#16a34a", marginBottom: 6 }}>{toast}</p>}
         {err && <p style={{ ...smallStyle, color: "var(--danger, #ef4444)", marginBottom: 6 }}>{String(err)}</p>}
 
         {/* 收藏库 */}
@@ -705,15 +712,15 @@ function PromptsPanel(props: Record<string, any>) {
                 labels={defaultSearchHistoryLabels()}
                 placeholder={t("搜索 prompt…")}
                 ariaLabel={t("搜索 prompt…")}
-                wrapperStyle={{ flex: 1, minWidth: 120, maxWidth: smallScreen ? "100%" : 240 }}
+                wrapperStyle={{ flex: smallScreen ? "1 1 100%" : 1, minWidth: 120, maxWidth: smallScreen ? "100%" : 240 }}
                 inputStyle={{ ...inputStyle, paddingRight: 24 }}
                 listMode="popup"
                 dataAttr="data-search-history"
               />
-              <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: null, tags: "" } })} style={{ ...btnStyle, padding: "4px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={12} paths={ICONS.plus} />{t("新建")}</button>
-              <button onClick={() => setState({ editingGroup: { name: "", parentId: null } })} style={{ ...btnStyle, padding: "4px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={12} paths={ICONS.plus} />{t("分组")}</button>
+              <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: null, tags: "" } })} style={{ ...btnStyle, padding: smallScreen ? "7px 10px" : "4px 10px", flexShrink: 0, flex: smallScreen ? 1 : undefined, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4 }}><Ic size={12} paths={ICONS.plus} />{t("新建")}</button>
+              <button onClick={() => setState({ editingGroup: { name: "", parentId: null } })} style={{ ...btnStyle, padding: smallScreen ? "7px 10px" : "4px 10px", flexShrink: 0, flex: smallScreen ? 1 : undefined, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4 }}><Ic size={12} paths={ICONS.plus} />{t("分组")}</button>
             </div>
-            <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+            <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column", gap: smallScreen ? 6 : 2 }}>
               {filtered.length === 0 && groups.length === 0 ? (
                 <p style={smallStyle}>{t("（暂无收藏——点「＋ 新建」、输入框「📌 收藏输入」，或「会话提取」）")}</p>
               ) : (
@@ -721,14 +728,14 @@ function PromptsPanel(props: Record<string, any>) {
                   renderGroupTree(null, 0),
                   ungrouped.length > 0 && (
                     <div key="_ungrouped" style={{ marginTop: 4 }}>
-                      <div className="aiti-pp-treerow" onClick={() => setState({ collapsed: { ...collapsed, __ungrouped: !collapsed["__ungrouped"] } })} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", borderRadius: 6, cursor: "pointer" }} title={t("未分组 prompt 展开/收起")}>
+                      <div className="aiti-pp-treerow" onClick={() => setState({ collapsed: { ...collapsed, __ungrouped: !collapsed["__ungrouped"] } })} style={{ display: "flex", alignItems: "center", gap: 6, padding: smallScreen ? "6px 6px" : "5px 8px", borderRadius: 6, cursor: "pointer", minHeight: 32 }} title={t("未分组 prompt 展开/收起")}>
                         <svg width={12} height={12} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, transform: collapsed["__ungrouped"] ? "none" : "rotate(90deg)", transition: "transform 0.15s", color: "var(--text-dim)" }}>
                           <polyline points="4 2.5 7.5 6 4 9.5" />
                         </svg>
                         <span style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600 }}>{t("未分组")}</span>
                         <span style={{ fontSize: 10, color: "var(--text-dim)", marginLeft: "auto" }}>{ungrouped.length + t(" 条")}</span>
                         <span style={{ display: "flex", gap: 2, marginLeft: 4 }} onClick={(e) => e.stopPropagation()}>
-                          <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: null, tags: "" } })} style={{ ...miniBtn, background: "#4f46e5", color: "#fff", border: "none", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("新建收藏（未分组）")}><Ic size={12} paths={ICONS.plus} />{t("收藏")}</button>
+                          <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: null, tags: "" } })} style={{ ...mobileBtn, background: "#4f46e5", color: "#fff", border: "none", fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 4 }} title={t("新建收藏（未分组）")}><Ic size={12} paths={ICONS.bookmark} />{!smallScreen && t("收藏")}</button>
                         </span>
                       </div>
                       {!collapsed["__ungrouped"] && ungrouped.map((p: any) => renderPromptRow(p, 0))}
@@ -798,8 +805,8 @@ function PromptsPanel(props: Record<string, any>) {
         {/* 底部统计 */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 6, flexWrap: "wrap" }}>
           <span style={{ ...smallStyle, flex: 1 }}>{t("共 ") + prompts.length + t(" 条 · ") + groups.length + t(" 分组")}</span>
-          <button onClick={() => { try { navigator.clipboard.writeText(JSON.stringify({ groups, prompts }, null, 2)); showToast("已导出 JSON（在导入弹窗粘贴即可恢复）"); } catch { showErr(t("导出失败")); } }} style={miniBtn} title={t("导出全部为 JSON（备份/迁移）")}><Ic size={12} paths={ICONS.upload} />{t("导出")}</button>
-          <button onClick={() => setState({ importOpen: true })} style={miniBtn} title={t("导入 JSON（合并或替换）")}><Ic size={12} paths={ICONS.download} />{t("导入")}</button>
+          <button onClick={() => { try { navigator.clipboard.writeText(JSON.stringify({ groups, prompts }, null, 2)); showToast("已导出 JSON（在导入弹窗粘贴即可恢复）"); } catch { showErr(t("导出失败")); } }} style={smallScreen ? { ...miniBtn, padding: "6px 12px" } : miniBtn} title={t("导出全部为 JSON（备份/迁移）")}><Ic size={12} paths={ICONS.upload} />{t("导出")}</button>
+          <button onClick={() => setState({ importOpen: true })} style={smallScreen ? { ...miniBtn, padding: "6px 12px" } : miniBtn} title={t("导入 JSON（合并或替换）")}><Ic size={12} paths={ICONS.download} />{t("导入")}</button>
         </div>
     </>
   );
@@ -809,9 +816,12 @@ function PromptsPanel(props: Record<string, any>) {
       <div style={shellStyle} onClick={() => { if (!smallScreen) setState({ panelOpen: false }); }}>
         <div style={panelStyle} data-ext-float="1" data-ext-float-key={PANEL_KEY} data-ext-float-dock={`${sidebarZoneOf(PANEL_KEY)} right-panel`} data-ext-float-dock-default={sidebarZoneOf(PANEL_KEY)} data-ext-float-w={880} data-ext-float-h={800} data-ext-float-full="1" onClick={(e) => e.stopPropagation()}>
           {panelInner}
+          {/* In-panel dialogs render INSIDE the float panel: the panel is raised to a huge
+              z-index by aiti-float, so a fixed overlay that sits next to it (z 340) would be
+              painted under the panel content and its text would overlap the panel's. */}
+          {sessionPicker && <SessionPicker />}
+          {importOpen && <ImportDialog />}
         </div>
-        {sessionPicker && <SessionPicker />}
-        {importOpen && <ImportDialog />}
       </div>
     );
   }
@@ -848,15 +858,29 @@ function PromptsPanel(props: Record<string, any>) {
 }
 
 // ---------- 注册入口组件 ----------
-/** 跨扩展打开入口（plan-first 等经 window 事件 aiti-prompts-open 调用）：
- *  { edit: true, prompt: { id, name, text, groupId?, tags? } } → 直接弹出该 prompt 的编辑弹层；
- *  无参/非编辑 → 打开收藏库主面板。 */
-export function __openExternal(opts: { edit?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean } } = {}) {
+/** Cross-extension open entry (plan-first etc. via the window event aiti-prompts-open):
+ *  { edit: true, prompt: {...} } → open that prompt's editor;
+ *  { float: true } → show the favorites dialog as a popup without permanently
+ *  changing the user's dock preference;
+ *  no args → open the favorites panel per the existing open path. */
+export function __openExternal(opts: { edit?: boolean; float?: boolean; prompt?: { id: string; name: string; text: string; groupId?: string | null; tags?: string[]; suggest?: boolean } } = {}) {
   if (opts.edit && opts.prompt) {
     setState({ save: { mode: "edit", id: opts.prompt.id, name: opts.prompt.name, text: opts.prompt.text, groupId: opts.prompt.groupId || "", tags: (opts.prompt.tags || []).join(","), suggest: opts.prompt.suggest !== false } });
-  } else {
-    setState({ panelOpen: true, tab: "library" });
+    return;
   }
+  if (opts.float) {
+    // Transient float: present("float") remembers the float preference, so put the
+    // previous preference back immediately. The panel stays floating until closed.
+    try {
+      const prev = dockPref(PANEL_KEY);
+      present(PANEL_KEY, "float");
+      if (prev) setDockPref(PANEL_KEY, prev as Parameters<typeof setDockPref>[1]);
+      else clearDockPref(PANEL_KEY); // no previous preference: leave none behind
+      setState({ tab: "library" });
+      return;
+    } catch { /* fall back to the normal open */ }
+  }
+  setState({ panelOpen: true, tab: "library" });
 }
 
 /** 懒加载 v2 两段式：静态条目点击转发用（模块级 setState 直开收藏库） */

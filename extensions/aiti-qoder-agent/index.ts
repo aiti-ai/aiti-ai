@@ -1335,6 +1335,11 @@ export class QoderHandle {
   }
   /** session/load 历史回放窗口：update 静默采集进 liveHistory，不发直播帧。 */
   private loading = false;
+  /**
+   * Recovery session/load (prompt hit a CLI whose session was still loading): the replay
+   * must be dropped, not appended to liveHistory — the history is already seeded and a
+   * second copy would duplicate every turn. */
+  private replayDiscard = false;
   /** Replay + history seed of an adopted handle: watchers wait on it via waitUntilReady. */
   private historyReady: Promise<void> | null = null;
   private releaseHistoryReady: (() => void) | null = null;
@@ -1616,6 +1621,7 @@ export class QoderHandle {
   }
 
   private onSessionUpdate(u: Record<string, unknown>): void {
+    if (this.replayDiscard) return;
     const kind = String(u.sessionUpdate ?? "");
     if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
       const content = (u.content ?? u.contentBlock ?? {}) as Record<string, unknown>;
@@ -2552,21 +2558,72 @@ export class QoderHandle {
     this.running = true;
     let result: Record<string, unknown> | null = null;
     let failure: string | null = null;
-    try {
-      result = await this.acp.request(
-        "session/prompt",
-        { sessionId: sid, prompt },
-        timeoutMs,
-      ) as Record<string, unknown> | null;
-    } catch (e) {
-      // transport-level failure (dead pipe / timeout): let markDead settle the UI via
-      // session_backend_dead; reset running below so the queue stays drainable.
-      failure = e instanceof Error ? e.message : String(e);
+    const startedAt = Date.now();
+    let recoveryTried = false;
+    for (;;) {
+      try {
+        result = await this.acp.request(
+          "session/prompt",
+          { sessionId: sid, prompt },
+          timeoutMs,
+        ) as Record<string, unknown> | null;
+        break;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        // A detached wrapper's freshly spawned CLI answers session/prompt with
+        // "Session not found" until its session/load finishes (observed 2026-12-22: a
+        // server restart attached/adopted the wrapper while the 85MB session was still
+        // loading → prompts were rejected and the page looked unable to send). Load the
+        // session ourselves (replay discarded) once, then retry with backoff while
+        // another client's load may still be in flight.
+        if (QoderHandle.SESSION_NOT_FOUND_RE.test(message) && Date.now() - startedAt < 90_000) {
+          if (!recoveryTried) {
+            recoveryTried = true;
+            try { await this.recoverSessionForPrompt(sid); } catch { /* an in-flight load may still finish; retry below */ }
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+          if (!this.aliveFlag) { failure = "[aiti-qoder-agent] not running"; break; }
+          continue;
+        }
+        // transport-level failure (dead pipe / timeout): let markDead settle the UI via
+        // session_backend_dead; reset running below so the queue stays drainable.
+        failure = message;
+        break;
+      }
     }
     this.settlePromptTurn(kind, result, failure, steer);
     // Settled result is handed back to the caller that needs the reply (compact);
     // a transport failure is reported as the absence of a result.
     return failure ? null : result;
+  }
+
+  /** CLI message when the ACP process has not (yet) registered this session. */
+  private static SESSION_NOT_FOUND_RE = /session not found|not loaded|no such session/i;
+
+  /**
+   * Re-issue session/load for a prompt that arrived before the CLI finished loading the
+   * session (wrapper adoption after a restart). The replay is discarded: liveHistory is
+   * already seeded from the host index / previous client's replay.
+   */
+  private async recoverSessionForPrompt(sid: string): Promise<void> {
+    if (!this.acp) throw new Error("[aiti-qoder-agent] session not ready");
+    const wasLoading = this.loading;
+    this.loading = true;
+    this.replayDiscard = true;
+    try {
+      const res = await this.acp.request(
+        "session/load",
+        { sessionId: sid, cwd: this.cwd || undefined, mcpServers: bridgeMcpServers() },
+        120_000,
+      ) as Record<string, unknown> | null;
+      this.applyAcpSessionMeta(res);
+    } finally {
+      this.loading = wasLoading;
+      this.replayDiscard = false;
+      this.replayAssistant = "";
+      this.replayThinking = "";
+    }
   }
 
   private settlePromptTurn(
@@ -3818,7 +3875,7 @@ const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
   // Availability snapshot: false = CLI missing → dropdown entry greyed out;
   // refreshed on rescan. createSession fails with an install pointer when
   // invoked without the binary.
-  ...(bin ? {} : { available: false as const, installHint: QODER_INSTALL_HINT }),
+  ...(bin ? { cli: { program: bin } } : { available: false as const, installHint: QODER_INSTALL_HINT }),
   // 静态目录（新建页选后端时给选择器供数据；无会话即可取，WASM 未就绪时仅 pi 目录）——上次使用的模型置顶
   listModels: async () => [...await qoderStaticCatalog(await ensureClient(), v.stateKey, { variant: v.variant, env: process.env }), ...gatewayModelEntries(await readPiModels())],
   // The core may host this backend's `--acp` process in a detachable wrapper; the

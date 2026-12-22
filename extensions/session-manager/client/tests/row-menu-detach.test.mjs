@@ -66,7 +66,7 @@ export function applySessionNameLocal() {}
 `;
 const RELATED_STUB = `export function showRelatedDocs() {}\n`;
 const EXPORT_STUB = `export function openExportDialog() {}\n`;
-const TOAST_STUB = `export function showToast(m) { globalThis.__smToast = m; }\n`;
+const TOAST_STUB = `export function showToast(m, o) { globalThis.__smToast = m; globalThis.__smToastDetail = o?.detail; }\n`;
 const ENTRY = `export * from "./row-menu.tsx";\n`;
 
 async function loadRowMenu(t) {
@@ -191,7 +191,9 @@ test("Fork posts to the session fork endpoint and opens the copy", async (t) => 
   await mod.forkSession({ id: "abc-123" }, (s) => opened.push(s.id));
   assert.deepEqual(calls, [["/api/sessions/abc-123/fork", "POST", "application/json", "{}"]]);
   assert.deepEqual(opened, ["new-id"]);
-  assert.match(String(globalThis.__smToast), /copy/);
+  // Fork toast: title says "Forked", the forked session's name rides in the detail slot.
+  assert.match(String(globalThis.__smToast), /Forked/);
+  assert.match(String(globalThis.__smToastDetail ?? ""), /copy/);
 });
 
 test("Fork is offered on a running session and disabled while its fork is under way", async (t) => {

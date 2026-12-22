@@ -961,6 +961,7 @@ export const koLocale: LocalePlugin = {
     "chat.newSessionBackend": "Backend",
     "chat.backendPiBuiltIn": "Pi (built-in)",
     "chat.backendNotInstalled": "{label} — not installed",
+    "chat.manageAgents": "Manage agents…",
     "chat.rescanBackends": "⟳ Rescan backends (pick up new CLIs)",
     "chat.rescanningBackends": "Rescanning backends…",
     "chat.surviveRestarts": "Survive restarts",

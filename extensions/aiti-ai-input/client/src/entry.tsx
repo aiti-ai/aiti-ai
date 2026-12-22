@@ -91,7 +91,7 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   AC.onFeatureChange = typeof ctx.onFeatureChange === "function" ? ctx.onFeatureChange : null;
   syncAcFeatures();
   // 🎤 feature 门控在 VoiceAffixButton 组件内自理（onFeatureChange 触发其重渲染即时卸载）
-  if (AC.onFeatureChange) (AC.onFeatureChange as (fn: () => void) => void)(() => { syncAcFeatures(); acEnforceMinChars(); });
+  if (AC.onFeatureChange) (AC.onFeatureChange as (fn: () => void) => void)(() => { syncAcFeatures(); acEnforceMinChars(); if (!AC.feats.quickPrompts) sug.sugClose(); });
 
   // 收藏联想子系统（SUG 闭包 + 点按分派注入 pickPromptUser/pickEmptyUser）
   const sug = initSuggest(AC.apiUrl);

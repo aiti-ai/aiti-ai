@@ -14,7 +14,7 @@
 // Without the assets the editor 404s: "Monaco loader.js fetch fail".
 //
 // Wired as this extension's package.json `prepack` (self-contained npm package) and
-// re-invoked by the root package's tools/materialize-ext-assets.mjs (bundled tree).
+// re-invoked by scripts/build-release-archive.mjs for the bundled release tree.
 //
 // Usage:
 //   node tools/materialize-monaco.mjs [extDir]   # default: this extension's source dir

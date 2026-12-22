@@ -397,6 +397,27 @@ function validateSchedRow(row: string): string | null {
 function schedIsIso(s: string): boolean {
   return /^\d{4}-\d{2}-\d{2}([T ]\d{2}(:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(s.trim());
 }
+// i18n: one-shot picker — explicit checkbox + datetime input write an absolute ISO schedule into the textarea
+const ONCE_REL_RE = /^\+\s*(\d+)\s*([smhd])$/i;
+/** One-shot text forms: relative "+30m" or absolute ISO datetime. */
+function isOnceSchedText(s: string): boolean { return ONCE_REL_RE.test(s.trim()) || schedIsIso(s); }
+/** datetime-local value (minutes precision) for an epoch ms. */
+function toLocalInputValue(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+/** Prefill the one-shot picker from a raw schedule (ISO → its time; "+30m" → now+offset; else empty). */
+function initialOnceAtValue(raw: unknown): string {
+  const txt = scheduleToText(raw);
+  if (schedIsIso(txt)) return txt.trim().replace(" ", "T").slice(0, 16);
+  const rel = ONCE_REL_RE.exec(txt.trim());
+  if (rel) {
+    const mult: Record<string, number> = { s: 1e3, m: 6e4, h: 36e5, d: 864e5 };
+    return toLocalInputValue(Date.now() + Number(rel[1]) * mult[rel[2].toLowerCase()]);
+  }
+  return "";
+}
 /** rawSchedule 归一还原为多行文本（对象形态 → 可读字符串，杜绝 String(对象) 出现 "[object Object]"） */
 function scheduleToText(raw: unknown): string {
   if (Array.isArray(raw)) return raw.map((x) => scheduleToText(x)).filter(Boolean).join("\n");
@@ -903,6 +924,23 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
   const [name, setName] = useState<string>(initial?.name || "");
   const [sched, setSched] = useState<string>(expiredOnce ? "" : scheduleToText(initial?.rawSchedule ?? ""));
   const [schedErr, setSchedErr] = useState<string>("");
+  // Explicit one-shot mode: checkbox + datetime picker write an absolute ISO schedule into the textarea.
+  const [onceMode, setOnceMode] = useState<boolean>(() => expiredOnce || isOnceSchedText(sched));
+  const [onceAt, setOnceAt] = useState<string>(() => (expiredOnce ? "" : initialOnceAtValue(initial?.rawSchedule)));
+  /** Write the picked time into the schedule textarea as an absolute ISO one-shot; past times flag an error. */
+  const applyOnceAt = (v: string) => {
+    setOnceAt(v);
+    if (!v) return;
+    const ms = new Date(v).getTime();
+    if (!Number.isFinite(ms)) return;
+    setSched(toLocalInputValue(ms).replace("T", " "));
+    setSchedErr(ms <= Date.now() ? t("ed.oncePast") : "");
+  };
+  const toggleOnce = (on: boolean) => {
+    setOnceMode(on);
+    if (on) applyOnceAt(onceAt || toLocalInputValue(Date.now() + 36e5));
+    else if (isOnceSchedText(sched)) { setSched(""); setSchedErr(""); }
+  };
   const schedTimer = useRef<any>(null);
   // 失焦即时校验：本地逐行给即时反馈（含行号），本地全过再调服务端权威兜底（防抖）
   const checkSched = useCallback(() => {
@@ -1074,6 +1112,8 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
       {el}
     </div>
   );
+  // Required-field marker: the label carries a red asterisk so an empty required input is never a mystery.
+  const reqMark = <span aria-label={t("ed.required")} title={t("ed.required")} style={{ color: "var(--danger, #ef4444)" }}>*</span>;
   // Two columns on wide panels, one on narrow: short fields (mode/tz/cwd/model/caps) pair up,
   // long ones (name/schedule/prompt/memory/trigger) span the full row.
   const gridStyle: React.CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "10px 14px" };
@@ -1083,7 +1123,16 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
       {children}
     </div>
   );
-  const canSave = !busy && !!name.trim() && (!!sched.trim() || trigType !== "none") && !!prompt.trim() && !schedErr;
+  // What still blocks saving (the Save button is disabled without explanation otherwise).
+  const missing: string[] = [];
+  if (!name.trim()) missing.push(t("ed.name"));
+  if (!sched.trim() && trigType === "none") missing.push(t("ed.schedOrTrig"));
+  if (!prompt.trim()) missing.push(t("ed.prompt"));
+  const saveHint = [
+    missing.length ? t("ed.needFields", { fields: missing.join(t("ed.listSep")) }) : "",
+    schedErr ? t("ed.validateFail") + t("ed.fixSuffix") : "",
+  ].filter(Boolean).join(" · ");
+  const canSave = !busy && missing.length === 0 && !schedErr;
 
   return (
     // Float panel (data-ext-float): the mask layer stays for the no-aiti-float fallback;
@@ -1132,10 +1181,10 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
         <div style={{ display: tab === "form" ? "flex" : "none", flexDirection: "column", gap: 14, minHeight: 0 }}>
         {section(t("ed.sec.basic"), (
           <div style={gridStyle}>
-            {row(t("ed.name"), <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("ed.namePh")} style={inputStyle} />, true)}
+            {row(<>{t("ed.name")}{reqMark}</>, <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("ed.namePh")} style={inputStyle} />, true)}
             {row((
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                {t("ed.sched")}<SchedHelp />
+                {t("ed.sched")}{trigType === "none" && reqMark}<SchedHelp />
               </span>
             ), (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -1144,11 +1193,27 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
                   title={t("sh.textareaTitle")}
                   style={{ ...inputStyle, resize: "vertical", fontFamily: "inherit", ...(schedErr ? { borderColor: "var(--danger, #ef4444)" } : {}) }} />
                 {schedErr && <div style={{ fontSize: 11, color: "var(--danger, #ef4444)", lineHeight: 1.4 }}><Ic size={11} paths={ICONS.alert} /> {schedErr}</div>}
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {[[t("ed.chip.5m"), "*/5 * * * *"], [t("ed.chip.hourly"), "0 * * * *"], [t("ed.chip.daily9"), "0 9 * * *"], [t("ed.chip.weekday18"), "0 18 * * 1-5"], [t("ed.chip.30m"), "30m"], [t("ed.chip.once1h"), "+1h"]].map(([label, val]) => (
-                    <button key={val} style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => { setSched(val); setSchedErr(""); }}>{label}</button>
-                  ))}
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, cursor: "pointer", color: "var(--text)" }}>
+                    <input type="checkbox" checked={onceMode} onChange={(e) => toggleOnce(e.target.checked)} />
+                    {t("ed.once")}
+                  </label>
+                  {onceMode && (
+                    <input type="datetime-local" value={onceAt} min={toLocalInputValue(Date.now())} step={60}
+                      onChange={(e) => applyOnceAt(e.target.value)}
+                      style={{ ...inputStyle, width: "auto", flex: "0 0 auto", fontSize: 11.5 }} />
+                  )}
                 </div>
+                {!onceMode && (
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {[[t("ed.chip.5m"), "*/5 * * * *"], [t("ed.chip.hourly"), "0 * * * *"], [t("ed.chip.daily9"), "0 9 * * *"], [t("ed.chip.weekday18"), "0 18 * * 1-5"], [t("ed.chip.30m"), "30m"], [t("ed.chip.once1h"), "+1h"]].map(([label, val]) => (
+                      <button key={val} style={btnStyle("var(--bg-hover)", "var(--text-muted)")} onClick={() => {
+                        if (String(val).startsWith("+")) { setOnceMode(true); applyOnceAt(toLocalInputValue(Date.now() + 36e5)); }
+                        else { setSched(val); setSchedErr(""); }
+                      }}>{label}</button>
+                    ))}
+                  </div>
+                )}
               </div>
             ), true)}
             {row(t("ed.trig"), (
@@ -1202,7 +1267,7 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
 
         {section(t("ed.sec.content"), (
           <div style={gridStyle}>
-            {row(t("ed.prompt"), (
+            {row(<>{t("ed.prompt")}{reqMark}</>, (
               <div>
                 <textarea ref={promptRef} value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={5}
                   placeholder={t("ed.promptPh")}
@@ -1355,9 +1420,14 @@ function EditForm({ initial, onDone, onOpenHistory }: { initial: any; onDone: (s
         )}
       </div>
 
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", padding: "12px 16px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end", padding: "12px 16px", borderTop: "1px solid var(--border)", flexShrink: 0 }}>
+        {!canSave && !busy && saveHint && (
+          <span style={{ marginRight: "auto", fontSize: 11, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+            <Ic size={11} paths={ICONS.alert} /><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{saveHint}</span>
+          </span>
+        )}
         <button style={btnStyle("transparent", "var(--text-muted)")} onClick={() => onDone(false)}>{t("ui.cancel")}</button>
-        <button disabled={!canSave}
+        <button disabled={!canSave} title={!canSave && saveHint ? saveHint : undefined}
           style={{ ...btnStyle("var(--accent, #3b82f6)", "var(--accent-contrast, #fff)"), borderColor: "transparent", opacity: canSave ? 1 : 0.5 }}
           onClick={save}>{busy ? t("ui.saving") : isCopy ? t("ed.copySave") : t("ui.save")}</button>
       </div>

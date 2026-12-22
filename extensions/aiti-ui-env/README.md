@@ -67,7 +67,8 @@ behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-20
   exclusive; when the pool is full it shares a running screen. Without `--keep`, a screen the
   wrapper created stops on exit. Use `--keep` to leave it running for inspection.
 - **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button.
-  On desktop it is icon-only; on a narrow/mobile composer it is a text chip ("Session display").
+  On desktop and in the mobile sheet grid it is icon-only (the host renders the
+  "Session display" label under it).
   Its color means auto (slate), the real system desktop (green) or a virtual display (indigo).
   Choices are Follow default, System desktop (the real `:1`/Wayland session) and each virtual screen.
   The choice is stored per session; the host injects `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/

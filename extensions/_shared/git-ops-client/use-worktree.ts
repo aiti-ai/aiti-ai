@@ -47,6 +47,8 @@ export interface MergePreview {
   targetDirtyFiles?: { xy: string; path: string; from?: string }[];
   sourceDirty: boolean;
   mergeInProgress: boolean;
+  /** The in-progress merge is merging this source branch (safe to offer abort). */
+  mergeInProgressFromSource?: boolean;
 }
 
 export interface MergeCleanupResult {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
-import { fetchBackendUsage, localizeText, type AgentDirectoryInfo, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
-import { ensureMaterialized, getLocale, onExtSvcChange, openFolder, showToast, t, extSvc } from "./host-shim";
+import { fetchBackendUsage, localizeText, type AgentCliSnapshot, type AgentDirectoryInfo, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
+import { apiUrl, ensureMaterialized, getLocale, onExtSvcChange, openFolder, showToast, t, extSvc } from "./host-shim";
 import { dirKindLabel, fmtBytes, fmtDuration, lastSegment, panelMaxHeight, startClock } from "./badge-format";
 
 function tOr(key: string, fallback: string): string {
@@ -366,6 +366,116 @@ function StopProcessButton(props: {
           ? tOr("badge.stop.inProcessShort", "End session run")
           : tOr("badge.stop.short", "Stop")}
     </button>
+  );
+}
+
+const miniButtonStyle = {
+  background: "none",
+  border: "1px solid var(--border, #444)",
+  borderRadius: 5,
+  color: "var(--text-muted, #888)",
+  fontSize: 10,
+  padding: "2px 6px",
+  fontFamily: "inherit",
+};
+
+/**
+ * CLI version and update controls for the session's backend.
+ *
+ * The initial snapshot comes from the hosting payload (cached, no probe); the
+ * buttons call the agent-cli API, which owns probing, caching, admission and
+ * the actual update. Nothing here runs a command itself.
+ */
+function CliRow(props: { info: HostingInfo }) {
+  const { info } = props;
+  const [cli, setCli] = useState<AgentCliSnapshot | null>(info.cli ?? null);
+  const [busy, setBusy] = useState<"check" | "update" | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => { setCli(info.cli ?? null); }, [info.cli]);
+  if (!info.providerType) return null;
+
+  const check = () => {
+    if (busy) return;
+    setBusy("check");
+    setNote(null);
+    fetch(apiUrl("/api/agent-cli/check"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ providerTypes: [info.providerType], force: true }),
+      cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { clis?: AgentCliSnapshot[] } | null) => {
+        const next = d?.clis?.[0];
+        if (next) setCli(next);
+      })
+      .catch(() => {})
+      .finally(() => setBusy(null));
+  };
+
+  const update = () => {
+    if (busy || !cli) return;
+    setBusy("update");
+    setNote(null);
+    fetch(apiUrl("/api/agent-cli/update"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cliId: cli.id }),
+      cache: "no-store",
+    })
+      .then((r) => r.json().then((d) => ({ r, d })).catch(() => ({ r, d: null })))
+      .then(({ r, d }) => {
+        if (r.ok && d?.ok) {
+          setNote(tOr("badge.cli.done", "Updated to {version}").replace("{version}", d.installedAfter ?? "?"));
+          setCli((current) => current
+            ? { ...current, installedVersion: d.installedAfter ?? current.installedVersion, behind: false, state: "current" }
+            : current);
+        } else {
+          const detail = d?.command
+            ? `${d?.error ?? `HTTP ${r.status}`} · ${d.command}`
+            : String(d?.error ?? d?.output ?? `HTTP ${r.status}`).slice(-300);
+          setNote(tOr("badge.cli.failed", "Update failed: {error}").replace("{error}", detail));
+        }
+      })
+      .catch(() => setNote(tOr("badge.cli.failed", "Update failed: {error}").replace("{error}", "network")))
+      .finally(() => setBusy(null));
+  };
+
+  const versionText = cli?.managed
+    ? tOr("badge.cli.managed", "Managed by pi-web")
+    : cli?.installedVersion
+      ? `v${cli.installedVersion}`
+      : cli?.state === "not-installed"
+        ? tOr("badge.cli.notInstalled", "Not installed")
+        : "—";
+  const detail = cli?.behind && cli.latestVersion
+    ? tOr("badge.cli.updateAvailable", "Update available: {version}").replace("{version}", cli.latestVersion)
+    : cli?.installedVersion
+      ? tOr("badge.cli.upToDate", "Up to date")
+      : (cli?.installHint ?? "");
+  const controls = cli?.managed ? null : (
+    <span style={{ display: "inline-flex", gap: 6, marginLeft: 8, verticalAlign: "middle" }}>
+      <button type="button" onClick={check} disabled={busy !== null} style={{ ...miniButtonStyle, cursor: busy ? "default" : "pointer" }}>
+        {busy === "check" ? tOr("badge.cli.checking", "Checking…") : tOr("badge.cli.check", "Check")}
+      </button>
+      {cli?.behind || (cli?.update?.runnable && cli?.latestVersion) ? (
+        <button
+          type="button"
+          onClick={update}
+          disabled={busy !== null || info.running}
+          title={info.running ? tOr("badge.cli.running", "Stop the session first") : cli?.update?.command}
+          style={{ ...miniButtonStyle, cursor: busy || info.running ? "default" : "pointer" }}
+        >
+          {busy === "update" ? tOr("badge.cli.updating", "Updating…") : tOr("badge.cli.update", "Update")}
+        </button>
+      ) : null}
+    </span>
+  );
+  return (
+    <>
+      <Row label={tOr("badge.cli.title", "CLI")} value={<>{versionText}{detail ? ` · ${detail}` : ""}{controls}</>} title={cli?.program} mono />
+      {note ? <Row label="" value={<span style={{ color: "var(--text-muted, #888)" }}>{note}</span>} /> : null}
+    </>
   );
 }
 
@@ -745,6 +855,7 @@ export function HostingPanel(props: {
               <div style={{ ...rowsGridStyle, borderTop: "1px solid var(--border, #333)", paddingTop: 6 }}>
                 <Row label={t("badge.field.agent")} value={agent} mono />
                 <Row label={t("badge.field.backend")} value={backend} />
+                <CliRow info={info} />
                 <Row label={t("badge.mode.title")} value={modeText} />
                 {info.pid ? (
                   <PidRow

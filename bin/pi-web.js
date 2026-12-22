@@ -13,6 +13,7 @@ if (!process.versions.bun && !isNodeVersionSupported(process.versions.node)) {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { spawn } = require("child_process");
+const { ensureExternalShims } = require("./external-shims");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const os = require("os");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -213,6 +214,14 @@ async function startServer({ port, hostname, openBrowser }) {
 
   const pkgDir = path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");
+
+  // Turbopack externalizes serverExternalPackages as `.next/node_modules/<pkg>-<hash>`
+  // links; npm pack drops them, so restore them against this install's node_modules.
+  try {
+    ensureExternalShims(nextDir, pkgDir, { log: (m) => console.log(m) });
+  } catch (error) {
+    console.warn(`[pi-web] external shims setup failed (server may not boot): ${error.message}`);
+  }
 
   // An update that is halfway through replacing this directory must finish
   // first: a server booting now would hold files in the package (Windows makes

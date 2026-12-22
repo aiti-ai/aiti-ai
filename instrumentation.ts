@@ -113,5 +113,13 @@ export async function register(): Promise<void> {
       .catch((error) => {
         console.error("[pi-web] boot resume scheduling failed:", error instanceof Error ? error.message : String(error));
       });
+
+    // Agent CLI daily check (auto mode only): the user-approved red-line exception
+    // documented in lib/agent-cli/scheduler.ts. Unawaited and unref'd like boot resume.
+    void import("@/lib/agent-cli/scheduler")
+      .then(({ armAgentCliScheduler }) => { armAgentCliScheduler(); })
+      .catch((error) => {
+        console.error("[pi-web] agent CLI scheduler failed:", error instanceof Error ? error.message : String(error));
+      });
   }
 }

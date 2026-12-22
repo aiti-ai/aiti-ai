@@ -113,6 +113,52 @@ export type SessionCapabilityGate = {
   probe?: string;
 };
 
+/** Where the newest release of an agent CLI is published (checked at most hourly). */
+export type AgentCliReleaseSource =
+  | { kind: "npm"; package: string; tag?: string }
+  | { kind: "github"; repo: string; tagPrefix?: string }
+  | { kind: "acp-registry"; id: string }
+  | { kind: "none" };
+
+/** How an installed agent CLI updates (argv runs without a shell). */
+export type AgentCliUpdateSource =
+  | { kind: "self"; args: readonly string[] }
+  | { kind: "npm-global"; package: string }
+  | { kind: "bun-global"; package: string }
+  | { kind: "homebrew"; keg: string; cask?: boolean }
+  | { kind: "manual"; command: string }
+  | { kind: "none" };
+
+/**
+ * Static CLI metadata a backend declares for install / version / update checks
+ * (Backend dropdown, agent badge, agent manager). Pure data: the host owns the
+ * probing, caching, release lookup and update execution.
+ *
+ * `program` + `programArgs` must be exactly what the backend launches: for
+ * `{ runner: bun, args: [ompCli] }` declare program "bun", programArgs [ompCli]
+ * (declaring only the runner would read the interpreter's version). Npx
+ * fallbacks and bundled SDKs declare `managed: true` instead.
+ */
+export interface AgentCliDescriptor {
+  /** Executable the backend actually launches (absolute path preferred) or its command name. */
+  program: string;
+  /** Args between the executable and the version args (e.g. [cliJsPath] for `node cli.js`). */
+  programArgs?: readonly string[];
+  /** Args that print the version; default ["--version"]. */
+  versionArgs?: readonly string[];
+  /** Parse the CLI's version output; default: first semver found.
+   *  Runs server-side only (never serialized to the client). */
+  parseVersion?: (output: string) => string | null;
+  /** Newest release source; omit/none = no online check. */
+  release?: AgentCliReleaseSource;
+  /** Update plan; omit/none = only a manual hint. */
+  update?: AgentCliUpdateSource;
+  /** Shown when the CLI is missing; defaults to the provider's installHint. */
+  installHint?: string;
+  /** pi-web manages this copy (bundled SDK / npx ephemeral): never check or update. */
+  managed?: boolean;
+}
+
 export interface SessionProvider {
   /** Registry name, also the SessionHandle.source value. */
   readonly type: string;
@@ -198,6 +244,9 @@ export interface SessionProvider {
    * shown next to greyed-out entries. Only meaningful when available is false.
    */
   readonly installHint?: string;
+
+  /** Optional CLI check/update metadata (Backend dropdown, agent badge, agent manager). */
+  readonly cli?: AgentCliDescriptor;
 
   /**
    * Static model catalog (fetchable without a session; feeds the picker when

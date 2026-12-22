@@ -163,6 +163,8 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
   const handlers = useParagraphClickHandlers();
   // Local file links carry a right-click menu (open / copy path / copy relative). One
   // menu per body: a link records itself on press, the builder reads it at open time.
+  // Touch long press stays with the browser like the rest of the message body: on a
+  // phone it selects the path text instead of popping the menu over the selection.
   const { t: translate } = useI18n();
   const fileMenu = useContextMenu();
   const fileMenuTarget = useRef<{ filePath: string; element: HTMLElement } | null>(null);
@@ -172,7 +174,7 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
     const items = fileChipMenuItems(target.filePath, translate, { cwd, onOpen: onOpenFile });
     if (items.length === 0) return null;
     return { items, opts: { ariaLabel: translate("ctx.aria.file"), surface: "file-chip", element: target.element } };
-  });
+  }, { touchLongPress: false });
   // Math plugins loaded on demand (P1.2): katex/remark-math are not pulled in when the body has no math markers (saves ~300KB on first paint)
   // Upstream keepLineBreaks (typed line breaks in user messages): swap in the plugin list containing remarkKeepLineBreaks, math plugins are still appended on demand
   const { remark: activeRemarkPlugins, rehype: activeMathRehypePlugins } = useMathMarkdownPlugins(
