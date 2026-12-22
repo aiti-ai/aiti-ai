@@ -816,9 +816,12 @@ function PromptsPanel(props: Record<string, any>) {
       <div style={shellStyle} onClick={() => { if (!smallScreen) setState({ panelOpen: false }); }}>
         <div style={panelStyle} data-ext-float="1" data-ext-float-key={PANEL_KEY} data-ext-float-dock={`${sidebarZoneOf(PANEL_KEY)} right-panel`} data-ext-float-dock-default={sidebarZoneOf(PANEL_KEY)} data-ext-float-w={880} data-ext-float-h={800} data-ext-float-full="1" onClick={(e) => e.stopPropagation()}>
           {panelInner}
+          {/* In-panel dialogs render INSIDE the float panel: the panel is raised to a huge
+              z-index by aiti-float, so a fixed overlay that sits next to it (z 340) would be
+              painted under the panel content and its text would overlap the panel's. */}
+          {sessionPicker && <SessionPicker />}
+          {importOpen && <ImportDialog />}
         </div>
-        {sessionPicker && <SessionPicker />}
-        {importOpen && <ImportDialog />}
       </div>
     );
   }
