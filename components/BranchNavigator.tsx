@@ -347,6 +347,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
         {!buttonHidden && (
           <button
             ref={btnRef}
+            data-top-panel-button="branches"
           onClick={() => onToggle ? onToggle() : setOpenInternal((v) => !v)}
           style={{
             display: hideInlineButton ? "none" : "flex",

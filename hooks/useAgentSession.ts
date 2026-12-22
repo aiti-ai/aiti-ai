@@ -44,6 +44,7 @@ import {
 import { snapshotOfSessionRead } from "@/lib/session-view-prefetch";
 import { getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
+import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import { buildNewSessionRequest } from "@/lib/new-session-request";
 import type { SessionStatsInfo } from "@/lib/pi-types";
@@ -437,6 +438,8 @@ export interface UseAgentSessionOptions {
   /** Opens Settings on a section; a bare `/mcp` the built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection) => void;
   setToolPreset?: (preset: ToolPreset) => void;
+  /** The project a tool preset pick is remembered for (`workspaceKeyOf`); may still be the raw cwd for the first renders. */
+  projectKey?: string | null;
   /** A prompt was sent: the transcript anchors its message (useTranscriptScroll's `anchorPrompt`). */
   onPromptSent?: () => void;
   /** Streamed output arrived: the transcript follows it at the tail (`followLiveOutput`). */
@@ -1263,16 +1266,38 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!opts?.soft) runStartedAtRef.current = Date.now();
   }, []);
 
+  // The tool preset is remembered per project (upstream #2204). A fresh composer's project key
+  // arrives via `projectKey` (the staged workspace's key until the session exists; its cwd until
+  // then), an open session's is its own (`workspaceKeyOf`). What was picked meanwhile is
+  // remembered for the real project too, else that project's pick is shown.
+  const presetProjectKey = opts.projectKey ?? (session ? workspaceKeyOf(session) : newSessionCwd);
+  const presetProjectKeyRef = useRef(presetProjectKey);
+  const pickedToolPresetRef = useRef<ToolPreset | null>(null);
   useLayoutEffect(() => {
+    presetProjectKeyRef.current = presetProjectKey;
     if (!existingSessionId && (!isNew || sessionIdRef.current)) return;
+    // Fork: the composer's own pick travels across a workspace switch (initialNewSessionToolPreset);
+    // it is remembered for the target project, so switching back shows it again.
     const carried = initialToolPresetRef.current;
     if (carried) {
       initialToolPresetRef.current = null;
+      if (presetProjectKey) setPreferredToolPreset(presetProjectKey, carried);
       setToolPresetState(carried);
       return;
     }
-    setToolPresetState(getPreferredToolPreset());
-  }, [existingSessionId, isNew, setToolPresetState]);
+    if (!presetProjectKey) return;
+    if (pickedToolPresetRef.current) {
+      setPreferredToolPreset(presetProjectKey, pickedToolPresetRef.current);
+      return;
+    }
+    // A session started, or starting, has the preset the composer showed then.
+    if (!isNew || sessionIdRef.current || ensuringNewSessionRef.current) return;
+    setToolPresetState(getPreferredToolPreset(presetProjectKey));
+  }, [existingSessionId, isNew, presetProjectKey, setToolPresetState]);
+  useLayoutEffect(() => {
+    if (!existingSessionId || newSessionPromotedRef.current || !presetProjectKeyRef.current) return;
+    setToolPresetState(getPreferredToolPreset(presetProjectKeyRef.current));
+  }, [existingSessionId, setToolPresetState]);
 
   // Passive chat scrolling must stop while the user composes on a small screen
   // (keyboard up): see CHAT_EDIT_FREEZE_QUERY. Explicit, user-triggered jumps
@@ -5169,7 +5194,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleToolPresetChange = useCallback(async (preset: ToolPreset) => {
     const toolNames = getToolNamesForPreset(preset);
-    setPreferredToolPreset(preset);
+    pickedToolPresetRef.current = preset;
+    if (presetProjectKeyRef.current) setPreferredToolPreset(presetProjectKeyRef.current, preset);
     setToolPresetState(preset);
     const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
     if (!sid) {

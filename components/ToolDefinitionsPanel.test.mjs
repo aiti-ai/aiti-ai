@@ -35,10 +35,11 @@ test("header bar carries a title and a top-right close button (session-info pari
   assert.match(systemSource, /\{translate\("system\.prompt"\)\}/);
   assert.match(systemSource, /onClick=\{onClose\}/);
   assert.match(appShellSource, /<SystemPromptPanel[\s\S]*?onClose=\{\(\) => setActiveTopPanel\(null\)\}/);
-  // Debug panel: the header keeps its copy button and gains the same close button,
-  // routed through the panel's own onClose (same path as its Escape listener).
+  // Debug panel: the header keeps its copy button and the same close button. The Escape
+  // path is the top bar's shared dismiss rules now (upstream #2203/#2205), so the header's
+  // button rides the shell-provided onCloseRequest instead of the panel's own listener.
   assert.match(debugSource, /class[N]ame="debug-panel-close"/);
-  assert.match(debugSource, /onClose=\{\(\) => onCloseRef\.current\(true\)\}/);
+  assert.match(debugSource, /onClose=\{\(\) => onCloseRequest\?\.\(\)\}/);
   assert.match(debugSource, /onClick=\{onClose\} title=\{t\("i18n\.close"\)\}/);
 });
 

@@ -273,6 +273,7 @@ import { skillExpansionToCommand } from "@/lib/slash-display";
 import { getLastSettingsSection, settingsSectionRequiresProject, type SettingsSection } from "@/lib/settings-navigation";
 import { parseSessionOpenDetail } from "@/lib/session-open-channel";
 import { focusIfLost } from "@/lib/stacked-dialog";
+import { closesOnOutsidePress, createTopPanelEscapeListener, isPressOutside, type TopPanel } from "@/lib/top-panel-dismiss";
 import { claimDoneChime } from "@/lib/done-chime";
 
 import { errorMessage } from "@/lib/errors";
@@ -1179,16 +1180,38 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     setActiveTopPanel((cur) => cur === panel ? null : panel);
   }, [isMobile]);
 
-  // The Debug button on screen (one of its three places at a time); Escape gives focus back to it.
-  const debugButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  // Escape inside the debug panel; it never closes another panel that took its place. With focus
-  // in the panel, that focus leaves the page with it: once the panel is gone (the next frame), the
-  // Debug button gets it back, unless the user moved it meanwhile (focusIfLost).
-  const closeDebugPanel = useCallback((restoreFocus: boolean) => {
-    setActiveTopPanel((panel) => panel === "debug" ? null : panel);
-    if (restoreFocus) requestAnimationFrame(() => focusIfLost(document, debugButtonRef.current));
-  }, []);
+  // The open panel closes on a press outside the top bar (Debug excepted) and on an Escape nothing
+  // nearer took, never another panel that took its place. The Escape listener is on `document`, so it
+  // runs after whatever is nearer and before the window's Stop shortcut, which a handled Escape skips.
+  // Focus inside the panel leaves the page with it: once the panel is gone (the next frame), its
+  // button gets it back, unless the user moved it meanwhile (focusIfLost).
+  // The ⋯ menu closes alongside: it never stays open under a top-bar panel (fork's
+  // app-center panel keeps the old mutual exclusion).
+  useEffect(() => {
+    if (!activeTopPanel) return;
+    const close = () => {
+      setMoreOpen(false);
+      setActiveTopPanel((panel) => panel === activeTopPanel ? null : panel);
+    };
+    const handleKeyDown = createTopPanelEscapeListener(document, () => topBarRef.current, (restoreFocus) => {
+      close();
+      if (!restoreFocus) return;
+      requestAnimationFrame(() => focusIfLost(
+        document,
+        topBarRef.current?.querySelector<HTMLElement>(`[data-top-panel-button="${activeTopPanel}"]`) ?? null,
+      ));
+    });
+    const handlePointerDown = (event: PointerEvent) => {
+      if (isPressOutside(event, topBarRef.current)) close();
+    };
+    const outsidePress = closesOnOutsidePress(activeTopPanel);
+    document.addEventListener("keydown", handleKeyDown);
+    if (outsidePress) document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      if (outsidePress) document.removeEventListener("pointerdown", handlePointerDown, true);
+    };
+  }, [activeTopPanel]);
 
   const handleSystemInfoToggle = useCallback((
     panel: "system" | "tools",
@@ -4090,6 +4113,14 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     hydratedParkedDraftRef.current = true;
     if (!getNewSessionDraft()) publishParkedNewSessionDraft(cwd);
   }, [selectedSession?.cwd]);
+
+  // The tool preset is remembered per project (upstream #2204): the fresh composer's key is
+  // the staged workspace's catalog key (its root until the catalog lists it), an open session's
+  // is its own (resolved in useAgentSession via workspaceKeyOf).
+  const freshWorkspaceRoot = selectedSession === null ? (newSessionWorkspace ?? effectiveNewSessionCwd) : null;
+  const freshWorkspaceKey = freshWorkspaceRoot
+    ? (newSessionWorkspaceOptions.find((option) => option.root === freshWorkspaceRoot)?.key ?? freshWorkspaceRoot)
+    : null;
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? targetNewSessionCwd;
 
@@ -4589,39 +4620,20 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     return () => el.removeEventListener("click", onCapture, true);
   }, [moreOpen]);
 
-  // Esc: capture-phase interception closes dropdowns/panels while open (does not
-  // trigger the global Esc stop-agent shortcut)
+  // The ⋯ menu alone: Escape closes it on the capture phase, before the global Esc
+  // stop-agent shortcut sees it. With a top-bar panel open, the shared dismiss rules
+  // (toggleTopPanel's effect, lib/top-panel-dismiss) own the Escape instead.
   useEffect(() => {
+    if (!moreOpen || activeTopPanel) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (moreOpen || activeTopPanel) {
-        e.stopPropagation();
-        e.preventDefault();
-        setMoreOpen(false);
-        setActiveTopPanel(null);
-      }
+      e.stopPropagation();
+      e.preventDefault();
+      setMoreOpen(false);
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [moreOpen, activeTopPanel]);
-
-  // Top-bar dropdown panels (session info/tools/branches/agents/system prompt/language):
-  // any pointerdown outside the top bar collapses the panel (without swallowing the
-  // event; the click still takes effect normally). The panel itself is a DOM child of
-  // the top bar (position:fixed does not affect contains) → the contains check covers
-  // it naturally; clicks inside the top bar do not close here — the buttons' own
-  // toggle handles it (clicking the same button collapses / another button switches).
-  useEffect(() => {
-    if (!activeTopPanel) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (topBarRef.current?.contains(target)) return;
-      setActiveTopPanel(null);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [activeTopPanel]);
 
   // ---- ⋯ toggle ----
   const handleMoreToggle = useCallback(() => {
@@ -4712,6 +4724,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         <button
           ref={!menu && !forMeasure ? themeBtnRef : undefined}
           type="button"
+          data-top-panel-button="theme"
           onClick={act(() => toggleTopPanel("theme"))(menu)}
           title={translate(themeLabelKey)}
           aria-label={translate(themeLabelKey)}
@@ -4741,6 +4754,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         <button
           ref={!menu && !forMeasure ? languageBtnRef : undefined}
           type="button"
+          data-top-panel-button="language"
           onClick={act(() => toggleTopPanel("language"))(menu)}
           title={translate("common.language")}
           aria-label={translate("common.language")}
@@ -4932,6 +4946,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       return (
         <button
           type="button"
+          data-top-panel-button="system"
           onClick={act(() => toggleTopPanel("system"))(menu)}
           title={translate("system.prompt")}
           aria-label={translate("system.prompt")}
@@ -4998,8 +5013,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const active = activeTopPanel === "debug";
       return (
         <button
-          ref={!menu && !forMeasure ? debugButtonRef : undefined}
           type="button"
+          data-top-panel-button="debug"
           onClick={act(() => toggleTopPanel("debug"))(menu)}
           title={translate("debug.title")}
           aria-label={translate("debug.title")}
@@ -5069,6 +5084,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       return (
         <button
           type="button"
+          data-top-panel-button="tools"
           onClick={act(() => handleSystemInfoToggle("tools"))(menu)}
           title={translate("tools.title")}
           aria-label={translate("tools.title")}
@@ -5618,6 +5634,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   function renderAgentsButton(mobile: boolean, forMeasure = false) { return (
     <button
       ref={forMeasure ? undefined : agentsButtonRef}
+      data-top-panel-button="agents"
       type="button"
       // On a narrow phone it sits outside the More menu, so it leaves that menu as it is.
       onClick={() => toggleTopPanel("agents")}
@@ -6116,6 +6133,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               <button
                 type="button"
                 ref={statsBtnRef}
+                data-top-panel-button="session"
                 onClick={() => {
                   // Fetch fresh stats once when opening (idle sessions have no live
                   // state; contextUsage would be missing)
@@ -6890,9 +6908,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 <DebugPanelBoundary fallback={translate("debug.failed")}>
                   <DebugPanelLazy
                     readerRef={debugSnapshotReaderRef}
+                    onCloseRequest={() => setActiveTopPanel((panel) => panel === "debug" ? null : panel)}
                     selectedSessionId={selectedSession?.id ?? null}
                     sessions={sessionsWithSelection}
-                    onClose={closeDebugPanel}
                   />
                 </DebugPanelBoundary>
               )}
@@ -6973,6 +6991,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onScrollPositionChange={handleSessionScrollPositionChange}
               sessionRunning={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
               newSessionCwd={targetNewSessionCwd}
+              projectKey={freshWorkspaceKey}
               newSessionWorkspace={newSessionWorkspace}
               workspaceOptions={newSessionWorkspaceOptions}
               onNewSessionWorkspaceChange={handleNewSessionWorkspaceChange}

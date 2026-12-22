@@ -25,7 +25,6 @@ import {
   EMPTY_DEBUG_SAMPLES,
   EMPTY_DEBUG_SERVER_READING,
   barFraction,
-  createDebugPanelEscapeListener,
   createDebugPoller,
   debugHolderLabel,
   debugHolderTone,
@@ -95,8 +94,8 @@ interface Props {
   selectedSessionId: string | null;
   /** AppShell's session catalog: names and projects for the sessions the server lists. */
   sessions: readonly SessionInfo[];
-  /** Escape; `restoreFocus`: focus was inside the panel, so it goes back to the Debug button. */
-  onClose(restoreFocus: boolean): void;
+  /** The header's close button (fork): Escape is the top bar's shared dismiss rules now. */
+  onCloseRequest?: () => void;
 }
 
 /** Keeps a render error in the panel from taking the page down with it.
@@ -104,12 +103,10 @@ interface Props {
  *  module's heavy family; re-exported here for any legacy consumers). */
 export { DebugPanelBoundary } from "./DebugPanelBoundary.tsx";
 
-export function DebugPanel({ readerRef, selectedSessionId, sessions, onClose }: Props) {
+export function DebugPanel({ readerRef, selectedSessionId, sessions, onCloseRequest }: Props) {
   const { t } = useI18n();
   const selectedRef = useRef(selectedSessionId);
   selectedRef.current = selectedSessionId;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const pollerRef = useRef<DebugPoller | null>(null);
   const disposedRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -208,19 +205,6 @@ export function DebugPanel({ readerRef, selectedSessionId, sessions, onClose }: 
     pollerRef.current?.sync();
   }, [selectedSessionId]);
 
-  // Escape closes the panel. On `document`, so it runs after whatever is nearer (a menu, ChatInput
-  // stopping a run, React's own handlers, which run from `document` first) and before the window's
-  // Stop shortcut, which a handled Escape skips.
-  useEffect(() => {
-    const handleKeyDown = createDebugPanelEscapeListener(
-      document,
-      () => sectionRef.current,
-      (restoreFocus) => onCloseRef.current(restoreFocus),
-    );
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
   const handleCopy = () => {
     const payload = { client: page, server: server.reply };
     void copyText(JSON.stringify(payload, null, 2)).then(() => {
@@ -241,7 +225,7 @@ export function DebugPanel({ readerRef, selectedSessionId, sessions, onClose }: 
       sessions={sessions}
       copied={copied}
       onCopy={handleCopy}
-      onClose={() => onCloseRef.current(true)}
+      onClose={() => onCloseRequest?.()}
       t={t}
       sectionRef={sectionRef}
     />
@@ -263,7 +247,7 @@ interface ViewProps {
   sessions: readonly SessionInfo[];
   copied: boolean;
   onCopy(): void;
-  /** The header's top-right close button; same path as Escape (focus restore included). */
+  /** The header's top-right close button (fork). */
   onClose(): void;
   t: Translate;
   /** The panel's element, for the Escape that closes it to tell whether focus was inside. */

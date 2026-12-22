@@ -176,7 +176,7 @@ test("fresh sessions use the preference while persisted and live sessions restor
 
   assert.match(
     preferenceSource,
-    /const existingSessionId = session\?\.id;[\s\S]*?useLayoutEffect\(\(\) => \{\s*if \(!existingSessionId && \(!isNew \|\| sessionIdRef\.current\)\) return;[\s\S]*?setToolPresetState\(getPreferredToolPreset\(\)\)/,
+    /const presetProjectKey = opts\.projectKey \?\? \(session \? workspaceKeyOf\(session\) : newSessionCwd\);[\s\S]*?useLayoutEffect\(\(\) => \{\s*presetProjectKeyRef\.current = presetProjectKey;\s*if \(!existingSessionId && \(!isNew \|\| sessionIdRef\.current\)\) return;[\s\S]*?setToolPresetState\(getPreferredToolPreset\(presetProjectKey\)\)/,
   );
   // A draft-pad handoff carries the tool preset once; later fresh composers use the preference.
   assert.match(preferenceSource, /const carried = initialToolPresetRef\.current;/);
@@ -186,7 +186,7 @@ test("fresh sessions use the preference while persisted and live sessions restor
   assert.doesNotMatch(source, /if \(agentState\?\.running\) \{\s*loadTools\(session\.id\)/);
   assert.match(source, /const loadSystemInfo = useCallback\(async \(\) => \{[\s\S]*?loadTools\(sid\)/);
   assert.match(source, /d\.toolNames !== undefined \? getPresetFromToolNames\(d\.toolNames\) : CONFIGURED_TOOL_PRESET/);
-  assert.match(changeSource, /setPreferredToolPreset\(preset\)/);
+  assert.match(changeSource, /setPreferredToolPreset\(presetProjectKeyRef\.current, preset\)/);
   assert.match(changeSource, /type: "set_tools",\s*\.\.\.\(toolNames !== undefined \? \{ toolNames \} : \{\}\),/);
   assert.match(changeSource, /activeSessionId !== sid \|\| result\?\.recreated/);
   assert.match(changeSource, /result\?\.recreated[\s\S]*?maintainEventsConnected\(activeSessionId\)/);
@@ -203,9 +203,13 @@ test("a fresh composer starts from carried model picks and reports its own", () 
   assert.match(modelsSource, /const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel \| null>\(initialChoices\?\.thinkingLevel \?\? null\);/);
   assert.match(modelsSource, /useEffect\(\(\) => \{\s*if \(isNew\) onNewSessionChoicesChange\?\.\(\{ model: newSessionModel, thinkingLevel: newSessionThinkingLevel \}\);\s*\}, \[isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange\]\);/);
   assert.match(chatWindowSource, /newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialToolPreset: initialNewSessionToolPreset, onAgentEnd: wrappedOnAgentEnd,/);
-  // The tool preset is carried once too, then falls back to the stored pick.
+  // The tool preset is carried once too, then falls back to the pick stored for the project
+  // (upstream #2204): the fresh composer's key is the staged workspace until the session exists.
   assert.match(source, /const carried = initialToolPresetRef\.current;/);
-  assert.match(source, /setToolPresetState\(getPreferredToolPreset\(\)\)/);
+  assert.match(source, /setToolPresetState\(getPreferredToolPreset\(presetProjectKey\)\)/);
+  assert.match(source, /const presetProjectKey = opts\.projectKey \?\? \(session \? workspaceKeyOf\(session\) : newSessionCwd\);/);
+  assert.match(source, /if \(presetProjectKey\) setPreferredToolPreset\(presetProjectKey, carried\);/);
+  assert.match(chatWindowSource, /projectKey/);
 });
 
 test("sessions the user never overrode follow pi's configured defaultTools (#700)", () => {

@@ -704,8 +704,7 @@ test("the panel keeps to the theme and to Safari 16.2: tokens, the three state c
   assert.doesNotMatch(outside, /\{[^}]*\{/, "no nested rule");
   assert.match(css, /container-type: inline-size;\s*container-name: debug-panel;/);
   assert.match(css, /@container debug-panel \(max-width: 520px\)/);
-  // Escape on document (before the window's Stop shortcut), and nothing that keeps a session alive.
-  assert.match(panelSource, /document\.addEventListener\("keydown", handleKeyDown\)/);
+  // Nothing that keeps a session alive.
   assert.doesNotMatch(panelSource, /\/lease|\/events|EventSource|sendAgentCommand|method: "POST"/);
   // The sidebar shows nothing: the panel writes no labels anywhere.
   assert.doesNotMatch(panelSource, /debug-overlay-store|setDebugOverlay/);
@@ -739,18 +738,19 @@ test("the sidebar's running poll records its request alone, not the session-list
   assert.match(poll, /\} finally \{[^]*?noteRunningPoll\(startedAt, outcome, httpStatus, answeredAt\);\s*\}/);
 });
 
-// 合并适配：上游 0.21.0 的窄屏 actions overlay（data-mobile-toolbar-actions + overflow 滚动）
-// 已按 fork 的单一溢出契约裁退（topbar-dedup pin 钉其缺席），不引入该测试。
-test("Escape with focus in the panel gives it back to the Debug button, after the panel left the page", () => {
+// Merge adaptation: upstream 0.21.0's narrow-screen actions overlay was retired for the
+// fork's single-overflow top bar (the topbar-dedup pin), so that test is not carried over.
+test("Escape with focus in the panel gives it back to the panel's button, after the panel left the page", () => {
   assert.match(panelSource, /<section ref=\{sectionRef\} className="debug-panel"/);
-  assert.match(panelSource, /createDebugPanelEscapeListener\(\s*document,\s*\(\) => sectionRef\.current,\s*\(restoreFocus\) => onCloseRef\.current\(restoreFocus\),\s*\)/);
+  assert.doesNotMatch(panelSource, /"keydown"/, "the top bar listens for all its panels");
+  const dismiss = between(shellSource, "if (!activeTopPanel) return;\n    const close", "}, [activeTopPanel]);");
+  assert.match(dismiss, /requestAnimationFrame\(\(\) => focusIfLost\(/);
+  assert.match(dismiss, /data-top-panel-button="\$\{activeTopPanel\}"/);
   // Fork shape: the Debug button is a managed top-bar item (renderTopbarItem's
-  // "debug" case), not a standalone renderDebugButton().
-  assert.match(shellSource, /ref=\{!menu && !forMeasure \? debugButtonRef : undefined\}/);
-  const close = between(shellSource, "const closeDebugPanel = useCallback(", "}, []);");
-  assert.match(close, /\(restoreFocus: boolean\) => \{\s*setActiveTopPanel\(\(panel\) => panel === "debug" \? null : panel\);\s*if \(restoreFocus\) requestAnimationFrame\(\(\) => focusIfLost\(document, debugButtonRef\.current\)\);/);
+  // "debug" case), tagged like every panel button for the focus restore.
+  assert.match(shellSource, /data-top-panel-button="debug"/);
   assert.match(shellSource, /import \{ focusIfLost \} from "@\/lib\/stacked-dialog";/);
-  assert.match(shellSource, /onClose=\{closeDebugPanel\}/);
+  assert.match(shellSource, /onCloseRequest=\{\(\) => setActiveTopPanel\(\(panel\) => panel === "debug" \? null : panel\)\}/);
 
   // What that frame does: focus that fell to the page goes to the button; focus put elsewhere stays.
   const focused = [];
