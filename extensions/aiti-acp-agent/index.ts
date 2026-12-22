@@ -331,44 +331,50 @@ export const ACP_AGENTS: Array<{
   resolve?: () => { bin: string; args: string[] } | null;
   /** Shown by the backend picker when the CLI is not installed (greys the entry out). */
   installHint?: string;
+  /** CLI check metadata (the host reads it through SessionProvider.cli). */
+  cli?: {
+    release?: { kind: "npm"; package: string } | { kind: "github"; repo: string; tagPrefix?: string } | { kind: "acp-registry"; id: string };
+    update?: { kind: "self"; args: string[] } | { kind: "npm-global"; package: string } | { kind: "bun-global"; package: string } | { kind: "homebrew"; keg: string; cask?: boolean } | { kind: "manual"; command: string };
+    installHint?: string;
+  };
 }> = [
   // Claude Code ACP：@agentclientprotocol/claude-agent-acp（0.100.0 全握手实证
   // 2026-11-05：initialize image=true / session/new modes / prompt chunk+end_turn）。
   // 包已由 @zed-industries/claude-code-acp 更名（bin claude-code-acp → claude-agent-acp），
   // 新 bin 优先、旧 bin 兜底（旧包未卸的机器照常可接）。
-  { name: "claude-code", bin: "claude-agent-acp", args: [], agentKey: "claude", resolve: resolveClaudeCodeAcp },
-  { name: "gemini", bin: "gemini", args: ["--experimental-acp"], agentKey: "gemini" },
-  { name: "copilot", bin: "copilot", args: ["--acp"], agentKey: "copilot" },
-  { name: "opencode", bin: "opencode", args: ["acp"], agentKey: "opencode" },
+  { name: "claude-code", bin: "claude-agent-acp", args: [], agentKey: "claude", resolve: resolveClaudeCodeAcp, cli: { release: { kind: "npm", package: "@zed-industries/claude-agent-acp" }, update: { kind: "npm-global", package: "@zed-industries/claude-agent-acp" } } },
+  { name: "gemini", bin: "gemini", args: ["--experimental-acp"], agentKey: "gemini", cli: { release: { kind: "npm", package: "@google/gemini-cli" }, update: { kind: "npm-global", package: "@google/gemini-cli" } } },
+  { name: "copilot", bin: "copilot", args: ["--acp"], agentKey: "copilot", cli: { release: { kind: "npm", package: "@github/copilot" }, update: { kind: "npm-global", package: "@github/copilot" } } },
+  { name: "opencode", bin: "opencode", args: ["acp"], agentKey: "opencode", cli: { release: { kind: "npm", package: "opencode-ai" }, update: { kind: "npm-global", package: "opencode-ai" } } },
   // CodeBuddy Code（腾讯 cbc）：--acp 原生支持（ndJsonStream；2.150.0 实测 initialize/
   // session/new/prompt 全通，含模型目录/思维流/usage/available_commands 更新）。
   // PATH 直装（npm i -g / brew）优先，否则 npx 兜底（node + npx-cli.js）。
-  { name: "codebuddy", bin: "cbc", args: ["--acp"], agentKey: "codebuddy", resolve: resolveCodebuddyAcp },
+  { name: "codebuddy", bin: "cbc", args: ["--acp"], agentKey: "codebuddy", resolve: resolveCodebuddyAcp, cli: { release: { kind: "npm", package: "@tencent-ai/codebuddy-code" }, update: { kind: "npm-global", package: "@tencent-ai/codebuddy-code" } } },
   // Qwen Code（阿里，gemini-cli 系，npm @qwen-code/qwen-code；2026-09-16 接入）：
   // `qwen --acp` 原生 ACP（0.23.4 握手实证 initialize/session/new 通；未登录时
   // session/new 报 Authentication required——需先 `qwen` 登录 Qwen OAuth 免费额度）。
-  { name: "qwen", bin: "qwen", args: ["--acp"], agentKey: "qwen" },
+  { name: "qwen", bin: "qwen", args: ["--acp"], agentKey: "qwen", cli: { release: { kind: "npm", package: "@qwen-code/qwen-code" }, update: { kind: "npm-global", package: "@qwen-code/qwen-code" } } },
   // iFlow CLI（阿里心流，npm @iflow-ai/iflow-cli；2026-09-16 接入）：
   // `iflow --experimental-acp` 完整握手实证（未登录 session/new 亦返回 sessionId；
   // auth 三通道 = IFLOW 登录 / iFlow API key / OpenAI Compatible）。
-  { name: "iflow", bin: "iflow", args: ["--experimental-acp"], agentKey: "iflow" },
+  { name: "iflow", bin: "iflow", args: ["--experimental-acp"], agentKey: "iflow", cli: { release: { kind: "npm", package: "@iflow-ai/iflow-cli" }, update: { kind: "npm-global", package: "@iflow-ai/iflow-cli" } } },
   // Kimi Code CLI（月之暗面，npm @moonshot-ai/kimi-code；2026-09-16 接入）：
   // `kimi acp` 子命令完整握手实证（未登录 session/new 亦返回 sessionId；
   // auth = Kimi 账号登录。注意 acp 是子命令非 flag）。
-  { name: "kimi", bin: "kimi", args: ["acp"], agentKey: "kimi" },
+  { name: "kimi", bin: "kimi", args: ["acp"], agentKey: "kimi", cli: { release: { kind: "npm", package: "@moonshot-ai/kimi-code" }, update: { kind: "npm-global", package: "@moonshot-ai/kimi-code" } } },
   // Goose（Block 开源，curl 脚本装机 ~/.local/bin/goose；2026-09-16 接入）：
   // `goose acp` initialize ✓（session/new 需先 `goose configure` 配 provider，
   // 未配置报 Internal error）；凭据走 goose 自身 provider 配置（非 ACP auth 流）。
-  { name: "goose", bin: "goose", args: ["acp"], agentKey: "goose" },
+  { name: "goose", bin: "goose", args: ["acp"], agentKey: "goose", cli: { release: { kind: "github", repo: "block/goose", tagPrefix: "v" } } },
   // Cline CLI（npm cline 3.0.62，需官方源安装；2026-09-16 接入）：
   // `cline --acp` initialize ✓（session/new 需先 authenticate——cline login 账号登录）。
-  { name: "cline", bin: "cline", args: ["--acp"], agentKey: "cline" },
+  { name: "cline", bin: "cline", args: ["--acp"], agentKey: "cline", cli: { release: { kind: "npm", package: "cline" }, update: { kind: "npm-global", package: "cline" } } },
   // Codex ACP 适配器（OpenAI，npm @agentclientprotocol/codex-acp；2026-11-08 接入）：
   // codex CLI 0.166 无原生 acp 子命令——经官方 codex-acp 桥（2.6.0 裸握手实证
   // initialize/session/new 全通：loadSession:true、image=true、session/new 返回
   // availableModels）。auth 走 codex 自身网关（openrouter 等，非 ACP auth 流）；
   // `_auth/status_update` 非标通知（无 id）被通知分支安全忽略。PATH 直装优先，npx 兜底。
-  { name: "codex", bin: "codex-acp", args: [], agentKey: "codex", resolve: resolveCodexAcp },
+  { name: "codex", bin: "codex-acp", args: [], agentKey: "codex", resolve: resolveCodexAcp, cli: { release: { kind: "npm", package: "@agentclientprotocol/codex-acp" }, update: { kind: "npm-global", package: "@agentclientprotocol/codex-acp" } } },
   // Cursor CLI（cursor-agent；2026-11-08 接入）：`cursor-agent acp` 原生 ACP server
   // （2026.10.22 裸握手实证 initialize 通：loadSession:true、image=true；未登录时
   // session/new 报 Authentication required——需先 `cursor-agent login` 浏览器 OAuth，
@@ -401,7 +407,7 @@ export const ACP_AGENTS: Array<{
   // Mistral Vibe：`vibe-acp`（mistralai/vibe-acp，Python/uv 装机；bin 无参数）。
   { name: "mistral", bin: "vibe-acp", args: [], agentKey: "mistral" },
   // Oh My Pi（omp，pi 最大 fork）：`omp acp` 子命令（本机 18.16；native aiti-omp-agent 并存同 claude 先例）。
-  { name: "omp", bin: "omp", args: ["acp"], agentKey: "omp" },
+  { name: "omp", bin: "omp", args: ["acp"], agentKey: "omp", cli: { release: { kind: "npm", package: "@oh-my-pi/pi-coding-agent" }, update: { kind: "bun-global", package: "@oh-my-pi/pi-coding-agent" } } },
   // OpenClaw：`openclaw acp`（npm openclaw；gateway 未起时握手/会话行为见 README）。
   { name: "openclaw", bin: "openclaw", args: ["acp"], agentKey: "openclaw" },
   // Pi（pi-mono coding-agent）：`pi-acp` 适配器（npm pi-acp——pi CLI 本体无 acp 子命令，
@@ -2433,11 +2439,34 @@ type AcpScanSlot = {
     hostingSwitch?: boolean;
     /** Capabilities the backend can always honour without a negotiation round-trip. */
     staticCapabilities?: Record<string, boolean>;
+    /** CLI check/update metadata (host SessionProvider.cli). */
+    cli?: Record<string, unknown>;
     listModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
     refreshModels?: () => Promise<Array<{ id: string; provider: string; label?: string }>>;
     createSession(options: AcpCreateSessionOptions): Promise<AcpHandle>;
   }): string;
 };
+
+/**
+ * CLI metadata for one ACP backend. `resolved.args` are LAUNCH args (--acp …),
+ * never version prefix args, so only the executable is taken from it. An npx
+ * fallback (node + npx-cli.js) is an ephemeral copy, not a user install.
+ */
+function acpCliDescriptor(
+  agent: { cli?: { release?: unknown; update?: unknown; installHint?: string } },
+  resolved: { bin: string; args: string[] } | null,
+): Record<string, unknown> | undefined {
+  if (!resolved) return undefined;
+  if (resolved.args.some((arg) => /(^|[\\/])npx-cli\.js$/i.test(arg))) {
+    return { program: resolved.bin, managed: true };
+  }
+  return {
+    program: resolved.bin,
+    ...(agent.cli?.release ? { release: agent.cli.release } : {}),
+    ...(agent.cli?.update ? { update: agent.cli.update } : {}),
+    ...(agent.cli?.installHint ? { installHint: agent.cli.installHint } : {}),
+  };
+}
 
 function scanAcpBackends(
   slot: AcpScanSlot,
@@ -2456,6 +2485,7 @@ function scanAcpBackends(
     const resolved = agent.resolve
       ? agent.resolve()
       : (() => { const p = which(agent.bin); return p ? { bin: p, args: agent.args } : null; })();
+    const cli = acpCliDescriptor(agent, resolved);
     const key = slot.register({
       type: agent.name,
       label: `ACP: ${agent.name}`,
@@ -2466,6 +2496,7 @@ function scanAcpBackends(
       // Same-agent precedence (cursor: ACP beats the legacy print backend) + picker position.
       ...(agent.priority !== undefined ? { priority: agent.priority } : {}),
       ...(agent.order !== undefined ? { order: agent.order } : {}),
+      ...(cli ? { cli } : {}),
       maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
       // Protocol-level surface available before the session starts (cold/placeholder state
       // reads): the mode dropdown must exist before the first send. The mode LIST still
