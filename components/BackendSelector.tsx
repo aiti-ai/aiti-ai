@@ -406,18 +406,28 @@ function BackendRow(props: {
     fontSize: 10,
     fontVariantNumeric: "tabular-nums",
   };
+  // A div, not a button: the version marker is its own button, and nested
+  // buttons are invalid HTML (hydration error). Keyboard users still get the
+  // row through tabIndex + Enter/Space.
   return (
-    <button
-      type="button"
+    <div
       role="option"
+      tabIndex={props.disabled ? -1 : 0}
       aria-selected={props.active}
+      aria-disabled={props.disabled || undefined}
       data-backend-row={props.index}
-      disabled={props.disabled || undefined}
       title={props.hint}
-      onClick={props.onClick}
+      onClick={() => { if (!props.disabled) props.onClick(); }}
+      onKeyDown={(event) => {
+        if (props.disabled) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          props.onClick();
+        }
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      style={props.style(props.active, hovered || props.highlighted, props.disabled)}
+      style={{ ...props.style(props.active, hovered || props.highlighted, props.disabled), boxSizing: "border-box" }}
     >
       {props.active
         ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true"><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
@@ -455,6 +465,6 @@ function BackendRow(props: {
       ) : check?.managed ? (
         <span style={{ ...markerStyle, color: "var(--text-dim)" }}>{t("chat.backendManaged")}</span>
       ) : null}
-    </button>
+    </div>
   );
 }
