@@ -6,7 +6,7 @@
 import { useRef, useState } from "react";
 import type { CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { extSvc, t } from "./host-shim";
-import { hostDraft, useHostDraft } from "./host-draft";
+import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
 import type { DelayedValue, DraftImage } from "./types";
 
 const MAX_IMAGES = 10;
@@ -61,6 +61,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const snapshot = useHostDraft();
   const service = hostDraft();
   const caps = service?.capabilities?.() ?? { openFullPage: false, sendAndSwitch: false, sendInBackground: false };
+  const live = useChatOptions();
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [delayed, setDelayed] = useState<DelayedValue | null>(null);
@@ -86,16 +87,21 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   };
   const target = snapshot?.cwd ?? "";
   const commandLike = /^\s*[/!]/.test(text);
-  const model = snapshot?.choices?.model;
-  const reasoning = snapshot?.choices?.thinkingLevel;
+  // Live values of the chat on screen win (the pad inherits the current session);
+  // the parked snapshot is the fallback when no chat has reported yet.
+  const model = live?.model ?? snapshot?.choices?.model;
+  const reasoning = live?.thinkingLevel ?? snapshot?.choices?.thinkingLevel;
+  const agent = live?.agentLabel ?? snapshot?.backend;
+  const tools = live?.toolPreset ?? snapshot?.toolPreset;
+  const permission = live?.permissionMode ?? snapshot?.permissionMode;
   // Bottom line: what will apply to the new session. Read-only here; a click goes
   // back to the new-session home page where every option can be changed.
   const optionText = [
-    model ? t("pad.optModel", { value: `${model.provider}/${model.modelId}` }) : null,
+    model ? t("pad.optModel", { value: "label" in model ? model.label : `${model.provider}/${model.modelId}` }) : null,
     reasoning ? t("pad.optReasoning", { value: reasoning }) : null,
-    snapshot?.backend ? t("pad.optBackend", { value: snapshot.backend }) : null,
-    snapshot?.toolPreset ? t("pad.optTools", { value: snapshot.toolPreset }) : null,
-    snapshot?.permissionMode ? t("pad.optPermission", { value: snapshot.permissionMode }) : null,
+    permission ? t("pad.optPermission", { value: permission }) : null,
+    agent ? t("pad.optAgent", { value: agent }) : null,
+    tools ? t("pad.optTools", { value: tools }) : null,
   ].filter(Boolean).join(" · ");
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {

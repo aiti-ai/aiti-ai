@@ -5,12 +5,25 @@
  */
 import { useEffect, useState } from "react";
 import { extSvc, onExtServiceChange } from "./host-shim";
-import type { DraftSnapshot, HostDraftService } from "./types";
+import type { ChatOptions, DraftSnapshot, HostDraftService } from "./types";
 
 export const HOST_DRAFT_SERVICE = "pi-web.newSessionDraft";
 
 export function hostDraft(): HostDraftService | undefined {
   return extSvc<HostDraftService>(HOST_DRAFT_SERVICE);
+}
+
+/** Live options of the chat on screen (model/reasoning/permission/agent/tools). */
+export function useChatOptions(): ChatOptions | null {
+  const [options, setOptions] = useState<ChatOptions | null>(() => hostDraft()?.getOptions?.() ?? null);
+  useEffect(() => {
+    const service = hostDraft();
+    if (!service?.subscribeOptions) return;
+    const update = () => setOptions(service.getOptions?.() ?? null);
+    update();
+    return service.subscribeOptions(update);
+  }, []);
+  return options;
 }
 
 /** Reactive snapshot of the host draft (null when the pad is closed / no draft). */

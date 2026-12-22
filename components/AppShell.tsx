@@ -184,6 +184,7 @@ import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-p
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { parkedNewSessionDraftKey } from "@/lib/draft-store";
+import { setChatOptions } from "@/lib/chat-options-store";
 import {
   getNewSessionDraft,
   newSessionDraftService,
@@ -6981,6 +6982,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               initialNewSessionBackend={selectedSession === null ? carriedNewSessionBackend : null}
               initialNewSessionToolPreset={selectedSession === null ? carriedNewSessionToolPreset : null}
               onNewSessionOptionsChange={handleNewSessionOptionsChange}
+              onChatOptionsChange={setChatOptions}
               onAgentEnd={handleAgentEnd}
               onSessionEnded={handleSessionEnded}
               onToolEnd={handleToolEnd}

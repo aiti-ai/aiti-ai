@@ -36,11 +36,23 @@ export interface DraftPatch {
   rev?: number;
 }
 
+/** Live options of the chat on screen (host chat-options store). */
+export interface ChatOptions {
+  model: { provider: string; modelId: string; label: string } | null;
+  thinkingLevel: string | null;
+  permissionMode: string | null;
+  backend: string | null;
+  agentLabel: string | null;
+  toolPreset: string | null;
+}
+
 export interface HostDraftService {
   get(): DraftSnapshot | null;
   write(patch: DraftPatch): boolean;
   add(payload: { text?: string; images?: DraftImage[]; cwd?: string }): boolean;
   openAt(cwd: string, opts?: { create?: boolean }): boolean;
+  getOptions(): ChatOptions;
+  subscribeOptions(cb: () => void): () => void;
   clear(): void;
   subscribe(cb: (snapshot: DraftSnapshot | null) => void): () => void;
   openFullPage(): void;

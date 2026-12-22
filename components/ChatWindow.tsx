@@ -95,6 +95,7 @@ import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
 import type { DebugClientSession } from "@/lib/debug-types";
 import type { ToolEntry, ToolPreset } from "@/lib/tool-presets";
+import type { ChatOptionsSnapshot } from "@/lib/chat-options-store";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import type { BackendUsageSnapshot } from "@/lib/ext/types";
 import { getHomeDir, subscribeHomeDir } from "@/lib/home-dir";
@@ -143,6 +144,9 @@ interface Props {
   initialNewSessionToolPreset?: ToolPreset | null;
   /** A fresh composer reports the options that belong to its draft (draft-pad snapshot). */
   onNewSessionOptionsChange?: (options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }) => void;
+  /** The chat on screen reports its live options (model/reasoning/permission/agent/tools),
+   *  inherited by the draft pad's options line. Main chat only. */
+  onChatOptionsChange?: (options: ChatOptionsSnapshot) => void;
   onAgentEnd?: (end: AgentEndInfo) => void;
   onSessionEnded?: (sessionId: string) => void;
   onToolEnd?: (toolName: string) => void;
@@ -402,7 +406,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialNewSessionBackend, initialNewSessionToolPreset, onNewSessionOptionsChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialNewSessionBackend, initialNewSessionToolPreset, onNewSessionOptionsChange, onChatOptionsChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -671,6 +675,26 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (!isNew) return;
     onNewSessionOptionsChange?.({ backend: sessionBackend, toolPreset, permissionMode: permissionMode ?? null });
   }, [isNew, sessionBackend, toolPreset, permissionMode, onNewSessionOptionsChange]);
+  // The pad's options line follows whatever chat is on screen: report the live values
+  // (primitives in the deps; the snapshot object is rebuilt every render).
+  const chatModelProvider = displayModelValue?.provider ?? null;
+  const chatModelId = displayModelValue?.modelId ?? null;
+  const chatOptionsReportRef = useRef(onChatOptionsChange);
+  chatOptionsReportRef.current = onChatOptionsChange;
+  useEffect(() => {
+    const report = chatOptionsReportRef.current;
+    if (!report) return;
+    report({
+      model: chatModelProvider && chatModelId
+        ? { provider: chatModelProvider, modelId: chatModelId, label: modelNames[`${chatModelProvider}/${chatModelId}`] ?? chatModelId }
+        : null,
+      thinkingLevel: thinkingLevel ?? null,
+      permissionMode: permissionMode ?? null,
+      backend: sessionBackend,
+      agentLabel: sessionBackend ?? backendSource ?? session?.agent ?? null,
+      toolPreset,
+    });
+  }, [chatModelProvider, chatModelId, modelNames, thinkingLevel, permissionMode, sessionBackend, backendSource, session?.agent, toolPreset]);
   const reloadModels = useCallback(() => { void loadModels(); }, [loadModels]);
   // Message-image gallery: flatten the loaded transcript once per messages/entryIds change.
   // The getter stays referentially stable, so streaming transcript updates never re-render

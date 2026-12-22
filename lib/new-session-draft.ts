@@ -25,6 +25,7 @@ import {
 import { parkedNewSessionDraftKey } from "./draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments";
 import type { DelayedSendValue } from "./delayed-send";
+import { getChatOptions, subscribeChatOptions, type ChatOptionsSnapshot } from "./chat-options-store";
 
 export interface NewSessionDraftChoices {
   model: { provider: string; modelId: string } | null;
@@ -67,6 +68,9 @@ export interface NewSessionDraftService {
   openFullPage(): void;
   sendAndSwitch(): void;
   sendInBackground(options?: { delayed?: DelayedSendValue | null }): Promise<NewSessionSendResult>;
+  /** Live options of the chat on screen (the pad inherits them for display). */
+  getOptions(): ChatOptionsSnapshot;
+  subscribeOptions(cb: () => void): () => void;
   /** What this host/page can actually do (an older host or an unset delegate disables a button). */
   capabilities(): NewSessionDraftCapabilities;
 }
@@ -303,6 +307,8 @@ export const newSessionDraftService: NewSessionDraftService = {
   openFullPage: () => delegates.openFullPage?.(),
   sendAndSwitch: () => delegates.sendAndSwitch?.(),
   sendInBackground: (options) => delegates.sendInBackground?.(options) ?? Promise.resolve({ ok: false, error: "unsupported" }),
+  getOptions: getChatOptions,
+  subscribeOptions: subscribeChatOptions,
   capabilities: () => ({
     openFullPage: Boolean(delegates.openFullPage),
     sendAndSwitch: Boolean(delegates.sendAndSwitch),
