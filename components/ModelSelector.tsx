@@ -651,7 +651,7 @@ export function ModelSelector({
         minWidth: 0,
         // As tall as ChatInput's other controls: 44px on a phone, the compact 28px row on desktop.
         height: isMobile ? 44 : 28,
-        padding: isMobile ? "8px 10px" : "0 8px",
+        padding: isMobile ? "8px 10px" : "0 5px",
         overflow: "hidden",
         border: "none",
         borderRadius: 9,

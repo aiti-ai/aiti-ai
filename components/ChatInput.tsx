@@ -6512,7 +6512,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   aria-label={t("chat.changeReasoningLabel")}
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "0 8px",
+                    padding: isMobile ? "0 10px" : "0 5px",
                     width: isMobile ? "auto" : undefined,
                     height: controlSize,
                     background: thinkingDropdownOpen ? "var(--bg-hover)" : "none",
@@ -6620,7 +6620,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   aria-label={t("chat.changeToolPreset")}
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "0 8px",
+                    padding: isMobile ? "0 10px" : "0 5px",
                     width: isMobile ? "auto" : undefined,
                     height: controlSize,
                     background: toolDropdownOpen ? "var(--bg-hover)" : "none",
@@ -6708,7 +6708,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   }}
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "0 8px",
+                    padding: isMobile ? "0 10px" : "0 5px",
                     width: isMobile ? "auto" : undefined,
                     height: controlSize,
                     background: isCompacting ? "rgba(239,68,68,0.08)" : compactQueued ? "rgba(217,119,6,0.1)" : "none",
@@ -6908,7 +6908,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               onClick={() => cycleBottomMode()}
               count={queueCount}
               height={controlSize}
-              tapWidth={isMobile ? 44 : 20}
+              tapWidth={isMobile ? 44 : 14}
             />
           </div>
         </div>

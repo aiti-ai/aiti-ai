@@ -84,7 +84,10 @@ export default {
     // button exists before the client bundle materializes (R13 composer
     // fallback entry for the binding popover).
     composerTools: [
-      { id: "commit-workitems", label: "i18n:ch.rule.buttonLabel", title: "i18n:ch.rule.buttonTitleStatic", icon: "#" },
+      // Hash icon on the shared 24-unit stroke grid: the placeholder must read as
+      // the same 15px icon family as its neighbours (a literal "#" text glyph sat
+      // loose in the 24px cell and broke the row's spacing rhythm).
+      { id: "commit-workitems", label: "i18n:ch.rule.buttonLabel", title: "i18n:ch.rule.buttonTitleStatic", icon: { svg: '<line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/>' } },
     ],
     i18n: UI_I18N,
   },
