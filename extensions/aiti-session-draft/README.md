@@ -12,7 +12,7 @@ When a fresh composer has content and you open any old session, the draft is par
 - **Float, dock right, dock left (DockStack), or minimize** to a corner bar.
 - **Join from other extensions**: the client service `aiti-session-draft` exposes `add / open / getState / subscribe`; `aiti-msg-smart`'s "new session" action routes here when the pad is available.
 - **Send without switching**: the host runs the normal new-session pipeline (preparers, model/tool options, server checks) in the background and clears the draft on success.
-- **Or open the full page**: every character and image goes back to the real new-session composer where all options are editable.
+- **Or go home**: every character and image goes back to the real new-session composer where all options are editable.
 
 The draft itself is not a copy: it is the host's parked new-session slot (`parked-new:<cwd>`), so crash recovery, the next fresh composer and this pad all read and write the same object.
 

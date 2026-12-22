@@ -88,8 +88,8 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const commandLike = /^\s*[/!]/.test(text);
   const model = snapshot?.choices?.model;
   const reasoning = snapshot?.choices?.thinkingLevel;
-  // Bottom line: what will apply to the new session. Read-only here; a click opens
-  // the full page where every option can be changed.
+  // Bottom line: what will apply to the new session. Read-only here; a click goes
+  // back to the new-session home page where every option can be changed.
   const optionText = [
     model ? t("pad.optModel", { value: `${model.provider}/${model.modelId}` }) : null,
     reasoning ? t("pad.optReasoning", { value: reasoning }) : null,
@@ -150,7 +150,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         <button
           type="button"
           onClick={() => service?.openFullPage()}
-          title={t("pad.target") + " · " + t("pad.fullPage")}
+          title={t("pad.target") + " · " + t("pad.home")}
           style={{
             alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
             whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
@@ -246,7 +246,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           </span>
         ) : null}
         <button type="button" style={btn(!caps.openFullPage || !snapshot)} disabled={!caps.openFullPage || !snapshot} onClick={() => service?.openFullPage()}>
-          {t("pad.fullPage")}
+          {t("pad.home")}
         </button>
         <button
           type="button"
@@ -264,7 +264,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
       <button
         type="button"
         onClick={() => service?.openFullPage()}
-        title={t("pad.options") + " · " + t("pad.fullPage")}
+        title={t("pad.options") + " · " + t("pad.home")}
         style={{
           alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
           whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
