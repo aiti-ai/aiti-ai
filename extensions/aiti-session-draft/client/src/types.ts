@@ -18,6 +18,8 @@ export interface DraftSnapshot {
   choices: DraftChoices | null;
   backend: string | null;
   toolPreset: string | null;
+  /** Mirrors the host draft snapshot's permission mode (optional: older hosts omit it). */
+  permissionMode?: string | null;
   rev: number;
   updatedAt: number;
 }
