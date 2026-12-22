@@ -224,16 +224,21 @@ async function setStandaloneExtensionEnabled(
   ));
   if (!resource) return false;
   const baseDir = resource.metadata.baseDir ?? (scope === "project" ? join(cwd, CONFIG_DIR_NAME) : agentDir);
+  // Forward slashes, as pi writes settings entries: path.relative returns backslashes on Windows.
   const pattern = (resource.metadata.source === "builtin" ? resource.path : relative(baseDir, resource.path)).split(sep).join("/");
   const settings = scope === "project" ? settingsManager.getProjectSettings() : settingsManager.getGlobalSettings();
+  const entries = settings.extensions ?? [];
+  const samePath = (entry: string) => entry.split(sep).join("/") === pattern;
   // A plain entry is what lists a settings path; dropping it with the
   // overrides (as the TUI's user-scope toggle does) would drop the extension
   // itself, leaving nothing to switch back on. Only overrides go, as in pi's
   // project-scope override (`setProjectTopLevelOverride()`).
-  const next = (settings.extensions ?? []).filter((entry) => (
-    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) || entry.slice(1) !== pattern
+  const next = entries.filter((entry) => (
+    !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) || !samePath(entry.slice(1))
   ));
-  next.push(`${enabled ? "+" : "-"}${pattern}`);
+  // Mirror the separators of the entry that lists it, so the override matches it on Windows too.
+  const listed = entries.find((entry) => !(entry.startsWith("!") || entry.startsWith("+") || entry.startsWith("-")) && samePath(entry));
+  next.push(`${enabled ? "+" : "-"}${listed ?? pattern}`);
   if (scope === "project") settingsManager.setProjectExtensionPaths(next);
   else settingsManager.setExtensionPaths(next);
   await settingsManager.flush();
