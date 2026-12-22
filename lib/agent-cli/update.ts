@@ -131,6 +131,7 @@ export async function updateCliGroup(
     programArgs: group.programArgs,
     update: group.update,
     tools: deps.tools,
+    ...(check?.realPath ? { realPath: check.realPath } : {}),
   });
   if (!plan) return { ok: false, status: 423, cliId, reason: "no-plan", error: "this CLI declares no update method" };
   if (!plan.runnable || !plan.argv) {

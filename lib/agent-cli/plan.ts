@@ -15,6 +15,24 @@ export interface UpdatePlanInput {
   programArgs?: readonly string[];
   update?: AgentCliUpdateSource;
   tools: UpdatePlanTools;
+  /** Resolved executable: decides which npm prefix an update must target. */
+  realPath?: string;
+}
+
+/**
+ * npm prefix that owns the installed CLI, derived from its real path
+ * (`<prefix>/lib/node_modules/<pkg>/…` on POSIX, `<prefix>/node_modules/<pkg>`
+ * on Windows). Without it `npm install -g` goes to the current node's prefix
+ * and the CLI on PATH stays old.
+ */
+export function npmPrefixFromRealPath(realPath: string | undefined): string | undefined {
+  if (!realPath) return undefined;
+  const normalized = realPath.replaceAll("\\", "/");
+  const index = normalized.lastIndexOf("/node_modules/");
+  if (index <= 0) return undefined;
+  let prefix = normalized.slice(0, index);
+  if (prefix.endsWith("/lib")) prefix = prefix.slice(0, -4);
+  return prefix || undefined;
 }
 
 /** Quote one argv item for display only (never used to build an executed command). */
@@ -45,7 +63,8 @@ export function resolveUpdatePlan(input: UpdatePlanInput): AgentCliUpdatePlan | 
     case "self":
       return done([program, ...programArgs, ...update.args], update);
     case "npm-global": {
-      const argv = [tools.npm ?? "npm", "install", "-g", `${update.package}@latest`];
+      const prefix = npmPrefixFromRealPath(input.realPath);
+      const argv = [tools.npm ?? "npm", "install", "-g", ...(prefix ? ["--prefix", prefix] : []), `${update.package}@latest`];
       return tools.npm ? done(argv, update) : manual(formatArgv(argv), update);
     }
     case "bun-global": {
