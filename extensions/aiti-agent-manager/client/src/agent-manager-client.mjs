@@ -440,7 +440,7 @@ export function registerAgentManagerClient(ctx, config) {
           line ? h("div", { className: "am-meta" }, line) : null,
           h("div", { className: "am-actions" },
             h("button", { className: "am-btn is-sm", disabled: cliBusy !== null, onClick: () => void checkBackends(true) }, t("am.backends.check")),
-            c?.update?.runnable
+            c?.behind && c?.update?.runnable
               ? h("button", {
                   className: "am-btn is-sm is-primary",
                   disabled: cliBusy !== null,
