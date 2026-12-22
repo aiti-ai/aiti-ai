@@ -148,7 +148,12 @@ export async function check(opts: CheckOptions = {}): Promise<CheckAnswer> {
   if (settings.mode === "off" && !opts.force) {
     return { ok: true, clis: [], checkedAt: current.checkedAt, mode: settings.mode };
   }
-  if (!opts.force && current.snapshot.length > 0 && Date.now() - current.checkedAt < AGENT_CLI_LIMITS.checkTtlMs) {
+  const groups = filterGroups(listCliGroups(), opts.providerTypes);
+  // A cached answer is fresh only if it covers everything asked for: one
+  // backend's check must not make a full check look done for an hour.
+  const covered = new Set(current.snapshot.flatMap((cli) => cli.providerTypes));
+  const fullyCovered = groups.every((group) => group.providerTypes.every((type) => covered.has(type)));
+  if (!opts.force && fullyCovered && current.snapshot.length > 0 && Date.now() - current.checkedAt < AGENT_CLI_LIMITS.checkTtlMs) {
     return { ok: true, clis: filterSnapshot(current.snapshot, opts.providerTypes), checkedAt: current.checkedAt, mode: settings.mode };
   }
   if (current.inflight) {
@@ -156,7 +161,6 @@ export async function check(opts: CheckOptions = {}): Promise<CheckAnswer> {
     return { ok: true, clis: filterSnapshot(clis, opts.providerTypes), checkedAt: current.checkedAt, mode: settings.mode };
   }
   await loadCaches();
-  const groups = filterGroups(listCliGroups(), opts.providerTypes);
   const deps = defaultCheckDeps(
     current.versionCache,
     (source) => latestRelease(source, current.releaseCache, { fetchJson: fetchReleaseJson, now: Date.now }),
