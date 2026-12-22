@@ -196,7 +196,8 @@ import {
 import { runComposerGate, runComposerSubmit } from "@/lib/composer/bus";
 import { applyChatHooksToText } from "@/lib/composer/chat-hooks";
 import { buildNewSessionRequest } from "@/lib/new-session-request";
-import { buildDelayedSendPlanPayload } from "@/lib/delayed-send";
+import { buildDelayedSendPlanPayload, type DelayedSendValue } from "@/lib/delayed-send";
+import { DelayedSendControl } from "./DelayedSendControl.tsx";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
 import { isToolPreset, type ToolPreset } from "@/lib/tool-presets";
 import { sendAgentCommand } from "@/lib/agent-client";
@@ -3949,7 +3950,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const newSessionDraftSvcRef = useRef<{
     openFullPage: () => void;
     sendAndSwitch: () => void;
-    sendInBackground: (options?: { delayedAt?: number | null }) => Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
+    sendInBackground: (options?: { delayed?: DelayedSendValue | null }) => Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
   }>({
     openFullPage: () => {},
     sendAndSwitch: () => {},
@@ -3992,8 +3993,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const draft = getNewSessionDraft();
     if (!draft) return { ok: false, error: "empty draft" };
     if (/^\s*[/!]/.test(draft.text)) return { ok: false, error: "command draft: use the full page" };
-    const delayedAt = typeof options?.delayedAt === "number" && options.delayedAt > 0 ? options.delayedAt : null;
-    if (delayedAt !== null && delayedAt <= Date.now()) return { ok: false, error: translate("chat.delayedSendExpired") };
+    const delayed = options?.delayed ?? null;
+    if (delayed && delayed.at <= Date.now()) return { ok: false, error: translate("chat.delayedSendExpired") };
     try {
       // Same order as the live composer: pre-send gate and hooks first, preparers after
       // (a cancelled gate must not leave a worktree or checkout behind).
@@ -4011,13 +4012,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       try { detach = localStorage.getItem("pi-web:new-session-detach") !== "0"; } catch { /* storage disabled */ }
       // Delayed send: same plan payload the fresh composer's DelayedSendControl builds,
       // posted to the scheduler instead of creating the session now.
-      if (delayedAt !== null) {
+      if (delayed) {
         const snippet = finalText.replace(/\s+/g, " ").slice(0, 48);
         const payload = buildDelayedSendPlanPayload({
           name: translate("chat.delayedSendPlanName", { text: snippet }),
           message: finalText,
-          at: delayedAt,
-          repeat: null,
+          at: delayed.at,
+          repeat: delayed.repeat,
           cwd: prepared.cwd,
           model: draft.choices?.model ? `${draft.choices.model.provider}/${draft.choices.model.modelId}` : null,
           backend: draft.backend,
@@ -4032,7 +4033,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         const scheduleResult = await scheduled.json().catch(() => null) as { ok?: boolean; error?: string } | null;
         if (!scheduled.ok || !scheduleResult?.ok) return { ok: false, error: scheduleResult?.error ?? `HTTP ${scheduled.status}` };
         if (getNewSessionDraft()?.rev === draft.rev) writeNewSessionDraft({ text: "", images: [] });
-        return { ok: true, scheduledAt: delayedAt };
+        return { ok: true, scheduledAt: delayed.at };
       }
       const response = await fetch(apiUrl("/api/agent/new"), {
         method: "POST",
@@ -5548,6 +5549,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       if (!c?.compact || c.isCompacting || c.compactQueued) return;
       void c.compact();
     },
+    // The real delayed-send control for extension surfaces (the draft pad): the pad
+    // embeds the host element through the single React renderer instead of building
+    // a second, poorer picker of its own.
+    renderDelayedSend: (props: { value: DelayedSendValue | null; onChange: (value: DelayedSendValue | null) => void }) =>
+      <DelayedSendControl value={props.value} onChange={props.onChange} />,
   };
   useEffect(() => {
     return registerExtClientService(HOST_UI_SERVICE.provider, HOST_UI_SERVICE.name, {

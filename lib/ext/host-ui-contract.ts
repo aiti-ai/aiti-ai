@@ -47,6 +47,9 @@ export const HOST_UI_FIELDS = {
    *  button — no session/unsupported backend/in-flight/queued → no-op). Consumed by extension commands
    *  that live outside the host chrome (e.g. the composer command hints). */
   compactSession: "callback",
+  /** Factory: the host's delayed-send control ({ value, onChange } → ReactNode), for extension
+   *  surfaces that need the same countdown/exact-time/repeat popover (the draft pad). */
+  renderDelayedSend: "factory",
 } as const;
 
 /** HOST_COMPOSER_SERVICE field list (all reference-stable; actual set in ChatInput composerUiRef). */

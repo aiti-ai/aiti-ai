@@ -24,6 +24,12 @@ export interface DraftSnapshot {
   updatedAt: number;
 }
 
+/** Opaque delayed-send value from the host control (`{ at, repeat, … }`). */
+export interface DelayedValue {
+  at: number;
+  repeat?: unknown;
+}
+
 export interface DraftPatch {
   text?: string;
   images?: DraftImage[];
@@ -39,7 +45,7 @@ export interface HostDraftService {
   subscribe(cb: (snapshot: DraftSnapshot | null) => void): () => void;
   openFullPage(): void;
   sendAndSwitch(): void;
-  sendInBackground(options?: { delayedAt?: number | null }): Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
+  sendInBackground(options?: { delayed?: DelayedValue | null }): Promise<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string }>;
   capabilities(): { openFullPage: boolean; sendAndSwitch: boolean; sendInBackground: boolean };
 }
 

@@ -24,6 +24,7 @@ import {
 } from "./composer/draft-api";
 import { parkedNewSessionDraftKey } from "./draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments";
+import type { DelayedSendValue } from "./delayed-send";
 
 export interface NewSessionDraftChoices {
   model: { provider: string; modelId: string } | null;
@@ -65,7 +66,7 @@ export interface NewSessionDraftService {
   subscribe(cb: (snapshot: NewSessionDraftSnapshot | null) => void): () => void;
   openFullPage(): void;
   sendAndSwitch(): void;
-  sendInBackground(options?: { delayedAt?: number | null }): Promise<NewSessionSendResult>;
+  sendInBackground(options?: { delayed?: DelayedSendValue | null }): Promise<NewSessionSendResult>;
   /** What this host/page can actually do (an older host or an unset delegate disables a button). */
   capabilities(): NewSessionDraftCapabilities;
 }
@@ -87,7 +88,7 @@ export interface NewSessionDraftCapabilities {
 export interface NewSessionDraftDelegates {
   openFullPage?: () => void;
   sendAndSwitch?: () => void;
-  sendInBackground?: (options?: { delayedAt?: number | null }) => Promise<NewSessionSendResult>;
+  sendInBackground?: (options?: { delayed?: DelayedSendValue | null }) => Promise<NewSessionSendResult>;
 }
 
 const PARKED_PREFIX = "parked-new:";
