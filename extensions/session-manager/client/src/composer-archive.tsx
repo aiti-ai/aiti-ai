@@ -62,11 +62,13 @@ export function ComposerArchiveButton(props: SlotProps) {
   const btnRef = useRef<HTMLButtonElement | null>(null);
 
   const rawId = typeof props.sessionId === "string" ? props.sessionId : "";
-  if (!rawId) return null;
   const bare = canonicalId(rawId);
   // Publish the visible session so long-lived popovers (archive menu) can close when the
   // user switches sessions — see chat-session-binding.ts for the incident this prevents.
-  useEffect(() => { noteChatSession(bare); }, [bare]);
+  // Must stay above the early return: hooks cannot be skipped on a later render
+  // (React #310 "Rendered more hooks than during the previous render").
+  useEffect(() => { if (bare) noteChatSession(bare); }, [bare]);
+  if (!rawId) return null;
   const row = rowOf(bare);
   // pi ids may carry a "pi:" prefix (still a pi session); only other ":"-ids are external.
   const isExt = (rawId.includes(":") && !rawId.startsWith("pi:"))
