@@ -491,6 +491,37 @@ test("scrolls a long queue inside its own box, under the count and Recall (#1428
     [...Array.from({ length: 19 }, (_, i) => `steer-${i}`), "follow-up-0"]);
 });
 
+test("recalling one queued entry puts its images back into the composer", async () => {
+  let attached = [{ data: "OLD", mimeType: "image/png", previewUrl: "data:image/png;base64,OLD" }];
+  const attachedImagesRef = { current: attached };
+  const recalledRef = { current: null };
+  const doRecallOne = chatInputCallback("doRecallOne", {
+    onRecallOne: async () => ({ text: "看图", images: [{ data: "QUJD", mimeType: "image/jpeg" }] }),
+    recalledRef,
+    setRecalledVisible() {},
+    textareaRef: { current: null },
+    value: "",
+    setValue() {},
+    setAtQuery() {},
+    requestAnimationFrame() {},
+    getQueuePanelController: () => undefined,
+    draftImagesToAttachedImages: (images) => (images ?? []).map((im) => ({ ...im, previewUrl: `data:${im.mimeType};base64,${im.data}` })),
+    MAX_ATTACHED_IMAGES: 10,
+    revokeImagePreview() {},
+    attachedImagesRef,
+    setAttachedImages(fn) { attached = fn(attached); attachedImagesRef.current = attached; },
+  });
+  assert.equal(await doRecallOne("followUp", 0), "看图");
+  // Appended to whatever the box already held, like the recall-all path.
+  // (JSON round-trip: the sandbox's objects live in another realm.)
+  assert.deepEqual(JSON.parse(JSON.stringify(attached.map(({ data, mimeType }) => ({ data, mimeType })))), [
+    { data: "OLD", mimeType: "image/png" },
+    { data: "QUJD", mimeType: "image/jpeg" },
+  ]);
+  assert.equal(recalledRef.current.text, "看图");
+  assert.equal(recalledRef.current.images, undefined, "images now live in the composer, not the requeue fallback");
+});
+
 test("the composer stays editable while compacting and says messages queue", () => {
   const html = renderToStaticMarkup(
     React.createElement(I18nProvider, null, React.createElement(ChatInput, {
