@@ -1002,6 +1002,8 @@ export const zhCNLocale: LocalePlugin = {
     "chat.backendPiBuiltIn": "Pi（内置）",
     "chat.backendNotInstalled": "{label} — 未安装",
     "chat.filterBackends": "筛选后端…",
+    "chat.backendUpdateHint": "打开管理面板升级",
+    "chat.backendUpdateAria": "升级到 {version}",
     "chat.backendManaged": "内置",
     "chat.backendMissing": "未安装",
     "chat.manageAgents": "管理 agent…",

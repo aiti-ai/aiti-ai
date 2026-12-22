@@ -101,6 +101,7 @@ export function registerAgentManagerClient(ctx, config) {
   // 记 pending，挂载 effect 消费——避免首点失效。
   let pendingOpen = false;
   let pendingView = null;
+  let pendingUpdate = null;
   let moduleSetView = null;
   function requestOpen(view) {
     if (view) {
@@ -111,8 +112,10 @@ export function registerAgentManagerClient(ctx, config) {
     else pendingOpen = true;
   }
   // Cross-extension entry (the Backend dropdown's "Manage agents…"): callers
-  // materialize this client on demand, then call this service.
+  // materialize this client on demand, then call this service. `update` asks the
+  // Backends view to start that CLI's update once the list is loaded.
   ctx.registerExtService?.("aiti-agent-manager.open", (opts) => {
+    if (opts?.update && opts?.providerType) pendingUpdate = { providerType: opts.providerType };
     requestOpen(opts?.view === "backends" ? "backends" : null);
   });
 
@@ -258,6 +261,16 @@ export function registerAgentManagerClient(ctx, config) {
       })();
       return () => { stopped = true; };
     }, [open, view]);
+
+    // "↑ version" click in the Backend picker: start that CLI's update once the
+    // Backends list (with its cliId) is loaded.
+    useEffect(() => {
+      if (!open || view !== "backends" || !pendingUpdate || !backends) return;
+      const target = pendingUpdate;
+      pendingUpdate = null;
+      const provider = (backends.providers ?? []).find((p) => p.type === target.providerType);
+      if (provider?.cliId) void updateBackend(provider.cliId);
+    }, [open, view, backends]);
 
     async function checkBackends(force) {
       setCliBusy("check");

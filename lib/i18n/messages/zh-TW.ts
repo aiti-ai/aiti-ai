@@ -933,6 +933,8 @@ export const zhTWLocale: LocalePlugin = {
     "chat.backendPiBuiltIn": "Pi（內建）",
     "chat.backendNotInstalled": "{label} — 未安裝",
     "chat.filterBackends": "篩選後端…",
+    "chat.backendUpdateHint": "開啟管理面板升級",
+    "chat.backendUpdateAria": "升級到 {version}",
     "chat.backendManaged": "內建",
     "chat.backendMissing": "未安裝",
     "chat.manageAgents": "管理 agent…",
