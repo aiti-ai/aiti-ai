@@ -1974,9 +1974,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, []);
   // The manager's client is lazy: materialize it, then use the service it registers
   // (a plain click on the dropdown entry is an interaction moment).
-  const openAgentManager = useCallback(() => {
+  const openAgentManager = useCallback((opts?: { view?: string; providerType?: string; update?: boolean }) => {
     void ensureExtMaterialized("aiti-agent-manager")
-      .then(() => getExtClientService<(opts?: { view?: string }) => void>("aiti-agent-manager.open")?.({ view: "backends" }))
+      .then(() => getExtClientService<(options?: { view?: string; providerType?: string; update?: boolean }) => void>("aiti-agent-manager.open")?.(opts ?? { view: "backends" }))
       .catch(() => {});
   }, []);
   useScrollbarVisibility(scrollContainerRef, Boolean(session?.id) || !isEmptyNew);
@@ -3341,21 +3341,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     onOpen={checkBackendClis}
                     cliChecks={backendCliChecks}
                     note={backendRescanNote}
+                    onRescan={backendRescanable ? () => { void rescanBackends(); } : undefined}
+                    rescanning={backendsRescanning}
+                    onUpdateCli={(providerType) => openAgentManager({ view: "backends", providerType, update: true })}
                     actions={[
+                      { key: "manage-agents", label: t("chat.manageAgents"), onClick: () => openAgentManager({ view: "backends" }), primary: true },
                       ...backendExtraOptions.map((item) => ({
                         key: `ext:${item.id}`,
                         label: item.meta?.label ?? item.id,
                         onClick: () => item.meta?.onClick?.(),
                       })),
-                      { key: "manage-agents", label: t("chat.manageAgents"), onClick: openAgentManager },
-                      ...(backendRescanable
-                        ? [{
-                            key: "rescan",
-                            label: backendsRescanning ? t("chat.rescanningBackends") : t("chat.rescanBackends"),
-                            onClick: () => { void rescanBackends(); },
-                            disabled: backendsRescanning,
-                          }]
-                        : []),
                     ]}
                   />
                 </span>

@@ -2138,6 +2138,8 @@ export const ruLocale: LocalePlugin = {
     "chat.backendPiBuiltIn": "Pi (built-in)",
     "chat.backendNotInstalled": "{label} — not installed",
     "chat.filterBackends": "Filter backends…",
+    "chat.backendUpdateHint": "Open the manager to update",
+    "chat.backendUpdateAria": "Update to {version}",
     "chat.backendManaged": "built-in",
     "chat.backendMissing": "not installed",
     "chat.manageAgents": "Manage agents…",
