@@ -7,8 +7,8 @@
  * dialogs 插槽弹窗。数据源：core /api/sessions/[id]/context（公开 API，机制留核）。
  */
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { apiUrl, t } from "./host-shim";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { apiUrl, t, showToast } from "./host-shim";
 import {
   promptsToMarkdown,
   promptsToJson,
@@ -73,8 +73,6 @@ export function ExportPromptsDialog(props: Record<string, any>) {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(20);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ text: string; ok: boolean } | null>(null);
-  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const sessionId = s.sessionId ?? sessionIdFromSlot;
 
@@ -161,9 +159,7 @@ export function ExportPromptsDialog(props: Record<string, any>) {
   };
 
   const flash = (text: string, ok: boolean) => {
-    setStatus({ text, ok });
-    if (statusTimer.current) clearTimeout(statusTimer.current);
-    statusTimer.current = setTimeout(() => setStatus(null), 2500);
+    showToast(text, { tone: ok ? "success" : "error" });
   };
 
   const exportSelected = useCallback(() => {
@@ -247,7 +243,6 @@ export function ExportPromptsDialog(props: Record<string, any>) {
           </select>
           <span style={{ fontSize: 11, color: "var(--text-dim)" }}>{t("exportPrompts.selected", { count: String(selected.size) })}</span>
           <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
-            {status && <span style={{ fontSize: 11, color: status.ok ? "var(--ok, #4ade80)" : "var(--danger, #f87171)" }}>{status.text}</span>}
             <button type="button" style={smallBtn} onClick={() => setFormat(format === "md" ? "json" : "md")}>{format === "md" ? "MD" : "JSON"}</button>
             <button type="button" onClick={exportSelected} disabled={busy} style={{ ...smallBtn, color: "var(--text)", fontWeight: 600 }}>{busy ? t("exportPrompts.busy") : t("exportPrompts.button", { count: String(filtered.filter(({ oi }) => selected.has(oi)).length) })}</button>
           </span>
