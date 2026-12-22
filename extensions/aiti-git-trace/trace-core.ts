@@ -367,7 +367,8 @@ export async function planMerge({ repoRoot, sessionId, baseCommit, viewRoot, fil
         for (const rel of deletions) await run(["update-index", "--force-remove", "--", rel]);
         const tipTree = (await run(["write-tree"])).trim();
         const tip = (await run(["commit-tree", tipTree, "-p", base, "-m", "plan-sandbox declared tip"])).trim();
-        let mt = await runFail(["merge-tree", "--write-tree", "--messages", `--merge-base=${base}`, ours, tip]);
+        // zdiff3 markers need git >= 2.35; older git exits 129 -> retry plain.
+        let mt = await runFail(["-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", "--messages", `--merge-base=${base}`, ours, tip]);
         if (mt.code === 129) mt = await runFail(["merge-tree", "--write-tree", "--messages", ours, tip]);
         if (mt.code !== 0 && mt.code !== 1) return unavailable(`merge-tree failed: ${mt.stderr.slice(0, 200)}`);
         const lines = mt.stdout.split("\n");

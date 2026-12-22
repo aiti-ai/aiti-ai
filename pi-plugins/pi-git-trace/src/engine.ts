@@ -1067,7 +1067,9 @@ export class TraceEngine {
 					for (const rel of input.deletions) await rt.git.run(["update-index", "--force-remove", "--", rel], idxOpt);
 					const tipTree = (await rt.git.run(["write-tree"], idxOpt)).trim();
 					const tip = (await rt.git.run(["commit-tree", tipTree, "-p", base, "-m", "plan-sandbox declared tip"], idxOpt)).trim();
-					let mt = await rt.git.tryRun(["merge-tree", "--write-tree", "--messages", `--merge-base=${base}`, ours, tip]);
+					// zdiff3 markers (base section inline) need git >= 2.35; older git ignores
+					// the config via exit 129 -> retry plain (markers fall back to merge style).
+					let mt = await rt.git.tryRun(["-c", "merge.conflictStyle=zdiff3", "merge-tree", "--write-tree", "--messages", `--merge-base=${base}`, ours, tip]);
 					if (!mt.ok && mt.status === 129) mt = await rt.git.tryRun(["merge-tree", "--write-tree", "--messages", ours, tip]);
 					if (mt.status !== 0 && mt.status !== 1) return unavailable(`merge-tree failed: ${mt.stderr.slice(0, 200)}`);
 					const lines = mt.stdout.split("\n");
