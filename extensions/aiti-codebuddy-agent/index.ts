@@ -727,8 +727,17 @@ export default {
         handle.launchOverride = launchOverride;
         return handle;
       };
+      // CLI metadata: a PATH/direct install is the user's own; the npx fallback is ephemeral.
+      let cbcCliMeta: Record<string, unknown> | undefined;
+      try {
+        const cbc = resolveCli({ featurePath: featureCliPath(), pkgSpec: featurePkgSpec() });
+        cbcCliMeta = cbc.kind === "npx"
+          ? { program: cbc.cmd, managed: true }
+          : { program: cbc.cmd, release: { kind: "npm", package: "@tencent-ai/codebuddy-code" }, update: { kind: "npm-global", package: "@tencent-ai/codebuddy-code" } };
+      } catch { /* not installed: the provider's availability snapshot already says so */ }
       const lastKey = ctx.sessionProviders.register({
         type: "codebuddy",
+        ...(cbcCliMeta ? { cli: cbcCliMeta } : {}),
         label: "CodeBuddy Code (腾讯)",
         agentKey: "codebuddy",
         reapable: true, // CLI process spawned by pi-web (idle reap, E6)
