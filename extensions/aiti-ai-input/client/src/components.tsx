@@ -213,7 +213,7 @@ export function MarksBar() {
 }
 
 // 收藏联想宿主：sug 处理器由 initSuggest(ctx.apiUrl) 创建、entry 装配时传入
-export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug: { onInput: (e: Event) => void; onComposerPointerDown?: (ta: HTMLTextAreaElement) => void; onKeyDown: (e: KeyboardEvent) => void; sugClose: () => void; onHostValueWritten?: () => Promise<void>; onCommandsArrived?: () => void; SUG: { timer: any; ta: HTMLTextAreaElement | null; items: any[]; anchor: { ta: HTMLTextAreaElement; left: number; top: number; scrollTop: number } | null } }; menuOpen?: boolean; commandsCount?: number }) {
+export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug: { onInput: (e: Event) => void; onComposerPointerDown?: (ta: HTMLTextAreaElement) => void; onPaste?: (e: ClipboardEvent) => void; onKeyDown: (e: KeyboardEvent) => void; sugClose: () => void; onHostValueWritten?: () => Promise<void>; onCommandsArrived?: () => void; SUG: { timer: any; ta: HTMLTextAreaElement | null; items: any[]; anchor: { ta: HTMLTextAreaElement; left: number; top: number; scrollTop: number } | null } }; menuOpen?: boolean; commandsCount?: number }) {
   // The host menu (slash picker / command argument palette) owns the composer: drop the candidates.
   useEffect(() => {
     if (menuOpen) sug.sugClose();
@@ -243,6 +243,7 @@ export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug:
       if (isChatInput(e.target)) sug.onComposerPointerDown?.(e.target as HTMLTextAreaElement);
     };
     const onBlur = (e: Event) => { if (isChatInput(e.target)) setTimeout(sug.sugClose, 150); };
+    const onPaste = (e: Event) => { if (isChatInput(e.target)) sug.onPaste?.(e as ClipboardEvent); };
     // 候选面板/建议条 fixed 锚定 textarea：聊天区流式滚动不改输入框的屏幕位置 →
     // 候选词不消失（AI 一有新输出、聊天区一滚就 sugClose = 正在浏览的候选被误杀）；
     // 锚点真移动（软键盘弹起/布局变化）才关闭
@@ -254,6 +255,7 @@ export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug:
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("compositionend", onComposition, true);
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("paste", onPaste, true);
     document.addEventListener("blur", onBlur, true);
     document.addEventListener("scroll", onScroll, true);
     return () => {
@@ -261,6 +263,7 @@ export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug:
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("compositionend", onComposition, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("paste", onPaste, true);
       document.removeEventListener("blur", onBlur, true);
       document.removeEventListener("scroll", onScroll, true);
       if (sug.SUG.timer) clearTimeout(sug.SUG.timer);

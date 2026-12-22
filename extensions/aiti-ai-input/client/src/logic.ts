@@ -1479,6 +1479,9 @@ export function initSuggest(apiUrl: (p: string) => string) {
         const hint = document.createElement("span");
         hint.textContent = "Tab / Enter";
         hint.style.cssText = "font-family:var(--font-mono,ui-monospace,monospace)";
+        header.append(title);
+        const right = document.createElement("span");
+        right.style.cssText = "display:inline-flex;align-items:center;gap:8px;flex-shrink:0;";
         if (SUG.empty) {
           // In the empty-prompt list the header carries the on/off switch for the
           // same feature extman manages (persisted server-side).
@@ -1488,10 +1491,20 @@ export function initSuggest(apiUrl: (p: string) => string) {
           opt.title = t("qp.toggleTitle");
           opt.style.cssText = "border:1px solid var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:999px;padding:1px 8px;font-size:11px;line-height:1.6;cursor:pointer;font-family:inherit;white-space:nowrap;";
           opt.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); setQuickPromptsEnabled(!AC.feats.quickPrompts); };
-          header.append(title, opt, hint);
-        } else {
-          header.append(title, hint);
+          right.append(opt);
         }
+        right.append(hint);
+        if (SUG.empty) {
+          const x = document.createElement("button");
+          x.type = "button";
+          x.textContent = "✕";
+          x.title = t("qp.close");
+          x.setAttribute("aria-label", t("qp.close"));
+          x.style.cssText = "border:none;background:transparent;color:inherit;cursor:pointer;font-size:12px;line-height:1;padding:2px 4px;font-family:inherit;";
+          x.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); sugClose(); };
+          right.append(x);
+        }
+        header.append(right);
         pop.appendChild(header);
       }
       let lastGroup = null;
@@ -1668,7 +1681,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
    * The welcome page (no session yet) lists only the app entry.
    */
   async function sugTriggerEmpty(ta) {
-    if (!AC.feats.quickPrompts) { sugClose(); return; }
+    if (!AC.feats.quickPrompts || composerHasAttachedImages()) { sugClose(); return; }
     const hasSession = Boolean(AC.extra && AC.extra.sessionId);
     SUG.q = ""; SUG.ta = ta; SUG.anchorStart = 0; SUG.anchorCaret = 0;
     SUG.idx = -1; SUG.moved = false; SUG.empty = true;
@@ -1725,6 +1738,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
       const ta = document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement | null;
       if (!ta || document.activeElement !== ta) return;
       if (SUG.empty) return;
+      if (composerHasAttachedImages()) return; // an attached image counts as input
       if (!emptySuggestVisible(ta.value, false, AC.feats.quickPrompts)) return;
       void sugTriggerEmpty(ta);
     }, delay);
@@ -2123,10 +2137,32 @@ export function initSuggest(apiUrl: (p: string) => string) {
   function onComposerPointerDown(ta) {
     if (!isChatInput(ta)) return;
     if (AC.extra && AC.extra.menuOpen) return;
-    if (SUG.empty) return; // already showing
+    if (SUG.empty || composerHasAttachedImages()) return; // already showing / image attached
     scheduleEmptyShow(SUG_EMPTY_FOCUS_DELAY);
   }
-  return { onInput: sugOnInput, onComposerPointerDown, onKeyDown: sugOnKey, sugClose, onHostValueWritten, onCommandsArrived, SUG };
+  /** Clipboard payload carries an image file (paste of a screenshot / copied image). */
+  function clipboardHasImage(e) {
+    const dt = e && e.clipboardData;
+    if (!dt) return false;
+    const files = dt.files ? (Array.from(dt.files) as Array<{ type?: string }>) : [];
+    if (files.some((f) => f && /^image\//.test(String(f.type || "")))) return true;
+    const items = dt.items ? (Array.from(dt.items) as Array<{ kind?: string; type?: string }>) : [];
+    return items.some((it) => it && it.kind === "file" && /^image\//.test(String(it.type || "")));
+  }
+  /** The host renders one marker per attached composer image (context-menu surface);
+   *  read-only probe, so an image counts as input for the empty prompt list. A
+   *  different host without the marker simply reads as "no images". */
+  function composerHasAttachedImages() {
+    try { return Boolean(document.querySelector('[data-ctx-surface="composer-image"]')); } catch (e) { return false; }
+  }
+  function onPaste(e) {
+    if (!isChatInput(e.target)) return;
+    if (!clipboardHasImage(e)) return;
+    // A pasted image is input too: close the empty prompt list now, and the
+    // attachment probe keeps it closed while the image stays in the composer.
+    sugClose();
+  }
+  return { onInput: sugOnInput, onComposerPointerDown, onPaste, onKeyDown: sugOnKey, sugClose, onHostValueWritten, onCommandsArrived, SUG };
 }
 
 export {
