@@ -713,6 +713,12 @@ function acEnforceMinChars() {
 async function acFeatures(force) { return AC.feats; }
 
 function acActiveTa() {
+  // Multi-surface composers (the session draft pad renders its own textarea with the
+  // same data-chat-input marker): the focused box wins over the main composer's ref.
+  try {
+    const active = document.activeElement;
+    if (active && active.tagName === "TEXTAREA" && active.hasAttribute && active.hasAttribute("data-chat-input")) return active;
+  } catch (e) {}
   try {
     const refTa = AC.extra && AC.extra.textareaRef && AC.extra.textareaRef.current;
     if (refTa && refTa.tagName === "TEXTAREA") return refTa;
@@ -1040,8 +1046,12 @@ function acWriteTaValueSync(ta, text) {
 }
 
 export function acSetTaValue(ta, text) {  // 导出：ASR 语音上屏（entry l2Commit）复用——直写 ta.value 会同步 React tracker 吞 onChange，必须走这里
-  // 优先 core 受控写入（ChatInput extra.setInputValue）；缺省回退原生 setter + input 事件
-  if (AC.extra && typeof AC.extra.setInputValue === "function") {
+  // Prefer the core's controlled write (ChatInput extra.setInputValue); otherwise fall
+  // back to the native setter + input event. Only the main composer is behind that
+  // callback: another surface's textarea (draft pad) must take the native setter path
+  // or its text would land in the main box.
+  const mainTa = AC.extra && AC.extra.textareaRef && AC.extra.textareaRef.current;
+  if (ta === mainTa && AC.extra && typeof AC.extra.setInputValue === "function") {
     AC.pendingValue = text;
     acResetPending(); // rAF 后清（配合 setState 渲染完成）
     // 先同步落 DOM 再走受控 setState：setInputValue 的 React 提交是异步的，只排队 rAF 定位光标

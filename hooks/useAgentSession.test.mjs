@@ -176,8 +176,10 @@ test("fresh sessions use the preference while persisted and live sessions restor
 
   assert.match(
     preferenceSource,
-    /const existingSessionId = session\?\.id;[\s\S]*?useLayoutEffect\(\(\) => \{\s*if \(!existingSessionId && \(!isNew \|\| sessionIdRef\.current\)\) return;\s*setToolPresetState\(getPreferredToolPreset\(\)\)/,
+    /const existingSessionId = session\?\.id;[\s\S]*?useLayoutEffect\(\(\) => \{\s*if \(!existingSessionId && \(!isNew \|\| sessionIdRef\.current\)\) return;[\s\S]*?setToolPresetState\(getPreferredToolPreset\(\)\)/,
   );
+  // A draft-pad handoff carries the tool preset once; later fresh composers use the preference.
+  assert.match(preferenceSource, /const carried = initialToolPresetRef\.current;/);
   // Opening/restoring a session no longer auto-fetches get_tools (2026-09-15 laziness:
   // viewing alone must not spin up the runtime); the tool list is fetched via
   // loadSystemInfo when the user opens the system/tools panel.
@@ -200,8 +202,9 @@ test("a fresh composer starts from carried model picks and reports its own", () 
   assert.match(modelsSource, /const newSessionModelOverrideRef = useRef<SelectedModel \| null>\(initialChoices\?\.model \?\? null\);/);
   assert.match(modelsSource, /const thinkingLevelOverrideRef = useRef<ConcreteThinkingLevel \| null>\(initialChoices\?\.thinkingLevel \?\? null\);/);
   assert.match(modelsSource, /useEffect\(\(\) => \{\s*if \(isNew\) onNewSessionChoicesChange\?\.\(\{ model: newSessionModel, thinkingLevel: newSessionThinkingLevel \}\);\s*\}, \[isNew, newSessionModel, newSessionThinkingLevel, onNewSessionChoicesChange\]\);/);
-  assert.match(chatWindowSource, /newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd,/);
-  // The tool preset needs no carrying: every fresh composer starts from the stored pick.
+  assert.match(chatWindowSource, /newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialToolPreset: initialNewSessionToolPreset, onAgentEnd: wrappedOnAgentEnd,/);
+  // The tool preset is carried once too, then falls back to the stored pick.
+  assert.match(source, /const carried = initialToolPresetRef\.current;/);
   assert.match(source, /setToolPresetState\(getPreferredToolPreset\(\)\)/);
 });
 

@@ -449,6 +449,8 @@ export interface UseAgentSessionOptions {
   deferInitialScroll?: boolean;
   /** A fresh composer's model and reasoning picks to start with: the composer it replaces had them. */
   initialNewSessionChoices?: NewSessionChoices | null;
+  /** A fresh composer's tool preset to start with (draft-pad handoff); consumed once. */
+  initialToolPreset?: ToolPreset | null;
   /** A fresh composer reports its own model and reasoning picks, on mount and as they change. */
   onNewSessionChoicesChange?: (choices: NewSessionChoices) => void;
   /** The page's translator, for the notices the hook writes itself. */
@@ -642,6 +644,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // New-session backend (providerType): mirrored in a ref so the ensureNewSession callback stays stable.
   const newSessionBackendRef = useRef<string | null | undefined>(opts.newSessionBackend);
   newSessionBackendRef.current = opts.newSessionBackend;
+  // Carried once by a handoff: the first fresh-session layout effect takes it, later ones
+  // fall back to the stored preference.
+  const initialToolPresetRef = useRef<ToolPreset | null>(opts.initialToolPreset ?? null);
   // Mirrored like the backend itself: ensureNewSession's identity must stay stable.
   const newSessionDetachRef = useRef<boolean | undefined>(opts.newSessionDetach);
   newSessionDetachRef.current = opts.newSessionDetach;
@@ -1259,6 +1264,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   useLayoutEffect(() => {
     if (!existingSessionId && (!isNew || sessionIdRef.current)) return;
+    const carried = initialToolPresetRef.current;
+    if (carried) {
+      initialToolPresetRef.current = null;
+      setToolPresetState(carried);
+      return;
+    }
     setToolPresetState(getPreferredToolPreset());
   }, [existingSessionId, isNew, setToolPresetState]);
 

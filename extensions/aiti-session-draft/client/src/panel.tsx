@@ -22,7 +22,9 @@ import { DraftPad } from "./draft-pad";
 import { setMinimized, useMinimized } from "./ui-store";
 import type { DraftSnapshot } from "./types";
 
-export const PAD_KEY = "aiti-session-draft";
+// Present key = the composite id of our dock items ("<extId>:<itemId>"): AppShell maps
+// docked:right-panel states to rightFileDock tabs by that composite id.
+export const PAD_KEY = "aiti-session-draft:draft-pad";
 const ZONES = [sidebarZoneOf(PAD_KEY), "right-panel"] as const;
 
 const headerStyle: CSSProperties = {
@@ -190,10 +192,12 @@ export function DraftPadDialogs() {
   // Never creates an empty draft. Event-driven: one read per cwd, no polling.
   useEffect(() => {
     const tried = new Set<string>();
-    const attempt = (cwd: string | null | undefined) => {
-      if (!cwd || tried.has(cwd)) return;
-      tried.add(cwd);
-      hostDraft()?.openAt(cwd);
+    const attempt = (cwd: string | null | undefined): boolean => {
+      if (!cwd) return false;
+      if (tried.has(cwd)) return true;
+      const ok = hostDraft()?.openAt(cwd) ?? false;
+      if (ok) tried.add(cwd);
+      return ok;
     };
     let last: string | null = null;
     try { last = localStorage.getItem(LAST_CWD_KEY); } catch { /* storage disabled */ }
@@ -202,7 +206,16 @@ export function DraftPadDialogs() {
     const off = sessionSvc?.subscribe?.((state) => {
       if (state?.phase === "active") attempt(state.session?.cwd);
     });
-    return () => off?.();
+    // The draft keeper can register after this extension mounts: the first user
+    // interaction is the event-driven retry point (no polling).
+    const retry = () => { attempt(last); };
+    document.addEventListener("focusin", retry, true);
+    document.addEventListener("pointerdown", retry, true);
+    return () => {
+      off?.();
+      document.removeEventListener("focusin", retry, true);
+      document.removeEventListener("pointerdown", retry, true);
+    };
   }, []);
 
   // A new draft (null → snapshot) surfaces the pad unless the user minimized it.

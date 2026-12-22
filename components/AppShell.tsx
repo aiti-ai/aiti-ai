@@ -196,7 +196,7 @@ import { runComposerGate, runComposerSubmit } from "@/lib/composer/bus";
 import { applyChatHooksToText } from "@/lib/composer/chat-hooks";
 import { buildNewSessionRequest } from "@/lib/new-session-request";
 import { runNewSessionPreparers, type NewSessionPreparer } from "@/hooks/new-session-preparers";
-import { isToolPreset } from "@/lib/tool-presets";
+import { isToolPreset, type ToolPreset } from "@/lib/tool-presets";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { buildAtMentionsText, buildAtMentionText, buildFileLineMentionText } from "@/lib/file-fuzzy";
@@ -455,10 +455,19 @@ function apiHasDraft(key: string): boolean {
 
 /** Park a fresh composer's draft and publish it to the draft pad (one entry point for
  *  the four parking sites; the pad's snapshot is derived from the slot, never copied). */
-function parkNewSessionDraft(previousKey: string | null, cwd: string, choices?: NewSessionDraftChoices | null): void {
+function parkNewSessionDraft(
+  previousKey: string | null,
+  cwd: string,
+  choices?: NewSessionDraftChoices | null,
+  options?: { backend?: string | null; toolPreset?: string | null },
+): void {
   if (!previousKey) return;
   apiRekeyDraft(previousKey, parkedNewSessionDraftKey(cwd));
-  publishParkedNewSessionDraft(cwd, { choices: choices ?? null });
+  publishParkedNewSessionDraft(cwd, {
+    choices: choices ?? null,
+    backend: options?.backend ?? null,
+    toolPreset: options?.toolPreset ?? null,
+  });
 }
 
 /** Bring the parked draft of `cwd` back into a fresh composer and hide the pad. */
@@ -684,6 +693,16 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleNewSessionChoicesChange = useCallback((choices: NewSessionChoices) => {
     newSessionChoicesRef.current = choices;
     setCarriedNewSessionChoices(null);
+  }, []);
+  // Backend / tool preset of the fresh composer, mirrored for the parked-draft snapshot
+  // and carried back by a draft-pad handoff (same once-only pattern as the model picks).
+  const [carriedNewSessionBackend, setCarriedNewSessionBackend] = useState<string | null>(null);
+  const [carriedNewSessionToolPreset, setCarriedNewSessionToolPreset] = useState<ToolPreset | null>(null);
+  const newSessionOptionsRef = useRef<{ backend: string | null; toolPreset: ToolPreset }>({ backend: null, toolPreset: "configured" });
+  const handleNewSessionOptionsChange = useCallback((options: { backend: string | null; toolPreset: ToolPreset }) => {
+    newSessionOptionsRef.current = options;
+    setCarriedNewSessionBackend(null);
+    setCarriedNewSessionToolPreset(null);
   }, []);
   // Fresh-prompt pipeline (the draft pad's background send): the same preparer list and
   // chat hooks the ChatWindow collects, so the background request matches a normal one.
@@ -2011,7 +2030,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // remembered session belongs to another worktree of this project
       // (upstream #1107; via the keeper's rekey).
       const activeDraftKey = activeNewSessionDraftKeyRef.current;
-      parkNewSessionDraft(activeDraftKey, cwd, newSessionChoicesRef.current);
+      parkNewSessionDraft(activeDraftKey, cwd, newSessionChoicesRef.current, newSessionOptionsRef.current);
       activeNewSessionDraftKeyRef.current = null;
       sessionSourceRef.current = "restore";
       // Selecting the session must remount the chat with the session
@@ -2111,7 +2130,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // one parked for the workspace we are entering (upstream #1107; via the
     // keeper's rekey so the on-disk flush/restore cycle stays single-owner).
     const previousDraftKey = activeNewSessionDraftKeyRef.current;
-    if (currentFreshCwd) parkNewSessionDraft(previousDraftKey, currentFreshCwd, newSessionChoicesRef.current);
+    if (currentFreshCwd) parkNewSessionDraft(previousDraftKey, currentFreshCwd, newSessionChoicesRef.current, newSessionOptionsRef.current);
     const draftId = typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : fallbackRandomId();
@@ -2214,7 +2233,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // by "New" there later) — upstream #1107 semantics, via the keeper's rekey.
     const activeDraftKey = activeNewSessionDraftKeyRef.current;
     const activeDraftCwd = newSessionCwd ?? (selectedSession === null ? activeCwd : null);
-    if (activeDraftCwd) parkNewSessionDraft(activeDraftKey, activeDraftCwd, newSessionChoicesRef.current);
+    if (activeDraftCwd) parkNewSessionDraft(activeDraftKey, activeDraftCwd, newSessionChoicesRef.current, newSessionOptionsRef.current);
     activeNewSessionDraftKeyRef.current = null;
     // Adopt an explicitly selected session before the sidebar reports its cwd.
     const projectKey = workspaceKeyOf(session);
@@ -2343,7 +2362,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       else apiRekeyDraft(activeDraftKey, draftKey);
       setCarriedNewSessionChoices(newSessionChoicesRef.current);
     } else if (activeDraftKey && activeDraftCwd && activeDraftCwd !== cwd) {
-      parkNewSessionDraft(activeDraftKey, activeDraftCwd, newSessionChoicesRef.current);
+      parkNewSessionDraft(activeDraftKey, activeDraftCwd, newSessionChoicesRef.current, newSessionOptionsRef.current);
     }
     // Adopt the target project before the sidebar reports its cwd, as an
     // explicit session pick does. Without a key (Ctrl+Alt+N) the current cwd
@@ -3896,6 +3915,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   //    fresh-composer draft as one object (text/images/choices), editable from another
   //    surface while the user reads an old session. Slot I/O stays in lib/new-session-draft;
   //    this only supplies the page-level actions.
+  const carryDraftOptions = (draft: NonNullable<ReturnType<typeof getNewSessionDraft>>) => {
+    setCarriedNewSessionChoices(draft.choices as NewSessionChoices | null);
+    setCarriedNewSessionBackend(draft.backend);
+    setCarriedNewSessionToolPreset(isToolPreset(draft.toolPreset) ? draft.toolPreset : null);
+  };
   const newSessionDraftSvcRef = useRef<{
     openFullPage: () => void;
     sendAndSwitch: () => void;
@@ -3909,6 +3933,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   newSessionDraftSvcRef.current.openFullPage = () => {
     const draft = getNewSessionDraft();
     if (!draft) return;
+    carryDraftOptions(draft);
     handleNewSession(tempNewSessionId(), draft.cwd);
   };
   // "Create & switch": run the composer's pre-send chain here (the fresh page's auto-submit
@@ -3926,6 +3951,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const finalText = applyChatHooksToText(chatHooksRef.current, submitted);
       if (!finalText.trim() && draft.images.length === 0) return;
       writeNewSessionDraft({ text: finalText, images: draft.images });
+      carryDraftOptions(draft);
       setPendingNewSessionPrompt({ text: finalText, ...(draft.images.length ? { images: draft.images } : {}) });
       handleNewSession(tempNewSessionId(), draft.cwd);
     })();
@@ -3987,6 +4013,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       setNewSessionDraftDelegates({ openFullPage: undefined, sendAndSwitch: undefined, sendInBackground: undefined });
     };
   }, []);
+  // Refresh recovery: the host snapshot is in memory only. The first time a session
+  // becomes the open one, republish its parked draft (the draft keeper is registered by
+  // then), so the pad comes back without any interaction. Later switches are covered by
+  // the park event itself.
+  const hydratedParkedDraftRef = useRef(false);
+  useEffect(() => {
+    if (hydratedParkedDraftRef.current) return;
+    const cwd = selectedSession?.cwd;
+    if (!cwd) return;
+    hydratedParkedDraftRef.current = true;
+    if (!getNewSessionDraft()) publishParkedNewSessionDraft(cwd);
+  }, [selectedSession?.cwd]);
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? targetNewSessionCwd;
 
@@ -6859,6 +6897,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               newSessionDraftKey={newSessionDraftKey}
               initialNewSessionChoices={selectedSession === null ? carriedNewSessionChoices : null}
               onNewSessionChoicesChange={handleNewSessionChoicesChange}
+              initialNewSessionBackend={selectedSession === null ? carriedNewSessionBackend : null}
+              initialNewSessionToolPreset={selectedSession === null ? carriedNewSessionToolPreset : null}
+              onNewSessionOptionsChange={handleNewSessionOptionsChange}
               onAgentEnd={handleAgentEnd}
               onSessionEnded={handleSessionEnded}
               onToolEnd={handleToolEnd}

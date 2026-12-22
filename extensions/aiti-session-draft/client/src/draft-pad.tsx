@@ -105,6 +105,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
 
   return (
     <div
+      data-composer-surface="aiti-session-draft"
       onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}
