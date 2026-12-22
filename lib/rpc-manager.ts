@@ -23,8 +23,10 @@ import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } f
 import {
   createProjectCommandBashExtension,
   createProjectCommandPowerShellExtension,
+  createProjectCommandShellExtensions,
   preferUserBashExtension,
   preferUserPowerShellExtension,
+  preferUserProjectCommandExtensions,
 } from "./project-command-env.ts";
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { sessionCommandEnvironment } from "./session-display.ts";
@@ -1203,6 +1205,13 @@ async function startReservedRpcSession(
       skills: subagentResources.skills,
       exactSystemPrompt: subagentExactPrompt,
     }) : undefined;
+    const subagentProjectCommandExtensions = subagentResources && !chatOnly
+      ? createProjectCommandShellExtensions({
+          cwd: sessionCwd,
+          settings: settingsManager,
+          tools: subagentResources.tools,
+        })
+      : [];
     const subagentExtensionFactories = [
       // A shared runtime has the provider already, from the parent's own load.
       ...(parentModelRuntime ? [] : [llamaCppExtension]),
@@ -1211,7 +1220,16 @@ async function startReservedRpcSession(
         ? [...subagentMcp.extensions, createSubagentMcpPolicyExtension(() => subagentResources)]
         : []),
       ...(skillsBinding?.loaderOptions.extensionFactories ?? []),
+      ...subagentProjectCommandExtensions,
     ];
+    const subagentBaseLoaderOptions = subagentResources
+      ? subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager))
+      : undefined;
+    const subagentExtensionsOverride = subagentBaseLoaderOptions && subagentProjectCommandExtensions.length > 0
+      ? (base: Parameters<typeof preferUserProjectCommandExtensions>[0]) => preferUserProjectCommandExtensions(
+          subagentBaseLoaderOptions.extensionsOverride ? subagentBaseLoaderOptions.extensionsOverride(base) : base,
+        )
+      : subagentBaseLoaderOptions?.extensionsOverride;
     const eventBus = createEventBus();
     const webPlugins = new WebPluginHost(eventBus);
     // Before any wrapper exists: an extension's footer reads the git branch as it is created.
@@ -1226,7 +1244,8 @@ async function startReservedRpcSession(
         eventBus,
         ...(subagentResources
         ? {
-            ...subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager)),
+            ...subagentBaseLoaderOptions,
+            ...(subagentExtensionsOverride ? { extensionsOverride: subagentExtensionsOverride } : {}),
             ...skillsBinding!.loaderOptions,
             extensionFactories: subagentExtensionFactories,
             ...subagentPromptLoaderOptions({

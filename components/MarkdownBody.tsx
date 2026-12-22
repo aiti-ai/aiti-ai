@@ -14,19 +14,26 @@ import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, jumpToMarkdownFragment, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { useMathMarkdownPlugins } from "@/lib/use-math-plugins";
 import { isPlantUmlLang } from "@/lib/plantuml.ts";
+import { parseUnifiedPatch } from "@/lib/patch.ts";
 import { useI18n } from "@/hooks/useI18n";
 import { fileChipMenuItems } from "@/lib/context-menu-items";
 import { useContextMenu, useContextMenuTrigger } from "./ContextMenu.tsx";
 import { copyText } from "@/lib/clipboard";
 import { ImagePreview } from "./ImagePreview.tsx";
-import { MermaidBlock, CodeBlock } from "./MermaidBlock.tsx";
+import { MermaidBlock, CodeBlock, PreviewFrame } from "./MermaidBlock.tsx";
 import { SvgBlock } from "./SvgBlock.tsx";
 import { PlantUmlBlock } from "./PlantUmlBlock.tsx";
+import { SplitPatchView } from "./MessageView.tsx";
 import { useParagraphClickHandlers } from "./ExtSlots.tsx";
 
 // Minimum interval between two full Markdown parses while streaming: text deltas within
 // 200ms are not re-parsed (about 5 times/s).
 const STREAM_PARSE_INTERVAL_MS = 200;
+
+/** True when the fence really holds a unified patch, not prose tagged as diff. */
+function isUnifiedPatch(text: string): boolean {
+  return parseUnifiedPatch(text) !== null;
+}
 
 const MarkdownLinkContext = createContext(false);
 
@@ -52,6 +59,33 @@ interface MarkdownBodyProps {
 /** Click candidates among semantic blocks (core only provides the render shell; which tags are clickable is declared via extension handler.tags) */
 const CLICKABLE_TAGS = ["p", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"] as const;
 type ClickableTag = (typeof CLICKABLE_TAGS)[number];
+
+/**
+ * A diff fence drawn as a patch, in a code block's frame: its language and a
+ * Copy button for the fence's text, which the columns cannot be selected as.
+ */
+function PatchFence({ lang, code }: { lang: string; code: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    copyText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }, () => {});
+  };
+  return (
+    <PreviewFrame
+      lang={lang}
+      actions={(
+        <button type="button" onClick={copy} className="markdown-code-action">
+          {copied ? t("i18n.copied") : t("i18n.copy")}
+        </button>
+      )}
+    >
+      <SplitPatchView text={code} noToolHeader />
+    </PreviewFrame>
+  );
+}
 
 /**
  * A display formula with a Copy button for its LaTeX, as code fences have
@@ -223,6 +257,11 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
         }
         if (isPlantUmlLang(lang)) {
           return <PlantUmlBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={diagramStreaming} />;
+        }
+        // A unified patch in a reply gets the view an applied edit gets (upstream #2173), adapted
+        // to the fork's inline fence renderer: a fence that may still grow keeps its source.
+        if ((lang === "diff" || lang === "patch") && !diagramStreaming && isUnifiedPatch(raw.replace(/\n$/, ""))) {
+          return <PatchFence lang={lang} code={raw.replace(/\n$/, "")} />;
         }
         return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={isStreaming} messageRole={messageRole} cwd={cwd} sessionId={sessionId} messageId={messageId} />;      }
       return (

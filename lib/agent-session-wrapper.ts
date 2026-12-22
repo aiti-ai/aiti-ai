@@ -344,6 +344,7 @@ const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "extension_ui_response",
   "extension_ui_input",
   "extension_ui_resize",
+  "extension_footer_resize",
   "custom_ui_result",
   "custom_ui_message",
 ]);
@@ -3813,6 +3814,11 @@ export class AgentSessionWrapper {
 
       case "extension_ui_resize": {
         this.ui.resizeCustomUi(command.id, command.columns);
+        return null;
+      }
+
+      case "extension_footer_resize": {
+        this.ui.resizeExtensionFooter(command.columns);
         return null;
       }
 

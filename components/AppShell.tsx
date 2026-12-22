@@ -18,6 +18,7 @@ import { PiWebTitle } from "./PiWebTitle.tsx";
 import { ChatWindow, type CompactControls } from "./ChatWindow.tsx";
 import { sessionRowTitle } from "./SessionTree.tsx";
 import { contextUrgency, CTX_BREATHE_CSS } from "@/lib/context-urgency";
+import { showsProjectPlaceholder } from "@/lib/model-onboarding";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { TabBar, DockPosIcon, filePosMenuItems, type Tab } from "./TabBar.tsx";
@@ -190,7 +191,9 @@ import {
   shouldShowBrowserNotification,
   showBrowserNotification,
 } from "@/lib/browser-notifications";
-import { setupPushSubscription } from "@/lib/push-client";
+import { removePushSubscription, setupPushSubscription } from "@/lib/push-client";
+import { notificationAllowed, type NotificationKind } from "@/lib/notification-preferences";
+import { getNotificationPreferences, useNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { startPageVisibilityTracking } from "@/lib/page-debug";
 import type { DebugClientSession } from "@/lib/debug-types";
 import { runOutcomeNotifies, truncateRunError } from "@/lib/run-outcome";
@@ -546,12 +549,23 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
 
   // Once the user has granted notification permission, register a Web Push
   // subscription so the server can notify backgrounded PWAs (notably iOS,
-  // which suspends page JS and never receives the SSE completion event).
+  // which suspends page JS and never receives the SSE completion event). The
+  // notification switches (Settings › General, any tab) re-send it with the
+  // kinds they want, and the master switch off removes it (#2165).
+  const notificationPreferences = useNotificationPreferences();
   useEffect(() => {
     if (typeof window === "undefined" || !("Notification" in window)) return;
+    // The stored switches, not the render's: after server rendering the first
+    // render has all of them on, and a page with the master off must not
+    // subscribe for that moment.
+    const preferences = getNotificationPreferences();
+    if (!preferences.enabled) {
+      void removePushSubscription();
+      return;
+    }
     if (Notification.permission !== "granted") return;
-    void setupPushSubscription(locale);
-  }, [locale]);
+    void setupPushSubscription(locale, preferences);
+  }, [locale, notificationPreferences]);
   // Audio ownership lives here (not in ChatWindow) so the completion tone can
   // also fire for tasks finishing in a non-active workspace whose ChatWindow
   // is not mounted. ChatWindow receives the audio callbacks as props.
@@ -1694,8 +1708,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }
   }, [activeFileTabId, fileTabs, rememberSideTabs, rightPanelOpen]);
 
-  // Same @mention format as the chat input's @ autocomplete, so the agent's
-  // read tool resolves it the same way (it strips the @ prefix).
+  // Same path format as the chat input's @ autocomplete.
   const handleAtMention = useCallback((relativePath: string, isDir: boolean) => {
     chatInputRef.current?.insertText(buildAtMentionText(relativePath, isDir));
     if (isMobile) { setRightPanelOpen(false); setSidebarOpen(false); }
@@ -2631,17 +2644,21 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   }, [activeCwd, activeFileTabId, invalidateWorkspaceRestore, router, hydrateSelectedSession]);
 
   const deliverSessionNotification = useCallback(({
+    kind,
     targetSession,
     title,
     body,
     tag,
   }: {
+    kind: NotificationKind;
     targetSession: SessionInfo | null;
     title: string;
     body: string;
     tag?: string;
   }) => {
     if (!("Notification" in window)) return;
+    // Switched off: no notification, and no permission prompt for one.
+    if (!notificationAllowed(notificationPreferences, kind)) return;
 
     const fire = () => {
       const sessionUrl = targetSession ? withBasePath(`/?session=${encodeURIComponent(targetSession.id)}`) : withBasePath("/");
@@ -2659,16 +2676,16 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
 
     if (Notification.permission === "granted") {
       fire();
-      void setupPushSubscription(locale);
+      void setupPushSubscription(locale, notificationPreferences);
     } else if (Notification.permission === "default") {
       void Notification.requestPermission().then((p) => {
         if (p === "granted") {
           fire();
-          void setupPushSubscription(locale);
+          void setupPushSubscription(locale, notificationPreferences);
         }
       });
     }
-  }, [handleSelectSession, locale]);
+  }, [handleSelectSession, locale, notificationPreferences]);
 
   const handleAgentEnd = useCallback((end: AgentEndInfo) => {
     setRefreshKey((k) => k + 1);
@@ -2691,6 +2708,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // in which project" and its result.
     const projectLabel = notificationProjectLabel(targetSession);
     const deliverCompleted = () => deliverSessionNotification({
+      kind: "turnComplete",
       targetSession,
       title: notificationSessionTitle(targetSession, translate("i18n.sessionComplete")),
       body: projectLabel
@@ -2718,6 +2736,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         if (lastRun?.status === "failed") {
           const error = truncateRunError(lastRun.error, 120);
           deliverSessionNotification({
+            kind: "turnComplete",
             targetSession,
             title: notificationSessionTitle(targetSession, translate("i18n.sessionFailed")),
             body: projectLabel
@@ -2760,6 +2779,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (!claimExtensionAttentionNotification(request, notifiedAttentionRequestIdsRef.current)) return;
 
     deliverSessionNotification({
+      kind: "needsInput",
       targetSession: selectedSession,
       title: translate("i18n.attentionNeeded"),
       body: request.method === "custom"
@@ -3864,8 +3884,20 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       return true;
     };
   }, [projectTrustCwd]);
-  // While restoring initial session from URL, don't show the placeholder
-  const showPlaceholder = initialSessionRestored && !showChat;
+  const hasRecentProjects = useMemo(
+    () => sessionCatalog.some((session) => Boolean(session.projectRoot ?? session.cwd)),
+    [sessionCatalog],
+  );
+  // While restoring initial session or waiting for the first session list to pick a project,
+  // hold off on the no-project onboarding cards so returning users do not see them flash.
+  const showPlaceholder = showsProjectPlaceholder({
+    initialSessionRestored,
+    showChat,
+    catalogLoaded,
+    activeCwd,
+    requestedCwd: initialNavigation.requestedCwd,
+    hasRecentProjects,
+  });
 
   // The Debug button shows with a chat only: without one, its panel would have nothing to close it.
   useEffect(() => {

@@ -7,7 +7,7 @@ const { forgetRequestedCursor, loadOlderHistoryPage, onHistorySentinel } = await
 // Mounts the observer effect with the given history state; `reachTop()` is the
 // sentinel coming into view, `render(cursor)` the next cursor rendering.
 function mount({ hasEarlierMessages, landed = true }) {
-  const calls = { visibleCount: 50, loads: [], armed: 0 };
+  const calls = { visibleCount: 50, loads: [], armed: 0, anchors: 0 };
   const context = {
     scrollContainerRef: { current: { scrollHeight: 4000, scrollTop: 0 } },
     loadingOlderRef: { current: false }, requestedCursorRef: { current: null },
@@ -27,6 +27,7 @@ function mount({ hasEarlierMessages, landed = true }) {
     const { historyCursor } = context;
     observed = (entries) => onHistorySentinel(entries, {
       loadingOlderRef: context.loadingOlderRef,
+      captureScrollAnchor: () => { calls.anchors += 1; },
       requestedCursorRef: context.requestedCursorRef,
       hasEarlierMessages: context.hasEarlierMessages,
       historyCursor,
@@ -62,13 +63,14 @@ const cursors = (calls) => calls.loads.map((args) => args[2]);
 
 test("with every message loaded, reaching the top widens the window over rows still hidden", async () => {
   assert.deepEqual(await reachTop({ hasEarlierMessages: false }), {
-    visibleCount: 100, loads: [], armed: 1, anchor: { entryId: "e1000", offset: 24 },
+    visibleCount: 100, loads: [], armed: 1, anchors: 0, anchor: { entryId: "e1000", offset: 24 },
   });
 });
 
 test("with older history on the server, reaching the top fetches the previous page", async () => {
-  const { visibleCount, loads } = await reachTop({ hasEarlierMessages: true });
+  const { visibleCount, loads, armed } = await reachTop({ hasEarlierMessages: true });
   assert.equal(visibleCount, 50);
+  assert.equal(armed, 1);
   assert.deepEqual(loads.map((args) => [...args]), [["a", "leaf", "older", undefined]]);
 });
 
@@ -77,6 +79,7 @@ test("a report before the next cursor renders does not fetch the landed page aga
   await chat.reachTop();
   await chat.reachTop();
   assert.deepEqual(cursors(chat.calls), ["older"]);
+  assert.equal(chat.calls.armed, 1);
   chat.render("oldest");
   await chat.reachTop();
   assert.deepEqual(cursors(chat.calls), ["older", "oldest"]);

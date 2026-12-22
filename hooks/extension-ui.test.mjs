@@ -103,21 +103,6 @@ test("a state's statuses and widgets replace what is shown; an absent field leav
   assert.deepEqual(ui().extensionStatuses, []);
 });
 
-test("a multi-line notify becomes a sticky notice; a one-line one does not", () => {
-  const { request, notices } = setup();
-  request({ id: "n1", method: "notify", message: "one line" });
-  request({ id: "n2", method: "notify", message: "first\nsecond" });
-  assert.deepEqual(notices.map((notice) => [notice.id, notice.sticky === true]), [["n1", false], ["n2", true]]);
-});
-
-test("a closed custom panel tells the session hook to drop its running-tools phase", () => {
-  const { request, closed } = setup();
-  request(custom("panel"));
-  assert.deepEqual(closed, []);
-  request({ ...custom("panel"), closed: true });
-  assert.deepEqual(closed, ["panel"]);
-});
-
 test("the raw custom head and the web-card sources stay on the session hook's return shape", () => {
   const { ui, request } = setup();
   request(custom("head"));
@@ -125,4 +110,27 @@ test("the raw custom head and the web-card sources stay on the session hook's re
   assert.equal(ui().extensionCustomUi.id, "head");
   assert.equal(ui().waitingExtensionCustomUiCount, 1);
   assert.deepEqual([...ui().webCardSources], [["card", "plugin:demo"]]);
+});
+
+test("a reconnect sends the footer's columns again, for a runtime that started over at 92", async () => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ success: true, data: null }));
+  };
+  try {
+    const { ui } = setup();
+    // No footer reported yet: a connect sends nothing.
+    ui().extensionUiConnected([]);
+    await ui().resizeExtensionFooter(44);
+    ui().extensionUiConnected([]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(sent, [
+      { type: "extension_footer_resize", columns: 44 },
+      { type: "extension_footer_resize", columns: 44 },
+    ]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

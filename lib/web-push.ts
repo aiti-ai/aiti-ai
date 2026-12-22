@@ -6,12 +6,21 @@ import { dirname, join } from "path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { runOutcomeNotifies, truncateRunError, type SessionLastRun } from "./run-outcome.ts";
 import { getLocalePlugin } from "./i18n/registry.ts";
+import type { NotificationKind } from "./notification-preferences.ts";
 import { getAgentDir } from "./session-reader.ts";
+import { sliceText } from "./text-cut.ts";
 
+/**
+ * A browser's subscription. `turnComplete` / `needsInput` are its notification switches
+ * (#2165): `false` means it turned that kind off; a record from before them has neither and
+ * gets both.
+ */
 export interface PushSubscriptionRecord {
   endpoint: string;
   keys: { p256dh: string; auth: string };
   locale: string;
+  turnComplete?: boolean;
+  needsInput?: boolean;
 }
 
 interface PushStateFile {
@@ -34,6 +43,8 @@ interface WebPushEnvironment {
 export interface WebPushNotifier {
   getVapidPublicKey: () => string;
   addSubscription: (subscription: PushSubscriptionRecord) => void;
+  /** The browser turned notifications off; an endpoint not on record is ignored. */
+  removeSubscription: (endpoint: string) => void;
   notifySessionComplete: (sessionId: string, outcome?: SessionLastRun) => Promise<void>;
   /**
    * A run waits on a dialog: the session's name titles it (else "Pi needs your attention"),
@@ -154,6 +165,11 @@ const NOTIFICATION_I18N_KEYS = {
   extensionInputNeeded: "i18n.extensionInputNeeded",
 } as const;
 
+/** Whether a subscription wants pushes of `kind`; only an explicit `false` opts out. */
+export function subscriptionWants(subscription: PushSubscriptionRecord, kind: NotificationKind): boolean {
+  return subscription[kind] !== false;
+}
+
 export type NotificationTextKey = keyof typeof NOTIFICATION_I18N_KEYS;
 
 export const NOTIFICATION_FALLBACKS: Record<NotificationTextKey, string> = {
@@ -213,6 +229,12 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       ];
       saveState();
     },
+    removeSubscription(endpoint) {
+      const kept = state.subscriptions.filter((s) => s.endpoint !== endpoint);
+      if (kept.length === state.subscriptions.length) return;
+      state.subscriptions = kept;
+      saveState();
+    },
     async notifySessionComplete(sessionId, outcome) {
       if (state.subscriptions.length === 0) return;
       // Terminal-state triage: user-initiated stops (aborted) are never notified; interrupted has no clear
@@ -223,7 +245,7 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       const projectLabel = projectBasename(session?.cwd);
       const failed = outcome?.status === "failed";
       const errorSummary = failed ? truncateRunError(outcome?.error, 120) : "";
-      const payloadFor = (locale: string) => ({
+      return sendAll("turnComplete", (locale) => ({
         title: sessionName ?? localeText(locale, failed ? "sessionFailed" : "sessionComplete"),
         body: failed
           ? (projectLabel
@@ -238,30 +260,12 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
             : localeText(locale, "taskFinished"),
         url: `/?session=${encodeURIComponent(sessionId)}`,
         tag: `pi-session-complete:${sessionId}`,
-      });
-
-      let pruned = false;
-      for (const subscription of [...state.subscriptions]) {
-        try {
-          await environment.send(
-            subscription,
-            JSON.stringify(payloadFor(subscription.locale)),
-            state.vapidKeys,
-          );
-        } catch (error) {
-          const statusCode = pushStatusCode(error);
-          if (statusCode === 404 || statusCode === 410) {
-            state.subscriptions = state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint);
-            pruned = true;
-          }
-        }
-      }
-      if (pruned) saveState();
+      }));
     },
     notifySessionWaiting(sessionId, sessionName, requestId, message) {
-      return sendAll((locale) => ({
+      return sendAll("needsInput", (locale) => ({
         title: sessionName ?? localeText(locale, "attentionNeeded"),
-        body: message.trim().slice(0, MAX_PUSH_BODY_CHARS) || localeText(locale, "extensionInputNeeded"),
+        body: sliceText(message.trim(), 0, MAX_PUSH_BODY_CHARS) || localeText(locale, "extensionInputNeeded"),
         url: `/?session=${encodeURIComponent(sessionId)}`,
         // The page's own notification for this dialog (AppShell's handleAttentionNeeded) has the
         // same tag: one question, one alert.
@@ -271,11 +275,13 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     },
   };
 
-  /** One push per subscription, in its locale; a subscription the push service no longer knows is dropped. */
-  async function sendAll(payloadFor: (locale: string) => PushPayload): Promise<void> {
-    if (state.subscriptions.length === 0) return;
+  /**
+   * One push per subscription that wants `kind`, in its locale; a subscription the push service
+   * no longer knows is dropped.
+   */
+  async function sendAll(kind: NotificationKind, payloadFor: (locale: string) => PushPayload): Promise<void> {
     let pruned = false;
-    for (const subscription of [...state.subscriptions]) {
+    for (const subscription of state.subscriptions.filter((s) => subscriptionWants(s, kind))) {
       try {
         await environment.send(
           subscription,
@@ -311,6 +317,10 @@ export function getVapidPublicKey(): Promise<string> {
 
 export function addSubscription(subscription: PushSubscriptionRecord): Promise<void> {
   return getNotifier().then((notifier) => notifier.addSubscription(subscription));
+}
+
+export function removeSubscription(endpoint: string): Promise<void> {
+  return getNotifier().then((notifier) => notifier.removeSubscription(endpoint));
 }
 
 export async function notifySessionComplete(sessionId: string, outcome?: SessionLastRun): Promise<void> {

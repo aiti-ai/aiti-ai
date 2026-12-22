@@ -975,6 +975,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     applyExtensionDisplays,
     sendExtensionCustomInput,
     resizeExtensionCustomUi,
+    resizeExtensionFooter,
     answerWebCard,
     messageWebCard,
     fallBackWebCard,
@@ -5703,7 +5704,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport,
     queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage,
-    notices: noticeItems, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi,
+    notices: noticeItems, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, resizeExtensionFooter,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     

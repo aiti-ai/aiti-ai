@@ -106,7 +106,7 @@ test("the attach button sends images to the composer and documents to .pi-attach
   // attachments directory (auto-created server-side) and are mentioned there.
   assert.deepEqual(mixed.images, [photo]);
   assert.deepEqual(mixed.uploads, [["/project/.pi-attachments", ["report.pdf", "server.log"], "skip", true]]);
-  assert.deepEqual(mixed.mentions, ["@.pi-attachments/report.pdf @.pi-attachments/server.log "]);
+  assert.deepEqual(mixed.mentions, [".pi-attachments/report.pdf .pi-attachments/server.log "]);
   assert.deepEqual(mixed.notices, [
     ["success", 'chat.attachUploaded {"count":1}'],
     ["warning", 'chat.attachAlreadyExists {"names":"server.log"}'],
@@ -133,7 +133,7 @@ test("drag-and-drop keeps uploading into the project root (#1101)", async () => 
   });
   // Dropping is the explicit "add to my project" flow: project root, no ensure, no auto git hiding.
   assert.deepEqual(calls.uploads, [["/project", ["report.pdf"], "skip", false]]);
-  assert.deepEqual(calls.mentions, ["@report.pdf "]);
+  assert.deepEqual(calls.mentions, ["report.pdf "]);
   assert.deepEqual(calls.notices, [["success", 'chat.dropUploaded {"count":1}']]);
   assert.equal(calls.refreshed, 1);
 });
@@ -146,7 +146,7 @@ test("a dropped folder uploads with its subfolders and is mentioned once (#1786)
   // A top-level image still attaches; one inside the folder is part of the folder.
   assert.deepEqual(calls.images, [photo]);
   assert.deepEqual(calls.uploads, [["/project", ["data/a.csv", "data/sub/b.csv", "data/photo.png"], "skip", false]]);
-  assert.deepEqual(calls.mentions, ["@data/ "]);
+  assert.deepEqual(calls.mentions, ["data/ "]);
 });
 
 test("a drop over the upload limit is refused before anything is sent (#1786)", async () => {

@@ -10,7 +10,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
 import type { DiscoveredModel } from "@/lib/model-discovery";
 import { sameModelsConfigDraft } from "@/lib/settings-draft";
-import { checkProviderEntries, ProviderEntryError, type ProviderEntryProblem } from "@/lib/model-provider-check.ts";
+import { checkProviderEntries, isOverridesOnly, ProviderEntryError, type ProviderEntryProblem } from "@/lib/model-provider-check.ts";
 import { checkImageMaxBytes, DEFAULT_IMAGE_MAX_BYTES, formatImageBytes, ImageMaxBytesError, imageMaxBytes, parseImageMaxBytes, withImageMaxBytes } from "@/lib/model-image-limits.ts";
 import { checkSamplingParams, parseSamplingParamsText, samplingParamsApply, SamplingParamsError, samplingParamsText, syncSamplingParamsText, validSamplingParams, type SamplingParamsField } from "@/lib/model-sampling-params.ts";
 import { isRecord } from "@/lib/is-record.ts";
@@ -231,15 +231,6 @@ function customSelectionExists(config: ModelsJson, selection: Selection): boolea
   if (selection.type === "provider") return Boolean(config.providers?.[selection.name]);
   if (selection.type !== "model") return true;
   return Boolean(config.providers?.[selection.providerName]?.models?.[selection.index]);
-}
-
-/**
- * An entry holding only model overrides belongs to its managed provider. An
- * empty `modelOverrides` overrides nothing and pi refuses it, so that entry
- * stays a listed custom provider Save can select to be deleted (#1353).
- */
-function isOverridesOnly(entry: ProviderEntry): boolean {
-  return Object.keys(entry).length === 1 && Object.keys(entry.modelOverrides ?? {}).length > 0;
 }
 
 const API_OPTIONS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;

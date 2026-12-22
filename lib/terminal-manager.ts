@@ -85,6 +85,8 @@ function registry(): Map<string, TerminalRecord> {
   return globalThis.__piWebTerminals;
 }
 
+
+
 /**
  * A new terminal's shell. Windows: PowerShell as pi's `powershell` tool resolves it (PowerShell 7,
  * then Windows PowerShell; `where` keeps a Store install's WindowsApps alias), else ComSpec / cmd.

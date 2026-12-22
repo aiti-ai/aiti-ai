@@ -47,6 +47,60 @@ export function restoreAnchorScrollTop(scrollTop: number, rowTop: number, contai
   return Math.max(0, scrollTop + (rowTop - containerTop) - anchorOffset);
 }
 
+export function captureScrollDistance(scrollHeight: number, scrollTop: number): number {
+  return scrollHeight - scrollTop;
+}
+
+export function restoreScrollTop(scrollHeight: number, savedDistance: number): number {
+  return Math.max(0, scrollHeight - savedDistance);
+}
+
+/**
+ * Where the reader is while rows are about to land above them: the entry row at
+ * the top of the view, named by its entry id rather than its DOM node, and its
+ * offset from the view's top. A page that lands brings the turn's missing anchor
+ * and merges a leading segment into it, so React rebuilds that segment's DOM
+ * row; the entry id finds the row wherever it is. A reader at the tail (rows
+ * keep landing below them) falls back to the distance from the bottom, and so
+ * does a view with no entry row in it.
+ */
+export interface CapturedScrollAnchor {
+  entryId: string | null;
+  offset: number;
+  distance: number;
+}
+
+/** The reader's place in the transcript, to put back once rows land above it. */
+export function captureScrollAnchor(container: Element, rows: Element): CapturedScrollAnchor {
+  const { scrollTop, clientHeight, scrollHeight } = container;
+  const distance = captureScrollDistance(scrollHeight, scrollTop);
+  const fromTheBottom = { entryId: null, offset: 0, distance };
+  if (isScrollAtTail(scrollTop, clientHeight, scrollHeight)) return fromTheBottom;
+  const viewportTop = container.getBoundingClientRect().top;
+  for (const row of Array.from(rows.children)) {
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom <= viewportTop + 1) continue;
+    const entryId = (row as HTMLElement).dataset.entryId;
+    if (entryId) return { entryId, offset: rect.top - viewportTop, distance };
+  }
+  return fromTheBottom;
+}
+
+/** Puts the reader back where they were: their entry row, else by the distance from the bottom. */
+export function restoreScrollAnchor(container: Element, rows: Element, anchor: CapturedScrollAnchor): void {
+  const row = anchor.entryId
+    ? Array.from(rows.children).find((child) => (child as HTMLElement).dataset.entryId === anchor.entryId)
+    : undefined;
+  if (row) {
+    container.scrollTop = Math.max(
+      0,
+      row.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - anchor.offset,
+    );
+    return;
+  }
+  container.scrollTop = restoreScrollTop(container.scrollHeight, anchor.distance);
+}
+
 export function isScrollAtTail(
   scrollTop: number,
   clientHeight: number,

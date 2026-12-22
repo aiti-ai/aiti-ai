@@ -374,7 +374,8 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, de
             <polyline points="4 2.5 7.5 6 4 9.5" />
           </svg>
           <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {parts.join(" · ")}
+            {/* Each part keeps its own direction: in Arabic a count would otherwise land beside the cost. */}
+            {parts.map((part, index) => <Fragment key={index}>{index > 0 && " · "}<bdi>{part}</bdi></Fragment>)}
           </span>
         </button>
       </div>
@@ -630,7 +631,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     isCompacting, compactError, compactResult, compactQueued, cancelCompactQueue, modelSwitchPending, displayModel: displayModelValue, sessionStats, modelSwitching,
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
-    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, setNoticePaused, dismissNotice,
+    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, resizeExtensionFooter, setNoticePaused, dismissNotice,
     interactionRequest, providerHeadersRequest,
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
@@ -3485,7 +3486,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           ? <ExtensionStatusToast statuses={extensionStatuses} />
           : (
             <div style={{ flexShrink: 0, minWidth: 0, marginRight: showsMinimapRail ? CHAT_MINIMAP_WIDTH : 0 }}>
-              <ExtensionStatusBar statuses={extensionStatuses} widgets={extensionWidgets} footer={extensionFooter} onCommand={handleSend} commandsDisabled={sessionBusy} />
+              <ExtensionStatusBar statuses={extensionStatuses} widgets={extensionWidgets} footer={extensionFooter} onFooterResize={resizeExtensionFooter} onCommand={handleSend} commandsDisabled={sessionBusy} />
             </div>
           )}
       </div>

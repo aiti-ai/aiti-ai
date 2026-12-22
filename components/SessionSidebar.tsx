@@ -994,8 +994,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, [onRunningSessionIdsChange, runningSessionIds]);
 
   useEffect(() => {
+    if (loading) return;
     onSessionsChange?.(allSessions);
-  }, [allSessions, onSessionsChange]);
+  }, [allSessions, loading, onSessionsChange]);
 
   // The tab strip's favicon mirrors what the rows show (#1483): a persistent
   // badge after the completion sound fades, cleared the same way the blue dot is.
@@ -1200,6 +1201,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       window.clearTimeout(restoreWatchdogRef.current);
       restoreWatchdogRef.current = null;
     }
+    if (loading) return;
     if (allSessions.length === 0) return;
 
     if (selectedCwd === null) {
@@ -1222,7 +1224,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       const projects = getRecentProjects(allSessions);
       if (projects.length > 0) setSelectedCwd(projects[0].root);
     }
-  }, [allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, onOpenById, showToast, t]);
+  }, [loading, allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, onOpenById, showToast, t]);
 
   // Both pickers create through here: the worktree is listed at once, so
   // projectFor() keeps it in the project before the refetch lands, and
