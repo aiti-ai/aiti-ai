@@ -56,6 +56,13 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
 
   const text = snapshot?.text ?? "";
   const images = snapshot?.images ?? [];
+  const runSend = async (mode: "stay" | "switch"): Promise<void> => {
+    if (!service) return;
+    if (mode === "switch") { service.sendAndSwitch(); return; }
+    if (commandLike) return;
+    setBusy(true);
+    try { setSent(await service.sendInBackground()); } finally { setBusy(false); }
+  };
   const target = snapshot?.cwd ?? "";
   const commandLike = /^\s*[/!]/.test(text);
   const model = snapshot?.choices?.model;
@@ -166,6 +173,11 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           service?.write({ text: event.target.value, rev: snapshot.rev });
         }}
         onPaste={onPaste}
+        onKeyDown={(event) => {
+          if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
+          event.preventDefault();
+          void runSend(event.shiftKey ? "switch" : "stay");
+        }}
         style={{
           flex: 1, minHeight: compact ? 64 : 96, resize: "none", padding: "7px 8px",
           borderRadius: 7, border: "1px solid var(--border, #ddd)", background: "var(--bg, #fff)",
@@ -208,15 +220,11 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           style={btn(!caps.sendInBackground || busy || commandLike)}
           disabled={!caps.sendInBackground || busy || commandLike}
           title={commandLike ? t("pad.commandOnly") : undefined}
-          onClick={async () => {
-            if (!service) return;
-            setBusy(true);
-            try { setSent(await service.sendInBackground()); } finally { setBusy(false); }
-          }}
+          onClick={() => { void runSend("stay"); }}
         >
           {busy ? "…" : t("pad.sendStay")}
         </button>
-        <button type="button" style={btn(!caps.sendAndSwitch || busy)} disabled={!caps.sendAndSwitch || busy} onClick={() => service?.sendAndSwitch()}>
+        <button type="button" style={btn(!caps.sendAndSwitch || busy)} disabled={!caps.sendAndSwitch || busy} onClick={() => { void runSend("switch"); }}>
           {t("pad.sendSwitch")}
         </button>
       </div>
