@@ -90,7 +90,12 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
     if (mode === "switch") { service.sendAndSwitch(); return; }
     if (commandLike) return;
     setBusy(true);
-    try { setSent(await service.sendInBackground({ delayedAt })); } finally { setBusy(false); }
+    try {
+      const result = await service.sendInBackground({ delayedAt });
+      setSent(result);
+      // A scheduled send consumed the time: the next draft starts unscheduled.
+      if (result.ok && result.scheduledAt) setDelayedAt(null);
+    } finally { setBusy(false); }
   };
   const target = snapshot?.cwd ?? "";
   const commandLike = /^\s*[/!]/.test(text);

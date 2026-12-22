@@ -16,7 +16,7 @@ import {
   sidebarZoneOf,
   usePresent,
 } from "@aiti-ai/ext-shared/ext-float-dock";
-import { extSvc, t } from "./host-shim";
+import { debugLog, extSvc, t } from "./host-shim";
 import { hostDraft, useHostDraft } from "./host-draft";
 import { DraftPad } from "./draft-pad";
 import { setMinimized, useMinimized } from "./ui-store";
@@ -189,6 +189,7 @@ const LAST_CWD_KEY = "aiti-session-draft:lastCwd";
  *  fall back to the full new-session page. */
 export function openPadFor(cwd?: string | null): boolean {
   const service = hostDraft();
+  debugLog("openPadFor", { cwd, service: Boolean(service), has: Boolean(service?.get()) });
   let ok = Boolean(service?.get());
   if (!ok && cwd) ok = service?.openAt(cwd, { create: true }) ?? false;
   if (!ok) return false;

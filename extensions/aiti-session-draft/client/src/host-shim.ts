@@ -32,6 +32,11 @@ export function onExtServiceChange(cb: (key: string, phase: string) => void): ()
   return c.onExtServiceChange(cb) as () => void;
 }
 
+/** Opt-in console tracing: localStorage "aiti-session-draft:debug" = "1". */
+export function debugLog(...args: unknown[]): void {
+  try { if (localStorage.getItem("aiti-session-draft:debug") === "1") console.log("[draft-pad]", ...args); } catch { /* ignore */ }
+}
+
 function c<T = (...args: any[]) => unknown>(name: string): T {
   return ((_ctx?.[name] as T) ?? (() => undefined as never)) as T;
 }
