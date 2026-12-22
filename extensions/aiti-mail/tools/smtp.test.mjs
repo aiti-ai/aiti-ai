@@ -17,7 +17,7 @@ import { join } from "node:path";
 
 import {
   encodeRfc2047, buildMime, parseAddress, parseAddressList, splitAddresses,
-  formatAddress, formatRfc5322Date, dotStuff,
+  formatAddress, formatRfc5322Date, dotStuff, stripHeaderInjection,
 } from "../smtp.ts";
 import { SendStore } from "../store.ts";
 
@@ -42,6 +42,16 @@ test("parseAddress：裸地址 / Name <addr> / 非法返回 null", () => {
 test("parseAddressList：混合与非法片段丢弃", () => {
   const list = parseAddressList("a@b.com, Zhang <z@x.com>, 坏地址, ;, e@f.cn");
   assert.deepEqual(list.map((a) => a.address), ["a@b.com", "z@x.com", "e@f.cn"]);
+});
+
+test("stripHeaderInjection：CR/LF/NUL 不能开启新的 SMTP 命令或头部行", () => {
+  assert.equal(stripHeaderInjection("a@b.com\r\nBcc: evil@x"), "a@b.com Bcc: evil@x");
+  assert.equal(stripHeaderInjection("x\nMAIL FROM:<evil>"), "x MAIL FROM:<evil>");
+  assert.equal(formatAddress({ name: "x\r\nBcc: y", address: "a@b.com\r\nDATA" }).includes("\n"), false);
+  const mime = buildMime({
+    from: "a@b.com\r\nBcc: evil@x", to: ["c@d.com\r\nX-Injected: 1"], subject: "s", body: "b",
+  });
+  assert.equal(/^Bcc:|^X-Injected:/m.test(mime), false, "no injected header line");
 });
 
 test("formatAddress：ASCII 名 / 含特殊字符名 / 非 ASCII 名编码", () => {
