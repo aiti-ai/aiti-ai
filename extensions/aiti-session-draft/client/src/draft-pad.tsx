@@ -215,14 +215,10 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           anchor to the focused [data-chat-input] inside the nearest surface. */}
       <div data-ac-bar="1" style={{ display: "none", width: "100%" }} />
 
-      {renderDelayedSend ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", flexShrink: 0 }}>
-          {renderDelayedSend({ value: delayed, onChange: setDelayed })}
-        </div>
-      ) : null}
-
       <div style={{ display: "flex", flexDirection: "column", gap: 3, flexShrink: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+        {/* The host's own delayed-send control sits inline with the pad actions. */}
+        {renderDelayedSend ? renderDelayedSend({ value: delayed, onChange: setDelayed }) : null}
         <span style={{ fontSize: 10.5, color: "var(--text-muted, #888)", marginRight: "auto", whiteSpace: "nowrap" }}>
           {t("pad.count", { images: images.length, chars: text.length })}
         </span>
