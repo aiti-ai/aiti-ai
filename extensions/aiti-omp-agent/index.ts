@@ -432,6 +432,16 @@ export default {
       };
       // provider 对象存模块级 ref：rescanBackends 原地翻转 available 快照后重新 register
       //（同对象身份 → wireB4Rebind/withHostTools 闭包保持）
+      // CLI metadata (Backend dropdown/badge/manager): omp is a user install via bun.
+      const ompCliDescriptor = ompCli
+        ? {
+            program: ompCli.runner,
+            programArgs: ompCli.args,
+            release: { kind: "npm" as const, package: "@oh-my-pi/pi-coding-agent" },
+            update: { kind: "bun-global" as const, package: "@oh-my-pi/pi-coding-agent" },
+            installHint: "bun install -g @oh-my-pi/pi-coding-agent (bun ≥ 1.3.14, or OMP_CLI env)",
+          }
+        : undefined;
       const ompProvider = {
         type: `${spec.id}-spawn`,
         label: spec.label,
@@ -446,6 +456,7 @@ export default {
         // merged models.yml carries both the user's omp providers and `aiti-gateway`
         // (set_model forwards any ref per turn).
         maxCapabilities: { ...capabilitiesFor(spec), gateway: "rpc" as const },
+        ...(ompCliDescriptor ? { cli: ompCliDescriptor } : {}),
         // The core may host this backend's process in a detachable wrapper; the
         // handle adopts the live process on reattach (see OmpSpawnHandle.attach).
         detachable: true,

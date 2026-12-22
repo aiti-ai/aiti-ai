@@ -9,6 +9,7 @@ import {
   removeHandle,
   getProvider,
 } from "@/lib/session";
+import { cliIdsByProvider, getCliSnapshot } from "@/lib/agent-cli/runtime";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -57,13 +58,15 @@ export async function GET(req: Request) {
       );
     }
   }
+  const cliIds = cliIdsByProvider();
   const infos = await Promise.all(
     listProviderInfos().map(async (p) => {
       let profiles: Array<{ name: string; path: string }> | undefined;
       try {
         profiles = (await getProvider(p.type)?.listProfiles?.()) ?? undefined;
       } catch { /* provider-specific scan failure → no profiles */ }
-      return { ...p, ...(profiles ? { profiles } : {}) };
+      const cliId = cliIds.get(p.type);
+      return { ...p, ...(profiles ? { profiles } : {}), ...(cliId ? { cliId } : {}) };
     }),
   );
   // rescanable = any loaded extension declares server.rescanBackends (the
@@ -77,7 +80,8 @@ export async function GET(req: Request) {
   // the per-session "detach" toggle only when the host can host a wrapper AND
   // the selected provider opted in (provider.detachable).
   const detach = await detachSupport().catch(() => ({ available: false, reason: "probe failed" }));
-  return NextResponse.json({ providers: infos, rescanable, detach });
+  const { clis, checkedAt: clisCheckedAt } = getCliSnapshot();
+  return NextResponse.json({ providers: infos, rescanable, detach, clis, clisCheckedAt });
 }
 
 export async function POST(req: Request) {

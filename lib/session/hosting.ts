@@ -8,6 +8,7 @@
 import { resolveSessionPath, readSessionHeader, findBridgeSessionFileById } from "../session-reader.ts";
 import { getRpcSession, startRpcSession, stopIdleRpcSession, destroyRunningRpcSession } from "../rpc-manager.ts";
 import { listAllHandles, putHandleAt, removeHandle } from "./handle-store.ts";
+import { findCliSnapshot } from "../agent-cli/runtime.ts";
 import { createSessionHandle, detachSupport, findAliveHandleById, openExternalSession } from "./index.ts";
 import { getBridgeRunningIds, bridgePidForSession } from "./bridge-running.ts";
 import { findProvidersForAgent, getProvider, listProviders } from "./providers.ts";
@@ -201,8 +202,13 @@ async function releaseProviderOwnership(sessionFile: string, sessionId: string):
   return true;
 }
 
-export function describeSessionHosting(id: string): Promise<HostingInfo> {
-  return describeHostingWith(defaultDeps, id);
+export async function describeSessionHosting(id: string): Promise<HostingInfo & { cli?: unknown }> {
+  const info = await describeHostingWith(defaultDeps, id);
+  if (!info.providerType) return info;
+  // Cached CLI check snapshot for the backend (no probe here: the badge asks
+  // /api/agent-cli/check when it opens).
+  const cli = findCliSnapshot(info.providerType);
+  return cli ? { ...info, cli } : info;
 }
 
 export function switchSessionHosting(id: string, mode: HostingMode): Promise<SwitchResult> {

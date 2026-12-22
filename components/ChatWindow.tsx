@@ -262,6 +262,9 @@ const BACKEND_EXT_OPTION_PREFIX = "__ext_opt__:";
  *  CLIs installed after the host booted, without changing the current
  *  backend selection (same mechanics as BACKEND_EXT_OPTION_PREFIX entries). */
 const BACKEND_RESCAN_OPTION_VALUE = "__rescan_backends__";
+/** Option value for the dropdown's "manage agents" entry: materializes aiti-agent-manager
+ *  on demand and opens its Backends view; never changes the backend selection. */
+const BACKEND_MANAGE_AGENTS_OPTION_VALUE = "__manage_agents__";
 /** Shared look for the new-session Workspace / Backend dropdowns. */
 const NEW_SESSION_SELECT_STYLE: CSSProperties = {
   padding: "4px 8px",
@@ -448,6 +451,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const [backendsRescanning, setBackendsRescanning] = useState(false);
   // Transient result note shown next to the dropdown after a rescan (auto-cleared).
   const [backendRescanNote, setBackendRescanNote] = useState<string | null>(null);
+  // CLI check snapshot per provider type (POST /api/agent-cli/check), refreshed when
+  // the dropdown opens. The server caches answers for an hour, so opening is cheap.
+  const [backendCliChecks, setBackendCliChecks] = useState<Record<string, { installedVersion?: string | null; latestVersion?: string | null; behind?: boolean; state?: string }>>({});
+  const backendCliCheckInflight = useRef(false);
   const backendRescanNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Last-seen unavailable backend types (for the rescan outcome note: "picked up" vs "still missing").
   const backendUnavailableRef = useRef<Set<string>>(new Set());
@@ -1940,6 +1947,37 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       setBackendsRescanning(false);
     }
   }, [backendsRescanning, t]);
+  // Version/update snapshot for the Backend dropdown: fired when the dropdown is
+  // opened (pointer/focus), never on page load. Server-side TTL makes it a no-op
+  // when nothing changed; failures are silent (the dropdown still works).
+  const checkBackendClis = useCallback(() => {
+    if (backendCliCheckInflight.current) return;
+    backendCliCheckInflight.current = true;
+    fetch(apiUrl("/api/agent-cli/check"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+      cache: "no-store",
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { clis?: Array<{ providerTypes?: string[]; installedVersion?: string | null; latestVersion?: string | null; behind?: boolean; state?: string }> } | null) => {
+        if (!d?.clis) return;
+        const next: Record<string, { installedVersion?: string | null; latestVersion?: string | null; behind?: boolean; state?: string }> = {};
+        for (const cli of d.clis) {
+          for (const type of cli.providerTypes ?? []) next[type] = cli;
+        }
+        setBackendCliChecks(next);
+      })
+      .catch(() => {})
+      .finally(() => { backendCliCheckInflight.current = false; });
+  }, []);
+  // The manager's client is lazy: materialize it, then use the service it registers
+  // (a plain click on the dropdown entry is an interaction moment).
+  const openAgentManager = useCallback(() => {
+    void ensureExtMaterialized("aiti-agent-manager")
+      .then(() => getExtClientService<(opts?: { view?: string }) => void>("aiti-agent-manager.open")?.({ view: "backends" }))
+      .catch(() => {});
+  }, []);
   useScrollbarVisibility(scrollContainerRef, Boolean(session?.id) || !isEmptyNew);
   // The transcript reserves its scrollbar's room on the right (scrollbar-gutter:
   // stable), so its column centres in a box that much narrower than the
@@ -3294,8 +3332,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                   <span style={{ color: "var(--text-muted)" }}>{t("chat.newSessionBackend")}</span>
                   <select
                     value={sessionBackend ?? ""}
+                    onPointerDown={checkBackendClis}
+                    onFocus={checkBackendClis}
                     onChange={(e) => {
                       const raw = e.target.value;
+                      // "Manage agents…": open the manager, keep the selection.
+                      if (raw === BACKEND_MANAGE_AGENTS_OPTION_VALUE) {
+                        e.target.value = sessionBackend ?? "";
+                        openAgentManager();
+                        return;
+                      }
                       // Built-in "rescan backends" entry: re-runs backend registration
                       // scans (newly installed CLIs) without changing the current
                       // backend selection — same mechanics as extension entries.
@@ -3319,11 +3365,24 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     style={NEW_SESSION_SELECT_STYLE}
                   >
                     <option value="">{t("chat.backendPiBuiltIn")}</option>
-                    {backendOptions.map((b) => (
-                      <option key={b.type} value={b.type} disabled={b.available === false} title={b.installHint}>
-                        {b.available === false ? t("chat.backendNotInstalled", { label: b.label }) : b.label}
-                      </option>
-                    ))}
+                    {backendOptions.map((b) => {
+                      const check = backendCliChecks[b.type];
+                      const suffix = check?.behind
+                        ? ` · ${check.installedVersion ?? "?"} ↑`
+                        : check?.installedVersion
+                          ? ` · ${check.installedVersion}`
+                          : "";
+                      return (
+                        <option
+                          key={b.type}
+                          value={b.type}
+                          disabled={b.available === false}
+                          title={b.installHint ?? (check?.behind && check.latestVersion ? `→ ${check.latestVersion}` : undefined)}
+                        >
+                          {b.available === false ? t("chat.backendNotInstalled", { label: b.label }) : b.label}{suffix}
+                        </option>
+                      );
+                    })}
                     {/* Backend management entries are an extension point: each backend
                         extension contributes its own entries as the dropdown's last items
                         via the newSessionBackendOptions slot (e.g. the ACP agent
@@ -3334,6 +3393,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                         {item.meta?.label ?? item.id}
                       </option>
                     ))}
+                    <option value={BACKEND_MANAGE_AGENTS_OPTION_VALUE}>{t("chat.manageAgents")}</option>
                     {/* Built-in last entry: re-run backend registration scans to pick up
                         CLIs installed after the host booted (core knows nothing about
                         specific backends — extensions opt in via server.rescanBackends). */}
