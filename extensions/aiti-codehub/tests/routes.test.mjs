@@ -359,6 +359,18 @@ test("file proxy: a resolved URL outside the provider allow-list is refused", as
   assert.match(String(res.data?.error || ""), /not allow-listed/);
 });
 
+test("file proxy: a redirect cannot leave the allow-list", async () => {
+  const orig = globalThis.fetch;
+  globalThis.fetch = async () => new Response(null, { status: 302, headers: { location: "http://127.0.0.1:8777/secret" } });
+  try {
+    const res = await call("GET", ["file"], { provider: "fake", url: "https://example.com/files/a.png" });
+    assert.notEqual(res.status, 200);
+    assert.match(String(res.data?.error || ""), /redirect is not allow-listed/);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
 test("file proxy: direct urls still need host + path prefix", async () => {
   const okPath = await call("GET", ["file"], { provider: "fake", url: "https://example.com/files/a.png" });
   assert.notEqual(okPath.data?.error ? okPath.data.error : "", "File URL is not allow-listed");
