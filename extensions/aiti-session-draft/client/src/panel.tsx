@@ -188,6 +188,10 @@ const LAST_CWD_KEY = "aiti-session-draft:lastCwd";
  *  Returns false when there is nothing to show (no cwd and no draft) so callers can
  *  fall back to the full new-session page. */
 export function openPadFor(cwd?: string | null): boolean {
+  // Only while reading an existing session. On the fresh composer the real input is
+  // already on screen, so the New button keeps its normal behavior (no pad popup).
+  const phase = extSvc<{ get?: () => { phase?: string } }>("pi-web.session")?.get?.()?.phase;
+  if (phase !== "active") return false;
   const service = hostDraft();
   debugLog("openPadFor", { cwd, service: Boolean(service), has: Boolean(service?.get()) });
   let ok = Boolean(service?.get());
