@@ -135,13 +135,20 @@ export interface ContextMenuTriggerOptions {
 
 /**
  * Whether a contextmenu event came from a touch long press rather than a mouse
- * right-click or the keyboard. Chrome says so on sourceCapabilities; elsewhere
- * the pointer type of the press in flight is the fallback.
+ * right-click or the keyboard. Chrome says so on sourceCapabilities; elsewhere the
+ * last press's pointer type decides. Some Android browsers dispatch the long-press
+ * contextmenu only after the finger lifts (the press pointer is gone) or without a
+ * usable sourceCapabilities, so anything but a recorded mouse press counts as touch:
+ * where this gate runs, touch contextmenus are being left to the browser anyway.
+ * The keyboard's Shift+F10 / context-menu key fires its contextmenu at 0,0 — the
+ * one no-press case that must open the menu. sourceCapabilities wins over the
+ * coordinates: a touch long-press near the viewport's top-left corner also reads 0,0.
  */
 export function isTouchContextMenu(event: MouseEvent, pressPointerType: string | null): boolean {
   const source = (event as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
   if (source && typeof source.firesTouchEvents === "boolean") return source.firesTouchEvents;
-  return pressPointerType !== null && pressPointerType !== "mouse";
+  if (event.clientX === 0 && event.clientY === 0) return false;
+  return pressPointerType !== "mouse";
 }
 
 /**
@@ -188,11 +195,12 @@ export function useContextMenuTrigger(open: ContextMenuOpenFn, build: () => Cont
     pressRef.current = null;
   }, []);
 
-  // pointerup ends the press for good. pointercancel can be the browser taking the
-  // gesture over for text selection (the contextmenu then follows), so it keeps the
-  // pointer type for that one decision; the next pointerdown replaces it.
+  // pointerup ends the press for good but keeps the pointer type: some Android
+  // browsers dispatch the long-press contextmenu only after the finger lifts, and
+  // it must still be recognized as touch. The next pointerdown replaces the value,
+  // and a mouse right-click always records "mouse" first, so a stale "touch" never
+  // blocks a real right-click.
   const onPointerUp = useCallback(() => {
-    lastPointerType.current = null;
     cancelPress();
   }, [cancelPress]);
 

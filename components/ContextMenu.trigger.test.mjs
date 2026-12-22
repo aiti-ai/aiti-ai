@@ -74,6 +74,32 @@ test("with touchLongPress off, a touch long press and its contextmenu are left t
   assert.equal(calls.length, 1);
 });
 
+test("with touchLongPress off, an after-lift or pressless touch contextmenu stays with the browser", async (t) => {
+  const { calls, element } = await mount(t, { touchLongPress: false });
+
+  // A contextmenu with no recorded press behind it (some Android shells synthesize
+  // one without a pointerdown) is treated as touch: the browser keeps the gesture.
+  await React.act(async () => {
+    fire(element, "contextmenu", { clientX: 120, clientY: 80 }, {});
+  });
+  assert.equal(calls.length, 0, "the pressless contextmenu must not open the menu");
+
+  // Some Android browsers dispatch the long-press contextmenu only after pointerup;
+  // the last press's pointer type must survive the lift to recognize it.
+  await React.act(async () => {
+    fire(element, "pointerdown", { button: 0 }, { pointerType: "touch" });
+    fire(element, "pointerup", { button: 0 }, { pointerType: "touch" });
+    fire(element, "contextmenu", { clientX: 120, clientY: 80 }, {});
+  });
+  assert.equal(calls.length, 0, "the after-lift touch contextmenu must not open the menu");
+
+  // The keyboard's context-menu key fires its contextmenu at 0,0 — it still opens.
+  await React.act(async () => {
+    fire(element, "contextmenu", {}, {});
+  });
+  assert.equal(calls.length, 1, "the keyboard contextmenu still opens the menu");
+});
+
 test("by default a touch long press opens the menu", async (t) => {
   const { calls, element } = await mount(t, {});
   await React.act(async () => {
