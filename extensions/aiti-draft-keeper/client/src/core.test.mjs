@@ -633,3 +633,25 @@ test("中文/混合草稿编码无损（TextEncoder→btoa 链路）", async () 
   await sleep(30);
   assert.ok(restoreCalls.some((r) => r.value === cn), "中文+emoji 草稿应无损恢复");
 });
+
+test("write 意图：只写外部键，不扰动当前 composer；null 清槽", async () => {
+  const st = mockStorage();
+  const { core } = makeCore(st);
+  core.onKeyChange(undefined, "new:abc:/w");
+  core.onChange(snap("live"));
+  await sleep(20);
+
+  core.applyIntent({ type: "write", key: "parked-new:/w", draft: { value: "parked", images: [IMG_A] } });
+  await sleep(20);
+  assert.match(decodeStored(st.getItem("crashrestore-parked-new:/w")), /parked/);
+  assert.match(decodeStored(st.getItem("crashrestore-new:/w")), /live/);
+
+  // The live composer's key stays its own: the intent is a no-op there.
+  core.applyIntent({ type: "write", key: "new:abc:/w", draft: { value: "overwritten", images: [] } });
+  await sleep(20);
+  assert.match(decodeStored(st.getItem("crashrestore-new:/w")), /live/);
+
+  core.applyIntent({ type: "write", key: "parked-new:/w", draft: null });
+  await sleep(20);
+  assert.equal(st.getItem("crashrestore-parked-new:/w"), null);
+});

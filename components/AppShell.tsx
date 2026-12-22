@@ -182,6 +182,15 @@ import { useAudio } from "@/hooks/useAudio";
 import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-prefetch";
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
+import { parkedNewSessionDraftKey } from "@/lib/draft-store";
+import {
+  getNewSessionDraft,
+  newSessionDraftService,
+  publishParkedNewSessionDraft,
+  publishRestoredNewSessionDraft,
+  setNewSessionDraftDelegates,
+  type NewSessionDraftChoices,
+} from "@/lib/new-session-draft";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { buildAtMentionsText, buildAtMentionText, buildFileLineMentionText } from "@/lib/file-fuzzy";
@@ -426,10 +435,6 @@ registerExtClientService("pi-web", "pi-web.overlayBack", {
   acquire: (close: () => void) => acquireOverlayBack(close),
 });
 
-function parkedNewSessionDraftKey(cwd: string): string {
-  return `parked-new:${cwd}`;
-}
-
 /** [新会话上下文栏 × 本地 draft-keeper 契约] 上游 #1047/#1107 的草稿驻留/搬回原实现是
  *  lib/draft-store 直用；本地草稿存储已整体由 draft-keeper 扩展接管（composer 契约：
  *  core 只声明意图），故物理搬移/探测统一走 DraftApi —— keeper 缺省时优雅降级为
@@ -440,6 +445,20 @@ function apiRekeyDraft(previousKey: string, nextKey: string): void {
 }
 function apiHasDraft(key: string): boolean {
   return Boolean(getDraftApi()?.getDraft(key));
+}
+
+/** Park a fresh composer's draft and publish it to the draft pad (one entry point for
+ *  the four parking sites; the pad's snapshot is derived from the slot, never copied). */
+function parkNewSessionDraft(previousKey: string | null, cwd: string, choices?: NewSessionDraftChoices | null): void {
+  if (!previousKey) return;
+  apiRekeyDraft(previousKey, parkedNewSessionDraftKey(cwd));
+  publishParkedNewSessionDraft(cwd, { choices: choices ?? null });
+}
+
+/** Bring the parked draft of `cwd` back into a fresh composer and hide the pad. */
+function restoreNewSessionDraft(cwd: string, draftKey: string): void {
+  apiRekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
+  publishRestoredNewSessionDraft();
 }
 
 /** Panel tab id of the last sub-agent tab, or null when there is none. */
@@ -1974,9 +1993,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // remembered session belongs to another worktree of this project
       // (upstream #1107; via the keeper's rekey).
       const activeDraftKey = activeNewSessionDraftKeyRef.current;
-      if (activeDraftKey) {
-        apiRekeyDraft(activeDraftKey, parkedNewSessionDraftKey(cwd));
-      }
+      parkNewSessionDraft(activeDraftKey, cwd, newSessionChoicesRef.current);
       activeNewSessionDraftKeyRef.current = null;
       sessionSourceRef.current = "restore";
       // Selecting the session must remount the chat with the session
@@ -2076,14 +2093,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // one parked for the workspace we are entering (upstream #1107; via the
     // keeper's rekey so the on-disk flush/restore cycle stays single-owner).
     const previousDraftKey = activeNewSessionDraftKeyRef.current;
-    if (previousDraftKey && currentFreshCwd) {
-      apiRekeyDraft(previousDraftKey, parkedNewSessionDraftKey(currentFreshCwd));
-    }
+    if (currentFreshCwd) parkNewSessionDraft(previousDraftKey, currentFreshCwd, newSessionChoicesRef.current);
     const draftId = typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : fallbackRandomId();
     const draftKey = `new:${draftId}:${cwd}`;
-    apiRekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
+    restoreNewSessionDraft(cwd, draftKey);
     setNewSessionDraftId(draftId);
     activeNewSessionDraftKeyRef.current = draftKey;
     // source attribution only on a genuine user project switch (the cold-start
@@ -2178,9 +2193,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // by "New" there later) — upstream #1107 semantics, via the keeper's rekey.
     const activeDraftKey = activeNewSessionDraftKeyRef.current;
     const activeDraftCwd = newSessionCwd ?? (selectedSession === null ? activeCwd : null);
-    if (activeDraftKey && activeDraftCwd) {
-      apiRekeyDraft(activeDraftKey, parkedNewSessionDraftKey(activeDraftCwd));
-    }
+    if (activeDraftCwd) parkNewSessionDraft(activeDraftKey, activeDraftCwd, newSessionChoicesRef.current);
     activeNewSessionDraftKeyRef.current = null;
     // Adopt an explicitly selected session before the sidebar reports its cwd.
     const projectKey = workspaceKeyOf(session);
@@ -2309,7 +2322,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       else apiRekeyDraft(activeDraftKey, draftKey);
       setCarriedNewSessionChoices(newSessionChoicesRef.current);
     } else if (activeDraftKey && activeDraftCwd && activeDraftCwd !== cwd) {
-      apiRekeyDraft(activeDraftKey, parkedNewSessionDraftKey(activeDraftCwd));
+      parkNewSessionDraft(activeDraftKey, activeDraftCwd, newSessionChoicesRef.current);
     }
     // Adopt the target project before the sidebar reports its cwd, as an
     // explicit session pick does. Without a key (Ctrl+Alt+N) the current cwd
@@ -2321,7 +2334,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     activeProjectKeyRef.current = targetProject;
     // A draft parked in this cwd comes back, unless one was carried here: it
     // stays parked for the next time, never merged into what was carried.
-    if (!apiHasDraft(draftKey)) apiRekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
+    if (!apiHasDraft(draftKey)) restoreNewSessionDraft(cwd, draftKey);
+    // We are on a fresh composer now: the pad (if it was showing another cwd's draft) yields.
+    else publishRestoredNewSessionDraft();
     activeNewSessionDraftKeyRef.current = draftKey;
     setNewSessionDraftId(sessionId);
     setSelectedSession(null);
@@ -3853,6 +3868,29 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       get setTarget() { return newSessionSvcRef.current.setTarget; },
       get getCwd() { return newSessionSvcRef.current.getCwd; },
     });
+  }, []);
+  // ── "pi-web.newSessionDraft" host service (the draft-pad extension): the parked
+  //    fresh-composer draft as one object (text/images/choices), editable from another
+  //    surface while the user reads an old session. Slot I/O stays in lib/new-session-draft;
+  //    this only supplies the page-level actions.
+  const newSessionDraftSvcRef = useRef({ openFullPage: () => {} });
+  newSessionDraftSvcRef.current.openFullPage = () => {
+    const draft = getNewSessionDraft();
+    if (!draft) return;
+    const tempId = typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : fallbackRandomId();
+    handleNewSession(tempId, draft.cwd);
+  };
+  useEffect(() => {
+    setNewSessionDraftDelegates({
+      openFullPage: () => newSessionDraftSvcRef.current.openFullPage(),
+    });
+    const dispose = registerExtClientService("pi-web", "pi-web.newSessionDraft", newSessionDraftService);
+    return () => {
+      dispose();
+      setNewSessionDraftDelegates({ openFullPage: undefined, sendAndSwitch: undefined, sendInBackground: undefined });
+    };
   }, []);
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? targetNewSessionCwd;

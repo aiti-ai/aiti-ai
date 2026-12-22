@@ -31,7 +31,10 @@ export type DraftIntent =
   | { type: "sessionCreated"; provisionalKey: string; sessionId: string }
   /** Send failed/rejected: merge the submission back into the draft (submission first, original
    *  draft after); when the target is the current box it is written back into the box. */
-  | { type: "rejected"; key: string; text: string; images?: ChatDraftImage[] };
+  | { type: "rejected"; key: string; text: string; images?: ChatDraftImage[] }
+  /** Write a draft slot that is not the live composer (the parked new-session draft, edited by
+   *  the draft-pad extension). null clears the slot. Never touches the current composer's key. */
+  | { type: "write"; key: string; draft: DraftSnapshot | null };
 
 export interface DraftApi {
   /** Read-only: fetch the draft for the given key. */
@@ -73,5 +76,8 @@ export function applyDraftIntent(intent: DraftIntent): void {
     a.clearDraft?.(intent.provisionalKey);
   } else if (intent.type === "rejected") {
     a.restoreSubmission?.(intent.key, intent.text, intent.images);
+  } else if (intent.type === "write") {
+    if (intent.draft) a.saveDraft?.(intent.key, intent.draft);
+    else a.clearDraft?.(intent.key);
   }
 }
