@@ -64,12 +64,12 @@ test("deadRepoPaths checks core docs, accepts file-relative and allowlisted path
 
 test("privateSurfaceHits flags addresses, host home directories and core-only context", () => {
   const root = fixture({
-    "docs/a.md": "host 10.203.10.\2\npath /home/demo/workspace/x\nlabel `~/.aiti/store.json`\nthe private source workspace\n",
+    "docs/a.md": "host 10.0.0.42\npath /home/demo/workspace/x\nlabel `~/.aiti/store.json`\nthe private source workspace\n",
     "docs/b.md": "container /home/node/.pi/agent and /home/aiti/app\n",
     "extensions/x/README.md": "label `~/.aiti/store.json`\n",
   });
   const messages = privateSurfaceHits(root, ["docs/a.md", "docs/b.md", "extensions/x/README.md"], []).map((e) => e.message);
-  assert.ok(messages.some((m) => m.includes("10.203.10.\2")));
+  assert.ok(messages.some((m) => m.includes("10.0.0.42")));
   assert.ok(messages.some((m) => m.includes("/home/demo/")));
   assert.ok(messages.some((m) => m.includes("~/.aiti")));
   assert.ok(messages.some((m) => m.includes("private source workspace")));
