@@ -73,6 +73,15 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const hasContent = Boolean(text.trim()) || images.length > 0;
   const renderDelayedSend = extSvc<{ get?: (name: string) => unknown }>("pi-web.ui")
     ?.get?.("renderDelayedSend") as ((props: { value: DelayedValue | null; onChange: (value: DelayedValue | null) => void }) => ReactNode) | undefined;
+  // The AI-input voice affix, embedded from its own extension (same element as the
+  // main composer's mic) instead of a second speech implementation.
+  const renderVoiceAffix = extSvc<{ renderAffix?: () => unknown }>("aiti-ai-input.voice")?.renderAffix;
+  const clearDraft = () => {
+    const current = hostDraft()?.get();
+    if (!current) return;
+    hostDraft()?.write({ text: "", images: [], rev: current.rev });
+    setSent(null);
+  };
   const runSend = async (mode: "stay" | "switch"): Promise<void> => {
     if (!service || !hasContent) return;
     if (mode === "switch") { service.sendAndSwitch(); return; }
@@ -194,29 +203,50 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         </div>
       ) : null}
 
-      <textarea
-        ref={textareaRef}
-        data-chat-input="1"
-        value={text}
-        placeholder={snapshot ? t("pad.pasteHint") : t("pad.empty")}
-        onChange={(event) => {
-          if (!snapshot) return;
-          if (sent) setSent(null);
-          service?.write({ text: event.target.value, rev: snapshot.rev });
-        }}
-        onPaste={onPaste}
-        onKeyDown={(event) => {
-          if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
-          event.preventDefault();
-          void runSend(event.shiftKey ? "switch" : "stay");
-        }}
-        style={{
-          flex: 1, minHeight: compact ? 64 : 96, resize: "none", padding: "7px 8px",
-          borderRadius: 7, border: "1px solid var(--border, #ddd)", background: "var(--bg, #fff)",
-          color: "var(--text, #222)", fontSize: 12.5, lineHeight: 1.45, fontFamily: "inherit",
-          outline: "none", boxSizing: "border-box",
-        }}
-      />
+      <div style={{ position: "relative", display: "flex", flex: 1, minHeight: compact ? 64 : 96 }}>
+        <textarea
+          ref={textareaRef}
+          data-chat-input="1"
+          value={text}
+          placeholder={snapshot ? t("pad.pasteHint") : t("pad.empty")}
+          onChange={(event) => {
+            if (!snapshot) return;
+            if (sent) setSent(null);
+            service?.write({ text: event.target.value, rev: snapshot.rev });
+          }}
+          onPaste={onPaste}
+          onKeyDown={(event) => {
+            if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
+            event.preventDefault();
+            void runSend(event.shiftKey ? "switch" : "stay");
+          }}
+          style={{
+            flex: 1, width: "100%", minHeight: 0, resize: "none", padding: "7px 8px 30px",
+            borderRadius: 7, border: "1px solid var(--border, #ddd)", background: "var(--bg, #fff)",
+            color: "var(--text, #222)", fontSize: 12.5, lineHeight: 1.45, fontFamily: "inherit",
+            outline: "none", boxSizing: "border-box",
+          }}
+        />
+        {/* Composer-style corner actions: clear + the embedded voice affix. */}
+        <div style={{ position: "absolute", right: 4, bottom: 4, display: "flex", alignItems: "center", gap: 2 }}>
+          <button
+            type="button"
+            onClick={clearDraft}
+            disabled={!hasContent}
+            title={t("pad.clearInput")}
+            aria-label={t("pad.clearInput")}
+            style={{
+              width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center",
+              padding: 0, background: "none", border: "none", borderRadius: 6,
+              color: hasContent ? "var(--text-muted, #777)" : "var(--text-dim, #aaa)",
+              cursor: hasContent ? "pointer" : "default", fontSize: 14, lineHeight: 1,
+            }}
+          >
+            ×
+          </button>
+          {renderVoiceAffix ? renderVoiceAffix() : null}
+        </div>
+      </div>
       {/* Composer-surface marker for aiti-ai-input: its suggestion bar and ghost text
           anchor to the focused [data-chat-input] inside the nearest surface. */}
       <div data-ac-bar="1" style={{ display: "none", width: "100%" }} />

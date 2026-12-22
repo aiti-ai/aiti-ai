@@ -260,8 +260,14 @@ try {
   // 候选面板 +（可选）声纹窗口锚定在录音按钮上方；无 canvas（小屏）时面板也照常定位
   const l2AnchorVisualizer = () => {
     try {
-      // 锚：行内 🎤（大屏输入框尾部 affix 组 / 旧浮层残留）→ 无则底部居中兜底
-      const vb = document.getElementById("aiti-voice-affix") || document.getElementById("aiti-voice-inline");
+      // Anchor: the inline mic inside the focused composer surface (the draft pad is a
+      // second surface) → the main composer's → a legacy overlay leftover → bottom center.
+      const activeSurface = document.activeElement && document.activeElement.closest
+        ? document.activeElement.closest("[data-composer-surface]")
+        : null;
+      const vb = (activeSurface && activeSurface.querySelector("[data-composer-affix]"))
+        || document.getElementById("aiti-voice-affix")
+        || document.getElementById("aiti-voice-inline");
       const r = vb ? vb.getBoundingClientRect() : null;
       const W = window.innerWidth;
       const panH = l2CandPanel ? (l2CandPanel.offsetHeight || 44) : 44;

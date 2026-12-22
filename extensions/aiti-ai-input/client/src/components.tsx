@@ -487,7 +487,7 @@ export function VoiceAffixButton() {
       const e2 = l2();
       if (!e2?.recording?.()) return;
       const target = e.target as Element | null;
-      if (target && typeof target.closest === "function" && target.closest("#aiti-voice-candidates, #aiti-voice-affix, #aiti-voice-inline")) return;
+      if (target && typeof target.closest === "function" && target.closest("#aiti-voice-candidates, #aiti-voice-affix, #aiti-voice-inline, [data-composer-affix]")) return;
       try { e.stopPropagation(); e.preventDefault(); } catch {}
       e2.stop();
     };
