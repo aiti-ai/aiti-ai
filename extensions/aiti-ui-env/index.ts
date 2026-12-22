@@ -1072,24 +1072,33 @@ export default {
 
       if (action === "status") {
         const refresh = ctx.searchParams.get("refresh") === "1";
-        const probes = await m.probeAll(refresh);
-        const vnc = await m.vncStatus();
-        const install = await m.installStatus(locale).catch(() => null);
+        // All probes in parallel (probeAll is single-flight, so resolve()/listDisplays()
+        // share one ps/xprop sweep instead of re-running it serially).
+        const [probes, vnc, install, resolved, rdp, winVnc, wm, displays] = await Promise.all([
+          m.probeAll(refresh),
+          m.vncStatus(),
+          m.installStatus(locale).catch(() => null),
+          m.resolve(undefined, refresh, locale),
+          m.rdpStatus(),
+          m.winVncInfo(),
+          m.wmStatus(),
+          m.listDisplays().catch(() => []),
+        ]);
         const mode = m.loadMode();
         // VNC 公开 URL：客户端基于 apiUrl 推导 basePath 生成（无新端口/域名，经 middleware 代理）；
         // 服务端只提供 token + 内部状态。
         return json({
           mode,
           modes: m.modesFor(locale),
-          target: await m.resolve(undefined, refresh, locale).then((r) => ({ rationale: r.rationale, warnings: r.warnings })),
+          target: { rationale: resolved.rationale, warnings: resolved.warnings },
           desktop: m.localizeProbe(locale, probes.desktop),
           headless: m.localizeProbe(locale, probes.headless),
           vnc: { ...vnc, external: true },
-          rdp: await m.rdpStatus(),
+          rdp,
           install,
           // Windows: which VNC server implementation is available / in use, and which one is
           // recommended (a service follows the console session; a portable winvnc does not).
-          winVnc: await m.winVncInfo(),
+          winVnc,
           features: {
             vnc: m.featureEnabled("behavior.vnc"),
             atspi: m.featureEnabled("behavior.atspi"),
@@ -1102,10 +1111,10 @@ export default {
             UI_ENV_RESOLUTION: process.env.UI_ENV_RESOLUTION || null,
             UI_ENV_WM: process.env.UI_ENV_WM || null,
           },
-          wm: await m.wmStatus(),
+          wm,
           displayConfig: m.loadDisplayConfig(),
           randomDisplayFeature: m.featureEnabled("behavior.random-display"),
-          displays: await m.listDisplays().catch(() => []),
+          displays,
           multiDisplay: {
             supported: m.multiDisplaySupported(),
             capabilities: m.displayCapabilities(),
