@@ -10,6 +10,7 @@ import type { AgentCliCheck, AgentCliReleaseSource } from "./types.ts";
 import { AGENT_CLI_LIMITS } from "./types.ts";
 import type { CliGroup } from "./resolve.ts";
 import { fileStamp, shouldProbe, type VersionCache } from "./stamp.ts";
+import { readPackageVersionFromPath } from "./package-version.ts";
 import { evaluateCliState } from "./state.ts";
 import { probeArgv, runVersionProbe, type ProbeResult, type ProbeSpec } from "./probe.ts";
 
@@ -17,6 +18,8 @@ export interface CheckDeps {
   realpath(path: string): Promise<string | null>;
   stamp(path: string): Promise<string | null>;
   probe(spec: ProbeSpec): Promise<ProbeResult>;
+  /** Fallback when the CLI prints no version: its npm package version. */
+  packageVersion?(realPath: string): Promise<string | null>;
   latest(source: AgentCliReleaseSource): Promise<string | null>;
   now(): number;
   versionCache: VersionCache;
@@ -39,6 +42,7 @@ export function defaultCheckDeps(
     },
     stamp: fileStamp,
     probe: runVersionProbe,
+    packageVersion: readPackageVersionFromPath,
     latest,
     now: opts.now ?? Date.now,
     versionCache,
@@ -95,7 +99,7 @@ export async function checkCliGroup(group: CliGroup, deps: CheckDeps): Promise<A
       versionArgs: group.versionArgs,
       parseVersion: group.parseVersion,
     });
-    version = result.version;
+    version = result.version ?? (await deps.packageVersion?.(realPath).catch(() => null)) ?? null;
     if (result.error) error = result.error;
     deps.versionCache.set(cacheKey, { stamp: stamp ?? "", version, at: now });
   }
