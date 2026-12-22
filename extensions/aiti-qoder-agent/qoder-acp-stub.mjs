@@ -46,6 +46,7 @@ export function createAcpChild(opts = {}) {
   const sent = [];
   const agentRequests = [];
   let pendingPrompts = [];
+  let promptRejectsLeft = opts.promptRejectTimes ?? 0;
   let buf = "";
 
   const respond = (id, result) => stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
@@ -105,6 +106,16 @@ export function createAcpChild(opts = {}) {
           respond(msg.id, {});
           break;
         case "session/prompt":
+          if (promptRejectsLeft > 0) {
+            // Simulate a freshly adopted CLI whose session/load is still in flight.
+            promptRejectsLeft -= 1;
+            stdout.write(JSON.stringify({
+              jsonrpc: "2.0",
+              id: msg.id,
+              error: { code: -32603, message: "Internal error", data: { details: `Session not found: ${sid}` } },
+            }) + "\n");
+            break;
+          }
           if (opts.autoAnswerPrompt === false) pendingPrompts.push(msg);
           else respond(msg.id, opts.promptResult ?? { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } });
           break;

@@ -94,8 +94,13 @@ export class AcpRpc {
       this.pending.delete(id);
       if (entry.timer) clearTimeout(entry.timer);
       if (msg.error !== undefined && msg.error !== null) {
-        const err = msg.error as { code?: unknown; message?: unknown };
-        entry.reject(new Error(`[acp] ${String(err.message ?? "error")}`));
+        const err = msg.error as { code?: unknown; message?: unknown; data?: { details?: unknown } };
+        // JSON-RPC details carry the actionable part (e.g. "Session not found: <sid>"); without
+        // them every CLI failure reads as a bare "Internal error" and callers cannot classify it.
+        const details = typeof err.data?.details === "string" && err.data.details.trim()
+          ? `: ${err.data.details.trim()}`
+          : "";
+        entry.reject(new Error(`[acp] ${String(err.message ?? "error")}${details}`));
       } else {
         entry.resolve(msg.result);
       }

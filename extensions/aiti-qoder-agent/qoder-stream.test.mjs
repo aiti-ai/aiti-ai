@@ -334,3 +334,33 @@ test("getStreamingMessage: 在途 thinking 可被宿主重连快照取到；收�
   assert.equal(h.getStreamingMessage(), undefined, "收口后段已落 message_end，不再有在途快照");
   await h.dispose();
 });
+
+test("session/prompt answered Session not found: reloads the session and retries the prompt", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle, { sessionId: "sid-stub-1", stubOpts: { promptRejectTimes: 1 } });
+  await h.prompt("hello-after-restart");
+  await flush();
+  // The parked prompt was rejected by the CLI (session still loading); the handle
+  // re-issued session/load (replay discarded) and resent the prompt successfully.
+  const loads = stub.sent.filter((m) => m.method === "session/load");
+  const prompts = stub.sent.filter((m) => m.method === "session/prompt");
+  assert.equal(loads.length, 2, "bootstrap load + one recovery load");
+  assert.equal(prompts.length, 2, "rejected prompt + retried prompt");
+  assert.ok(events.some((e) => e.type === "agent_settled" && !e.error), "the retried turn settles cleanly");
+  await h.dispose();
+});
+
+test("recovery session/load replay is discarded (no duplicated history)", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { promptRejectTimes: 1 } });
+  const before = h.getMessages().length;
+  const p = h.prompt("hello");
+  await flush();
+  // The recovery load's replay arrives before its response: nothing may enter liveHistory.
+  stub.notify({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "replayed user" } });
+  stub.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "replayed answer" } });
+  await p;
+  await flush();
+  const injected = h.getMessages().filter((m) => JSON.stringify(m).includes("replayed"));
+  assert.equal(injected.length, 0, "recovery replay must not duplicate transcript entries");
+  assert.ok(h.getMessages().length >= before + 1);
+  await h.dispose();
+});
