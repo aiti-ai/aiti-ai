@@ -227,9 +227,11 @@ jobs:
   merge-manifests:
     needs: build-push
     if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
-    # Self-hosted: the ACR mirror below streams multi-GB blobs across the border, which
-    # stalls on GitHub's hosted runners. The runner has the host docker socket mounted.
-    runs-on: [self-hosted, Linux, X64]
+    # Hosted runner: the Hub/GHCR steps are pure manifest-API calls (imagetools create
+    # copies references, no blobs), so any runner that reaches docker.io works. The CN
+    # self-hosted box cannot reach docker.io at all, so it fails at login. The ACR
+    # streaming part is split into its own self-hosted job below.
+    runs-on: ubuntu-latest
     permissions:
       packages: write # GHCR mirror push
     steps:
@@ -301,6 +303,38 @@ jobs:
           done
           docker logout ghcr.io
 
+      - name: Summary
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          echo "### Docker Hub 发布完成" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${IMAGE}:${VER}-core\` / \`-full\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`core\` / \`full\` / \`next\`（rolling；latest 由 promote-release 流程打）" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 阿里云镜像由下方 acr-mirror job（self-hosted）单独同步" >> "$GITHUB_STEP_SUMMARY"
+
+  # Aliyun ACR mirror streams multi-GB blobs from GHCR across the border, which
+  # stalls on GitHub's hosted runners — it stays on the self-hosted box (GHCR and
+  # hangzhou ACR are both reachable from there; docker.io is not).
+  acr-mirror:
+    needs: merge-manifests
+    if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
+    runs-on: [self-hosted, Linux, X64]
+    permissions:
+      packages: read
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve version
+        id: ver
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: |
+          V="$VERSION_TAG"
+          [ -n "$V" ] || V="${GITHUB_REF_NAME}"
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+
       - name: Mirror to Aliyun ACR
         env:
           ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
@@ -334,15 +368,6 @@ jobs:
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
           if [ -n "$failed" ]; then echo "::error::ACR mirror failed tags:$failed"; exit 1; fi
-
-      - name: Summary
-        env:
-          VER: ${{ steps.ver.outputs.version }}
-        run: |
-          echo "### Docker Hub 发布完成" >> "$GITHUB_STEP_SUMMARY"
-          echo "- \`${IMAGE}:${VER}-core\` / \`-full\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- \`core\` / \`full\` / \`next\`（rolling；latest 由 promote-release 流程打）" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 阿里云镜像：\`registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web\`（同 tag 已同步）" >> "$GITHUB_STEP_SUMMARY"
 
   # Byte-faithful mirror of already-published Hub tags to ACR (no gate, no builds).
   # Run with mirror_only=true + version_tag to backfill/repair ACR for any released
