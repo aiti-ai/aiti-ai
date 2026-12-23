@@ -30,6 +30,7 @@
 // ---------- 模块级状态（跨组件共享；listener 模式） ----------
 import { extSvc, getCtx, t } from "./host-shim";
 import { emptyPromptCandidates, emptySuggestLimit, emptySuggestVisible, promptAppCandidate } from "./suggest-empty";
+import { placeSuggestPopup } from "./suggest-place";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 import { sessionReferenceToken } from "../../server/session-reference.mjs";
@@ -1642,10 +1643,34 @@ export function initSuggest(apiUrl: (p: string) => string) {
         }
         target.appendChild(row);
       });
-    // 定位：下方空间不足则向上弹（输入框贴底时向下弹会被视口裁掉，候选看不全）
-    const h = pop.scrollHeight;                    // 实际内容高度（含 maxHeight 截断）
-    const below = rect.bottom + 4;
-    pop.style.top = (window.innerHeight - below >= h) ? below + "px" : Math.max(8, rect.top - h - 4) + "px";
+    // Placement: prefer a fully visible spot below the anchor, else above it; when
+    // neither side fits, overlay the composer box itself, bottom-aligned. Comparing
+    // against the viewport alone is not enough: host surfaces (the session draft pad)
+    // keep an action row (Send, ...) under the textarea, so the popup covered those
+    // buttons whenever the viewport had room (reported 2026-12-23). Inside a floating
+    // panel / dialog / multi-surface composer the space below is therefore capped by
+    // the nearest interactive element below the box.
+    const h = pop.offsetHeight || pop.scrollHeight; // rendered height (already capped by maxHeight)
+    const popWidth = Math.max(rect.width, 260);
+    let belowLimit = window.innerHeight;
+    try {
+      const host = ta.closest ? ta.closest("[data-ext-float],[role=dialog],dialog,[data-composer-surface]") : null;
+      if (host) {
+        const right = rect.left + popWidth;
+        host.querySelectorAll("button,a[href],input,select,textarea,[role=button]").forEach((el) => {
+          if (el === ta || el.contains(ta)) return;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return;          // hidden controls
+          if (r.top < rect.bottom - 1) return;                // only what sits below the box
+          if (r.right <= rect.left || r.left >= right) return; // and overlaps the popup horizontally
+          if (r.top < belowLimit) belowLimit = r.top;
+        });
+      }
+    } catch (e) { /* measurement is best-effort: fall back to the viewport */ }
+    pop.style.top = placeSuggestPopup({
+      anchorTop: rect.top, anchorBottom: rect.bottom, popupHeight: h,
+      viewportHeight: window.innerHeight, belowLimit,
+    }).top + "px";
     // Keep the highlight visible: when total content height exceeds maxHeight(240px), scroll the
     // highlighted row into the viewport (continuous Tab/↓ stepping never "selects unseen").
     if (hotRow) {
