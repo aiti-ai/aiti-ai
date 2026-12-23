@@ -301,17 +301,6 @@ export function installCommand(): string {
 }
 
 /**
- * Strips trailing slashes in linear time. `/\/+$/` backtracks over every run of
- * slashes at every start position, which is quadratic on long runs (CodeQL
- * js/polynomial-redos); these addresses come from config files and the setup form.
- */
-function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47 /* "/" */) end -= 1;
-  return value.slice(0, end);
-}
-
-/**
  * Resolve the public URL prefix. Priority:
  *   1) --base / --url / a --basepath containing "://" / env PI_WEB_BASE_PATH (whole prefix)
  *   2) --domain (+ --scheme / --webport / --basepath path) combination
@@ -321,7 +310,7 @@ function resolveBridgeBase(flags: { base?: string; url?: string; basePath?: stri
   const whole = flags.base || flags.url
     || (flags.basePath && flags.basePath.includes("://") ? flags.basePath : undefined)
     || process.env.PI_WEB_BASE_PATH;
-  if (whole) return stripTrailingSlashes(whole);
+  if (whole) return whole.replace(/\/+$/, "");
   const scheme = flags.scheme || "http";
   if (flags.domain) {
     const host = flags.domain.includes(":") ? flags.domain : flags.domain + (flags.webport ? `:${flags.webport}` : "");
@@ -390,7 +379,7 @@ function applyBridgeDomainEnv(flags: { base?: string; url?: string; basePath?: s
       // The proxied Host header may or may not carry a port — allow both (avoid DNS
       // rebinding false kills)
       env.PI_WEB_ALLOWED_HOSTS = host === hostOnly ? host : `${host},${hostOnly}`;
-      if (u.pathname && u.pathname !== "/") env.PI_WEB_BASE_PATH = stripTrailingSlashes(u.pathname);
+      if (u.pathname && u.pathname !== "/") env.PI_WEB_BASE_PATH = u.pathname.replace(/\/+$/, "");
     }
   } catch {
     /* Parse failure ignored: URL text still goes through the resolveBridgeBase fallback */
@@ -493,7 +482,7 @@ export async function probePiWeb(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 2000;
   const checked = [...new Set(
-    candidates.map((c) => stripTrailingSlashes(c.trim())).filter(Boolean),
+    candidates.map((c) => c.trim().replace(/\/+$/, "")).filter(Boolean),
   )];
   if (checked.length === 0) return { checked };
   const results = await Promise.allSettled(checked.map(async (base) => {
@@ -516,7 +505,7 @@ export async function probePiWeb(
  */
 export function reconcileAddressWithProbe(address: string, probe: { reachable?: string; checked: string[] }): string {
   if (!probe.reachable) return address;
-  const trimmed = stripTrailingSlashes(address.trim());
+  const trimmed = address.trim().replace(/\/+$/, "");
   if (!trimmed || !probe.checked.includes(trimmed)) return address;
   return probe.reachable;
 }
@@ -1647,7 +1636,7 @@ export default function (pi: ExtensionAPI) {
       prefs.last.address ?? "",
       ...prefs.recentBases,
       `http://127.0.0.1:${port}`,
-    ].map((item) => stripTrailingSlashes(item.trim())).filter(Boolean))].slice(0, 6);
+    ].map((item) => item.trim().replace(/\/+$/, "")).filter(Boolean))].slice(0, 6);
     // One probe per invocation, never a loop: a reachable instance only reorders the
     // defaults (reuse first) and fills an empty address.
     const probe = await probePiWeb(candidates);
@@ -2053,7 +2042,7 @@ export default function (pi: ExtensionAPI) {
       // probing/retries (connecting to a port that does not exist); in that case keep
       // the connector's own bootstrap (standalone bridge).
       if (!process.env.AITI_BRIDGE_URL && basePath) {
-        const webBase = stripTrailingSlashes(basePath || `http://127.0.0.1:${port}`);
+        const webBase = (basePath || `http://127.0.0.1:${port}`).replace(/\/+$/, "");
         process.env.AITI_BRIDGE_URL = webBase + "/api/extensions/aiti-devtools/mcp";
       }
 
