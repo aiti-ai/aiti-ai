@@ -30,6 +30,7 @@ import {
 } from "./project-command-env.ts";
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { sessionCommandEnvironment } from "./session-display.ts";
+import { isBlankUserMessage } from "./message-display.ts";
 
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 
@@ -495,7 +496,7 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
     const header = manager.getHeader();
     const entries = manager.getEntries();
     const messages = entries.filter((entry): entry is SessionMessageEntry => entry.type === "message");
-    const firstUserMessage = messages.find((entry) => entry.message.role === "user");
+    const firstUserMessage = messages.find((entry) => entry.message.role === "user" && !isBlankUserMessage(entry.message));
     const sessionFile = manager.getSessionFile() ?? session.sessionFile;
     const persisted = Boolean(sessionFile && existsSync(sessionFile));
     const subagent = readSubagentRun(entries, header?.id ?? session.sessionId, sessionFile ?? "");

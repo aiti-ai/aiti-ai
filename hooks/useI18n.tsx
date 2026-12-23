@@ -1,13 +1,15 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { getLocalePlugin, getSupportedLocales, resolveBrowserLocale } from "@/lib/i18n/registry";
-import { translateMessage } from "@/lib/i18n/format";
-import type { Locale, LocalePlugin, Translate, TranslationParams } from "@/lib/i18n/types";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { isLocale, loadLocale, localeOptions, resolveBrowserLocale } from "@/lib/i18n/locales.ts";
+import { enLocale } from "@/lib/i18n/messages/en.ts";
+import { translateMessage } from "@/lib/i18n/format.ts";
+import type { Locale, LocaleOption, LocalePlugin, Translate, TranslationParams } from "@/lib/i18n/types.ts";
 
 const LOCALE_STORAGE_KEY = "pi-locale";
 const LOCALE_COOKIE_KEY = "pi-locale";
-const defaultLocale: Locale = "en";
+/** How long `waitForLocale` holds the page back for its pack before it shows in English. */
+const LOCALE_WAIT_MS = 3_000;
 
 /** Initial locale the server can pass in (from cookie / Accept-Language probing). */
 const globalWithLocale = globalThis as typeof globalThis & { __PI_LOCALE__?: Locale };
@@ -16,24 +18,17 @@ interface I18nContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   t: Translate;
-  supportedLocales: LocalePlugin[];
+  supportedLocales: readonly LocaleOption[];
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 /** Exported for ExtSlots (sidebarProjects takeover): the extensions' host-shim lazy context resolves to this real context. */
 export { I18nContext };
 
-function getMessages(): Record<string, Record<string, string>> {
-  return Object.fromEntries(getSupportedLocales().flatMap((id) => {
-    const plugin = getLocalePlugin(id);
-    return plugin ? [[id, plugin.messages]] : [];
-  }));
-}
-
 function readInitialLocale(): Locale {
   try {
     const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (stored === "en" || stored === "zh-CN" || stored === "zh-TW" || stored === "ko" || stored === "ru" || stored === "ar") return stored;
+    if (isLocale(stored)) return stored;
   } catch {
     // Fall back to the browser language in private mode or when storage is unavailable.
   }
@@ -42,49 +37,73 @@ function readInitialLocale(): Locale {
 
 /**
  * Provides the Pi Web UI locale state and translation capability.
- * @param props React children
+ *
+ * The page comes with English; another language's pack is fetched when it is the reader's. The
+ * locale changes together with its messages, so no text is ever half translated.
+ * @param props.children React children
+ * @param props.initialLocale Locale probed server-side (cookie / Accept-Language); the client
+ *   prefers the value the inline script stamped from localStorage.
+ * @param props.waitForLocale Render nothing until the reader's language is there, instead of
+ *   English first. For a page the server sends empty anyway.
  * @returns A React node carrying the locale context
  */
 export function I18nProvider({
   children,
-  initialLocale = defaultLocale,
+  initialLocale = "en",
+  waitForLocale = false,
 }: {
   children: React.ReactNode;
-  /** Initial locale probed server-side (from cookie / Accept-Language); the client prefers the value pre-set by the inline script. */
   initialLocale?: Locale;
+  waitForLocale?: boolean;
 }) {
-  // The first render always uses the server-provided initialLocale — keeps SSR and hydration
-  // consistent and avoids a React hydration mismatch. The client-probed preference is
-  // corrected in useEffect.
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
-  const supportedLocales = useMemo(
-    () => getSupportedLocales().map((id) => getLocalePlugin(id)).filter((plugin): plugin is LocalePlugin => Boolean(plugin)),
-    [],
-  );
-  const messages = useMemo(() => getMessages(), []);
+  const [pack, setPack] = useState<LocalePlugin>(enLocale);
+  const [ready, setReady] = useState(!waitForLocale);
+  // The language asked for last: a slower pack that arrives after another choice is dropped.
+  const wantedRef = useRef<Locale>(initialLocale);
 
-  // After hydration: correct to the language actually probed by the client (inline-script
-  // preset value), and sync <html lang> and localStorage at the same time. setLocaleState is
-  // called only when the inline-script probe differs from the server initialLocale (rare);
-  // the common case (cookie/localStorage in agreement) does not trigger a second render.
+  const showLocale = useCallback(async (next: Locale) => {
+    wantedRef.current = next;
+    try {
+      const loaded = await loadLocale(next);
+      if (wantedRef.current !== next) return;
+      setPack(loaded);
+      document.documentElement.lang = next;
+    } catch {
+      // The chunk could not be fetched (offline, or a server updated since): the text stays as it is.
+    }
+  }, []);
+
+  // After hydration: the inline script's probe (it already saw localStorage) is the client
+  // truth; sync <html lang> and localStorage, then fetch that language's pack. `waitForLocale`
+  // holds the page back at most LOCALE_WAIT_MS so a page never flashes English before it.
   useEffect(() => {
-    const clientLocale = globalWithLocale.__PI_LOCALE__;
-    const next = (clientLocale === "en" || clientLocale === "zh-CN")
-      ? clientLocale
-      : readInitialLocale();
-    if (next !== initialLocale) setLocaleState(next);
+    const stamped = globalWithLocale.__PI_LOCALE__;
+    const next = isLocale(stamped) ? stamped : readInitialLocale();
     document.documentElement.lang = next;
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
       // A storage failure does not affect the in-page locale switch.
     }
-  }, [initialLocale]);
+    if (next === "en") {
+      setReady(true);
+      return;
+    }
+    if (!waitForLocale) {
+      void showLocale(next);
+      return;
+    }
+    const timer = setTimeout(() => setReady(true), LOCALE_WAIT_MS);
+    void showLocale(next).then(() => {
+      clearTimeout(timer);
+      setReady(true);
+    });
+    return () => clearTimeout(timer);
+  }, [waitForLocale, showLocale]);
 
   const setLocale = useCallback((next: Locale) => {
-    if (!getLocalePlugin(next)) return;
-    setLocaleState(next);
-    document.documentElement.lang = next;
+    if (!isLocale(next)) return;
+    void showLocale(next);
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
@@ -98,12 +117,20 @@ export function I18nProvider({
     }
     // Broadcast to extension clients (ExtSlots listens → registered UI re-renders with t() switching to the new message table).
     window.dispatchEvent(new CustomEvent("pi-web:locale-changed", { detail: { locale: next } }));
-  }, []);
+  }, [showLocale]);
 
-  const t = useCallback((key: string, params?: TranslationParams) => translateMessage(locale, key, messages, params), [locale, messages]);
-  const value = useMemo(() => ({ locale, setLocale, t, supportedLocales }), [locale, setLocale, t, supportedLocales]);
+  const locale = pack.id as Locale;
+  const value = useMemo<I18nContextValue>(() => {
+    const messages: Record<string, Record<string, string>> = { en: enLocale.messages, [locale]: pack.messages };
+    return {
+      locale,
+      setLocale,
+      t: (key, params?: TranslationParams) => translateMessage(locale, key, messages, params),
+      supportedLocales: localeOptions,
+    };
+  }, [locale, pack, setLocale]);
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return <I18nContext.Provider value={value}>{ready ? children : null}</I18nContext.Provider>;
 }
 
 /**

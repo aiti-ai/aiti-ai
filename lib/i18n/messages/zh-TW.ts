@@ -1113,6 +1113,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.filesWritten": "已變更的檔案",
     "chat.openWrittenFile": "開啟 {name}",
     "chat.loadEarlier": "向上捲動以載入較早的訊息",
+    "chat.entryLabel": "標籤：{label}",
     "chat.refreshSession": "重新整理會話內容",
     "chat.refreshSessionHint": "會話可能已被其他端更新（如 zcode 桌面端續寫），點此重新載入",
     "chat.refreshing": "重新整理中…",

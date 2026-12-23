@@ -44,9 +44,11 @@ test("both user and assistant messages remain visible (and thus nav targets)", (
   // compaction anchors was adopted, which covers more cases.)
   // upstream 0.17 turn-ref form of the fork's visibility rule (anchor || assistant)
   assert.match(source, /const isVisible = hasTurnRef\(msg, isAnchor\(idx\)\);/);
+  // Fused with upstream's label/notice wrapper: the invisible branch still carries the
+  // label mark and notice lines, around the same `renderedView` binding as the div branch.
   assert.match(
     source,
-    /if \(!isVisible \|\| currentRefIdx === undefined\) return renderedView;/,
+    /if \(!isVisible \|\| currentRefIdx === undefined\) return <Fragment key=\{`\$\{keyPrefix\}-\$\{messageKey\}`\}>\{labelMark\}\{renderedView\}\{noticeLines\}<\/Fragment>;/,
   );
   // renderMessage's only early visible-path exits: the veil wrapping (edit-from-here
   // preview) may rename the returned binding but must keep returning through both

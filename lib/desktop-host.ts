@@ -21,7 +21,7 @@
 // Plain browsers keep the old behavior: `window.__TAURI__` is absent, so the
 // module resolves to null and the bridge record simply has no `host`.
 
-import { isTauriLoopbackPage } from "./widget-tray";
+import { isTauriLoopbackPage } from "./widget-tray.ts";
 
 /** Global read by packages/aiti-devtools-core/src/host-protocol.js. */
 export const DESKTOP_HOST_GLOBAL = "__AITI_DESKTOP_HOST__";

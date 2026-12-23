@@ -1,6 +1,6 @@
 import { mkdir, readdir, realpath, stat } from "fs/promises";
 import path from "path";
-import { runtimeHome } from "./runtime-home";
+import { runtimeHome } from "./runtime-home.ts";
 
 export interface BrowsableDirectory {
   name: string;

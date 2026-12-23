@@ -6,7 +6,7 @@
  * background path).
  */
 
-import { getToolNamesForPreset, type ToolPreset } from "./tool-presets";
+import { getToolNamesForPreset, type ToolPreset } from "./tool-presets.ts";
 
 export interface NewSessionRequestOptions {
   cwd: string;

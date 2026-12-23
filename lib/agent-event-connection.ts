@@ -1,6 +1,7 @@
 import type { AgentWireEvent } from "./agent-events.ts";
 import { AGENT_EVENT_REPLAY_MAX_AGE_MS } from "./agent-event-wire.ts";
 import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types.ts";
+import { ToolOutputDecoder } from "./tool-output-delta.ts";
 
 export interface AgentEventSourceLike {
   readonly readyState: number;
@@ -263,6 +264,8 @@ export class AgentEventConnection {
       events: 0,
     };
     this.current = connection;
+    // One per stream, as on the server: a new stream starts with whole outputs again.
+    const toolOutputs = new ToolOutputDecoder();
 
     source.onmessage = (message) => {
       if (this.current !== connection) return;
@@ -314,7 +317,9 @@ export class AgentEventConnection {
         return;
       }
       connection.events += 1;
-      this.options.onEvent(event);
+      const decoded = toolOutputs.decode(event);
+      if (!decoded) return;
+      this.options.onEvent(decoded);
       if (event.type === "connected" && this.lostSessionId === sessionId && this.current === connection) {
         this.lostSessionId = null;
         this.options.onResumed?.(sessionId);

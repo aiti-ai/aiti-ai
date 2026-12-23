@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { apiUrl } from "@/lib/base-path";
 import { onboardingProviders, recordModelAvailability, showsModelOnboarding, type AuthProvidersResponse, type OnboardingProvider } from "@/lib/model-onboarding";
 import type { ModelsSettingsTarget } from "@/lib/settings-navigation";
-import { ProviderIcon } from "./ProviderIcon";
+import { ProviderIcon } from "./ProviderIcon.tsx";
 
 interface Props {
   /** Opens Settings › Models on the provider's pane, or on Add provider for the rest. */

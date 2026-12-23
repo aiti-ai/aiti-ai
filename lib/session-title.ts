@@ -10,7 +10,7 @@ import {
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { isHiddenCustomMessage } from "./message-display";
+import { isHiddenCustomMessage } from "./message-display.ts";
 
 const TITLE_TIMEOUT_MS = 90_000;
 // The title's own text. Only a request without thinking is capped: see

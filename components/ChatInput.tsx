@@ -37,7 +37,7 @@ import {
 import type { ExtensionStatusItem, ExtensionWidgetItem } from "@/lib/types";
 import { copyText } from "@/lib/clipboard";
 import { useContextMenu, useContextMenuTrigger } from "./ContextMenu.tsx";
-import { useComposerPrimaryVariantMenu, type ComposerPrimaryVariant, type PrimaryVariantTriggerProps } from "./ComposerPrimaryVariants";
+import { useComposerPrimaryVariantMenu, type ComposerPrimaryVariant, type PrimaryVariantTriggerProps } from "./ComposerPrimaryVariants.tsx";
 import type { ComposerPrimaryVariantMeta } from "@/lib/ext/types";
 import type { SidebarMenuItem } from "./SidebarMenu.tsx";
 import { stripAnsi } from "@/lib/ansi";

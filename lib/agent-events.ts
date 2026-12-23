@@ -1,4 +1,5 @@
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { ToolOutputDelta } from "./tool-output-delta.ts";
 import type { TranscriptNotice } from "./transcript-notices.ts";
 import type { AgentMessage, ExtensionUiRequest } from "./types.ts";
 
@@ -87,6 +88,9 @@ export type ToolExecutionUpdateWireEvent = {
   toolName: string;
   partialResult: unknown;
   parentToolCallId?: string;
+  /** On the wire only, where the page asked for it: `partialResult` has no content, and its text is
+   *  this change to the last one. `AgentEventConnection` puts it back (lib/tool-output-delta.ts). */
+  outputDelta?: ToolOutputDelta;
 };
 
 export type ToolExecutionEndWireEvent = {

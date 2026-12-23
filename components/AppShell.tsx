@@ -167,8 +167,9 @@ import { useFontPreferences } from "@/hooks/useFontPreferences";
 import { THEME_OPTIONS } from "@/lib/theme";
 import { ThemeIcon } from "./ThemeIcon.tsx";
 import { useI18n } from "@/hooks/useI18n";
-import type { MessageKey } from "@/lib/i18n/types";
-import { isMobileViewport, useIsCompact, useIsMobile } from "@/hooks/useIsMobile";
+import { useBackToClose } from "@/hooks/useBackToClose.ts";
+import { isMobileViewport, useIsCompact, useIsMobile } from "@/hooks/useIsMobile.ts";
+import type { MessageKey } from "@/lib/i18n/types.ts";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useOverlayBack } from "@/hooks/useOverlayBack";
 import { acquireOverlayBack } from "@/lib/overlay-back";
@@ -284,13 +285,13 @@ import { missingCwdFromBody } from "@/lib/missing-cwd";
 
 // Lazy-load default-closed heavy panels (xterm, FileViewer, Settings, Debug, etc.)
 // so the initial `/` route avoids parsing and shipping their bundles until opened.
-const FileViewer = dynamic(() => import("./FileViewer").then((mod) => mod.FileViewer), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
-const SettingsPanel = dynamic(() => import("./SettingsPanel").then((mod) => mod.SettingsPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
-const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog").then((mod) => mod.ProjectTrustDialog), { ssr: false });
-const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod) => mod.SystemPromptPanel), { ssr: false });
-const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
-const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
-const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const FileViewer = dynamic(() => import("./FileViewer.tsx").then((mod) => mod.FileViewer), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const SettingsPanel = dynamic(() => import("./SettingsPanel.tsx").then((mod) => mod.SettingsPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog.tsx").then((mod) => mod.ProjectTrustDialog), { ssr: false });
+const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel.tsx").then((mod) => mod.SystemPromptPanel), { ssr: false });
+const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel.tsx").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
+const DebugPanel = dynamic(() => import("./DebugPanel.tsx").then((mod) => mod.DebugPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const TerminalPanel = dynamic(() => import("./TerminalPanel.tsx").then((mod) => mod.TerminalPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -1027,7 +1028,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const toolbarFeedRef = useRef(toolbarFeed);
   toolbarFeedRef.current = toolbarFeed;
   const {
-    branchTree, branchActiveLeafId, branchSwitchLocked,
+    branchTree, branchActiveLeafId, branchLabels, branchSwitchLocked,
     systemPrompt, systemTools, systemInfoLoading,
     sessionStats, contextUsage, hasTurns,
   } = useSyncExternalStore(
@@ -1284,6 +1285,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       return next.open;
     });
   }, [isMobile]);
+
+  // On a phone the drawer and the right panel cover the page. Settings, over
+  // them, has its own Back.
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  const closeRightPanel = useCallback(() => setRightPanelOpen(false), []);
+  useBackToClose(isMobile && sidebarOpen && !settingsSection, closeSidebar);
+  useBackToClose(isMobile && rightPanelOpen && !settingsSection, closeRightPanel);
 
   const handleRightPanelToggle = useCallback(() => {
     if (isMobile) {
@@ -5914,7 +5922,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       {/* Mobile overlay backdrop */}
       <div
         className={`sidebar-overlay-backdrop${mobileSidebarReady ? "" : " sidebar-mobile-pending"}`}
-        onClick={() => setSidebarOpen(false)}
+        onClick={closeSidebar}
         style={{
           position: "fixed",
           inset: 0,
@@ -6341,6 +6349,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             <BranchNavigator
               tree={branchTree}
               activeLeafId={branchActiveLeafId}
+              labels={branchLabels}
               onLeafChange={handleBranchLeafChange}
               locked={branchSwitchLocked}
               inline
@@ -7177,7 +7186,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       <div
         aria-hidden="true"
         className={`right-panel-overlay-backdrop${rightPanelOpen ? " is-open" : ""}`}
-        onClick={() => setRightPanelOpen(false)}
+        onClick={closeRightPanel}
       />
       {rightPanelOpen && (
         <div

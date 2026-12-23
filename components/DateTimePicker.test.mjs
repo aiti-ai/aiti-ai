@@ -7,7 +7,7 @@ const control = await read("./DelayedSendControl.tsx");
 const picker = await read("./DateTimePicker.tsx");
 
 test("exact-time mode uses the in-house picker instead of the native datetime input", () => {
-  assert.match(control, /import \{ DateTimePicker \} from "\.\/DateTimePicker";/);
+  assert.match(control, /import \{ DateTimePicker \} from "\.\/DateTimePicker(?:\.tsx?)?";/);
   assert.match(control, /<DateTimePicker\s+value=\{atInput\}\s+onChange=\{setAtInput\}/);
   assert.doesNotMatch(control, /type="datetime-local"/);
 });

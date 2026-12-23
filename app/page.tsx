@@ -37,7 +37,7 @@ export default async function Home() {
   const slotDeclarations = getSlotDeclarations();
   return (
     <Suspense>
-      <I18nProvider initialLocale={initialLocale}>
+      <I18nProvider waitForLocale initialLocale={initialLocale}>
         <AppShell extSlotDeclarations={slotDeclarations} />
       </I18nProvider>
     </Suspense>

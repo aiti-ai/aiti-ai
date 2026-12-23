@@ -1140,6 +1140,7 @@ export const koLocale: LocalePlugin = {
     "chat.filesWritten": "변경한 파일",
     "chat.openWrittenFile": "{name} 열기",
     "chat.loadEarlier": "위로 스크롤해 이전 메시지 불러오기",
+    "chat.entryLabel": "라벨: {label}",
     "chat.refreshSession": "Refresh session content",
     "chat.refreshSessionHint": "Session may have been updated elsewhere (e.g. zcode desktop), click to reload",
     "chat.refreshing": "Refreshing…",

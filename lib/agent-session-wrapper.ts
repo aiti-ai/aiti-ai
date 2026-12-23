@@ -134,7 +134,7 @@ type ParkedPrompt = {
   delivering?: boolean;
 };
 
-/** What Recall and Stop hand back to the composer: the texts by queue, and the parked prompts' images. */
+/** What Recall and Stop hand back to the composer: the texts by queue, and the queued and parked prompts' images. */
 type RecalledPrompts = {
   steering: string[];
   followUp: string[];
@@ -1613,6 +1613,34 @@ export class AgentSessionWrapper {
     return { steering, followUp };
   }
 
+  /**
+   * Images on pi's queued steers and follow-ups. `clearQueue()` returns their
+   * texts only; the full user messages (content blocks) sit in the agent's
+   * private PendingMessageQueues, so read them before clearing. An extension's
+   * custom message waits there too, and `clearQueue()` returns no text for it:
+   * its images are not the user's to get back.
+   */
+  private queuedAgentImages(): Array<{ data: string; mimeType: string }> {
+    const agent = this.inner.agent as unknown as {
+      steeringQueue?: { messages?: readonly { role?: unknown; content?: unknown }[] };
+      followUpQueue?: { messages?: readonly { role?: unknown; content?: unknown }[] };
+    };
+    const images: Array<{ data: string; mimeType: string }> = [];
+    for (const queue of [agent.steeringQueue, agent.followUpQueue]) {
+      for (const message of queue?.messages ?? []) {
+        if (message.role !== "user" || !Array.isArray(message.content)) continue;
+        for (const block of message.content) {
+          if (!block || typeof block !== "object") continue;
+          const { type, data, mimeType } = block as { type?: unknown; data?: unknown; mimeType?: unknown };
+          if (type === "image" && typeof data === "string" && typeof mimeType === "string") {
+            images.push({ data, mimeType });
+          }
+        }
+      }
+    }
+    return images;
+  }
+
   /** pi's own queue plus the prompts parked during compaction, as the TUI's `getAllQueuedMessages()`. */
   private mergedQueuedMessages(): { steering: string[]; followUp: string[] } {
     const parked = this.parkedQueueMessages(this.parkedDuringCompaction);
@@ -2764,6 +2792,7 @@ export class AgentSessionWrapper {
         // take at its next turn boundary was still sent, and the rest went out with the
         // next prompt. Prompts parked behind a compaction come back too: Stop ends the
         // compaction, whose end would send them.
+        const agentImages = this.queuedAgentImages();
         const cleared = this.inner.clearQueue();
         const recalled = this.recallParkedPrompts();
         try {
@@ -2771,7 +2800,8 @@ export class AgentSessionWrapper {
           const steering = [...cleared.steering, ...recalled.steering];
           const followUp = [...cleared.followUp, ...recalled.followUp];
           if (!steering.length && !followUp.length) return null;
-          return { steering, followUp, ...(recalled.images ? { images: recalled.images } : {}) };
+          const images = [...agentImages, ...(recalled.images ?? [])];
+          return { steering, followUp, ...(images.length ? { images } : {}) };
         } finally {
           this.releaseForcedShutdownOnceStopped();
         }
@@ -3167,6 +3197,7 @@ export class AgentSessionWrapper {
         // Attachments of the cleared entries: the recall-all path puts the text back into
         // the composer, and the images have to come with it (pi's queue reports text
         // only; the mirror is the only place the payloads live).
+        const agentImages = this.queuedAgentImages();
         const clearedImages = [
           ...this.queueMirror.filter((e) => e.images?.length).flatMap((e) => e.images ?? []),
           ...this.parkedDuringCompaction.filter((e) => e.images?.length).flatMap((e) => e.images ?? []),
@@ -3178,18 +3209,14 @@ export class AgentSessionWrapper {
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         this.persistQueue();
         const cleared = this.inner.clearQueue();
-        const withImages = (texts: { steering: string[]; followUp: string[] }, images: typeof clearedImages) => ({
-          ...texts,
-          ...(images.length > 0 ? { images: images.map((im) => ({ data: im.data, mimeType: im.mimeType })) } : {}),
-        });
-        if (this.parkedDuringCompaction.length === 0) return withImages(cleared, clearedImages);
         const recalled = this.recallParkedPrompts();
+        // The mirror already holds every cleared entry's payloads (parked ones included);
+        // the live pi queue is the fallback when the mirror has none.
+        const images = clearedImages.length > 0 ? clearedImages : [...agentImages, ...(recalled.images ?? [])];
         return {
           steering: [...cleared.steering, ...recalled.steering],
           followUp: [...cleared.followUp, ...recalled.followUp],
-          ...(clearedImages.length > 0
-            ? { images: clearedImages.map((im) => ({ data: im.data, mimeType: im.mimeType })) }
-            : {}),
+          ...(images.length ? { images: images.map((im) => ({ data: im.data, mimeType: im.mimeType })) } : {}),
         };
       }
 

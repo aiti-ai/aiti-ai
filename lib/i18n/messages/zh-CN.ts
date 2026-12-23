@@ -1182,6 +1182,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.filesWritten": "改动的文件",
     "chat.openWrittenFile": "打开 {name}",
     "chat.loadEarlier": "向上滚动以加载更早的消息",
+    "chat.entryLabel": "标签：{label}",
     "chat.refreshSession": "刷新会话内容",
     "chat.refreshSessionHint": "会话可能已被其他端更新（如 zcode 桌面端续写），点此重新加载",
     "chat.refreshing": "刷新中…",

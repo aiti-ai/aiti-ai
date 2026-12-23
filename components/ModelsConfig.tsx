@@ -3,9 +3,10 @@
 import type { MessageKey } from "@/lib/i18n/types";
 import { LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
 import { useState, useEffect, useCallback, useId, useMemo, useRef, type ButtonHTMLAttributes, type DragEvent } from "react";
-import { useIsMobile } from "@/hooks/useIsMobile";
-import { useOverlayBack } from "@/hooks/useOverlayBack";
-import { apiUrl } from "@/lib/base-path";
+import { useBackToClose } from "@/hooks/useBackToClose.ts";
+import { useIsMobile } from "@/hooks/useIsMobile.ts";
+import { useOverlayBack } from "@/hooks/useOverlayBack.ts";
+import { apiUrl } from "@/lib/base-path.ts";
 import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
 import type { DiscoveredModel } from "@/lib/model-discovery";
@@ -2013,6 +2014,8 @@ function AddProviderPicker({
   useOverlayBack(isMobile, onClose);
 
   useEffect(() => { setTimeout(() => inputRef.current?.focus(), 30); }, []);
+  // Android's Back closes the picker, not Settings under it.
+  useBackToClose(true, onClose);
 
   const q = search.trim().toLowerCase();
 

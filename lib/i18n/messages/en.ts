@@ -1142,6 +1142,7 @@ export const enMessages = {
   "chat.filesWritten": "Files changed",
   "chat.openWrittenFile": "Open {name}",
   "chat.loadEarlier": "Scroll up to load earlier messages",
+  "chat.entryLabel": "Label: {label}",
   "chat.refreshSession": "Refresh session content",
   "chat.refreshSessionHint": "Session may have been updated elsewhere (e.g. zcode desktop), click to reload",
   "chat.refreshing": "Refreshing…",

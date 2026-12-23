@@ -289,10 +289,10 @@ test("forking stays available during a run while in-session branch switches wait
 
   assert.match(leafChangeSource, /if \(bashRunningRef\.current \|\| agentRunningRef\.current \|\| isCompacting\) return;/);
   assert.match(source, /const branchSwitchLocked = agentRunning \|\| bashRunning \|\| isCompacting;/);
-  assert.match(source, /onBranchDataChange\(data\?\.tree \?\? \[\], activeLeafId, handleLeafChange, branchSwitchLocked\)/);
+  assert.match(source, /onBranchDataChange\(data\?\.tree \?\? \[\], activeLeafId, handleLeafChange, branchSwitchLocked(?:, data\?\.labels)?\)/);
   // 合并适配（上游 v0.21.0）：锁值改走 toolbar feed——hook 仍经 onBranchDataChange 上报
   // （上方断言），ChatWindow shim 写入 feed，AppShell 订阅后只传给 BranchNavigator。
-  assert.match(appShellSource, /branchTree, branchActiveLeafId, branchSwitchLocked,/);
+  assert.match(appShellSource, /branchTree, branchActiveLeafId, (?:branchLabels, )?branchSwitchLocked,/);
   // 2026-11-15 (d3d11cc7): the mobile overlay's BranchNavigator (the second
   // locked={branchSwitchLocked} site) retired with the horizontal tier — one pin left.
   assert.equal((appShellSource.match(/locked=\{branchSwitchLocked\}/g) ?? []).length, 1);

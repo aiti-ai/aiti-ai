@@ -1,4 +1,4 @@
-import type { LocalePlugin } from "../types";
+import type { LocalePlugin } from "../types.ts";
 
 /** Встроенный русский языковой пакет Pi Web. */
 export const ruLocale: LocalePlugin = {
@@ -854,6 +854,7 @@ export const ruLocale: LocalePlugin = {
     "chat.filesWritten": "Изменены файлы",
     "chat.openWrittenFile": "Открыть {name}",
     "chat.loadEarlier": "Прокрутите вверх, чтобы загрузить предыдущие сообщения",
+    "chat.entryLabel": "Метка: {label}",
     "chat.scrollToLatest": "Прокрутить к последнему",
     "chat.extensionRequest": "запрос расширения",
     "chat.extensionExpiresIn": "срок истекает через {seconds} с",

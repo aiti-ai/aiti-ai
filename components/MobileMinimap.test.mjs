@@ -31,7 +31,7 @@ test("the phone minimap is a full-screen panel like the file panel", () => {
   assert.match(panel, /id="chat-minimap-panel"/);
   assert.match(panel, /focusModalPanel\(document, panelRef\.current, \{ restoreTextEntry: false \}\)/);
   assert.match(panel, /listenForStackedDialogEscape\(document, onClose\)/);
-  assert.match(panel, /import \{ ChatMinimapTurnsList \} from "\.\/ChatMinimap";/);
+  assert.match(panel, /import \{ ChatMinimapTurnsList \} from "\.\/ChatMinimap(?:\.tsx?)?";/);
   assert.match(panel, /<ChatMinimapTurnsList[\s\S]*?\btouch\b/);
   assert.doesNotMatch(panel, /<AssistantOutline|getUserPreview|chatMinimap\.locateAssistant|data-minimap-preview|data-turn-active|className=\{styles\.(earlier|turn|number|toolBadge|user|userText|assistant|assistantJump|heading|paragraph)\}/);
   const panelRule = panelCss.slice(panelCss.indexOf(".panel {"), panelCss.indexOf("}", panelCss.indexOf(".panel {")));

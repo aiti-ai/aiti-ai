@@ -4,6 +4,7 @@ import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import type { Element, Root } from "hast";
+import { useMathPlugins } from "@/hooks/useMathPlugins";
 import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
 import { buildTicketUrl } from "@/lib/file-tickets";
 
@@ -11,7 +12,7 @@ import { blockPlainText } from "@/lib/markdown-block-text";
 import { scanFences, type FenceScanEntry } from "@/lib/markdown-blocks.ts";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
 
-import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, jumpToMarkdownFragment, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
+import { createMarkdownUrlTransform, escapeRawHtmlTags, isExternalMarkdownHref, jumpToMarkdownFragment, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { useMathMarkdownPlugins } from "@/lib/use-math-plugins";
 import { isPlantUmlLang } from "@/lib/plantuml.ts";
 import { parseUnifiedPatch } from "@/lib/patch.ts";
@@ -141,6 +142,52 @@ function isBareUrlLink({ tagName, children }: Element): boolean {
   if (tagName !== "a" || children.length !== 1) return false;
   const label = children[0];
   return label.type === "text" && /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+$/i.test(label.value);
+}
+
+const markdownBidiRehypePlugins = [...(markdownRehypePlugins ?? []), markdownDirectionPlugin];
+const markdownBidiDocumentRehypePlugins = [...(markdownDocumentRehypePlugins ?? []), markdownDirectionPlugin];
+
+interface MarkdownBlockProps {
+  markdown: string;
+  remarkPlugins: typeof markdownRemarkPlugins;
+  urlTransform: typeof markdownUrlTransform;
+  rehypePlugins: typeof markdownRehypePlugins;
+  components: Components;
+}
+
+/** One parse; skipped while its text and renderers stay the same. */
+const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, urlTransform, rehypePlugins, components }: MarkdownBlockProps) {
+  const mathPlugins = useMathPlugins(rehypePlugins);
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={mathPlugins}
+      urlTransform={urlTransform}
+      components={components}
+    >
+      {markdown}
+    </ReactMarkdown>
+  );
+});
+
+/**
+ * A fenced block: a diagram's block for mermaid, svg and plantuml, a patch view for a diff, else a
+ * code block. `fenceStreaming`: the fence may still grow (no closing line yet, or a streaming block
+ * that is not the fence alone).
+ */
+function renderFence(lang: string, code: string, isStreaming: boolean | undefined, fenceStreaming = isStreaming) {
+  if (lang === "mermaid") return <MermaidBlock code={code} isStreaming={fenceStreaming} defaultPreview />;
+  if (lang === "svg") return <SvgBlock code={code} isStreaming={fenceStreaming} />;
+  if (isPlantUmlLang(lang)) return <PlantUmlBlock code={code} lang={lang} isStreaming={fenceStreaming} />;
+  // A unified patch in a reply gets the view an applied edit gets, so an
+  // answer can show a diff instead of describing it. A fence the patch
+  // parser rejects (prose tagged as diff) stays a code block, and so does one
+  // that may still grow, as a diagram keeps its source: a half-written patch
+  // would jump between the two views.
+  if ((lang === "diff" || lang === "patch") && !fenceStreaming && isUnifiedPatch(code)) {
+    return <PatchFence lang={lang} code={code} />;
+  }
+  return <CodeBlock code={code} lang={lang} isStreaming={isStreaming} />;
 }
 
 /** The last scanned fence that starts at or before `line`: the fence the code at that line belongs to. */
