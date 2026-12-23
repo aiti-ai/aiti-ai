@@ -1,31 +1,38 @@
-# Pinned TightVNC build (patched)
+# Patched TightVNC build
 
-> **Status: pending (2026-12-23)** — the binary is not shipped in the package for now.
-> It was removed after Socket.dev's supply-chain score dropped to 51 on the release
-> that bundled it (a 1.8 MB Windows PE in an npm package). The patched VNC
-> multi-monitor endpoints need it back: either via `UI_ENV_TVNSERVER_EXE`, an
-> existing `cache/tightvnc-aiti/tvnserver.exe`, or by restoring the asset here.
-> Decision on how to redistribute it is pending.
-
-`tvnserver-2.7.10-aiti1.exe` is a TightVNC 2.7.10 server built from a fork with
-two small patches, used for the per-monitor VNC endpoints on Windows:
+The extension uses a TightVNC 2.7.10 server built from the fork
+`aiti-ai/tightvnc-server`, with patches for the Windows per-monitor VNC
+endpoints:
 
 - `PortMappingRect::toString/parse` round-trips **negative screen origins**
   (`1920x1080-1920+1440`): monitors left of or above the primary display have
   negative coordinates.
 - an **extra RFB server keeps its fixed view port**: it is no longer cropped by
   the dynamic view port of the main server (the "share only" selection).
+- absolute mouse coordinates are normalized across the virtual desktop, so
+  clicks on a secondary monitor land there.
 
-sha256: `5f4b88b31cc33fe59bbee22e9e4a4b434b67050ac1b393abaa0c32857eb2f4a4`
+## Distribution
+
+The binary is **not bundled** with this npm package (a 1.8 MB Windows PE in an
+npm package hurts supply-chain scoring). The extension downloads it on demand
+with justget:
+
+- primary: `https://github.com/aiti-ai/tightvnc-server/releases/download/v<ver>/tvnserver-v<ver>-win64.exe`
+- mirror: `https://gitee.com/aiti-ai/tightvnc-server/releases/download/v<ver>/...`
+
+The tag and file name are pinned in `PATCHED_TVNSERVER` (`lib/win-display.ts`).
+`UI_ENV_TVNSERVER_EXE` points at an existing binary; `UI_ENV_TVNSERVER_URL`,
+`UI_ENV_TVNSERVER_MIRRORS` and `UI_ENV_TVNSERVER_SHA256` override the download.
+
+Downloads land in `cache/tightvnc-aiti/tvnserver.exe`. The server runs in app
+mode from that private directory: it never replaces the system TightVNC install
+or registers a service, and the system service on 5900 is only probed.
 
 ## How it is rebuilt
 
-1. Apply the patches to a TightVNC 2.7.10 source tree (`server-config-lib/PortMappingRect.cpp`,
-   `tvnserver-app/RfbServer.cpp/.h`, `tvnserver-app/RfbClientManager.cpp/.h`, ...).
-2. `build-tvnserver.cmd` with VS2022 BuildTools + Windows SDK 10.0.26100 (v143).
-3. Copy `x64/Release/tvnserver.exe` here, bump the file name and
-   `PATCHED_TVNSERVER` in `lib/win-display.ts` (version + sha256).
-
-The extension runs this copy from its own cache directory (`cache/tightvnc-aiti/`)
-in app mode; it never replaces the system TightVNC install or registers a
-service. Unsigned by design: it only runs from that private directory.
+In the fork: `build.cmd x64 Release` (VS2022 BuildTools + a Windows 10/11 SDK,
+v143). Pushing a `v*` tag runs the release workflow, which packages the exe with
+`LICENSE.txt` and `PATCHES.md`, writes `SHA256SUMS.txt`, publishes the GitHub
+release and mirrors it to Gitee. TightVNC is GPLv2: the fork source is public and
+every release ships the license.

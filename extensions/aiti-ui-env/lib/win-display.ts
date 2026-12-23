@@ -25,14 +25,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { findTightVnc, winExec, winPortListening, winPwsh, winPwshFile, winServiceState, winTightVncSetAppPassword, winVncPassword } from "./win.js";
 import { downloadArtifact } from "./artifact-download.js";
-
-/** Extension install root (the deployed tree carries assets/ next to lib/).
- *  It is not derivable from the data dir: <dataRoot>/config and <dataRoot>/cache
- *  live under ~/.pi/web/data/<ext>, while the assets live in the install tree. */
-const EXT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // ─────────────────────────── types ───────────────────────────
 
@@ -1094,22 +1088,21 @@ export const VNC_EXTRA_PORT_BASE = Number(process.env.UI_ENV_VNC_EXTRA_BASE || 5
  *  TightVNC service keeps 5900, so the app instance must not fight it for it. */
 export const VNC_MAIN_PORT = Number(process.env.UI_ENV_VNC_MAIN_PORT || 5960);
 
-/** Pinned patched TightVNC build: negative coordinates round-trip and an extra
- *  server keeps its fixed view port (no cropping by the main server's dynamic
- *  view port). Built from the fork; see assets/README.md. */
+/** Patched TightVNC build: negative coordinates round-trip and an extra server
+ *  keeps its fixed view port (no cropping by the main server's dynamic view
+ *  port). Built and released by the fork; the extension downloads it on demand
+ *  instead of bundling the exe. */
 export const PATCHED_TVNSERVER = {
-  version: "2.7.10-aiti1",
-  file: "tvnserver-2.7.10-aiti1.exe",
-  sha256: "5f4b88b31cc33fe59bbee22e9e4a4b434b67050ac1b393abaa0c32857eb2f4a4",
+  version: "2.7.10-aiti.1",
+  file: "tvnserver-v2.7.10-aiti.1-win64.exe",
+  tag: "v2.7.10-aiti.1",
+  ghRepo: "aiti-ai/tightvnc-server",
+  giteeRepo: "aiti-ai/tightvnc-server",
 } as const;
 
 export interface VncPortMapping { port: number; index: number; id: string; rect: WinRect }
 
 function sleepMs(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }
-
-function fileSha256(file: string): string | null {
-  try { return createHash("sha256").update(fs.readFileSync(file)).digest("hex"); } catch { return null; }
-}
 
 function vncPortFile(cacheDir: string): string { return path.join(cacheDir, "win-vnc-ports.json"); }
 
@@ -1208,48 +1201,51 @@ export function saveMonitorSignature(cacheDir: string, sig: string): void {
   try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(signatureFile(cacheDir), sig); } catch { /* best effort */ }
 }
 
-// ── the pinned patched server binary ──
+// ── the patched server binary (downloaded on demand) ──
 
-export interface PatchedTvn { path: string; source: "env" | "asset" | "cache"; verified: boolean; sha256: string; error?: string }
+export interface PatchedTvn { path: string; source: "env" | "cache" }
 
 function patchedRunPath(cacheDir: string): string { return path.join(cacheDir, "tightvnc-aiti", "tvnserver.exe"); }
 
-/** Locate the pinned build: explicit env override → the extension asset →
- *  the private runtime copy. Only the pinned sha256 counts as verified. */
+/** Explicit override (`UI_ENV_TVNSERVER_EXE`) or an already downloaded copy.
+ *  Nothing is bundled with the extension. */
 export function findPatchedTvnServer(cacheDir: string): PatchedTvn | null {
-  const candidates: { p: string; source: PatchedTvn["source"] }[] = [
-    { p: (process.env.UI_ENV_TVNSERVER_EXE || "").trim(), source: "env" },
-    { p: path.join(EXT_ROOT, "assets", PATCHED_TVNSERVER.file), source: "asset" },
-    { p: patchedRunPath(cacheDir), source: "cache" },
-  ];
-  for (const c of candidates) {
-    if (!c.p) continue;
-    const sha = fileSha256(c.p);
-    if (!sha) continue;
-    const verified = sha.toLowerCase() === PATCHED_TVNSERVER.sha256;
-    if (!verified && c.source !== "env") continue; // a corrupt asset/copy is not a candidate
-    return { path: c.p, source: c.source, verified, sha256: sha, error: verified ? undefined : `sha256 ${sha} differs from the pinned ${PATCHED_TVNSERVER.sha256}` };
+  const envPath = (process.env.UI_ENV_TVNSERVER_EXE || "").trim();
+  for (const [p, source] of [[envPath, "env"], [patchedRunPath(cacheDir), "cache"]] as const) {
+    if (!p) continue;
+    try { if (fs.existsSync(p)) return { path: p, source }; } catch { /* ignore */ }
   }
   return null;
 }
 
-/** Copy the pinned build into a private run directory (never the system
- *  install) and return the path to execute. */
-export function ensurePatchedTvnServer(cacheDir: string): { ok: boolean; path?: string; error?: string } {
+/** Release asset URLs: GitHub primary, Gitee mirror (both serve the same file). */
+export function patchedTvnUrls(): { primary: string; mirror: string } {
+  const tag = (process.env.UI_ENV_TVNSERVER_TAG || PATCHED_TVNSERVER.tag).trim();
+  const gh = (process.env.UI_ENV_TVNSERVER_GH_REPO || PATCHED_TVNSERVER.ghRepo).trim();
+  const ge = (process.env.UI_ENV_TVNSERVER_GITEE_REPO || PATCHED_TVNSERVER.giteeRepo).trim();
+  const primary = (process.env.UI_ENV_TVNSERVER_URL || "").trim()
+    || `https://github.com/${gh}/releases/download/${tag}/${PATCHED_TVNSERVER.file}`;
+  return { primary, mirror: `https://gitee.com/${ge}/releases/download/${tag}/${PATCHED_TVNSERVER.file}` };
+}
+
+/** Locate the patched server, downloading it with justget when absent (GitHub
+ *  primary, Gitee mirror; `UI_ENV_TVNSERVER_URL`/`_MIRRORS`/`_SHA256` override). */
+export async function ensurePatchedTvnServer(cacheDir: string): Promise<{ ok: boolean; path?: string; downloaded?: boolean; error?: string }> {
   const found = findPatchedTvnServer(cacheDir);
-  if (!found) return { ok: false, error: "patched tvnserver is missing (assets/" + PATCHED_TVNSERVER.file + ")" };
-  if (!found.verified) return { ok: false, error: found.error };
-  const run = patchedRunPath(cacheDir);
-  try {
-    fs.mkdirSync(path.dirname(run), { recursive: true });
-    if ((fileSha256(run) || "").toLowerCase() !== PATCHED_TVNSERVER.sha256) {
-      fs.copyFileSync(found.path, run + ".tmp");
-      fs.renameSync(run + ".tmp", run);
-    }
-    return { ok: true, path: run };
-  } catch (e) {
-    return { ok: false, error: String((e as Error).message) };
-  }
+  if (found) return { ok: true, path: found.path };
+  const out = patchedRunPath(cacheDir);
+  const { primary, mirror } = patchedTvnUrls();
+  const extra = (process.env.UI_ENV_TVNSERVER_MIRRORS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const dl = await downloadArtifact({
+    name: "tightvnc-patched",
+    urls: [primary, mirror, ...extra],
+    output: out,
+    sha256: (process.env.UI_ENV_TVNSERVER_SHA256 || "").trim().toLowerCase() || undefined,
+    minBytes: 500 * 1024,
+    timeoutMs: Number(process.env.UI_ENV_DOWNLOAD_TIMEOUT_MS) || 180000,
+  });
+  if (!dl.ok) return { ok: false, error: `patched tvnserver download failed (${primary}): ${dl.error || "?"}` };
+  return { ok: true, path: out, downloaded: true };
 }
 
 // ── app-mode instance (HKCU config, no elevation) ──
@@ -1323,7 +1319,7 @@ export async function winEnsureAppVnc(cacheDir: string, configDir: string): Prom
       hint: "stop it first (tvnserver -controlapp -shutdown) or let this extension manage it",
     };
   }
-  const mat = ensurePatchedTvnServer(cacheDir);
+  const mat = await ensurePatchedTvnServer(cacheDir);
   if (!mat.ok || !mat.path) return { ok: false, error: mat.error || "patched tvnserver unavailable" };
   const pw = winVncPassword(configDir);
   if (pw) await winTightVncSetAppPassword(pw);

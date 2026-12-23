@@ -7,7 +7,10 @@ import { createJiti } from "jiti";
 
 const env = await createJiti(import.meta.url).import("./env.ts");
 
-test("resolveBin scans PATH in-process (a crafted name is data, not shell text)", async () => {
+test("resolveBin scans PATH in-process (a crafted name is data, not shell text)", {
+  // Windows delegates to where.exe (PATHEXT-aware), so an extensionless fixture is not found.
+  skip: process.platform === "win32" && "POSIX PATH lookup only",
+}, async () => {
   const dir = mkdtempSync(join(tmpdir(), "ui-env-bin-"));
   const prev = process.env.PATH;
   try {

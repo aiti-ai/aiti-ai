@@ -121,13 +121,12 @@ ServerInit，浏览器端表现就是「一直连接中/反复重连」。只有
 - **每屏一个 RFB 端口**：TightVNC 的 `ExtraPorts = 端口:WxH+X+Y,...` 在**一个 server 进程**里为每块屏开一个端点，
   等价于 Linux 的「每屏一个 x11vnc」。映射由扩展自动生成（`assignVncPorts`：同一显示器 id 保持原端口，
   被别的程序占用的端口跳过），用户不接触坐标/端口。
-- **一律使用内置补丁版 `tvnserver`**（`assets/tvnserver-2.7.10-aiti1.exe`，sha256 钉在 `PATCHED_TVNSERVER`）：
-  原版会把额外端口裁剪到主屏高度、且不接受负坐标（主屏左侧/上方的屏）。补丁版由扩展从私有目录
-  `cache/tightvnc-aiti/` 以**应用模式**运行，读 **HKCU** `SOFTWARE\TightVNC\Server`，无需 UAC；
-  系统安装的 TightVNC（服务，5900）只探测不动。
-  **待定（2026-12-23）**：该 exe 暂不进包（Socket 供应链评分从 73 掉到 51 的同一版本首次带上它），
-  已从 `assets/` 移除；多屏端点需要时经 `UI_ENV_TVNSERVER_EXE`、已有 `cache/tightvnc-aiti/` 副本或
-  重新放回资产恢复。如何再分发待定，见 `assets/README.md`。
+- **一律使用补丁版 `tvnserver`**（fork `aiti-ai/tightvnc-server` 的 release 资产，`PATCHED_TVNSERVER` 记
+  tag/文件名/仓库）：原版会把额外端口裁剪到主屏高度、且不接受负坐标（主屏左侧/上方的屏）。**扩展不内置 exe**
+  （npm 包里带 1.8 MB 的 Windows PE 会拉低供应链评分）：运行时用 justget 按需下载
+  （GitHub 主源 + Gitee 镜像 → `cache/tightvnc-aiti/tvnserver.exe`）；`UI_ENV_TVNSERVER_EXE` 可指定现成
+  二进制，`UI_ENV_TVNSERVER_URL`/`_MIRRORS`/`_SHA256` 覆盖下载源与校验。补丁版以**应用模式**运行，
+  读 **HKCU** `SOFTWARE\TightVNC\Server`，无需 UAC；系统安装的 TightVNC（服务，5900）只探测不动。
 - **单实例互斥**：TightVNC 不允许两个 server 同时跑。若已有别的实例在运行，`winEnsureAppVnc` 返回
   `another TightVNC app instance is running`（**绝不自动杀**）；面板给「停止其它实例」按钮（需确认）。
 - **自动同步**：显示器签名（`monitorSignature` = 排序后的 `id+rect+primary` 哈希）变化才重写 ExtraPorts
