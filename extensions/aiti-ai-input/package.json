@@ -31,12 +31,12 @@
       }
     ]
   },
-  "description": "Input enhancement for the AI chat composer: two-tier autocomplete (instant local \u2192 AI fallback), speech-input detection with spelling repair, streaming ASR with 2-pass refinement, switchable recognition engines (self-hosted / xfyun / Baidu / SiliconFlow / any OpenAI-compatible endpoint), hotwords, and usage reports.",
+  "description": "Input enhancement for the AI chat composer: two-tier autocomplete (instant local → AI fallback), speech-input detection with spelling repair, streaming ASR with 2-pass refinement, switchable recognition engines (self-hosted / xfyun / Baidu / SiliconFlow / any OpenAI-compatible endpoint), hotwords, and usage reports.",
   "displayNameI18n": {
     "en": "AI Input Enhancer"
   },
   "descriptionI18n": {
-    "zh-CN": "\u804a\u5929\u8f93\u5165\u6846\u589e\u5f3a \u2014\u2014 L0/L1 \u4e24\u5c42\u81ea\u52a8\u8865\u5168 + \u6536\u85cf\u8054\u60f3 + \ud83c\udfa4 \u5b9e\u65f6 ASR \u8bed\u97f3\u8f93\u5165\uff08\u591a\u5f15\u64ce\u53ef\u63d2\u62d4/\u70ed\u8bcd/2-pass \u7cbe\u4fee\uff09+ \u542c\u5199\u68c0\u6d4b\u4fee\u590d"
+    "zh-CN": "聊天输入框增强 —— L0/L1 两层自动补全 + 收藏联想 + 🎤 实时 ASR 语音输入（多引擎可插拔/热词/2-pass 精修）+ 听写检测修复"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
@@ -46,7 +46,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "\u4f60\u8fd8\u6ca1\u6253\u5b8c\u7684\u5b57\uff0c\u5b83\u5df2\u7ecf\u66ff\u4f60\u60f3\u5230\u4e00\u534a\u4e86\u3002",
+  "soul": "你还没打完的字，它已经替你想到一半了。",
   "soulI18n": {
     "en": "Before you finish typing, it has already guessed half of it."
   },
@@ -66,7 +66,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "bf22f396f0781907",
+  "contentHash": "021f35d2e44cf717",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

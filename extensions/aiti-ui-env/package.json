@@ -5,12 +5,12 @@
     "name": "aiti-ai",
     "url": "https://github.com/aiti-ai"
   },
-  "description": "Environment allocator for UI debugging on headless background servers \u2014 a 4-state mode arbiter decides whether newly launched MCP/apps land on a real desktop or an Xvfb headless virtual display (Xvfb+openbox+picom+AT-SPI virtual display + VNC-on-web + RDP-on-web), service-ized on Linux/Windows/macOS; the VNC password is authenticated by the VNC server itself (the bridge is pure passthrough)",
+  "description": "Environment allocator for UI debugging on headless background servers — a 4-state mode arbiter decides whether newly launched MCP/apps land on a real desktop or an Xvfb headless virtual display (Xvfb+openbox+picom+AT-SPI virtual display + VNC-on-web + RDP-on-web), service-ized on Linux/Windows/macOS; the VNC password is authenticated by the VNC server itself (the bridge is pure passthrough)",
   "displayNameI18n": {
     "en": "UI Environment"
   },
   "descriptionI18n": {
-    "zh-CN": "\u540e\u53f0\u65e0\u5934\u670d\u52a1\u5668 UI \u8c03\u8bd5\u7684\u73af\u5883\u5206\u914d\u5668 \u2014\u2014 4 \u6001\u6a21\u5f0f\u88c1\u51b3\u65b0\u542f\u52a8 MCP/\u5e94\u7528\u7684\u663e\u793a\u73af\u5883\uff0cXvfb+openbox+AT-SPI \u865a\u62df\u5c4f + VNC-on-web + RDP-on-web\uff0cLinux/Windows/macOS \u4e09\u5e73\u53f0\u670d\u52a1\u5316\uff1bVNC \u5bc6\u7801\u7531 VNC server \u81ea\u5df1\u8ba4\u8bc1\uff08\u6865\u7eaf\u900f\u4f20\uff09"
+    "zh-CN": "后台无头服务器 UI 调试的环境分配器 —— 4 态模式裁决新启动 MCP/应用的显示环境，Xvfb+openbox+AT-SPI 虚拟屏 + VNC-on-web + RDP-on-web，Linux/Windows/macOS 三平台服务化；VNC 密码由 VNC server 自己认证（桥纯透传）"
   },
   "type": "module",
   "aiti": {
@@ -31,7 +31,7 @@
         "wmctrl",
         "xterm"
       ],
-      "darwin": "\u539f\u751f\u684c\u9762\u5373\u663e\u793a\uff08macOS \u652f\u6301\uff1aAqua \u4f1a\u8bdd\u63a2\u6d4b + \u5c4f\u5e55\u5171\u4eab\uff09"
+      "darwin": "原生桌面即显示（macOS 支持：Aqua 会话探测 + 屏幕共享）"
     },
     "services": [
       {
@@ -63,9 +63,9 @@
     "justget": "^0.2.4",
     "@aiti-ai/ext-shared": "^0.1.22"
   },
-  "soul": "\u6ca1\u6709\u663e\u793a\u5668\uff0c\u4e5f\u53ef\u4ee5\u6709\u821e\u53f0\u3002",
+  "soul": "没有显示器，也可以有舞台。",
   "soulI18n": {
-    "en": "No monitor needed \u2014 there can still be a stage."
+    "en": "No monitor needed — there can still be a stage."
   },
   "aitiConfigs": {
     "configFiles": [
@@ -84,7 +84,7 @@
       }
     ]
   },
-  "contentHash": "7e67215bdf26176f",
+  "contentHash": "0becf5b91da639e9",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
