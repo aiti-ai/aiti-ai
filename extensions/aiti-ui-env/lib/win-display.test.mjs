@@ -175,3 +175,16 @@ test("the patched server asset name follows the architecture and the pinned tag"
   assert.match(wd.patchedTvnUrls().primary, /^https:\/\/github\.com\/aiti-ai\/tightvnc\/releases\/download\/v2\.8\.91-aiti\.1\//);
   assert.match(wd.patchedTvnUrls().mirror, /^https:\/\/gitee\.com\/aiti-ai\/tightvnc\/releases\/download\/v2\.8\.91-aiti\.1\//);
 });
+
+test("the managed tvnserver INI round-trips and merges", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "vnc-ini-"));
+  assert.deepEqual(wd.readVncIni(dir), {});
+  const w = wd.writeVncIni(dir, { RfbPort: "5960", ExtraPorts: "5901:1920x1080-1920+1440" });
+  assert.equal(w.ok, true);
+  assert.deepEqual(wd.readVncIni(dir), { RfbPort: "5960", ExtraPorts: "5901:1920x1080-1920+1440" });
+  wd.writeVncIni(dir, { ExtraPorts: "5902:2160x1440+0+0" });
+  assert.deepEqual(wd.readVncIni(dir), { RfbPort: "5960", ExtraPorts: "5902:2160x1440+0+0" });
+});

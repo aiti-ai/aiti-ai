@@ -1289,14 +1289,17 @@ export async function winAppVncState(cacheDir: string): Promise<WinAppVncState> 
   const mine = servers.find((p) => same(p.exe, oursPath));
   const foreign = servers.filter((p) => p !== mine && p.exe).map((p) => ({ pid: p.pid, exe: p.exe }));
   const first = mine ?? servers[0];
+  // The main port lives in the managed INI (it may have shifted from the default
+  // when another process held it), so report the configured one, not the constant.
+  const mainPort = Number(readVncIni(cacheDir).RfbPort) || VNC_MAIN_PORT;
   return {
     running: servers.length > 0,
     ours: !!mine,
     pid: first?.pid,
     exe: first?.exe,
     foreign,
-    mainPort: VNC_MAIN_PORT,
-    mainListening: await winPortListening(VNC_MAIN_PORT),
+    mainPort,
+    mainListening: await winPortListening(mainPort),
   };
 }
 
