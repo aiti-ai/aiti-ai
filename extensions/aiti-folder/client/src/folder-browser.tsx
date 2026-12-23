@@ -690,8 +690,8 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
 
 // ── 文件行操作区（与文件夹 DirOpsMenu 同款：大屏悬停显示操作按钮；小屏无悬停→点击后部等效悬停，
 // 再点「+」展开菜单。点击文件名仍开文件；点击操作区不冒泡到行）。
-function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; /** the entry is a directory (a git status row for a nested repo): file-only actions hide, trash/terminal act on the folder */ isDir?: boolean; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void; onOpenChange?: (open: boolean) => void }) {
-  const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, staged, gitOp, onRequestDiscard, gitScope, isDir } = props;
+function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; /** the entry is a directory (a git status row for a nested repo): file-only actions hide, trash/terminal act on the folder */ isDir?: boolean; /** the entry is already gone per git status (D badge): hide the trash action */ missing?: boolean; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void; onOpenChange?: (open: boolean) => void }) {
+  const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, staged, gitOp, onRequestDiscard, gitScope, isDir, missing } = props;
   const [open, setOpen] = useState(false); const [pos, setPos] = useState<{left:number;top:number}|null>(null);
   const opsRef = useRef<HTMLDivElement | null>(null);
   const onOpenChange = props.onOpenChange;
@@ -747,12 +747,12 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
   const [infoOpen, setInfoOpen] = useState(false);
   // 移动/复制弹窗：null=关，"move"/"copy"=弹窗模式（共用 TransferDialog）
   const [transfer, setTransfer] = useState<null | "move" | "copy">(null);
-  const doRenameFile = async ()=>{ const n=renameName.trim(); if(!n||!renameMode) return; try{ const r=await fetch(apiUrl("/api/extensions/aiti-folder/rename"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:filePath,newName:n})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok){ void uiAlert({ message: d.error || ("HTTP " + r.status), kind: "error" }); return; } setRenameMode(false); setRenameName(""); setOpen(false); onRefresh && onRefresh(); }catch(e:any){ void uiAlert({ message: e && e.message ? e.message : String(e), kind: "error" }); } };
+  const doRenameFile = async ()=>{ const n=renameName.trim(); if(!n||!renameMode) return; try{ const r=await fetch(apiUrl("/api/extensions/aiti-folder/rename"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:filePath,newName:n})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok){ const em=String(d.error||("HTTP " + r.status)); if(/不存在/.test(em)){ setRenameMode(false); setRenameName(""); setOpen(false); onRefresh && onRefresh(); void uiAlert({ message: tt("files.goneRefreshed"), kind: "info" }); return; } void uiAlert({ message: em, kind: "error" }); return; } setRenameMode(false); setRenameName(""); setOpen(false); onRefresh && onRefresh(); }catch(e:any){ void uiAlert({ message: e && e.message ? e.message : String(e), kind: "error" }); } };
   const visible = hovered || open || !!transfer;
   return (
     <div ref={opsRef} data-fileops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, display:"flex", alignItems:"center", gap:3, zIndex:40, visibility:visible?"visible":"hidden" }}>
       {!quickOnly && onAtMention ? <button onClick={e=>{e.stopPropagation(); handleAt();}} title={tt("files.insertPathTitle")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}>@</button> : null}
-      {!quickOnly && onTrash ? <button onClick={e=>{e.stopPropagation(); handleTrash();}} title={tt("files.trash")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--danger, #ef4444)", cursor:"pointer", lineHeight:1, flexShrink:0 }}><MiTrash/></button> : null}
+      {!quickOnly && onTrash && !missing ? <button onClick={e=>{e.stopPropagation(); handleTrash();}} title={tt("files.trash")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--danger, #ef4444)", cursor:"pointer", lineHeight:1, flexShrink:0 }}><MiTrash/></button> : null}
       {!quickOnly && !isDir ? <button onClick={()=>doDownload()} title={tt("files.download")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}><MiDownload/></button> : null}
       <button onClick={toggle} title={tt("files.rename")+" / "+tt("files.download")+" / "+tt("files.insertPath")+" / "+tt("files.trash")} style={{ width:24, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:open?"var(--bg-selected)":"var(--bg-panel)", color:open?"var(--accent)":"var(--text-dim)", cursor:"pointer", fontSize:14, fontWeight:700, lineHeight:1, flexShrink:0, transition:"color 0.12s, background 0.12s" }}>⋮</button>
       {open ? (
@@ -804,7 +804,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             menuSep("s-org"),
             menuActionRow("row-org", tt("files.menuOrganize"), [
               { key:"rn", title: tt("files.rename"), icon:<MiPencil/>, onClick: doRename },
-              ...(onTrash ? [{ key:"tr", title: tt("files.trash"), icon:<MiTrash/>, onClick: handleTrash }] : []),
+              ...(onTrash && !missing ? [{ key:"tr", title: tt("files.trash"), icon:<MiTrash/>, onClick: handleTrash }] : []),
             ]),
             menuItem(<MiMove/>, tt("files.move"), ()=>{ setTransfer("move"); }, "mv"),
             menuItem(<MiCopyTo/>, tt("files.copyTo"), ()=>{ setTransfer("copy"); }, "cpto"),
@@ -1612,7 +1612,7 @@ function TreeNode(o: any) {
           <button onClick={e=>{e.stopPropagation(); onOpenFolder(node.fullPath, node.name);}} title={tt("files.openInPanel")}
             style={{position:"absolute",right:32,top:"50%",transform:"translateY(-50%)",display:"flex",alignItems:"center",justifyContent:"center",height:20,padding:"0 8px",background:"var(--bg-panel)",border:"1px solid var(--border)",borderRadius:4,color:"var(--accent)",cursor:"pointer",fontSize:11,fontWeight:600,whiteSpace:"nowrap"}}>{tt("files.open")}</button>
         ) : null}
-        {(!node.isDir && (onAtMention||onTrash)) ? <FileOpsMenu filePath={node.fullPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={handleChanged} gitScope={parentGitScope} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} onOpenChange={setMenuOpen} /> : null}
+        {(!node.isDir && (onAtMention||onTrash)) ? <FileOpsMenu filePath={node.fullPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={handleChanged} gitScope={parentGitScope} missing={git?.status === "deleted"} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} onOpenChange={setMenuOpen} /> : null}
       </div>
       {/* Nested git repo chip + inline changes section (mounted when the parent scan flagged this dir) */}
       {(node.isDir && isGitRepo) ? (
@@ -2404,7 +2404,13 @@ export function FolderBrowser(props: any) {
       const r = await fetch(apiUrl("/api/extensions/aiti-folder/trash"), { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ paths: [pendingTrash.path] }) });
       const d = await r.json().catch(()=>({}));
       if(!r.ok || !d.ok) { setUploadMsg({err:d.error||("HTTP "+r.status)}); }
-      else if (d.errors && d.errors.length) { setUploadMsg({err:(d.errors[0].error)||t("files.trashFailed")}); }
+      else if (d.errors && d.errors.length) {
+        const firstErr = String((d.errors[0] && d.errors[0].error) || "");
+        // The entry vanished between listing and click (stale row / deleted by another tool):
+        // force a refresh so the ghost row disappears instead of leaving a raw error.
+        if (/不存在/.test(firstErr)) { setTimedMsg({ ok: t("files.goneRefreshed") }); setRefreshKey(k=>k+1); }
+        else setUploadMsg({err:firstErr||t("files.trashFailed")});
+      }
       else {
         setTimedMsg({ ok: t("files.trashDone")+" ✓" });
         setRefreshKey(k=>k+1);
