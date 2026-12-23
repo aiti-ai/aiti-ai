@@ -1,16 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { insertAtSelection, isTextLikeFile, mergePadImages } from "./pad-content.ts";
-
-test("isTextLikeFile: text MIME, structured MIME, text extension, binaries", () => {
-  assert.equal(isTextLikeFile({ name: "notes.unknown", type: "text/plain" }), true);
-  assert.equal(isTextLikeFile({ name: "package.json", type: "application/json" }), true);
-  assert.equal(isTextLikeFile({ name: "README.md", type: "" }), true);
-  assert.equal(isTextLikeFile({ name: "main.ts", type: "application/octet-stream" }), true);
-  assert.equal(isTextLikeFile({ name: "photo.png", type: "image/png" }), false);
-  assert.equal(isTextLikeFile({ name: "manual.pdf", type: "application/pdf" }), false);
-  assert.equal(isTextLikeFile({ name: "archive.bin", type: "application/octet-stream" }), false);
-});
+import { insertAtSelection, mergePadImages } from "./pad-content.ts";
 
 test("mergePadImages: content de-dup, cap, and identity when nothing is new", () => {
   const a = { data: "aaa", mimeType: "image/png" };

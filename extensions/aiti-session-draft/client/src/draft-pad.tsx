@@ -5,16 +5,14 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
-import { extSvc, t } from "./host-shim";
+import { extSvc, apiUrl, t } from "./host-shim";
 import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
 import { isDraftModeEnabled, setDraftMode, subscribeDraftMode } from "./draft-mode";
-import { insertAtSelection, isTextLikeFile, mergePadImages } from "./pad-content";
+import { insertAtSelection, mergePadImages } from "./pad-content";
 import type { DelayedValue, DraftImage } from "./types";
 
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-/** Text files are inlined into the draft text: keep one paste from ballooning it. */
-const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 
 function formatTarget(ms: number): string {
   const d = new Date(ms);
@@ -61,6 +59,37 @@ function removeImage(index: number): void {
   const current = service?.get();
   if (!service || !current) return;
   service.write({ images: current.images.filter((_, i) => i !== index), rev: current.rev });
+}
+
+interface UploadResponse {
+  uploaded?: string[];
+  skipped?: string[];
+  errors?: Array<{ name: string; error: string }>;
+  error?: string;
+}
+
+/**
+ * Upload picked attachments into `<cwd>/.pi-attachments` (the same place the
+ * composer's 📎 uses) so they come back as @file mentions in the draft text.
+ */
+async function uploadAttachments(files: File[], cwd: string): Promise<UploadResponse> {
+  const form = new FormData();
+  for (const file of files) form.append("files", file, file.name);
+  for (const file of files) form.append("paths", file.name);
+  // The target directory travels in the body, not the URL (access logs keep URLs).
+  form.append("directory", `${cwd.replace(/[\\/]+$/, "")}/.pi-attachments`);
+  const response = await fetch(apiUrl("/api/files/upload?conflict=skip&ensure=1"), { method: "POST", body: form });
+  const data = (await response.json().catch(() => null)) as UploadResponse | null;
+  if (response.status !== 200 && response.status !== 207) {
+    throw new Error(data?.error ?? `HTTP ${response.status}`);
+  }
+  return data ?? {};
+}
+
+/** One @file token, quoted like the composer's when the path needs it. */
+function atMentionText(path: string): string {
+  const text = path.startsWith("!") ? `./${path}` : path;
+  return (/\s/.test(text) || /^\/[^/]+$/.test(text) ? `"${text}"` : text) + " ";
 }
 
 /**
@@ -178,24 +207,28 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
     event.target.value = "";
     if (files.length === 0) return;
     setNotice(null);
+    // Follow the composer: images ride as images, every other file is uploaded
+    // into .pi-attachments and comes back as an @file mention in the draft.
+    const picked = files.filter((file) => file.type.startsWith("image/"));
+    const docs = files.filter((file) => !file.type.startsWith("image/"));
     void (async () => {
-      const images: DraftImage[] = [];
-      const texts: string[] = [];
-      let skipped = 0;
-      for (const file of files) {
-        if (file.type.startsWith("image/")) {
-          const image = await fileToImage(file);
-          if (image) images.push(image);
-          else skipped += 1;
-        } else if (isTextLikeFile(file) && file.size <= MAX_TEXT_FILE_BYTES) {
-          try { texts.push(await file.text()); } catch { skipped += 1; }
-        } else {
-          skipped += 1;
-        }
+      if (picked.length > 0) {
+        const images = await imagesFromFiles(picked);
+        if (images.length < picked.length) setNotice(t("pad.imageSkipped"));
+        addImages(images);
       }
-      if (images.length > 0) addImages(images);
-      if (texts.length > 0) insertText(texts.join("\n\n"));
-      if (skipped > 0) setNotice(t("pad.fileUnsupported"));
+      if (docs.length === 0) return;
+      const current = hostDraft()?.get();
+      if (!current) { setNotice(t("pad.uploadNoTarget")); return; }
+      try {
+        const result = await uploadAttachments(docs, current.cwd);
+        const names = [...(result.uploaded ?? []), ...(result.skipped ?? [])];
+        if (names.length > 0) insertText(names.map((name) => atMentionText(`.pi-attachments/${name}`)).join(""));
+        const errors = result.errors ?? [];
+        if (errors.length > 0) setNotice(t("pad.uploadFailed", { message: errors.map((e) => `${e.name}: ${e.error}`).join(", ") }));
+      } catch (error) {
+        setNotice(t("pad.uploadFailed", { message: error instanceof Error ? error.message : String(error) }));
+      }
     })();
   };
   // Reads the real clipboard: the pad's paste path must not be keyboard-only

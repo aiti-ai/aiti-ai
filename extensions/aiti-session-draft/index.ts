@@ -8,7 +8,8 @@
  *   - float / right-panel / left-sidebar DockStack faces (aiti-float contract
  *     and the dock state machine);
  *   - minimize to a corner bar;
- *   - text + pasted/dropped screenshots, picked images and text files;
+ *   - text + pasted/dropped screenshots, picked images and attachments
+ *     (uploads land in .pi-attachments as @file mentions);
  *   - a "draft mode" feature (default on): the New-session action opens the pad;
  *     off = the normal new-session page (explicit pad opens are unaffected);
  *   - auto-show (desktop widths) when a non-empty draft is left behind for an
@@ -71,7 +72,9 @@ export default {
         "pad.attachFile": "添加附件",
         "pad.paste": "粘贴剪贴板",
         "pad.pasteBlocked": "读不到剪贴板，请在输入框里长按粘贴",
-        "pad.fileUnsupported": "草稿只收图片和文本文件，其它附件已跳过",
+        "pad.imageSkipped": "部分图片超过 10 MB 或格式不支持，已跳过",
+        "pad.uploadFailed": "附件上传失败：{message}",
+        "pad.uploadNoTarget": "还没有目标目录，先选一个项目",
         "pad.draftMode": "草稿模式",
         "pad.draftModeHint": "新建会话默认打开草稿台；关闭后新建按钮回到普通新会话页，草稿台仍可手动打开",
         "pad.draftModeFailed": "无法保存草稿模式，请在 ExtMan 里修改",
@@ -115,7 +118,9 @@ export default {
         "pad.attachFile": "Attach file",
         "pad.paste": "Paste from clipboard",
         "pad.pasteBlocked": "Can't read the clipboard; long-press inside the input to paste",
-        "pad.fileUnsupported": "A draft holds images and text files only; other attachments were skipped",
+        "pad.imageSkipped": "Some images were over 10 MB or unsupported and got skipped",
+        "pad.uploadFailed": "Attachment upload failed: {message}",
+        "pad.uploadNoTarget": "No target directory yet; pick a project first",
         "pad.draftMode": "Draft mode",
         "pad.draftModeHint": "New session opens the draft pad by default; off returns the New button to the normal new-session page (the pad still opens manually)",
         "pad.draftModeFailed": "Couldn't save draft mode; change it in ExtMan",

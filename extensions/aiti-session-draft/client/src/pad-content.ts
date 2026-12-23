@@ -9,21 +9,6 @@ export interface PadImage {
   mimeType: string;
 }
 
-const TEXT_EXTENSIONS =
-  /\.(txt|md|markdown|mdx|json|jsonl|ndjson|ya?ml|toml|xml|csv|tsv|log|ts|tsx|js|jsx|mjs|cjs|css|scss|less|html?|py|rb|go|rs|java|kt|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|sql|ini|cfg|conf|env|gitignore)$/i;
-
-/**
- * Files the pad reads as text: a text MIME, a structured-text MIME, or a text
- * extension (also for nameless/octet-stream uploads). Images and binaries are
- * not text-like.
- */
-export function isTextLikeFile(file: { name: string; type: string }): boolean {
-  if (file.type.startsWith("text/")) return true;
-  if (/[+/](json|xml|yaml|x-yaml|javascript|ecmascript|x-sh|x-httpd-php)$/.test(file.type)) return true;
-  if (file.type && !file.type.startsWith("application/")) return false;
-  return TEXT_EXTENSIONS.test(file.name);
-}
-
 /**
  * Append images de-duplicated by content and capped at `max`.
  * Returns `current` untouched when nothing new was added.
