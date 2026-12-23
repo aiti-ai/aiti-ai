@@ -8,9 +8,11 @@
  *   - float / right-panel / left-sidebar DockStack faces (aiti-float contract
  *     and the dock state machine);
  *   - minimize to a corner bar;
- *   - text + pasted/dropped screenshots;
- *   - auto-show when a non-empty draft is left behind for an old session (host
- *     `pi-web.newSessionDraft` service notifications);
+ *   - text + pasted/dropped screenshots, picked images and text files;
+ *   - a "draft mode" feature (default on): the New-session action opens the pad;
+ *     off = the normal new-session page (explicit pad opens are unaffected);
+ *   - auto-show (desktop widths) when a non-empty draft is left behind for an
+ *     old session (host `pi-web.newSessionDraft` service notifications);
  *   - send / open-full-page run through host services, never around preparers
  *     or checks.
  *
@@ -25,6 +27,20 @@ export default {
   name: "New Session Draft Pad",
   icon: "icon.svg",
   client: "dist/aiti-session-draft.mjs",
+
+  // Manageable in ExtMan (extension detail → Feature management) and mirrored by the
+  // pad's own toolbar checkbox. Only the implicit New-session path reads it: the
+  // explicit pad button, auto-show and every send/restore action stay unchanged.
+  features: [
+    {
+      id: "draftMode",
+      type: "boolean",
+      label: "Draft mode",
+      group: "Mode",
+      default: true,
+      description: "The New-session button opens the draft pad by default. Off: New goes to the normal new-session page; the pad still opens from its own button.",
+    },
+  ],
 
   ui: {
     // Static entries: they give the slot graph a lazy-load trigger and keep the
@@ -50,7 +66,15 @@ export default {
         "pad.close": "关闭",
         "pad.sent": "已在新会话发送",
         "pad.openSent": "打开会话",
-        "pad.pasteHint": "Ctrl+V 粘贴文字或截图 · Ctrl+Enter 新建并继续 · 回首页可改更多选项 · 选中内容后点新会话也会加入这里",
+        "pad.pasteHint": "Ctrl+V 或粘贴按钮粘贴文字或截图 · Ctrl+Enter 新建并继续 · 回首页可改更多选项 · 选中内容后点新会话也会加入这里",
+        "pad.addImage": "添加图片",
+        "pad.attachFile": "添加附件",
+        "pad.paste": "粘贴剪贴板",
+        "pad.pasteBlocked": "读不到剪贴板，请在输入框里长按粘贴",
+        "pad.fileUnsupported": "草稿只收图片和文本文件，其它附件已跳过",
+        "pad.draftMode": "草稿模式",
+        "pad.draftModeHint": "新建会话默认打开草稿台；关闭后新建按钮回到普通新会话页，草稿台仍可手动打开",
+        "pad.draftModeFailed": "无法保存草稿模式，请在 ExtMan 里修改",
         "pad.images": "图片",
         "pad.removeImage": "移除图片",
         "pad.clearInput": "清空输入",
@@ -86,7 +110,15 @@ export default {
         "pad.close": "Close",
         "pad.sent": "Sent in a new session",
         "pad.openSent": "Open session",
-        "pad.pasteHint": "Ctrl+V to paste text or a screenshot · Ctrl+Enter creates & stays · Home to change more options · Selecting content then New also lands here",
+        "pad.pasteHint": "Ctrl+V or the paste button for text or a screenshot · Ctrl+Enter creates & stays · Home to change more options · Selecting content then New also lands here",
+        "pad.addImage": "Add image",
+        "pad.attachFile": "Attach file",
+        "pad.paste": "Paste from clipboard",
+        "pad.pasteBlocked": "Can't read the clipboard; long-press inside the input to paste",
+        "pad.fileUnsupported": "A draft holds images and text files only; other attachments were skipped",
+        "pad.draftMode": "Draft mode",
+        "pad.draftModeHint": "New session opens the draft pad by default; off returns the New button to the normal new-session page (the pad still opens manually)",
+        "pad.draftModeFailed": "Couldn't save draft mode; change it in ExtMan",
         "pad.images": "Images",
         "pad.removeImage": "Remove image",
         "pad.clearInput": "Clear input",

@@ -3,14 +3,18 @@
  * and the docked faces (the host draft is the single source of truth; this component
  * never keeps a second long-lived copy).
  */
-import { useRef, useState } from "react";
-import type { CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ChangeEvent, CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { extSvc, t } from "./host-shim";
 import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
+import { isDraftModeEnabled, setDraftMode, subscribeDraftMode } from "./draft-mode";
+import { insertAtSelection, isTextLikeFile, mergePadImages } from "./pad-content";
 import type { DelayedValue, DraftImage } from "./types";
 
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+/** Text files are inlined into the draft text: keep one paste from ballooning it. */
+const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 
 function formatTarget(ms: number): string {
   const d = new Date(ms);
@@ -47,7 +51,9 @@ function addImages(images: DraftImage[]): void {
   const service = hostDraft();
   const current = service?.get();
   if (!service || !current || images.length === 0) return;
-  service.write({ images: [...current.images, ...images].slice(0, MAX_IMAGES), rev: current.rev });
+  const merged = mergePadImages(current.images, images, MAX_IMAGES);
+  if (merged === current.images) return;
+  service.write({ images: merged, rev: current.rev });
 }
 
 function removeImage(index: number): void {
@@ -55,6 +61,56 @@ function removeImage(index: number): void {
   const current = service?.get();
   if (!service || !current) return;
   service.write({ images: current.images.filter((_, i) => i !== index), rev: current.rev });
+}
+
+/**
+ * Draft-mode switch: mirrors the ExtMan feature (the canonical store) and writes
+ * back through ExtMan's ops API. The floating face mounts it in the titlebar; the
+ * compact dock faces keep it beside their actions.
+ */
+export function DraftModeToggle({ showLabel = false }: { showLabel?: boolean }) {
+  const [enabled, setEnabled] = useState(() => isDraftModeEnabled());
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const off = subscribeDraftMode(() => setEnabled(isDraftModeEnabled()));
+    return off;
+  }, []);
+  useEffect(() => {
+    if (!failed) return;
+    const timer = setTimeout(() => setFailed(false), 5000);
+    return () => clearTimeout(timer);
+  }, [failed]);
+
+  const toggle = (next: boolean): void => {
+    setEnabled(next); // optimistic; the feature-change event confirms
+    setFailed(false);
+    void setDraftMode(next).then((ok) => {
+      if (ok) return;
+      setEnabled(isDraftModeEnabled());
+      setFailed(true);
+    });
+  };
+
+  return (
+    <label
+      title={failed ? t("pad.draftModeFailed") : t("pad.draftModeHint")}
+      style={{
+        display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0,
+        fontSize: 11, whiteSpace: "nowrap", cursor: "pointer", userSelect: "none",
+        color: failed ? "var(--danger, #d9534f)" : "var(--text-muted, #777)",
+      }}
+    >
+      <input
+        type="checkbox"
+        checked={enabled}
+        onChange={(event) => toggle(event.target.checked)}
+        style={{ margin: 0 }}
+      />
+      {showLabel ? t("pad.draftMode") : null}
+      {failed ? <span aria-hidden="true">⚠</span> : null}
+    </label>
+  );
 }
 
 export function DraftPad({ compact = false }: { compact?: boolean }) {
@@ -66,7 +122,17 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [delayed, setDelayed] = useState<DelayedValue | null>(null);
   const [sent, setSent] = useState<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Notices are one-off feedback (unsupported file, clipboard refused): let them fade.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const text = snapshot?.text ?? "";
   const images = snapshot?.images ?? [];
@@ -81,6 +147,93 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
     if (!current) return;
     hostDraft()?.write({ text: "", images: [], rev: current.rev });
     setSent(null);
+    setNotice(null);
+  };
+  /** Insert text at the caret (or replace the selection) and put the caret after it. */
+  const insertText = (insert: string): void => {
+    if (!insert) return;
+    const current = hostDraft()?.get();
+    if (!current) return;
+    const textarea = textareaRef.current;
+    const start = textarea?.selectionStart ?? current.text.length;
+    const end = textarea?.selectionEnd ?? start;
+    const next = insertAtSelection(current.text, start, end, insert);
+    hostDraft()?.write({ text: next.text, rev: current.rev });
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
+  const onImagePick = (event: ChangeEvent<HTMLInputElement>): void => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0) return;
+    setNotice(null);
+    void imagesFromFiles(files).then(addImages);
+  };
+  const onFilePick = (event: ChangeEvent<HTMLInputElement>): void => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (files.length === 0) return;
+    setNotice(null);
+    void (async () => {
+      const images: DraftImage[] = [];
+      const texts: string[] = [];
+      let skipped = 0;
+      for (const file of files) {
+        if (file.type.startsWith("image/")) {
+          const image = await fileToImage(file);
+          if (image) images.push(image);
+          else skipped += 1;
+        } else if (isTextLikeFile(file) && file.size <= MAX_TEXT_FILE_BYTES) {
+          try { texts.push(await file.text()); } catch { skipped += 1; }
+        } else {
+          skipped += 1;
+        }
+      }
+      if (images.length > 0) addImages(images);
+      if (texts.length > 0) insertText(texts.join("\n\n"));
+      if (skipped > 0) setNotice(t("pad.fileUnsupported"));
+    })();
+  };
+  // Reads the real clipboard: the pad's paste path must not be keyboard-only
+  // (phones have no Ctrl+V, and a desktop user may not know the shortcut).
+  const pasteFromClipboard = async (): Promise<void> => {
+    setNotice(null);
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (!clipboard) { setNotice(t("pad.pasteBlocked")); return; }
+    try {
+      if (typeof clipboard.read === "function") {
+        const items = await clipboard.read();
+        const images: DraftImage[] = [];
+        const texts: string[] = [];
+        for (const item of items) {
+          for (const type of item.types) {
+            if (type.startsWith("image/")) {
+              const blob = await item.getType(type);
+              const image = await fileToImage(new File([blob], "clipboard-image", { type }));
+              if (image) images.push(image);
+            } else if (type === "text/plain") {
+              texts.push(await (await item.getType(type)).text());
+            }
+          }
+        }
+        if (images.length > 0) addImages(images);
+        if (texts.length > 0) insertText(texts.join("\n"));
+        return;
+      }
+      if (typeof clipboard.readText === "function") {
+        const text = await clipboard.readText();
+        if (text) insertText(text);
+        return;
+      }
+      setNotice(t("pad.pasteBlocked"));
+    } catch {
+      // Permission denied / insecure context / unsupported clipboard type.
+      setNotice(t("pad.pasteBlocked"));
+    }
   };
   const runSend = async (mode: "stay" | "switch"): Promise<void> => {
     if (!service || !hasContent) return;
@@ -138,6 +291,23 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   };
 
   const pad = compact ? 8 : 10;
+  const cornerButton = (label: string, onClick: () => void, icon: ReactNode, disabled = false) => (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      style={{
+        width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center",
+        padding: 0, background: "none", border: "none", borderRadius: 6, lineHeight: 1,
+        color: disabled ? "var(--text-dim, #aaa)" : "var(--text-muted, #777)",
+        cursor: disabled ? "default" : "pointer",
+      }}
+    >
+      {icon}
+    </button>
+  );
   const btn = (disabled: boolean): CSSProperties => ({
     padding: "4px 9px",
     borderRadius: 6,
@@ -227,26 +397,33 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
             outline: "none", boxSizing: "border-box",
           }}
         />
-        {/* Composer-style corner actions: clear + the embedded voice affix. */}
+        {/* Composer-style corner actions: clear, the embedded voice affix, then
+            image / attachment / clipboard paste (paste must not be keyboard-only). */}
         <div style={{ position: "absolute", right: 4, bottom: 4, display: "flex", alignItems: "center", gap: 2 }}>
-          <button
-            type="button"
-            onClick={clearDraft}
-            disabled={!hasContent}
-            title={t("pad.clearInput")}
-            aria-label={t("pad.clearInput")}
-            style={{
-              width: 24, height: 24, display: "flex", alignItems: "center", justifyContent: "center",
-              padding: 0, background: "none", border: "none", borderRadius: 6,
-              color: hasContent ? "var(--text-muted, #777)" : "var(--text-dim, #aaa)",
-              cursor: hasContent ? "pointer" : "default", fontSize: 14, lineHeight: 1,
-            }}
-          >
-            ×
-          </button>
+          {cornerButton(t("pad.clearInput"), clearDraft, <span style={{ fontSize: 14 }}>×</span>, !hasContent)}
           {renderVoiceAffix ? (renderVoiceAffix() as ReactNode) : null}
+          {cornerButton(
+            t("pad.addImage"),
+            () => imageInputRef.current?.click(),
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>,
+          )}
+          {cornerButton(
+            t("pad.attachFile"),
+            () => fileInputRef.current?.click(),
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21.4 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>,
+          )}
+          {cornerButton(
+            t("pad.paste"),
+            () => { void pasteFromClipboard(); },
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /></svg>,
+          )}
         </div>
       </div>
+      {notice ? (
+        <div role="status" style={{ fontSize: 10.5, color: "var(--text-muted, #888)", flexShrink: 0 }}>{notice}</div>
+      ) : null}
+      <input ref={imageInputRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={onImagePick} />
+      <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={onFilePick} />
       {/* Composer-surface marker for aiti-ai-input: its suggestion bar and ghost text
           anchor to the focused [data-chat-input] inside the nearest surface. */}
       <div data-ac-bar="1" style={{ display: "none", width: "100%" }} />
@@ -292,6 +469,9 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         <button type="button" style={btn(!caps.sendAndSwitch || busy || !hasContent || delayed !== null)} disabled={!caps.sendAndSwitch || busy || !hasContent || delayed !== null} title={delayed !== null ? t("pad.delayNoSwitch") : undefined} onClick={() => { void runSend("switch"); }}>
           {t("pad.sendSwitch")}
         </button>
+        {/* The floating face carries the toggle in its titlebar; docked faces have no
+            titlebar of their own, so the compact editor keeps it beside the actions. */}
+        {compact ? <DraftModeToggle showLabel /> : null}
       </div>
       <button
         type="button"

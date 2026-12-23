@@ -37,6 +37,18 @@ export function debugLog(...args: unknown[]): void {
   try { if (localStorage.getItem("aiti-session-draft:debug") === "1") console.log("[draft-pad]", ...args); } catch { /* ignore */ }
 }
 
+/** getFeatures(): this extension's feature switches as currently applied (empty on an old host). */
+export function getFeatures(): Record<string, boolean | string> {
+  const fn = _ctx?.getFeatures as (() => Record<string, boolean | string>) | undefined;
+  return typeof fn === "function" ? fn() : {};
+}
+
+/** onFeatureChange(cb): subscribe to feature switches (empty disposer on an old host). */
+export function onFeatureChange(cb: () => void): () => void {
+  const fn = _ctx?.onFeatureChange as ((cb: () => void) => () => void) | undefined;
+  return typeof fn === "function" ? fn(cb) : () => {};
+}
+
 function c<T = (...args: any[]) => unknown>(name: string): T {
   return ((_ctx?.[name] as T) ?? (() => undefined as never)) as T;
 }

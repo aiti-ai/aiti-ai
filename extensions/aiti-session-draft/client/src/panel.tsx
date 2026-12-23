@@ -18,7 +18,8 @@ import {
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { debugLog, extSvc, t } from "./host-shim";
 import { hostDraft, useHostDraft } from "./host-draft";
-import { DraftPad } from "./draft-pad";
+import { DraftModeToggle, DraftPad } from "./draft-pad";
+import { isSmallScreen, shouldAutoShowPad } from "./pad-follow";
 import { setMinimized, useMinimized } from "./ui-store";
 import type { DraftSnapshot } from "./types";
 
@@ -103,6 +104,7 @@ function FloatPanel() {
       <header data-ext-float-drag="1" style={headerStyle}>
         <span style={titleStyle}>✎ {t("pad.title")}</span>
         <span style={{ flex: 1 }} />
+        <DraftModeToggle />
         <button
           type="button"
           style={iconBtn()}
@@ -125,13 +127,14 @@ function FloatPanel() {
         >
           {confirmDiscard ? "⚠" : "🗑"}
         </button>
-        {/* aiti-float injects ⛶ and ⇱ left of this ✕; the ✕ itself collapses to the corner bar. */}
+        {/* aiti-float injects ⛶ and ⇱ left of this ✕; the ✕ closes the pad window
+            (the draft stays parked, no corner bar follows). */}
         <button
           type="button"
           style={iconBtn()}
           title={t("pad.close")}
           aria-label={t("pad.close")}
-          onClick={() => { setMinimized(true); closePanel(PAD_KEY); }}
+          onClick={() => { setMinimized(false); closePanel(PAD_KEY); }}
         >
           ✕
         </button>
@@ -143,7 +146,7 @@ function FloatPanel() {
   );
 }
 
-/** Corner bar shown after minimizing (or closing) a non-empty pad. */
+/** Corner bar shown after minimizing a non-empty pad. */
 function MiniBar({ snapshot }: { snapshot: DraftSnapshot }) {
   return (
     <button
@@ -206,7 +209,6 @@ export function DraftPadDialogs() {
   const snapshot = useHostDraft();
   const present = usePresent(PAD_KEY);
   const minimized = useMinimized();
-  const previousPresent = useRef(present);
   const previousSnapshot = useRef<DraftSnapshot | null>(null);
 
   // Remember which parked slot was active so a refresh can reattach to it.
@@ -247,11 +249,18 @@ export function DraftPadDialogs() {
   }, []);
 
   // A new draft (null → snapshot) surfaces the pad unless the user minimized it.
+  // Small screens never auto-open: the pad is full-screen there and would cover
+  // the session the user just opened (the pad button still opens it manually).
   useEffect(() => {
     const was = previousSnapshot.current;
     previousSnapshot.current = snapshot;
-    if (!snapshot || was || minimized) return;
-    if (present === "closed") openFloat(PAD_KEY);
+    if (shouldAutoShowPad({
+      hasDraft: Boolean(snapshot),
+      hadDraft: Boolean(was),
+      minimized,
+      present,
+      smallScreen: isSmallScreen(),
+    })) openFloat(PAD_KEY);
   }, [snapshot, minimized, present]);
 
   // The draft was restored into the live composer (or discarded): the pad has nothing
@@ -261,13 +270,8 @@ export function DraftPadDialogs() {
     if (present !== "closed") closePanel(PAD_KEY);
   }, [snapshot, present]);
 
-  // ✕ (and the float contract's own close) keeps the draft: collapse to the corner bar.
-  useEffect(() => {
-    const was = previousPresent.current;
-    previousPresent.current = present;
-    if (was !== "closed" && present === "closed" && snapshot) setMinimized(true);
-  }, [present, snapshot]);
-
+  // ✕ closes the pad window without minimizing: the draft stays parked and the
+  // corner bar is reserved for an explicit minimize (–).
   if (present === "floating") return <FloatPanel />;
   if (present === "closed" && minimized && snapshot) return <MiniBar snapshot={snapshot} />;
   return null;

@@ -13,6 +13,7 @@ import { declareDockZones, openFloat, sidebarZoneOf } from "@aiti-ai/ext-shared/
 import { DraftPadDialogs, DraftPadRightFace, DraftPadSidebarFace, PAD_KEY, openPadFor } from "./panel";
 import { isMinimized, setMinimized, subscribeUi } from "./ui-store";
 import { hostDraft } from "./host-draft";
+import { isDraftModeEnabled } from "./draft-mode";
 import type { SessionDraftService } from "./types";
 
 function OpenButton() {
@@ -68,7 +69,7 @@ export default function register(ctx: Record<string, any>): void {
   const service: SessionDraftService = {
     add: (payload) => hostDraft()?.add(payload) ?? false,
     open: () => { openPadFor(); },
-    openFor: (cwd) => openPadFor(cwd),
+    openFor: (cwd) => isDraftModeEnabled() && openPadFor(cwd),
     getState: () => ({ snapshot: hostDraft()?.get() ?? null, minimized: isMinimized() }),
     subscribe: (cb) => {
       const offHost = hostDraft()?.subscribe(cb);
