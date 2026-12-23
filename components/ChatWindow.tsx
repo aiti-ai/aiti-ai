@@ -937,9 +937,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     // text) is still a message: the send path accepts it, so must this gate.
     if (!shouldDeliverInitialPrompt(initialPrompt, initialPromptImages)) return;
     initialPromptSentRef.current = true;
+    // The parked draft was restored into the composer as the failed-send fallback;
+    // this direct send bypasses ChatInput's own post-submit clear, so clear it here
+    // first (a refused or queued send restores the submission itself).
+    chatInputRef?.current?.clearInput?.();
     onInitialPromptConsumed?.();
     void handleSend(initialPrompt ?? "", initialPromptImages);
-  }, [initialPrompt, initialPromptImages, loading, error, handleSend, onInitialPromptConsumed]);
+  }, [initialPrompt, initialPromptImages, loading, error, handleSend, onInitialPromptConsumed, chatInputRef]);
 
   // ── "Edit from here" pending-send marker (frontend-only, takes effect on send) ────────
   // Click: prefill the composer + highlight the message + button becomes "cancel";

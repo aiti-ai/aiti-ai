@@ -10,5 +10,7 @@ test("a branch question forks at the quoted entry and hands the prompt to the ne
   assert.match(shellSource, /initialPrompt=\{freshSessionPrompt\?\.text \?\? \(pendingQuotePrompt\?\.sessionId === selectedSession\?\.id/);
   assert.equal((shellSource.match(/<ChatWindow\b/g) ?? []).length, 1);
   // The fork/image-only handoff passes an explicit fallback so `handleSend` receives a string.
-  assert.match(chatSource, /onInitialPromptConsumed\?\.\(\);\s*void handleSend\(initialPrompt(?:\s*\?\?\s*"")?, initialPromptImages\)/);
+  // The handoff also clears the composer first: the parked draft sits there as the
+  // failed-send fallback, and the direct send path skips ChatInput's post-submit clear.
+  assert.match(chatSource, /clearInput\?\.\(\);\s*onInitialPromptConsumed\?\.\(\);\s*void handleSend\(initialPrompt(?:\s*\?\?\s*"")?, initialPromptImages\)/);
 });
