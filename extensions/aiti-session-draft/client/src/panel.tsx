@@ -104,7 +104,7 @@ function FloatPanel() {
       <header data-ext-float-drag="1" style={headerStyle}>
         <span style={titleStyle}>✎ {t("pad.title")}</span>
         <span style={{ flex: 1 }} />
-        <DraftModeToggle />
+        <DraftModeToggle showLabel />
         <button
           type="button"
           style={iconBtn()}
