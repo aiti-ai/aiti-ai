@@ -75,7 +75,7 @@ export async function checkPiPlugins(cwd: string, options: { force?: boolean } =
   }
   const inflight = inflightSlot();
   const pending = inflight.get(cwd);
-  if (pending) return await pending;
+  if (pending) return pending;
   const task = collectPiPlugins(cwd).finally(() => { inflight.delete(cwd); });
   inflight.set(cwd, task);
   const value = await task;
