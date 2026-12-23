@@ -3959,7 +3959,7 @@ export default {
   id: "aiti-qoder-agent",
   name: "Qoder CLI (国际/CN 独立 CLI·非 IDE)",
   icon: "icons/terminal.svg",
-  client: "dist/qoder-context-window-client.mjs",
+  client: "dist/qoder-client.mjs",
 
   features: [
     spawnEnvFeature("Qoder"), spawnDisplayEnvFeature("Qoder"), spawnCommandFeature("Qoder"), spawnArgsPrefixFeature("Qoder"),
