@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scanDeployedTrees } from "./check-client-bundle.mjs";
+import { checkExtensionDir, scanDeployedTrees } from "./check-client-bundle.mjs";
 
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), "client-bundle-"));
@@ -118,6 +118,38 @@ test("an extension with no client declaration is checked with an empty bundle li
     const res = scanDeployedTrees({ ids: ["serveronly"], roots: [roots.dev], home });
     assert.deepEqual(res.checked, [{ root: roots.dev, id: "serveronly", clients: [] }]);
     assert.deepEqual(res.missing, []);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("no ids scans every deployed extension directory", () => {
+  const { home, roots, ext } = fixture();
+  try {
+    ext(roots.dev, "a", DECL, ["dist/x-client.mjs"]);
+    ext(roots.dev, "b", 'export default { id: "b" };\n');
+    ext(roots.prod, "a", DECL, []);
+    const res = scanDeployedTrees({ roots: [roots.dev, roots.prod], home });
+    assert.deepEqual(
+      res.checked.map((c) => `${c.root === roots.dev ? "dev" : "prod"}:${c.id}`).sort(),
+      ["dev:a", "dev:b", "prod:a"],
+    );
+    assert.deepEqual(res.missing.map((m) => `${m.id}:${m.path}`), ["a:dist/x-client.mjs"]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("checkExtensionDir reports one deployed tree", () => {
+  const { home, roots, ext } = fixture();
+  try {
+    ext(roots.dev, "one", DECL, ["dist/x-client.mjs"]);
+    const ok = checkExtensionDir(join(roots.dev, "one"));
+    assert.equal(ok.checked.length, 1);
+    assert.deepEqual(ok.missing, []);
+    const absent = checkExtensionDir(join(roots.dev, "nope"));
+    assert.deepEqual(absent.checked, []);
+    assert.deepEqual(absent.missing, []);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

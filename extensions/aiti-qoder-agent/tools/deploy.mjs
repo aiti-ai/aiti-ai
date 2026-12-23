@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** 部署 aiti-qoder-agent 到 ~/.pi/web{,-dev}/extensions/（默认双写；--prod 仅 prod、--dev 仅 dev；文件集须与部署树一致，含 WASM assets）。 */
-import { cpSync, mkdirSync, existsSync } from "node:fs";
+import { cpSync, mkdirSync, existsSync, readdirSync } from "node:fs";
+import { execSync } from "node:child_process";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
@@ -9,6 +10,22 @@ import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deplo
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // 目标：默认双写 web + web-dev；--prod 仅 prod、--dev 仅 dev（向后兼容旧单边用法）
+// dist/ is a build output: build it first, then deploy everything it holds.
+// The declared client is only one of these files, and a copy that picks names
+// by hand drifts the moment the extension adds another one.
+console.log("[deploy] aiti-qoder-agent build:client …");
+try {
+  execSync("npm run build:client", { cwd: root, stdio: "inherit" });
+} catch {
+  console.error("[deploy] build:client failed; aborting the deploy");
+  process.exit(1);
+}
+const distSrc = join(root, "dist");
+const distFiles = existsSync(distSrc)
+  ? readdirSync(distSrc).filter((f) => f.endsWith(".mjs") || f.endsWith(".js"))
+  : [];
+if (!distFiles.length) throw new Error("[deploy] aiti-qoder-agent dist/ is empty after build:client");
+
 const prod = process.argv.includes("--prod");
 const devOnly = process.argv.includes("--dev");
 const bases = [
@@ -22,12 +39,15 @@ for (const base of bases) {
     if (!existsSync(join(root, f))) throw new Error(`[deploy] aiti-qoder-agent 缺文件 ${f}（文件集须与部署树一致）`);
     cpSync(join(root, f), join(dest, f));
   }
-  const clientFiles = ["qoder-context-window-client.mjs"];
-  mkdirSync(join(dest, "dist"), { recursive: true });
-  for (const f of clientFiles) {
-    const src = join(root, "client", "src", f);
-    if (!existsSync(src)) throw new Error(`[deploy] aiti-qoder-agent 缺客户端文件 ${f}（先跑 npm run build:client）`);
-    cpSync(src, join(dest, "dist", f));
+  const destDist = join(dest, "dist");
+  mkdirSync(destDist, { recursive: true });
+  for (const f of distFiles) cpSync(join(distSrc, f), join(destDist, f));
+  // Verify the deployed tree the way the host reads it (package.json entry +
+  // declared client path), so a "deployed" that the UI cannot load fails here.
+  const { checkExtensionDir } = await import("@aiti-ai/ext-shared/check-client-bundle");
+  const check = checkExtensionDir(dest);
+  if (check.missing.length) {
+    throw new Error(`[deploy] aiti-qoder-agent client bundle missing in ${dest}: ${check.missing.map((m) => m.path).join(", ")}`);
   }
   if (existsSync(join(root, "assets"))) cpSync(join(root, "assets"), join(dest, "assets"), { recursive: true });
   // 登录 UI 已统一到 aiti-agent-manager（2026-09-13）：受控登录 client/弹窗不再部署

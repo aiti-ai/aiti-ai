@@ -6,7 +6,7 @@
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "pi-web extension shared layer (_shared packaged in place) \u2014 per-file exposure via exports subpaths",
+  "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
     "./agent-accounts": "./agent-accounts.ts",
     "./agent-capabilities": "./agent-capabilities.ts",
@@ -17,6 +17,7 @@
     "./blob-save-route": "./blob-save-route.ts",
     "./cbc-model-catalog": "./cbc-model-catalog.ts",
     "./check-client": "./check-client.mjs",
+    "./check-client-bundle": "./check-client-bundle.mjs",
     "./check-ext-globals": "./check-ext-globals.mjs",
     "./controlled-login": "./controlled-login.mjs",
     "./controlled-login-dialog": "./controlled-login-dialog.mjs",
