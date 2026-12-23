@@ -23,9 +23,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createCipheriv } from "node:crypto";
 import { spawn } from "node:child_process";
-import { findTightVnc, winExec, winPortListening, winPwsh, winPwshFile, winServiceState, winTightVncSetAppPassword, winVncPassword } from "./win.js";
+import { findTightVnc, winExec, winPortListening, winPwsh, winPwshFile, winServiceState, winVncPassword } from "./win.js";
 import { downloadArtifact } from "./artifact-download.js";
 
 // ─────────────────────────── types ───────────────────────────
@@ -1295,13 +1295,49 @@ export async function winAppVncState(cacheDir: string): Promise<WinAppVncState> 
   };
 }
 
-async function winWriteHkcuVnc(strings: Record<string, string>, dwords: Record<string, number> = {}): Promise<{ ok: boolean; out: string }> {
-  const lines = ["$ErrorActionPreference='Stop'", "$p='HKCU:\\SOFTWARE\\TightVNC\\Server'", "if(-not (Test-Path $p)){ New-Item -Path $p -Force | Out-Null }"];
-  for (const [k, v] of Object.entries(strings)) lines.push(`Set-ItemProperty -Path $p -Name '${k}' -Value '${String(v).replace(/'/g, "''")}' -Type String`);
-  for (const [k, v] of Object.entries(dwords)) lines.push(`Set-ItemProperty -Path $p -Name '${k}' -Value ${Math.floor(v)} -Type DWord`);
-  lines.push("Write-Output DONE");
-  const out = await winPwsh(lines.join("; "), 10000);
-  return { ok: out.includes("DONE"), out: out.trim().slice(-300) };
+function vncIniPath(cacheDir: string): string { return path.join(cacheDir, "tightvnc-aiti", "tvnserver.ini"); }
+
+/** Read the [server] section of the managed INI (key=value lines). */
+export function readVncIni(cacheDir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    for (const line of fs.readFileSync(vncIniPath(cacheDir), "utf8").split(/\r?\n/)) {
+      if (/^\s*[;#]/.test(line)) continue;
+      const m = /^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (m) out[m[1]] = m[2];
+    }
+  } catch { /* missing file: defaults apply */ }
+  return out;
+}
+
+/** Merge values into the managed INI (atomic replace). This is the controlled
+ *  configuration of the app-mode server: no registry is touched. */
+export function writeVncIni(cacheDir: string, values: Record<string, string>): { ok: boolean; path: string; error?: string } {
+  const file = vncIniPath(cacheDir);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const merged = { ...readVncIni(cacheDir), ...values };
+    const body = "[server]\n" + Object.entries(merged).map(([k, v]) => `${k}=${v}`).join("\n") + "\n";
+    fs.writeFileSync(file + ".tmp", body, "utf8");
+    fs.renameSync(file + ".tmp", file);
+    return { ok: true, path: file };
+  } catch (e) {
+    return { ok: false, path: file, error: String((e as Error).message) };
+  }
+}
+
+/** TightVNC password blob as hex: DES-ECB of the zero-padded password with the
+ *  fixed VNC key (the `Password` value the config expects; the same scheme as
+ *  the UltraVNC ini and the TightVNC registry, so this is obfuscation, not a
+ *  strong protection - the password itself is what authenticates). */
+export function vncPasswordHex(pw: string): string {
+  const data = Buffer.alloc(8);
+  Buffer.from(pw, "ascii").copy(data, 0, 0, 8);
+  const key = Buffer.from("E84AD660C4721AE0", "hex");
+  // des-ede3 with three identical keys == plain DES (OpenSSL 3 drops single DES).
+  const cipher = createCipheriv("des-ede3", Buffer.concat([key, key, key]), null);
+  cipher.setAutoPadding(false);
+  return Buffer.concat([cipher.update(data), cipher.final()]).toString("hex").toUpperCase();
 }
 
 export interface AppVncEnsure { ok: boolean; started?: boolean; pid?: number; exe?: string; error?: string; hint?: string }
@@ -1322,18 +1358,21 @@ export async function winEnsureAppVnc(cacheDir: string, configDir: string): Prom
   const mat = await ensurePatchedTvnServer(cacheDir);
   if (!mat.ok || !mat.path) return { ok: false, error: mat.error || "patched tvnserver unavailable" };
   const pw = winVncPassword(configDir);
-  if (pw) await winTightVncSetAppPassword(pw);
-  // The service owns 5900; the app instance gets its own main port.
-  let mainPort = VNC_MAIN_PORT;
-  const listening = await winListeningPorts(mainPort, mainPort + 8);
-  while (listening.includes(mainPort)) mainPort++;
-  const reg = await winWriteHkcuVnc(
-    { ExtraPorts: "" },
-    { RfbPort: mainPort, LoopbackOnly: 1, AllowLoopback: 1, AcceptRfbConnections: 1 },
-  );
-  if (!reg.ok) return { ok: false, error: "cannot write HKCU TightVNC settings: " + reg.out };
+  // The service owns 5900; the app instance gets its own main port, kept
+  // across restarts unless something else took it.
+  const ini = readVncIni(cacheDir);
+  let mainPort = Number(ini.RfbPort) > 0 ? Number(ini.RfbPort) : VNC_MAIN_PORT;
+  while (await winPortListening(mainPort)) mainPort++;
+  const w = writeVncIni(cacheDir, {
+    RfbPort: String(mainPort),
+    LoopbackOnly: "1",
+    AllowLoopback: "1",
+    AcceptRfbConnections: "1",
+    ...(pw ? { UseVncAuthentication: "1", Password: vncPasswordHex(pw) } : {}),
+  });
+  if (!w.ok) return { ok: false, error: "cannot write " + w.path + ": " + w.error };
   try {
-    const child = spawn(mat.path, ["-run"], { cwd: path.dirname(mat.path), detached: true, stdio: "ignore", windowsHide: true });
+    const child = spawn(mat.path, ["-run", "-ini-file", w.path], { cwd: path.dirname(mat.path), detached: true, stdio: "ignore", windowsHide: true });
     child.unref();
     for (let i = 0; i < 24; i++) {
       await sleepMs(500);
@@ -1359,9 +1398,9 @@ export interface VncPortsApply {
   app?: WinAppVncState;
 }
 
-/** Compute the mapping for the live layout, (re)write HKCU ExtraPorts and ask
- *  the app instance to reload its extra RFB servers. No-op when the layout and
- *  mapping are unchanged (unless forced). */
+/** Compute the mapping for the live layout, (re)write the managed INI's
+ *  ExtraPorts and ask the app instance to reload its extra RFB servers. No-op
+ *  when the layout and mapping are unchanged (unless forced). */
 export async function winApplyVncPorts(cacheDir: string, opts: { elevate?: boolean; force?: boolean } = {}): Promise<VncPortsApply> {
   const monitors = await winMonitors(cacheDir, true);
   const entries = await winBuildVncPortMap(cacheDir);
@@ -1376,8 +1415,9 @@ export async function winApplyVncPorts(cacheDir: string, opts: { elevate?: boole
   if (!app.ok) {
     return { ok: false, entries, raw, signature, error: app.error, hint: app.hint, pid: app.pid, app: await winAppVncState(cacheDir) };
   }
-  const reg = await winWriteHkcuVnc({ ExtraPorts: raw });
-  if (!reg.ok) return { ok: false, entries, raw, signature, error: "cannot write ExtraPorts: " + reg.out };
+  const pw = winVncPassword(configDir);
+  const w = writeVncIni(cacheDir, { ExtraPorts: raw, ...(pw ? { UseVncAuthentication: "1", Password: vncPasswordHex(pw) } : {}) });
+  if (!w.ok) return { ok: false, entries, raw, signature, error: "cannot write ExtraPorts: " + w.error };
   const exe = patchedRunPath(cacheDir);
   const reload = await winExec(exe, ["-controlapp", "-reload"], 20000);
   if (reload.code !== 0) {

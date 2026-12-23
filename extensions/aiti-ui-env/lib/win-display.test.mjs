@@ -163,3 +163,9 @@ test("monitor signature follows the layout and is stable otherwise", () => {
   assert.notEqual(wd.monitorSignature(a), wd.monitorSignature(moved));
   assert.notEqual(wd.monitorSignature(a), wd.monitorSignature(resized));
 });
+
+test("vncPasswordHex matches TightVNC's fixed-key DES password blob", () => {
+  // Fixture value produced by TightVNC's own scheme (DES-ECB, key E84AD660C4721AE0).
+  assert.equal(wd.vncPasswordHex("test1234"), "70685069802A5E92");
+  assert.match(wd.vncPasswordHex(""), /^[0-9A-F]{16}$/);
+});
