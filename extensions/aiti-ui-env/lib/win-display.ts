@@ -1095,8 +1095,8 @@ export const VNC_MAIN_PORT = Number(process.env.UI_ENV_VNC_MAIN_PORT || 5960);
 export const PATCHED_TVNSERVER = {
   version: "2.8.91-aiti.1",
   tag: "v2.8.91-aiti.1",
-  ghRepo: "aiti-ai/tightvnc-server",
-  giteeRepo: "aiti-ai/tightvnc-server",
+  ghRepo: "aiti-ai/tightvnc",
+  giteeRepo: "aiti-ai/tightvnc",
 } as const;
 
 /** Release asset for this machine's architecture. */

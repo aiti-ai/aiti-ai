@@ -121,7 +121,7 @@ ServerInit，浏览器端表现就是「一直连接中/反复重连」。只有
 - **每屏一个 RFB 端口**：TightVNC 的 `ExtraPorts = 端口:WxH+X+Y,...` 在**一个 server 进程**里为每块屏开一个端点，
   等价于 Linux 的「每屏一个 x11vnc」。映射由扩展自动生成（`assignVncPorts`：同一显示器 id 保持原端口，
   被别的程序占用的端口跳过），用户不接触坐标/端口。
-- **一律使用补丁版 `tvnserver`**（fork `aiti-ai/tightvnc-server` 的 release 资产，`PATCHED_TVNSERVER` 记
+- **一律使用补丁版 `tvnserver`**（fork `aiti-ai/tightvnc` 的 release 资产，`PATCHED_TVNSERVER` 记
   tag/文件名/仓库）：原版会把额外端口裁剪到主屏高度、且不接受负坐标（主屏左侧/上方的屏）。**扩展不内置 exe**
   （npm 包里带 1.8 MB 的 Windows PE 会拉低供应链评分）：运行时用 justget 按需下载
   （GitHub 主源 + Gitee 镜像 → `cache/tightvnc-aiti/tvnserver.exe`）；`UI_ENV_TVNSERVER_EXE` 可指定现成

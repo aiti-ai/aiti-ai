@@ -1,7 +1,7 @@
 # Patched TightVNC build
 
 The extension uses a TightVNC 2.7.10 server built from the fork
-`aiti-ai/tightvnc-server`, with patches for the Windows per-monitor VNC
+`aiti-ai/tightvnc`, with patches for the Windows per-monitor VNC
 endpoints:
 
 - `PortMappingRect::toString/parse` round-trips **negative screen origins**
@@ -18,8 +18,8 @@ The binary is **not bundled** with this npm package (a 1.8 MB Windows PE in an
 npm package hurts supply-chain scoring). The extension downloads it on demand
 with justget:
 
-- primary: `https://github.com/aiti-ai/tightvnc-server/releases/download/v<ver>/tvnserver-v<ver>-win64.exe`
-- mirror: `https://gitee.com/aiti-ai/tightvnc-server/releases/download/v<ver>/...`
+- primary: `https://github.com/aiti-ai/tightvnc/releases/download/v<ver>/tvnserver-v<ver>-win64.exe`
+- mirror: `https://gitee.com/aiti-ai/tightvnc/releases/download/v<ver>/...`
 
 The tag and file name are pinned in `PATCHED_TVNSERVER` (`lib/win-display.ts`).
 `UI_ENV_TVNSERVER_EXE` points at an existing binary; `UI_ENV_TVNSERVER_URL`,
