@@ -1,5 +1,5 @@
-import { enLocale } from "./messages/en";
-import type { Locale, LocaleOption, LocalePlugin } from "./types";
+import { enLocale } from "./messages/en.ts";
+import type { Locale, LocaleOption, LocalePlugin } from "./types.ts";
 
 /**
  * The languages as the browser knows them before it has their packs: English is the fallback for
@@ -7,11 +7,11 @@ import type { Locale, LocaleOption, LocalePlugin } from "./types";
  */
 const LOCALES: Record<Locale, { label: string; load: () => LocalePlugin | Promise<LocalePlugin> }> = {
   en: { label: enLocale.label, load: () => enLocale },
-  "zh-CN": { label: "简体中文", load: () => import("./messages/zh-CN").then((pack) => pack.zhCNLocale) },
-  "zh-TW": { label: "繁體中文", load: () => import("./messages/zh-TW").then((pack) => pack.zhTWLocale) },
-  ko: { label: "한국어", load: () => import("./messages/ko").then((pack) => pack.koLocale) },
-  ru: { label: "Русский", load: () => import("./messages/ru").then((pack) => pack.ruLocale) },
-  ar: { label: "العربية", load: () => import("./messages/ar").then((pack) => pack.arLocale) },
+  "zh-CN": { label: "简体中文", load: () => import("./messages/zh-CN.ts").then((pack) => pack.zhCNLocale) },
+  "zh-TW": { label: "繁體中文", load: () => import("./messages/zh-TW.ts").then((pack) => pack.zhTWLocale) },
+  ko: { label: "한국어", load: () => import("./messages/ko.ts").then((pack) => pack.koLocale) },
+  ru: { label: "Русский", load: () => import("./messages/ru.ts").then((pack) => pack.ruLocale) },
+  ar: { label: "العربية", load: () => import("./messages/ar.ts").then((pack) => pack.arLocale) },
 };
 
 /** The language menu's rows, in the registry's order. */
@@ -27,9 +27,9 @@ export async function loadLocale(id: Locale): Promise<LocalePlugin> {
   return LOCALES[id].load();
 }
 /**
- * 将浏览器语言列表解析为 Pi Web 内置语言。
- * @param languages 浏览器按优先级排列的语言列表
- * @returns 匹配的内置语言，无法匹配时返回英语
+ * Resolves a browser language list to one of Pi Web's built-in locales.
+ * @param languages the browser's languages, by priority
+ * @returns the matching built-in locale, English when none matches
  */
 export function resolveBrowserLocale(languages: readonly string[]): Locale {
   for (const language of languages) {

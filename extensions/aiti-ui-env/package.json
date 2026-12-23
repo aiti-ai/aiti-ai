@@ -1,0 +1,96 @@
+{
+  "name": "@aiti-ai/aiti-ui-env",
+  "version": "0.1.22",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Environment allocator for UI debugging on headless background servers \u2014 a 4-state mode arbiter decides whether newly launched MCP/apps land on a real desktop or an Xvfb headless virtual display (Xvfb+openbox+picom+AT-SPI virtual display + VNC-on-web + RDP-on-web), service-ized on Linux/Windows/macOS; the VNC password is authenticated by the VNC server itself (the bridge is pure passthrough)",
+  "displayNameI18n": {
+    "en": "UI Environment"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u540e\u53f0\u65e0\u5934\u670d\u52a1\u5668 UI \u8c03\u8bd5\u7684\u73af\u5883\u5206\u914d\u5668 \u2014\u2014 4 \u6001\u6a21\u5f0f\u88c1\u51b3\u65b0\u542f\u52a8 MCP/\u5e94\u7528\u7684\u663e\u793a\u73af\u5883\uff0cXvfb+openbox+AT-SPI \u865a\u62df\u5c4f + VNC-on-web + RDP-on-web\uff0cLinux/Windows/macOS \u4e09\u5e73\u53f0\u670d\u52a1\u5316\uff1bVNC \u5bc6\u7801\u7531 VNC server \u81ea\u5df1\u8ba4\u8bc1\uff08\u6865\u7eaf\u900f\u4f20\uff09"
+  },
+  "type": "module",
+  "aiti": {
+    "kind": "ext",
+    "tier": "full",
+    "systemDeps": {
+      "linux-apt": [
+        "xvfb",
+        "openbox",
+        "picom",
+        "x11vnc",
+        "novnc",
+        "dbus-x11",
+        "at-spi2-core",
+        "xauth",
+        "x11-utils",
+        "xdotool",
+        "wmctrl",
+        "xterm"
+      ],
+      "darwin": "\u539f\u751f\u684c\u9762\u5373\u663e\u793a\uff08macOS \u652f\u6301\uff1aAqua \u4f1a\u8bdd\u63a2\u6d4b + \u5c4f\u5e55\u5171\u4eab\uff09"
+    },
+    "services": [
+      {
+        "name": "vnc",
+        "port": 5900,
+        "phase": "gui",
+        "cmd": "x11vnc -display :N -localhost -forever -shared"
+      },
+      {
+        "name": "vnc-web",
+        "port": 6080,
+        "phase": "gui",
+        "cmd": "node vnc-bridge --port 6080 --vnc 5900"
+      }
+    ]
+  },
+  "homepage": "https://aiti.pw/extensions/aiti-ui-env.html",
+  "license": "MIT",
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "check:i18n": "node --experimental-strip-types tools/check-i18n.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "dependencies": {
+    "justget": "^0.2.4",
+    "@aiti-ai/ext-shared": "^0.1.22"
+  },
+  "soul": "\u6ca1\u6709\u663e\u793a\u5668\uff0c\u4e5f\u53ef\u4ee5\u6709\u821e\u53f0\u3002",
+  "soulI18n": {
+    "en": "No monitor needed \u2014 there can still be a stage."
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "env-mode.json",
+      "vnc-token",
+      "rdp-token",
+      "vnc-rfb-passwd"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ui-env",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "7e67215bdf26176f",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ui-env"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

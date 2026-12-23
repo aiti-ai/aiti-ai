@@ -45,7 +45,7 @@ test("a folder that is gone stops being remembered, in the tab and in the addres
 });
 
 test("only the typed missing-folder answer forgets the folder, not any failure (#1879)", () => {
-  const start = source.indexOf('fetch("/api/cwd/validate"');
+  const start = source.indexOf('fetch(apiUrl("/api/cwd/validate")');
   const end = source.indexOf("}, [initialNavigation, router]);", start);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);

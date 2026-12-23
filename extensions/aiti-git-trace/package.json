@@ -1,0 +1,54 @@
+{
+  "name": "@aiti-ai/aiti-git-trace",
+  "version": "0.2.32",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Out-of-band AI change tracking \u2014 repo-root .aiti-trace standalone trace repo (autoInit even without git) + op-numbered before/after dual commits + full file\u21c4message\u21c4op lineage + rollback + shadow repo slimming compact",
+  "displayNameI18n": {
+    "en": "AI Change Trace"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u7f16\u5916 AI \u53d8\u66f4\u8ffd\u8e2a\u2014\u2014\u4ed3\u6839 .aiti-trace \u72ec\u7acb\u8ffd\u8e2a\u4ed3\uff08\u65e0 git \u4e5f\u53ef autoInit\uff09+ op \u7f16\u53f7 before/after \u53cc commit + \u6587\u4ef6\u21c4\u6d88\u606f\u21c4\u64cd\u4f5c\u5168\u94fe\u8def + \u56de\u64a4 + \u5f71\u5b50\u4ed3\u7626\u8eab compact"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --test trace-core.test.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "config.json",
+      "workspaces"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-git-trace",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.12"
+  },
+  "license": "MIT",
+  "contentHash": "1bb906ef5e52ba8e",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-git-trace"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

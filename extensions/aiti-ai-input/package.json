@@ -1,0 +1,82 @@
+{
+  "name": "@aiti-ai/aiti-ai-input",
+  "version": "0.4.31",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "aiti": {
+    "kind": "ext",
+    "tier": "full",
+    "systemDeps": {
+      "linux-apt": [
+        "python3-venv"
+      ],
+      "windows": [
+        {
+          "winget": "Python.Python.3.12"
+        }
+      ],
+      "darwin": [
+        "python@3.12"
+      ]
+    },
+    "services": [
+      {
+        "name": "asr",
+        "port": 8767,
+        "phase": "asr",
+        "cmd": "powershell -File start-stream.ps1 | bash start-stream.sh"
+      }
+    ]
+  },
+  "description": "Input enhancement for the AI chat composer: two-tier autocomplete (instant local \u2192 AI fallback), speech-input detection with spelling repair, streaming ASR with 2-pass refinement, switchable recognition engines (self-hosted / xfyun / Baidu / SiliconFlow / any OpenAI-compatible endpoint), hotwords, and usage reports.",
+  "displayNameI18n": {
+    "en": "AI Input Enhancer"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u804a\u5929\u8f93\u5165\u6846\u589e\u5f3a \u2014\u2014 L0/L1 \u4e24\u5c42\u81ea\u52a8\u8865\u5168 + \u6536\u85cf\u8054\u60f3 + \ud83c\udfa4 \u5b9e\u65f6 ASR \u8bed\u97f3\u8f93\u5165\uff08\u591a\u5f15\u64ce\u53ef\u63d2\u62d4/\u70ed\u8bcd/2-pass \u7cbe\u4fee\uff09+ \u542c\u5199\u68c0\u6d4b\u4fee\u590d"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u4f60\u8fd8\u6ca1\u6253\u5b8c\u7684\u5b57\uff0c\u5b83\u5df2\u7ecf\u66ff\u4f60\u60f3\u5230\u4e00\u534a\u4e86\u3002",
+  "soulI18n": {
+    "en": "Before you finish typing, it has already guessed half of it."
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "user-hotwords.json",
+      "asr-config.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ai-input",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "bf22f396f0781907",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ai-input"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai-input#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.55"
+  }
+}

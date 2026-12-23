@@ -1,0 +1,53 @@
+{
+  "name": "@aiti-ai/aiti-msg-share",
+  "version": "0.1.24",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Share sessions, messages, selections, files and images through pluggable targets with secret redaction and QR codes",
+  "displayNameI18n": {
+    "en": "Message Share"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u628a\u4f1a\u8bdd\u3001\u5355\u6761\u6d88\u606f\u3001\u5212\u9009\u5185\u5bb9\u3001\u6587\u4ef6\u4e0e\u56fe\u7247\u5206\u4eab\u51fa\u53bb\u2014\u2014\u5de5\u4f5c\u53f0\u8dd1\u5728\u81ea\u5df1\u673a\u5668\u4e0a\u3001\u5916\u7f51\u8bbf\u95ee\u4e0d\u5230\uff0c\u6240\u4ee5\u7ecf\u53ef\u914d\u7f6e\u7684\u5206\u4eab\u76ee\u6807\uff08Gitee / \u56fe\u5e8a / \u5bf9\u8c61\u5b58\u50a8 / \u7b14\u8bb0\u5e93\uff0c\u5185\u7f6e 161 \u4e2a\uff09\u4e0a\u4f20\u6362\u56de\u516c\u7f51 URL\uff0c\u4e0a\u4f20\u524d\u81ea\u52a8\u8131\u654f\uff0c\u7ed3\u679c\u9644\u4e8c\u7ef4\u7801"
+  },
+  "license": "MIT",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-msg-share",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "soul": "\u5206\u4eab\u51fa\u53bb\uff0c\u662f\u4e3a\u4e86\u8ba9\u5bf9\u8bdd\u7ee7\u7eed\u3002",
+  "soulI18n": {
+    "en": "Sharing it out is how the conversation continues."
+  },
+  "dependencies": {
+    "@aiti-ai/content-share": "^0.1.18",
+    "@aiti-ai/secret-mask-core": "^0.1.0",
+    "qrcode": "^1.5.4",
+    "@aiti-ai/ext-shared": "^0.1.22"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-msg-share"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "dab4c5390f73e1ee"
+}

@@ -1,0 +1,49 @@
+{
+  "name": "@aiti-ai/aiti-updater",
+  "version": "0.1.13",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "pi-web host upgrade panel \u2014 version state, two-phase (prefetch \u2192 commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
+  "displayNameI18n": {
+    "en": "Updater"
+  },
+  "descriptionI18n": {
+    "zh-CN": "pi-web \u5347\u7ea7\u9762\u677f \u2014\u2014 \u7248\u672c\u72b6\u6001 / \u4e24\u9636\u6bb5\u5347\u7ea7\uff08\u5148\u4e0b\u8f7d\u540e\u5b89\u88c5\uff09/ \u670d\u52a1\u7ba1\u7406\uff08\u7ecf service-tunnels API\uff09\uff0c\u505c\u673a\u7a97\u53e3\u7531\u72ec\u7acb\u5347\u7ea7\u52a9\u624b\u9875\u9762\u627f\u8f7d"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-updater"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch:client": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --experimental-strip-types --test aiti-updater.test.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-updater",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.25"
+  },
+  "license": "MIT",
+  "contentHash": "99aec1212c568236",
+  "demoMarker": "aiti.8 \u2014 systemd service upgrade target"
+}

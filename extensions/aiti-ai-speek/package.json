@@ -1,0 +1,60 @@
+{
+  "name": "@aiti-ai/aiti-ai-speek",
+  "version": "0.2.16",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Voice reading of AI output \u2014 browser Web Speech / edge-tts / local TTS (Hojo-TTS-Light, OpenAI-compatible) with cache, voice cloning and pause/skip/stop",
+  "displayNameI18n": {
+    "en": "AI Read Aloud"
+  },
+  "descriptionI18n": {
+    "zh-CN": "AI \u8f93\u51fa\u8bed\u97f3\u6717\u8bfb\u2014\u2014\u53ef\u5207\u97f3\u8272/\u6682\u505c/\u8df3\u8fc7/\u505c\u6b62\uff1b\u9ed8\u8ba4\u6d4f\u89c8\u5668 Web Speech\uff0c\u53ef\u9009 edge-tts"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --test tools/*.test.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u4f60\u6253\u5b57\uff0c\u5b83\u8bfb\u7ed9\u4f60\u542c\u3002",
+  "soulI18n": {
+    "en": "You type, it reads it back to you."
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "steer-injected.json",
+      "edge-auto-enabled.json",
+      "local-auto-enabled.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ai-speek",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "1cb80fa98e315cda",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ai-speek"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai-speek#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39",
+    "@aiti-ai/tts-polyphone": "^0.2.11"
+  }
+}

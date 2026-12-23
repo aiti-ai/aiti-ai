@@ -26,8 +26,9 @@ test("a message's labels sit above it, on its side, in the theme's accent", () =
 
 test("the transcript puts a message's labels above it, and a turn's folded steps' labels above the fold", () => {
   const renderMessage = chatWindow.slice(chatWindow.indexOf("const renderMessage = "), chatWindow.indexOf("const rendered: ReactNode[] = [];"));
-  assert.match(renderMessage, /<Fragment key=\{`\$\{keyPrefix\}-\$\{messageKey\}`\}>\{labelMark\}\{view\}\{noticeLines\}<\/Fragment>/);
-  assert.match(renderMessage, /\{labelMark\}\s*\{view\}\s*\{noticeLines\}\s*<\/div>/);
+  // The fork's edit-from-here veil renames the view binding; both branches keep the same shape.
+  assert.match(renderMessage, /<Fragment key=\{`\$\{keyPrefix\}-\$\{messageKey\}`\}>\{labelMark\}\{renderedView\}\{noticeLines\}<\/Fragment>/);
+  assert.match(renderMessage, /\{labelMark\}\s*\{renderedView\}\s*\{noticeLines\}\s*<\/div>/);
   // A step inside Process details draws no mark of its own: a folded group would hide it.
   const steps = chatWindow.slice(chatWindow.indexOf("const processLabels: string[] = [];"), chatWindow.indexOf("if (finalAnswerMessage) {"));
   assert.equal((steps.match(/renderMessage\(processIdx, \{/g) ?? []).length, 2);

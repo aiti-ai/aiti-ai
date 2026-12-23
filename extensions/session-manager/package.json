@@ -1,0 +1,60 @@
+{
+  "name": "@aiti-ai/session-manager",
+  "version": "0.2.43",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "homepage": "https://aiti.pw/extensions/session-manager.html",
+  "description": "Cross-project session panel \u2014 tag tree + colors / favorites / search / archive / kanban / new-session branch\u00b7Worktree picker / history parsing for 23 agent families / DockStack orchestration",
+  "displayNameI18n": {
+    "en": "Session Manager"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u8de8\u9879\u76ee\u4f1a\u8bdd\u9762\u677f \u2014\u2014 tag \u6811+\u989c\u8272 / \u6536\u85cf / \u641c\u7d22 / \u5f52\u6863 / \u770b\u677f / \u65b0\u5efa\u4f1a\u8bdd\u5206\u652f\u00b7Worktree \u9009\u62e9\u5668 / 23 \u5bb6 agent \u5386\u53f2\u89e3\u6790 / DockStack \u7f16\u6392"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "test:store": "node client/tests/pending-drafts.test.mjs",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u4f1a\u8bdd\u4e0d\u662f\u7528\u5b8c\u5373\u8d70\u7684\u6d41\u6c34\uff0c\u662f\u6bcf\u5929\u90fd\u5728\u7d2f\u79ef\u7684\u8d44\u4ea7\u3002",
+  "soulI18n": {
+    "en": "Sessions are not disposable transient flows \u2014 they are assets that accumulate every day."
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.12",
+    "@node-rs/jieba": "^2.0.2",
+    "yauzl": "^3.4.0"
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "settings.json",
+      "session-tags.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "session-manager",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "7afa45d55fae9e30",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/session-manager"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

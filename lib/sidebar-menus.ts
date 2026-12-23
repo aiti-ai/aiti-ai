@@ -8,10 +8,10 @@
  * `sessionMenuEntries()` (lib/sidebar-actions.ts); this labels it.
  */
 
-import type { MessageKey, Translate } from "./i18n/types";
-import { adjacentProjectMove, isGroupExpanded, type SessionRowContext, type SidebarFamilyStatus, type SidebarProject } from "./session-tree";
-import type { ProjectMovePosition } from "./session-ui-state-shared";
-import { projectNameMenuEntries, sessionMenuEntries, type SessionMenuActionId } from "./sidebar-actions";
+import type { MessageKey, Translate } from "./i18n/types.ts";
+import { adjacentProjectMove, isGroupExpanded, type SessionRowContext, type SidebarFamilyStatus, type SidebarProject } from "./session-tree.ts";
+import type { ProjectMovePosition } from "./session-ui-state-shared.ts";
+import { projectNameMenuEntries, sessionMenuEntries, type SessionMenuActionId } from "./sidebar-actions.ts";
 
 /** An item's icon, by name: the sidebar draws it (components/SidebarIcons.tsx). */
 export type SidebarMenuIcon =
@@ -135,7 +135,8 @@ export interface GroupMenuActions {
   rename(): void;
   resetName(): void;
   openInFiles(): void;
-  openInNewTab(): void;
+  /** The fork drops this: a fresh session's cwd never travels in a URL. */
+  openInNewTab?(): void;
   openInFileManager(): void;
   move(anchorKey: string, position: ProjectMovePosition): void;
   /** Every group at once, open where `expanded` says so. */
@@ -186,14 +187,14 @@ export function groupMenuItems(input: GroupMenuInput, actions: GroupMenuActions,
       icon: "folder",
       onSelect: () => actions.openInFiles(),
     },
-    {
-      type: "item",
+    ...(actions.openInNewTab ? [{
+      type: "item" as const,
       id: "open-new-tab",
       label: t("sidebar.openInNewTab"),
-      icon: "open-new-tab",
+      icon: "open-new-tab" as const,
       shortcut: "T",
-      onSelect: () => actions.openInNewTab(),
-    },
+      onSelect: () => actions.openInNewTab?.(),
+    }] : []),
     ...(fileManagerLabel === null ? [] : [{
       type: "item" as const,
       id: "open-in-file-manager",

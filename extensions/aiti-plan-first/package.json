@@ -1,0 +1,53 @@
+{
+  "name": "@aiti-ai/aiti-plan-first",
+  "version": "0.2.10",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "\u65b9\u6848\u5148\u884c\u63d0\u9192\u6269\u5c55\u2014\u2014\u7ed3\u5408 aiti-git-trace \u4e8b\u4ef6\u611f\u77e5\uff1amd \u53d8\u66f4\u7ed1\u5b9a\u5411\u5bfc + \u5927\u6539\u672a\u8ddf\u65b9\u6848\u63d0\u9192 + \u4e00\u952e\u63d2\u5165\u300c\u66f4\u65b0\u65b9\u6848\u6587\u6863\uff1a@file\u300d",
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "plans.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-plan-first",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "db07c723cefaa8d4",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-plan-first"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "descriptionI18n": {
+    "en": "Plan-first reminder extension \u2014 listens to aiti-git-trace events: bind md changes to a wizard, flag large changes without a plan, and insert \"update plan doc: @file\" in one click"
+  },
+  "displayNameI18n": {
+    "en": "Plan First"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.55"
+  }
+}

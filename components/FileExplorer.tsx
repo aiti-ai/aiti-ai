@@ -1,11 +1,15 @@
 "use client";
 
 import { createContext, forwardRef, useContext, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
-import { getFileIcon, FolderIcon } from "./FileIcons";
-import { CopyIcon, DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons";
-import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem, type SidebarMenuSelectEvent } from "./SidebarMenu";
+import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
+import { CopyIcon, DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathIcon, MoreIcon, PencilIcon, TrashIcon } from "./SidebarIcons.tsx";
+import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem, type SidebarMenuSelectEvent } from "./SidebarMenu.tsx";
+import { dispatchContextMenuEnrich } from "@/lib/context-menu";
+import { copyText } from "@/lib/clipboard";
+
+import { apiUrl } from "@/lib/base-path";
+import { hostConfirm } from "@/lib/host-confirm";
 import {
-  encodeFilePathForApi,
   getFileDirectory,
   getFileName,
   getRelativeFilePath,
@@ -20,7 +24,6 @@ import {
   MAX_UPLOAD_TOTAL_BYTES,
   pickedFolderItems,
   summarizeNames,
-  uploadFiles,
   uploadTopEntries,
   uploadTotalBytes,
   type CollectedUpload,
@@ -29,6 +32,7 @@ import {
   type UploadItem,
   type UploadResponse,
 } from "@/lib/file-upload-client";
+import { encodeFilePathForApi } from "@/lib/file-paths";
 import { formatImageBytes } from "@/lib/model-image-limits";
 import { buildSearchTree, type SearchTreeNode } from "@/lib/search-tree";
 import type { FileTreeHiddenReason } from "@/lib/file-tree-visibility";
@@ -38,7 +42,6 @@ import { droppedItems } from "@/hooks/useDragDrop";
 import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { errorMessage } from "@/lib/errors";
-import { copyText } from "@/lib/clipboard";
 import { buildAtMentionText } from "@/lib/file-fuzzy";
 import { createFolder, deleteFileEntry, FILE_ENTRY_DRAG_MIME, fileEntryDragData, moveFileEntry } from "@/lib/file-manage-client";
 /** Why a listed entry is normally left out; only listings with `hidden=1` report it. */
@@ -71,6 +74,7 @@ interface FileNode {
 interface Props {
   cwd: string;
   onOpenFile: (filePath: string, fileName: string, options?: OpenFileOptions) => void;
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
   refreshKey?: number;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   /** Files and folders (an uploaded folder is mentioned as `folder/`). */
@@ -101,6 +105,8 @@ interface Props {
 export interface FileExplorerToast {
   message: string;
   actions?: { id: string; label: string; onClick: () => void }[];
+  /** Success / error: picks the toast's icon and status color (default: a plain notice). */
+  tone?: "success" | "error";
   /** Stays until dismissed (failed uploads). */
   sticky?: boolean;
   /** Waits for an answer (an upload conflict's Replace or Skip): stays, and later notices wait behind it. */
@@ -115,14 +121,17 @@ export interface FileExplorerHandle {
   openUploadPicker: (kind: "files" | "folder") => void;
   /** Starts naming a new folder at the top of the tree. */
   createFolder: () => void;
+  /** Expand to (and highlight + scroll into view) a directory/file path. */
+  revealPath: (absPath: string) => void;
 }
 
 /** The explorer's create / rename / move / delete, shared with every row. */
 interface FileManageApi {
   /** The row whose menu is open. */
   menuPath: string | null;
-  /** A row's ⋯ (beside the button) or right-click (at the pointer); the shared sidebar menu. */
-  openMenu: (node: FileNode, anchor: SidebarMenuAnchor, opener: HTMLElement | null) => void;
+  /** A row's ⋯ (beside the button) or right-click (at the pointer); the shared sidebar menu.
+   *  `extraItems` are what extensions appended to the right-click enrichment event. */
+  openMenu: (node: FileNode, anchor: SidebarMenuAnchor, opener: HTMLElement | null, extraItems?: SidebarMenuItem[]) => void;
   /** Phone layout: ⋯ always shown and bigger, the menu a bottom sheet, no quick Mention. */
   mobile: boolean;
   renamingPath: string | null;
@@ -339,8 +348,12 @@ async function responseError(res: Response, fallback: string): Promise<Error> {
 }
 
 async function fetchEntries(dirPath: string, showHidden = false): Promise<FileNode[]> {
-  const encoded = encodeFilePathForApi(dirPath);
-  const res = await fetch(`/api/files/${encoded}?type=list${showHidden ? "&hidden=1" : ""}`);
+  // POST-body 令牌化（路径走 body 不进 URL）+ basePath；hidden=1 与 GET 形式同契约
+  const res = await fetch(apiUrl(`/api/files/get${showHidden ? "?hidden=1" : ""}`), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path: dirPath, type: "list" }),
+  });
   if (!res.ok) throw await responseError(res, "Failed to load files");
   const data = await res.json() as { entries?: FileEntry[] };
   return (data.entries ?? []).map((e) => ({
@@ -359,19 +372,43 @@ async function fetchEntries(dirPath: string, showHidden = false): Promise<FileNo
 // Sends the target the operator was shown, so a link pointed elsewhere since
 // the listing is refused instead of granting a directory nobody looked at.
 async function allowOutsideLink(linkPath: string, target: string): Promise<void> {
-  const res = await fetch(`/api/files/${encodeFilePathForApi(linkPath)}?type=allow-link`, {
+  // The link's absolute path travels in the body under the reserved `link` segment: a
+  // catch-all path segment would put it into every access log that sees this request.
+  const res = await fetch(apiUrl("/api/files/link?type=allow-link"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target }),
+    body: JSON.stringify({ linkPath, target }),
   });
   if (!res.ok) throw await responseError(res, "Failed to allow the linked folder");
 }
 
 async function fetchGitStatus(cwd: string, signal: AbortSignal): Promise<GitStatusResponse> {
-  const params = new URLSearchParams({ cwd });
-  const res = await fetch(`/api/git/status?${params.toString()}`, { signal });
+  const res = await fetch(apiUrl("/api/git/status"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ cwd }),
+    signal,
+  });
   if (!res.ok) throw new Error(`Failed to load Git status (HTTP ${res.status})`);
   return res.json() as Promise<GitStatusResponse>;
+}
+
+/** Two-step download: POST exchanges the path for a ticket (the path never goes in the URL, keeping it
+ *  out of tunnel/proxy access logs) → streaming GET with the ticket */
+async function downloadViaTicket(fullPath: string): Promise<void> {
+  const res = await fetch(apiUrl("/api/files/ticket"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ path: fullPath }),
+  });
+  const data = await res.json().catch(() => ({})) as { ticket?: string; error?: string };
+  if (!res.ok || !data.ticket) throw new Error(data.error ?? `HTTP ${res.status}`);
+  const a = document.createElement("a");
+  a.href = apiUrl(`/api/files/_t/${encodeURIComponent(data.ticket)}`);
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 const GIT_STATUS_KEYS: Record<GitFileStatusKind, MessageKey> = {
@@ -415,6 +452,45 @@ function GitStatusBadge({ status, t }: { status: GitFileStatus; t: Translate }) 
   );
 }
 
+// 本地实现而非 lib/file-upload-client：上传 URL 必须过 apiUrl（basePath 部署），lib 版本尚不支持
+function uploadFiles(
+  targetDirectory: string,
+  items: readonly UploadItem[],
+  strategy: UploadConflictStrategy,
+  onProgress: (progress: number) => void,
+  ensureDir = false,
+): Promise<{ status: number; data: UploadResponse }> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append("directory", targetDirectory);
+    for (const item of items) formData.append("files", item.file, item.file.name);
+    for (const item of items) formData.append("paths", item.path);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      "POST",
+      apiUrl(`/api/files/upload?conflict=${strategy}${ensureDir ? "&ensure=1" : ""}`),
+    );
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Network error while uploading files"));
+    xhr.onabort = () => reject(new Error("Upload cancelled"));
+    xhr.onload = () => {
+      let data: UploadResponse = {};
+      try {
+        data = JSON.parse(xhr.responseText) as UploadResponse;
+      } catch {
+        if (xhr.responseText) data.error = xhr.responseText;
+      }
+      resolve({ status: xhr.status, data });
+    };
+    xhr.send(formData);
+  });
+}
+
 function OutsideLinkIcon({ size = 11 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -438,6 +514,7 @@ export function TreeNode({
   depth,
   cwd,
   onOpenFile,
+  onOpenFolder,
   onAtMention,
   expandedPaths,
   onToggleExpanded,
@@ -456,6 +533,7 @@ export function TreeNode({
   depth: number;
   cwd: string;
   onOpenFile: (filePath: string, fileName: string, options?: OpenFileOptions) => void;
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   expandedPaths: Set<string>;
   onToggleExpanded: (fullPath: string, open: boolean) => void;
@@ -546,6 +624,14 @@ export function TreeNode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken]);
 
+  // Load children when the directory becomes open (covers both user clicks and
+  // programmatic expansion via revealPath).
+  useEffect(() => {
+    if (open && !loaded) {
+      void loadChildren();
+    }
+  }, [open, loaded, loadChildren]);
+
   const handleClick = useCallback(() => {
     if (node.isDir) {
       const next = !open;
@@ -572,7 +658,10 @@ export function TreeNode({
     if (!pendingLinkTarget) return;
     // A link to `/`, `~` or a parent of the project opens far more than a
     // sibling folder, and a cloned repository can contain one.
-    if (node.outsideLinkEncloses && !window.confirm(t("files.allowEnclosingLinkConfirm", { target: pendingLinkTarget }))) {
+    if (node.outsideLinkEncloses && !(await hostConfirm({
+      message: t("files.allowEnclosingLinkConfirm", { target: pendingLinkTarget }),
+      confirmText: t("common.confirm"),
+    }))) {
       return;
     }
     setAllowingLink(true);
@@ -592,16 +681,29 @@ export function TreeNode({
     <div>
       <div
         className={`file-tree-row${manage?.menuPath === node.fullPath ? " is-menu-open" : ""}`}
+        data-file-node={node.fullPath}
+        data-ctx-surface="file-row"
         onClick={handleClick}
         onContextMenu={manage && !renaming ? (event) => {
+          const row = event.currentTarget;
+          // An earlier document-level listener (the editor extension's open-with
+          // menu, in the capture phase) may have claimed the event already.
+          if (event.defaultPrevented) return;
           event.preventDefault();
           event.stopPropagation();
-          const row = event.currentTarget;
           // The keyboard's context-menu key reports no pointer position.
           const anchor: SidebarMenuAnchor = event.clientX === 0 && event.clientY === 0
             ? elementAnchor(row)
             : { kind: "point", x: event.clientX, y: event.clientY };
-          manage.openMenu(node, anchor, null);
+          const extraItems: SidebarMenuItem[] = [];
+          const takenOver = dispatchContextMenuEnrich({
+            surface: "file-row",
+            items: extraItems,
+            subject: row,
+            add: (items) => extraItems.push(...items),
+          });
+          if (takenOver) return;
+          manage.openMenu(node, anchor, row, extraItems.length > 0 ? extraItems : undefined);
         } : undefined}
         draggable={Boolean(manage) && !renaming}
         onDragStart={manage ? (event) => {
@@ -747,9 +849,24 @@ export function TreeNode({
           </svg>
         )}
         {/* As a session row's: hidden until hovered (CSS); on a phone or a
-            screen without hover ⋯ stays, and Mention is in the menu. */}
-        {!renaming && (onAtMention || manage) && (
+            screen without hover ⋯ stays, and Mention is in the menu. Also
+            carries the fork's open-in-panel and download shortcuts. */}
+        {!renaming && (onAtMention || manage || onOpenFolder) && (
           <span className="file-tree-actions">
+            {node.isDir && onOpenFolder && (
+              <button
+                type="button"
+                className="file-tree-action file-tree-quick-action"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenFolder(node.fullPath, node.name);
+                }}
+                title={t("files.openInPanel")}
+                aria-label={t("files.openInPanel")}
+              >
+                <FolderOpenIcon size={13} />
+              </button>
+            )}
             {onAtMention && !manage?.mobile && (
               <button
                 type="button"
@@ -763,6 +880,22 @@ export function TreeNode({
               >
                 <MentionPathIcon />
               </button>
+            )}
+            {!node.isDir && (
+              <a
+                className="file-tree-action file-tree-quick-action"
+                href="#"
+                download
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  downloadViaTicket(node.fullPath).catch((err) => console.error("Download failed:", err));
+                }}
+                title={t("files.download")}
+                aria-label={t("files.download")}
+              >
+                <DownloadIcon size={13} />
+              </a>
             )}
             {manage && (
               <button
@@ -838,6 +971,7 @@ export function TreeNode({
               depth={depth + 1}
               cwd={cwd}
               onOpenFile={onOpenFile}
+              onOpenFolder={onOpenFolder}
               onAtMention={onAtMention}
               expandedPaths={expandedPaths}
               onToggleExpanded={onToggleExpanded}
@@ -877,6 +1011,7 @@ function ChangeRow({
   status,
   cwd,
   onOpenFile,
+  onOpenFolder,
   onAtMention,
   t,
   depth = 0,
@@ -885,6 +1020,7 @@ function ChangeRow({
   status: GitFileStatus;
   cwd: string;
   onOpenFile: OpenFileHandler;
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   t: Translate;
   depth?: number;
@@ -896,10 +1032,14 @@ function ChangeRow({
   const lastSlash = rel.lastIndexOf("/");
   const dirPart = !treeMode && lastSlash >= 0 ? rel.slice(0, lastSlash + 1) : "";
   const baseName = treeMode ? name : (lastSlash >= 0 ? rel.slice(lastSlash + 1) : rel);
+  // A directory entry (nested repo) must not open as a file: the editor takeover fails on it.
+  const openRow = () => status.isDirectory && onOpenFolder
+    ? onOpenFolder(status.filePath, name)
+    : onOpenFile(status.filePath, name, { modeHint: "diff" });
   return (
     <div
       className="file-tree-row"
-      onClick={() => onOpenFile(status.filePath, name, { modeHint: "diff" })}
+      onClick={openRow}
       title={status.filePath}
       style={{
         display: "flex",
@@ -1038,6 +1178,7 @@ function ChangesTreeRows({
   collapsedPaths,
   onToggleExpanded,
   onOpenFile,
+  onOpenFolder,
   onAtMention,
   t,
 }: {
@@ -1048,6 +1189,7 @@ function ChangesTreeRows({
   collapsedPaths: Set<string>;
   onToggleExpanded: (path: string, open: boolean) => void;
   onOpenFile: OpenFileHandler;
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   t: Translate;
 }) {
@@ -1073,6 +1215,7 @@ function ChangesTreeRows({
                   collapsedPaths={collapsedPaths}
                   onToggleExpanded={onToggleExpanded}
                   onOpenFile={onOpenFile}
+                  onOpenFolder={onOpenFolder}
                   onAtMention={onAtMention}
                   t={t}
                 />
@@ -1088,6 +1231,7 @@ function ChangesTreeRows({
             status={status}
             cwd={cwd}
             onOpenFile={onOpenFile}
+            onOpenFolder={onOpenFolder}
             onAtMention={onAtMention}
             t={t}
             depth={depth}
@@ -1123,6 +1267,7 @@ function ChangesViewToggleIcon({ mode }: { mode: ChangesViewMode }) {
 export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileExplorer({
   cwd,
   onOpenFile,
+  onOpenFolder,
   refreshKey,
   onAtMention,
   onAtMentions,
@@ -1162,7 +1307,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const fileDragDepthRef = useRef(0);
   // The row whose menu is open; `askDelete` swaps its items for the question.
-  const [menu, setMenu] = useState<{ node: FileNode; anchor: SidebarMenuAnchor; opener: HTMLElement | null; askDelete?: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ node: FileNode; anchor: SidebarMenuAnchor; opener: HTMLElement | null; askDelete?: boolean; extraItems?: SidebarMenuItem[] } | null>(null);
   const menuPath = menu?.node.fullPath ?? null;
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
@@ -1192,7 +1337,13 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setSearchLoading(true);
     setSearchError(false);
     const timer = setTimeout(() => {
-      fetch(`/api/file-index?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`, { signal: controller.signal })
+      // POST: cwd stays out of the URL (access-log safe); apiUrl adds the basePath (subpath deployments)
+      fetch(apiUrl("/api/file-index"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd, q: query }),
+        signal: controller.signal,
+      })
         .then((response) => response.ok ? response.json() as Promise<{ matches?: FileIndexEntry[] }> : Promise.reject(new Error("Search failed")))
         .then((data) => setSearchPaths((data.matches ?? []).filter((entry) => !entry.isDir).map((entry) => entry.path)))
         .catch(() => {
@@ -1337,7 +1488,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       setUploadProgress(100);
       applyUploadResult(data, directory, notes);
     } catch (uploadFailure) {
-      notify({ message: errorMessage(uploadFailure) });
+      notify({ message: errorMessage(uploadFailure), tone: "error" });
     } finally {
       setUploadPhase("idle");
     }
@@ -1388,11 +1539,11 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       }
 
       const res = await fetch(
-        `/api/files/${encodeFilePathForApi(directory)}?type=upload-check`,
+        apiUrl("/api/files/upload-check"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paths: items.map((item) => item.path) }),
+          body: JSON.stringify({ directory, paths: items.map((item) => item.path) }),
         },
       );
       const data = await res.json().catch(() => ({})) as UploadResponse;
@@ -1405,7 +1556,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
       await performUpload(items, "error", directory, notes);
     } catch (uploadFailure) {
-      notify({ message: errorMessage(uploadFailure) });
+      notify({ message: errorMessage(uploadFailure), tone: "error" });
     } finally {
       setUploadPhase("idle");
     }
@@ -1433,7 +1584,34 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       setRenamingPath(null);
       setCreatingIn(cwd);
     },
-  }), [cwd, uploadBusy]);
+    revealPath(absPath) {
+      // Expand the target itself plus every ancestor directory, then highlight
+      // and scroll it into view once it's rendered (expansion loads children
+      // asynchronously, so poll briefly for the node).
+      const toExpand: string[] = [absPath];
+      let cur = getFileDirectory(absPath);
+      while (cur && (!cwd || cur.length >= cwd.length)) {
+        toExpand.push(cur);
+        if (cur === cwd) break;
+        const parent = getFileDirectory(cur);
+        if (!parent || parent === cur) break;
+        cur = parent;
+      }
+      setExpandedPaths((prev) => new Set([...prev, ...toExpand]));
+      setHighlightedPaths(new Set([absPath]));
+      const find = () => document.querySelector(`[data-file-node="${absPath.replace(/"/g, "&quot;")}"]`);
+      const started = Date.now();
+      const poll = () => {
+        const el = find();
+        if (el) {
+          el.scrollIntoView({ block: "center", behavior: "smooth" });
+          return;
+        }
+        if (Date.now() - started < 3000) setTimeout(poll, 120);
+      };
+      setTimeout(poll, 60);
+    },
+  }), [uploadBusy, cwd]);
 
   // A moved or renamed folder stays open under its new path.
   const remapExpanded = useCallback((from: string, to: string) => {
@@ -1473,7 +1651,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         }],
       });
     } catch (failure) {
-      notify({ message: errorMessage(failure) });
+      notify({ message: errorMessage(failure), tone: "error" });
     }
   }, [cwd, notify, onEntryMoved, remapExpanded, t]);
   const performMoveRef = useRef(performMove);
@@ -1481,7 +1659,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const manageApi = useMemo<FileManageApi>(() => ({
     menuPath,
-    openMenu: (node, anchor, opener) => setMenu({ node, anchor, opener }),
+    openMenu: (node, anchor, opener, extraItems) => setMenu({ node, anchor, opener, extraItems }),
     mobile,
     renamingPath,
     creatingIn,
@@ -1499,7 +1677,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           if (directory !== cwd) handleToggleExpanded(directory, true);
           setTreeRefreshKey((key) => key + 1);
         })
-        .catch((failure) => notify({ message: errorMessage(failure) }));
+        .catch((failure) => notify({ message: errorMessage(failure), tone: "error" }));
     },
     draggingPath,
     startDrag: (path) => { setMenu(null); setDraggingPath(path); },
@@ -1527,28 +1705,28 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       .then(() => {
         onEntryDeleted?.(node.fullPath);
         setTreeRefreshKey((key) => key + 1);
-        notify({ message: t("files.deletedEntry", { name: node.name }) });
+        notify({ message: t("files.deletedEntry", { name: node.name }), tone: "success" });
       })
-      .catch((failure) => notify({ message: errorMessage(failure) }));
+      .catch((failure) => notify({ message: errorMessage(failure), tone: "error" }));
   }, [notify, onEntryDeleted, t]);
 
   const menuItems = useMemo<SidebarMenuItem[] | undefined>(() => {
     if (!menu) return undefined;
     const { node } = menu;
-    return buildFileMenuItems({
+    const items = buildFileMenuItems({
       node,
       cwd,
       t,
       onAtMention,
       onCopyPath: (fullPath) => {
         void copyText(fullPath).then(
-          () => notify({ message: t("files.copiedPath") }),
-          (failure) => notify({ message: errorMessage(failure) }),
+          () => notify({ message: t("files.copiedPath"), tone: "success" }),
+          (failure) => notify({ message: errorMessage(failure), tone: "error" }),
         );
       },
       onDownload: (target) => {
         const link = document.createElement("a");
-        link.href = `/api/files/${encodeFilePathForApi(target.fullPath)}?type=download`;
+        link.href = `/api/files/${encodeFilePathForApi(target.fullPath)}?type=download`; // url-path-ok: a download is a browser navigation, not a fetch the client controls
         link.download = target.name;
         link.click();
       },
@@ -1573,6 +1751,9 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         setMenu((current) => (current ? { ...current, askDelete: true } : current));
       },
     });
+    // What extensions appended through the right-click enrichment event.
+    if (menu.extraItems) items.push(...menu.extraItems);
+    return items;
   }, [cwd, deleteNode, fileManager, handleToggleExpanded, menu, notify, onAtMention, t]);
 
 
@@ -1920,6 +2101,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
                 status={status}
                 cwd={cwd}
                 onOpenFile={onOpenFile}
+                onOpenFolder={onOpenFolder}
                 onAtMention={onAtMention}
                 t={t}
               />
@@ -1945,6 +2127,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
                 depth={0}
                 cwd={cwd}
                 onOpenFile={onOpenFile}
+                onOpenFolder={onOpenFolder}
                 onAtMention={onAtMention}
                 expandedPaths={expandedPaths}
                 onToggleExpanded={handleToggleExpanded}

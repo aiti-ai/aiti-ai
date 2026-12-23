@@ -1,10 +1,13 @@
-import type { LocalePlugin } from "../types";
+import type { LocalePlugin } from "../types.ts";
+import { enLocale } from "./en.ts";
 
-/** Pi Web Arabic (ar) language package. */
+/** Pi Web Arabic (ar) language package. Keys without an Arabic translation yet read in English. */
 export const arLocale: LocalePlugin = {
   id: "ar",
   label: "العربية",
   messages: {
+    // The fork has keys upstream does not: start from English and override what is translated.
+    ...enLocale.messages,
     "common.ok": "موافق",
     "common.language": "اللغة",
     "common.models": "النماذج",
@@ -58,7 +61,6 @@ export const arLocale: LocalePlugin = {
     "settings.followUpMode": "وضع المتابعة",
     "settings.queueModeOneAtATime": "واحدة تلو الأخرى",
     "settings.queueModeAll": "الكل دفعة واحدة",
-    "settings.quoteSelection": "إظهار الإجراءات للنص المحدد",
     "settings.sidebar": "الشريط الجانبي",
     "settings.filesPlacement": "مستعرض الملفات",
     "settings.filesPlacementBelow": "أسفل الجلسات",
@@ -516,7 +518,6 @@ export const arLocale: LocalePlugin = {
     "workspace.emptyProjectHint": "مجلد فارغ جديد",
     "workspace.openFolder": "فتح مجلد…",
     "workspace.openFolderHint": "العمل في مجلد موجود لديك",
-    "workspace.newSessionContext": "موقع الجلسة الجديدة",
     "workspace.project": "المشروع",
     "files.hidePanel": "إخفاء لوحة الملفات",
     "files.expandPanel": "توسيع لوحة الملفات",
@@ -674,7 +675,6 @@ export const arLocale: LocalePlugin = {
     "sidebar.noArchived": "لا توجد جلسات مؤرشفة",
     "sidebar.backToSessions": "رجوع",
     "sidebar.cannotArchiveRunning": "قيد التشغيل",
-    "sidebar.newWorktreeForSession": "worktree جديدة لجلسة جديدة",
     "sidebar.projectAndWorktree": "المشروع و worktree",
     "sidebar.uiStateFailed": "تعذّر الحفظ: {error}",
     "sidebar.sessionNotFound": "هذه الجلسة لم تعد موجودة",
@@ -901,10 +901,7 @@ export const arLocale: LocalePlugin = {
     "chat.modelScopeWarning": "تحذير نطاق النماذج",
     "chat.modelScopeWarnings": "تحذيرات نطاق النماذج",
     "chat.send": "إرسال",
-    "chat.selectionActions": "إجراءات النص المحدد",
     "chat.quoteSelection": "اقتباس",
-    "chat.askInSideChat": "السؤال في محادثة جانبية",
-    "chat.newQuoteChat": "محادثة جانبية حول النص المحدد",
     "chat.attachFiles": "إرفاق ملفات",
     "chat.previewImage": "معاينة الصورة",
     "chat.filterModels": "تصفية النماذج…",
@@ -1922,5 +1919,6 @@ export const arLocale: LocalePlugin = {
     "i18n.taskFinished": "انتهت المهمة.",
     "i18n.attentionNeeded": "يحتاج Pi إلى انتباهك",
     "i18n.extensionInputNeeded": "يوجد امتداد ينتظر إدخالك.",
+    "badge.cli.managed": "مُدار",
   },
 };

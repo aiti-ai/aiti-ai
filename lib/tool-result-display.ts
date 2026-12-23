@@ -1,4 +1,4 @@
-import { isRecord } from "./is-record";
+import { isRecord } from "./is-record.ts";
 
 /** pi's tools whose `details.truncation` is the whole truncation result, the kept text included. */
 const TRUNCATING_TOOLS: ReadonlySet<string> = new Set(["bash", "powershell", "read", "grep", "find", "ls"]);

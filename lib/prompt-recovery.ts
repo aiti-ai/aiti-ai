@@ -1,4 +1,4 @@
-import { base64DecodedBytes } from "./image-content";
+import { base64DecodedBytes } from "./image-content.ts";
 import type { AgentMessage } from "@/lib/types";
 
 function extractMessageText(message: Partial<AgentMessage>): string {

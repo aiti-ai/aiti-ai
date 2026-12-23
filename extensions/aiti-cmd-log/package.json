@@ -1,0 +1,76 @@
+{
+  "name": "@aiti-ai/aiti-cmd-log",
+  "version": "0.1.9",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Browse the full output of past bash commands logged by pi-cmd-log: what `| tail` / `| head` discarded and pi's truncated long output, per session.",
+  "displayNameI18n": {
+    "en": "Command Log"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u6d4f\u89c8 pi-cmd-log \u8bb0\u5f55\u7684 bash \u547d\u4ee4\u5168\u91cf\u8f93\u51fa\uff1a\u88ab `| tail` / `| head` \u4e22\u5f03\u7684\u90e8\u5206\u3001pi \u622a\u65ad\u7684\u957f\u8f93\u51fa\uff0c\u6309\u4f1a\u8bdd\u7d22\u5f15"
+  },
+  "soul": "\u88ab tail \u5403\u6389\u7684\u90a3\u6bb5\uff0c\u8fd8\u5728\u8fd9\u91cc\u3002",
+  "soulI18n": {
+    "en": "The part tail ate is still here."
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "piPlugins": [
+      "@aiti-ai/pi-cmd-log@^0.1.18"
+    ],
+    "extensions": [
+      {
+        "id": "aiti-cmd-log",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "files": [
+    "index.ts",
+    "lookup.ts",
+    "follow.ts",
+    "timing.ts",
+    "icon.svg",
+    "icons",
+    "client",
+    "dist",
+    "tools",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22",
+    "@aiti-ai/pi-cmd-log": "^0.1.18",
+    "archiver": "^5.3.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-cmd-log"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "keywords": [
+    "aiti-ext",
+    "command-log",
+    "full-output",
+    "tail-f",
+    "bash",
+    "logs",
+    "debugging",
+    "aiti-cmd"
+  ],
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "contentHash": "79840754137539cc"
+}

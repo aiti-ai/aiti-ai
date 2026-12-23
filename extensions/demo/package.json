@@ -1,0 +1,82 @@
+{
+  "name": "@aiti-ai/demo",
+  "version": "0.3.7",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "homepage": "https://aiti.pw/extensions/demo.html",
+  "description": "Reference extension package demonstrating the extension system: a full-slot showcase (self-check panel + capability matrix + feature flags) and a lazy-loading sample, both from one package. Two client styles side by side (plain hyperscript and JSX with npm dependencies built by vite).",
+  "displayNameI18n": {
+    "en": "Demo"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u5168\u63d2\u69fd\u6f14\u793a\u6269\u5c55 \u2014\u2014 \u6846\u67b6\u9a8c\u8bc1\u7528\uff0c\u8986\u76d6\u6bcf\u4e2a\u6269\u5c55\u70b9"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "test": "node --test",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.12",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u6846\u67b6\u5148\u6709\u4f8b\u5b50\uff0c\u4eba\u624d\u6709\u6837\u5b50\u3002",
+  "soulI18n": {
+    "en": "The framework needs examples before people have a model to follow."
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "hello.txt",
+      "humor-flag.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "demo",
+        "entry": "./index.ts"
+      },
+      {
+        "id": "demo-lazy",
+        "entry": "./lazy/index.ts"
+      }
+    ],
+    "cli": [
+      {
+        "name": "demo",
+        "entry": "./cli.ts",
+        "description": "Demo command namespace: hello / info / echo / fail (reference sample)"
+      }
+    ]
+  },
+  "keywords": [
+    "aiti",
+    "aiti-devtools",
+    "pi-web",
+    "extension",
+    "example",
+    "reference",
+    "slots",
+    "widgets"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/demo"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "contentHash": "87a501fd55970afe"
+}

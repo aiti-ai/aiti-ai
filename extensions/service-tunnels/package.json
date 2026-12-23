@@ -1,0 +1,66 @@
+{
+  "name": "@aiti-ai/aiti-service-tunnels",
+  "version": "0.4.7",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "aiti": {
+    "kind": "ext",
+    "tier": "full",
+    "systemDeps": {
+      "linux-apt": [],
+      "note": "\u96a7\u9053\u4e8c\u8fdb\u5236\uff08cloudflared/ngrok/frpc\uff09\u7531\u8fd0\u884c\u65f6 justget \u591a\u6e90\u4e0b\u8f7d\uff0c\u4e0d\u8d70 apt"
+    }
+  },
+  "description": "One-click public reachability for local services \u2014 port discovery (service identification/custom names) / five exposure modes (tunnel\u00b7vhost\u00b7hybrid\u00b7router portmap\u00b7IPv6 direct) / auth gateway (portal\u00b7TOTP\u00b7face and voiceprint) / DDNS auto resolution / network health doctor",
+  "displayNameI18n": {
+    "en": "Service Tunnels"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u672c\u673a\u670d\u52a1\u4e00\u952e\u516c\u7f51\u53ef\u8fbe \u2014\u2014 \u7aef\u53e3\u53d1\u73b0\uff08\u670d\u52a1\u8bc6\u522b/\u81ea\u5b9a\u4e49\u540d\uff09/ \u4e94\u79cd\u66b4\u9732\u6a21\u5f0f\uff08\u96a7\u9053\u00b7vhost\u00b7\u6df7\u5408\u00b7\u8def\u7531\u5668\u6620\u5c04\u00b7IPv6 \u76f4\u8fde\uff09/ \u8ba4\u8bc1\u7f51\u5173\uff08portal\u00b7TOTP\u00b7\u4eba\u8138\u58f0\u7eb9\uff09/ DDNS \u81ea\u52a8\u89e3\u6790 / \u7f51\u7edc\u4f53\u68c0 doctor"
+  },
+  "homepage": "https://aiti.pw/extensions/service-tunnels.html",
+  "license": "MIT",
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --test server/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "qrcode": "^1.5.4"
+  },
+  "soul": "\u672c\u5730\u670d\u52a1\u4e0d\u8be5\u88ab\u9632\u706b\u5899\u5173\u8d77\u6765\u2014\u2014\u5728\u54ea\u90fd\u5e94\u8be5\u53ef\u4ee5\u5b89\u5168\u8bbf\u95ee\u3002",
+  "soulI18n": {
+    "en": "Local services should not be locked behind a firewall \u2014 they should be safely reachable from anywhere."
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "expose-inject.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "service-tunnels",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "ae8dee3fb5bcba90",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/service-tunnels"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39",
+    "service-tunnels": "^0.7.1"
+  }
+}

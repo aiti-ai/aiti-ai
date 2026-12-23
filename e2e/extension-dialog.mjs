@@ -6,7 +6,13 @@ export const extensionSource = `export default function (pi) {
     handler: async (mode, ctx) => {
       let result;
       if (mode === "timeout") {
-        await ctx.ui.select("E2E timeout", ["Wait"], { timeout: 4000 });
+        // [fork] 9s, not 4s: the dialog has to survive the page's own latency before it is seen.
+        // Event dispatch, the render of a long transcript, and the first paint of a dialog take
+        // seconds on a loaded machine (measured: 1.9-3.1s at 4x CPU throttling, past 4s at 20x),
+        // and a budget that runs out first lands the request and its close in one batch — the dialog
+        // then never paints, which read as "the request was never delivered". The countdown asserts
+        // a single digit (the countdown reads "expires in Ns"), so it stays under ten seconds.
+        await ctx.ui.select("E2E timeout", ["Wait"], { timeout: 9000 });
         result = await ctx.ui.input("E2E after timeout");
       } else if (mode === "select") {
         result = await ctx.ui.select("E2E select", Array.from({ length: 30 }, (_, i) => "Option " + (i + 1)));
@@ -134,14 +140,20 @@ export async function checkExtensionDialogs(page, artifacts, width) {
 
     for (const mode of ["select", "confirm", "input", "editor"]) {
       const dialog = await start(mode);
-      assert.ok(await page.locator(":focus").evaluate(element => element.closest('[role="dialog"]')));
+      // A request ignores a dismissal for its first moment (DIALOG_DISMISS_GRACE_MS):
+      // wait until Cancel arms before relying on any dismissal below.
+      const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+      await page.waitForFunction((button) => !button.disabled, await cancel.elementHandle());
       if (mode === "input" || mode === "editor") {
         await dialog.getByRole("textbox").fill("Preserved draft");
         await dialog.getByRole("button", { name: "Collapse", exact: true }).click();
         await page.getByRole("button", { name: new RegExp(`Awaiting response.*E2E ${mode}`) }).click();
         assert.equal(await dialog.getByRole("textbox").inputValue(), "Preserved draft");
       }
-      if (mode === "input" || mode === "editor") await dialog.getByRole("button", { name: "Cancel", exact: true }).focus();
+      // Focus the armed Cancel so Escape reaches the dialog from inside it, wherever
+      // the mode put focus (input and editor focus their textbox).
+      await cancel.focus();
+      assert.ok(await page.locator(":focus").evaluate(element => element.closest('[role="dialog"]')));
       const before = commands.length;
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
@@ -159,7 +171,10 @@ export async function checkExtensionDialogs(page, artifacts, width) {
       await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
       await composer.fill("/e2e-dialog panel");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      const panel = page.getByRole("dialog").filter({ hasText: "E2E panel" });
+      // A plain custom() UI (no web card) is the floating extension panel: the TUI component is
+      // drawn on a canvas, so its own text is not in the DOM — locate the panel by its stable
+      // float key instead.
+      const panel = page.locator('[role="dialog"][data-ext-float-key="chat:extension-panel"]');
       await panel.waitFor();
       const before = commands.length;
       await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
@@ -177,8 +192,8 @@ export async function checkExtensionDialogs(page, artifacts, width) {
     // A command's card placed in the panel opens in a right-panel tab beside an idle session:
     // its props draw it, its messages reach the extension, and the tab's close cancels it.
     {
-      const panelToggle = page.getByRole("button", { name: /^(Show|Hide) file panel$/ }).first();
-      const panelWasOpen = (await panelToggle.getAttribute("aria-label")) === "Hide file panel";
+      const panelToggle = page.getByRole("button", { name: /^(Show|Hide) right panel$/ }).first();
+      const panelWasOpen = (await panelToggle.getAttribute("aria-label")) === "Hide right panel";
       await page.mouse.move(0, 0);
       await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
       await page.locator("textarea").last().fill("/e2e-dialog card");
@@ -195,9 +210,9 @@ export async function checkExtensionDialogs(page, artifacts, width) {
       await page.getByRole("button", { name: /^Close E2E card / }).click();
       await page.locator("[data-long-lived-ui]").waitFor({ state: "detached" });
       await page.getByText("E2E card result: undefined", { exact: true }).waitFor({ state: "attached" });
-      // A phone's panel covers the toolbar's toggle, so hide it with the panel's own button.
-      if (!panelWasOpen && (await panelToggle.getAttribute("aria-label")) === "Hide file panel") {
-        await page.locator("#file-panel").getByRole("button", { name: "Hide file panel", exact: true }).click();
+      // A phone's panel covers the toolbar's toggle, so dispatch the click directly.
+      if (!panelWasOpen && (await panelToggle.getAttribute("aria-label")) === "Hide right panel") {
+        await panelToggle.evaluate((el) => el.click());
       }
     }
 
@@ -303,7 +318,10 @@ export async function checkExtensionDialogSizing(page, width) {
   const codeWidth = await settledWidth(page, code);
   assert.ok(codeWidth >= proseWidth, "A code block never makes the dialog narrower");
   assert.ok(codeWidth <= available + 1, "The dialog stays inside the content region");
-  if (width > 600) assert.ok(codeWidth > 560, `Code that cannot fit in 560px widens the dialog, got ${codeWidth}px`);
+  // The viewport says nothing about the room the dialog gets: the sidebar and the right
+  // file panel both narrow the chat column (the preceding check leaves that panel open), so
+  // the "wider than 560" expectation only applies when the container itself allows it.
+  if (available > 600) assert.ok(codeWidth > 560, `Code that cannot fit in 560px widens the dialog, got ${codeWidth}px of ${available}px available`);
   assert.equal(await scrollsSideways(code), false, "The code block shows whole, or wraps where the screen is the limit");
 
   // Maximize is a per-dialog override: full width, and restore goes back to the fitted width.
@@ -326,37 +344,59 @@ export async function checkExtensionDialogSizing(page, width) {
   await close(huge, "huge", "false");
 
   // A custom panel shows its lines whole when they are wider than 920px and the screen allows;
-  // where it does not (a phone), the component renders again to the columns the panel holds,
-  // as pi's TUI clamps an overlay to its terminal.
+  // where it does not (a phone), the frame is drawn at the columns the panel holds with its font
+  // shrunk until it fits, as pi's TUI clamps an overlay to its terminal. The panel is xterm-based
+  // (TerminalFrame), so the frame's rows are what has to fit, not a <pre>.
+  const frameFits = () => {
+    const rows = document.querySelector(".extension-custom-panel .xterm-rows");
+    const host = rows?.closest(".xterm")?.parentElement;
+    return Boolean(rows && host && rows.getBoundingClientRect().width <= host.clientWidth + 1);
+  };
   const panel = await start("panel", null);
-  await page.waitForFunction(() => {
-    const pre = document.querySelector(".extension-custom-panel pre");
-    return pre && pre.scrollWidth - pre.clientWidth <= 1;
-  });
+  await page.waitForFunction(frameFits);
   const panelWidth = await settledWidth(page, panel);
   const panelAvailable = await availableWidth(panel);
   assert.ok(panelWidth <= panelAvailable + 1, "The panel stays inside the content region");
-  assert.equal(await scrollsSideways(panel), false, "The panel shows its lines whole");
   assert.ok(panelWidth >= Math.min(920, panelAvailable) - 1, "The panel is never narrower than before");
   await close(panel, "panel", "closed");
 
-  // Word-wrapped lines end short of the width. The panel is as wide as its lines, so it must
-  // report the width it could take, not its own: else each render narrows the next.
+  // Word-wrapped lines end short of the width. The panel renders to the columns the page
+  // can show, capped by the width the extension asked for: on a phone (or a runner whose
+  // fallback mono font is wider) that is fewer than 118. It must be the page's count, not the
+  // panel's own shrinking box, or each render narrows the next.
   const wrapped = await start("panel-wrap", null);
-  const renderedWidth = await wrapped.locator("pre").evaluate((pre) => new Promise((resolve) => {
-    const read = () => Number(/^E2E panel-wrap (\d+)/.exec(pre.textContent ?? "")?.[1]);
-    let last = read();
-    let steady = 0;
-    const timer = setInterval(() => {
-      const now = read();
-      steady = now === last ? steady + 1 : 0;
-      last = now;
-      if (steady >= 6) { clearInterval(timer); resolve(now); }
-    }, 150);
-  }));
-  if (width > 600) assert.equal(renderedWidth, 118, "A panel with room renders at the width asked for");
-  else assert.ok(renderedWidth < 118, `A phone's panel renders narrower, got ${renderedWidth}`);
-  assert.equal(await scrollsSideways(wrapped), false, "The wrapped panel shows its lines whole");
+  await page.waitForFunction(() => /E2E panel-wrap \d+/.test(document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? ""));
+  // The columns the page holds at TerminalFrame's largest font: the overlay's content box
+  // (20px a side) minus the frame's 28px of padding and gutter, at 13px mono.
+  const capacity = await wrapped.evaluate((element) => {
+    const overlay = element.parentElement;
+    if (!overlay) return null;
+    const style = getComputedStyle(overlay);
+    const available = overlay.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 28;
+    const measure = document.createElement("canvas").getContext("2d");
+    if (!measure) return null;
+    const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+    measure.font = `13px ${mono}`;
+    const cell = measure.measureText("0").width;
+    return cell > 0 ? Math.max(20, Math.floor(available / cell)) : null;
+  });
+  const readRendered = () => page.evaluate(() => Number(/E2E panel-wrap (\d+)/.exec(document.querySelector(".extension-custom-panel .xterm-rows")?.textContent ?? "")?.[1]));
+  let renderedWidth = 0;
+  // Settle first: a loaded runner may still be laying the chat column out when the first
+  // frame arrives, and a width read mid-flight says nothing about the steady state.
+  for (let stable = 0, previous = -1; stable < 4;) {
+    renderedWidth = await readRendered();
+    stable = renderedWidth === previous ? stable + 1 : 0;
+    previous = renderedWidth;
+    if (stable < 4) await page.waitForTimeout(150);
+  }
+  await page.waitForFunction(frameFits);
+  if (capacity !== null) {
+    assert.equal(renderedWidth, Math.min(118, capacity), `The panel renders the columns the page holds, up to the 118 asked for (capacity ${capacity})`);
+  } else {
+    assert.ok(renderedWidth > 0 && renderedWidth <= 118, `The panel renders within the 118 asked for, got ${renderedWidth}`);
+  }
+  if (width <= 600) assert.ok(renderedWidth < 118, `A phone's panel renders narrower, got ${renderedWidth}`);
   await close(wrapped, "panel-wrap", "closed");
 
   console.log(`PASS: ${width}px extension dialogs fit their content (prose ${Math.round(proseWidth)}px, code ${Math.round(codeWidth)}px, panel ${Math.round(panelWidth)}px of ${Math.round(available)}px)`);

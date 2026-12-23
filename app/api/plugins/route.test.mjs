@@ -260,6 +260,17 @@ test("updating a local package stored relative to the agent dir succeeds", async
   assert.deepEqual(await readPackages(), [stored]);
 });
 
+test("update reports a package that could not be installed instead of claiming success", async () => {
+  const missing = join(root, "missing-package");
+  await writeFile(settingsPath, JSON.stringify({ packages: [missing] }));
+
+  const response = await postPlugins({ action: "update", source: missing, scope: "global" });
+  const body = await response.json();
+
+  assert.equal(response.status, 409);
+  assert.match(body.error, /Update did not install/);
+});
+
 function listedExtension(body, path) {
   return body.standaloneExtensions.find((extension) => extension.path === path);
 }

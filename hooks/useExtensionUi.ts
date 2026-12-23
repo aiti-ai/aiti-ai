@@ -24,6 +24,11 @@ import type {
 // ADR 0008), statuses and widgets around the composer, notices, the title and
 // the composer's text. The session hook feeds it the stream's requests and the
 // states it reads, and answers a dialog itself (respondToExtensionUi).
+//
+// Adopted from upstream 0.21.0's split; the fork's additions are documented as
+// explicit options and return fields below (sticky multi-line notices, the
+// phase cleanup on a closed panel, the raw custom-panel head and web-card
+// sources the page's return shape carries).
 
 export type ExtensionUiDialogRequest = Extract<ExtensionUiRequest, { method: "select" | "confirm" | "input" | "editor" }>;
 export type ExtensionUiCustomRequest = Extract<ExtensionUiRequest, { method: "custom" }>;
@@ -49,12 +54,18 @@ const isFirstNoticeShowing = createShownNotices();
 export interface UseExtensionUiOptions {
   /** The session the page's answers go to. */
   sessionIdRef: RefObject<string | null>;
-  addNotice: (notice: { id?: string; message: string; type?: NoticeType }) => void;
+  addNotice: (notice: { id?: string; message: string; type?: NoticeType; sticky?: boolean }) => void;
   onAttentionNeeded?: (request: BlockingExtensionUiRequest) => void;
   chatInputRef?: RefObject<{ setText(text: string): void } | null>;
+  /**
+   * Fork extra: a custom panel closed (`extension_ui_request` with `closed`). A state
+   * snapshot may have added the panel to the running-tools phase (`get_state.runningTools`
+   * counts pending cards), and only the close event can take it back out.
+   */
+  onCustomUiClosed?: (id: string) => void;
 }
 
-export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, chatInputRef }: UseExtensionUiOptions) {
+export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, chatInputRef, onCustomUiClosed }: UseExtensionUiOptions) {
   const [extensionDialogs, setExtensionDialogs] = useState<ExtensionUiDialogRequest[]>([]);
   const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
   // Claimed custom requests whose web card gave up (ADR 0008): the extension's panel shows them.
@@ -78,10 +89,15 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
         break;
       case "notify": {
         if (request.id && !isFirstNoticeShowing(request.id)) break;
+        // Upstream's notice shelf: a floating card over the chat that scrolls when the
+        // text is long, not a line in the transcript. Multi-line output (a command's
+        // list, a help text) becomes a floating window instead of a 5s toast (fork).
+        const message = stripAnsi(request.message);
         addNotice({
           id: request.id,
-          message: stripAnsi(request.message),
+          message,
           type: request.notifyType ?? "info",
+          sticky: message.includes("\n"),
         });
         break;
       }
@@ -109,9 +125,10 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
         setExtensionCustomUis((queue) => request.closed
           ? removeExtensionUiRequest(queue, request.id)
           : upsertExtensionUiRequest(queue, request));
+        if (request.closed) onCustomUiClosed?.(request.id);
         break;
     }
-  }, [addNotice, onAttentionNeeded, chatInputRef]);
+  }, [addNotice, onAttentionNeeded, chatInputRef, onCustomUiClosed]);
 
   /** A dialog answered here, or closed by its extension (`extension_ui_closed`). */
   const removeExtensionDialog = useCallback((id: string) => {
@@ -219,12 +236,24 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
   // The head of each queue is on screen; the rest wait behind it.
   const extensionDialog = extensionDialogs[0] ?? null;
   const waitingExtensionDialogCount = Math.max(0, extensionDialogs.length - 1);
+  // Fork extra: the raw custom-panel head, kept for the session hook's return shape.
+  const extensionCustomUi = extensionCustomUis[0] ?? null;
+  const waitingExtensionCustomUiCount = Math.max(0, extensionCustomUis.length - 1);
   // A request a tool call's web card answers stays off the panel queue unless its card gave
   // up. A command's card takes the panel's place, or a right-panel tab.
   const panelCustomUis = useMemo(
     () => extensionCustomUis.filter((request) => !request.webCard || !("toolCallId" in request.webCard) || webCardFallbacks.has(request.id)),
     [extensionCustomUis, webCardFallbacks],
   );
+  // Fork extra: where each web card came from (a bundled card's source), for the page.
+  const webCardSources = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const request of extensionCustomUis) {
+      const source = (request as { webCard?: { source?: unknown } }).webCard?.source;
+      if (typeof source === "string" && source) map.set(request.id, source);
+    }
+    return map;
+  }, [extensionCustomUis]);
   const webCardWaits = useMemo(() => {
     const waits = new Map<string, string>();
     for (const request of extensionCustomUis) {
@@ -265,5 +294,9 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
     answerWebCard,
     messageWebCard,
     fallBackWebCard,
+    // Fork extras, carried by the session hook's return shape.
+    extensionCustomUi,
+    waitingExtensionCustomUiCount,
+    webCardSources,
   };
 }

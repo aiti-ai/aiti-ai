@@ -1,0 +1,45 @@
+{
+  "name": "@aiti-ai/aiti-ctx-meter",
+  "version": "0.1.25",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Input-area context ring indicator \u2014 desktop compactLead ring + small-screen modelInfoLead leading slot, four-tier urgency color scale + critical breathing, hover card with token details, click opens the host session stats panel",
+  "displayNameI18n": {
+    "en": "Context Meter (context %)"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u8f93\u5165\u533a\u4e0a\u4e0b\u6587\u5706\u73af\u6307\u793a\u5668\u2014\u2014\u684c\u9762 compactLead \u5706\u73af + \u5c0f\u5c4f modelInfoLead \u524d\u5bfc\u4f4d\uff0curgency \u56db\u6863\u8272\u9636 + critical \u547c\u5438\uff0c\u60ac\u6d6e\u663e\u793a token \u660e\u7ec6\uff0c\u70b9\u51fb\u5f00\u5bbf\u4e3b\u4f1a\u8bdd\u7edf\u8ba1\u9762\u677f"
+  },
+  "soul": "\u4e0a\u4e0b\u6587\u8fd8\u5269\u591a\u5c11\uff0c\u770b\u4e00\u773c\u5706\u73af\u5c31\u77e5\u9053\u3002",
+  "soulI18n": {
+    "en": "How much context is left \u2014 one glance at the ring tells you."
+  },
+  "scripts": {
+    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('client/src/aiti-ctx-meter-client.mjs','dist/aiti-ctx-meter-client.mjs')\""
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ctx-meter",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "bb88d93436a76c88",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ctx-meter"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}

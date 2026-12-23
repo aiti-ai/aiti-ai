@@ -1,12 +1,12 @@
-import { enLocale } from "./messages/en";
-import { zhCNLocale } from "./messages/zh-CN";
-import { zhTWLocale } from "./messages/zh-TW";
-import { koLocale } from "./messages/ko";
-import { ruLocale } from "./messages/ru";
-import { arLocale } from "./messages/ar";
-import type { LocalePlugin } from "./types";
+import { enLocale } from "./messages/en.ts";
+import { zhCNLocale } from "./messages/zh-CN.ts";
+import { zhTWLocale } from "./messages/zh-TW.ts";
+import { koLocale } from "./messages/ko.ts";
+import { ruLocale } from "./messages/ru.ts";
+import { arLocale } from "./messages/ar.ts";
+import type { LocalePlugin } from "./types.ts";
 
-export { resolveBrowserLocale } from "./locales";
+export { resolveBrowserLocale } from "./locales.ts";
 
 /** Every pack at once: for the server and the tests. The browser loads one (./locales). */
 const localePlugins: LocalePlugin[] = [enLocale, zhCNLocale, zhTWLocale, koLocale, ruLocale, arLocale];

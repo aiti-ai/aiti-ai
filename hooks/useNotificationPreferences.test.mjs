@@ -47,7 +47,7 @@ function fixture({ initial = {}, server = false } = {}) {
   });
   const require = (id) => {
     if (id === "react") return react;
-    if (id === "./useStoredChoice") return run(storeScript);
+    if (id === "./useStoredChoice" || id === "./useStoredChoice.ts") return run(storeScript);
     if (id === "@/lib/notification-preferences") return run(preferencesScript);
     throw new Error(`Unexpected import ${id}`);
   };

@@ -41,7 +41,8 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
 
   const panel = (target) => target.locator("#session-sidebar-panel-sessions");
   const row = (target, id, where = "group") => panel(target).locator(`[data-row-key="session:${where}:${id}"]`);
-  const link = (target, id, where = "group") => row(target, id, where).locator("a.session-tree-main");
+  // [fork] the row is a keyed tree row whose main control is a button, not a link.
+  const link = (target, id, where = "group") => row(target, id, where).locator(".session-tree-main");
   const content = {
     [a.id]: (target) => target.locator(`[data-entry-id="${a.entry}"]:not([data-message-role])`).filter({ hasText: a.text }),
     [b.id]: (target) => target.locator(`[data-entry-id="${b.entry}"]:not([data-message-role])`).filter({ hasText: b.text }),
@@ -52,7 +53,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
   const expectShows = async (target, id, { archived = false } = {}) => {
     await target.waitForFunction((expected) => new URLSearchParams(location.search).get("session") === expected, id);
     if (!archived) {
-      await panel(target).locator(`[data-row-key$=":${id}"] a.session-tree-main[aria-current="true"]`).waitFor();
+      await panel(target).locator(`[data-row-key$=":${id}"] .session-tree-main[aria-current="true"]`).waitFor();
       assert.equal(await panel(target).locator('.session-tree-main[aria-current="true"]').count(), 1, "one selected row");
     }
     await content[id](target).waitFor({ state: "visible" });
@@ -106,9 +107,10 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
   try {
     await page.goto(`${base}/?session=${a.id}`, { waitUntil: "domcontentloaded" });
     await expectShows(page, a.id);
+    // [fork] no href to read: the main control is a button and the keyed row names the session.
     for (const id of [a.id, b.id]) {
-      assert.equal(await link(page, id).getAttribute("href"), `?session=${id}`);
-      assert.equal(await link(page, id).getAttribute("target"), null);
+      await link(page, id).waitFor();
+      assert.equal(await row(page, id).getAttribute("data-row-key"), `session:group:${id}`);
     }
 
     // A plain click selects in this tab, in place: no new tab, no page load.
@@ -171,7 +173,12 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await page.reload({ waitUntil: "domcontentloaded" });
     await expectShows(page, a.id);
     await tab.goto(`${base}/`, { waitUntil: "domcontentloaded" });
-    await expectShows(tab, b.id);
+    // [fork] a session restored from the tab's own memory is shown but not written back
+    // into the address (it lands on `/`): the content is what names it there, and reload
+    // or a later in-app navigation goes through the same memory.
+    await content[b.id](tab).waitFor({ state: "visible" });
+    assert.equal(new URL(tab.url()).searchParams.get("session"), null);
+    await expectShows(page, a.id);
     await expectShows(page, a.id);
     await tab.close();
     console.log("PASS: two tabs keep their own sessions through reloads; tab memory and ?session= are not crossed");
@@ -182,7 +189,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await row(page, b.id).click({ button: "right" });
     await menu.getByRole("menuitem", { name: /^Pin/ }).click();
     await link(page, b.id, "pinned").waitFor();
-    assert.equal(await link(page, b.id, "pinned").getAttribute("href"), `?session=${b.id}`);
+    await link(page, b.id, "pinned").waitFor();
     await expectShows(page, a.id);
     tab = await newTab(() => link(page, b.id, "pinned").click({ modifiers: ["ControlOrMeta"] }));
     await expectShows(tab, b.id);
@@ -197,7 +204,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await expectShows(page, a.id);
     await panel(page).locator('[data-row-key="footer-archived"] button').click();
     await link(page, b.id, "archive").waitFor();
-    assert.equal(await link(page, b.id, "archive").getAttribute("href"), `?session=${b.id}`);
+    await link(page, b.id, "archive").waitFor();
     tab = await newTab(() => link(page, b.id, "archive").click({ modifiers: ["ControlOrMeta"] }));
     await expectShows(tab, b.id, { archived: true });
     await tab.close();
@@ -246,8 +253,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await page.keyboard.press("f");
     const copyId = (await (await forked).json()).session.id;
     try {
-      await page.waitForFunction((key) => document.activeElement?.matches(`[data-row-key="${key}"] a.session-tree-main`) === true, `session:group:${copyId}`);
-      assert.equal(await link(page, copyId).getAttribute("href"), `?session=${copyId}`);
+      await page.waitForFunction((key) => document.activeElement?.matches(`[data-row-key="${key}"] .session-tree-main`) === true, `session:group:${copyId}`);
       console.log("PASS: after a keyboard Fork, focus lands on the copy row's link");
     } finally {
       // A fresh document first: a stream the copy kept open (its grace window)

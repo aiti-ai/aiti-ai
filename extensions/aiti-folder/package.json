@@ -1,0 +1,52 @@
+{
+  "name": "@aiti-ai/aiti-folder",
+  "version": "0.1.33",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "fileViewer folder take-over + pathPicker directory picker \u2014 browse / delete to trash + git toolbar and grouped commit plans (soft-depends on aiti-git-ops)",
+  "displayNameI18n": {
+    "en": "Folder Browser"
+  },
+  "descriptionI18n": {
+    "zh-CN": "fileViewer folder \u63a5\u7ba1 + pathPicker \u76ee\u5f55\u9009\u62e9\u5668 \u2014\u2014 \u6d4f\u89c8/\u56de\u6536\u7ad9\u5220\u9664 + git \u5de5\u5177\u6761\u4e0e\u5206\u7ec4\u63d0\u4ea4\u8ba1\u5212\uff08\u8f6f\u4f9d\u8d56 aiti-git-ops\uff09"
+  },
+  "type": "module",
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "dependencies": {
+    "trash": "^10.1.1",
+    "@aiti-ai/ext-shared": "^0.1.22"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u76ee\u5f55\u6811\u4e0d\u662f\u5bfc\u822a\u7684\u7ec8\u70b9\uff0c\u662f\u64cd\u4f5c\u7684\u8d77\u70b9\u3002",
+  "soulI18n": {
+    "en": "The directory tree is not the end of navigation \u2014 it is the start of action."
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-folder",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "176f82784ec21874",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-folder"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}
