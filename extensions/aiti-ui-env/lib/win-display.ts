@@ -1093,12 +1093,16 @@ export const VNC_MAIN_PORT = Number(process.env.UI_ENV_VNC_MAIN_PORT || 5960);
  *  port). Built and released by the fork; the extension downloads it on demand
  *  instead of bundling the exe. */
 export const PATCHED_TVNSERVER = {
-  version: "2.7.10-aiti.1",
-  file: "tvnserver-v2.7.10-aiti.1-win64.exe",
-  tag: "v2.7.10-aiti.1",
+  version: "2.8.91-aiti.1",
+  tag: "v2.8.91-aiti.1",
   ghRepo: "aiti-ai/tightvnc-server",
   giteeRepo: "aiti-ai/tightvnc-server",
 } as const;
+
+/** Release asset for this machine's architecture. */
+export function patchedTvnAssetName(): string {
+  return `tvnserver-${PATCHED_TVNSERVER.tag}-${process.arch === "arm64" ? "arm64" : "win64"}.exe`;
+}
 
 export interface VncPortMapping { port: number; index: number; id: string; rect: WinRect }
 
@@ -1223,9 +1227,10 @@ export function patchedTvnUrls(): { primary: string; mirror: string } {
   const tag = (process.env.UI_ENV_TVNSERVER_TAG || PATCHED_TVNSERVER.tag).trim();
   const gh = (process.env.UI_ENV_TVNSERVER_GH_REPO || PATCHED_TVNSERVER.ghRepo).trim();
   const ge = (process.env.UI_ENV_TVNSERVER_GITEE_REPO || PATCHED_TVNSERVER.giteeRepo).trim();
+  const asset = patchedTvnAssetName();
   const primary = (process.env.UI_ENV_TVNSERVER_URL || "").trim()
-    || `https://github.com/${gh}/releases/download/${tag}/${PATCHED_TVNSERVER.file}`;
-  return { primary, mirror: `https://gitee.com/${ge}/releases/download/${tag}/${PATCHED_TVNSERVER.file}` };
+    || `https://github.com/${gh}/releases/download/${tag}/${asset}`;
+  return { primary, mirror: `https://gitee.com/${ge}/releases/download/${tag}/${asset}` };
 }
 
 /** Locate the patched server, downloading it with justget when absent (GitHub

@@ -169,3 +169,9 @@ test("vncPasswordHex matches TightVNC's fixed-key DES password blob", () => {
   assert.equal(wd.vncPasswordHex("test1234"), "70685069802A5E92");
   assert.match(wd.vncPasswordHex(""), /^[0-9A-F]{16}$/);
 });
+
+test("the patched server asset name follows the architecture and the pinned tag", () => {
+  assert.match(wd.patchedTvnAssetName(), /^tvnserver-v2\.8\.91-aiti\.1-(win64|arm64)\.exe$/);
+  assert.match(wd.patchedTvnUrls().primary, /^https:\/\/github\.com\/aiti-ai\/tightvnc-server\/releases\/download\/v2\.8\.91-aiti\.1\//);
+  assert.match(wd.patchedTvnUrls().mirror, /^https:\/\/gitee\.com\/aiti-ai\/tightvnc-server\/releases\/download\/v2\.8\.91-aiti\.1\//);
+});
