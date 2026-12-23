@@ -110,8 +110,13 @@ rsync -a --delete \
   "$PI_WEB_SRC/" "$STAGE/pi-web/"
 # dev-only extensions (crash drills that sabotage core files) never enter the production
 # context; deploy-extensions.sh also skips them so a stray copy cannot slip into the image
+# Extension lockfiles are gitignored local artifacts (extensions/*/package-lock.json): on a dev
+# machine they are generated against the local registry, so their integrity hashes and pinned
+# versions only resolve there and break the container install. Exclude them; the container
+# installs from package.json (npm ci fails fast without a lock, then npm install runs).
 rsync -a --delete \
   --exclude 'node_modules' --exclude '.git' \
+  --exclude 'package-lock.json' \
   --exclude 'aiti-crash-fatal' \
   "$PI_WEB_EXT_SRC/" "$STAGE/pi-web-ext/"
 rsync -a --delete \
