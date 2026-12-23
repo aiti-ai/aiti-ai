@@ -14,6 +14,10 @@ import type { DelayedValue, DraftImage } from "./types";
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+/** Parity with lib/composer-keys.ts: Enter just after an IME composition ends
+ *  still belongs to it (Safari sends it after `compositionend`). */
+const COMPOSITION_END_ENTER_GRACE_MS = 100;
+
 /**
  * Write a textarea value through the native setter AND resync React's internal
  * value tracker (_valueTracker). The pad editor is uncontrolled (`defaultValue`,
@@ -199,6 +203,10 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   // True between compositionstart/compositionend: an IME composition owns the
   // textarea content (pre-edit pinyin lives in the DOM, not yet in the store).
   const isComposingRef = useRef(false);
+  // The Enter right after a composition end still belongs to the IME (Safari
+  // delivers it after compositionend) — same grace window as the composer's
+  // lib/composer-keys.ts COMPOSITION_END_ENTER_GRACE_MS.
+  const lastCompositionEndAtRef = useRef(0);
 
   // Notices are one-off feedback (unsupported file, clipboard refused): let them fade.
   useEffect(() => {
@@ -251,6 +259,16 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
     const start = textarea?.selectionStart ?? current.text.length;
     const end = textarea?.selectionEnd ?? start;
     const next = insertAtSelection(current.text, start, end, insert);
+    // Write the DOM synchronously (native setter + synced tracker) BEFORE the
+    // store: React's commit of the store echo is asynchronously scheduled and
+    // an rAF-only caret placement can run before it — setSelectionRange then
+    // gets clamped to the old length and the caret never lands behind the
+    // inserted text (the composer's appendText lesson). When the DOM already
+    // holds the new value, the layout-effect sync sees DOM === store and skips.
+    if (textarea && !isComposingRef.current && textarea.value !== next.text) {
+      writeTextareaValue(textarea, next.text);
+      markTextareaDirty(textarea);
+    }
     hostDraft()?.write({ text: next.text, rev: current.rev });
     requestAnimationFrame(() => {
       const el = textareaRef.current;
@@ -490,6 +508,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           }}
           onCompositionEnd={(event) => {
             isComposingRef.current = false;
+            lastCompositionEndAtRef.current = Date.now();
             // Fold the IME's final committed value back into the store, so the
             // snapshot never lags what the DOM actually holds. If an external
             // write landed mid-composition the DOM wins here (rare; the old
@@ -502,6 +521,16 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
           onPaste={onPaste}
           onKeyDown={(event) => {
             if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
+            // An IME composition owns the send shortcut: while composing let the
+            // event through untouched; the Enter right after a composition end
+            // still belongs to the IME (Safari delivers it after compositionend)
+            // — swallow it for one grace window (composer-keys parity).
+            const native = event.nativeEvent;
+            if (native.isComposing || native.keyCode === 229 || isComposingRef.current) return;
+            if (Date.now() - lastCompositionEndAtRef.current < COMPOSITION_END_ENTER_GRACE_MS) {
+              event.preventDefault();
+              return;
+            }
             event.preventDefault();
             void runSend(event.shiftKey ? "switch" : "stay");
           }}
