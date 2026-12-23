@@ -1,5 +1,12 @@
 # Pinned TightVNC build (patched)
 
+> **Status: pending (2026-12-23)** — the binary is not shipped in the package for now.
+> It was removed after Socket.dev's supply-chain score dropped to 51 on the release
+> that bundled it (a 1.8 MB Windows PE in an npm package). The patched VNC
+> multi-monitor endpoints need it back: either via `UI_ENV_TVNSERVER_EXE`, an
+> existing `cache/tightvnc-aiti/tvnserver.exe`, or by restoring the asset here.
+> Decision on how to redistribute it is pending.
+
 `tvnserver-2.7.10-aiti1.exe` is a TightVNC 2.7.10 server built from a fork with
 two small patches, used for the per-monitor VNC endpoints on Windows:
 
