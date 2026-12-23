@@ -242,6 +242,14 @@ jobs:
       - name: Install esbuild for the archive script
         run: npm install esbuild --no-save --no-audit --no-fund --loglevel=error
 
+      # The archive self-check requires monaco/vs/loader.js inside the aiti-editor
+      # extension; a clean runner has no local node_modules, so materialize it first
+      # (idempotent; the same step publish.yml runs before its own packaging).
+      - name: Materialize extension assets (Monaco)
+        run: |
+          node extensions/aiti-editor/tools/materialize-monaco.mjs
+          test -f extensions/aiti-editor/monaco/vs/loader.js
+
       - name: Build universal release archive
         shell: bash
         env:
