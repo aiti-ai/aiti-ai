@@ -189,8 +189,13 @@ jobs:
           done
           if [ -n "$failed" ]; then echo "::error::extension build failed:$failed"; exit 1; fi
 
-      # (no materialize step: the publish tree is self-contained — extensions
-      #      resolve shared helpers via the @aiti-ai/ext-shared package)
+      # Materialize Monaco BEFORE npm pack: the archive self-check asserts
+      # monaco/vs/loader.js inside the tgz (--from-tgz mode unpacks the tgz verbatim),
+      # and a staging tree without it 404s the editor. Same step publish.yml runs.
+      - name: Materialize extension assets (Monaco)
+        run: |
+          node extensions/aiti-editor/tools/materialize-monaco.mjs
+          test -f extensions/aiti-editor/monaco/vs/loader.js
 
       - name: npm pack (authoritative files filter)
         run: |
@@ -241,14 +246,6 @@ jobs:
       # the job has no node_modules (no npm ci), so install the one dependency it needs.
       - name: Install esbuild for the archive script
         run: npm install esbuild --no-save --no-audit --no-fund --loglevel=error
-
-      # The archive self-check requires monaco/vs/loader.js inside the aiti-editor
-      # extension; a clean runner has no local node_modules, so materialize it first
-      # (idempotent; the same step publish.yml runs before its own packaging).
-      - name: Materialize extension assets (Monaco)
-        run: |
-          node extensions/aiti-editor/tools/materialize-monaco.mjs
-          test -f extensions/aiti-editor/monaco/vs/loader.js
 
       - name: Build universal release archive
         shell: bash
