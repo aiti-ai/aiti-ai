@@ -3,7 +3,7 @@
  * and the docked faces (the host draft is the single source of truth; this component
  * never keeps a second long-lived copy).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { extSvc, apiUrl, t } from "./host-shim";
 import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
@@ -13,6 +13,47 @@ import type { DelayedValue, DraftImage } from "./types";
 
 const MAX_IMAGES = 10;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Write a textarea value through the native setter AND resync React's internal
+ * value tracker (_valueTracker). The pad editor is uncontrolled (`defaultValue`,
+ * same pattern as the host composer), so programmatic writes that bypass the
+ * tracker leave it stale and React's ChangeEventPlugin then treats the next real
+ * user edit landing on the tracked value as "no change", silently swallowing
+ * onChange (a cleared draft would resurrect from the store).
+ */
+function writeTextareaValue(ta: HTMLTextAreaElement, nextValue: string): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  if (descriptor?.set) descriptor.set.call(ta, nextValue);
+  else ta.value = nextValue;
+  const tracker = (ta as unknown as { _valueTracker?: { setValue(v: string): void } })._valueTracker;
+  tracker?.setValue(nextValue);
+  try { window.dispatchEvent(new CustomEvent("pi-web:composer-value-written")); } catch { /* ignore */ }
+}
+
+/**
+ * Give the uncontrolled textarea its dirty value flag the way a real keystroke
+ * does. React rewrites `defaultValue` on every commit while that flag is clear,
+ * re-applying the mount-time default and collapsing the selection — a pad that
+ * received its draft purely through a programmatic write would look frozen
+ * (ignores clicks, cannot select) until one real keystroke. Two native-setter
+ * writes (a different value, then the real one) set the flag invisibly.
+ */
+function markTextareaDirty(ta: HTMLTextAreaElement): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  const setValue = descriptor?.set;
+  if (!setValue) return;
+  const value = ta.value;
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const scrollTop = ta.scrollTop;
+  setValue.call(ta, `${value}\u200b`);
+  setValue.call(ta, value);
+  ta.scrollTop = scrollTop;
+  if (document.activeElement === ta && start !== null && end !== null) {
+    try { ta.setSelectionRange(Math.min(start, value.length), Math.min(end, value.length)); } catch { /* ignore */ }
+  }
+}
 
 function formatTarget(ms: number): string {
   const d = new Date(ms);
@@ -155,6 +196,9 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // True between compositionstart/compositionend: an IME composition owns the
+  // textarea content (pre-edit pinyin lives in the DOM, not yet in the store).
+  const isComposingRef = useRef(false);
 
   // Notices are one-off feedback (unsupported file, clipboard refused): let them fade.
   useEffect(() => {
@@ -165,6 +209,26 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
 
   const text = snapshot?.text ?? "";
   const images = snapshot?.images ?? [];
+
+  // External text changes (reattach, clear, msg-smart merge, another face's
+  // edit) are written back into the uncontrolled DOM box here. Skipped during
+  // IME composition: writing the textarea while the input method holds a
+  // composition aborts it and commits the raw pinyin as plain text (the box
+  // must never be a controlled `value={text}` — React's restore-after-render
+  // does exactly that mid-composition; the composer solved this the same way).
+  useLayoutEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta || isComposingRef.current || ta.value === text) return;
+    const wasFocused = ta === document.activeElement;
+    const caretBefore = ta.selectionStart;
+    const lenBefore = ta.value.length;
+    writeTextareaValue(ta, text);
+    markTextareaDirty(ta);
+    if (wasFocused && caretBefore !== null && caretBefore < lenBefore) {
+      const pos = Math.min(caretBefore, ta.value.length);
+      ta.setSelectionRange(pos, pos);
+    }
+  }, [text]);
   const hasContent = Boolean(text.trim()) || images.length > 0;
   const renderDelayedSend = extSvc<{ get?: (name: string) => unknown }>("pi-web.ui")
     ?.get?.("renderDelayedSend") as ((props: { value: DelayedValue | null; onChange: (value: DelayedValue | null) => void }) => ReactNode) | undefined;
@@ -410,12 +474,30 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         <textarea
           ref={textareaRef}
           data-chat-input="1"
-          value={text}
+          defaultValue={snapshot?.text ?? ""}
           placeholder={snapshot ? t("pad.pasteHint") : t("pad.empty")}
           onChange={(event) => {
-            if (!snapshot) return;
             if (sent) setSent(null);
-            service?.write({ text: event.target.value, rev: snapshot.rev });
+            // Fresh rev per event: a closure-captured rev goes stale within one
+            // burst of composition keystrokes (each write bumps it) and the
+            // rejected writes leave the store lagging the DOM.
+            const current = hostDraft()?.get();
+            if (!current) return;
+            service?.write({ text: event.target.value, rev: current.rev });
+          }}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            isComposingRef.current = false;
+            // Fold the IME's final committed value back into the store, so the
+            // snapshot never lags what the DOM actually holds. If an external
+            // write landed mid-composition the DOM wins here (rare; the old
+            // controlled behavior killed the composition outright instead).
+            const el = event.currentTarget;
+            const current = hostDraft()?.get();
+            if (!current || current.text === el.value) return;
+            service?.write({ text: el.value, rev: current.rev });
           }}
           onPaste={onPaste}
           onKeyDown={(event) => {
