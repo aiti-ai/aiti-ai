@@ -100,8 +100,8 @@ async function readJson<T>(response: Response): Promise<T> {
   return await response.json() as T;
 }
 
-async function fetchAppUpdate(): Promise<AppUpdateResponse> {
-  return readJson<AppUpdateResponse>(await fetch(apiUrl("/api/app-update"), { cache: "no-store" }));
+async function fetchAppUpdate(force = false): Promise<AppUpdateResponse> {
+  return readJson<AppUpdateResponse>(await fetch(apiUrl(`/api/app-update${force ? "?force=1" : ""}`), { cache: "no-store" }));
 }
 
 interface ExtResult {
@@ -384,6 +384,9 @@ export function UpdateRow({
   onAction,
   busy,
   disabled,
+  onRefresh,
+  refreshing,
+  refreshLabel,
 }: {
   name: string;
   versions?: string;
@@ -394,6 +397,10 @@ export function UpdateRow({
   onAction?: () => void;
   busy?: boolean;
   disabled?: boolean;
+  /** Row-level re-check (icon button right of the versions cell). */
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  refreshLabel?: string;
 }) {
   return (
     <div style={ROW_STYLE}>
@@ -410,6 +417,44 @@ export function UpdateRow({
           <span style={{ fontSize: 11, color: result.ok ? "var(--accent)" : "var(--danger)" }}>{result.text}</span>
         )}
       </div>
+      {onRefresh && (
+        <button
+          type="button"
+          title={refreshLabel}
+          aria-label={refreshLabel}
+          onClick={onRefresh}
+          disabled={disabled || refreshing}
+          style={{
+            ...buttonBase,
+            color: "var(--text-muted)",
+            display: "inline-flex",
+            alignItems: "center",
+            padding: 4,
+            borderRadius: 6,
+            flexShrink: 0,
+            opacity: disabled || refreshing ? 0.55 : 1,
+            cursor: disabled || refreshing ? "default" : "pointer",
+          }}
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            style={refreshing ? { animation: "spin 0.8s linear infinite" } : undefined}
+          >
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+            <path d="M21 3v5h-5" />
+            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+            <path d="M8 16H3v5" />
+          </svg>
+        </button>
+      )}
       {actionLabel && onAction && (
         <button type="button" style={{ ...ACTION_STYLE, opacity: disabled || busy ? 0.55 : 1, cursor: disabled || busy ? "default" : "pointer" }} onClick={onAction} disabled={disabled || busy}>
           {busy ? "…" : actionLabel}
@@ -456,7 +501,10 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
     // Each source publishes as soon as it answers: the dialog opens while the
     // slow ones (registry metadata for every extension, the pi package scan)
     // are still running, and one slow source must not hide the fast rows.
-    const app = fetchAppUpdate().then(
+    // force: opening the dialog is an explicit check — the app verdict sits in a
+    // 12 h server-side cache, so "check again" must bypass it like the desktop
+    // manifest already does.
+    const app = fetchAppUpdate(true).then(
       (data) => setApp({ status: "ready", data }),
       (error) => setApp({ status: "error", error: errorText(error) }),
     );
@@ -476,8 +524,8 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   }, [cwd]);
 
   useEffect(() => {
-    // Opening the dialog is an explicit check: refresh the desktop manifest
-    // past its 12 h cache instead of showing a stale "up to date".
+    // Opening the dialog is an explicit check: refresh the desktop manifest and
+    // the app's 12 h registry cache instead of showing a stale "up to date".
     void loadAll(true);
   }, [loadAll]);
 
@@ -721,6 +769,21 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
     void loadAll(true);
   }, [loadAll]);
 
+  const [appRefreshing, setAppRefreshing] = useState(false);
+  // Row-level re-check: bypasses the app's 12 h registry cache (server force=1)
+  // and updates the row in place — no full-dialog reload, no row flicker.
+  const refreshApp = useCallback(async () => {
+    setAppRefreshing(true);
+    try {
+      const data = await fetchAppUpdate(true);
+      setApp({ status: "ready", data });
+    } catch (error) {
+      setApp({ status: "error", error: errorText(error) });
+    } finally {
+      setAppRefreshing(false);
+    }
+  }, []);
+
   const busyAny = busy !== null;
   // Reactive presence of the updater extension: it can start the upgrade on any
   // install form, so its availability (not install.supported) decides whether the
@@ -814,6 +877,9 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
                 actionLabel={app.data.updateAvailable ? (updaterAvailable ? t("updateCenter.installAndRestart") : t("updateCenter.updateGuide")) : undefined}
                 onAction={app.data.updateAvailable ? () => void updateApp() : undefined}
                 disabled={busyAny}
+                onRefresh={() => void refreshApp()}
+                refreshing={appRefreshing}
+                refreshLabel={t("updateCenter.checkAgain")}
               />
             )}
           </UpdateSection>

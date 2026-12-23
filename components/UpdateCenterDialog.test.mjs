@@ -159,12 +159,38 @@ test("the update check runs once per page, in the pill that owns the update cent
   assert.match(source, /useState<UpdateSummaryState \| null>\(\(\) => summaryValue\);/);
   assert.match(source, /if \(summaryValue\) return;\s*let cancelled = false;/);
   // Every source is asked through apiUrl (basePath deployments).
-  assert.match(source, /fetch\(apiUrl\("\/api\/app-update"\)/);
+  assert.match(source, /fetch\(apiUrl\(`\/api\/app-update\$\{force \? "\?force=1" : ""\}`\)/);
   assert.match(source, /apiUrl\(`\/api\/extensions\/aiti-extman\/updates\$\{force \? "\?force=1" : ""\}`\)/);
   assert.match(source, /apiUrl\(`\/api\/pi-update\?\$\{query\}`\)/);
   assert.match(source, /apiUrl\(`\/api\/desktop-update\$\{force \? "\?force=1" : ""\}`\)/);
   // No polling: one check per page, one forced re-check when the dialog opens.
   assert.doesNotMatch(source, /setInterval|setTimeout\(\s*\(\)\s*=>\s*void loadAll/);
+});
+
+test("the app row carries its own forced refresh (the server caches the verdict for 12 h)", () => {
+  // The row button re-asks the registry through ?force=1 and updates the row in
+  // place; the page-level pill check stays cache-friendly (no force).
+  assert.match(source, /const refreshApp = useCallback/);
+  assert.match(source, /const data = await fetchAppUpdate\(true\);/);
+  assert.match(source, /refreshing=\{appRefreshing\}/);
+  assert.match(source, /refreshLabel=\{t\("updateCenter\.checkAgain"\)\}/);
+  // Opening the dialog / "check again" bypasses the cache too.
+  assert.match(source, /const app = fetchAppUpdate\(true\)\.then/);
+  // The pill's page-scoped check does not force (12 h cache stays warm).
+  assert.match(source, /fetchAppUpdate\(\),/);
+});
+
+test("a row renders its refresh button when told to", () => {
+  const withRefresh = renderToStaticMarkup(h(UpdateRow, {
+    name: "Pi Web",
+    versions: "v0.23.0",
+    onRefresh: () => {},
+    refreshLabel: "Check again",
+  }));
+  assert.match(withRefresh, /aria-label="Check again"/);
+  assert.match(withRefresh, /<svg/);
+  const without = renderToStaticMarkup(h(UpdateRow, { name: "Pi Web", versions: "v0.23.0" }));
+  assert.doesNotMatch(without, /aria-label="Check again"/);
 });
 
 test("the desktop app counts as an update source only when it asks for action", async () => {

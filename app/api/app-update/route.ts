@@ -233,7 +233,7 @@ async function fetchLatestVersion(): Promise<AppUpdateResponse> {
 
 const loadUpdateStatus = createRefreshingCache("pi-web:app-update", CACHE_TTL_MS, fetchLatestVersion);
 
-export async function GET() {
+export async function GET(request: Request) {
   const install = await detectInstallInfo();
   if (SKIP_VERSION_CHECK) {
     return NextResponse.json({
@@ -244,8 +244,12 @@ export async function GET() {
       install,
     } satisfies AppUpdateResponse);
   }
+  // ?force=1 bypasses the 12 h registry cache: an explicit re-check (the update
+  // center's "check again" / row refresh button) must re-ask the registry, not
+  // replay a verdict that can be half a day old.
+  const force = new URL(request.url).searchParams.get("force") === "1";
   try {
-    const payload = await loadUpdateStatus();
+    const payload = await loadUpdateStatus(force ? { force: true } : undefined);
     // Temporary probe: expose what the query actually used (registry resolved at runtime,
     // installed version read from disk) to diagnose a host that reports a stale latest.
     return NextResponse.json({
