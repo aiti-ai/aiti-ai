@@ -14,9 +14,21 @@ const previousRootsCache = globalThis.__piAllowedRootsCache;
 delete globalThis.__piAllowedRootsCache;
 process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
 fs.mkdirSync(process.env.PI_CODING_AGENT_DIR);
+// The route's git inherits this process env: pin the config lookup to the
+// sandbox so the test neither reads the machine's global identity nor passes
+// only where one happens to exist (CI runners have none).
+const previousGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
+const previousGitConfigNosystem = process.env.GIT_CONFIG_NOSYSTEM;
+process.env.GIT_CONFIG_GLOBAL = path.join(base, "empty-gitconfig");
+fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "");
+process.env.GIT_CONFIG_NOSYSTEM = "1";
 test.after(() => {
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  if (previousGitConfigGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = previousGitConfigGlobal;
+  if (previousGitConfigNosystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+  else process.env.GIT_CONFIG_NOSYSTEM = previousGitConfigNosystem;
   globalThis.__piAllowedRootsCache = previousRootsCache;
   delete process.env.PI_WEB_DATA_DIR;
   fs.rmSync(base, { recursive: true, force: true });
@@ -52,6 +64,12 @@ function makeRepo(name, { conflict = false } = {}) {
   const feature = path.join(root, "feature");
   fs.mkdirSync(repo, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  // Repo-local identity: the route's git runs without `-c` overrides and must
+  // be able to create commits (a clean no-ff merge) on runners with no global
+  // gitconfig identity. Linked worktrees share this config.
+  git(repo, "config", "user.name", "t");
+  git(repo, "config", "user.email", "t@t");
+  git(repo, "config", "commit.gpgsign", "false");
   fs.writeFileSync(path.join(repo, "README.md"), "base\n");
   git(repo, "add", "README.md");
   git(repo, "commit", "-qm", "init");
