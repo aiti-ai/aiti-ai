@@ -3303,29 +3303,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }).catch(() => {});
   }, [activeCwd, handleOpenCurrentWorkspace, handleOpenFolder]);
 
-  // The editor's close family is only offered when the active tab is a real
-  // file; batch left/right are relative to that editor, so the path is required.
-  const activePanelFilePath = useMemo(() => {
-    const id = activeFileTabId ?? "";
-    if (id.startsWith("dock:aiti-editor:file:")) return id.slice("dock:aiti-editor:file:".length);
-    if (id.startsWith("file:")) return id.slice(5);
-    return null;
-  }, [activeFileTabId]);
-  const panelCloseService = getExtClientService<{
-    close: (action: CloseAction, path: string) => Promise<boolean>;
-    support?: (action: CloseAction, path: string) => boolean;
-  }>("aiti-editor.panel-actions");
-  const panelCloseAvailable = Boolean(activePanelFilePath && typeof panelCloseService?.close === "function");
-  const handlePanelCloseAction = useCallback((action: CloseAction) => {
-    if (!activePanelFilePath || !panelCloseService) return;
-    void panelCloseService.close(action, activePanelFilePath);
-  }, [activePanelFilePath, panelCloseService]);
-  const panelCloseSupports = useCallback((action: CloseAction) => {
-    if (!activePanelFilePath || !panelCloseService) return false;
-    return panelCloseService.support
-      ? panelCloseService.support(action, activePanelFilePath)
-      : true; // older extension builds: keep the previous all-four behavior
-  }, [activePanelFilePath, panelCloseService]);
   // ── Generic primitives (policy-free): low-level tab count/pin/bulk-close
   //    capabilities for extensions ──
   // getFileTabs: return the list of currently open tabs (array order = open order).
@@ -3627,17 +3604,27 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (!next) setRightPanelOpen(false);
   }, [longLivedTabIds, isMobile, panelStripIds, revealFileTabOnOpen]);
 
-  const performCloseFileTab = useCallback((tabId: string) => {
+  const performCloseFileTab = useCallback(async (tabId: string): Promise<boolean> => {
+    // Agent tabs are view-only entries: closing the tab unmounts the viewer, the
+    // subagent session itself keeps running.
+    const remainingAgentTabs = agentTabs.filter((tab) => `agent:${tab.sessionId}` !== tabId);
     const finishClose = () => {
       setFileTabs((prev) => {
         const next = prev.filter((t) => t.id !== tabId);
-        if (next.length === 0 && terminalTabs.length === 0 && agentTabs.length === 0) setRightPanelOpen(false);
+        // Only collapse the panel when nothing else is left in it: closing the last
+        // file while a docked extension panel or long-lived UI still occupies a tab
+        // must not hide that tab.
+        if (next.length === 0 && terminalTabs.length === 0 && remainingAgentTabs.length === 0
+          && panelTabs.every((t) => t.id === tabId)) setRightPanelOpen(false);
         return next;
       });
+      if (remainingAgentTabs.length !== agentTabs.length) {
+        setAgentTabs((prev) => prev.filter((tab) => `agent:${tab.sessionId}` !== tabId));
+      }
       setActiveFileTabId((cur) => {
         if (cur !== tabId) return cur;
         const remaining = fileTabs.filter((t) => t.id !== tabId);
-        return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? lastAgentTabId(agentTabs);
+        return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? lastAgentTabId(remainingAgentTabs);
       });
     };
     const closing = fileTabs.find((t) => t.id === tabId);
@@ -3649,28 +3636,28 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const draftPath = fileTab?.filePath;
     if (draftPath) {
       if (hasUnsavedFileDraft(draftPath)) {
-        void hostConfirm({
+        const ok = await hostConfirm({
           message: translate("files.discardEdit", { file: fileTab.label }),
           confirmText: translate("common.discard"),
           danger: true,
-        }).then((ok) => {
-          if (!ok) return;
-          endFileDraft(draftPath);
-          finishClose();
         });
-        return;
+        if (!ok) return false;
       }
       endFileDraft(draftPath);
     }
     finishClose();
-  }, [fileTabs, terminalTabs, recordFolder, agentTabs, translate]);
+    return true;
+  }, [fileTabs, terminalTabs, recordFolder, agentTabs, translate, panelTabs]);
 
-  const handleCloseFileTab = useCallback((tabId: string) => {
+  // Close one right-dock tab through its kind-specific path. Resolves true once the
+  // close request went through, false when a confirmation was cancelled; batch
+  // actions await it one tab at a time so dialogs never stack.
+  const closePanelTab = useCallback(async (tabId: string): Promise<boolean> => {
     // [上游 v0.21.0 融合] A long-lived UI closes itself: its card is cancelled, or its
     // TUI gets Esc, and its tab goes once the UI is gone.
     if (tabId.startsWith(LONG_LIVED_UI_TAB_PREFIX)) {
       longLivedUiFeed?.close(tabId.slice(LONG_LIVED_UI_TAB_PREFIX.length));
-      return;
+      return true;
     }
     // dock tab (floating-dialog extension dock v0.5.0): ✕ = state-machine close
     // (command event, zero host state cleanup — dock tabs never enter
@@ -3685,56 +3672,71 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // closed listener. Other dock tabs are sent straight through as before.
       if (key.startsWith("aiti-editor:file:")) {
         const facePath = key.slice("aiti-editor:file:".length);
-        void askEditorClose(facePath).then((ok) => {
-          if (!ok) return;
-          try { window.dispatchEvent(new CustomEvent("piwe-float-present-command", { detail: { key, mode: "close" } })); } catch { /* ignore */ }
-        });
-        return;
+        if (!(await askEditorClose(facePath))) return false;
       }
       try { window.dispatchEvent(new CustomEvent("piwe-float-present-command", { detail: { key, mode: "close" } })); } catch { /* ignore */ }
-      return;
+      return true;
     }
     // terminal tabs go through closing finalization (bridge-local removal, see
     // handleTerminalClosed)
     if (terminalTabs.some((tab) => tab.id === tabId)) {
       setTerminalTabs((tabs) => tabs.map((tab) => tab.id === tabId && !tab.closing ? { ...tab, closing: "close" } : tab));
-      return;
+      return true;
     }
     // file-editor close guard: asynchronously ask the file viewer whether closing is
     // allowed (folder tabs have no editing state and close directly)
     const closing = fileTabs.find((t) => t.id === tabId);
     if (closing?.kind !== "folder" && closing?.filePath) {
-      void askEditorClose(closing.filePath).then((ok) => { if (ok) performCloseFileTab(tabId); });
-      return;
+      if (!(await askEditorClose(closing.filePath))) return false;
     }
-    performCloseFileTab(tabId);
+    return performCloseFileTab(tabId);
   }, [fileTabs, terminalTabs, askEditorClose, performCloseFileTab, longLivedUiFeed]);
-  // Menu row 2: the close family always offers all four buttons. File mode delegates to
-  // the editor's panel-actions service when it supports the action; otherwise the family
-  // addresses the panel tabs themselves (left / right / others / all), and a panel
-  // without tabs just hides.
+
+  const handleCloseFileTab = useCallback((tabId: string) => { void closePanelTab(tabId); }, [closePanelTab]);
+
+  // Menu row 2: the close family addresses the whole right-dock tab strip (files,
+  // folders, terminals, docked extension panels, agent tabs, long-lived UIs) in the
+  // strip's own order. Batch actions skip pinned tabs and close one tab at a time so
+  // a dirty-file confirmation is never stacked under another.
   const handlePanelMoreClose = useCallback((action: CloseAction) => {
-    if (panelCloseAvailable && panelCloseSupports(action)) {
-      handlePanelCloseAction(action);
-      return;
-    }
-    const ids = panelTabs.filter((item) => !item.closing).map((item) => item.id);
-    const idx = ids.indexOf(activeFileTabId ?? "");
     if (action === "self") {
-      if (activeFileTabId) handleCloseFileTab(activeFileTabId);
-      else setRightPanelOpen(false);
+      if (!activeFileTabId) { setRightPanelOpen(false); return; }
+      void closePanelTab(activeFileTabId);
       return;
     }
+    const items = panelTabs.filter((item) => !item.closing);
+    const idx = items.findIndex((item) => item.id === activeFileTabId);
+    if (action !== "all" && idx < 0) return;
+    const targets = (action === "all"
+      ? items
+      : action === "left" ? items.slice(0, idx) : items.slice(idx + 1)
+    ).filter((item) => !item.pinned);
+    if (targets.length === 0) {
+      // An empty strip has nothing to address; pinned-only strips must stay open.
+      if (action === "all" && items.length === 0) setRightPanelOpen(false);
+      return;
+    }
+    // "all" also targets the active tab: move activation to the rightmost survivor
+    // first, so the per-tab fallback never points at a tab closed earlier in the run.
+    let survivor: string | null = null;
     if (action === "all") {
-      if (ids.length) handleCloseFileTabs(ids);
-      else setRightPanelOpen(false);
-      return;
+      const targetIds = new Set(targets.map((item) => item.id));
+      survivor = items.filter((item) => !targetIds.has(item.id)).at(-1)?.id ?? null;
+      setActiveFileTabId((cur) => (cur && targetIds.has(cur) ? survivor : cur));
     }
-    // left / right: close the neighbouring tabs; with no neighbours this is a no-op
-    // (the panel itself must not hide as a side effect).
-    if (action === "left" && idx > 0) { handleCloseFileTabs(ids.slice(0, idx)); return; }
-    if (action === "right" && idx >= 0 && idx < ids.length - 1) { handleCloseFileTabs(ids.slice(idx + 1)); return; }
-  }, [panelCloseAvailable, panelCloseSupports, handlePanelCloseAction, panelTabs, activeFileTabId, handleCloseFileTab, handleCloseFileTabs]);
+    void (async () => {
+      for (const item of targets) {
+        if (!(await closePanelTab(item.id))) {
+          // Cancelled: the tab stays open. An "all" run already moved activation
+          // to a survivor, so put it back on the tab that asked for a decision.
+          if (action === "all") setActiveFileTabId(item.id);
+          return;
+        }
+      }
+      // Every closable tab is gone and no pinned survivor keeps the strip alive.
+      if (action === "all" && !survivor) setRightPanelOpen(false);
+    })();
+  }, [panelTabs, activeFileTabId, closePanelTab]);
 
   // ═══ [floating-dialog extension tab-detach v0.6.0] detach / re-dock (plan §5.1) ═══
   const detachTab = useCallback((tabId: string) => {
@@ -7284,7 +7286,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 onPickFolder={handlePickFolder}
                 onForget={(path, kind) => { void forgetRecent(path, kind).then((entries) => { if (entries) setFileRecents(entries); }); }}
                 onClear={() => { void clearRecents().then((entries) => { if (entries) setFileRecents(entries); }); }}
-                close={{ onAction: handlePanelMoreClose, support: () => true, labels: (panelCloseAvailable && ["left", "self", "right", "all"].some((a) => panelCloseSupports(a as CloseAction))) ? undefined : { left: translate("tabbar.closeLeft"), self: translate("tabbar.close"), right: translate("tabbar.closeRight"), all: translate("tabbar.closeAll") } }}
+                close={{ onAction: handlePanelMoreClose }}
                 dockPositions={panelDockPositions}
               />
             ) : null}

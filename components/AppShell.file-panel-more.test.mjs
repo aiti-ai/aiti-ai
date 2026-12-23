@@ -36,7 +36,6 @@ test("the host records explicit opens and consumes dock-face events", () => {
   assert.match(source, /recordRecent\(filePath, "file"\)/);
   assert.match(source, /recordRecent\(folderPath, "folder"\)/);
   assert.match(source, /"pi-web:file-recents-add"/);
-  assert.match(source, /getExtClientService[\s\S]{0,160}\("aiti-editor\.panel-actions"\)/);
   assert.match(client, /FILE_RECENTS_EVENT = "pi-web:file-recents-changed"/);
   assert.match(client, /method: "POST"/);
   assert.match(client, /method: "DELETE"/);
@@ -56,13 +55,19 @@ test("the menu keeps the close family and a guarded clear action", () => {
   assert.match(shared, /FILE_RECENTS_CAP = 40/);
 });
 
-test("close actions are limited to what the active editor supports", () => {
-  const registry = readFileSync(path.join(root, "extensions/aiti-editor/client/src/registry.ts"), "utf8");
-  const entry = readFileSync(path.join(root, "extensions/aiti-editor/client/src/entry.tsx"), "utf8");
-  assert.match(registry, /closeSupport\(action: string, path: string\)/);
-  assert.match(entry, /support: \(action: string, path: string\)/);
-  assert.match(menu, /close\.support/);
-  assert.match(source, /panelCloseSupports/);
+test("the close family addresses every right-dock tab", () => {
+  // Dock-level action: walk panelTabs in strip order through the per-kind close
+  // path (file/folder/terminal/dock panel/agent/long-lived UI) instead of
+  // delegating to the editor, which only knows its own file tabs.
+  assert.match(source, /const handlePanelMoreClose = useCallback/);
+  assert.match(source, /panelTabs\.filter\(\(item\) => !item\.closing\)/);
+  assert.match(source, /await closePanelTab\(item\.id\)/);
+  assert.match(source, /item\.pinned/);
+  assert.match(source, /remainingAgentTabs/);
+  assert.doesNotMatch(source, /panelCloseSupports/);
+  // Wording names tabs, not files (the dock also holds folders/terminals/panels).
+  assert.match(menu, /\["all", "tabbar\.closeAll"/);
+  assert.match(menu, /\["self", "tabbar\.close"/);
   assert.match(source, /"aiti-folder\.pick"/);
   const route = readFileSync(path.join(root, "app/api/file-recents/route.ts"), "utf8");
   assert.match(route, /MAX_BODY_BYTES/);

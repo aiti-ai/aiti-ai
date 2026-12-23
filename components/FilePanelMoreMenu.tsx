@@ -183,27 +183,28 @@ export interface FilePanelMoreMenuProps {
   onPickFolder?: () => void;
   onForget: (path: string, kind: RecentKind) => void;
   onClear: () => void;
-  close?: { onAction: (action: CloseAction) => void; support?: (action: CloseAction) => boolean; /** Label overrides (e.g. tab wording when the fallback closes tabs, not files). */ labels?: Partial<Record<CloseAction, string>> };
+  close?: { onAction: (action: CloseAction) => void };
   /** Menu row 1 (fusion contract): dock-position icon buttons for the active panel tab. */
   dockPositions?: PanelDockPosition[];
 }
 
 const closeIconRow = (t: Translate, close: FilePanelMoreMenuProps["close"], onClose: () => void) => {
   if (!close) return null;
-  const all: Array<[CloseAction, string, "left" | "self" | "right" | "all"]> = [
-    ["left", "files.closeLeft", "left"],
-    ["self", "files.closeSelf", "self"],
-    ["right", "files.closeRight", "right"],
-    ["all", "files.closeAll", "all"],
+  // The row addresses right-dock tabs, not only files (the dock also holds folders,
+  // terminals, extension panels and agent tabs), so the wording comes from the
+  // tab-family keys.
+  const items: Array<[CloseAction, MessageKey, "left" | "self" | "right" | "all"]> = [
+    ["left", "tabbar.closeLeft", "left"],
+    ["self", "tabbar.close", "self"],
+    ["right", "tabbar.closeRight", "right"],
+    ["all", "tabbar.closeAll", "all"],
   ];
-  const items = close.support ? all.filter(([action]) => close.support!(action)) : all;
-  if (items.length === 0) return null;
   return (
     <div data-ext-panel-close-row="1" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "5px 10px" }}>
       <span style={{ fontSize: 12, color: "var(--text-dim, #888)", userSelect: "none" }}>{t("files.closeGroup")}</span>
       <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
         {items.map(([action, key, icon]) => (
-          <MenuButton key={action} compact title={close.labels?.[action] ?? t(key as MessageKey)} aria-label={close.labels?.[action] ?? t(key as MessageKey)}
+          <MenuButton key={action} compact title={t(key)} aria-label={t(key)}
             onClick={() => { close.onAction(action); onClose(); }}
             style={{ width: 26, height: 26, justifyContent: "center", color: "var(--text-muted, #888)" }}>
             <Icon name={icon} size={14} />
