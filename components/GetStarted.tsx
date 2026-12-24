@@ -4,8 +4,8 @@ import type { ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { DEFAULT_CWD_PARENT, STARTER_DIR, localDateStamp } from "@/lib/default-cwd-name";
 import type { ModelsSettingsTarget } from "@/lib/settings-navigation";
-import { ModelOnboarding } from "./ModelOnboarding";
-import { CheckIcon, FolderIcon, FolderPlusIcon } from "./SidebarIcons";
+import { ModelOnboarding } from "./ModelOnboarding.tsx";
+import { CheckIcon, FolderIcon, FolderPlusIcon } from "./SidebarIcons.tsx";
 
 /** The project step: its three choices before a folder is picked, the folder once one is. */
 export type GetStartedProjectStep =

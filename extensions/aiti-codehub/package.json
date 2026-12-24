@@ -1,0 +1,55 @@
+{
+  "name": "@aiti-ai/aiti-codehub",
+  "version": "0.2.6",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Research collaboration hub for pi-web: work items and code across Yunxiao / GitHub / Gitee / GitLab with one meta-model (PAT + OAuth), agent tools and workspace-hub clone source",
+  "displayNameI18n": {
+    "en": "CodeHub"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u7814\u53d1\u5e73\u53f0\uff1a\u4e91\u6548 / GitHub / Gitee / GitLab \u7684\u5de5\u4f5c\u9879\u4e0e\u4ee3\u7801\u5e93\u7edf\u4e00\u5165\u53e3\uff08PAT + OAuth\u3001AI \u5de5\u5177\u3001\u514b\u9686\u5230\u5de5\u4f5c\u533a\uff09"
+  },
+  "soul": "\u9700\u6c42\u3001\u5206\u652f\u3001\u4f1a\u8bdd\uff0c\u5728\u540c\u4e00\u4e2a\u5730\u65b9\u3002",
+  "soulI18n": {
+    "en": "Requirements, branches and sessions in one place."
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/build-client.mjs",
+    "watch": "node tools/build-client.mjs --watch",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codehub",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-codehub"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.0",
+    "marked": "^18.3.0",
+    "yaml": "^2.9.0",
+    "@aiti-ai/ext-shared": "^0.1.48"
+  },
+  "contentHash": "359acb0d5ec02096"
+}

@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi-web</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1b1f24; --muted:#5b6470; --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --accent:#2563eb; --ok:#1a7f37; --warn:#b45309; --danger:#b42318; --hover:#eef1f4; --code:#eef1f4; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e6e8eb; --muted:#9aa3ad; --bg:#14181d; --card:#1d2228; --line:#2c333b; --accent:#60a5fa; --ok:#4ade80; --warn:#fbbf24; --danger:#f87171; --hover:#242a32; --code:#151a20; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif; color: var(--fg); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; }
+  header h1 { font-size: 16px; margin: 0; }
+  .pill { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .spacer { flex: 1; }
+  main { padding: 20px 24px 48px; max-width: 980px; margin: 0 auto; }
+  section { margin-bottom: 24px; }
+  h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .list { display: flex; flex-direction: column; gap: 12px; }
+  .item { display: flex; align-items: center; gap: 12px; }
+  .item .name { font-weight: 600; }
+  .item .meta { color: var(--muted); font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: none; }
+  .dot.up { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.down { background: var(--danger); }
+  .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+  button:hover { background: var(--hover); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent); border-color: var(--accent); filter: brightness(1.08); }
+  button.danger { color: var(--danger); }
+  button.danger:hover { background: var(--danger); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+  form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; align-items: end; }
+  form .full { grid-column: 1 / -1; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input, select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); transition: border-color .15s; }
+  #advanced { grid-column: 1 / -1; }
+  #advanced[open] { display: contents; }
+  #advanced > summary { grid-column: 1 / -1; color: var(--muted); font-size: 12px; cursor: pointer; padding: 4px 0; }
+  #advanced > summary:hover { color: var(--fg); }
+  #advanced[open] > summary { list-style: none; }
+  #advanced[open] > summary::-webkit-details-marker { display: none; }
+  .row-buttons { display: flex; gap: 8px; align-items: center; }
+  #progress-card { display: none; }
+  #progress-card.on { display: block; }
+  #progress { display: none; gap: 10px; align-items: center; }
+  #progress.on { display: flex; }
+  #ptext { font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70ch; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.15); display: none; max-width: 80vw; }
+  #toast.on { display: block; }
+  .empty { color: var(--muted); }
+  .badge { font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+  .deskname { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .deskname input { width: 130px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
+  .deskname input:focus { outline: none; border-color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9ImFpdGktYWkiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJhaXRpLWciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzRmYWNmZSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiM3YzNhZWQiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHg9IjQiIHk9IjQiIHdpZHRoPSIxMjAiIGhlaWdodD0iMTIwIiByeD0iNjAiIGZpbGw9InVybCgjYWl0aS1nKSIvPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDY0LjggNjIuMikgc2NhbGUoMS4xNSkgdHJhbnNsYXRlKC02NC44IC02Mi4yKSI+CiAgPHRleHQgeD0iNjAiIHk9Ijg3IiBmb250LWZhbWlseT0ic3lzdGVtLXVpLCAtYXBwbGUtc3lzdGVtLCBzYW5zLXNlcmlmIiBmb250LXNpemU9Ijc0IiBmb250LXdlaWdodD0iODAwIiBmaWxsPSIjZmZmZmZmIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5hPC90ZXh0PgogIDxnIGZpbGw9IiNmZmUwOGEiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDc0IDI1KSBzY2FsZSgwLjIzKSI+CiAgICA8cGF0aCBkPSJNMjQuNjIsNi4xNSBMOTcuMzEsNi4xNSBMOTkuNjIsOC4wOCBMMTAwLDE4LjQ2IEw5OC4wOCwyMi4zMSBMOTcuMzEsMjIuMzEgTDk2LjkyLDIzLjA4IEw3Ny42OSwyMy40NiBMNzYuOTIsMzIuNjkgTDc2LjkyLDUwLjM4IEw3OC44NSw2NS4zOCBMNzkuNjIsNjguNDYgTDgwLjM4LDY5LjIzIEw4MC4zOCw3MC43NyBMODIuNjksNzUuMzggTDg1LDc3LjY5IEw5MC4zOCw3OS42MiBMOTEuNTQsODEuOTIgTDkwLjc3LDg2LjkyIEw5MCw4OC40NiBMODguODUsODkuMjMgTDg4Ljg1LDkwIEw4Ny4zMSw5MC43NyBMODYuNTQsOTEuOTIgTDgyLjMxLDkzLjQ2IEw3NS43Nyw5My40NiBMNzIuMzEsOTIuMzEgTDY3LjMxLDg4LjQ2IEw2Ny4zMSw4Ny42OSBMNjYuMTUsODYuOTIgTDYzLjg1LDgyLjY5IEw2MS41NCw3NC4yMyBMNjAuMzgsNjQuNjIgTDYwLjM4LDQ2LjkyIEw2MS41NCwzMC43NyBMNjIuMzEsMjYuOTIgTDYxLjkyLDIzLjA4IEw0NC4yMywyMy40NiBMNDMuMDgsMzcuNjkgTDM5LjIzLDY1IEwzNS4zOCw4MC43NyBMMzEuNTQsODkuMjMgTDI5LjIzLDkxLjkyIEwyNC42Miw5My44NSBMMTguODUsOTMuNDYgTDE1Ljc3LDkxLjkyIEwxMy4wOCw4OS4yMyBMMTEuOTIsODUuNzcgTDEyLjMxLDgxLjkyIEwxOC40Niw3MC4zOCBMMjEuNTQsNjAuNzcgTDIyLjY5LDU4Ljg1IEwyNi45Miw0MS4xNSBMMjkuNjIsMjMuNDYgTDIzLjg1LDIzLjQ2IEwxOC4wOCwyNS43NyBMMTMuODUsMjkuMjMgTDEzLjg1LDMwIEwxMi4zMSwzMS4xNSBMMTAuNzcsMzQuMjMgTDguNDYsMzYuNTQgTDcuMzEsMzYuOTIgTDQuMjMsMzYuOTIgTDEuNTQsMzUuNzcgTDAsMzMuNDYgTDAsMzAuMzggTDEuNTQsMjUuMzggTDMuODUsMjAuNzcgTDQuNjIsMjAuMzggTDYuMTUsMTcuMzEgTDcuNjksMTYuMTUgTDcuNjksMTUuMzggTDEwLjM4LDEyLjY5IEwxMS4xNSwxMi42OSBMMTEuOTIsMTEuNTQgTDEyLjY5LDExLjU0IEwxMy4wOCwxMC43NyBMMTMuODUsMTAuNzcgTDE2LjkyLDguNDYgWiIvPgogIDwvZz4KICA8L2c+Cjwvc3ZnPgo=" width="22" height="22" alt="" style="border-radius:50%;flex:none">
+  <h1>pi-web</h1>
+  <span class="pill" id="engine">…</span>
+  <span class="pill" id="piweb">…</span>
+  <label class="deskname"><span data-i18n="lbl_device_name">Device name</span><input id="desktop-name" maxlength="32" data-i18n-ph="ph_device_name" placeholder="desktop"></label>
+  <span class="spacer"></span>
+  <button id="install" type="button" data-i18n="install">Install pi-web</button>
+</header>
+<main>
+  <section>
+    <div class="card" id="progress-card" style="display: none">
+      <div id="progress">
+        <div class="spin dot warn"></div>
+        <span id="ptext"></span>
+        <span class="spacer"></span>
+        <button id="cancel" class="danger" type="button" data-i18n="cancel">Cancel</button>
+      </div>
+      <div id="idle" class="empty" data-i18n="idle_text">No installation running.</div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-i18n="sec_instances">Instances</h2>
+    <div class="list card" id="list"><span class="empty" data-i18n="loading">Loading…</span></div>
+  </section>
+
+  <section id="detected-section" hidden>
+    <h2 id="detected-title" data-i18n="detected">Detected</h2>
+    <div class="list card" id="detected"></div>
+  </section>
+
+  <section>
+    <h2 id="form-title" data-i18n="form_add">Add an instance</h2>
+    <form class="card" id="form">
+      <input type="hidden" name="id">
+      <label class="full"><span data-i18n="lbl_address">Address</span> <input name="address" required data-i18n-ph="ph_address" placeholder="30142 · http://127.0.0.1:30142/dev/ · https://pi.example.com"></label>
+      <label class="full"><span data-i18n="lbl_name">Name</span> <input name="name" maxlength="80" data-i18n-ph="ph_name" placeholder="(auto)"></label>
+      <details id="advanced">
+        <summary data-i18n="advanced">Advanced</summary>
+        <label data-kind="local"><span data-i18n="lbl_cwd">Working directory</span> <input name="cwd" data-i18n-ph="ph_cwd" placeholder="(auto)"></label>
+        <label data-kind="local"><span data-i18n="lbl_runtime">Runtime</span>
+          <select name="runtime"><option value="auto" data-i18n="opt_auto">auto (bun, else node)</option><option value="bun">bun</option><option value="node">node</option></select>
+        </label>
+        <label data-kind="local"><span data-i18n="lbl_base">Base path</span> <input name="basePath" data-i18n-ph="ph_base" placeholder="/dev (auto)"></label>
+      </details>
+      <div class="row-buttons">
+        <button class="primary" type="submit" data-i18n="save">Save</button>
+        <button type="button" id="reset-btn" data-i18n="reset">Reset</button>
+      </div>
+    </form>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+(function () {
+  // zh when the browser says so; ?lang=zh|en overrides (handy for testing and
+  // for pinning a language the webview guess gets wrong).
+  var forced = new URLSearchParams(location.search).get("lang");
+  var zh = forced
+    ? forced.toLowerCase().indexOf("zh") === 0
+    : (navigator.language || "").toLowerCase().indexOf("zh") === 0;
+  var L = zh ? {
+    enter: "进入", stop: "停止", edit: "编辑", remove: "删除", up: "运行中", down: "未运行", foreign: "端口被占用", unknown: "未知",
+    local: "本地", remote: "远程", empty: "还没有实例，先加一个。", saved: "已保存", removed: "已删除", entered: "正在进入…",
+    start: "启动", start_hint: "未运行——点此启动服务后再进入",
+    lbl_address: "地址", lbl_port: "端口", lbl_addr_or_port: "地址或端口", advanced: "高级", ph_address: "30142 · http://127.0.0.1:30142/dev/ · https://…", ph_name: "自动生成，可留空",
+    resolve_fail: "无法识别地址：",
+    install: "安装 pi-web", cancel: "取消", cancelled: "已取消安装", confirm_remove: "删除这个实例？（不会停止正在运行的服务）",
+    form_add: "添加实例", form_edit: "编辑实例", no_piweb: "pi-web 未安装", installing: "安装中", retry_in: function (n, s) { return "第 " + n + " 次失败，" + s + " 秒后重试"; },
+    detected: "检测到的实例", add: "添加",
+    start_default: "启动默认实例", starting_default: "正在启动默认实例（端口 30141）…", default_up: "默认实例已启动：",
+    idle_text: "没有正在进行的安装。", sec_instances: "实例", loading: "加载中…", no_bun: "无 bun",
+    lbl_name: "名称", lbl_cwd: "工作目录", lbl_runtime: "运行时", lbl_base: "基础路径",
+    advanced: "高级",
+    opt_auto: "自动（bun 优先，否则 node）", ph_cwd: "（自动）", ph_base: "/dev（自动识别）",
+    save: "保存", reset: "重置",
+    lbl_device_name: "设备名", ph_device_name: "desktop", name_saved: "✓ 设备名已保存"
+  } : {
+    enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
+    local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
+    start: "Start", start_hint: "Not running — click to start the server, then enter",
+    lbl_address: "Address", lbl_port: "Port", lbl_addr_or_port: "Address or port", advanced: "Advanced", ph_address: "30142 · http://127.0.0.1:30142/dev/ · https://…", ph_name: "(auto)",
+    resolve_fail: "Cannot resolve the address: ",
+    install: "Install pi-web", cancel: "Cancel", cancelled: "Install cancelled", confirm_remove: "Remove this instance? (A running server is not stopped)",
+    form_add: "Add an instance", form_edit: "Edit instance", no_piweb: "pi-web is not installed", installing: "Installing", retry_in: function (n, s) { return "Attempt " + n + " failed, retrying in " + s + " s"; },
+    detected: "Detected", add: "Add",
+    start_default: "Start default instance", starting_default: "Starting the default instance (port 30141)…", default_up: "Default instance is up:",
+    idle_text: "No installation running.", sec_instances: "Instances", loading: "Loading…", no_bun: "no bun",
+    lbl_name: "Name", lbl_cwd: "Working directory", lbl_runtime: "Runtime", lbl_base: "Base path",
+    advanced: "Advanced",
+    opt_auto: "auto (bun, else node)", ph_cwd: "(auto)", ph_base: "/dev (auto-detected)",
+    save: "Save", reset: "Reset",
+    lbl_device_name: "Device name", ph_device_name: "desktop", name_saved: "✓ Device name saved"
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var list = $("list"), detected = $("detected"), form = $("form"), toast = $("toast");
+  var instances = [];
+  // Replace every static string with the dictionary entry the key points at
+  // (text via data-i18n, placeholders via data-i18n-ph), so the page never
+  // mixes languages: either everything is translated or the English source
+  // text stays for non-zh browsers.
+  function applyStatic() {
+    document.documentElement.lang = zh ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      var t = L[el.getAttribute("data-i18n")];
+      if (typeof t === "string") el.textContent = t;
+    });
+    document.querySelectorAll("[data-i18n-ph]").forEach(function (el) {
+      var t = L[el.getAttribute("data-i18n-ph")];
+      if (typeof t === "string") el.setAttribute("placeholder", t);
+    });
+  }
+  // The machine's own identification, nothing guessed: the port serving the
+  // instance, at the serving process's work directory.
+  function detectedName(entry) {
+    return entry.cwd ? entry.port + "@" + entry.cwd : "pi-web :" + entry.port;
+  }
+  function renderDetected(entries) {
+    detected.innerHTML = "";
+    $("detected-section").hidden = !entries.length;
+    entries.forEach(function (entry) {
+      var row = document.createElement("div"); row.className = "item";
+      var dot = document.createElement("span"); dot.className = "dot up"; dot.title = entry.identity;
+      var grow = document.createElement("div"); grow.className = "grow";
+      var head = document.createElement("div"); head.style.display = "flex"; head.style.gap = "8px"; head.style.alignItems = "baseline";
+      var name = document.createElement("span"); name.className = "name"; name.textContent = detectedName(entry);
+      var badge = document.createElement("span"); badge.className = "badge"; badge.textContent = L.local;
+      head.appendChild(name); head.appendChild(badge);
+      var meta = document.createElement("span"); meta.className = "meta";
+      meta.textContent = "127.0.0.1:" + entry.port + (entry.basePath || "");
+      if (entry.cwd) meta.textContent += "  ·  " + entry.cwd;
+      grow.appendChild(head); grow.appendChild(meta);
+      var add = document.createElement("button"); add.className = "primary"; add.textContent = L.add;
+      add.onclick = function () {
+        add.disabled = true;
+        api("api/instances", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          name: detectedName(entry), kind: "local", port: entry.port, basePath: entry.basePath || "", cwd: entry.cwd || "", runtime: "auto"
+        }) }).then(function () { say(L.saved); load(); }).catch(function (e) { say(String(e.message), 5000); add.disabled = false; });
+      };
+      row.appendChild(dot); row.appendChild(grow); row.appendChild(add);
+      detected.appendChild(row);
+    });
+  }
+  function say(text, ms) { toast.textContent = text; toast.className = "on"; clearTimeout(say.t); say.t = setTimeout(function () { toast.className = ""; }, ms || 2500); }
+  function api(path, options) {
+    return fetch(path.replace(/^\//, ""), options).then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || r.status); return b; }); });
+  }
+
+  function dotClass(status) {
+    if (!status) return "";
+    if (status.kind === "remote") return "warn";
+    if (!status.up) return "down";
+    return status.identity === "pi-web" ? "up" : status.identity === "foreign" ? "down" : "warn";
+  }
+  function statusText(status) {
+    if (!status) return "…";
+    if (status.kind === "remote") return L.remote;
+    if (!status.up) return L.down;
+    return status.identity === "pi-web" ? L.up : status.identity === "foreign" ? L.foreign : L.unknown;
+  }
+  function render() {
+    list.innerHTML = "";
+    if (!instances.length) {
+      // Nothing to manage yet: the one-click default is the fastest way to a
+      // running pi-web (it starts the launcher's own port and enters it).
+      var empty = document.createElement("div"); empty.className = "empty";
+      empty.style.cssText = "display:flex;align-items:center;gap:12px;justify-content:space-between";
+      var text = document.createElement("span"); text.textContent = L.empty;
+      var startDefault = document.createElement("button"); startDefault.className = "primary"; startDefault.textContent = L.start_default;
+      startDefault.onclick = function () {
+        startDefault.disabled = true; say(L.starting_default, 4000);
+        api("api/start-default", { method: "POST" }).then(function (r) { say(L.default_up + " " + (r.url || ""), 4000); }).catch(function (e) { say(String(e.message), 6000); }).finally(function () { startDefault.disabled = false; });
+      };
+      empty.appendChild(text); empty.appendChild(startDefault);
+      list.appendChild(empty);
+      return;
+    }
+    instances.forEach(function (entry) {
+      var row = document.createElement("div");
+      row.className = "item";
+      var dot = document.createElement("span"); dot.className = "dot"; dot.title = "…";
+      var grow = document.createElement("div"); grow.className = "grow";
+      var name = document.createElement("span"); name.className = "name"; name.textContent = entry.name;
+      var badge = document.createElement("span"); badge.className = "badge"; badge.textContent = entry.kind === "remote" ? L.remote : L.local;
+      var meta = document.createElement("span"); meta.className = "meta";
+      meta.textContent = entry.kind === "remote" ? entry.url : ("127.0.0.1:" + entry.port + (entry.basePath || "") + "  ·  " + entry.cwd + "  ·  " + entry.runtime);
+      var head = document.createElement("div"); head.style.display = "flex"; head.style.gap = "8px"; head.style.alignItems = "baseline";
+      head.appendChild(name); head.appendChild(badge);
+      grow.appendChild(head); grow.appendChild(meta);
+      var enter = document.createElement("button"); enter.className = "primary"; enter.textContent = L.enter;
+      enter.onclick = function () { enter.disabled = true; say(L.entered, 1200); api("api/instances/" + entry.id + "/open", { method: "POST" }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { enter.disabled = false; }); };
+      var stop = document.createElement("button"); stop.textContent = L.stop;
+      stop.onclick = function () { stop.disabled = true; api("api/instances/" + entry.id + "/stop", { method: "POST" }).then(function (r) { say(r.stopped ? L.down : (r.reason || L.down), 4000); }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { stop.disabled = false; }); };
+      var edit = document.createElement("button"); edit.textContent = L.edit;
+      edit.onclick = function () { fill(entry); };
+      var remove = document.createElement("button"); remove.className = "danger"; remove.textContent = L.remove;
+      remove.onclick = function () { if (!confirm(L.confirm_remove)) return; api("api/instances/" + entry.id, { method: "DELETE" }).then(function () { say(L.removed); load(); }); };
+      row.appendChild(dot); row.appendChild(grow); row.appendChild(enter); row.appendChild(stop); row.appendChild(edit); row.appendChild(remove);
+      if (entry.kind === "local") {
+        api("api/instances/" + entry.id + "/status").then(function (status) {
+          dot.className = "dot " + dotClass(status); dot.title = statusText(status);
+          // The open call is also the start call (it starts a stopped server
+          // first); say so instead of hiding that behind the word "enter".
+          if (status.up === false) {
+            enter.textContent = L.start;
+            enter.title = L.start_hint;
+          }
+        }).catch(function () { dot.title = L.unknown; });
+      }
+      list.appendChild(row);
+    });
+  }
+  function fill(entry) {
+    form.id.value = entry.id; form.name.value = entry.name;
+    form.address.value = entry.kind === "remote" ? (entry.url || "") : String(entry.port || "");
+    form.cwd.value = entry.cwd || ""; form.runtime.value = entry.runtime || "auto"; form.basePath.value = entry.basePath || "";
+    $("form-title").textContent = L.form_edit;
+    touched = { name: false, basePath: false, cwd: false };
+    updateAddrLabel();
+  }
+  function reset() { form.reset(); form.id.value = ""; $("form-title").textContent = L.form_add; touched = { name: false, basePath: false, cwd: false }; updateAddrLabel(); }
+  $("reset-btn").onclick = reset;
+  // Auto-infer from the address once it is complete (on blur): name, base
+  // path and work directory fill themselves, and stay editable — any field
+  // the user has typed in keeps its value.
+  var touched = { name: false, basePath: false, cwd: false };
+  [["name"], ["basePath"], ["cwd"]].forEach(function (field) {
+    form[field[0]].addEventListener("input", function () {
+      touched[field[0]] = this.value.trim() !== "";
+    });
+  });
+  form.address.addEventListener("blur", function () {
+    var addr = this.value.trim();
+    if (!addr) return;
+    api("api/resolve-address", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: addr }) })
+      .then(function (r) {
+        if (r.error) return;
+        if (!touched.name && r.name) form.name.value = r.name;
+        if (!touched.basePath && r.basePath) form.basePath.value = r.basePath;
+        if (!touched.cwd && r.cwd) form.cwd.value = r.cwd;
+      })
+      .catch(function () { /* the submit resolves again */ });
+  });
+  // The label follows the input shape: empty reads "Address or port" (both
+  // are accepted), a bare port reads "Port" (local instances have no host),
+  // anything else reads "Address".
+  function updateAddrLabel() {
+    var span = form.address.closest("label").querySelector("span");
+    if (!span) return;
+    var value = form.address.value.trim();
+    span.textContent = !value ? L.lbl_addr_or_port
+      : /^\d{1,5}$/.test(value) ? L.lbl_port
+      : L.lbl_address;
+  }
+  form.address.addEventListener("input", updateAddrLabel);
+
+  form.onsubmit = function (event) {
+    event.preventDefault();
+    var id = form.id.value;
+    var address = form.address.value.trim();
+    api("api/resolve-address", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: address }) })
+      .then(function (r) {
+        var body;
+        if (r.kind === "remote") {
+          body = { name: form.name.value.trim() || r.name || r.url, kind: "remote", url: r.url };
+        } else {
+          body = {
+            name: form.name.value.trim() || r.name || ("pi-web :" + r.port),
+            kind: "local", port: r.port,
+            basePath: form.basePath.value.trim() || r.basePath || "",
+            cwd: form.cwd.value.trim() || r.cwd || "",
+            runtime: form.runtime.value
+          };
+        }
+        return api(id ? "api/instances/" + id : "api/instances", { method: id ? "PUT" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      })
+      .then(function () { say(L.saved); reset(); load(); })
+      .catch(function (e) { say(L.resolve_fail + String(e.message), 6000); });
+  };
+
+  // install progress over SSE
+  var source = new EventSource("api/install/events");
+  source.onmessage = function (event) {
+    var s = JSON.parse(event.data);
+    // No install, no card: it only appears while something is running (and
+    // stays for the outcome once it finishes, fails or is cancelled).
+    var show = s.phase && s.phase !== "idle";
+    $("progress-card").style.display = show ? "" : "none";
+    var busy = s.phase === "installing" || s.phase === "retrying";
+    $("progress").className = busy ? "on" : "";
+    $("idle").style.display = busy ? "none" : "";
+    var text = s.phase === "retrying" ? L.retry_in(s.attempt, Math.round((s.delayMs || 0) / 1000))
+      : s.phase === "installing" ? (s.message || L.installing) + (s.attempt > 1 ? "  ·  #" + s.attempt : "")
+      : s.phase === "done" ? "✓ " + L.up : s.phase === "cancelled" ? L.cancelled : (s.tail || "");
+    $("ptext").textContent = text;
+    if (s.phase === "done") load();
+  };
+  $("cancel").onclick = function () { api("api/install/cancel", { method: "POST" }).then(function () { say(L.cancelled); }); };
+  $("install").onclick = function () { $("install").disabled = true; api("api/install", { method: "POST" }).catch(function (e) { say(String(e.message), 5000); }).finally(function () { $("install").disabled = false; }); };
+
+  // Device name (the prefix in desktop@hostname): saved on blur / Enter, the
+  // launcher passes it to every instance it opens.
+  var savedDesktopName = "";
+  function saveDesktopName() {
+    var value = $("desktop-name").value.trim() || "desktop";
+    if (value === savedDesktopName) return;
+    api("api/desktop-name", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: value }) })
+      .then(function (r) { savedDesktopName = r.name || value; $("desktop-name").value = savedDesktopName; say(L.name_saved); })
+      .catch(function (e) { say(String(e.message), 5000); });
+  }
+  $("desktop-name").addEventListener("blur", saveDesktopName);
+  $("desktop-name").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
+
+  function load() {
+    api("api/state").then(function (state) {
+      instances = state.instances;
+      $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  " + L.no_bun);
+      $("piweb").textContent = state.piWeb.resolved ? ("pi-web " + (state.piWeb.version || "?") + "  ·  " + state.piWeb.resolved) : L.no_piweb;
+      if (state.desktopName) { savedDesktopName = state.desktopName; if (!$("desktop-name").value) $("desktop-name").value = state.desktopName; }
+      // pi-web resolved: the pill above says so — the install button is only
+      // for the missing case (a forced reinstall stays a CLI action).
+      $("install").style.display = state.piWeb.resolved ? "none" : "";
+      render();
+    }).catch(function (e) { list.innerHTML = '<span class="empty">' + String(e.message) + "</span>"; });
+    api("api/discover").then(function (result) { renderDetected(result.detected || []); }).catch(function () { renderDetected([]); });
+  }
+  applyStatic();
+  load();
+})();
+</script>
+</body>
+</html>

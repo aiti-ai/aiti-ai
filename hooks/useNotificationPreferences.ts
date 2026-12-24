@@ -4,7 +4,7 @@ import {
   parseStoredSwitch,
   type NotificationPreferences,
 } from "@/lib/notification-preferences";
-import { createStoredChoice } from "./useStoredChoice";
+import { createStoredChoice } from "./useStoredChoice.ts";
 
 const switches = {
   enabled: createStoredChoice(NOTIFICATION_PREFERENCE_KEYS.enabled, parseStoredSwitch, "true"),

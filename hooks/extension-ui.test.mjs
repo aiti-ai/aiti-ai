@@ -10,17 +10,21 @@ const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: 
 const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { useExtensionUi } = await jiti.import("./useExtensionUi.ts");
 
-function setup() {
+function setup(extra = {}) {
   const attention = [];
+  const notices = [];
+  const closed = [];
   const hook = renderHook(useExtensionUi, {
     sessionIdRef: { current: "s1" },
-    addNotice() {},
+    addNotice: (notice) => notices.push(notice),
     onAttentionNeeded: (request) => attention.push(request.id),
+    onCustomUiClosed: (id) => closed.push(id),
+    ...extra,
   });
   // A state change made outside a render shows at the next one.
   const ui = () => { hook.flush(); return hook.result; };
   const request = (fields) => ui().handleExtensionUiRequest({ type: "extension_ui_request", ...fields });
-  return { ui, request, attention };
+  return { ui, request, attention, notices, closed };
 }
 
 const dialog = (id) => ({ id, method: "confirm", title: id, message: "" });
@@ -116,6 +120,15 @@ test("a state's statuses and widgets replace what is shown; an absent field leav
   assert.deepEqual(ui().extensionWidgets, []);
   ui().applyExtensionDisplays(undefined);
   assert.deepEqual(ui().extensionStatuses, []);
+});
+
+test("the raw custom head and the web-card sources stay on the session hook's return shape", () => {
+  const { ui, request } = setup();
+  request(custom("head"));
+  request(custom("card", { toolCallId: "call-1", source: "plugin:demo" }));
+  assert.equal(ui().extensionCustomUi.id, "head");
+  assert.equal(ui().waitingExtensionCustomUiCount, 1);
+  assert.deepEqual([...ui().webCardSources], [["card", "plugin:demo"]]);
 });
 
 test("a reconnect sends the footer's columns again, for a runtime that started over at 92", async () => {

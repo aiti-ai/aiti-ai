@@ -1,46 +1,30 @@
 import { NextResponse } from "next/server";
 import { existsSync } from "fs";
-import { addWorktree, findCurrentWorktreePath, isWorktreeRoot, listWorktrees, removeWorktree, resolveProject, WorktreeBranchInUseError, worktreeRemovalRequiresForce } from "@/lib/worktree";
-import { allowFileRoot, getAllowedFileRoots, isExistingFilePathAllowed, isFilePathAllowed } from "@/lib/file-access";
-import { projectIdentityKey } from "@/lib/project-identity";
+import {
+  addWorktree,
+  removeWorktree,
+  resolveProject,
+  WorktreeBranchInUseError,
+  isWorktreeDirty,
+  worktreeRemovalRequiresForce,
+} from "@/lib/worktree";
 import { errorMessage } from "@/lib/errors";
 import { cwdMissingBody } from "@/lib/missing-cwd";
+import { getAllowedFileRoots, isFilePathAllowed } from "@/lib/file-access";
+import { checkCwdAllowed, checkWorktreeRootAllowed, queryWorktrees } from "@/lib/worktree-query";
+import {
+  isWorktreeHookApproved,
+  readWorktreeHooks,
+  rememberWorktreeHookApproval,
+} from "@/lib/worktree-hooks";
+import {
+  findActiveProvisioningForPath,
+  runArchiveHook,
+  startProvisioning,
+} from "@/lib/worktree-provisioning";
 
-/** Same gate as /api/files: only session cwds / project roots / explicitly
- *  allowed dirs may be inspected or mutated through this endpoint. */
-async function checkCwdAllowed(cwd: string): Promise<NextResponse | null> {
-  const allowedRoots = await getAllowedFileRoots();
-  if (!isFilePathAllowed(cwd, allowedRoots) || !isExistingFilePathAllowed(cwd, allowedRoots)) {
-    return NextResponse.json({ error: "Access denied" }, { status: 403 });
-  }
-  return null;
-}
-
-/**
- * Worktree mutations belong to a repository or worktree root, not a
- * subdirectory inside a repository: otherwise a subdirectory workspace could
- * create (and auto-allow) or delete worktrees of its enclosing repository.
- */
-async function checkWorktreeRootAllowed(cwd: string): Promise<NextResponse | null> {
-  if (await isWorktreeRoot(cwd) === false) {
-    return NextResponse.json(
-      { error: "Worktrees can only be managed from a repository or worktree root" },
-      { status: 403 },
-    );
-  }
-  return null;
-}
-
-/** True when `repoRoot`'s worktree list answers and `cwd` is none of its checkouts. */
-async function isRemovedFrom(repoRoot: string, cwd: string): Promise<boolean> {
-  try {
-    return findCurrentWorktreePath(await listWorktrees(repoRoot), cwd) === null;
-  } catch {
-    return false;
-  }
-}
-
-// GET /api/worktrees?cwd=  →  { projectRoot, projectKey, isGit, isTopLevel, currentWorktreePath, worktrees, removedWorktree? }
+// GET /api/worktrees?cwd= — kept in query-string form for existing callers; new code must use POST /api/worktrees/query (cwd goes in the JSON body, never in the URL/access logs).
+// →  { projectRoot, projectKey, isGit, isTopLevel, currentWorktreePath, worktrees, removedWorktree? }
 export async function GET(req: Request) {
   try {
     const cwd = new URL(req.url).searchParams.get("cwd");
@@ -56,60 +40,38 @@ export async function GET(req: Request) {
     const denied = await checkCwdAllowed(cwd);
     if (denied) return denied;
 
-    const project = await resolveProject(cwd);
-    let worktrees: Awaited<ReturnType<typeof listWorktrees>> = [];
-    let currentWorktreePath: string | null = null;
-    let isGit = true;
-    let removedWorktree = false;
-    try {
-      worktrees = await listWorktrees(cwd);
-      currentWorktreePath = findCurrentWorktreePath(worktrees, cwd);
-    } catch {
-      isGit = false;
-      // Git refused a folder resolveProject() takes for a linked worktree:
-      // maybe one removed with its folder still standing (an interrupted
-      // removal, or something that recreated it), no place for a new session
-      // just as when the folder is gone (#1875, #1925). Only the repository
-      // can say so: a live worktree fails here too (a timeout, ownership).
-      removedWorktree = project.isWorktree && await isRemovedFrom(project.projectRoot, cwd);
-    }
-    if (project.isTopLevel && currentWorktreePath !== null) {
-      // Every listed path is a git-verified worktree of this project; allow the
-      // file explorer to browse them even before they have any session (the
-      // in-memory allowlist from addWorktree does not survive server restarts).
-      for (const w of worktrees) allowFileRoot(w.path);
-    } else {
-      // A subdirectory keeps its own project root and file allow-list boundary:
-      // keep `isGit` for the sidebar's disabled "Open repo root" guide, but do
-      // not expose or grant file access to the enclosing repo or its worktrees.
-      worktrees = [];
-      currentWorktreePath = null;
-    }
-    return NextResponse.json({
-      projectRoot: project.projectRoot,
-      projectKey: projectIdentityKey(project.projectRoot),
-      isGit,
-      isTopLevel: project.isTopLevel,
-      currentWorktreePath,
-      worktrees,
-      ...(removedWorktree ? { removedWorktree: true } : {}),
-    });
+    return await queryWorktrees(cwd);
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
 }
 
-// POST /api/worktrees  body: { cwd, branch }  →  { path, branch }
-//   409 { code: "branch_in_use", branch, worktreePath } when another worktree has the branch,
-//   code "branch_worktree_missing" when that worktree's folder is gone (git worktree prune clears it)
+// POST /api/worktrees  body: { cwd, branch, setup?, approvedSetupHash?, rememberApprovals? }
+//   setup: "inherit" (default) | "run" | "skip"
+// →  { path, branch, provisioning?: { id, state, ... } }
+//   409 { code: "branch_in_use" | "branch_worktree_missing", ... } from addWorktree
+//   409 { code: "setup_approval_required", setup: { script, hash } }
+//   409 { code: "setup_approval_mismatch", setup: { script, hash } }
 export async function POST(req: Request) {
   try {
-    const body = await req.json() as { cwd?: string; branch?: string };
+    const body = await req.json() as {
+      cwd?: string;
+      branch?: string;
+      setup?: unknown;
+      approvedSetupHash?: unknown;
+      rememberApprovals?: unknown;
+    };
     if (!body.cwd || typeof body.cwd !== "string") {
       return NextResponse.json({ error: "cwd is required" }, { status: 400 });
     }
     if (!body.branch || typeof body.branch !== "string") {
       return NextResponse.json({ error: "branch is required" }, { status: 400 });
+    }
+    if (body.setup !== undefined && body.setup !== "inherit" && body.setup !== "run" && body.setup !== "skip") {
+      return NextResponse.json({ error: "setup must be inherit, run or skip" }, { status: 400 });
+    }
+    if (body.approvedSetupHash !== undefined && typeof body.approvedSetupHash !== "string") {
+      return NextResponse.json({ error: "approvedSetupHash must be a string" }, { status: 400 });
     }
     const denied = await checkCwdAllowed(body.cwd);
     if (denied) return denied;
@@ -119,8 +81,58 @@ export async function POST(req: Request) {
     const rootDenied = await checkWorktreeRootAllowed(body.cwd);
     if (rootDenied) return rootDenied;
 
+    const projectRoot = (await resolveProject(body.cwd)).projectRoot;
+    const hooks = await readWorktreeHooks(projectRoot);
+    // Absent means skip: an older client (or the branch chip) must keep
+    // working when a repository newly gains a setup script. New clients send
+    // "inherit" explicitly to use the remembered approval.
+    const setupMode = (body.setup ?? "skip") as "inherit" | "run" | "skip";
+
+    let runSetup = false;
+    if (hooks.setup && setupMode !== "skip") {
+      if (typeof body.approvedSetupHash === "string") {
+        if (body.approvedSetupHash !== hooks.setup.hash) {
+          return NextResponse.json(
+            {
+              code: "setup_approval_mismatch",
+              error: "The repository setup script changed since it was approved",
+              setup: { script: hooks.setup.script, hash: hooks.setup.hash },
+            },
+            { status: 409 },
+          );
+        }
+        runSetup = true;
+      } else if (await isWorktreeHookApproved(projectRoot, "setup", hooks.setup.hash)) {
+        runSetup = true;
+      } else {
+        return NextResponse.json(
+          {
+            code: "setup_approval_required",
+            error: "The repository setup script needs approval",
+            setup: { script: hooks.setup.script, hash: hooks.setup.hash },
+          },
+          { status: 409 },
+        );
+      }
+    }
+
     const result = await addWorktree(body.cwd, body.branch);
-    return NextResponse.json(result);
+    if (runSetup && hooks.setup && body.rememberApprovals !== false) {
+      await rememberWorktreeHookApproval(projectRoot, "setup", hooks.setup.hash);
+    }
+
+    const provisioning =
+      runSetup || hooks.sharedDirectories.length > 0 || hooks.includePaths.length > 0
+        ? startProvisioning({
+            repoRoot: projectRoot,
+            worktreePath: result.path,
+            branch: result.branch,
+            setup: runSetup ? hooks.setup : null,
+            sharedDirectories: hooks.sharedDirectories,
+            includePaths: hooks.includePaths,
+          })
+        : undefined;
+    return NextResponse.json({ ...result, ...(provisioning ? { provisioning } : {}) });
   } catch (error) {
     const message = errorMessage(error);
     if (error instanceof WorktreeBranchInUseError) {
@@ -138,10 +150,21 @@ export async function POST(req: Request) {
   }
 }
 
-// DELETE /api/worktrees  body: { cwd, path, force? }
+// DELETE /api/worktrees  body: { cwd, path, force?, runArchiveHook?, approvedArchiveHash?, rememberApprovals? }
+// →  { success: true, archive?: ArchiveHookResult }
+//   409 { code: "provisioning_running", id }
+//   409 { code: "archive_approval_required" | "archive_approval_mismatch", archive: { script, hash } }
+//   409 { code: "archive_hook_failed", exitCode, logTail, logPath, error }
 export async function DELETE(req: Request) {
   try {
-    const body = await req.json() as { cwd?: string; path?: string; force?: boolean };
+    const body = await req.json() as {
+      cwd?: string;
+      path?: string;
+      force?: boolean;
+      runArchiveHook?: boolean;
+      approvedArchiveHash?: string;
+      rememberApprovals?: boolean;
+    };
     if (!body.cwd || typeof body.cwd !== "string") {
       return NextResponse.json({ error: "cwd is required" }, { status: 400 });
     }
@@ -153,8 +176,75 @@ export async function DELETE(req: Request) {
     const rootDenied = await checkWorktreeRootAllowed(body.cwd);
     if (rootDenied) return rootDenied;
 
+    const active = findActiveProvisioningForPath(body.path);
+    if (active) {
+      return NextResponse.json(
+        { code: "provisioning_running", error: "A provisioning job is still running for this worktree", id: active.id },
+        { status: 409 },
+      );
+    }
+
+    // Check before the archive script: a dirty worktree cannot be removed
+    // without force, and the archive must not run for a removal that will fail.
+    if (body.runArchiveHook === true && body.force !== true && await isWorktreeDirty(body.path)) {
+      return NextResponse.json(
+        { error: "Worktree contains modified or untracked files; use force to delete it", dirty: true },
+        { status: 409 },
+      );
+    }
+
+    let archive: Awaited<ReturnType<typeof runArchiveHook>> | undefined;
+    if (body.runArchiveHook === true) {
+      const projectRoot = (await resolveProject(body.cwd)).projectRoot;
+      const hooks = await readWorktreeHooks(projectRoot);
+      if (hooks.archive) {
+        let approved = body.approvedArchiveHash === hooks.archive.hash;
+        if (body.approvedArchiveHash !== undefined && !approved) {
+          return NextResponse.json(
+            {
+              code: "archive_approval_mismatch",
+              error: "The repository archive script changed since it was approved",
+              archive: { script: hooks.archive.script, hash: hooks.archive.hash },
+            },
+            { status: 409 },
+          );
+        }
+        if (!approved) approved = await isWorktreeHookApproved(projectRoot, "archive", hooks.archive.hash);
+        if (!approved) {
+          return NextResponse.json(
+            {
+              code: "archive_approval_required",
+              error: "The repository archive script needs approval",
+              archive: { script: hooks.archive.script, hash: hooks.archive.hash },
+            },
+            { status: 409 },
+          );
+        }
+        archive = await runArchiveHook({
+          repoRoot: projectRoot,
+          worktreePath: body.path,
+          script: hooks.archive,
+        });
+        if (archive.ok && body.rememberApprovals !== false) {
+          await rememberWorktreeHookApproval(projectRoot, "archive", hooks.archive.hash);
+        }
+        if (!archive.ok && body.force !== true) {
+          return NextResponse.json(
+            {
+              code: "archive_hook_failed",
+              error: archive.error ?? "The archive script failed",
+              exitCode: archive.exitCode,
+              logTail: archive.logTail,
+              logPath: archive.logPath,
+            },
+            { status: 409 },
+          );
+        }
+      }
+    }
+
     await removeWorktree(body.cwd, body.path, body.force === true);
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, ...(archive && !archive.ok ? { archive } : {}) });
   } catch (error) {
     const message = errorMessage(error);
     // Git refuses some worktree removals without --force, including worktrees

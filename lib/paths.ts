@@ -1,6 +1,6 @@
 import { realpathSync } from "fs";
 import { dirname, join, normalize, parse, relative, resolve, sep } from "path";
-import { isWindowsPathSyntax } from "./at-path";
+import { isWindowsPathSyntax } from "./at-path.ts";
 
 // ============================================================================
 // Path primitives.

@@ -2,11 +2,14 @@ import {
   AGENT_EVENT_HEARTBEAT_MS,
   isEventIncludedInSnapshot,
   toClientAgentEvent,
-} from "./agent-event-wire";
-import type { AgentWireEvent, PiWebAgentEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "./agent-events";
-import type { DebugEventStream } from "./debug-types";
-import { errorMessage } from "./errors";
-import { ToolOutputEncoder } from "./tool-output-delta";
+} from "./agent-event-wire.ts";
+import type { AgentWireEvent, AnnouncedMessage, PiWebAgentEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "./agent-events.ts";
+import type { DebugEventStream } from "./debug-types.ts";
+import { errorMessage } from "./errors.ts";
+import { ToolOutputEncoder } from "./tool-output-delta.ts";
+import { canonicalCompositeId } from "./session/hosting-core.ts";
+import { acquireSessionLivenessLease } from "./session-liveness.ts";
+import { withoutMessageSignatures } from "./message-signatures.ts";
 
 export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
@@ -20,7 +23,15 @@ export interface AgentEventStreamSession {
    * it lost the stream, or from the wrapper this one replaced.
    */
   extensionFrameEvents?(): ServerAgentEvent[];
-  onEvent(listener: (event: ServerAgentEvent) => void): () => void;
+  onEvent(listener: (event: ServerAgentEvent, seq?: number) => void): () => void;
+  /**
+   * Replays the events after `since` that this stream missed while its transport was down, to
+   * `listener` only. Optional: a handle with no replay buffer simply resumes live.
+   */
+  replayEventsSince?(since: number, listener: (event: ServerAgentEvent, seq: number) => void): void;
+  /** Busy state (same accounting as the /api/agent/running set, including busy states beyond isStreaming such as compaction/queued follow-up rounds).
+   *  Optional: when absent, the connected frame falls back to isStreaming. */
+  isRunning?(): boolean;
 }
 
 /**
@@ -38,9 +49,9 @@ export interface AgentEventStreamSession {
  * this app never triggers (issue #923).
  *
  * The limit also has to absorb what a healthy client on a slow link has in
- * flight: one `read` of an image emits its base64 in the tool result's
- * `message_end` (its `message_start` goes as the role only), and that queues
- * up while earlier events are still being written to the socket.
+ * flight: one `read` of an image emits its base64 twice (the tool result's
+ * `message_start` and `message_end`), and the second queues up while the first
+ * one is still being written to the socket.
  */
 const STREAM_HIGH_WATER_MARK_BYTES = 512 * 1024;
 const DEFAULT_BACKLOG_LIMIT_BYTES = 16 * 1024 * 1024;
@@ -169,6 +180,79 @@ export function countAgentEventStreams(): number {
 }
 
 /**
+ * Lazy (pending-start) session handle (2026-09-15):
+ *
+ * Opening a session page no longer cold-starts the full runtime (viewing alone shouldn't spin up an
+ * agent); when no wrapper exists yet, this handle readies itself in an "idle" shape — SSE sends
+ * connected immediately (otherwise the client's 60s readiness timeout would misjudge the session as
+ * rejected); the real wrapper is brought up by later real interactions (send/steer etc.) and attaches
+ * via the waitForSession callback, its events forwarded to the stream through this handle.
+ *
+ * Lifecycle: createAgentEventStream calls the unsubscribe returned by onEvent on stream cleanup;
+ * this handle uses that to stop both the wait and the real subscription.
+ */
+export function createPendingAgentSessionHandle(
+  waitForSession: (onReady: (session: AgentEventStreamSession) => void) => () => void,
+): AgentEventStreamSession {
+  const listeners = new Set<(event: ServerAgentEvent, seq?: number) => void>();
+  // Resume cursors that arrived before the real session attached: they run right after
+  // the subscription, in arrival order, so the replay still precedes live events.
+  const pendingReplays: Array<{ since: number; listener: (event: ServerAgentEvent, seq: number) => void }> = [];
+  let attached: AgentEventStreamSession | null = null;
+  let stopWaiting: (() => void) | null = null;
+  let detach: (() => void) | null = null;
+  let released = false;
+
+  const release = () => {
+    if (released) return;
+    released = true;
+    stopWaiting?.();
+    stopWaiting = null;
+    detach?.();
+    detach = null;
+    attached = null;
+    pendingReplays.length = 0;
+    listeners.clear();
+  };
+
+  const attach = (session: AgentEventStreamSession) => {
+    if (released) return;
+    attached = session;
+    detach = session.onEvent((event, seq) => {
+      for (const listener of listeners) {
+        try { listener(event, seq); } catch { /* one failing listener doesn't affect the others */ }
+      }
+    });
+    for (const { since, listener } of pendingReplays.splice(0)) {
+      try { session.replayEventsSince?.(since, listener); } catch { /* a handle without replay resumes live */ }
+    }
+  };
+
+  return {
+    isStreaming: false,
+    streamingMessage: undefined,
+    // When the connected frame is served, nothing is really running (the session was opened just to view);
+    // once the wrapper appears, its event stream carries agent_start/agent_settled and other state
+    // frames, so no synthesis is needed here.
+    isRunning: () => false,
+    onEvent(listener) {
+      if (released) return () => {};
+      listeners.add(listener);
+      if (!stopWaiting) stopWaiting = waitForSession(attach);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) release();
+      };
+    },
+    replayEventsSince(since, listener) {
+      if (released) return;
+      if (attached) attached.replayEventsSince?.(since, listener);
+      else if (stopWaiting) pendingReplays.push({ since, listener });
+    },
+  };
+}
+
+/**
  * Open the SSE transport immediately, then publish the session snapshot only
  * after the agent is ready and its event listener has been installed.
  * `meta` (the page's id, the request's reported address and browser label) only labels the
@@ -179,7 +263,7 @@ export function createAgentEventStream(
   req: Request,
   sessionId: string,
   sessionPromise: Promise<AgentEventStreamSession>,
-  meta?: { holder?: string | null; address?: string | null; client?: string | null },
+  meta?: { holder?: string | null; address?: string | null; client?: string | null; since?: number | null },
   { outputDeltas = false }: { outputDeltas?: boolean } = {},
 ): ReadableStream<Uint8Array> {
   let cancelStream: (closeController: boolean | "error") => void = () => {};
@@ -190,9 +274,11 @@ export function createAgentEventStream(
       let closed = false;
       let heartbeat: ReturnType<typeof setInterval> | null = null;
       let unsubscribe: (() => void) | null = null;
+  let releaseLease: () => void = () => {}; // set when the session subscribes (fork liveness lease)
       let abortHandler: (() => void) | null = null;
-      // Latest `tool_execution_update` per tool call id, waiting for the flush.
-      const pendingToolUpdates = new Map<string, ToolExecutionUpdateWireEvent>();
+      // Latest `tool_execution_update` per tool call id, waiting for the flush (with its seq, so
+      // a resume replays it as it was delivered).
+      const pendingToolUpdates = new Map<string, { event: ToolExecutionUpdateWireEvent; seq?: number }>();
       let toolUpdateTimer: ReturnType<typeof setTimeout> | null = null;
       const toolOutputs = outputDeltas ? new ToolOutputEncoder() : null;
 
@@ -212,6 +298,7 @@ export function createAgentEventStream(
         if (heartbeat !== null) clearInterval(heartbeat);
         if (toolUpdateTimer !== null) clearTimeout(toolUpdateTimer);
         pendingToolUpdates.clear();
+        releaseLease();
         unsubscribe?.();
         unsubscribe = null;
         if (abortHandler) req.signal.removeEventListener("abort", abortHandler);
@@ -222,6 +309,9 @@ export function createAgentEventStream(
         }
       };
       cancelStream = cleanup;
+      // Fork: the stream holds a session-liveness lease while subscribed (the
+      // idle reaper must not tear down a wrapper a visible page is watching).
+      releaseLease = acquireSessionLivenessLease(sessionId).release;
       activeStreamClosers.add(cleanup);
 
       const backlogLimitBytes = resolveBacklogLimitBytes();
@@ -269,10 +359,14 @@ export function createAgentEventStream(
           return false;
         }
       };
-      // Everything the stream carries goes through here, as the `AgentWireEvent` the page parses.
-      const encode = (data: AgentWireEvent, options?: { droppable?: boolean }) => (
-        enqueueText(`data: ${JSON.stringify(data)}\n\n`, options)
-      );
+      // Everything the stream carries goes through here, as the `AgentWireEvent` the page
+      // parses. `seq` is the session's delivery sequence, written as the SSE `id:` line so a
+      // reconnecting page can resume: it reports the last id it applied, the stream replays
+      // what came after it. Frames the stream makes up (connected, heartbeats) carry none.
+      const encode = (data: AgentWireEvent, options?: { droppable?: boolean; seq?: number }) => {
+        const id = options?.seq === undefined ? "" : `id: ${options.seq}\n`;
+        return enqueueText(`${id}data: ${JSON.stringify(data)}\n\n`, options);
+      };
       // The events this stream writes itself. The session's own are relayed through
       // toClientAgentEvent() (`forwardEvent`).
       const write = (event: PiWebAgentEvent, options?: { droppable?: boolean }) => encode(event, options);
@@ -280,13 +374,13 @@ export function createAgentEventStream(
         toolUpdateTimer = null;
         const updates = [...pendingToolUpdates.values()];
         pendingToolUpdates.clear();
-        for (const update of updates) {
-          if (encode(toolOutputs?.encode(update) ?? update, { droppable: true })) toolOutputs?.note(update);
+        for (const { event, seq } of updates) {
+          if (encode(toolOutputs?.encode(event) ?? event, { droppable: true, seq })) toolOutputs?.note(event);
         }
       };
-      const sendClientEvent = (clientEvent: AgentWireEvent) => {
+      const sendClientEvent = (clientEvent: AgentWireEvent, seq?: number) => {
         if (clientEvent.type === "tool_execution_update") {
-          pendingToolUpdates.set(clientEvent.toolCallId, clientEvent);
+          pendingToolUpdates.set(clientEvent.toolCallId, { event: clientEvent, seq });
           toolUpdateTimer ??= setTimeout(flushToolUpdates, TOOL_UPDATE_COALESCE_MS);
           return;
         }
@@ -299,12 +393,20 @@ export function createAgentEventStream(
           pendingToolUpdates.clear();
         }
         toolOutputs?.settle(clientEvent);
-        encode(clientEvent, { droppable: isDroppableEvent(clientEvent) });
+        encode(clientEvent, { droppable: isDroppableEvent(clientEvent), seq });
       };
-      const forwardEvent = (event: ServerAgentEvent, snapshot: unknown) => {
+      const forwardEvent = (event: ServerAgentEvent, snapshot: unknown, seq?: number) => {
         if (isEventIncludedInSnapshot(event, snapshot)) return;
         const clientEvent = toClientAgentEvent(event);
-        if (clientEvent) sendClientEvent(clientEvent);
+        if (clientEvent) {
+          // Deep-clone message_start events to prevent the shared .content array
+          // (shallow-copied from the agent's live partialMessage) from being mutated
+          // by subsequent thinking_delta events before JSON.stringify serializes it.
+          const safeEvent = clientEvent.type === "message_start"
+            ? { ...clientEvent, message: structuredClone(clientEvent.message) }
+            : clientEvent;
+          sendClientEvent(safeEvent, seq);
+        }
       };
 
       const publishSession = async () => {
@@ -316,9 +418,9 @@ export function createAgentEventStream(
             return;
           }
 
-          const bufferedEvents: ServerAgentEvent[] = [];
+          const bufferedEvents: Array<{ event: ServerAgentEvent; seq?: number }> = [];
           let snapshotPublished = false;
-          const handleEvent = (event: ServerAgentEvent) => {
+          const handleEvent = (event: ServerAgentEvent, seq?: number) => {
             if (event.type === "session_ended") {
               encode(event);
               cleanup(true);
@@ -328,11 +430,22 @@ export function createAgentEventStream(
               cleanup(true);
               return;
             }
-            if (!snapshotPublished) {
-              bufferedEvents.push(event);
+            if (event.type === "session_backend_dead") {
+              // The handle behind this stream is gone (child crash, wrapper
+              // superseded, liveness probe on an old wrapper). Forward the frame,
+              // then end the response: the EventSource reconnects, the route
+              // re-resolves the session and binds the CURRENT handle. Without the
+              // close the page kept a healthy transport to a dead handle and
+              // missed every queue_update until a manual reload (2026-11-23).
+              encode(event);
+              cleanup(true);
               return;
             }
-            forwardEvent(event, snapshot);
+            if (!snapshotPublished) {
+              bufferedEvents.push({ event, seq });
+              return;
+            }
+            forwardEvent(event, snapshot, seq);
           };
 
           const stopListening = session.onEvent(handleEvent);
@@ -347,22 +460,74 @@ export function createAgentEventStream(
           }
           unsubscribe = stopListening;
 
-          const snapshot = session.streamingMessage;
+          // A reconnecting page resumes from the last event id it applied (the SSE `id:` line):
+          // replay what the session's bounded ring still holds after it. The replay is
+          // synchronous with the subscription, so no live event can interleave; replayed events
+          // take the same buffered path as live ones (snapshot-deduplicated, flushed after the
+          // connected frame). Without a cursor (a first open, a stale one the page dropped) the
+          // stream resumes live, as before.
+          const since = meta?.since;
+          if (typeof since === "number" && Number.isFinite(since) && session.replayEventsSince) {
+            session.replayEventsSince(since, handleEvent);
+          }
+
+          // Deep-clone the snapshot to decouple from the live streamingMessage
+          // whose .content array is shared with the agent's partialMessage and
+          // gets mutated in-place by subsequent thinking_delta events.
+          const rawSnapshot = session.streamingMessage;
+          const snapshot = (rawSnapshot !== undefined && rawSnapshot !== null)
+            ? withoutMessageSignatures(structuredClone(rawSnapshot))
+            : rawSnapshot;
+          // Canonical id echo: when the handle resolved from an alias/placeholder id (zcode:new-* etc.)
+          // has been rebound to the real composite id, tell the client via the connected frame —
+          // session_backend_ready is a one-shot event and streams that (re)connect after the rebind
+          // miss it forever, leaving the client pinned to the alias id (the sidebar would show two
+          // rows for the same session: the real one + the draft one). The wrapper carries sessionId,
+          // the extension handle carries id; echo only when obtainable and different from the requested id.
+          const asIded = session as { sessionId?: unknown; id?: unknown };
+          // Collapse stacked agent prefixes before echoing: a handle adopted under a
+          // composite spelling could carry "agent:agent:<uuid>" — the client would
+          // migrate its URL/rows to the doubled id and stack one more layer per open.
+          const rawCanonicalId = typeof asIded.sessionId === "string" && asIded.sessionId
+            ? asIded.sessionId
+            : typeof asIded.id === "string" && asIded.id ? asIded.id : undefined;
+          const canonicalId = rawCanonicalId ? canonicalCompositeId(rawCanonicalId) : undefined;
           write({
             type: "connected",
             sessionId,
+            ...(canonicalId && canonicalId !== sessionId ? { canonicalSessionId: canonicalId } : {}),
             isStreaming: session.isStreaming,
+            // Lets the frontend restore the "running" state immediately on reconnect/new page — isStreaming
+            // misses busy states such as mid-compaction (a manual compact aborts first, the run is no longer
+            // active), which would render as "shown as not running".
+            isRunning: session.isRunning?.() ?? session.isStreaming,
             // onEvent() has just replayed every request the session still holds,
             // so a reconnecting client can drop the ones closed while it was away.
-            pendingExtensionUiIds: bufferedEvents.flatMap((event) => (
+            pendingExtensionUiIds: bufferedEvents.flatMap(({ event }) => (
               event.type === "extension_ui_request" && typeof event.id === "string" ? [event.id] : []
             )),
           });
           info.connectedAt = Date.now();
           for (const event of session.extensionFrameEvents?.() ?? []) forwardEvent(event, snapshot);
-          for (const event of bufferedEvents) forwardEvent(event, snapshot);
+          // [Root-cause fix for duplicated first characters] Events in the buffer (arriving between
+          // listener installation and snapshot publication) are already fully reflected in the snapshot
+          // (a clone of the live partialMessage): pi applies deltas to partialMessage before emitting
+          // message_update. If the buffer were replayed first and the snapshot sent after, the frontend
+          // would stitch the replayed deltas, then get overwritten by the snapshot, then stitch the
+          // rAF-flushed batch deltas on top of the snapshot → duplicated content at the start of the
+          // stream ("duplicated first letter/word"), only corrected by the full overwrite at
+          // thinking_end/text_end. Therefore: with a snapshot present, only non-content events are
+          // replayed (state events like agent_start); content events (message_update/message_start)
+          // always defer to the snapshot; only when there is no snapshot (streamingMessage not yet
+          // established) is the buffer replayed to rebuild.
           if (snapshot !== undefined && snapshot !== null) {
-            forwardEvent({ type: "message_start", message: snapshot }, undefined);
+            for (const { event, seq } of bufferedEvents) {
+              if (event.type === "message_update" || event.type === "message_start") continue;
+              forwardEvent(event as ServerAgentEvent, rawSnapshot, seq);
+            }
+            encode({ type: "message_start", message: snapshot as AnnouncedMessage });
+          } else {
+            for (const { event, seq } of bufferedEvents) forwardEvent(event as ServerAgentEvent, rawSnapshot, seq);
           }
           snapshotPublished = true;
         } catch (error) {
@@ -386,6 +551,13 @@ export function createAgentEventStream(
       }
       req.signal.addEventListener("abort", abortHandler, { once: true });
 
+      // The heartbeat must be a perceivable data event, not a comment line: comment lines (":\n\n")
+      // don't trigger EventSource.onmessage, so the client can't use them to judge channel liveness
+      // and would fall back to high-frequency state polling. A data event lets the client reliably
+      // treat "silence past the threshold" as a dead channel. droppable (upstream): under backpressure
+      // the heartbeat is the first thing to drop — liveness resumes with the next real event.
+      // (Event type "heartbeat" per upstream; the fork's AgentEventConnection refreshes its
+      // activity stamp on it just the same.)
       heartbeat = setInterval(() => write({ type: "heartbeat" }, { droppable: true }), AGENT_EVENT_HEARTBEAT_MS);
 
       // Force the response headers through without claiming that the agent is

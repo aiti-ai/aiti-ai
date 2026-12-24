@@ -3,8 +3,8 @@
 // the viewer with these messages; a pick becomes the same `file:start-end`
 // mention the Source view's line selection inserts. Kept free of server
 // imports: the viewer bundles it.
-import { getRelativeFilePath, normalizeFilePathSlashes } from "./file-paths";
-import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
+import { getRelativeFilePath, normalizeFilePathSlashes } from "./file-paths.ts";
+import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox.ts";
 
 /** Viewer → frame: answer with `PICK_READY` when the page can pick. */
 export const PICK_HELLO = "pi-web/pick-hello";

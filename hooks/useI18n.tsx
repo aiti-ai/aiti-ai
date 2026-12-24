@@ -1,14 +1,18 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { isLocale, loadLocale, localeOptions, resolveBrowserLocale } from "@/lib/i18n/locales";
-import { enLocale } from "@/lib/i18n/messages/en";
-import { translateMessage } from "@/lib/i18n/format";
-import type { Locale, LocaleOption, LocalePlugin, Translate, TranslationParams } from "@/lib/i18n/types";
+import { isLocale, loadLocale, localeOptions, resolveBrowserLocale } from "@/lib/i18n/locales.ts";
+import { enLocale } from "@/lib/i18n/messages/en.ts";
+import { translateMessage } from "@/lib/i18n/format.ts";
+import type { Locale, LocaleOption, LocalePlugin, Translate, TranslationParams } from "@/lib/i18n/types.ts";
 
 const LOCALE_STORAGE_KEY = "pi-locale";
+const LOCALE_COOKIE_KEY = "pi-locale";
 /** How long `waitForLocale` holds the page back for its pack before it shows in English. */
 const LOCALE_WAIT_MS = 3_000;
+
+/** Initial locale the server can pass in (from cookie / Accept-Language probing). */
+const globalWithLocale = globalThis as typeof globalThis & { __PI_LOCALE__?: Locale };
 
 interface I18nContextValue {
   locale: Locale;
@@ -18,32 +22,44 @@ interface I18nContextValue {
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
+/** Exported for ExtSlots (sidebarProjects takeover): the extensions' host-shim lazy context resolves to this real context. */
+export { I18nContext };
 
 function readInitialLocale(): Locale {
   try {
     const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
     if (isLocale(stored)) return stored;
   } catch {
-    // 隐私模式或存储不可用时继续使用浏览器语言。
+    // Fall back to the browser language in private mode or when storage is unavailable.
   }
   return resolveBrowserLocale(window.navigator.languages.length ? window.navigator.languages : [window.navigator.language]);
 }
 
 /**
- * 提供 Pi Web 的界面语言状态和翻译能力。
+ * Provides the Pi Web UI locale state and translation capability.
  *
  * The page comes with English; another language's pack is fetched when it is the reader's. The
  * locale changes together with its messages, so no text is ever half translated.
- * @param props.children React 子节点
+ * @param props.children React children
+ * @param props.initialLocale Locale probed server-side (cookie / Accept-Language); the client
+ *   prefers the value the inline script stamped from localStorage.
  * @param props.waitForLocale Render nothing until the reader's language is there, instead of
  *   English first. For a page the server sends empty anyway.
- * @returns 包含语言上下文的 React 节点
+ * @returns A React node carrying the locale context
  */
-export function I18nProvider({ children, waitForLocale = false }: { children: React.ReactNode; waitForLocale?: boolean }) {
+export function I18nProvider({
+  children,
+  initialLocale = "en",
+  waitForLocale = false,
+}: {
+  children: React.ReactNode;
+  initialLocale?: Locale;
+  waitForLocale?: boolean;
+}) {
   const [pack, setPack] = useState<LocalePlugin>(enLocale);
   const [ready, setReady] = useState(!waitForLocale);
   // The language asked for last: a slower pack that arrives after another choice is dropped.
-  const wantedRef = useRef<Locale>("en");
+  const wantedRef = useRef<Locale>(initialLocale);
 
   const showLocale = useCallback(async (next: Locale) => {
     wantedRef.current = next;
@@ -57,47 +73,70 @@ export function I18nProvider({ children, waitForLocale = false }: { children: Re
     }
   }, []);
 
+  // After hydration: the inline script's probe (it already saw localStorage) is the client
+  // truth; sync <html lang> and localStorage, then fetch that language's pack. `waitForLocale`
+  // holds the page back at most LOCALE_WAIT_MS so a page never flashes English before it.
   useEffect(() => {
-    const initial = readInitialLocale();
-    document.documentElement.lang = "en";
-    if (initial === "en") {
+    const stamped = globalWithLocale.__PI_LOCALE__;
+    const next = isLocale(stamped) ? stamped : readInitialLocale();
+    document.documentElement.lang = next;
+    try {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+    } catch {
+      // A storage failure does not affect the in-page locale switch.
+    }
+    if (next === "en") {
       setReady(true);
       return;
     }
+    if (!waitForLocale) {
+      void showLocale(next);
+      return;
+    }
     const timer = setTimeout(() => setReady(true), LOCALE_WAIT_MS);
-    void showLocale(initial).then(() => {
+    void showLocale(next).then(() => {
       clearTimeout(timer);
       setReady(true);
     });
     return () => clearTimeout(timer);
-  }, [showLocale]);
+  }, [waitForLocale, showLocale]);
 
   const setLocale = useCallback((next: Locale) => {
+    if (!isLocale(next)) return;
     void showLocale(next);
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
-      // 存储失败不影响当前页面内的语言切换。
+      // A storage failure does not affect the in-page locale switch.
     }
+    // Sync the cookie so the next SSR directly lands on the right language.
+    try {
+      document.cookie = `${LOCALE_COOKIE_KEY}=${next};path=/;max-age=31536000;SameSite=Lax`;
+    } catch {
+      // A cookie write failure does not affect the current page.
+    }
+    // Broadcast to extension clients (ExtSlots listens → registered UI re-renders with t() switching to the new message table).
+    window.dispatchEvent(new CustomEvent("pi-web:locale-changed", { detail: { locale: next } }));
   }, [showLocale]);
 
+  const locale = pack.id as Locale;
   const value = useMemo<I18nContextValue>(() => {
-    const locale = pack.id as Locale;
-    const messages = { en: enLocale.messages, [locale]: pack.messages };
+    const messages: Record<string, Record<string, string>> = { en: enLocale.messages, [locale]: pack.messages };
     return {
       locale,
       setLocale,
-      t: (key: string, params?: TranslationParams) => translateMessage(locale, key, messages, params),
+      t: (key, params?: TranslationParams) => translateMessage(locale, key, messages, params),
       supportedLocales: localeOptions,
     };
-  }, [pack, setLocale]);
+  }, [locale, pack, setLocale]);
 
   return <I18nContext.Provider value={value}>{ready ? children : null}</I18nContext.Provider>;
 }
+
 /**
- * 获取当前组件树中的国际化能力。
- * @returns 当前 locale、翻译函数、语言切换函数和支持的语言列表
- * @throws 当组件不在 I18nProvider 内时抛出异常
+ * Access the i18n capability within the current component tree.
+ * @returns The current locale, the translate function, the locale switch function, and the supported locale list
+ * @throws When the component is not inside I18nProvider
  */
 export function useI18n(): I18nContextValue {
   const context = useContext(I18nContext);

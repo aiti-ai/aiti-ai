@@ -34,12 +34,18 @@ export interface StartupIssueSources {
 /** At most this many notices: a broken package can fail dozens of files at once. */
 export const STARTUP_ISSUE_LIMIT = 8;
 
+/** The loader may name the path with the other separator, and Windows paths differ in case. */
+function alreadyNames(message: string, path: string): boolean {
+  if (message.includes(path)) return true;
+  const normalize = (value: string) => {
+    const slashed = value.replace(/\\/g, "/");
+    return process.platform === "win32" ? slashed.toLowerCase() : slashed;
+  };
+  return normalize(message).includes(normalize(path));
+}
+
 function withPath(message: string, path: string | undefined): string {
-  // pi names the file with forward slashes inside its own message, while `path` is
-  // the platform's: compare them with one separator, so a message that already
-  // names the file is not given a second, different-looking one on Windows.
-  const slashed = (value: string) => value.replace(/\\/g, "/");
-  return path && !slashed(message).includes(slashed(path)) ? `${path}: ${message}` : message;
+  return path && !alreadyNames(message, path) ? `${path}: ${message}` : message;
 }
 
 /** Every issue, for the server log; `limitStartupNotices()` picks what the page is told. */

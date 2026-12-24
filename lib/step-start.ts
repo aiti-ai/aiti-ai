@@ -1,5 +1,5 @@
-import type { AssistantMessage, ToolResultMessage } from "./types";
-import { recordedMs } from "./turn-duration";
+import type { AssistantMessage, ToolResultMessage } from "./types.ts";
+import { recordedMs } from "./turn-duration.ts";
 
 /**
  * When each of a message's tool calls started (#2134), from what the session file keeps: a

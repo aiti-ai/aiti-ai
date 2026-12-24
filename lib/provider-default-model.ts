@@ -1,6 +1,6 @@
 import { getAgentDir, SettingsManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { writeDefaultPreferences } from "./default-preferences";
-import { withDeferredProviderModels } from "./deferred-provider-models";
+import { writeDefaultPreferences } from "./default-preferences.ts";
+import { withDeferredProviderModels } from "./deferred-provider-models.ts";
 
 /**
  * pi's `defaultModelPerProvider` (`core/model-resolver.js`), the model its `/login` selects

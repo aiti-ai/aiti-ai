@@ -1,0 +1,58 @@
+{
+  "name": "@aiti-ai/aiti-sheet-univer",
+  "version": "0.1.21",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "In-browser preview + editing for .xlsx/.xlsm (exceljs data layer + Univer view layer); read-only preview and one-click convert to .xlsx for .xls/.ods",
+  "displayNameI18n": {
+    "en": "Excel Editor"
+  },
+  "descriptionI18n": {
+    "zh-CN": ".xlsx/.xlsm \u5728\u7ebf\u9884\u89c8+\u7f16\u8f91\uff08exceljs \u6570\u636e\u9762 + Univer \u89c6\u56fe\u9762\uff09\uff1b.xls/.ods \u53ea\u8bfb\u9884\u89c8\u4e0e\u4e00\u952e\u8f6c .xlsx"
+  },
+  "main": "index.ts",
+  "scripts": {
+    "build": "vite build --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && node tools/patch-univer-ui.mjs && vite build --config vite.config.ts"
+  },
+  "keywords": [],
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "@e965/xlsx": "^0.20.3",
+    "@univerjs/preset-sheets-core": "^0.25.1",
+    "exceljs": "^4.4.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "rxjs": "^7.8.1",
+    "@aiti-ai/ext-shared": "^0.1.22"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3",
+    "@univerjs/core": "0.25.1",
+    "@univerjs/preset-sheets-core": "0.25.1",
+    "@univerjs/themes": "0.25.1"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-sheet-univer",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "6316027af2068e83",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-sheet-univer"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

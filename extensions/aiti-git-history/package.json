@@ -1,0 +1,47 @@
+{
+  "name": "@aiti-ai/aiti-git-history",
+  "version": "0.1.5",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-git-history",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "description": "Git history browser \u2014 commit list with filters (message/author/path/pickaxe), file history with rename following, per-viewport blame, two-ref compare, reflog with safe exits; reads through the shared aiti-git-ops engine",
+  "displayNameI18n": {
+    "en": "Git History"
+  },
+  "descriptionI18n": {
+    "zh-CN": "Git \u5386\u53f2\u6d4f\u89c8\u5668\u2014\u2014\u63d0\u4ea4\u5217\u8868\uff08\u6d88\u606f/\u4f5c\u8005/\u8def\u5f84/pickaxe \u8fc7\u6ee4\uff09\u3001\u6587\u4ef6\u5386\u53f2\uff08--follow \u91cd\u547d\u540d\u8ddf\u968f\uff09\u3001\u89c6\u53e3\u5206\u6bb5 blame\u3001\u4e24\u7248\u672c\u5bf9\u6bd4\u3001reflog \u5b89\u5168\u51fa\u53e3\uff1b\u6570\u636e\u5168\u90e8\u8d70 aiti-git-ops \u5171\u4eab\u5f15\u64ce"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.32"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-git-history"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "df461117d1e4163f"
+}

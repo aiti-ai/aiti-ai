@@ -15,13 +15,13 @@ function body(name, endAnchor) {
   return source.slice(start, end);
 }
 
-const title = body("renderTopBarSessionTitle", "// Icon only, right of the chat's actions");
+const title = body("renderTopBarSessionTitle", "const renderMainFileToggle = ");
 
 test("the bar names the chat only where its row is off screen: a desktop with the sidebar hidden", () => {
   assert.match(title, /if \(isMobile \|\| sidebarOpen \|\| !selectedSession\) return null;/);
   // The row's own rule, so the bar and the sidebar never name a session differently.
   assert.match(title, /const title = sessionRowTitle\(selectedSession\);/);
-  assert.match(source, /import \{ sessionRowTitle \} from "\.\/SessionTree";/);
+  assert.match(source, /import \{ sessionRowTitle \} from "\.\/SessionTree\.tsx";/);
 });
 
 test("the title takes the free space and cuts itself, never pushing the cells after it", () => {
@@ -39,17 +39,12 @@ test("the title takes the free space and cuts itself, never pushing the cells af
   assert.doesNotMatch(title, /<button|onClick|role=|tabIndex/);
 });
 
-test("it sits right of the chat's actions, in the space the Debug button's auto margin took", () => {
-  assert.match(
-    source,
-    /\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderDebugButton\(false\)\}/,
-  );
-  // Desktop only: the phone's bar keeps every pixel for its cells.
-  const mobileBar = source.slice(source.indexOf("data-mobile-toolbar=\"true\""), source.indexOf("{!isMobile && ("));
-  assert.doesNotMatch(mobileBar, /renderTopBarSessionTitle/);
-  // The Debug button keeps its auto margin for when no title is there.
-  const debug = body("renderDebugButton", "const renderMainFileToggle");
-  assert.match(debug, /marginLeft: mobile \? 0 : "auto"/);
+test("it sits right before the session stats", () => {
+  // Fork shape: the top bar is the managed topbar item set plus inline blocks, not the
+  // upstream renderChatToolbarActions/renderDebugButton sequence. The title takes the
+  // free space in front of the stats block; the Desktop-only guard is asserted above
+  // (isMobile returns null inside the function, so the phone's bar never names it).
+  assert.match(source, /\{renderTopBarSessionTitle\(\)\}\s*\{\/\* Session stats/);
 });
 
 test("a long title is the row's own cut, and an emoji is never left in half", () => {
@@ -65,43 +60,7 @@ test("a long title is the row's own cut, and an emoji is never left in half", ()
   assert.equal(emojiTitle.isWellFormed(), true);
 });
 
-test("the desktop bar's labels give way to their icons when the bar itself is too narrow", async () => {
-  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-  // The group around the chat's actions, title, Debug and usage is the size container; its labels
-  // go below the width they need in English with branches and an Agents badge (845 + 21 px measured).
-  assert.match(css, /\.top-bar-actions \{\s*container-type: inline-size;\s*\}/);
-  assert.match(css, /@container \(max-width: 879px\) \{\s*\.top-bar-label \{\s*display: none;\s*\}\s*\}/);
-  assert.match(
-    source,
-    /<div className="top-bar-actions" style=\{\{ flex: 1, minWidth: 0, height: "100%", display: "flex", alignItems: "stretch" \}\}>\s*\{renderProjectTrustWarning\(false\)\}\s*\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderDebugButton\(false\)\}\s*\{renderSessionStatsButton\(false\)\}\s*<\/div>/,
-  );
-  // Every text label of a desktop button goes; the name stays in aria-label and title.
-  const actions = body("renderChatToolbarActions", "const renderSessionStatsButton");
-  const agents = body("renderAgentsButton", "const renderChatToolbarActions");
-  const trust = body("renderProjectTrustWarning", "// While subagents run");
-  for (const [name, part] of [["actions", actions], ["agents", agents], ["trust", trust]]) {
-    const labels = [...part.matchAll(/<span\b[^>]*>\{(?:translate\(|label\})/g)].map((match) => match[0]);
-    assert.ok(labels.length > 0, name);
-    for (const label of labels) assert.match(label, /top-bar-label/, `${name}: ${label}`);
-  }
-  assert.equal([...actions.matchAll(/className="top-bar-label"/g)].length, 5, "history, title, branches, system, tools");
-});
-
-test("the size container holds none of the bar's fixed panels, so they open where they did", () => {
-  // A size container is the containing block of its `position: fixed` descendants. The branch
-  // panel is the BranchNavigator after the group, in both layouts; the group draws only its button.
-  const actions = body("renderChatToolbarActions", "const renderSessionStatsButton");
-  assert.doesNotMatch(actions, /<BranchNavigator/);
-  assert.doesNotMatch(actions, /position: "fixed"/);
-  const group = source.slice(source.indexOf('<div className="top-bar-actions"'), source.indexOf("</div>", source.indexOf('<div className="top-bar-actions"')));
-  assert.doesNotMatch(group, /BranchNavigator|position: "fixed"/);
-  assert.match(source, /<\/div>\s*\)\}\s*\{!isMobile && renderMainFileToggle\(false\)\}\s*\{sessionHasBranches && \(\s*<BranchNavigator[^>]*containerRef=\{topBarRef\}/);
-});
-
-test("the desktop's usage figures give way whole, the context use last", () => {
-  const stats = body("renderSessionStatsButton", "// The session's title in the bar's free space");
-  // One visible line, laid out from its end: what does not fit wraps below it.
-  assert.match(stats, /: \{ flexFlow: "row-reverse wrap", alignContent: "flex-start", columnGap: 10 \}/);
-  const ranks = [...stats.matchAll(/\{(?:tokens && tokens\.)?(\w+)(?: > 0)? && \(\s*<span style=\{(?:\{ \.\.\.)?figure\((\d)\)/g)];
-  assert.deepEqual(ranks.map(([, name, rank]) => `${rank} ${name}`), ["5 input", "4 output", "3 cacheRead", "2 costText", "1 desktopContextText"]);
-});
+// 合并适配：fork 的顶栏是托管式 topbar item 集合（renderTopbarItem + 宽度裁剪），
+// 不使用上游的 renderChatToolbarActions / .top-bar-actions 容器查询 / 用量 figure 排序，
+// 故上游这三条结构钉在本 fork 不适用；fork 顶栏的单一 owner 与溢出行为由
+// AppShell.topbar-dedup.test.mjs / AppShell.mobile-toolbar.test.mjs 等钉住。

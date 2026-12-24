@@ -7,17 +7,18 @@ import type {
   ToolExecutionEndWireEvent,
   ToolExecutionStartWireEvent,
   ToolExecutionUpdateWireEvent,
-} from "./agent-events";
-import type { AgentSessionLike } from "./pi-types";
-import type { ToolResultMessage } from "./types";
-import { withoutContentSignatures, withoutMessageSignatures } from "./message-signatures";
-import { isRecord } from "./is-record";
-import { withoutRepeatedDetails, withoutRepeatedToolDetails } from "./tool-result-display";
+} from "./agent-events.ts";
+import type { AgentSessionLike } from "./pi-types.ts";
+import type { AgentMessage, ToolResultMessage } from "./types.ts";
+import { withoutContentSignatures, withoutMessageSignatures } from "./message-signatures.ts";
+import { isRecord } from "./is-record.ts";
+import { withoutRepeatedDetails, withoutRepeatedToolDetails } from "./tool-result-display.ts";
 
-export type { ClientAssistantMessageEvent, ClientMessageUpdateEvent } from "./agent-events";
+export type { ClientAssistantMessageEvent, ClientMessageUpdateEvent } from "./agent-events.ts";
 
 /** An event on either side of the stream: the predicates below serve the server and the page. */
-type AnyAgentEvent = ServerAgentEvent | AgentWireEvent;
+export type AnyAgentEvent = ServerAgentEvent | AgentWireEvent;
+export type { ServerAgentEvent };
 
 type SdkEvent<T extends AgentSessionEvent["type"]> = Extract<AgentSessionEvent, { type: T }>;
 type SdkToolExecutionEvent = Extract<ServerAgentEvent, { type: "tool_execution_start" | "tool_execution_update" | "tool_execution_end" }>;
@@ -29,6 +30,15 @@ type SdkAssistantMessageEvent = SdkEvent<"message_update">["assistantMessageEven
  * (a half-open connection, a proxy that dropped it), and `AgentEventConnection` reconnects.
  */
 export const AGENT_EVENT_HEARTBEAT_MS = 30_000;
+
+/**
+ * How old a missed event may be and still be replayed to a reconnecting stream. A page resumes
+ * from the last event id it applied; the age limit is the guard that an old one-shot command
+ * (an extension's setEditorText, a paste) is never re-applied minutes later over what the
+ * person has typed since. Both ends enforce it: the page sends its cursor only while it is
+ * fresh, the stream replays only buffered events inside the window.
+ */
+export const AGENT_EVENT_REPLAY_MAX_AGE_MS = 30_000;
 
 const OMITTED_EVENT_TYPES: ReadonlySet<string> = new Set<OmittedSdkEventType>([
   "turn_start",
@@ -222,7 +232,9 @@ export function toClientAgentEvent(event: ServerAgentEvent): AgentWireEvent | nu
     // out twice.
     const body: unknown = event.message;
     if (event.type === "message_start" && isRecord(body) && body.role !== "assistant") {
-      return { type: "message_start", message: { role: wireMessageEvent(event).message.role } };
+      // Upstream wire roles (branchSummary/compactionSummary/system) are wider than the
+      // fork's display AgentMessage roles; the client only reads the role off this frame.
+      return { type: "message_start", message: { role: wireMessageEvent(event).message.role as AgentMessage["role"] } };
     }
     const message = withoutRepeatedToolDetails(withoutMessageSignatures(event.message));
     return wireMessageEvent(message === event.message ? event : { ...event, message });

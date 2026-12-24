@@ -1,0 +1,50 @@
+{
+  "name": "@aiti-ai/aiti-agent-manager",
+  "version": "0.2.21",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Unified aggregation of external agent login states + login action proxying + multi-account profiles (backup/alias/one-click switch) + account quota display \u2014 implements no login protocol at all",
+  "displayNameI18n": {
+    "en": "Agent Manager"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u7edf\u4e00\u805a\u5408\u5916\u90e8 agent \u767b\u5f55\u6001 + \u767b\u5f55\u64cd\u4f5c\u4ee3\u7406 + \u591a\u8d26\u53f7\u6863\uff08\u5907\u4efd/\u522b\u540d/\u4e00\u952e\u5207\u6362\uff09+ \u8d26\u53f7\u989d\u5ea6\u663e\u793a\u2014\u2014\u4e0d\u5b9e\u73b0\u4efb\u4f55\u767b\u5f55\u534f\u8bae"
+  },
+  "soul": "\u516d\u5bb6 agent \u767b\u5f55\u6001\uff0c\u4e00\u5c4f\u770b\u5c3d\uff1b\u591a\u8d26\u53f7\u7a7f\u6362\uff0c\u4e00\u952e\u5207\u6362\u3002",
+  "soulI18n": {
+    "en": "Six agents' login states on one screen; multi-account rotation, one-click switch."
+  },
+  "scripts": {
+    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of fs.readdirSync('client/src'))if(f.endsWith('.mjs'))fs.copyFileSync('client/src/'+f,'dist/'+f)\""
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "agent-accounts.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-agent-manager",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "license": "MIT",
+  "contentHash": "e420d86a65b7e3e0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-agent-manager"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

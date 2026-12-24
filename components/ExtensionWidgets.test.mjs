@@ -14,6 +14,7 @@ const {
   formatExtensionWidgetContent,
   getNextExpandedWidgetKey,
   getUpdatedExtensionWidgetKeys,
+  selectPulseWidgetKeys,
   snapshotExtensionWidgetContents,
 } = await jiti.import("./ExtensionWidgets.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
@@ -33,7 +34,11 @@ test("renders short extension widgets without a truncation marker", () => {
     widgets: [{ key: "short", lines: ["first", "second"], placement: "aboveEditor" }],
   });
 
-  assert.match(html, /first\nsecond/);
+  // Widget bodies are drawn by the terminal renderer (TerminalFrame), so the text is
+  // written to the DOM in the browser, not in the server markup: assert the frame is
+  // mounted and that the content handed to it is verbatim.
+  assert.match(html, /extension-terminal-frame/);
+  assert.equal(formatExtensionWidgetContent(["first", "second"]), "first\nsecond");
   assert.doesNotMatch(html, /widget truncated/);
   assert.match(html, /aria-expanded="true"/);
   assert.match(html, /data-direction="up"/);
@@ -91,7 +96,7 @@ test("keeps compact widgets expanded by default", () => {
   });
 
   assert.match(html, /aria-expanded="true"/);
-  assert.match(html, /<pre/);
+  assert.match(html, /extension-terminal-frame/);
 });
 
 test("expands at most one compact widget", () => {
@@ -135,6 +140,22 @@ test("compares widget lines without delimiter collisions", () => {
   const next = new Map([["status", ["one\ntwo"]]]);
 
   assert.deepEqual(getUpdatedExtensionWidgetKeys(previous, next), ["status"]);
+});
+
+test("throttles update pulses per widget with a minimum interval", () => {
+  const lastPulseAt = new Map([["busy", 10_000]]);
+
+  // Within the window: no repeated pulse; first-time/unrecorded widgets still pulse.
+  assert.deepEqual(
+    selectPulseWidgetKeys(["busy", "fresh"], lastPulseAt, 12_000, 5_000),
+    ["fresh"],
+  );
+  // Minimum interval reached: the widget may pulse again.
+  assert.deepEqual(
+    selectPulseWidgetKeys(["busy"], lastPulseAt, 15_000, 5_000),
+    ["busy"],
+  );
+  assert.deepEqual(selectPulseWidgetKeys([], lastPulseAt, 20_000, 5_000), []);
 });
 
 test("keeps one-line widgets compact but expandable", () => {

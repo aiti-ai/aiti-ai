@@ -1,0 +1,58 @@
+{
+  "name": "@aiti-ai/aiti-extman",
+  "version": "0.1.33",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Extension manager \u2014 search / enable-disable / install / online registry",
+  "displayNameI18n": {
+    "en": "Extension Manager"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u6269\u5c55\u7ba1\u7406\u5668 \u2014\u2014 \u641c\u7d22/\u542f\u505c/\u5b89\u88c5/\u5728\u7ebf\u6ce8\u518c\u8868"
+  },
+  "homepage": "https://aiti.pw/extensions/aiti-extman.html",
+  "dependencies": {
+    "pinyin-pro": "^3.29.5",
+    "yauzl": "^3.4.0",
+    "@aiti-ai/ext-shared": "^0.1.55"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u7ba1\u6269\u5c55\u7684\uff0c\u4e5f\u8be5\u662f\u4e2a\u6269\u5c55\u3002",
+  "soulI18n": {
+    "en": "The one managing extensions should be an extension itself."
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-extman",
+        "entry": "./index.ts"
+      }
+    ],
+    "cli": [
+      {
+        "name": "ext",
+        "entry": "./cli.ts",
+        "description": "Manage pi-web extensions (install/list/update/enable/...) and pi plugin declarations"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "2bfdb37c4a1a149c",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-extman"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}
