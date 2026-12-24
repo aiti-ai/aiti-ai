@@ -965,7 +965,9 @@ export function ChatMinimap({
             </button>
           )}
           {allNodes.map((node) => {
-            const isLocated = nearestNodeIndex === node.index;
+            // The reading turn is located while the pointer rests below the rail's last node
+            // (nearestNodeIndex null), as on the shared list (upstream #2244).
+            const isLocated = (nearestNodeIndex ?? activeIndex) === node.index;
             return (
               <div
                 key={node.index}
@@ -974,6 +976,7 @@ export function ChatMinimap({
                   else previewItemRefs.current.delete(node.index);
                 }}
                 className={styles.turn}
+                data-turn-index={node.index}
                 data-minimap-preview-index={node.index}
                 data-located={isLocated ? "true" : undefined}
               >

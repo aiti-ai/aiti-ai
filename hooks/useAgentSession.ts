@@ -1256,8 +1256,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   historyCursorRef.current = historyCursor;
   hasEarlierMessagesRef.current = hasEarlierMessages;
   earlierTurnCountRef.current = earlierTurnCount;
-  const isReadingHistoryRef = useRef(isReadingHistory);
-  isReadingHistoryRef.current = isReadingHistory;
+  // The fork's own scroll state answers when no consumer passes a callback
+  // (ChatWindow relies on its built-in useAgentSession scroll): not at the tail
+  // means the reader is up in the history, so a run-end read keeps what is loaded above.
+  const isReadingHistoryRef = useRef<() => boolean>(() => !isNearBottomRef.current);
+  isReadingHistoryRef.current = isReadingHistory ?? (() => !isNearBottomRef.current);
   isCompactingRef.current = isCompacting;
   extensionUiCountRef.current = openExtensionUiCount;
 

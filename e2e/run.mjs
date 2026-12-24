@@ -371,8 +371,8 @@ try {
       // harness hides the thing the check is about.
       const hideDock = [
         '[aria-label="扩展"]',
-        '[data-ext-float="1"]:not([data-ext-float-key="chat:extension-panel"])',
-        '[class*="ext-float"]:not([data-ext-float-key="chat:extension-panel"])',
+        '[data-ext-float="1"]:not([data-ext-float-key="chat:extension-panel"]):not([data-ext-float-key^="host:"])',
+        '[class*="ext-float"]:not([data-ext-float-key="chat:extension-panel"]):not([data-ext-float-key^="host:"])',
         '[class*="dock-stack"]',
       ].join(",") + " { display: none !important; }";
       // fork 的移动端侧栏抽屉常开（sidebar-open）盖住上游要点的 composer/Send——仅窄视口隐藏
@@ -836,7 +836,10 @@ try {
       await page.getByText(text, { exact: false }).waitFor();
     }
     assert.equal(thinkingRequests.length, 3);
-    const processText = await page.locator("[data-process-details]").filter({ has: processDetails }).innerText();
+    // [fork] Each rendered message row uses content-visibility:auto (a fork perf optimization):
+    // innerText omits rows scrolled out of view inside a tall expanded process group, which
+    // made the ordering check see only the last rows. Read textContent (all rendered rows).
+    const processText = await page.locator("[data-process-details]").filter({ has: processDetails }).evaluate((el) => el.textContent ?? "");
     assert.ok(processText.indexOf("E2E intermediate reasoning") < processText.indexOf("echo E2E tool output"));
     assert.ok(processText.indexOf("echo E2E tool output") < processText.indexOf("E2E follow-up reasoning"));
     assert.ok(processText.indexOf("E2E follow-up reasoning") < processText.indexOf("E2E process note"));
