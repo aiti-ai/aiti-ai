@@ -1,23 +1,19 @@
 #!/usr/bin/env node
 /**
- * Deploy aiti-codehub to the pi-web dev extension root and reload the dev instance.
- * Production deployment requires explicit operator consent (--prod) and is never automated.
+ * Deploy aiti-codehub to the pi-web extension trees (default: dev + prod both,
+ * same contract as every other extension).
  *
- * Usage: node tools/deploy.mjs [--no-reload] [--prod]
+ * Usage: node tools/deploy.mjs [--dev|--prod] [--no-reload]
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+import { deployTrees } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const name = "aiti-codehub";
-const PROD = process.argv.includes("--prod");
-const targets = [
-  { name: "dev", dir: resolve(devExtensionsRepo(), name) },
-  ...(PROD ? [{ name: "prod", dir: resolve(prodExtensionsRepo(), name) }] : []),
-];
+const targets = deployTrees(name); // default: both trees; --dev / --prod select one
 
 console.log("[deploy] build client…");
 execFileSync(process.execPath, [resolve(root, "tools/build-client.mjs")], { cwd: root, stdio: "inherit" });
@@ -43,16 +39,14 @@ for (const t of targets) {
   console.log(`[deploy] ${t.name} → ${t.dir}`);
 }
 
+// Hot reload the deployed instances (basePath env per machine); a stopped
+// instance only prints a hint and never fails the deploy.
 if (!process.argv.includes("--no-reload")) {
-  const port = process.env.AITI_DEV_PORT || "30142";
-  const bp = String(process.env.AITI_DEV_BASE_PATH || "dev").replace(/^\/+|\/+$/g, "");
-  const url = `http://127.0.0.1:${port}/${bp ? bp + "/" : ""}api/extensions/reload`;
   try {
-    const r = await fetch(url, { method: "POST" });
-    console.log("[deploy] reload dev → HTTP " + r.status + (r.ok ? " ✓" : " ⚠"));
+    const { reloadInstances } = await import("@aiti-ai/ext-shared/reload-instances");
+    await reloadInstances();
   } catch (e) {
-    const msg = e && e.cause ? String(e.cause.code || e.cause.message || e.cause) : String((e && e.message) || e);
-    console.log("[deploy] reload dev unreachable (" + msg + ") — POST " + url);
+    console.log("[deploy] automatic reload skipped (" + String((e && e.message) || e) + ") — POST /api/extensions/reload manually");
   }
 }
 console.log("[deploy] done.");
