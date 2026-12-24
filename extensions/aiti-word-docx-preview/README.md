@@ -29,4 +29,4 @@ Requires `aiti-editor` (the multi-editor arbitration host).
 
 ## License
 
-MIT (this extension). The vendored docx-preview is Apache-2.0 and JSZip is MIT/GPLv3 dual-licensed.
+MIT (this extension). The vendored docx-preview is Apache-2.0; JSZip is used under the MIT license option (see `NOTICE` and `vendor/jszip.LICENSE`).

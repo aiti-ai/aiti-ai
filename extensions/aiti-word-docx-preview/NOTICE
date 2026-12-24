@@ -1,0 +1,10 @@
+Third-party notices for aiti-word-docx-preview
+==============================================
+
+- docx-preview (vendor/docx-preview.min.js)
+  License: Apache-2.0
+  See: vendor/docx-preview.LICENSE
+
+- JSZip (vendor/jszip.min.js)
+  Used under the MIT license option.
+  See: vendor/jszip.LICENSE (MIT text)

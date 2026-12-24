@@ -49,6 +49,7 @@ for (const dest of targets) {
   copyFileSync(resolve(root, "index.ts"), resolve(dest, "index.ts"));
   copyFileSync(resolve(root, "package.json"), resolve(dest, "package.json"));
   copyFileSync(resolve(root, "icon.svg"), resolve(dest, "icon.svg"));
+  if (existsSync(resolve(root, "NOTICE"))) copyFileSync(resolve(root, "NOTICE"), resolve(dest, "NOTICE"));
   // client 目录全量拷贝（entry 产物；跳过 src 源码目录）
   {
     const srcDir = resolve(root, "dist");

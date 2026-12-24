@@ -3,7 +3,7 @@
  * aiti-ui-env · VNC bridge —— 把「经站点代理连接内部 VNC」固化到协议层。
  *
  * 监听 127.0.0.1:6080（仅回环）：
- *   GET          → noVNC 静态文件（vnc.html / core/*.js 等）
+ *   GET          → noVNC core static files (vnc.html / core/*.js / vendor/pako/*)
  *   WS upgrade   → 握手前校验 Cookie `ui_env_vnc`（HMAC 签名 + 30min TTL，与 middleware 同算法同
  *                    secret 双层认证）→ 通过才连内部 127.0.0.1:<rfb> VNC server 透传 RFB binary；
  *                    无/错 cookie → 主动 403（middleware 对 upgrade 的 Response 不可靠，认证以桥为准）。

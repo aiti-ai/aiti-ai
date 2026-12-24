@@ -1448,7 +1448,7 @@ export default {
         const token = inst?.token || "";
         // 统一前缀：查看页与 WS 都在 <token>/ 实例前缀下（页内相对资源自动同前缀，路由零歧义）
         const wsPath = "aiti-ui-env/vnc/" + token + "/ws";
-        const path = "/aiti-ui-env/vnc/" + token + "/vnc.html?autoconnect=true&resize=scale&path=" + encodeURIComponent(wsPath); // url-path-ok: noVNC websocket path, token-scoped, not a filesystem path
+        const path = "/aiti-ui-env/vnc/" + token + "/view.html?autoconnect=true&resize=scale&path=" + encodeURIComponent(wsPath); // url-path-ok: noVNC websocket path, token-scoped, not a filesystem path
         return new Response(JSON.stringify({ ok: true, path, token, ttlS: Math.round(env.VNC_SESSION_TTL_MS / 1000) }), { status: 200, headers });
       }
 
@@ -1603,9 +1603,9 @@ export default {
         }
         return null;
       };
-      // 页面：VNC=<token>/vnc.html（原生 noVNC）与 <token>/view.html（旋转/缩放外壳）；RDP=<token>/index.html
-      // —— 一切都在 <token>/ 实例前缀下，会话 cookie 校验
-      const barePage = isVnc ? "vnc.html" : "index.html";
+      // Pages: VNC = <token>/view.html (rotation/zoom shell; vnc.html is a compatible alias);
+      // RDP = <token>/index.html. Everything sits under the <token>/ instance prefix and uses the session cookie.
+      const barePage = isVnc ? "" : "index.html";
       // 公共查看器资产：<token>/common/<path> → configDir/view-common（快捷键条/虚拟键盘/系统键盘等，VNC/RDP 双端共用一份）
       const commonMatch = /^[^/]+\/common\/([a-z0-9._\-/]+)$/.exec(rest);
       if (commonMatch) {
@@ -1626,22 +1626,21 @@ export default {
           return { handled: true, response: new Response("aiti-ui-env: 无此公共资产: " + rel, { status: 404 }) };
         }
       }
-      if (isVnc && /^[^/]+\/view\.html$/.test(rest)) {
+      if (isVnc && /^[^/]+\/(?:view\.html|vnc\.html)$/.test(rest)) {
         // 自定义查看外壳：同样要会话 cookie；页面本体由本扩展直接 serve（不经实例 bridge）
         if (!m.validVncSession(cookieSess())) {
           return { handled: true, response: new Response("aiti-ui-env: 无 VNC 会话。请从 pi-web 🖥️ 面板打开（30 分钟会话 cookie）", { status: 403 }) };
         }
         return { handled: true, response: new Response(VNC_VIEW_HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } }) };
       }
-      if (new RegExp(`^[^/]+/${barePage}$`).test(rest)) {
-        const sessOk = isVnc ? m.validVncSession(cookieSess()) : m.validRdpSession(cookieSess());
-        if (!sessOk) {
-          return { handled: true, response: new Response(`aiti-ui-env: 无 ${isVnc ? "VNC" : "RDP"} 会话。请从 pi-web 🖥️ 面板打开（30 分钟会话 cookie）`, { status: 403 }) };
+      if (barePage && new RegExp(`^[^/]+/${barePage}$`).test(rest)) {
+        if (!m.validRdpSession(cookieSess())) {
+          return { handled: true, response: new Response("aiti-ui-env: 无 RDP 会话。请从 pi-web 🖥️ 面板打开（30 分钟会话 cookie）", { status: 403 }) };
         }
       }
       // WS 认证在 bridge（握手前主动 403）；静态资产直放
 
-      // ── 统一路由：首段 = 实例真随机 token（<token>/ws、<token>/vnc.html、<token>/app/ui.js …），剩余原样转发该实例 bridge ──
+      // ── Unified routing: first segment = the instance's random token (<token>/ws, <token>/core/rfb.js, ...); forward the rest to that instance's bridge ──
       const firstSeg = rest.split("/")[0];
       const inst = isVnc ? m.vncInstanceByToken(firstSeg) : m.rdpInstanceByToken(firstSeg);
       if (!inst) return { handled: true, response: new Response("aiti-ui-env: 无此实例（先 POST /vnc|/rdp {action:start} 或 sys-open）", { status: 404 }) };
@@ -1874,7 +1873,7 @@ export default {
                 passwordSet: !!m.vncPassword(),
                 // url-path-ok-next — noVNC websocket path, token-scoped, not a filesystem path
                 viewPath: token ? "/aiti-ui-env/vnc/" + token + "/view.html?autoconnect=true&resize=scale&path=aiti-ui-env%2Fvnc%2F" + token + "%2Fws" : "",
-                note: "viewPath 无目标地址：页面/WS/静态资源全在 <token>/ 实例前缀下（首段即实例 token，无旧路径兼容）。view.html = 查看外壳（工具条旋转 0/90/180/270 + 放大缩小 + 触屏双指捏合缩放/平移，直连 noVNC RFB 无 iframe；<token>/vnc.html 原生页直访亦可）。URL 路径段是实例真随机 token（代表该实例/端口，定期轮换；旧 token 宽限期内仍可开）。打开：① 先在本机浏览器开 pi-web 🖥️ 面板点「打开」建立 30min HttpOnly cookie ② 访问 <站点根><viewPath>（带 basePath 的实例别忘了前缀，如 /dev…）。无实例时 viewPath 为空，先 action:start。",
+                note: "viewPath 无目标地址：页面/WS/静态资源全在 <token>/ 实例前缀下（首段即实例 token，无旧路径兼容）。view.html = 查看外壳（工具条旋转 0/90/180/270 + 放大缩小 + 触屏双指捏合缩放/平移，直连 noVNC RFB 无 iframe；vnc.html 为兼容别名）。URL 路径段是实例真随机 token（代表该实例/端口，定期轮换；旧 token 宽限期内仍可开）。打开：① 先在本机浏览器开 pi-web 🖥️ 面板点「打开」建立 30min HttpOnly cookie ② 访问 <站点根><viewPath>（带 basePath 的实例别忘了前缀，如 /dev…）。无实例时 viewPath 为空，先 action:start。",
               }, null, 2) }] };
             },
           },

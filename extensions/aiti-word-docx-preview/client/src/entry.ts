@@ -41,7 +41,7 @@ function register(ctx: Record<string, any>): void {
           "只读：编辑诉求由「打开方式」路由到 SuperDoc / OnlyOffice 扩展",
           "复杂排版（文本框 / 艺术字 / SmartArt / 批注）还原有限",
         ],
-        vendor: "docx-preview 0.4 (Apache-2.0) + JSZip 3.10 (MIT/GPLv3 双许可)",
+        vendor: "docx-preview 0.4 (Apache-2.0) + JSZip 3.10 (MIT)",
       },
       render: (host: any, c: any) => renderDocxPreviewView(host, c),
     }));

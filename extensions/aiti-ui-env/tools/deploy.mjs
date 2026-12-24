@@ -65,19 +65,20 @@ for (const [srcName, dstName] of [
   }
 }
 
-// noVNC 静态（扩展内置 vendor 副本，离线零依赖）→ dataDir/cache/novnc：vnc-bridge serve 用。
-// 存在 cache/novnc/vnc.html 且比 vendor 旧（或缺失）时覆盖（幂等，保留用户自定义放前面即可）。
+// noVNC core static files (vendored copy, offline) -> dataDir/cache/novnc for vnc-bridge.
+// Replace the destination tree so removed upstream assets (e.g. old app/) do not linger.
 {
   const novncSrc = resolve(root, "lib", "vendor", "novnc");
   if (existsSync(resolve(novncSrc, "vnc.html"))) {
     for (const d of [resolve(prodWebRoot(), "data", "aiti-ui-env", "cache"), resolve(devWebRoot(), "data", "aiti-ui-env", "cache")]) {
       const dst = resolve(d, "novnc");
+      rmSync(dst, { recursive: true, force: true });
       mkdirSync(dst, { recursive: true });
       cpSync(novncSrc, dst, { recursive: true });
       console.log("[deploy] novnc (vendor) → " + dst);
     }
   } else {
-    console.log("[deploy] noVNC vendor 缺失（lib/vendor/novnc/vnc.html），跳过");
+    console.log("[deploy] noVNC vendor missing (lib/vendor/novnc/vnc.html), skipped");
   }
 }
 
