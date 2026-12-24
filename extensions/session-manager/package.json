@@ -7,12 +7,12 @@
   },
   "type": "module",
   "homepage": "https://aiti.pw/extensions/session-manager.html",
-  "description": "Cross-project session panel \u2014 tag tree + colors / favorites / search / archive / kanban / new-session branch\u00b7Worktree picker / history parsing for 23 agent families / DockStack orchestration",
+  "description": "Cross-project session panel — tag tree + colors / favorites / search / archive / kanban / new-session branch·Worktree picker / history parsing for 23 agent families / DockStack orchestration",
   "displayNameI18n": {
     "en": "Session Manager"
   },
   "descriptionI18n": {
-    "zh-CN": "\u8de8\u9879\u76ee\u4f1a\u8bdd\u9762\u677f \u2014\u2014 tag \u6811+\u989c\u8272 / \u6536\u85cf / \u641c\u7d22 / \u5f52\u6863 / \u770b\u677f / \u65b0\u5efa\u4f1a\u8bdd\u5206\u652f\u00b7Worktree \u9009\u62e9\u5668 / 23 \u5bb6 agent \u5386\u53f2\u89e3\u6790 / DockStack \u7f16\u6392"
+    "zh-CN": "跨项目会话面板 —— tag 树+颜色 / 收藏 / 搜索 / 归档 / 看板 / 新建会话分支·Worktree 选择器 / 23 家 agent 历史解析 / DockStack 编排"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
@@ -23,9 +23,9 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "soul": "\u4f1a\u8bdd\u4e0d\u662f\u7528\u5b8c\u5373\u8d70\u7684\u6d41\u6c34\uff0c\u662f\u6bcf\u5929\u90fd\u5728\u7d2f\u79ef\u7684\u8d44\u4ea7\u3002",
+  "soul": "会话不是用完即走的流水，是每天都在累积的资产。",
   "soulI18n": {
-    "en": "Sessions are not disposable transient flows \u2014 they are assets that accumulate every day."
+    "en": "Sessions are not disposable transient flows — they are assets that accumulate every day."
   },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12",
@@ -48,7 +48,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "7afa45d55fae9e30",
+  "contentHash": "c4e5a067fbb5bde7",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
