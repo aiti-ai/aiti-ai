@@ -6,27 +6,30 @@ const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8
 const session = await readFile(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
 // The model/thinking state lives in useSessionModels: its pins follow it there.
 const models = await readFile(new URL("../hooks/useSessionModels.ts", import.meta.url), "utf8");
-const thinkingControl = source.slice(source.indexOf("{onThinkingLevelChange && ("));
+const menu = await readFile(new URL("./ThinkingLevelMenu.tsx", import.meta.url), "utf8");
+const thinkingControl = source.slice(source.indexOf("<ThinkingLevelMenu"));
 
 // The SDK re-reads the thinking level before every model request of a run,
 // so a change made mid-run applies from the next request (#851).
 test("keeps one thinking control and lets it change the level while the session is busy", () => {
   assert.doesNotMatch(source, /isStreaming && onThinkingLevelChange/);
-  assert.doesNotMatch(thinkingControl, /<span\s+title=\{t\("chat\.currentReasoning"/);
-  const button = thinkingControl.slice(0, thinkingControl.indexOf("</button>"));
+  assert.match(thinkingControl, /<ThinkingLevelMenu/);
+  assert.match(thinkingControl, /onThinkingLevelChange=\{onThinkingLevelChange\}/);
+  assert.match(menu, /const resolvedThinkingLevel = thinkingLevel && thinkingLevel !== "auto" \? thinkingLevel : null/);
+  const button = menu.slice(menu.indexOf("<button"), menu.indexOf("</button>"));
   assert.doesNotMatch(button, /disabled=/);
-  assert.match(button, /onClick=\{\(\) => setThinkingDropdownOpen\(\(v\) => !v\)\}/);
-  assert.doesNotMatch(source, /if \(!isStreaming\) return;\s*setThinkingDropdownOpen\(false\)/);
-  assert.match(thinkingControl, /title=\{isStreaming/);
-  assert.match(thinkingControl, /t\("chat\.currentReasoning", \{ level: thinkingDisplayLabel \}\)/);
-  assert.match(thinkingControl, /t\("chat\.changeReasoning", \{ level: thinkingDisplayLabel \}\)/);
+  assert.match(button, /onClick=\{\(\) => setOpen\(\(v\) => !v\)\}/);
+  assert.doesNotMatch(menu, /if \(!isStreaming\) return;\s*setOpen\(false\)/);
+  assert.match(menu, /title=\{isStreaming/);
+  assert.match(menu, /t\("chat\.currentReasoning", \{ level: displayLabel \}\)/);
+  assert.match(menu, /t\("chat\.changeReasoning", \{ level: displayLabel \}\)/);
 });
 
 test("shows the resolved level and treats auto as an uncommitted default", () => {
-  assert.match(source, /resolvedThinkingLevel = thinkingLevel && thinkingLevel !== "auto"/);
-  assert.match(source, /isAutoThinkingSelection/);
-  assert.match(thinkingControl, /lvl === "auto"\s*\n\s*\? isAutoThinkingSelection/);
-  assert.match(thinkingControl, /if \(!isActive \|\| isAutoThinkingSelection\) onThinkingLevelChange\(lvl\)/);
+  assert.match(menu, /resolvedThinkingLevel = thinkingLevel && thinkingLevel !== "auto"/);
+  assert.match(menu, /isAutoSelection/);
+  assert.match(menu, /lvl === "auto"\s*\n\s*\? isAutoSelection/);
+  assert.match(menu, /if \(!isActive \|\| isAutoSelection\) onThinkingLevelChange\(lvl\)/);
 });
 
 test("session hook layers thinking like the model selector", () => {

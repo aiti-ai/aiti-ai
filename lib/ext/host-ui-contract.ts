@@ -50,6 +50,13 @@ export const HOST_UI_FIELDS = {
   /** Factory: the host's delayed-send control ({ value, onChange } → ReactNode), for extension
    *  surfaces that need the same countdown/exact-time/repeat popover (the draft pad). */
   renderDelayedSend: "factory",
+  /** Factory: the welcome page's native Workspace dropdown ({ options, value, onChange } →
+   *  ReactNode), embedded by the draft pad's top row (dropdown only — no upload-workspace
+   *  footer and no branch/worktree pickers). */
+  renderNewSessionWorkspaceSelect: "factory",
+  /** Factory: the welcome page's model/reasoning/backend/detach option controls
+   *  (NewSessionDraftOptionsHostProps → ReactNode), embedded by the draft pad. */
+  renderNewSessionDraftOptions: "factory",
 } as const;
 
 /** HOST_COMPOSER_SERVICE field list (all reference-stable; actual set in ChatInput composerUiRef). */

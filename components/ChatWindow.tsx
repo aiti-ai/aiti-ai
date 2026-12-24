@@ -44,7 +44,6 @@ function coldRowBtn(primary = false, busy = false): React.CSSProperties {
 }
 import { useMoneySynced } from "@/lib/money";
 import { isTransportLoadError } from "@/lib/agent-client";
-import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { collapsesProcessDetails, countToolCallBlocks, getDisplayableAssistantBlocks, getTurnAnchors, hasAssistantAnswer, hasTurnRef, isHiddenCustomMessage, isHiddenMessage, splitFinalAssistantBlocks, liveOutputPreview, LIVE_OUTPUT_PREVIEW_LINES, sumCost } from "@/lib/message-display";
 import { labelsByMessage, type EntryLabels } from "@/lib/entry-labels";
 import { EntryLabelMark } from "./EntryLabel.tsx";
@@ -59,6 +58,9 @@ import { formatImageBytes } from "@/lib/model-image-limits";
 import { buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { getWorkspaceBackend, setWorkspaceBackend } from "@/lib/new-session-backend-memory";
+import { useNewSessionBackends } from "@/hooks/useNewSessionBackends.ts";
+import { WorkspaceSelect, DetachedToggle } from "./NewSessionOptionControls.tsx";
+import { readNewSessionDetachPreference } from "@aiti-ai/ext-shared/new-session-draft-options";
 
 import { MessageView } from "./MessageView.tsx";
 import { SessionStallDialog, SessionStallHint } from "./SessionStallHint.tsx";
@@ -101,7 +103,6 @@ import type { ToolEntry, ToolPreset } from "@/lib/tool-presets";
 import type { ChatOptionsSnapshot } from "@/lib/chat-options-store";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import type { BackendUsageSnapshot } from "@/lib/ext/types";
-import { getHomeDir, subscribeHomeDir } from "@/lib/home-dir";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
 import {
@@ -144,11 +145,12 @@ interface Props {
   /** A fresh composer's model and reasoning picks, carried from the composer it replaces. */
   initialNewSessionChoices?: NewSessionChoices | null;
   onNewSessionChoicesChange?: (choices: NewSessionChoices) => void;
-  /** A fresh composer's backend/tool preset to start with (draft-pad handoff). */
+  /** A fresh composer's backend/tool preset/detach to start with (draft-pad handoff). */
   initialNewSessionBackend?: string | null;
   initialNewSessionToolPreset?: ToolPreset | null;
+  initialNewSessionDetach?: boolean | null;
   /** A fresh composer reports the options that belong to its draft (draft-pad snapshot). */
-  onNewSessionOptionsChange?: (options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }) => void;
+  onNewSessionOptionsChange?: (options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null; detach: boolean }) => void;
   /** The chat on screen reports its live options (model/reasoning/permission/agent/tools),
    *  inherited by the draft pad's options line. Main chat only. */
   onChatOptionsChange?: (options: ChatOptionsSnapshot) => void;
@@ -261,25 +263,6 @@ function ElapsedBadge({ startedAt }: { startedAt: number }) {
 
 const CHAT_MINIMAP_WIDTH = 36;
 const CHAT_COLUMN_PADDING = 16;
-/**
- * Detach preference for NEW sessions: host the backend's agent process in a
- * wrapper that outlives pi-web (turn survives restarts / extension reloads).
- * Only offered for providers that opted in (`detachable`) on a host whose
- * agent-starter has a runner; default on (the point of the feature).
- */
-const NEW_SESSION_DETACH_KEY = "pi-web:new-session-detach";
-/** Shared look for the new-session Workspace / Backend dropdowns. */
-const NEW_SESSION_SELECT_STYLE: CSSProperties = {
-  padding: "4px 8px",
-  background: "var(--bg-hover)",
-  border: "1px solid var(--border)",
-  borderRadius: 8,
-  color: "var(--text)",
-  fontFamily: "inherit",
-  fontSize: 12,
-  cursor: "pointer",
-};
-
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
   if (message.role !== "assistant") return false;
   return splitFinalAssistantBlocks(message as AssistantMessage).answerBlocks.some((block) => (
@@ -411,7 +394,7 @@ export interface CompactControls {
   compactQueued: boolean;
 }
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, projectKey, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialNewSessionBackend, initialNewSessionToolPreset, onNewSessionOptionsChange, onChatOptionsChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, projectKey, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, initialNewSessionBackend, initialNewSessionToolPreset, initialNewSessionDetach, onNewSessionOptionsChange, onChatOptionsChange, onAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onForkHandoff, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onRevealFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -422,18 +405,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // null = local pi (the default; absent from the list and needs no request).
   // The backend last used in a workspace is kept per workspace (localStorage) and
   // preselected when the welcome page opens for that workspace again.
-  const [backendOptions, setBackendOptions] = useState<Array<{ type: string; label: string; agentKey?: string; available?: boolean; installHint?: string; detachable?: boolean }>>([]);
-  // Detach availability on this host (agent-starter): runner + reason shipped by
-  // the same endpoint; the per-session toggle shows only when available AND the
-  // selected backend opted in.
-  const [detachSupport, setDetachSupport] = useState<{ available: boolean; runner?: string; reason?: string } | null>(null);
-  const [detachNewSession, setDetachNewSession] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(NEW_SESSION_DETACH_KEY) !== "0";
-    } catch {
-      return true;
-    }
-  });
+  // Detach preference for NEW sessions: host the backend's agent process in a
+  // wrapper that outlives pi-web (turn survives restarts / extension reloads).
+  // Only offered for providers that opted in (`detachable`) on a host whose
+  // agent-starter has a runner; default on (the point of the feature).
+  const [detachNewSession, setDetachNewSession] = useState<boolean>(() =>
+    initialNewSessionDetach ?? readNewSessionDetachPreference());
   // New-session delayed send: when set, submitting the first message creates an
   // aiti-ai-schedule task (single or recurring) instead of sending right away.
   const [delayedSend, setDelayedSend] = useState<DelayedSendValue | null>(null);
@@ -448,20 +425,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // Confirmation of a created delayed-send task: rendered beside the composer (not the
   // top-right notice shelf) with the send time and the Tasks page as the place to manage it.
   const [delayedSendScheduled, setDelayedSendScheduled] = useState<{ at: number; recurring: boolean } | null>(null);
-  // Whether any extension declares a backend rescan hook (GET response field).
-  // When true the dropdown renders even with zero extension backends ("Pi (built-in)"
-  // + the rescan entry) so newly installed CLIs can be picked up without a restart.
-  const [backendRescanable, setBackendRescanable] = useState(false);
-  const [backendsRescanning, setBackendsRescanning] = useState(false);
-  // Transient result note shown next to the dropdown after a rescan (auto-cleared).
-  const [backendRescanNote, setBackendRescanNote] = useState<string | null>(null);
-  // CLI check snapshot per provider type (POST /api/agent-cli/check), refreshed when
-  // the dropdown opens. The server caches answers for an hour, so opening is cheap.
-  const [backendCliChecks, setBackendCliChecks] = useState<Record<string, { installedVersion?: string | null; latestVersion?: string | null; behind?: boolean; state?: string }>>({});
-  const backendCliCheckInflight = useRef(false);
-  const backendRescanNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Last-seen unavailable backend types (for the rescan outcome note: "picked up" vs "still missing").
-  const backendUnavailableRef = useRef<Set<string>>(new Set());
   // Extension entries inside the new-session Backend dropdown (newSessionBackendOptions),
   // e.g. an ACP agent management entry. Declarative static items get meta.onClick wired
   // by the host forwarder after materialization; entries without onClick don't render
@@ -487,15 +450,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // + the customize-panel toggle. The Zone consumes slots and preferences itself
   // (lib/new-session-widgets.ts); this only holds panel visibility.
   const [nswCustomizeOpen, setNswCustomizeOpen] = useState(false);
-  // Workspace path display: abbreviate the home directory as ~ (passive subscription,
-  // no requests — it shortens automatically once another consumer fetches it).
-  const [homeDir, setHomeDir] = useState<string | null>(() => getHomeDir());
-  useEffect(() => {
-    setHomeDir(getHomeDir());
-    return subscribeHomeDir(setHomeDir);
-  }, []);
-  const workspaceLabel = (root: string) =>
-    homeDir && root.startsWith(homeDir) ? `~${root.slice(homeDir.length)}` : root;
   const backendWorkspace = newSessionWorkspace ?? newSessionCwd ?? null;
   const [sessionBackend, setSessionBackend] = useState<string | null>(() =>
     initialNewSessionBackend !== undefined && initialNewSessionBackend !== null
@@ -511,6 +465,23 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     backendWorkspaceRef.current = backendWorkspace;
     setSessionBackend(getWorkspaceBackend(backendWorkspace));
   }, [backendWorkspace]);
+  // New-session backend catalog + detach support (shared with the draft-pad options bar).
+  // Fall back to local pi when the remembered backend no longer exists or is unavailable
+  // (extension uninstalled/renamed, or its CLI is missing — creating would fail at send time).
+  const handleBackendProvidersLoaded = useCallback((providers: Array<{ type: string; available?: boolean }>) => {
+    setSessionBackend((cur) => (cur && providers.some((p) => p.type === cur && p.available !== false) ? cur : null));
+  }, []);
+  const {
+    backendOptions,
+    detachSupport,
+    backendRescanable,
+    backendsRescanning,
+    backendRescanNote,
+    backendCliChecks,
+    rescanBackends,
+    checkBackendClis,
+    openAgentManager,
+  } = useNewSessionBackends({ enabled: session === null && newSessionCwd != null, onProvidersLoaded: handleBackendProvidersLoaded });
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
 
   // A page load puts the caret in the main composer once it renders, as pi's TUI editor has
@@ -679,8 +650,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // The draft pad snapshots these with the parked draft; report only on the fresh composer.
   useEffect(() => {
     if (!isNew) return;
-    onNewSessionOptionsChange?.({ backend: sessionBackend, toolPreset, permissionMode: permissionMode ?? null });
-  }, [isNew, sessionBackend, toolPreset, permissionMode, onNewSessionOptionsChange]);
+    onNewSessionOptionsChange?.({ backend: sessionBackend, toolPreset, permissionMode: permissionMode ?? null, detach: detachNewSession });
+  }, [isNew, sessionBackend, toolPreset, permissionMode, detachNewSession, onNewSessionOptionsChange]);
   // The pad's options line follows whatever chat is on screen: report the live values
   // (primitives in the deps; the snapshot object is rebuilt every render).
   const chatModelProvider = displayModelValue?.provider ?? null;
@@ -1936,110 +1907,6 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     onBackendUsageChange({ sessionId: session.id, usage: backendUsage, backendSource });
   }, [backendUsage, backendSource, isEmptyNew, session?.id, onBackendUsageChange]);
   useEffect(() => () => { onBackendUsageChange?.(null); }, [onBackendUsageChange]);
-  // Discover available backends (new-session welcome page only; extension-registered
-  // backends appear automatically, and the selector doesn't render when there are none).
-  useEffect(() => {
-    if (!isNew || backendOptions.length > 0) return;
-    let cancelled = false;
-    // dedupeFetch: StrictMode double effect / remounts share one request (the backend list is stable; 2.5s micro-cache).
-    dedupeFetch(apiUrl("/api/session-backends"))
-      .then((r) => (r.ok ? r.json() : { providers: [] }))
-      .then((d: { providers?: Array<{ type: string; label: string; agentKey?: string; available?: boolean; installHint?: string; detachable?: boolean }>; rescanable?: boolean; detach?: { available: boolean; runner?: string; reason?: string } }) => {
-        if (cancelled) return;
-        setBackendOptions(d.providers ?? []);
-        setDetachSupport(d.detach ?? null);
-        setBackendRescanable(Boolean(d.rescanable));
-        backendUnavailableRef.current = new Set((d.providers ?? []).filter((p) => p.available === false).map((p) => p.type));
-        // Fall back to local pi when the remembered backend no longer exists or is unavailable (extension
-        // uninstalled/renamed, or its CLI is missing — creating would fail at send time)
-        setSessionBackend((cur) => (cur && (d.providers ?? []).some((p) => p.type === cur && p.available !== false) ? cur : null));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isNew, backendOptions.length]);
-  // Rescan backend registrations (POST /api/session-backends/rescan): re-runs
-  // every extension's probe+register pass so CLIs installed after the host
-  // booted appear without a restart. Updates the dropdown in place and shows a
-  // transient note with the outcome next to it.
-  const rescanBackends = useCallback(async () => {
-    if (backendsRescanning) return;
-    setBackendsRescanning(true);
-    try {
-      const r = await fetch(apiUrl("/api/session-backends/rescan"), { method: "POST" });
-      const d = await r.json().catch(() => null) as
-        | { ok?: boolean; providers?: Array<{ type: string; label: string; agentKey?: string; available?: boolean; installHint?: string; detachable?: boolean }>; detach?: { available: boolean; runner?: string; reason?: string } }
-        | null;
-      if (d?.ok) {
-        setBackendOptions(d.providers ?? []);
-        setDetachSupport(d.detach ?? null);
-        setBackendRescanable(true);
-        setSessionBackend((cur) => (cur && (d.providers ?? []).some((p) => p.type === cur && p.available !== false) ? cur : null));
-        // Outcome note: newly picked-up entries first (was unavailable, now ready),
-        // then the still-missing ones with their install hint (full text on hover).
-        const nowMissing = (d.providers ?? []).filter((p) => p.available === false);
-        const missingTypes = new Set(nowMissing.map((p) => p.type));
-        const pickedUp = [...backendUnavailableRef.current].filter((t) => !missingTypes.has(t))
-          .map((t) => (d.providers ?? []).find((p) => p.type === t)?.label ?? t);
-        backendUnavailableRef.current = missingTypes;
-        const missText = nowMissing.map((p) => `${p.label}${p.installHint ? ` (${p.installHint})` : ""}`).join(", ");
-        const note = pickedUp.length > 0
-          ? nowMissing.length > 0
-            ? t("chat.rescanNowAvailableMissing", { names: pickedUp.join(", "), count: nowMissing.length })
-            : t("chat.rescanNowAvailable", { names: pickedUp.join(", ") })
-          : nowMissing.length > 0
-            ? t("chat.rescanMissing", { count: nowMissing.length, details: missText })
-            : t("chat.rescanAllReady");
-        if (backendRescanNoteTimer.current) clearTimeout(backendRescanNoteTimer.current);
-        setBackendRescanNote(note);
-        // Install hints need reading time: keep the note longer when something is missing.
-        backendRescanNoteTimer.current = setTimeout(() => setBackendRescanNote(null), nowMissing.length ? 15000 : 8000);
-      } else {
-        if (backendRescanNoteTimer.current) clearTimeout(backendRescanNoteTimer.current);
-        setBackendRescanNote(t("chat.rescanFailed"));
-        backendRescanNoteTimer.current = setTimeout(() => setBackendRescanNote(null), 8000);
-      }
-    } catch {
-      // network failure: keep the current list, note the failure transiently
-      if (backendRescanNoteTimer.current) clearTimeout(backendRescanNoteTimer.current);
-      setBackendRescanNote(t("chat.rescanFailed"));
-      backendRescanNoteTimer.current = setTimeout(() => setBackendRescanNote(null), 8000);
-    } finally {
-      setBackendsRescanning(false);
-    }
-  }, [backendsRescanning, t]);
-  // Version/update snapshot for the Backend dropdown: fired when the dropdown is
-  // opened (pointer/focus), never on page load. Server-side TTL makes it a no-op
-  // when nothing changed; failures are silent (the dropdown still works).
-  const checkBackendClis = useCallback(() => {
-    if (backendCliCheckInflight.current) return;
-    backendCliCheckInflight.current = true;
-    fetch(apiUrl("/api/agent-cli/check"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-      cache: "no-store",
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { clis?: Array<{ providerTypes?: string[]; installedVersion?: string | null; latestVersion?: string | null; behind?: boolean; state?: string }> } | null) => {
-        if (!d?.clis) return;
-        const next: Record<string, { installedVersion?: string | null; latestVersion?: string | null; behind?: boolean; state?: string }> = {};
-        for (const cli of d.clis) {
-          for (const type of cli.providerTypes ?? []) next[type] = cli;
-        }
-        setBackendCliChecks(next);
-      })
-      .catch(() => {})
-      .finally(() => { backendCliCheckInflight.current = false; });
-  }, []);
-  // The manager's client is lazy: materialize it, then use the service it registers
-  // (a plain click on the dropdown entry is an interaction moment).
-  const openAgentManager = useCallback((opts?: { view?: string; providerType?: string; update?: boolean }) => {
-    void ensureExtMaterialized("aiti-agent-manager")
-      .then(() => getExtClientService<(options?: { view?: string; providerType?: string; update?: boolean }) => void>("aiti-agent-manager.open")?.(opts ?? { view: "backends" }))
-      .catch(() => {});
-  }, []);
   useScrollbarVisibility(scrollContainerRef, Boolean(session?.id) || !isEmptyNew);
   // The transcript reserves its scrollbar's room on the right (scrollbar-gutter:
   // stable), so its column centres in a box that much narrower than the
@@ -3412,18 +3279,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                       extra={{ cwd: newSessionCwd, selected: newSessionWorkspace ?? newSessionCwd ?? null, isMobile }}
                     />
                   ) : (
-                    <select
+                    <WorkspaceSelect
+                      showLabel={false}
+                      options={workspaceOptions}
                       value={newSessionWorkspace ?? newSessionCwd ?? ""}
-                      onChange={(e) => onNewSessionWorkspaceChange?.(e.target.value || null)}
-                      title={newSessionWorkspace ?? newSessionCwd ?? undefined}
-                      style={{ ...NEW_SESSION_SELECT_STYLE, maxWidth: "min(52vw, 360px)", minWidth: 0 }}
-                    >
-                      {workspaceOptions.map((p) => (
-                        <option key={p.key} value={p.root}>
-                          {workspaceLabel(p.root)}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(cwd) => onNewSessionWorkspaceChange?.(cwd)}
+                    />
                   )}
                 </span>
               )}
@@ -3469,26 +3330,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 const selected = backendOptions.find((b) => b.type === sessionBackend);
                 const supported = Boolean(selected?.detachable) && detachSupport?.available === true;
                 if (!supported) return null;
-                const hint = t("chat.detachHint", { runner: detachSupport?.runner ?? "auto" });
                 return (
-                  <label
-                    title={hint}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", color: "var(--text-muted)", userSelect: "none" }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={detachNewSession}
-                      onChange={(e) => {
-                        const next = e.target.checked;
-                        setDetachNewSession(next);
-                        try {
-                          localStorage.setItem(NEW_SESSION_DETACH_KEY, next ? "1" : "0");
-                        } catch {}
-                      }}
-                      style={{ cursor: "pointer" }}
-                    />
-                    {t("chat.surviveRestarts")}
-                  </label>
+                  <DetachedToggle
+                    checked={detachNewSession}
+                    onChange={setDetachNewSession}
+                    runner={detachSupport?.runner}
+                  />
                 );
               })()}
               <DelayedSendControl value={delayedSend} onChange={setDelayedSend} />

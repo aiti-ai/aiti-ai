@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { extSvc, onExtServiceChange } from "./host-shim";
-import type { ChatOptions, DraftSnapshot, HostDraftService } from "./types";
+import type { ChatOptions, DraftSnapshot, HostDraftService, WorkspaceOption } from "./types";
 
 export const HOST_DRAFT_SERVICE = "pi-web.newSessionDraft";
 
@@ -50,4 +50,17 @@ export function useHostDraft(): DraftSnapshot | null {
     return () => { unsubscribe?.(); offService?.(); };
   }, []);
   return snapshot;
+}
+
+/** Workspace candidates of the draft pad's top dropdown (host welcome-page list). */
+export function useWorkspaceOptions(): WorkspaceOption[] {
+  const [options, setOptions] = useState<WorkspaceOption[]>(() => hostDraft()?.getWorkspaces?.() ?? []);
+  useEffect(() => {
+    const service = hostDraft();
+    if (!service?.subscribeWorkspaces) return;
+    const update = () => setOptions(service.getWorkspaces?.() ?? []);
+    update();
+    return service.subscribeWorkspaces(update);
+  }, []);
+  return options;
 }

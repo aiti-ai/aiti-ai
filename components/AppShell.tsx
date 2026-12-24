@@ -186,6 +186,14 @@ import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { parkedNewSessionDraftKey } from "@/lib/draft-store";
 import { getChatOptions, setChatOptions } from "@/lib/chat-options-store";
+import { setNewSessionWorkspaceOptions } from "@/lib/new-session-workspace-store";
+import {
+  readNewSessionDetachPreference,
+  resolveNewSessionDraftOptions,
+  type NewSessionDraftOptionsHostProps,
+  type NewSessionWorkspaceSelectHostProps,
+} from "@aiti-ai/ext-shared/new-session-draft-options";
+import { NewSessionDraftOptions, NewSessionWorkspaceSelect } from "./NewSessionOptionControls.tsx";
 import { fetchHostingInfo } from "@/lib/hosting-info";
 import {
   getNewSessionDraft,
@@ -470,7 +478,7 @@ function parkNewSessionDraft(
   previousKey: string | null,
   cwd: string,
   choices?: NewSessionDraftChoices | null,
-  options?: { backend?: string | null; toolPreset?: string | null; permissionMode?: string | null },
+  options?: { backend?: string | null; toolPreset?: string | null; permissionMode?: string | null; detach?: boolean | null },
 ): void {
   if (!previousKey) return;
   apiRekeyDraft(previousKey, parkedNewSessionDraftKey(cwd));
@@ -479,6 +487,7 @@ function parkNewSessionDraft(
     backend: options?.backend ?? null,
     toolPreset: options?.toolPreset ?? null,
     permissionMode: options?.permissionMode ?? null,
+    detach: options?.detach ?? null,
   });
 }
 
@@ -721,11 +730,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // and carried back by a draft-pad handoff (same once-only pattern as the model picks).
   const [carriedNewSessionBackend, setCarriedNewSessionBackend] = useState<string | null>(null);
   const [carriedNewSessionToolPreset, setCarriedNewSessionToolPreset] = useState<ToolPreset | null>(null);
-  const newSessionOptionsRef = useRef<{ backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }>({ backend: null, toolPreset: "configured", permissionMode: null });
-  const handleNewSessionOptionsChange = useCallback((options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null }) => {
+  const [carriedNewSessionDetach, setCarriedNewSessionDetach] = useState<boolean | null>(null);
+  const newSessionOptionsRef = useRef<{ backend: string | null; toolPreset: ToolPreset; permissionMode: string | null; detach: boolean }>({
+    backend: null,
+    toolPreset: "configured",
+    permissionMode: null,
+    detach: readNewSessionDetachPreference(),
+  });
+  const handleNewSessionOptionsChange = useCallback((options: { backend: string | null; toolPreset: ToolPreset; permissionMode: string | null; detach: boolean }) => {
     newSessionOptionsRef.current = options;
     setCarriedNewSessionBackend(null);
     setCarriedNewSessionToolPreset(null);
+    setCarriedNewSessionDetach(null);
   }, []);
   // Fresh-prompt pipeline (the draft pad's background send): the same preparer list and
   // chat hooks the ChatWindow collects, so the background request matches a normal one.
@@ -3922,6 +3938,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }
     return options;
   }, [sessionCatalog, effectiveNewSessionCwd, newSessionWorkspace]);
+  // The draft pad's top workspace dropdown reads the same candidates through
+  // the `pi-web.newSessionDraft` service.
+  useEffect(() => {
+    setNewSessionWorkspaceOptions(newSessionWorkspaceOptions);
+  }, [newSessionWorkspaceOptions]);
   // Switch the target workspace: remount the composer (sessionKey) — if the old cwd's
   // runtime was already ensured (e.g. the system-prompt panel or slash-command list
   // was opened), it must not catch messages meant for the new workspace; drafts are
@@ -3980,19 +4001,16 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   //    surface while the user reads an old session. Slot I/O stays in lib/new-session-draft;
   //    this only supplies the page-level actions.
   const carryDraftOptions = (draft: NonNullable<ReturnType<typeof getNewSessionDraft>>) => {
-    // Same live-first fallback as the pad's options line: the full page opens on
-    // what the pad displayed instead of resetting to the workspace defaults.
-    const live = getChatOptions();
-    setCarriedNewSessionChoices(draft.choices
-      ? draft.choices as NewSessionChoices
-      : live.model
-        ? {
-            model: { provider: live.model.provider, modelId: live.model.modelId },
-            thinkingLevel: isThinkingLevel(live.thinkingLevel) ? live.thinkingLevel : null,
-          }
-        : null);
-    setCarriedNewSessionBackend(draft.backend ?? live.backend);
-    setCarriedNewSessionToolPreset(isToolPreset(draft.toolPreset) ? draft.toolPreset : null);
+    // The full new-session page opens on what the pad showed (explicit draft picks,
+    // else the live chat / saved preference resolved by the shared helper).
+    const resolved = resolveNewSessionDraftOptions(draft, getChatOptions(), readNewSessionDetachPreference());
+    setCarriedNewSessionChoices({
+      model: resolved.model,
+      thinkingLevel: isThinkingLevel(resolved.thinkingLevel) ? resolved.thinkingLevel : null,
+    });
+    setCarriedNewSessionBackend(resolved.backend);
+    setCarriedNewSessionToolPreset(isToolPreset(resolved.toolPreset) ? resolved.toolPreset : null);
+    setCarriedNewSessionDetach(resolved.detach);
   };
   const newSessionDraftSvcRef = useRef<{
     openFullPage: () => void;
@@ -4058,16 +4076,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // The pad's options line already prefers the live chat over the parked draft;
       // creation uses the same values, or the new session silently opens with another
       // backend than the one displayed (a web session while the pad says spawn).
-      const live = getChatOptions();
-      const backend = draft.backend ?? live.backend;
-      const model = draft.choices?.model
-        ?? (live.model ? { provider: live.model.provider, modelId: live.model.modelId } : null);
+      const resolved = resolveNewSessionDraftOptions(draft, getChatOptions(), readNewSessionDetachPreference());
+      const backend = resolved.backend;
+      const model = resolved.model;
       // "auto" is the display default, not a level the request accepts.
-      const thinkingLevel = draft.choices?.thinkingLevel
-        ?? (isThinkingLevel(live.thinkingLevel) ? live.thinkingLevel : null);
-      const toolPreset = draft.toolPreset ?? live.toolPreset;
-      let detach = true;
-      try { detach = localStorage.getItem("pi-web:new-session-detach") !== "0"; } catch { /* storage disabled */ }
+      const thinkingLevel = isThinkingLevel(resolved.thinkingLevel) ? resolved.thinkingLevel : null;
+      const toolPreset = resolved.toolPreset;
+      let detach = resolved.detach;
       // Inherit the hosting of the session the pad was opened over (one read of the
       // hosting route, no polling): a new session started while reading a detached
       // one stays detached instead of silently downgrading to in-process.
@@ -5611,6 +5626,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // a second, poorer picker of its own.
     renderDelayedSend: (props: { value: DelayedSendValue | null; onChange: (value: DelayedSendValue | null) => void }) =>
       <DelayedSendControl value={props.value} onChange={props.onChange} />,
+    // Draft-pad option controls: the same host components the welcome page uses
+    // (workspace dropdown, model/reasoning, backend, detach), rendered inside the
+    // extension's tree through the single React renderer.
+    renderNewSessionWorkspaceSelect: (props: NewSessionWorkspaceSelectHostProps) =>
+      <NewSessionWorkspaceSelect {...props} />,
+    renderNewSessionDraftOptions: (props: NewSessionDraftOptionsHostProps) =>
+      <NewSessionDraftOptions {...props} />,
   };
   useEffect(() => {
     return registerExtClientService(HOST_UI_SERVICE.provider, HOST_UI_SERVICE.name, {
@@ -7041,6 +7063,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onNewSessionChoicesChange={handleNewSessionChoicesChange}
               initialNewSessionBackend={selectedSession === null ? carriedNewSessionBackend : null}
               initialNewSessionToolPreset={selectedSession === null ? carriedNewSessionToolPreset : null}
+              initialNewSessionDetach={selectedSession === null ? carriedNewSessionDetach : null}
               onNewSessionOptionsChange={handleNewSessionOptionsChange}
               onChatOptionsChange={setChatOptions}
               onAgentEnd={handleAgentEnd}

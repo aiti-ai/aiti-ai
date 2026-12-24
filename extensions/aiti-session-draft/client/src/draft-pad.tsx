@@ -6,7 +6,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
 import { extSvc, hostCtx, createPortal, apiUrl, t } from "./host-shim";
-import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
+import { hostDraft, useChatOptions, useHostDraft, useWorkspaceOptions } from "./host-draft";
+import {
+  applyNewSessionDraftOptionDelta,
+  readNewSessionDetachPreference,
+  resolveNewSessionDraftOptions,
+  type NewSessionDraftOptionDelta,
+  type NewSessionDraftOptionsHostProps,
+  type NewSessionWorkspaceSelectHostProps,
+} from "@aiti-ai/ext-shared/new-session-draft-options";
 import { isDraftModeEnabled, setDraftMode, subscribeDraftMode } from "./draft-mode";
 import { insertAtSelection, mergePadImages } from "./pad-content";
 import type { DelayedValue, DraftImage } from "./types";
@@ -238,6 +246,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const service = hostDraft();
   const caps = service?.capabilities?.() ?? { openFullPage: false, sendAndSwitch: false, sendInBackground: false };
   const live = useChatOptions();
+  const hostWorkspaces = useWorkspaceOptions();
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [delayed, setDelayed] = useState<DelayedValue | null>(null);
@@ -432,22 +441,45 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   };
   const target = snapshot?.cwd ?? "";
   const commandLike = /^\s*[/!]/.test(text);
-  // Live values of the chat on screen win (the pad inherits the current session);
-  // the parked snapshot is the fallback when no chat has reported yet.
-  const model = live?.model ?? snapshot?.choices?.model;
-  const reasoning = live?.thinkingLevel ?? snapshot?.choices?.thinkingLevel;
+  // Effective options of the next new session: explicit draft picks (shared resolver
+  // with the host) else the live chat / saved preference.
+  const detachPreference = readNewSessionDetachPreference();
+  const resolved = resolveNewSessionDraftOptions(snapshot, live, detachPreference);
   const agent = live?.agentLabel ?? snapshot?.backend;
-  const tools = live?.toolPreset ?? snapshot?.toolPreset;
-  const permission = live?.permissionMode ?? snapshot?.permissionMode;
-  // Bottom line: what will apply to the new session. Read-only here; a click goes
-  // back to the new-session home page where every option can be changed.
+  const tools = resolved.toolPreset;
+  const permission = resolved.permissionMode;
   const optionText = [
-    model ? t("pad.optModel", { value: "label" in model ? model.label : `${model.provider}/${model.modelId}` }) : null,
-    reasoning ? t("pad.optReasoning", { value: reasoning }) : null,
+    resolved.model ? t("pad.optModel", { value: `${resolved.model.provider}/${resolved.model.modelId}` }) : null,
+    resolved.thinkingLevel ? t("pad.optReasoning", { value: resolved.thinkingLevel }) : null,
     permission ? t("pad.optPermission", { value: permission }) : null,
     agent ? t("pad.optAgent", { value: agent }) : null,
     tools ? t("pad.optTools", { value: tools }) : null,
   ].filter(Boolean).join(" · ");
+  const hostUi = extSvc<{ get?: (name: string) => unknown }>("pi-web.ui");
+  const renderWorkspaceSelect = hostUi?.get?.("renderNewSessionWorkspaceSelect") as
+    | ((props: NewSessionWorkspaceSelectHostProps) => ReactNode)
+    | undefined;
+  const renderDraftOptions = hostUi?.get?.("renderNewSessionDraftOptions") as
+    | ((props: NewSessionDraftOptionsHostProps) => ReactNode)
+    | undefined;
+  // The draft's workspace dropdown offers the welcome page's candidates plus a
+  // missing current cwd (a fresh --cwd folder has no sessions yet).
+  const workspaceOptions = (() => {
+    const list = hostWorkspaces.map((option) => ({ key: option.key, root: option.root }));
+    if (target && !list.some((option) => option.root === target)) list.unshift({ key: target, root: target });
+    return list;
+  })();
+  const commitWorkspace = (cwd: string): void => {
+    const current = hostDraft()?.get();
+    if (!current || !cwd || cwd === current.cwd) return;
+    hostDraft()?.write({ rev: current.rev, cwd });
+  };
+  const commitOptions = (delta: NewSessionDraftOptionDelta): void => {
+    const current = hostDraft()?.get();
+    if (!current) return;
+    const patch = applyNewSessionDraftOptionDelta(current, live, readNewSessionDetachPreference(), delta);
+    hostDraft()?.write({ rev: current.rev, ...patch });
+  };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files: File[] = [];
@@ -514,7 +546,11 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         outline: dragOver ? "1px dashed var(--accent, #2563eb)" : "none", outlineOffset: -2,
       }}
     >
-      {target ? (
+      {target && renderWorkspaceSelect && snapshot ? (
+        <div style={{ alignSelf: "stretch", minWidth: 0, flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 12 }}>
+          {renderWorkspaceSelect({ options: workspaceOptions, value: target, onChange: commitWorkspace })}
+        </div>
+      ) : target ? (
         <button
           type="button"
           onClick={() => service?.openFullPage()}
@@ -691,18 +727,33 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
             titlebar of their own, so the compact editor keeps it beside the actions. */}
         {compact ? <DraftModeToggle showLabel /> : null}
       </div>
-      <button
-        type="button"
-        onClick={() => service?.openFullPage()}
-        title={t("pad.options") + " · " + t("pad.home")}
-        style={{
-          alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
-          whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
-          color: "var(--text-muted, #777)", fontSize: 10.5, fontFamily: "inherit", textAlign: "left",
-        }}
-      >
-        {optionText || t("pad.optionsHint")}
-      </button>
+      {renderDraftOptions && snapshot ? (
+        <div style={{ flexShrink: 0, minWidth: 0 }}>
+          {renderDraftOptions({
+            cwd: snapshot.cwd,
+            model: resolved.model,
+            thinkingLevel: resolved.thinkingLevel,
+            backend: resolved.backend,
+            toolPreset: resolved.toolPreset,
+            permissionMode: resolved.permissionMode,
+            detach: resolved.detach,
+            onPick: commitOptions,
+          })}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => service?.openFullPage()}
+          title={t("pad.options") + " · " + t("pad.home")}
+          style={{
+            alignSelf: "flex-start", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis",
+            whiteSpace: "nowrap", background: "none", border: "none", padding: 0, cursor: "pointer",
+            color: "var(--text-muted, #777)", fontSize: 10.5, fontFamily: "inherit", textAlign: "left",
+          }}
+        >
+          {optionText || t("pad.optionsHint")}
+        </button>
+      )}
       </div>
     </div>
   );

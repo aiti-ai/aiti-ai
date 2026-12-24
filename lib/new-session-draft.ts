@@ -26,6 +26,8 @@ import { parkedNewSessionDraftKey } from "./draft-store.ts";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments.ts";
 import type { DelayedSendValue } from "./delayed-send.ts";
 import { getChatOptions, subscribeChatOptions, type ChatOptionsSnapshot } from "./chat-options-store.ts";
+import { getBrowserStorage } from "./browser-storage.ts";
+import { getNewSessionWorkspaceOptions, subscribeNewSessionWorkspaceOptions } from "./new-session-workspace-store.ts";
 
 export interface NewSessionDraftChoices {
   model: { provider: string; modelId: string } | null;
@@ -38,12 +40,16 @@ export interface NewSessionDraftSnapshot {
   cwd: string;
   text: string;
   images: ChatDraftImage[];
-  /** The fresh composer's model/reasoning picks when the draft was parked. */
+  /** The fresh composer's / draft pad's model/reasoning picks. */
   choices: NewSessionDraftChoices | null;
   backend: string | null;
   toolPreset: string | null;
   /** Permission mode the fresh composer reported (null until a backend declares one). */
   permissionMode: string | null;
+  /** Detach pick of the draft (null = fall back to the saved preference). */
+  detach: boolean | null;
+  /** True once the draft pad edited an option: the fields above are authoritative. */
+  optionsExplicit: boolean;
   /** Bumped on every park/restore/write: a writer holding an older rev is stale. */
   rev: number;
   updatedAt: number;
@@ -52,12 +58,41 @@ export interface NewSessionDraftSnapshot {
 export interface NewSessionDraftPatch {
   text?: string;
   images?: ChatDraftImage[];
+  /** Move the draft (and its slot) to another workspace directory. */
+  cwd?: string;
+  choices?: NewSessionDraftChoices | null;
+  backend?: string | null;
+  toolPreset?: string | null;
+  permissionMode?: string | null;
+  detach?: boolean | null;
+  optionsExplicit?: boolean;
   /** The rev the writer last saw; a mismatch drops the write (stale pad flush). */
   rev?: number;
 }
 
+export interface NewSessionDraftMetaInput {
+  choices?: NewSessionDraftChoices | null;
+  backend?: string | null;
+  toolPreset?: string | null;
+  permissionMode?: string | null;
+  detach?: boolean | null;
+  optionsExplicit?: boolean;
+}
+
+interface NewSessionDraftMeta {
+  choices: NewSessionDraftChoices | null;
+  backend: string | null;
+  toolPreset: string | null;
+  permissionMode: string | null;
+  detach: boolean | null;
+  optionsExplicit: boolean;
+}
+
 export interface NewSessionDraftService {
   get(): NewSessionDraftSnapshot | null;
+  /** Workspace candidates for the draft pad's top dropdown (same list as the welcome page). */
+  getWorkspaces(): Array<{ key: string; root: string }>;
+  subscribeWorkspaces(cb: () => void): () => void;
   write(patch: NewSessionDraftPatch): boolean;
   /** Append collected content; starts a draft in `cwd` when none exists. */
   add(payload: { text?: string; images?: ChatDraftImage[]; cwd?: string }): boolean;
@@ -96,6 +131,82 @@ export interface NewSessionDraftDelegates {
 }
 
 const PARKED_PREFIX = "parked-new:";
+const META_STORAGE_PREFIX = "pi-web:new-session-draft-meta:";
+
+function normalizeChoices(input: NewSessionDraftChoices | null | undefined): NewSessionDraftChoices | null {
+  if (!input || typeof input !== "object") return null;
+  const model = input.model && typeof input.model === "object"
+    && typeof input.model.provider === "string" && typeof input.model.modelId === "string"
+    ? { provider: input.model.provider, modelId: input.model.modelId }
+    : null;
+  const thinkingLevel = typeof input.thinkingLevel === "string" && input.thinkingLevel
+    ? input.thinkingLevel
+    : null;
+  return { model, thinkingLevel };
+}
+
+function normalizeMeta(meta: NewSessionDraftMetaInput | null | undefined): NewSessionDraftMeta {
+  const src = meta && typeof meta === "object" ? meta : {};
+  return {
+    choices: normalizeChoices(src.choices),
+    backend: typeof src.backend === "string" && src.backend ? src.backend : null,
+    toolPreset: typeof src.toolPreset === "string" && src.toolPreset ? src.toolPreset : null,
+    permissionMode: typeof src.permissionMode === "string" && src.permissionMode ? src.permissionMode : null,
+    detach: typeof src.detach === "boolean" ? src.detach : null,
+    optionsExplicit: Boolean(src.optionsExplicit),
+  };
+}
+
+function emptyMeta(): NewSessionDraftMeta {
+  return normalizeMeta({});
+}
+
+function metaOf(snapshot: NewSessionDraftSnapshot): NewSessionDraftMeta {
+  return {
+    choices: snapshot.choices,
+    backend: snapshot.backend,
+    toolPreset: snapshot.toolPreset,
+    permissionMode: snapshot.permissionMode,
+    detach: snapshot.detach,
+    optionsExplicit: snapshot.optionsExplicit,
+  };
+}
+
+function metaStorageKey(key: string): string {
+  return `${META_STORAGE_PREFIX}${key}`;
+}
+
+function readStoredMeta(key: string): NewSessionDraftMeta {
+  const storage = getBrowserStorage();
+  if (!storage) return emptyMeta();
+  try {
+    const raw = storage.getItem(metaStorageKey(key));
+    if (!raw) return emptyMeta();
+    return normalizeMeta(JSON.parse(raw) as NewSessionDraftMetaInput);
+  } catch {
+    return emptyMeta();
+  }
+}
+
+function storeMeta(key: string, meta: NewSessionDraftMeta): void {
+  const storage = getBrowserStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(metaStorageKey(key), JSON.stringify(meta));
+  } catch {
+    // storage unavailable/full: the in-memory snapshot still holds the options
+  }
+}
+
+function clearStoredMeta(key: string): void {
+  const storage = getBrowserStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(metaStorageKey(key));
+  } catch {
+    // ignore
+  }
+}
 
 let snapshot: NewSessionDraftSnapshot | null = null;
 let revCounter = 0;
@@ -173,7 +284,7 @@ function sanitizeImages(images: readonly ChatDraftImage[] | undefined): ChatDraf
 /** Read the parked slot into a snapshot (null when empty). */
 export function readParkedNewSessionDraft(
   cwd: string,
-  meta: { choices?: NewSessionDraftChoices | null; backend?: string | null; toolPreset?: string | null; permissionMode?: string | null } = {},
+  meta?: NewSessionDraftMetaInput,
 ): NewSessionDraftSnapshot | null {
   const key = parkedNewSessionDraftKey(cwd);
   const draft = getDraftApi()?.getDraft(key);
@@ -181,15 +292,19 @@ export function readParkedNewSessionDraft(
   const text = draft.value ?? "";
   const images = sanitizeImages(draft.images);
   if (!text.trim() && images.length === 0) return null;
+  const resolved = meta !== undefined ? normalizeMeta(meta) : readStoredMeta(key);
+  if (meta !== undefined) storeMeta(key, resolved);
   return {
     key,
     cwd,
     text,
     images,
-    choices: meta.choices ?? null,
-    backend: meta.backend ?? null,
-    toolPreset: meta.toolPreset ?? null,
-    permissionMode: meta.permissionMode ?? null,
+    choices: resolved.choices,
+    backend: resolved.backend,
+    toolPreset: resolved.toolPreset,
+    permissionMode: resolved.permissionMode,
+    detach: resolved.detach,
+    optionsExplicit: resolved.optionsExplicit,
     rev: ++revCounter,
     updatedAt: Date.now(),
   };
@@ -198,7 +313,7 @@ export function readParkedNewSessionDraft(
 /** The fresh composer's draft was just parked: publish it for the pad. */
 export function publishParkedNewSessionDraft(
   cwd: string,
-  meta: { choices?: NewSessionDraftChoices | null; backend?: string | null; toolPreset?: string | null; permissionMode?: string | null } = {},
+  meta?: NewSessionDraftMetaInput,
 ): void {
   setSnapshot(readParkedNewSessionDraft(cwd, meta));
 }
@@ -206,6 +321,7 @@ export function publishParkedNewSessionDraft(
 /** The parked draft was restored into the live composer: the pad must let go. */
 export function publishRestoredNewSessionDraft(): void {
   revCounter += 1;
+  if (snapshot) clearStoredMeta(snapshot.key);
   setSnapshot(null);
 }
 
@@ -223,10 +339,61 @@ export function writeNewSessionDraft(patch: NewSessionDraftPatch): boolean {
   const current = snapshot;
   if (!current) return false;
   if (patch.rev !== undefined && patch.rev !== current.rev) return false;
-  const text = patch.text !== undefined ? patch.text : current.text;
-  const images = patch.images !== undefined ? sanitizeImages(patch.images) : current.images;
-  writeDraft(current.key, { value: text, images });
-  setSnapshot({ ...current, text, images, rev: ++revCounter, updatedAt: Date.now() });
+  let text = patch.text !== undefined ? patch.text : current.text;
+  let images = patch.images !== undefined ? sanitizeImages(patch.images) : current.images;
+  let key = current.key;
+  let cwd = current.cwd;
+  let moved = false;
+  if (patch.cwd !== undefined && patch.cwd && patch.cwd !== current.cwd) {
+    const nextKey = parkedNewSessionDraftKey(patch.cwd);
+    const hadContent = Boolean(current.text.trim()) || current.images.length > 0;
+    const api = getDraftApi();
+    if (hadContent) {
+      if (api?.rekeyDraft) {
+        // Make sure the old slot holds the latest edits before the keeper merges rekey.
+        if (text !== current.text || images !== current.images) {
+          writeDraft(current.key, { value: text, images });
+        }
+        api.rekeyDraft(current.key, nextKey);
+        const merged = api.getDraft?.(nextKey);
+        if (merged) {
+          text = merged.value ?? text;
+          images = sanitizeImages(merged.images);
+        }
+      } else {
+        writeDraft(current.key, null);
+        if (text.trim() || images.length > 0) writeDraft(nextKey, { value: text, images });
+      }
+    } else {
+      writeDraft(current.key, null);
+    }
+    clearStoredMeta(current.key);
+    key = nextKey;
+    cwd = patch.cwd;
+    moved = true;
+  }
+  const meta = metaOf(current);
+  const optionsTouched = "choices" in patch || "backend" in patch || "toolPreset" in patch
+    || "permissionMode" in patch || "detach" in patch || "optionsExplicit" in patch;
+  if ("choices" in patch) meta.choices = normalizeChoices(patch.choices);
+  if ("backend" in patch) meta.backend = typeof patch.backend === "string" && patch.backend ? patch.backend : null;
+  if ("toolPreset" in patch) meta.toolPreset = typeof patch.toolPreset === "string" && patch.toolPreset ? patch.toolPreset : null;
+  if ("permissionMode" in patch) meta.permissionMode = typeof patch.permissionMode === "string" && patch.permissionMode ? patch.permissionMode : null;
+  if ("detach" in patch) meta.detach = typeof patch.detach === "boolean" ? patch.detach : null;
+  if ("optionsExplicit" in patch) meta.optionsExplicit = Boolean(patch.optionsExplicit);
+  // An empty text+images draft clears the parked slot instead of leaving stale content behind.
+  writeDraft(key, text.trim() || images.length > 0 ? { value: text, images } : null);
+  setSnapshot({
+    ...current,
+    key,
+    cwd,
+    text,
+    images,
+    ...meta,
+    rev: ++revCounter,
+    updatedAt: Date.now(),
+  });
+  if (moved || optionsTouched) storeMeta(key, meta);
   return true;
 }
 
@@ -245,6 +412,8 @@ export function addToNewSessionDraft(payload: { text?: string; images?: ChatDraf
         backend: null,
         toolPreset: null,
         permissionMode: null,
+        detach: null,
+        optionsExplicit: false,
         rev: ++revCounter,
         updatedAt: Date.now(),
       };
@@ -272,6 +441,8 @@ export function openNewSessionDraftAt(cwd: string, opts: { create?: boolean } = 
     backend: null,
     toolPreset: null,
     permissionMode: null,
+    detach: null,
+    optionsExplicit: false,
     rev: ++revCounter,
     updatedAt: Date.now(),
   });
@@ -283,6 +454,7 @@ export function clearNewSessionDraft(): void {
   const current = snapshot;
   if (!current) return;
   writeDraft(current.key, null);
+  clearStoredMeta(current.key);
   revCounter += 1;
   setSnapshot(null);
 }
@@ -309,6 +481,8 @@ export function resetNewSessionDraftForTests(): void {
 
 export const newSessionDraftService: NewSessionDraftService = {
   get: getNewSessionDraft,
+  getWorkspaces: getNewSessionWorkspaceOptions,
+  subscribeWorkspaces: subscribeNewSessionWorkspaceOptions,
   write: writeNewSessionDraft,
   add: addToNewSessionDraft,
   openAt: openNewSessionDraftAt,

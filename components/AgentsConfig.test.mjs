@@ -167,7 +167,8 @@ test("reuses the ChatInput model selector with scoped models", () => {
   // cwd moved into the POST body so it never lands in the URL (9968e2f security fix); assertions follow the change — cwd is in the request body, no longer in the URL
   assert.match(source, /fetch\(apiUrl\(`\/api\/models`\), \{[\s\S]*?method: "POST"[\s\S]*?body: JSON\.stringify\(\{ cwd \}\)/);
   assert.match(source, /import \{ ModelSelector \} from "\.\/ModelSelector(\.tsx)?"/);
-  assert.match(chatInputSource, /import \{ ModelSelector, type ModelSelectorOption \} from "\.\/ModelSelector(\.tsx)?"/);
+  assert.match(chatInputSource, /import \{ ModelSelector,[^}]*type ModelSelectorOption[^}]*\} from "\.\/ModelSelector(\.tsx)?"/);
+  assert.match(chatInputSource, /modelSelectorOptionsFromCatalog\(/);
   assert.match(source, /<ModelSelector[\s\S]*?options=\{modelSelectorOptions\}[\s\S]*?variant="field"/);
   assert.match(chatInputSource, /<ModelSelector[\s\S]*?options=\{modelOptions\}/);
   assert.match(modelSelectorSource, /filterModelOptions\((?:listed \?\? \[\], )?filter\)/); // 合并适配：上游 scope 切换的 listed 间接层

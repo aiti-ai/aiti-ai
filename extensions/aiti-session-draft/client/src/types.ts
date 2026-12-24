@@ -20,6 +20,10 @@ export interface DraftSnapshot {
   toolPreset: string | null;
   /** Mirrors the host draft snapshot's permission mode (optional: older hosts omit it). */
   permissionMode?: string | null;
+  /** Explicit detach pick (optional: older hosts omit it; null = saved preference). */
+  detach?: boolean | null;
+  /** True once an option was edited here: the snapshot's option fields are authoritative. */
+  optionsExplicit?: boolean;
   rev: number;
   updatedAt: number;
 }
@@ -33,6 +37,13 @@ export interface DelayedValue {
 export interface DraftPatch {
   text?: string;
   images?: DraftImage[];
+  cwd?: string;
+  choices?: DraftChoices | null;
+  backend?: string | null;
+  toolPreset?: string | null;
+  permissionMode?: string | null;
+  detach?: boolean | null;
+  optionsExplicit?: boolean;
   rev?: number;
 }
 
@@ -46,8 +57,15 @@ export interface ChatOptions {
   toolPreset: string | null;
 }
 
+export interface WorkspaceOption {
+  key: string;
+  root: string;
+}
+
 export interface HostDraftService {
   get(): DraftSnapshot | null;
+  getWorkspaces?: () => WorkspaceOption[];
+  subscribeWorkspaces?: (cb: () => void) => () => void;
   write(patch: DraftPatch): boolean;
   add(payload: { text?: string; images?: DraftImage[]; cwd?: string }): boolean;
   openAt(cwd: string, opts?: { create?: boolean }): boolean;

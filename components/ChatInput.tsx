@@ -96,7 +96,8 @@ import type { ToolPreset } from "@/lib/tool-presets";
 import { COMPOSER_MAX_HEIGHT } from "@/lib/composer-textarea.ts";
 import { SelectorRow } from "./SelectorRow.tsx";
 import { showCompletionMenu } from "@/lib/composer-menus.ts";
-import { ModelSelector, type ModelSelectorOption } from "./ModelSelector.tsx";
+import { ModelSelector, modelSelectorOptionsFromCatalog, type ModelSelectorOption } from "./ModelSelector.tsx";
+import { ThinkingLevelMenu, THINKING_LEVEL_OPTIONS, THINKING_LEVEL_DESC_KEYS, thinkingLevelDisplayLabel } from "./ThinkingLevelMenu.tsx";
 
 import { filterModelOptions } from "./ModelSelector.tsx";
 export { filterModelOptions } from "./ModelSelector.tsx";
@@ -618,12 +619,6 @@ function subscribeUpwardMenuMaxHeight(
     if (frameId !== null) cancelAnimationFrame(frameId);
   };
 }
-
-const THINKING_LEVELS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const THINKING_LEVEL_DESC_KEYS: Record<typeof THINKING_LEVELS[number], MessageKey> = {
-  auto: "chat.thinkingUseDefault", off: "chat.thinkingOff", minimal: "chat.thinkingMinimal", low: "chat.thinkingLow",
-  medium: "chat.thinkingMedium", high: "chat.thinkingHigh", xhigh: "chat.thinkingXhigh", max: "chat.thinkingMax",
-};
 
 function formatTokenCount(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -1789,7 +1784,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [, setCollapsedProviders] = useState<Record<string, boolean>>({});
   const collapsedProvidersInitializedRef = useRef(false);
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
-  const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   // Mobile ＋ panel (v4: ⓘ upgraded into the ＋ panel — model/thinking/tools/
   // compaction/sound/queue sections + extension status/extension panels (open by
   // default) + bottom action area (core: camera/files//commands; the composerTools
@@ -1852,7 +1846,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const chatHooksRef = useRef<ReturnType<typeof useChatHooks>>([]);
   chatHooksRef.current = useChatHooks();
   const toolDropdownRef = useRef<HTMLDivElement>(null);
-  const thinkingDropdownRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Cycle the bottom panels (queue banner + input + toolbar) to leave more
@@ -3402,7 +3395,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setHistoryMenuOpen(false);
     setModelDropdownOpen(false);
     setToolDropdownOpen(false);
-    setThinkingDropdownOpen(false);
     try { window.dispatchEvent(new CustomEvent("pi-web:composer-affix-cancel")); } catch { /* fine with no listener */ }
     // WeChat-style ＋ panel: retract the keyboard so the sheet gets the full
     // space above the input row instead of the keyboard-squeezed remainder.
@@ -4518,16 +4510,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [atMenuOpen, atQuery, extensionUiOpen]);
 
   // Build model options: prefer modelList (has provider info), fallback to modelNames
-  const modelOptions: ModelSelectorOption[] = (() => {
-    if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, status: m.disabled ? "disabled" : m.avail, ...(m.providerRL ? { providerRL: true } : {}), ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.badge ? { badge: m.badge } : {}), ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}) }));
-    }
-    return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
-      provider: model?.provider ?? "unknown",
-      modelId,
-      name,
-    }));
-  })();
+  const modelOptions: ModelSelectorOption[] = modelSelectorOptionsFromCatalog(modelList, modelNames, model?.provider ?? "unknown");
   const filteredModelOptions = filterModelOptions(modelOptions, modelFilter);
 
   // Group options by provider, preserving insertion order
@@ -4585,12 +4568,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const compactResultText = compactResult
     ? `${compactResult.reason && compactResult.reason !== "manual" ? `${compactResult.reason[0].toUpperCase()}${compactResult.reason.slice(1)} ` : t("chat.compacted")} ${formatTokenCount(compactResult.tokensBefore)} -> ${formatTokenCount(compactResult.estimatedTokensAfter)} tokens (${t("chat.tokensSaved", { saved: formatTokenCount(compactSavedTokens) })})`
     : null;
-  const resolvedThinkingLevel = thinkingLevel && thinkingLevel !== "auto" ? thinkingLevel : null;
-  const thinkingDisplayLabel = (() => {
-    const lvl = resolvedThinkingLevel ?? "auto";
-    if (lvl === "auto" || !thinkingLevelMap) return lvl;
-    return thinkingLevelMap[lvl] ?? lvl;
-  })();
+  const thinkingDisplayLabel = thinkingLevelDisplayLabel(thinkingLevel, thinkingLevelMap);
   const rawToolPresetLabel = Object.entries(TOOL_PRESET_MAP).find(([, v]) => v === (toolPreset ?? "configured"))?.[0] ?? "configured";
   const toolPresetLabel = rawToolPresetLabel === "chat-only" ? t("chat.chatOnly") : rawToolPresetLabel;
 
@@ -4599,9 +4577,6 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const handler = (e: MouseEvent) => {
       if (toolDropdownRef.current && !toolDropdownRef.current.contains(e.target as Node)) {
         setToolDropdownOpen(false);
-      }
-      if (thinkingDropdownRef.current && !thinkingDropdownRef.current.contains(e.target as Node)) {
-        setThinkingDropdownOpen(false);
       }
       if (historyMenuRef.current && !historyMenuRef.current.contains(e.target as Node) && !textareaRef.current?.contains(e.target as Node)) {
         setHistoryMenuOpen(false);
@@ -6518,99 +6493,16 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               alignItems: "center",
               gap: 1,
             }}>
-            {onThinkingLevelChange && (
-              <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
-                <button
-                  onClick={() => setThinkingDropdownOpen((v) => !v)}
-                  title={isStreaming
-                    ? t("chat.currentReasoning", { level: thinkingDisplayLabel })
-                    : t("chat.changeReasoning", { level: thinkingDisplayLabel })}
-                  aria-label={t("chat.changeReasoningLabel")}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
-                    padding: isMobile ? "0 10px" : "0 5px",
-                    width: isMobile ? "auto" : undefined,
-                    height: controlSize,
-                    background: thinkingDropdownOpen ? "var(--bg-hover)" : "none",
-                    border: "none",
-                    borderRadius: 9,
-                    color: "var(--text-muted)",
-                    cursor: "pointer",
-                    fontSize: 12,
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = "var(--bg-hover)";
-                    e.currentTarget.style.color = "var(--text)";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = thinkingDropdownOpen ? "var(--bg-hover)" : "none";
-                    e.currentTarget.style.color = "var(--text-muted)";
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.7.78 3.21 2 4.21V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.29c1.22-1 2-2.51 2-4.21A5.5 5.5 0 0 0 9.5 2z" />
-                    <line x1="7" y1="18" x2="12" y2="18" />
-                    <line x1="8" y1="21" x2="11" y2="21" />
-                  </svg>
-                  <span style={{ whiteSpace: "nowrap" }}>{thinkingDisplayLabel}</span>
-                </button>
-                {thinkingDropdownOpen && (
-                  <div data-input-overlay="1" className="motion-open-up" style={{
-                    position: "absolute", bottom: "calc(100% + 6px)",
-                    ...(isMobile ? { left: 0 } : { right: 0 }),
-                    zIndex: 100, background: "var(--bg)", border: "1px solid var(--border)",
-                    borderRadius: 8, boxShadow: "0 -4px 16px rgba(0,0,0,0.10)",
-                    overflow: "hidden", minWidth: 180,
-                  }}>
-                    {THINKING_LEVELS.filter((lvl) => {
-                      if (!availableThinkingLevels) return true;
-                      if (lvl === "auto") return true;
-                      return availableThinkingLevels.includes(lvl);
-                    }).map((lvl) => {
-                      const isActive = lvl === "auto"
-                        ? isAutoThinkingSelection
-                        : !isAutoThinkingSelection && resolvedThinkingLevel === lvl;
-                      const desc = t(THINKING_LEVEL_DESC_KEYS[lvl]);
-                      const mappedVal = (lvl !== "auto" && thinkingLevelMap) ? thinkingLevelMap[lvl] : undefined;
-                      const displayLabel = (mappedVal != null && mappedVal !== lvl) ? mappedVal : lvl;
-                      const showOriginal = mappedVal != null && mappedVal !== lvl;
-                      return (
-                        <SelectorRow
-                          key={lvl}
-                          active={isActive}
-                          onSelect={() => {
-                            setThinkingDropdownOpen(false);
-                            if (lvl === "auto") {
-                              if (!isAutoThinkingSelection) onThinkingLevelChange("auto");
-                              return;
-                            }
-                            if (!isActive || isAutoThinkingSelection) onThinkingLevelChange(lvl);
-                          }}
-                          gutter={Boolean(onSetDefaultThinkingLevel)}
-                          star={onSetDefaultThinkingLevel && lvl !== "auto"
-                            ? {
-                                isDefault: savedDefaultThinkingLevel === lvl,
-                                saveLabel: t("chat.saveDefaultThinking"),
-                                defaultLabel: t("chat.defaultThinking"),
-                                onSave: () => {
-                                  setThinkingDropdownOpen(false);
-                                  onSetDefaultThinkingLevel(lvl);
-                                },
-                              }
-                            : undefined}
-                        >
-                          <span style={{ flex: 1 }}>
-                            {displayLabel}
-                            {showOriginal && <span style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", marginLeft: 5 }}>({lvl})</span>}
-                          </span>
-                          <span style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 8 }}>{desc}</span>
-                        </SelectorRow>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
+            <ThinkingLevelMenu
+              thinkingLevel={thinkingLevel}
+              isAutoSelection={isAutoThinkingSelection}
+              isStreaming={isStreaming}
+              availableThinkingLevels={availableThinkingLevels}
+              thinkingLevelMap={thinkingLevelMap}
+              onThinkingLevelChange={onThinkingLevelChange}
+              savedDefaultThinkingLevel={savedDefaultThinkingLevel}
+              onSetDefaultThinkingLevel={onSetDefaultThinkingLevel}
+            />
             {/* Not gated on isStreaming: session/set_mode is a control-plane request the
                 agent accepts mid-run (qoder/ACP switch while a turn is in flight). Hiding
                 the entry while busy made "switch it now" impossible exactly when the user
@@ -7016,7 +6908,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   open={infoSheetSections.has("thinking")}
                   onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); if (n.has("thinking")) n.delete("thinking"); else n.add("thinking"); return n; })}
                 >
-                  {THINKING_LEVELS.filter((lvl) => {
+                  {THINKING_LEVEL_OPTIONS.filter((lvl) => {
                     if (!availableThinkingLevels) return true;
                     if (lvl === "auto") return true;
                     return availableThinkingLevels.includes(lvl);

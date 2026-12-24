@@ -15,6 +15,7 @@ import test from "node:test";
 const appShell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const chatWindow = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const extTypes = await readFile(new URL("../lib/ext/types.ts", import.meta.url), "utf8");
+const optionControls = await readFile(new URL("./NewSessionOptionControls.tsx", import.meta.url), "utf8");
 
 function callbackBody(source, name, nextName) {
   const start = source.indexOf(`const ${name} = useCallback`);
@@ -84,13 +85,16 @@ test("extension entries are built into the Backend picker's pinned actions", () 
 });
 
 test("the Workspace selector renders before Backend", () => {
-  // Labels are localized (chat.newSessionWorkspace / chat.newSessionBackend).
-  const workspaceAt = chatWindow.indexOf('{t("chat.newSessionWorkspace")}');
+  // Labels are localized (chat.newSessionWorkspace / chat.newSessionBackend); the native
+  // dropdown itself is the shared WorkspaceSelect component (also used by the draft pad).
+  assert.match(optionControls, /\{t\("chat\.newSessionWorkspace"\)\}/);
+  assert.match(optionControls, /onChange=\{\(e\) => onChange\(e\.target\.value \|\| null\)\}/);
+  const workspaceAt = chatWindow.indexOf("<WorkspaceSelect");
   const backendAt = chatWindow.indexOf('{t("chat.newSessionBackend")}');
-  assert.notEqual(workspaceAt, -1, "Workspace label missing");
+  assert.notEqual(workspaceAt, -1, "Workspace selector missing");
   assert.notEqual(backendAt, -1, "Backend label missing");
   assert.ok(workspaceAt < backendAt, "Workspace should render before Backend");
   // defaults to the current cwd; the selection is passed back to AppShell (null = current workspace)
   assert.match(chatWindow, /value=\{newSessionWorkspace \?\? newSessionCwd \?\? ""\}/);
-  assert.match(chatWindow, /onNewSessionWorkspaceChange\?\.\(e\.target\.value \|\| null\)/);
+  assert.match(chatWindow, /onChange=\{\(cwd\) => onNewSessionWorkspaceChange\?\.\(cwd\)\}/);
 });

@@ -24,13 +24,13 @@ When a fresh composer has content and you open any old session, the draft is par
 - **Create & switch** (`Ctrl/Cmd+Shift+Enter`): open the real new-session page and auto-submit the draft there, so the reply is immediately visible.
 - **Home**: hand every character and image back to the fresh composer, where every option is editable.
 - **Selected content**: sending a selection to "New session" (aiti-msg-smart) also lands in this pad.
-- **Options line**: the model / reasoning / permission / agent / tools that will apply, inherited from the chat on screen when the parked draft has none.
+- **Workspace + option bar**: the top row is the welcome page's workspace dropdown (dropdown only — no upload-workspace footer and no branch/worktree picker); the bar below embeds the welcome page's own controls for model, reasoning, backend and "survive restarts". Picks persist with the draft and are resolved by the same host rules when the new session is created (an untouched draft still inherits the chat on screen).
 
 The draft is not a copy: it is the host's parked new-session slot (`parked-new:<cwd>`), so crash recovery, the next fresh composer and this pad all read and write the same object.
 
 ## Contracts
 
-- Host client service `pi-web.newSessionDraft`: `get / write / add / openAt / clear / subscribe / openFullPage / sendAndSwitch / sendInBackground / getOptions / subscribeOptions / capabilities`.
+- Host client service `pi-web.newSessionDraft`: `get / write / add / openAt / clear / subscribe / openFullPage / sendAndSwitch / sendInBackground / getOptions / subscribeOptions / getWorkspaces / subscribeWorkspaces / capabilities`.
 - Extension client service `aiti-session-draft.pad`: `add / open / openFor / getState / subscribe` — other extensions (e.g. aiti-msg-smart's "new session" action) route their collected content here.
 - Composer surface marker `data-composer-surface="aiti-session-draft"`: aiti-ai-input anchors its suggestion bar and ghost text to the focused pad input.
 - Pure client extension: no server hook; sending goes through host services, never around preparers or checks.

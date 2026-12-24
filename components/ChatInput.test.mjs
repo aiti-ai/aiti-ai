@@ -1366,6 +1366,7 @@ test("mobile bottom row pinned to both ends: the model fills the middle space (f
 
 test("only the chat composer offers saving a default model or reasoning level", () => {
   const chatInputSource = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
+  const thinkingMenuSource = readSourceSync(new URL("./ThinkingLevelMenu.tsx", import.meta.url));
   const agentsConfigSource = readSourceSync(new URL("./AgentsConfig.tsx", import.meta.url));
   // Every composer instance (desktop dropdown, mobile expanded row, mobile info sheet) offers the
   // default star: leaving it off a mobile instance silently drops the feature on small screens.
@@ -1374,7 +1375,8 @@ test("only the chat composer offers saving a default model or reasoning level", 
   assert.equal((chatInputSource.match(/\bdefaultValue=\{defaultModel\}/g) || []).length, selectorCount);
   assert.equal((chatInputSource.match(/\bonSetDefault=\{onSetDefaultModel\}/g) || []).length, selectorCount);
   // "auto" means "use the default", so it never gets a star of its own.
-  assert.match(chatInputSource, /star=\{onSetDefaultThinkingLevel && lvl !== "auto"/);
+  // (The reasoning dropdown lives in ThinkingLevelMenu, shared with the draft pad.)
+  assert.match(thinkingMenuSource, /star=\{onSetDefaultThinkingLevel && lvl !== "auto"/);
   // A subagent profile's model is not the default for new chats.
   assert.doesNotMatch(agentsConfigSource, /onSetDefault/);
 });

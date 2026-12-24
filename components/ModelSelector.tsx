@@ -32,6 +32,48 @@ export interface ModelSelectorGroup {
   options: ModelSelectorOption[];
 }
 
+/** Entry shape read from the model catalog (useSessionModels.modelList). */
+export interface ModelCatalogEntryLike {
+  id: string;
+  name: string;
+  provider: string;
+  providerName?: string;
+  avail?: ModelSelectorOption["status"];
+  providerRL?: boolean;
+  hint?: string;
+  note?: string;
+  disabled?: boolean;
+  badge?: { en: string; zh: string };
+  contextWindow?: number;
+}
+
+/** Catalog → ModelSelector rows (shared by the composer and the draft pad). */
+export function modelSelectorOptionsFromCatalog(
+  modelList: readonly ModelCatalogEntryLike[] | null | undefined,
+  modelNames: Record<string, string> | null | undefined,
+  fallbackProvider: string | null = "unknown",
+): ModelSelectorOption[] {
+  if (modelList && modelList.length > 0) {
+    return modelList.map((m) => ({
+      provider: m.provider,
+      providerName: m.providerName,
+      modelId: m.id,
+      name: m.name,
+      status: m.disabled ? "disabled" : m.avail,
+      ...(m.providerRL ? { providerRL: true } : {}),
+      ...(m.hint ? { hint: m.hint } : {}),
+      ...(m.note ? { note: m.note } : {}),
+      ...(m.badge ? { badge: m.badge } : {}),
+      ...(typeof m.contextWindow === "number" ? { contextWindow: m.contextWindow } : {}),
+    }));
+  }
+  return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
+    provider: fallbackProvider ?? "unknown",
+    modelId,
+    name,
+  }));
+}
+
 interface ModelSelectorProps {
   options: ModelSelectorOption[];
   value?: { provider: string; modelId: string } | null;

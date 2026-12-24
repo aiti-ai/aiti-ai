@@ -24,13 +24,13 @@
 - **新建并切换**（`Ctrl/Cmd+Shift+Enter`）：打开真正的新会话页并在那里自动提交草稿，回复立即可见。
 - **回首页**：全部文字与图片回到真正的新会话输入框，选项随便改。
 - **选中内容**：把选区发给「新会话」（aiti-msg-smart）时，也会加入这里。
-- **选项行**：将生效的模型 / 推理 / 权限 / Agent / 工具；驻留草稿没有时继承当前屏幕上的会话。
+- **顶部工作区 / 选项栏**：顶部是工作区下拉（只用欢迎页的下拉选择，不带「上传工作区」和分支选择器）；下方选项栏直接复用宿主欢迎页的控件调整模型、推理、后端和「重启不中断」，改动随草稿持久化，宿主创建新会话时按同一套解析规则生效（草稿未改动时继承当前屏幕上的会话）。
 
 草稿不是副本：它就是宿主的驻留槽 `parked-new:<cwd>`，崩溃恢复、下一个新会话输入框和本面板读写同一个对象。
 
 ## 契约
 
-- 宿主客户端服务 `pi-web.newSessionDraft`：`get / write / add / openAt / clear / subscribe / openFullPage / sendAndSwitch / sendInBackground / getOptions / subscribeOptions / capabilities`。
+- 宿主客户端服务 `pi-web.newSessionDraft`：`get / write / add / openAt / clear / subscribe / openFullPage / sendAndSwitch / sendInBackground / getOptions / subscribeOptions / getWorkspaces / subscribeWorkspaces / capabilities`。
 - 扩展客户端服务 `aiti-session-draft.pad`：`add / open / openFor / getState / subscribe` —— 其它扩展（如 aiti-msg-smart 的「新会话」动作）把收集到的内容路由到这里。
 - 输入面标记 `data-composer-surface="aiti-session-draft"`：aiti-ai-input 的候选条与 ghost text 锚定到聚焦的草稿台输入框。
 - 纯客户端扩展：不注册服务端 hook；发送全走宿主服务，不绕 preparer 与检查。

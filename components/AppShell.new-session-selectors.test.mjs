@@ -18,6 +18,7 @@ const chatWindow = await readSource(new URL("./ChatWindow.tsx", import.meta.url)
 const useAgentSession = await readSource(new URL("../hooks/useAgentSession.ts", import.meta.url));
 const extTypes = await readSource(new URL("../lib/ext/types.ts", import.meta.url));
 const preparers = await readSource(new URL("../hooks/new-session-preparers.ts", import.meta.url));
+const optionControls = await readSource(new URL("./NewSessionOptionControls.tsx", import.meta.url));
 
 test("slot contract: newSessionSelectors + newSessionPreparers are declared in ExtSlotName/ui declarations/contract map", () => {
   assert.match(extTypes, /"newSessionSelectors"/);
@@ -101,7 +102,9 @@ test("Workspace selector takeover: declared contract + native fallback, staged t
   const selectorsAt = chatWindow.indexOf('name="newSessionSelectors"');
   assert.ok(labelAt !== -1 && takeoverAt > labelAt && takeoverAt < selectorsAt, "takeover slot sits inside the Workspace box, before newSessionSelectors");
   // the native selector's own path is unchanged for hosts without the extension
-  assert.match(chatWindow, /onChange=\{\(e\) => onNewSessionWorkspaceChange\?\.\(e\.target\.value \|\| null\)\}/);
+  // (WorkspaceSelect forwards e.target.value || null; ChatWindow stages it)
+  assert.match(optionControls, /onChange=\{\(e\) => onChange\(e\.target\.value \|\| null\)\}/);
+  assert.match(chatWindow, /onChange=\{\(cwd\) => onNewSessionWorkspaceChange\?\.\(cwd\)\}/);
 });
 
 test("the takeover stages like the native selector: setTarget → handleNewSessionWorkspaceChange", () => {

@@ -7,11 +7,13 @@ const chatWindow = await read("./ChatWindow.tsx");
 const useAgentSession = await read("../hooks/useAgentSession.ts");
 const scheduleIndex = await read("../extensions/aiti-ai-schedule/index.ts");
 const scheduleEngine = await read("../extensions/aiti-ai-schedule/sched/engine.ts");
+const optionControls = await read("./NewSessionOptionControls.tsx");
 
 test("new-session intent bar renders the alarm control right after survive restarts", () => {
   const controlImport = /import \{ DelayedSendControl \} from "\.\/DelayedSendControl\.tsx";/.test(chatWindow);
   assert.ok(controlImport, "DelayedSendControl import missing");
-  const restore = chatWindow.indexOf('{t("chat.surviveRestarts")}');
+  assert.match(optionControls, /\{t\("chat\.surviveRestarts"\)\}/);
+  const restore = chatWindow.indexOf("<DetachedToggle");
   const control = chatWindow.indexOf("<DelayedSendControl value={delayedSend} onChange={setDelayedSend} />");
   assert.ok(restore > -1 && control > restore, "alarm control must come after the survive restarts toggle");
   assert.match(chatWindow, /newSessionDelayedSend: delayedSend/);
