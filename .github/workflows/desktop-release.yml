@@ -212,9 +212,13 @@ jobs:
     needs: [validate, test]
     strategy:
       fail-fast: false
+      # Both dmgs run on the arm64 image: the x64 shell comes from the npm
+      # package and hdiutil/codesign are architecture-neutral, while the
+      # macos-15-intel runner pool queued the job for 15 minutes and GitHub
+      # cancelled it (2026-12-25).
       matrix:
         include:
-          - os: macos-15-intel
+          - os: macos-15
             arch: x64
           - os: macos-15
             arch: arm64
