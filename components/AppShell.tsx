@@ -4114,32 +4114,64 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         if (getNewSessionDraft()?.rev === draft.rev) writeNewSessionDraft({ text: "", images: [] });
         return { ok: true, scheduledAt: delayed.at };
       }
-      const response = await fetch(apiUrl("/api/agent/new"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "prompt",
-          message: finalText,
-          ...(images.length ? { images } : {}),
-          ...buildNewSessionRequest({
-            cwd: prepared.cwd,
-            request: prepared.request,
-            toolPreset: isToolPreset(toolPreset) ? toolPreset : "configured",
-            backend,
-            detach,
-            model,
-            thinkingLevel,
-          }),
-        }),
+      const request = buildNewSessionRequest({
+        cwd: prepared.cwd,
+        request: prepared.request,
+        toolPreset: isToolPreset(toolPreset) ? toolPreset : "configured",
+        backend,
+        detach,
+        model,
+        thinkingLevel,
       });
-      const data = await response.json().catch(() => null) as { sessionId?: string; error?: string } | null;
-      if (!response.ok) return { ok: false, error: data?.error ?? `HTTP ${response.status}` };
+      // Non-local backends only provision in /api/agent/new (its provider path
+      // ignores the prompt); create the session there, then send the prompt through
+      // /api/agent/[id], matching the live composer and the schedule runner.
+      const externalBackend = typeof backend === "string" && backend.trim() !== "" && backend !== "local";
+      let sessionId: string | undefined;
+      if (externalBackend) {
+        const response = await fetch(apiUrl("/api/agent/new"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "ensure_session", ...request }),
+        });
+        const data = await response.json().catch(() => null) as { sessionId?: string; error?: string } | null;
+        if (!response.ok) return { ok: false, error: data?.error ?? `HTTP ${response.status}` };
+        sessionId = data?.sessionId;
+        if (!sessionId) return { ok: false, error: "Session creation returned no sessionId" };
+        try {
+          await sendAgentCommand(sessionId, {
+            type: "prompt",
+            message: finalText,
+            ...(images.length ? { images } : {}),
+          });
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            sessionId,
+          };
+        }
+      } else {
+        const response = await fetch(apiUrl("/api/agent/new"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "prompt",
+            message: finalText,
+            ...(images.length ? { images } : {}),
+            ...request,
+          }),
+        });
+        const data = await response.json().catch(() => null) as { sessionId?: string; error?: string } | null;
+        if (!response.ok) return { ok: false, error: data?.error ?? `HTTP ${response.status}` };
+        sessionId = data?.sessionId;
+      }
       setRefreshKey((key) => key + 1);
       // Keep the pad open and empty (user decision: send again right away); the sent
       // row with its session link lives in the extension. Edits made while the request
       // was in flight are newer than what was sent: never wipe them.
       if (getNewSessionDraft()?.rev === draft.rev) writeNewSessionDraft({ text: "", images: [] });
-      return { ok: true, sessionId: data?.sessionId };
+      return { ok: true, sessionId };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
