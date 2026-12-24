@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
 import { middleEllipsisName, TAIL_KEEP_INNER_STYLE, TAIL_KEEP_STYLE } from "@aiti-ai/ext-shared/file-name";
@@ -528,7 +528,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
   const overflowActiveIdx = closableTabs.findIndex((item) => item.id === activeTabId);
   const overflowLeftIds = overflowActiveIdx > 0 ? closableTabs.slice(0, overflowActiveIdx) : [];
   const overflowRightIds = overflowActiveIdx >= 0 ? closableTabs.slice(overflowActiveIdx + 1) : [];
-  const overflowCloseBtn = (label: string, icon: any, disabled: boolean, run: () => void) => (
+  const overflowCloseBtn = (label: string, icon: ReactNode, disabled: boolean, run: () => void) => (
     <button
       type="button"
       role="menuitem"
