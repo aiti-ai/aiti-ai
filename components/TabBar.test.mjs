@@ -206,6 +206,14 @@ test("an overflowing strip offers a vertical all-tabs switcher", () => {
   assert.match(source, /data-tab-overflow-row="1"/);
   assert.match(source, /\[data-tab-overflow-row\]:not\(:disabled\)/);
   assert.match(source, /onClick=\{\(\) => \{ onSelectTab\(tab\.id\); setOverflowMenu\(null\); \}\}/);
+  // Close family anchors the top of the switcher menu: left / current / right / all
+  assert.match(source, /data-tab-overflow-close="1"/);
+  assert.match(source, /const overflowLeftIds = overflowActiveIdx > 0 \? closableTabs\.slice\(0, overflowActiveIdx\) : \[\];/);
+  assert.match(source, /const overflowRightIds = overflowActiveIdx >= 0 \? closableTabs\.slice\(overflowActiveIdx \+ 1\) : \[\];/);
+  assert.match(source, /overflowCloseBtn\(t\("tabbar\.closeLeft"\)/);
+  assert.match(source, /overflowCloseBtn\(t\("tabbar\.close"\)/);
+  assert.match(source, /overflowCloseBtn\(t\("tabbar\.closeRight"\)/);
+  assert.match(source, /overflowCloseBtn\(t\("tabbar\.closeAll"\)/);
 });
 
 test("overflowing tabs keep the whole bar: the strip has no scrollbar", () => {

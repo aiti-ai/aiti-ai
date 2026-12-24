@@ -83,9 +83,9 @@ export function DockPosIcon({ name, size = 16 }: { name: FilePosIconName; size?:
 
 /** Close-family glyphs for the tab context menu: the same 24 grid and stroke as
  *  the position icons, at the menu's 14px icon slot. */
-function TabCloseIcon({ kind }: { kind: "left" | "right" | "others" | "all" }) {
+function TabCloseIcon({ kind, size = 14 }: { kind: "left" | "right" | "others" | "all"; size?: number }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {kind === "left" ? (<><line x1="3" y1="4" x2="3" y2="20" /><path d="m12 7-5 5 5 5" /><path d="M17 12H7" /></>) :
         kind === "right" ? (<><line x1="21" y1="4" x2="21" y2="20" /><path d="m12 7 5 5-5 5" /><path d="M7 12h10" /></>) :
         kind === "others" ? (<><rect x="8" y="8" width="12" height="12" rx="2" /><path d="m12 12 4 4M16 12l-4 4" /><path d="M4 15V5a1 1 0 0 1 1-1h10" /></>) :
@@ -521,6 +521,35 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
   // The all-tabs switcher only earns its slot when the strip actually overflows.
   const showTabList = tabs.length > 1 && (canScrollLeft || canScrollRight);
 
+  // Close family at the top of the all-tabs menu (close left / current / right / all), anchored
+  // to the active tab — same relative math as the tab context menu. Buttons whose target set is
+  // empty render disabled so the row stays stable instead of appearing/disappearing.
+  const closableTabs = tabs.filter((item) => !item.closing);
+  const overflowActiveIdx = closableTabs.findIndex((item) => item.id === activeTabId);
+  const overflowLeftIds = overflowActiveIdx > 0 ? closableTabs.slice(0, overflowActiveIdx) : [];
+  const overflowRightIds = overflowActiveIdx >= 0 ? closableTabs.slice(overflowActiveIdx + 1) : [];
+  const overflowCloseBtn = (label: string, icon: any, disabled: boolean, run: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      title={label}
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      data-tab-overflow-close="1"
+      onClick={() => { if (disabled) return; setOverflowMenu(null); run(); }}
+      onMouseEnter={(e) => { if (disabled) return; e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-muted)"; }}
+      style={{
+        width: 28, height: 28, display: "inline-flex", alignItems: "center", justifyContent: "center",
+        border: "none", borderRadius: 6, padding: 0, background: "none", flexShrink: 0,
+        color: "var(--text-muted)", cursor: disabled ? "default" : "pointer",
+        fontFamily: "inherit", opacity: disabled ? 0.4 : 1,
+      }}
+    >
+      {icon}
+    </button>
+  );
+
   return (
     <div
       ref={listRef}
@@ -910,6 +939,24 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
             boxShadow: "0 8px 24px rgba(0,0,0,.28)", padding: 4, fontSize: 12,
           }}
         >
+          {/* Close family first (the same group as the tab context menu): left / current /
+              right / all relative to the active tab; disabled when there is nothing to close. */}
+          <div
+            role="group"
+            aria-label={t("files.closeGroup")}
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "5px 8px" }}
+          >
+            <span style={{ fontSize: 12, color: "var(--text-dim)", flexShrink: 0, userSelect: "none", whiteSpace: "nowrap" }}>
+              {t("files.closeGroup")}
+            </span>
+            <div style={{ display: "flex", gap: 6, marginLeft: "auto", flexShrink: 0 }}>
+              {overflowCloseBtn(t("tabbar.closeLeft"), <TabCloseIcon kind="left" size={16} />, overflowLeftIds.length === 0, () => overflowLeftIds.forEach((item) => onCloseTab(item.id)))}
+              {overflowCloseBtn(t("tabbar.close"), <CloseIcon size={16} />, !closableTabs.some((item) => item.id === activeTabId), () => onCloseTab(activeTabId))}
+              {overflowCloseBtn(t("tabbar.closeRight"), <TabCloseIcon kind="right" size={16} />, overflowRightIds.length === 0, () => overflowRightIds.forEach((item) => onCloseTab(item.id)))}
+              {overflowCloseBtn(t("tabbar.closeAll"), <TabCloseIcon kind="all" size={16} />, closableTabs.length === 0, () => closableTabs.forEach((item) => onCloseTab(item.id)))}
+            </div>
+          </div>
+          <div role="separator" style={{ height: 1, background: "var(--border)", margin: "2px 4px" }} />
           <div role="presentation" style={{ padding: "4px 8px 6px", color: "var(--text-dim)", fontSize: 11 }}>
             {t("files.openTabs")} · {tabs.length}
           </div>
