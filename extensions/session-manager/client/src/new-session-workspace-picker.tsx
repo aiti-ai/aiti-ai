@@ -38,7 +38,17 @@ export interface NewSessionWorkspacePickerProps {
   cwd: string | null;
   /** What the host's selector currently shows (the staged target, else the current cwd). */
   selected: string | null;
-  isMobile: boolean;
+  isMobile?: boolean;
+  /** Custom pick handler (session draft pad): when set, picking calls this instead of
+   *  staging through the host `pi-web.newSession` service (the caller owns the draft target). */
+  onPick?: (path: string) => void;
+  /** Footer actions (get / upload / manage a workspace). Defaults true; the draft pad
+   *  hides them so the menu stays a plain workspace selector. */
+  showActions?: boolean;
+  /** Portal z-index for the menu (default 1000; float-embedded callers raise it above the panel). */
+  overlayZIndex?: number;
+  /** Trigger max width (default the welcome page's min(52vw, 360px)). */
+  triggerMaxWidth?: string;
 }
 
 interface NewSessionService {
@@ -137,9 +147,13 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
   // setCwd is the old-host fallback (moves the fresh composer immediately).
   const stage = useCallback((path: string) => {
     if (!path) return;
-    const service = getExtService<NewSessionService>("pi-web.newSession");
     setOpen(false);
     setFilter("");
+    if (onPickRef.current) {
+      onPickRef.current(path);
+      return;
+    }
+    const service = getExtService<NewSessionService>("pi-web.newSession");
     if (service?.setTarget) {
       service.setTarget(path);
       return;
@@ -181,9 +195,14 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
     // action row) belong to that dialog — treating them as "outside" would close this
     // dropdown and unmount the dialog mid-interaction (the slot item owning its open
     // state lives inside this dropdown).
-    const inFloatPanel = (target: EventTarget | null): boolean => (
-      !!(target && typeof (target as Element).closest === "function" && (target as Element).closest("[data-ext-float]"))
-    );
+    // A float-hosted caller (the draft pad) is the menu's own root panel: presses inside
+    // that panel are outside the menu, not "inside another float dialog" (e.g. manage).
+    const rootFloat = triggerRef.current?.closest?.("[data-ext-float]") ?? null;
+    const inFloatPanel = (target: EventTarget | null): boolean => {
+      if (!target || typeof (target as Element).closest !== "function") return false;
+      const float = (target as Element).closest("[data-ext-float]");
+      return Boolean(float && float !== rootFloat);
+    };
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (popRef.current?.contains(target)) return;
@@ -215,6 +234,8 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
     };
   }, [open]);
 
+  const onPickRef = useRef(props.onPick);
+  onPickRef.current = props.onPick;
   const label = current ? displayCwd(current, homeDir) : t("sidebar.selectProject");
   const dialog = lazyExtView({
     active: browseOpen,
@@ -258,7 +279,7 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
           alignItems: "center",
           gap: 6,
           minWidth: 0,
-          maxWidth: "min(52vw, 360px)",
+          maxWidth: props.triggerMaxWidth ?? "min(52vw, 360px)",
           padding: "4px 8px",
           background: "var(--bg-hover)",
           border: "1px solid var(--border)",
@@ -280,7 +301,7 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
           aria-label={t("sidebar.workspacePicker")}
           style={{
             position: "fixed",
-            zIndex: 1000,
+            zIndex: props.overlayZIndex ?? 1000,
             left: pos ? pos.left : -99999,
             top: pos ? pos.top : -99999,
             width: Math.min(360, window.innerWidth - 16),
@@ -318,7 +339,7 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
               browse: t("sidebar.browseFolders"),
               browseTitle: t("sidebar.browseFoldersTitle"),
             }}
-            actions={renderSlot("workspacePickerActions", {
+            actions={props.showActions === false ? null : renderSlot("workspacePickerActions", {
               extra: {
                 projects: visibleProjects.map((project) => ({ key: project.key, root: project.root })),
                 allProjects: projects.map((project) => ({ key: project.key, root: project.root })),

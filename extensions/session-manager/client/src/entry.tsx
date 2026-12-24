@@ -87,7 +87,7 @@ import { SidebarDock } from "./sidebar-dock";
 import { SidebarContentDock } from "./sidebar-content";
 import { openProjectSettings } from "./project-settings";
 import { NewSessionPicker, newSessionPrepare } from "./new-session-picker";
-import { NewSessionWorkspacePicker } from "./new-session-workspace-picker";
+import { NewSessionWorkspacePicker, type NewSessionWorkspacePickerProps } from "./new-session-workspace-picker";
 import { TopbarNewSession } from "./topbar-new-session";
 import { TopbarRunningSessions } from "./topbar-running-sessions";
 import { useGate, usePresent, seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock-lite";
@@ -636,6 +636,15 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
   // (pi-web.newSession.setTarget) exactly like the native <select> it replaces.
   ctx.registerItems?.("newSessionWorkspacePicker", [{ id: "projects", render: NewSessionWorkspacePicker }]);
   ctx.registerItems?.("newSessionPreparers", [{ id: "picker", meta: { prepare: newSessionPrepare } }]);
+  // Cross-extension renderer (the session draft pad): hands back the same
+  // NewSessionWorkspacePicker element so another composer surface can reuse this
+  // workspace menu instead of duplicating it. The caller supplies onPick (and may
+  // hide the footer actions / raise the portal z-index when hosted in a float panel).
+  const disposeWorkspacePickerSvc = typeof ctx.registerExtService === "function"
+    ? ctx.registerExtService("session-manager.workspacePicker", {
+        render: (props: NewSessionWorkspacePickerProps) => <NewSessionWorkspacePicker {...props} />,
+      })
+    : null;
 
   // 上传能力服务化（v2 Workspace Hub 复用，aiti-quickstart soft-depend）：UploadDialog
   // 开关提为模块级 store（window 事件 + 常驻宿主组件）——第三方 open({onSelect,onClose})
@@ -698,5 +707,6 @@ export default function register(ctx: Record<string, any>) { // host ctx is an u
     disposeUploadSvc?.();
     disposeTagsSvc?.();
     disposeProjectSettingsSvc?.();
+    disposeWorkspacePickerSvc?.();
   };
 }

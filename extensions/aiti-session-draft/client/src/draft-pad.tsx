@@ -459,6 +459,21 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const renderWorkspaceSelect = hostUi?.get?.("renderNewSessionWorkspaceSelect") as
     | ((props: NewSessionWorkspaceSelectHostProps) => ReactNode)
     | undefined;
+  // Another extension's surface (session-manager): its workspace picker (project list,
+  // filter, pins, default directory, browse) rendered through the shared host React via a
+  // client service — no copied menu here. Falls back to the host's native select when the
+  // provider is absent/disabled.
+  const renderWorkspacePicker = extSvc<{
+    render?: (props: {
+      cwd: string | null;
+      selected: string | null;
+      isMobile?: boolean;
+      onPick?: (path: string) => void;
+      showActions?: boolean;
+      overlayZIndex?: number;
+      triggerMaxWidth?: string;
+    }) => ReactNode;
+  }>("session-manager.workspacePicker")?.render;
   const renderDraftOptions = hostUi?.get?.("renderNewSessionDraftOptions") as
     | ((props: NewSessionDraftOptionsHostProps) => ReactNode)
     | undefined;
@@ -546,9 +561,25 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
         outline: dragOver ? "1px dashed var(--accent, #2563eb)" : "none", outlineOffset: -2,
       }}
     >
-      {target && renderWorkspaceSelect && snapshot ? (
-        <div style={{ alignSelf: "stretch", minWidth: 0, flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 12 }}>
-          {renderWorkspaceSelect({ options: workspaceOptions, value: target, onChange: commitWorkspace })}
+      {target && snapshot && (renderWorkspacePicker || renderWorkspaceSelect) ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, alignSelf: "stretch", minWidth: 0, flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 12 }}>
+          <span style={{ color: "var(--text-muted, #777)", flexShrink: 0 }}>{t("pad.workspace")}</span>
+          <div style={{ minWidth: 0, display: "flex", flex: 1 }}>
+            {renderWorkspacePicker
+              ? renderWorkspacePicker({
+                  cwd: target,
+                  selected: target,
+                  onPick: commitWorkspace,
+                  // Keep this a plain workspace selector: no upload/manage/get footer.
+                  showActions: false,
+                  // Portaled menu must clear the aiti-float panel it is launched from.
+                  overlayZIndex: 2147483400,
+                  triggerMaxWidth: "100%",
+                })
+              : renderWorkspaceSelect
+                ? renderWorkspaceSelect({ options: workspaceOptions, value: target, onChange: commitWorkspace })
+                : null}
+          </div>
         </div>
       ) : target ? (
         <button

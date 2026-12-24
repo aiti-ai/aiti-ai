@@ -87,3 +87,22 @@ test("add folder to sidebar mounts the shared picker, not aiti-folder's browse d
   assert.match(sidebarContent, /pick="DirectoryPicker"/);
   assert.doesNotMatch(sidebarContent, /aiti-folder\/client\/src\/directory-browser/);
 });
+
+test("workspace picker is reusable by other composer surfaces (draft pad) without copying", async () => {
+  const draftPad = await readFile(new URL("../../../aiti-session-draft/client/src/draft-pad.tsx", here), "utf8");
+  // Service hands back the same NewSessionWorkspacePicker element.
+  assert.match(entry, /registerExtService\("session-manager\.workspacePicker"/);
+  assert.match(entry, /render: \(props: NewSessionWorkspacePickerProps\) => <NewSessionWorkspacePicker \{\.\.\.props\} \/>/);
+  // Caller-owned pick action / footer visibility / portal stacking for float hosts.
+  assert.match(newSession, /onPick\?: \(path: string\) => void/);
+  assert.match(newSession, /showActions\?: boolean/);
+  assert.match(newSession, /overlayZIndex\?: number/);
+  assert.match(newSession, /if \(onPickRef\.current\) \{/);
+  assert.match(newSession, /props\.showActions === false \? null : renderSlot\("workspacePickerActions"/);
+  assert.match(newSession, /zIndex: props\.overlayZIndex \?\? 1000/);
+  // The draft pad embeds it (with footer hidden and a float-clearing overlay) instead of a native select.
+  assert.match(draftPad, /"session-manager\.workspacePicker"/);
+  assert.match(draftPad, /onPick: commitWorkspace/);
+  assert.match(draftPad, /showActions: false/);
+  assert.match(draftPad, /overlayZIndex: 2147483400/);
+});
