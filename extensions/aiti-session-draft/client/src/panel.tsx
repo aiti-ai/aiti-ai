@@ -70,8 +70,8 @@ function FloatPanel() {
     <div
       data-ext-float="1"
       data-ext-float-key={PAD_KEY}
-      data-ext-float-w={520}
-      data-ext-float-h={430}
+      data-ext-float-w={720}
+      data-ext-float-h={420}
       data-ext-float-min-w={360}
       data-ext-float-min-h={240}
       data-ext-float-full="1"
@@ -87,9 +87,9 @@ function FloatPanel() {
         bottom: 200,
         // Fallback box (float overrides it): the first position is measured from the
         // rendered rect, so the width must be known before float takes over.
-        width: 520,
+        width: 720,
         maxWidth: "calc(100vw - 32px)",
-        height: 430,
+        height: 420,
         maxHeight: "calc(100dvh - 32px)",
         display: "flex",
         flexDirection: "column",
