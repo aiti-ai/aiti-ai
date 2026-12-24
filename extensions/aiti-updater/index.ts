@@ -152,6 +152,11 @@ export function stCliAutoCandidates(ctx?: ExtServerContext): string[] {
   const candidates: string[] = [];
   if (ctx?.dir) {
     candidates.push(join(dirname(ctx.dir), "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js"));
+    // Shared extension dependency root: the bundled npm install hoists every extension's
+    // runtime deps to <extensionsRoot>/node_modules (still inside the package), not into a
+    // per-extension node_modules and not beside the package — missing this fell through to
+    // the legacy dev clone path and launched nothing.
+    candidates.push(join(dirname(ctx.dir), "node_modules", "service-tunnels", "dist", "cli.js"));
     // Shared extension root (<webRoot>/node_modules): the reconcile convention puts
     // runtime deps there, and an extension dir without its own node_modules tree
     // (npm-installed extensions) resolves through it — without this candidate the

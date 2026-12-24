@@ -258,6 +258,8 @@ test("stCliAutoCandidates：npm-global 宿主的包根与兄弟依赖布局都�
     const norm = (p) => path.join(p).replace(/\\/g, "/").toLowerCase();
     assert.ok(cands.some((p) => p === norm("C:/npm/node_modules/@aiti-ai/pi-web/node_modules/service-tunnels/dist/cli.js")), "own tree");
     assert.ok(cands.some((p) => p === norm("C:/npm/node_modules/@aiti-ai/service-tunnels/dist/cli.js")), "sibling layout");
+    const bundled = stCliAutoCandidates({ dir: path.join(pkgDir, "extensions", "aiti-updater") }).map((p) => p.replace(/\\/g, "/").toLowerCase());
+    assert.ok(bundled.some((p) => p === norm("C:/npm/node_modules/@aiti-ai/pi-web/extensions/node_modules/service-tunnels/dist/cli.js")), "bundled extensions shared deps root");
   } finally {
     if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
   }
