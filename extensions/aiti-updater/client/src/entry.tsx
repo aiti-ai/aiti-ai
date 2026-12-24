@@ -8,7 +8,8 @@
  *   - backup channel: during the pi-web self-upgrade downtime window the standalone st status page takes over
  */
 import { __setCtx, apiUrl, extSvc, t } from "./host-shim";
-import { UpdaterPanelSlot } from "./panel";
+import { UpdaterPanelSlot, UpdaterDockFace } from "./panel";
+import { setLaunchState } from "./launch-store";
 import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const EXT_API = "/api/extensions/aiti-updater";
@@ -26,68 +27,75 @@ export async function probeFromBrowser(url: string): Promise<boolean> {
   }
 }
 
-/** Launch + per-candidate browser-side probing + candidate list on the MAIN page.
- *  The user clicks an address to open the assistant (a real link click — never
- *  eaten by popup blockers). Unreachable → guidance banner instead of a dead popup. */
-/** Immediate feedback while /launch waits for the assistant's lock (up to
- *  launchTimeoutMs): the caller gets nothing back until the server answers, so
- *  without this card the button looks dead for a minute. The elapsed counter is
- *  driven by the launch's own progress timer (same #aiti-launch-progress id).
- *  Returns a remover; the still-starting card replaces it by id. */
-function showLaunchPending(zh: boolean): () => void {
-  try { document.getElementById("aiti-updater-launch-pending")?.remove(); } catch { /* absent */ }
-  const box = document.createElement("div");
-  box.id = "aiti-updater-launch-pending";
-  box.style.cssText = "position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:2147483000;max-width:460px;width:calc(100% - 40px);background:var(--bg-panel,#fff);border:1px solid var(--border,rgba(0,0,0,.12));border-radius:10px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.18);font-size:13px;line-height:1.6";
-  box.innerHTML =
-    `<div style="font-weight:600">${zh ? "升级助手启动中…" : "Starting the upgrade assistant…"}</div>`
-    + `<div style="color:var(--text-muted,#6b7280)">${zh
-      ? "首次启动要先 reconcile 扩展依赖与预取，可能需要一分钟左右；就绪后会打开助手页面。"
-      : "The first boot reconciles extension deps and prefetches, so about a minute is normal; the assistant page opens once it is ready."}</div>`
-    + `<div id="aiti-launch-progress" style="margin-top:6px;font-variant-numeric:tabular-nums;color:var(--text-muted,#6b7280)"></div>`;
-  document.body.appendChild(box);
-  return () => { try { box.remove(); } catch { /* gone */ } };
+/** Bring the updater panel (float window) forward so the launch progress is
+ *  visible immediately. Best-effort: without aiti-float the dialogs-slot panel
+ *  is already on screen. */
+function openUpdaterPanelWindow(): void {
+  try {
+    const f = (window as any).__piweFloat;
+    if (f && typeof f.present === "function") f.present(UPDATER_KEY, "open");
+  } catch { /* float absent */ }
 }
 
+/** Launch + per-candidate browser-side probing + candidate list on the MAIN page.
+ *  The user clicks an address to open the assistant (a real link click — never
+ *  eaten by popup blockers). Unreachable → guidance banner instead of a dead popup.
+ *
+ *  Two-phase protocol (matches the extension server): phase "start" spawns the
+ *  assistant and answers within seconds — the progress UI (with the terminal
+ *  "view details" button) appears at once instead of after the whole ready wait;
+ *  phase "wait" then runs the long ready wait server-side. An older server that
+ *  answers with the full payload (j.launched) right away is handled as final. */
 export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, opts?: { exposeMode?: string; config?: string }): Promise<void> {
   const exposeMode = opts?.exposeMode;
   const config = opts?.config;
-  let j: any = null;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
-  // No placeholder window (e.g. the Update Center's install-and-restart button):
-  // show a live "starting" card at once, otherwise the click looks dead while the
-  // server waits for the assistant to boot.
-  const removePending = ph ? null : showLaunchPending(zh);
-  // Local progress while the assistant boots (the server waits up to launchTimeoutMs).
-  // A plain timer — no polling: first boots reconcile extensions and can take a minute.
-  const startedAt = Date.now();
-  const progressEl = ph?.document?.getElementById("aiti-launch-progress") ?? null;
-  const progressTimer = window.setInterval(() => {
-    const s = Math.round((Date.now() - startedAt) / 1000);
-    const host = progressEl ?? document.getElementById("aiti-launch-progress");
-    if (host) host.textContent = zh
-      ? `正在启动助手… ${s}s${s >= 25 ? "（较慢，可在完成后点『查看详情』看终端输出）" : ""}`
-      : `Starting the assistant… ${s}s${s >= 25 ? " (slow — after launch, use 'view details' for the terminal output)" : ""}`;
-    // The expose status line on the main page used to freeze at "exposing…" with no
-    // sign of life while the server waited for the tunnel URL — keep it counting.
-    const stMain = document.getElementById("aiti-expose-status");
-    if (stMain && exposeMode) stMain.textContent = zh
-      ? `⏳ 正在以 ${exposeMode} 方式暴露… ${s}s`
-      : `⏳ exposing via ${exposeMode}… ${s}s`;
-  }, 1000);
-  try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), ...(config ? { config } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
-    try { ph?.close(); } catch {}
-    window.clearInterval(progressTimer);
-    removePending?.();
-    void uiAlert({ message: zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120), kind: "error" });
+  setLaunchState({ phase: "starting", startedAt: Date.now(), launchUrl, zh });
+  openUpdaterPanelWindow();
+  const post = (body: Record<string, unknown>) => fetch(launchUrl, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  }).then((r) => r.json());
+  // Success side effects shared by both shapes: navigate the gesture-created
+  // placeholder tab to the recommended address (cross-origin navigation of a
+  // window we opened is allowed), surface the launch card, remember the log session.
+  const finishSuccess = (j: any) => {
+    const recommended = String(j?.recommended || "");
+    if (ph && recommended) { try { ph.location.href = recommended; } catch { /* closed */ } }
+    try { ph?.focus(); } catch { /* closed */ }
+    try {
+      const openCard = extSvc<(opts?: { port?: number }) => void>("service-tunnels.open-launch-card");
+      if (typeof openCard === "function") openCard({ port: Number(j?.port) || undefined });
+    } catch { /* service-tunnels not installed */ }
+    if (j?.cmdSessionId) {
+      try { (window as any).__aitiUpdaterLastLog = String(j.cmdSessionId); } catch { /* ignore */ }
+    }
+    setLaunchState({
+      phase: "ready",
+      port: Number(j?.port) || undefined,
+      recommended: recommended || undefined,
+      urls: Array.isArray(j?.urls) ? j.urls : undefined,
+      allUnreachable: !!j?.allUnreachable,
+      cmdSessionId: j?.cmdSessionId ? String(j.cmdSessionId) : undefined,
+      runner: j?.runner ? String(j.runner) : undefined,
+    });
+  };
+  const failFast = (message: string, extra?: Record<string, unknown>) => {
+    try { ph?.close(); } catch { /* gone */ }
+    setLaunchState({ phase: "failed", error: message, ...(extra || {}) });
+    void uiAlert({ message, kind: "error" });
+  };
+  let j: any = null;
+  try {
+    j = await post({ phase: "start", ...(exposeMode ? { exposeMode } : {}), ...(config ? { config } : {}), source: sourcePage });
+  } catch (e) {
+    failFast(zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120));
     return;
   }
-  window.clearInterval(progressTimer);
-  removePending?.();
   if (j?.setupHint) {
     // credential-gated tunnel without a preset: guide to the tunnels config and
     // open the service-tunnels panel on the main page (same document)
     try { ph?.close(); } catch {}
+    setLaunchState({ phase: "failed", error: `tunnel ${j.provider} needs setup` });
     const tb = [...document.querySelectorAll("button")].find((b) =>
       /Service ports|服务端口/.test(b.title || "") || /Service ports|服务端口/.test(b.getAttribute("aria-label") || ""));
     if (tb) tb.click();
@@ -96,41 +104,55 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
       : `Tunnel "${j.provider}" needs setup — the Service ports & tunnels panel is now open; add the tunnel there (panel config applies directly), then press Update again.`, kind: "warn" });
     return;
   }
-  if (j?.error) {
-    try { ph?.close(); } catch {}
+  if (j?.error && !j?.started) {
     // "still starting" is not a failure: offer the terminal instead of a dead end.
     if (j.stillStarting) {
-      showLaunchStillStarting(j, zh, launchUrl);
+      // Legacy single-request server: the whole wait already elapsed.
+      setLaunchState({ phase: "still-starting", error: String(j.error), hint: j.hint, cmdSessionId: j.cmdSessionId ? String(j.cmdSessionId) : undefined });
       return;
     }
-    void uiAlert({ message: zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""), kind: "error" });
+    failFast(zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""));
     return;
   }
-  // Open the Ports tab on the assistant's row (it was enrolled server-side): its expose
-  // panel is the same AuthExposeSection the port cards use, so params/mode/tunnel/auth all
-  // live there. This replaces hunting through the Service ports dialog.
-  try {
-    // The assistant's OWN float: port, boot log and the shared expose panel (mode/tunnel/
-    // auth/params). Previously this opened the Ports tab, which buried the assistant among
-    // unrelated enrolled rows — the operator could not tell what to do next.
-    const openCard = extSvc<(opts?: { port?: number }) => void>("service-tunnels.open-launch-card");
-    if (typeof openCard === "function") openCard({ port: Number(j?.port) || undefined });
-  } catch { /* service-tunnels not installed */ }
-
-  // No bespoke card: the assistant's port was enrolled server-side and the Ports tab was
-  // opened on its row above. That panel (AuthExposeSection) is the same one the port cards
-  // use — mode / tunnel / auth / Base Path / inject / provider params all live there, and the
-  // port row's own URL is the way in once it is exposed.
-  try { ph?.close(); } catch { /* placeholder window from the click gesture */ }
-  if (j?.cmdSessionId) {
-    // keep the launch log one click away without a card: remember it for the panel entry
-    try { (window as any).__aitiUpdaterLastLog = String(j.cmdSessionId); } catch { /* ignore */ }
+  if (j?.launched) {
+    // Legacy full payload (already-running reopen, or an older server): final.
+    finishSuccess(j);
+    return;
   }
+  // phase "start" answered: the terminal button is available NOW; the long wait
+  // runs server-side while this UI counts up.
+  setLaunchState({
+    phase: "waiting",
+    launchId: j?.launchId ? String(j.launchId) : undefined,
+    cmdSessionId: j?.cmdSessionId ? String(j.cmdSessionId) : undefined,
+    runner: j?.runner ? String(j.runner) : undefined,
+    cmdError: j?.cmdError ? String(j.cmdError) : undefined,
+    hint: j?.hint ? String(j.hint) : undefined,
+  });
+  let w: any = null;
+  try {
+    w = await post({ phase: "wait", ...(j?.launchId ? { launchId: String(j.launchId) } : {}), ...(exposeMode ? { exposeMode } : {}) });
+  } catch (e) {
+    setLaunchState({ phase: "failed", error: zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120) });
+    return;
+  }
+  if (w?.launched) { finishSuccess(w); return; }
+  if (w?.error && w.stillStarting) {
+    setLaunchState({
+      phase: "still-starting",
+      error: String(w.error),
+      hint: w.hint ? String(w.hint) : undefined,
+      cmdSessionId: (w.cmdSessionId ?? j?.cmdSessionId) ? String(w.cmdSessionId ?? j.cmdSessionId) : undefined,
+      cmdError: w.cmdError ? String(w.cmdError) : undefined,
+    });
+    return;
+  }
+  failFast(zh ? "启动失败：" + (w?.error || "unknown") + (w?.detail ? "（" + w.detail + "）" : "") : "Launch failed: " + (w?.error || "unknown") + (w?.detail ? " (" + w.detail + ")" : ""));
 }
 
 /** Open aiti-cmd's terminal on the launch session. Falls back to a copyable hint when
  *  that extension is not installed (the session id is useless without a terminal). */
-function openLaunchTerminal(sessionId: string, zh: boolean): void {
+export function openLaunchTerminal(sessionId: string, zh: boolean): void {
   // Standard cross-extension client service lookup (host-shim), never a private global:
   // the host asserts "<extId>.<name>" ownership on register, so the key is the contract.
   const svc = extSvc<(id: string, title?: string) => void>("aiti-cmd.open-session");
@@ -144,48 +166,6 @@ function openLaunchTerminal(sessionId: string, zh: boolean): void {
     kind: "warn",
   });
 }
-
-/** "Still starting" card: the launch did not finish inside the window, but the assistant
- *  may be booting normally — show elapsed time and the terminal entry point. */
-function showLaunchStillStarting(j: any, zh: boolean, launchUrl: string): void {
-  try { document.getElementById("aiti-updater-launch-pending")?.remove(); } catch { /* absent */ }
-  const box = document.createElement("div");
-  box.id = "aiti-updater-launch-pending";
-  box.style.cssText = "position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:2147483000;max-width:520px;width:calc(100% - 40px);background:var(--bg-panel,#fff);border:1px solid var(--border,rgba(0,0,0,.12));border-radius:10px;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.18);font-size:13px;line-height:1.6";
-  box.innerHTML =
-    `<div style="font-weight:600;margin-bottom:6px">${zh ? "助手仍在启动" : "The assistant is still starting"}</div>`
-    + `<div style="color:var(--text-muted,#6b7280)">${zh
-      ? `已等待 ${j.error ? String(j.error).replace(/^assistant not ready after /, "") : ""}。首次启动要先 reconcile 扩展依赖与预取，一分钟左右是正常的。`
-      : `${j.error ? String(j.error).replace(/^assistant not ready after /, "") : ""}. The first boot reconciles extension deps and prefetches — about a minute is normal.`}</div>`
-    + `<div id="aiti-launch-progress" style="margin-top:8px;font-variant-numeric:tabular-nums"></div>`
-    + `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">`
-    + (j.cmdSessionId
-      ? `<button id="aiti-launch-terminal" style="background:var(--text,#111);color:var(--bg,#fff);border:1px solid var(--text,#111);padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:500">${zh ? "查看详情（终端）" : "View details (terminal)"}</button>`
-      : "")
-    + `<button id="aiti-launch-retry" style="background:transparent;color:var(--text,#111);border:1px solid var(--border,rgba(0,0,0,.16));padding:6px 12px;border-radius:6px;cursor:pointer">${zh ? "重新检查" : "Check again"}</button>`
-    + `<button id="aiti-launch-dismiss" style="background:transparent;border:0;color:var(--text-muted,#6b7280);padding:6px 8px;cursor:pointer">${zh ? "关闭" : "Close"}</button>`
-    + `</div></div>`;
-  document.body.appendChild(box);
-  const startedAt = Date.now();
-  const tick = window.setInterval(() => {
-    const el = document.getElementById("aiti-launch-progress");
-    if (!el || !document.body.contains(el)) { window.clearInterval(tick); return; }
-    const s = Math.round((Date.now() - startedAt) / 1000);
-    el.textContent = zh ? `仍在等待… ${s}s` : `still waiting… ${s}s`;
-  }, 1000);
-  const term = document.getElementById("aiti-launch-terminal");
-  if (term && j.cmdSessionId) term.onclick = () => openLaunchTerminal(String(j.cmdSessionId), zh);
-  document.getElementById("aiti-launch-retry")!.onclick = () => {
-    window.clearInterval(tick);
-    box.remove();
-    // Re-check against the SAME launch endpoint: the assistant may have come up
-    // after the wait window (idempotent reopen returns its URL when it is live).
-    void launchAndShowCandidates(launchUrl, null, zh);
-  };
-  document.getElementById("aiti-launch-dismiss")!.onclick = () => { window.clearInterval(tick); box.remove(); };
-}
-
-
 
 // Panel visibility is gated by the official float hooks (usePresent in
 // _shared/ext-float-dock-lite, dual-channel subscription); the toolbar button
@@ -305,6 +285,14 @@ export default function register(ctx: Record<string, any>) {
 
   ctx.registerItems?.("dialogs", [
     { id: "aiti-updater-panel", render: UpdaterPanelSlot },
+  ]);
+
+  // Right-panel dock face (aiti-float ⇱ → right-panel): the same panel rendered as
+  // a TabBar tab in the right column. This is what makes the launch progress window
+  // dockable (and "minimizable": docking gets it out of the way while the launch
+  // keeps running; the tab brings it back).
+  ctx.registerItems?.("rightFileDock", [
+    { id: "panel", render: UpdaterDockFace, meta: { title: "i18n:up.toolbar.label" } },
   ]);
 
   // Arm the DOM-layer takeover ONLY when the st upgrade path is configured on

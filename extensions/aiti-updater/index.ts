@@ -23,7 +23,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { networkInterfaces, userInfo } from "node:os";
@@ -560,6 +560,26 @@ let lastLaunch: { cmdSessionId?: string; port?: number; at: string; stillStartin
  *  is to click one of these — expose only exists for when none of them opens from where they are. */
 let lastAssistantUrls: Array<{ url: string; reachable?: boolean; source?: string }> = [];
 let lastLaunchRebuildAt = 0;
+/** Two-phase launch sessions (phase "start" → phase "wait"): the start call spawns the
+ *  assistant and answers within seconds (so the operator gets the terminal button at
+ *  once); the wait call resumes the session here and runs the long ready wait. Entries
+ *  are single-use and GC'd after 20 min (a wait that never came is dropped). */
+interface LaunchSession {
+  startedAt: number;
+  prevMtime: number;
+  exposeMode?: string;
+  activeConfig: string;
+  providerConfigured?: boolean;
+  launched: { runner: string; stderr?: string };
+  viaCmd: { sessionId: string } | null;
+  cmdError?: string;
+  at: number;
+}
+const launchSessions = new Map<string, LaunchSession>();
+function gcLaunchSessions(): void {
+  const cutoff = Date.now() - 20 * 60_000;
+  for (const [k, s] of launchSessions) if (s.at < cutoff) launchSessions.delete(k);
+}
 /** Test injection point: all three external effects of the launch pipeline are replaceable. */
 export function setLaunchDeps(d: LaunchDeps): void {
   launchDeps.probeSudoFn = d.probeSudoFn;
@@ -657,8 +677,18 @@ async function defaultSpawnRunner(argv: string[], opts: { env?: Record<string, s
 }
 
 function defaultDetachedSpawn(argv: string[], envOverride?: Record<string, string>): { pid: number } {
+  // Phase-1 output (config parse / copy / handoff lines) used to be discarded
+  // (stdio ignore) — the first boot's only visible progress vanished. Route it
+  // into ~/.svc-assistant/launch-phase1.log: the early log watcher dumps it while no
+  // run dir exists yet, so the operator sees SOMETHING from second one.
+  let stdio: Array<number | "ignore"> = ["ignore", "ignore", "ignore"];
+  try {
+    mkdirSync(svcAssistDir(), { recursive: true });
+    const fd = openSync(join(svcAssistDir(), "launch-phase1.log"), "a");
+    stdio = ["ignore", fd, fd];
+  } catch { /* dir unavailable — fall back to discard */ }
   const child = spawn(argv[0], argv.slice(1), {
- windowsHide: true, detached: true, stdio: "ignore",
+ windowsHide: true, detached: true, stdio,
  ...(envOverride && Object.keys(envOverride).length ? { env: { ...process.env, ...envOverride } } : {}) });
   child.unref();
   return { pid: child.pid ?? 0 };
@@ -880,12 +910,19 @@ export function buildLogWatcherCommand(platform: NodeJS.Platform, runDir: string
   if (platform === "win32") {
     const script = runDir
       ? `Get-Content -LiteralPath '${join(runDir, "boot.log").replace(/'/g, "''")}' -Tail 200 -Wait`
-      : `Get-ChildItem -Path '${assistDir.replace(/'/g, "''")}' -Filter boot.log -Recurse | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 200 -Wait }`;
+      : // No run dir yet (boot still in its silent copy/handoff phase): show what
+        // phase 1 printed (launch-phase1.log), then wait for the newest run's boot.log
+        // and follow it. The bounded loop is a terminal-session idiom standing in
+        // for tail -F on a not-yet-existing glob — not an application poller.
+        `$p='${assistDir.replace(/'/g, "''")}\\launch-phase1.log'; if (Test-Path -LiteralPath $p) { Get-Content -LiteralPath $p -Tail 100 }` +
+        `$f=$null; for ($i=0; $i -lt 300; $i++) { $f = Get-ChildItem -Path '${assistDir.replace(/'/g, "''")}' -Filter boot.log -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1; if ($f) { break }; Start-Sleep -Seconds 2 }` +
+        `if ($f) { Get-Content -LiteralPath $f.FullName -Tail 200 -Wait } else { Write-Output 'no run-* boot.log appeared under ${assistDir.replace(/'/g, "''")}' }`;
     return powershellEncodedCommand(script);
   }
   if (runDir) return `tail -n +1 -f ${JSON.stringify(join(runDir, "boot.log"))}`;
-  // The `$( )` is deliberately expanded by the shell aiti-cmd starts: it picks the newest run.
-  return `tail -n +1 -f "$(ls -dt ${JSON.stringify(assistDir)}/run-*/boot.log 2>/dev/null | head -1)"`;
+  // Same contract as the Windows branch: prefetch context first, then follow the
+  // newest run's boot.log as soon as it appears.
+  return `tail -n 100 ${JSON.stringify(join(assistDir, "launch-phase1.log"))} 2>/dev/null; i=0; f=""; while [ $i -lt 600 ]; do f=$(ls -dt ${JSON.stringify(assistDir)}/run-*/boot.log 2>/dev/null | head -1); [ -n "$f" ] && break; sleep 2; i=$((i+2)); done; if [ -n "$f" ]; then tail -n +1 -F "$f"; else echo "no run dir appeared under ${assistDir} within 20min"; fi`;
 }
 
 async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Promise<{ sessionId: string } | { error: string } | null> {
@@ -904,16 +941,213 @@ async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Pro
   }
 }
 
-/** Ready wait: fs.watch on lock.json (event-driven, no polling) + a one-shot 20s timeout. prevLockMtime ignores stale locks. */
-function defaultWaitForReady(prevLockMtime: number, timeoutMs = 20000): Promise<LockShape | null> {
+// ----------------------------------------------------------------------------
+// Two-phase launch helpers: phase "start" = spawn + observation terminal within
+// seconds; phase "wait" (or the legacy synchronous flow) = ready wait → response.
+// ----------------------------------------------------------------------------
+
+/** The st CLI exited with a refusal (no assistant will ever appear): the error
+ *  must reach the click instead of a silent ready-wait timeout. */
+const HARD_LAUNCH_FAIL_RE = /refusing to start|leftover upgrade lock found/;
+
+/** Spawn the assistant through the configured channel (aiti-cmd PTY when opted in,
+ *  platform detached launcher otherwise). Hard failures (systemd-run stderr, the st
+ *  CLI refusing to start) return early reasons so the click gets an honest error. */
+async function launchSpawnAssistant(
+  ctx: ExtServerContext,
+  settings: UpdaterSettings,
+  argv: string[],
+  extraEnv?: Record<string, string>,
+): Promise<{ viaCmd: { sessionId: string } | null; cmdError?: string; launched: { runner: string; stderr?: string }; systemdFail?: string; hardFail?: string }> {
+  let viaCmd: { sessionId: string } | null = null;
+  let cmdError: string | undefined;
+  if (settings.launchViaCmd) {
+    const cmdLaunch = await launchViaCmd(ctx, settings.stCli, argv, extraEnv);
+    viaCmd = cmdLaunch && "sessionId" in cmdLaunch ? cmdLaunch : null;
+    cmdError = cmdLaunch && "error" in cmdLaunch ? cmdLaunch.error : undefined;
+  }
+  const launched: { runner: string; stderr?: string } = viaCmd
+    ? { runner: "aiti-cmd" }
+    : await runnerLaunch(settings.stCli, argv, extraEnv);
+  if (launched.runner === "systemd-run" && launched.stderr) {
+    return { viaCmd, cmdError, launched, systemdFail: launched.stderr };
+  }
+  if (launched.stderr && HARD_LAUNCH_FAIL_RE.test(launched.stderr)) {
+    return { viaCmd, cmdError, launched, hardFail: launched.stderr };
+  }
+  return { viaCmd, cmdError, launched };
+}
+
+/** Shared launch tail: ready wait → (timeout: still-starting 504 carrying the
+ *  terminal session) → expose wait → port enrollment → candidate probing response.
+ *  Used by BOTH the legacy synchronous flow and the two-phase "wait" call. */
+async function launchWaitAndRespond(opts: {
+  ctx: ExtServerContext;
+  settings: UpdaterSettings;
+  launched: { runner: string; stderr?: string };
+  viaCmd: { sessionId: string } | null;
+  cmdError?: string;
+  startedAt: number;
+  prevMtime: number;
+  exposeMode?: string;
+  respond: (runner: string, lock: LockShape, alreadyRunning: boolean, exposedUrl?: { kind: string; url: string }) => Promise<Response>;
+}): Promise<Response> {
+  const { settings, launched, respond } = opts;
+  const ctx = opts.ctx;
+  let viaCmd = opts.viaCmd;
+  let cmdError = opts.cmdError;
+  const launchTimeoutMs = Math.max(5000, Number(settings.launchTimeoutMs) || 240_000);
+  const lock = await (launchDeps.waitForReadyFn || ((m: number) => defaultWaitForReady(m, launchTimeoutMs, opts.startedAt)))(opts.prevMtime);
+  if (!lock?.port && !viaCmd) {
+    // still starting: hand the operator a live tail of whichever run dir appeared
+    const watch = await openLogWatcher(ctx, null);
+    if (watch && "sessionId" in watch) viaCmd = { sessionId: watch.sessionId };
+    else if (watch && "error" in watch) cmdError = watch.error;
+  }
+  if (!lock?.port) {
+    // Not a dead end any more: the assistant may still be booting, and the operator
+    // can watch it when it was started through a terminal session.
+    lastLaunch = {
+      ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
+      at: new Date().toISOString(),
+      stillStarting: true,
+    };
+    return jsonResponse({
+      error: `assistant not ready after ${Math.round((Date.now() - opts.startedAt) / 1000)}s`,
+      stillStarting: true,
+      runner: launched.runner,
+      ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
+      ...(cmdError ? { cmdError } : {}),
+      hint: viaCmd
+        ? "watch the launch output with the 'view details' button (aiti-cmd terminal)"
+        : "check the assistant boot log under ~/.svc-assistant/",
+    }, 504);
+  }
+  // With an explicit expose mode the tunnel/portmap URL lands ASYNCHRONOUSLY
+  // (~10-25s after boot: bore/cloudflared handshake). Bounded wait on
+  // /status until a non-local URL appears so the launch response carries it
+  // (bounded probe, not a poll loop — the user explicitly requested expose).
+  let exposedUrl: { kind: string; url: string } | undefined;
+  // Expose trace: every attempt is recorded so a stalled/failed expose can be
+  // diagnosed from the browser instead of ending at "exposing…". Without it the
+  // only visible state was the spinner line the user reported getting stuck on.
+  const exposeTrace: string[] = [];
+  let exposeLastStatus: unknown = null;
+  if (opts.exposeMode) {
+    const tickMs = 3000;
+    const maxTicks = 8;
+    // The assistant gates /status behind X-Assistant-Token. Without it every tick
+    // answered 401 ("bad token"), so the wait could never observe the tunnel URL
+    // and the browser sat on "exposing…" for the whole bound — the reported hang.
+    const exposeToken = (await assistantTokenAsync(lock)) ?? assistantToken(lock);
+    if (!exposeToken) exposeTrace.push("no assistant token found (run dir .assistant-token missing) → /status stays unauthorized");
+    for (let i = 0; i < maxTicks; i++) {
+      await new Promise((r) => setTimeout(r, tickMs));
+      const st = await fetch(`http://127.0.0.1:${lock.port}/status`, { headers: exposeToken ? { "X-Assistant-Token": exposeToken } : {}, signal: AbortSignal.timeout(3000) })
+        .then((r) => r.json()).catch(() => null);
+      exposeLastStatus = st ?? exposeLastStatus;
+      const all = (st?.urls || []) as Array<{ kind?: string; url?: string }>;
+      exposedUrl = all.find((u) => u.kind && u.kind !== "local") as typeof exposedUrl;
+      if (exposedUrl) {
+        const withToken = withAssistantToken(exposedUrl.url, exposeToken);
+        if (withToken !== exposedUrl.url) exposeTrace.push(`token appended for ${exposedUrl.kind}`);
+        exposedUrl = { ...exposedUrl, url: withToken };
+      }
+      exposeTrace.push(
+        `${(i + 1) * (tickMs / 1000)}s: ${st ? `${all.length} url(s)` : "no /status response"}` +
+        `${st ? ` [${all.map((u) => u.kind ?? "?").join(",") || "none"}]` : ""}` +
+        (exposedUrl ? ` → ${exposedUrl.kind}` : ""),
+      );
+      if (exposedUrl) break;
+    }
+  }
+  // Observation channel (unless the launch itself ran in the PTY, which already
+  // carries the output): tail the detached assistant's boot log in a terminal.
+  if (!viaCmd) {
+    const watch = await openLogWatcher(ctx, lock.runDir ?? null);
+    if (watch && "sessionId" in watch) viaCmd = { sessionId: watch.sessionId };
+    else if (watch && "error" in watch) cmdError = watch.error;
+  }
+
+  lastLaunch = {
+    ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
+    port: lock.port,
+    at: new Date().toISOString(),
+  };
+  // The assistant is just another service port: register it so the Ports tab lists it
+  // and its expose panel (mode/tunnel/auth/params) is one click away. Each launch gets a
+  // new port, so drop the previous one first — otherwise every restart left another
+  // dead "external process" row behind (the operator saw five stale rows for one assistant).
+  if (lastLaunch?.port && lastLaunch.port !== lock.port) unenrollAssistantPort(lastLaunch.port);
+  // Also drop any other assistant port this process knows about: each launch gets a fresh
+  // port, and the previous one must not stay enrolled as a dead "external process" row.
+  try {
+    const reg = (globalThis as unknown as { __piStPortTokens?: Map<number, string> }).__piStPortTokens;
+    if (reg) for (const p of [...reg.keys()]) if (p !== lock.port) { unenrollAssistantPort(p); reg.delete(p); }
+  } catch { /* best effort */ }
+  enrollAssistantPort(lock.port, (await assistantTokenAsync(lock)) ?? assistantToken(lock), resolveSelfPort(settings));
+  const okResp = await respond(launched.runner, lock, false, exposedUrl);
+  // Expose did not produce a public URL inside the bounded wait: carry the trace
+  // and the boot log tail so the browser can show WHY (provider rate limit, missing
+  // token, download failure) instead of leaving the spinner as the last word.
+  const exposeDetail = opts.exposeMode && !exposedUrl
+    ? { mode: opts.exposeMode, timedOut: true, waitedSec: exposeTrace.length * 3, trace: exposeTrace, lastStatus: exposeLastStatus ?? null, logPath: lock.runDir ? join(lock.runDir, "boot.log") : null, logTail: readLogTailSync(lock.runDir ?? null, 40) }
+    : undefined;
+  if (!viaCmd) {
+    if (!cmdError && !exposeDetail) return okResp;
+    // Keep the reason the PTY channel was skipped: otherwise the panel shows a
+    // successful launch with no terminal button and nobody can tell why.
+    try {
+      const body = await okResp.json();
+      return jsonResponse({ ...body, ...(cmdError ? { cmdError } : {}), ...(exposeDetail ? { expose: exposeDetail } : {}) });
+    } catch { return okResp; }
+  }
+  // Attach the terminal session id to the success body so the panel can always
+  // offer "view details", not only on slow starts.
+  try {
+    const body = await okResp.json();
+    return jsonResponse({ ...body, cmdSessionId: viaCmd.sessionId, runner: launched.runner, ...(cmdError ? { cmdError } : {}), ...(exposeDetail ? { expose: exposeDetail } : {}) });
+  } catch { return okResp; }
+}
+
+/** A run dir created after `sinceMs` whose assistant already publishes its management
+ *  port (.assistant-port is written before the lock, straight after the HTTP server
+ *  binds) — a secondary ready signal for the window where lock.json lands late
+ *  (expose handshake still running, slow copy, watch events lost). */
+function readFreshAssistantFromRunDir(dir: string, sinceMs: number): { port: number; runDir: string } | null {
+  try {
+    const runs = readdirSync(dir).filter((f) => f.startsWith("run-")).sort().reverse();
+    for (const name of runs) {
+      const rd = join(dir, name);
+      let mtimeMs = 0;
+      try { mtimeMs = statSync(rd).mtimeMs; } catch { continue; }
+      if (mtimeMs <= sinceMs) continue; // a run dir older than this launch is not ours
+      try {
+        const port = Number(readFileSync(join(rd, ".assistant-port"), "utf8").trim());
+        if (Number.isInteger(port) && port > 0 && port <= 65535) return { port, runDir: rd };
+      } catch { /* this run has not bound its port yet */ }
+    }
+  } catch { /* dir missing */ }
+  return null;
+}
+
+/** Ready wait: fs.watch on lock.json (event-driven, no polling) + a one-shot timeout.
+ *  prevLockMtime ignores stale locks; `sinceMs` (the launch click time) gates the
+ *  run-dir fallback so a fresh run's live management port also resolves the wait —
+ *  field logs show the lock can land many seconds after the assistant is actually
+ *  usable, and the old wait answered "still starting" for a live assistant. */
+export function defaultWaitForReady(prevLockMtime: number, timeoutMs = 20000, sinceMs = prevLockMtime): Promise<LockShape | null> {
   return new Promise((resolve) => {
     let settled = false;
     const dir = svcAssistDir();
     let watcher: ReturnType<typeof watch> | null = null;
+    // `let` + guarded clear: the raced-fast case (first check() resolves at once)
+    // runs before the timeout below is scheduled — a plain const would throw.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (v: LockShape | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
       try { watcher?.close(); } catch { /* already closed */ }
       resolve(v);
     };
@@ -921,19 +1155,25 @@ function defaultWaitForReady(prevLockMtime: number, timeoutMs = 20000): Promise<
       try {
         const p = join(dir, "lock.json");
         const st = statSync(p);
-        if (st.mtimeMs <= prevLockMtime) return;
-        const lock = readLock();
-        if (lock && lock.port && lock.runDir) finish(lock);
+        if (st.mtimeMs > prevLockMtime) {
+          const lock = readLock();
+          if (lock && lock.port && lock.runDir) { finish(lock); return; }
+        }
       } catch { /* not there yet */ }
+      const fresh = readFreshAssistantFromRunDir(dir, sinceMs);
+      if (fresh) finish({ port: fresh.port, runDir: fresh.runDir });
     };
-    check(); // raced-fast case: lock already fresh
+    // Watcher BEFORE the first check: the raced-fast path (first check() already
+    // resolves) must not leave a freshly-opened watcher behind it — that handle
+    // would keep the event loop alive forever (test run never exited).
     try {
-      watcher = watch(dir, (_ev, file) => { if (!file || String(file) === "lock.json") check(); });
+      watcher = watch(dir, (_ev, file) => { if (!file || String(file) === "lock.json" || String(file).startsWith("run-")) check(); });
     } catch { /* dir missing — timeout path still works */ }
+    check(); // raced-fast case: lock already fresh
     // Final read before giving up: fs.watch delivers nothing on some filesystems
     // (overlayfs in containers, network mounts), and the assistant may well be ready
     // while the event never arrived — the timeout must not fail a live assistant.
-    const timer = setTimeout(() => { check(); finish(null); }, timeoutMs);
+    timer = setTimeout(() => { check(); finish(null); }, timeoutMs);
   });
 }
 
@@ -2016,7 +2256,7 @@ async function isSystemContext(): Promise<boolean> {
  *  task with the explicit SYSTEM principal, runs it, then leaves the ready-wait
  *  to the caller. Desktop sessions never enter the repair path (their own
  *  create succeeds). */
-async function windowsHandoffSpawn(full: string[]): Promise<{ pid: number }> {
+async function windowsHandoffSpawn(full: string[]): Promise<{ pid: number; stderr?: string }> {
   const esc = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
   let output = "";
   try {
@@ -2026,11 +2266,26 @@ async function windowsHandoffSpawn(full: string[]): Promise<{ pid: number }> {
       const grab = (s: Buffer) => { buf += s.toString("utf8"); };
       child.stdout?.on("data", grab);
       child.stderr?.on("data", grab);
-      const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } resolve(buf); }, 60_000);
+      // No kill on the capture deadline: phase 1 (config parse + file copy + the
+      // schtasks create/run/delete chain) can legitimately exceed a minute under
+      // Defender scans — killing mid-handoff aborts a launch that would have
+      // succeeded. Stop capturing instead; the ready wait decides the outcome.
+      const timer = setTimeout(() => resolve(buf), 120_000);
       child.on("exit", () => { clearTimeout(timer); resolve(buf); });
       child.on("error", () => { clearTimeout(timer); resolve(buf); });
     });
   } catch { /* capture failed → nothing to salvage from */ }
+  try {
+    if (output.trim()) {
+      mkdirSync(svcAssistDir(), { recursive: true });
+      appendFileSync(join(svcAssistDir(), "launch-phase1.log"), `[${new Date().toISOString()}] launch phase-1\n${output.trim()}\n`);
+    }
+  } catch { /* best effort */ }
+  // The CLI refused before any handoff (exit 3): a live/undead lock means NO
+  // assistant will ever appear — surface it instead of a silent wait.
+  if (/refusing to start|leftover upgrade lock found/.test(output)) {
+    return { pid: 0, stderr: output.trim().slice(0, 300) };
+  }
   if (!output.includes("handoff task create failed")) {
     // the CLI's own handoff worked (or failed for another reason the ready-wait
     // will surface honestly)
@@ -2255,6 +2510,7 @@ const ext = {
     clientImmediately: true,
     toolbar: [{ id: "aiti-updater-open", label: "i18n:up.toolbar.label", title: "i18n:up.toolbar.title", icon: "icons/refresh.svg" }],
     dialogs: [{ id: "aiti-updater-panel", label: "i18n:up.panel.label" }],
+    rightFileDock: [{ id: "panel" }],
     i18n: {
       "zh-CN": {
         "up.toolbar.label": "升级助手",
@@ -2403,7 +2659,7 @@ const ext = {
       }
 
       if (seg === "plan" && method === "POST") {
-        const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+        const body = ((await readJson(req).catch(() => ({}))) ?? {}) as Record<string, unknown>;
         const action = String(body.action ?? "").trim();
         const settings = resolveSettings(ctx);
         const run = resolveSelfRun();
@@ -3069,7 +3325,13 @@ const ext = {
       if (seg === "launch" && method === "POST") {
         const settings = resolveSettings(ctx);
         let providerConfigured: boolean | undefined = undefined;
-        const launchBodyEarly = await readJson(req).catch(() => ({}));
+        const launchBodyEarly = (await readJson(req).catch(() => ({}))) ?? {}; // readJson returns null for an empty body (no-body POST, e.g. the aiti-updater.launch service)
+        // Two-phase launch: phase "start" spawns + answers within seconds (the client
+        // shows the terminal button at once), phase "wait" runs the long ready wait.
+        // No phase → the legacy single-request flow (host service, older clients).
+        const launchPhase = String((launchBodyEarly as any)?.phase || "");
+        const startPhase = launchPhase === "start";
+        const waitPhase = launchPhase === "wait";
         const cfgOverride = ((launchBodyEarly as any)?.config as string | undefined) || "";
         // config override: the register flow generates a one-shot config and
         // launches with it (settings.upgradeConfig stays the upgrade default).
@@ -3212,142 +3474,77 @@ const ext = {
         if (src?.url || src?.title) {
           extraEnv = { ...(extraEnv || {}), ASSISTANT_SOURCE_URL: String(src.url || "").slice(0, 500), ASSISTANT_SOURCE_TITLE: String(src.title || "").slice(0, 200) };
         }
-        // Preferred channel: aiti-cmd's PTY runner, so the launch output is visible in a
-        // terminal session (and the operator can jump to it from the panel). Falls back to
-        // the detached spawn when that extension is not installed.
-        // DETACHED FIRST, always. The assistant must survive the service being stopped
-        // mid-upgrade, so it is started by the platform-specific detached launcher
-        // (schtasks on Windows, systemd-run here, plain setsid/detached spawn on macOS) and
-        // `st upgrade run` hands it off to its own run dir. Starting it inside a PTY would
-        // put it in THIS process tree — one failed handoff and the upgrade kills its own
-        // assistant. Opt-in only (settings.launchViaCmd) for someone who accepts that.
-        let viaCmd: { sessionId: string } | null = null;
-        let cmdError: string | undefined;
-        let launched: { runner: string; stderr?: string };
-        if (settings.launchViaCmd) {
-          const cmdLaunch = await launchViaCmd(serverCtx ?? ctx, settings.stCli, argvForRun, extraEnv);
-          viaCmd = cmdLaunch && "sessionId" in cmdLaunch ? cmdLaunch : null;
-          cmdError = cmdLaunch && "error" in cmdLaunch ? cmdLaunch.error : undefined;
+        // Two-phase "wait": resume the session phase "start" stored (single-use).
+        // Unknown/expired session → fall through to the full synchronous flow below.
+        const waitLaunchId = waitPhase ? String((launchBody as any)?.launchId || "") : "";
+        const sess = waitLaunchId ? launchSessions.get(waitLaunchId) : undefined;
+        if (sess) {
+          launchSessions.delete(waitLaunchId);
+          providerConfigured = sess.providerConfigured;
+          return await launchWaitAndRespond({
+            ctx: serverCtx ?? ctx,
+            settings,
+            launched: sess.launched,
+            viaCmd: sess.viaCmd,
+            cmdError: sess.cmdError,
+            startedAt: sess.startedAt,
+            prevMtime: sess.prevMtime,
+            exposeMode: sess.exposeMode ?? exposeMode,
+            respond: respondWithUrls,
+          });
         }
-        launched = viaCmd
-          ? { runner: "aiti-cmd" }
-          : await runnerLaunch(settings.stCli, argvForRun, extraEnv);
-        if (launched.runner === "systemd-run" && launched.stderr) {
-          return jsonResponse({ error: "systemd-run failed", detail: launched.stderr }, 502);
-        }
-        const launchTimeoutMs = Math.max(5000, Number(settings.launchTimeoutMs) || 90_000);
-        const startedAt = Date.now();
-        const lock = await (launchDeps.waitForReadyFn || ((m: number) => defaultWaitForReady(m, launchTimeoutMs)))(prevMtime);
-        if (!lock?.port && !viaCmd) {
-          // still starting: hand the operator a live tail of whichever run dir appeared
-          const watch = await openLogWatcher(serverCtx ?? ctx, null);
+        // Two-phase "start": spawn + open the observation terminal NOW, remember the
+        // session, answer. The operator sees the "view details" button within seconds
+        // instead of after the whole ready wait (field: first boots can exceed 90s in
+        // the silent copy/handoff phase and the click looked dead the whole time).
+        if (startPhase) {
+          const spawned = await launchSpawnAssistant(serverCtx ?? ctx, settings, argvForRun, extraEnv);
+          if (spawned.systemdFail) return jsonResponse({ error: "systemd-run failed", detail: spawned.systemdFail }, 502);
+          if (spawned.hardFail) return jsonResponse({ error: "assistant launch failed", detail: spawned.hardFail }, 502);
+          const watch = spawned.viaCmd ? null : await openLogWatcher(serverCtx ?? ctx, null);
+          let viaCmd = spawned.viaCmd;
+          let cmdError = spawned.cmdError;
           if (watch && "sessionId" in watch) viaCmd = { sessionId: watch.sessionId };
           else if (watch && "error" in watch) cmdError = watch.error;
-        }
-        if (!lock?.port) {
-          // Not a dead end any more: the assistant may still be booting, and the operator
-          // can watch it when it was started through a terminal session.
-          lastLaunch = {
-            ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
-            at: new Date().toISOString(),
-            stillStarting: true,
-          };
+          gcLaunchSessions();
+          const id = `launch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          launchSessions.set(id, {
+            startedAt: Date.now(),
+            prevMtime,
+            exposeMode,
+            activeConfig,
+            providerConfigured,
+            launched: spawned.launched,
+            viaCmd,
+            cmdError,
+            at: Date.now(),
+          });
           return jsonResponse({
-            error: `assistant not ready after ${Math.round((Date.now() - startedAt) / 1000)}s`,
-            stillStarting: true,
-            runner: launched.runner,
+            started: true,
+            launchId: id,
+            runner: spawned.launched.runner,
             ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
             ...(cmdError ? { cmdError } : {}),
             hint: viaCmd
               ? "watch the launch output with the 'view details' button (aiti-cmd terminal)"
               : "check the assistant boot log under ~/.svc-assistant/",
-          }, 504);
+          });
         }
-        // With an explicit expose mode the tunnel/portmap URL lands ASYNCHRONOUSLY
-        // (~10-25s after boot: bore/cloudflared handshake). Bounded wait on
-        // /status until a non-local URL appears so the launch response carries it
-        // (bounded probe, not a poll loop — the user explicitly requested expose).
-        let exposedUrl: { kind: string; url: string } | undefined;
-        // Expose trace: every attempt is recorded so a stalled/failed expose can be
-        // diagnosed from the browser instead of ending at "exposing…". Without it the
-        // only visible state was the spinner line the user reported getting stuck on.
-        const exposeTrace: string[] = [];
-        let exposeLastStatus: unknown = null;
-        if (exposeMode) {
-          const tickMs = 3000;
-          const maxTicks = 8;
-          // The assistant gates /status behind X-Assistant-Token. Without it every tick
-          // answered 401 ("bad token"), so the wait could never observe the tunnel URL
-          // and the browser sat on "exposing…" for the whole bound — the reported hang.
-          const exposeToken = (await assistantTokenAsync(lock)) ?? assistantToken(lock);
-          if (!exposeToken) exposeTrace.push("no assistant token found (run dir .assistant-token missing) → /status stays unauthorized");
-          for (let i = 0; i < maxTicks; i++) {
-            await new Promise((r) => setTimeout(r, tickMs));
-            const st = await fetch(`http://127.0.0.1:${lock.port}/status`, { headers: exposeToken ? { "X-Assistant-Token": exposeToken } : {}, signal: AbortSignal.timeout(3000) })
-              .then((r) => r.json()).catch(() => null);
-            exposeLastStatus = st ?? exposeLastStatus;
-            const all = (st?.urls || []) as Array<{ kind?: string; url?: string }>;
-            exposedUrl = all.find((u) => u.kind && u.kind !== "local") as typeof exposedUrl;
-            if (exposedUrl) {
-              const withToken = withAssistantToken(exposedUrl.url, exposeToken);
-              if (withToken !== exposedUrl.url) exposeTrace.push(`token appended for ${exposedUrl.kind}`);
-              exposedUrl = { ...exposedUrl, url: withToken };
-            }
-            exposeTrace.push(
-              `${(i + 1) * (tickMs / 1000)}s: ${st ? `${all.length} url(s)` : "no /status response"}` +
-              `${st ? ` [${all.map((u) => u.kind ?? "?").join(",") || "none"}]` : ""}` +
-              (exposedUrl ? ` → ${exposedUrl.kind}` : ""),
-            );
-            if (exposedUrl) break;
-          }
-        }
-        // Observation channel (unless the launch itself ran in the PTY, which already
-        // carries the output): tail the detached assistant's boot log in a terminal.
-        if (!viaCmd) {
-          const watch = await openLogWatcher(serverCtx ?? ctx, lock.runDir ?? null);
-          if (watch && "sessionId" in watch) viaCmd = { sessionId: watch.sessionId };
-          else if (watch && "error" in watch) cmdError = watch.error;
-        }
-
-        lastLaunch = {
-          ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
-          port: lock.port,
-          at: new Date().toISOString(),
-        };
-        // The assistant is just another service port: register it so the Ports tab lists it
-        // and its expose panel (mode/tunnel/auth/params) is one click away. Each launch gets a
-        // new port, so drop the previous one first — otherwise every restart left another
-        // dead "外部进程" row behind (the operator saw five stale rows for one assistant).
-        if (lastLaunch?.port && lastLaunch.port !== lock.port) unenrollAssistantPort(lastLaunch.port);
-        // Also drop any other assistant port this process knows about: each launch gets a fresh
-        // port, and the previous one must not stay enrolled as a dead "external process" row.
-        try {
-          const reg = (globalThis as unknown as { __piStPortTokens?: Map<number, string> }).__piStPortTokens;
-          if (reg) for (const p of [...reg.keys()]) if (p !== lock.port) { unenrollAssistantPort(p); reg.delete(p); }
-        } catch { /* best effort */ }
-        enrollAssistantPort(lock.port, (await assistantTokenAsync(lock)) ?? assistantToken(lock), resolveSelfPort(settings));
-        const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
-        // Expose did not produce a public URL inside the bounded wait: carry the trace
-        // and the boot log tail so the browser can show WHY (provider rate limit, missing
-        // token, download failure) instead of leaving the spinner as the last word.
-        const exposeDetail = exposeMode && !exposedUrl
-          ? { mode: exposeMode, timedOut: true, waitedSec: exposeTrace.length * 3, trace: exposeTrace, lastStatus: exposeLastStatus ?? null, logPath: lock.runDir ? join(lock.runDir, "boot.log") : null, logTail: readLogTailSync(lock.runDir ?? null, 40) }
-          : undefined;
-        if (!viaCmd) {
-          if (!cmdError && !exposeDetail) return okResp;
-          // Keep the reason the PTY channel was skipped: otherwise the panel shows a
-          // successful launch with no terminal button and nobody can tell why.
-          try {
-            const body = await okResp.json();
-            return jsonResponse({ ...body, ...(cmdError ? { cmdError } : {}), ...(exposeDetail ? { expose: exposeDetail } : {}) });
-          } catch { return okResp; }
-        }
-        // Attach the terminal session id to the success body so the panel can always
-        // offer "view details", not only on slow starts.
-        try {
-          const body = await okResp.json();
-          return jsonResponse({ ...body, cmdSessionId: viaCmd.sessionId, runner: launched.runner, ...(cmdError ? { cmdError } : {}), ...(exposeDetail ? { expose: exposeDetail } : {}) });
-        } catch { return okResp; }
+        // Legacy synchronous flow (no phase): spawn + ready wait + response in one request.
+        const spawnedSync = await launchSpawnAssistant(serverCtx ?? ctx, settings, argvForRun, extraEnv);
+        if (spawnedSync.systemdFail) return jsonResponse({ error: "systemd-run failed", detail: spawnedSync.systemdFail }, 502);
+        if (spawnedSync.hardFail) return jsonResponse({ error: "assistant launch failed", detail: spawnedSync.hardFail }, 502);
+        return await launchWaitAndRespond({
+          ctx: serverCtx ?? ctx,
+          settings,
+          launched: spawnedSync.launched,
+          viaCmd: spawnedSync.viaCmd,
+          cmdError: spawnedSync.cmdError,
+          startedAt: Date.now(),
+          prevMtime,
+          exposeMode,
+          respond: respondWithUrls,
+        });
       }
 
       if (seg === "run" && method === "POST") {

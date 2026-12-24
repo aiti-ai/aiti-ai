@@ -18,12 +18,28 @@
  */
 import { useEffect, useRef, useState, apiUrl, t, extSvc } from "./host-shim";
 import { buildUpdateFailureText, escalateLang, handoffToComposer, tailLines } from "./ai-escalate";
-import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock-lite";
-import { launchAndShowCandidates } from "./entry";
+import { useGate, present } from "@aiti-ai/ext-shared/ext-float-dock-lite";
+import { launchAndShowCandidates, openLaunchTerminal } from "./entry";
+import { getLaunchState, setLaunchState, subscribeLaunch, type LaunchState } from "./launch-store";
 import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const EXT_API = "/api/extensions/aiti-updater";
 const UPDATER_KEY = "aiti-updater:panel";
+
+/** Float face (dialogs slot): renders only while aiti-float's state is "floating". */
+export function UpdaterPanelSlot(props?: any): any {
+  const open = useGate(UPDATER_KEY, "float");
+  if (!open) return null;
+  return <UpdaterPanel face="float" />;
+}
+
+/** Dock face (rightFileDock slot): renders only while docked to the right panel.
+ *  This is the ⇱ / minimize target — the launch progress stays live in the tab. */
+export function UpdaterDockFace(props?: any): any {
+  const open = useGate(UPDATER_KEY, { dock: "right-panel" });
+  if (!open) return null;
+  return <UpdaterPanel face="dock" />;
+}
 
 /** Changelog page on the docs site (Chinese at the root, English under /en). */
 function changelogUrl(): string {
@@ -37,12 +53,79 @@ function changelogUrl(): string {
 
 type AppUpdateShape = { currentVersion?: string; latestVersion?: string; updateAvailable?: boolean };
 
-export function UpdaterPanelSlot(props?: any): any {
-  // Visibility gate (aiti-mail pattern): when aiti-float is present the panel
-  // renders only while the float present-state is "floating".
-  const st0 = usePresent(UPDATER_KEY);
-  const gated = st0 !== "floating";
+/** Live launch progress (two-phase): state comes from the launch store that
+ *  entry.tsx drives — no polling; the elapsed number is a display timer.
+ *  Rendered in BOTH faces (floating panel + right-panel dock tab), so the window
+ *  the user asked to float/dock/maximize is this panel, not a bare DOM card. */
+function LaunchSection({ face }: { face?: "float" | "dock" }): any {
+  const [ls, setLs] = useState<LaunchState | null>(() => getLaunchState());
+  useEffect(() => subscribeLaunch(() => setLs(getLaunchState())), []);
+  const [, forceTick] = useState(0);
+  const counting = !!ls && (ls.phase === "starting" || ls.phase === "waiting" || ls.phase === "still-starting");
+  useEffect(() => {
+    if (!counting) return;
+    const timer = window.setInterval(() => forceTick((x) => x + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [counting]);
+  if (!ls || ls.phase === "idle") return null;
+  const zh = ls.zh;
+  const s = Math.round((Date.now() - ls.startedAt) / 1000);
+  const muted: React.CSSProperties = { fontSize: 12, color: "var(--text-muted)" };
+  const btn: React.CSSProperties = {
+    padding: "4px 10px", fontSize: 12, borderRadius: 6,
+    border: "1px solid var(--border, #d0d0d0)", background: "var(--bg-panel, #fff)",
+    color: "var(--text, #1a1a1a)", cursor: "pointer", textDecoration: "none",
+  };
+  const retry = () => { void launchAndShowCandidates(ls.launchUrl, null, zh); };
+  const minimize = () => { try { present(UPDATER_KEY, "dock:right-panel"); } catch { /* float absent */ } };
+  const close = () => setLaunchState(null);
+  const title = ls.phase === "ready" ? (zh ? "助手已就绪" : "Assistant is ready")
+    : ls.phase === "failed" ? (zh ? "启动失败" : "Launch failed")
+    : ls.phase === "starting" ? (zh ? "正在启动升级助手…" : "Starting the upgrade assistant…")
+    : ls.phase === "waiting" ? (zh ? "助手启动中 — 首次启动的依赖 reconcile 与预取可能要几分钟" : "Assistant is booting — first-boot reconcile/prefetch can take minutes")
+    : (zh ? "助手仍在启动 — 首次启动要先 reconcile 扩展依赖与预取，几分钟是正常的" : "Still starting — first-boot reconcile/prefetch can take minutes");
+  return (
+    <div data-ext-launch-progress="1" style={{
+      border: "1px solid var(--border, #e0e0e0)", borderRadius: 8, padding: "8px 10px",
+      display: "flex", flexDirection: "column", gap: 6,
+      background: "var(--bg, transparent)",
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, fontWeight: 600 }}>
+        <span>{{ starting: "⏳", waiting: "⏳", "still-starting": "⏳", ready: "✓", failed: "✗", idle: "" }[ls.phase]}</span>
+        <span>{title}</span>
+        {counting ? <span style={{ ...muted, fontVariantNumeric: "tabular-nums", marginLeft: "auto" }}>{s}s</span> : null}
+      </div>
+      {ls.phase === "still-starting" && ls.error ? <div style={muted}>{zh ? `已等待 ${String(ls.error).replace(/^assistant not ready after /, "")}；可查看终端输出确认进度，或稍后重新检查。` : `Waited ${String(ls.error).replace(/^assistant not ready after /, "")}; check the terminal output or retry later.`}</div> : null}
+      {ls.phase === "failed" && ls.error ? <div style={{ ...muted, color: "var(--warn, #b45309)" }}>{ls.error}</div> : null}
+      {ls.phase === "ready" && ls.urls?.length ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          {ls.urls.slice(0, 5).map((u, i) => (
+            <a key={i} href={u.url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: u.reachable ? "var(--accent, #3b82f6)" : "var(--text-muted)", wordBreak: "break-all" }}>
+              {u.url}{u.reachable ? "" : zh ? "（不可达）" : " (unreachable)"}
+            </a>
+          ))}
+        </div>
+      ) : null}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {ls.cmdSessionId ? (
+          <button type="button" style={{ ...btn, fontWeight: 500 }} onClick={() => openLaunchTerminal(ls.cmdSessionId!, zh)}>{zh ? "查看详情（终端）" : "View details (terminal)"}</button>
+        ) : null}
+        {ls.phase === "still-starting" ? (
+          <button type="button" style={btn} onClick={retry}>{zh ? "重新检查" : "Check again"}</button>
+        ) : null}
+        {ls.phase === "ready" && ls.recommended ? (
+          <a href={ls.recommended} target="_blank" rel="noreferrer" style={{ ...btn, background: "var(--accent, #3b82f6)", borderColor: "var(--accent, #3b82f6)", color: "#fff", fontWeight: 500 }}>{zh ? "打开助手" : "Open assistant"}</a>
+        ) : null}
+        {face === "float" && counting ? (
+          <button type="button" style={btn} onClick={minimize} title={zh ? "最小化到右侧栏（启动继续进行）" : "Minimize to the right panel (launch keeps running)"}>{zh ? "最小化" : "Minimize"}</button>
+        ) : null}
+        <button type="button" style={{ ...btn, border: 0, background: "none", color: "var(--text-muted)" }} onClick={close}>{zh ? "关闭" : "Close"}</button>
+      </div>
+    </div>
+  );
+}
 
+function UpdaterPanel({ face }: { face?: "float" | "dock" }): any {
   const [ver, setVer] = useState<AppUpdateShape | null>(null);
   // Two-phase state: what the install channel allows and whether a staged
   // payload already waits for the (short) stop window.
@@ -126,23 +209,21 @@ export function UpdaterPanelSlot(props?: any): any {
 
   const openedRef = useRef(false);
   useEffect(() => {
-    if (gated) { openedRef.current = false; return; }
     if (openedRef.current) return; // same open spell — don't refetch on re-renders
     openedRef.current = true;
     loadVersion();
     loadPreflight();
-  }, [gated]);
+  }, []);
 
   // Esc closes the panel (the pre-redesign panel had it; aiti-float has no
   // global Esc handler for plain floats).
   useEffect(() => {
-    if (gated) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closePanel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [gated]);
+  }, []);
 
   const up = ver?.updateAvailable;
   // No update confirmed → nothing to upgrade (assistant would be a no-op).
@@ -233,8 +314,6 @@ export function UpdaterPanelSlot(props?: any): any {
     : null;
 
   // closed under aiti-float → render nothing (the host mount point stays empty)
-  if (gated) return null;
-
   const secondary: React.CSSProperties = {
     padding: "3px 9px", fontSize: 12, borderRadius: 6,
     border: "1px solid var(--border, #d0d0d0)", background: "var(--bg-panel, #fff)",
@@ -246,19 +325,37 @@ export function UpdaterPanelSlot(props?: any): any {
   };
 
   return (
-    <div className="aiti-updater" data-ext-float="1" data-ext-float-full="1" style={{
-      minWidth: "340px", maxWidth: "560px",
-      // self-contained chrome: the float shell (aiti-float) may be absent on
-      // some deployments — the panel must stay readable without it
-      background: "var(--bg-panel, var(--bg, #ffffff))",
-      border: "1px solid var(--border, #d0d0d0)",
-      borderRadius: "10px",
-      boxShadow: "0 8px 28px rgba(0,0,0,.18)",
-      color: "var(--text, #1a1a1a)",
-      maxHeight: "82vh",
-      overflowY: "auto",
-    }}>
-      <div style={{ display: "flex", gap: "8px", alignItems: "center", padding: "8px 12px", borderBottom: "1px solid var(--border, #e0e0e0)", background: "var(--bg-panel, var(--bg, #fff))" }}>
+    <div
+      className="aiti-updater"
+      // float face root: aiti-float takes over drag/resize/persist/max; ⇱ (and the
+      // LaunchSection minimize button) docks the panel to the right column where
+      // UpdaterDockFace renders the same content as a tab. The DOCK face renders the
+      // same component WITHOUT these attrs (embedded=true pattern: float scan must
+      // skip it, otherwise the fixed-position takeover rips it out of the tab body).
+      {...(face === "dock" ? {} : {
+        "data-ext-float": "1",
+        "data-ext-float-full": "1",
+        "data-ext-float-key": UPDATER_KEY,
+        "data-ext-float-dock": "right-panel",
+        "data-ext-float-w": 560,
+        "data-ext-float-h": 620,
+        "data-ext-float-min-w": 380,
+      })}
+      style={{
+        minWidth: face === "dock" ? 0 : "340px", maxWidth: face === "dock" ? "none" : "560px",
+        ...(face === "dock" ? { width: "100%", height: "100%", boxShadow: "none", border: "none", borderRadius: 0 } : {}),
+        // float layout baseline: the shell (aiti-float) sets flex column + overflow
+        // hidden — the body below is the scroll container (flex:1) in every state
+        display: "flex", flexDirection: "column",
+        // self-contained chrome: the float shell (aiti-float) may be absent on
+        // some deployments — the panel must stay readable without it
+        background: "var(--bg-panel, var(--bg, #ffffff))",
+        border: face === "dock" ? "none" : "1px solid var(--border, #d0d0d0)",
+        borderRadius: face === "dock" ? 0 : "10px",
+        boxShadow: face === "dock" ? "none" : "0 8px 28px rgba(0,0,0,.18)",
+        color: "var(--text, #1a1a1a)",
+      }}>
+      <div style={{ display: "flex", gap: "8px", alignItems: "center", padding: "8px 12px", borderBottom: "1px solid var(--border, #e0e0e0)", background: "var(--bg-panel, var(--bg, #fff))", flexShrink: 0 }}>
         <b>⚙ {t("升级助手")}</b>
         <button
           type="button"
@@ -271,7 +368,11 @@ export function UpdaterPanelSlot(props?: any): any {
         </button>
       </div>
 
-      <div className="body" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div className="body" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {/* 0) live launch progress (two-phase): the float/dock/max window for the
+            assistant startup — state driven by entry.tsx via the launch store */}
+        <LaunchSection face={face} />
+
         {/* 1) version state — current vs latest, same data the built-in banner uses */}
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
           <span style={{ color: "var(--text-muted)" }}>

@@ -1955,7 +1955,9 @@ test("buildLogWatcherCommand: windows script survives an outer shell (EncodedCom
   // nothing shell-expandable may leak into the command line itself
   assert.ok(!cmd.includes("$_"), "$_ must only exist inside the encoded script");
   const script = Buffer.from(cmd.slice("powershell -NoProfile -EncodedCommand ".length), "base64").toString("utf16le");
-  assert.ok(script.includes("$_.FullName"), "the pipeline variable must reach PowerShell intact");
+  assert.ok(script.includes("$f.FullName"), "the picked run variable must reach PowerShell intact");
+  assert.ok(script.includes("Start-Sleep"), "no-run-dir case waits for the run dir before following");
+  assert.ok(script.includes("launch-phase1.log"), "phase-1 output (prefetch.log) is shown while no run dir exists");
   assert.ok(script.includes("C:\\Users\\night\\.svc-assistant"), "assist dir must be embedded");
   assert.ok(script.includes("-Wait"), "follow mode stays on");
   // known run dir: literal path, still encoded
@@ -1970,6 +1972,33 @@ test("buildLogWatcherCommand: posix keeps the shell-expanded newest-run tail", (
   assert.ok(known.includes("run-1") && known.includes("boot.log"));
   const newest = buildLogWatcherCommand("linux", null, "/assist");
   assert.ok(newest.includes("$(ls -dt ") && newest.includes("/run-*/boot.log"), "shell picks the newest run when the dir is unknown");
+  assert.ok(newest.includes("launch-phase1.log"), "phase-1 output is dumped first while no run dir exists");
+});
+
+// ---- ready wait: run-dir fallback (a fresh run's .assistant-port resolves the
+// wait even when lock.json lands late — field: armed assistant, "still starting" UI) ----
+const { defaultWaitForReady: waitReady } = mod;
+
+test("defaultWaitForReady: fresh run dir with .assistant-port resolves the wait (lock lands late)", async () => {
+  const assist = path.join(sandbox, ".svc-assistant");
+  fs.rmSync(assist, { recursive: true, force: true });
+  fs.mkdirSync(path.join(assist, "run-fresh"), { recursive: true });
+  fs.writeFileSync(path.join(assist, "run-fresh", ".assistant-port"), "45999");
+  const since = Date.now() - 5_000;
+  const lock = await waitReady(0, 5_000, since);
+  assert.equal(lock?.port, 45999, "the fresh run's management port resolves the wait");
+  assert.equal(lock?.runDir, path.join(assist, "run-fresh"));
+});
+
+test("defaultWaitForReady: stale run dir (created before the launch) does NOT resolve the wait", async () => {
+  const assist = path.join(sandbox, ".svc-assistant");
+  fs.rmSync(assist, { recursive: true, force: true });
+  fs.mkdirSync(path.join(assist, "run-old"), { recursive: true });
+  fs.writeFileSync(path.join(assist, "run-old", ".assistant-port"), "45998");
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(assist, "run-old"), past, past);
+  const lock = await waitReady(0, 400, Date.now() - 30_000);
+  assert.equal(lock, null, "only runs created after the launch count as ready");
 });
 
 test("systemdUnitFromCgroup: trailing-newline safe, innermost .service segment wins", () => {
