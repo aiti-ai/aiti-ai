@@ -3096,7 +3096,8 @@ async function withServiceWindow(options, run) {
   if (platform !== "win32" || typeof options.listRecords !== "function") return run();
   let running;
   try {
-    running = await runningForInstall(options.listRecords, options.pkgDir, { platform });
+    const findRunning = options.runningForInstall ?? runningForInstall;
+    running = await findRunning(options.listRecords, options.pkgDir, { platform });
   } catch {
     return run();
   }
