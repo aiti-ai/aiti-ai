@@ -70,6 +70,7 @@ export async function runHome(options, {
   emit = (event) => emitEvent(event),
   ensure = ensureLocalServer,
   identity = null,
+  autostart = null,
 } = {}) {
   const instancesFile = instancesFileIn(stateDir);
   const desktopNameFile = desktopNameFileIn(stateDir);
@@ -202,6 +203,8 @@ export async function runHome(options, {
         return { ok: true, name: desktopName };
       },
       resolveAddress: (body) => resolveAddress(body),
+      autostartStatus: autostart ? () => autostart.status() : null,
+      setAutostart: autostart ? (enabled) => autostart.set(enabled) : null,
       install,
       cancelInstall,
       installStatus,

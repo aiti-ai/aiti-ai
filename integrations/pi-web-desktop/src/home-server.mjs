@@ -90,6 +90,13 @@ export async function startHomeServer({
     ["POST", /^\/api\/desktop-name$/, async (req) => (deps.setDesktopName
       ? await deps.setDesktopName((await readBody(req)).name)
       : { status: 400, body: { error: "not available" } })],
+    ["GET", /^\/api\/autostart$/, async () => (deps.autostartStatus ? await deps.autostartStatus() : { installed: false, available: false })],
+    ["POST", /^\/api\/autostart$/, async (req) => {
+      if (!deps.setAutostart) return { status: 400, body: { error: "not available" } };
+      const body = await readBody(req);
+      if (typeof body.enabled !== "boolean") return { status: 400, body: { error: "enabled must be true or false" } };
+      return await deps.setAutostart(body.enabled);
+    }],
     ["POST", /^\/api\/install\/cancel$/, async () => deps.cancelInstall()],
   ];
 

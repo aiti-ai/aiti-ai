@@ -55,6 +55,7 @@
   .deskname { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .deskname input { width: 130px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; }
   .deskname input:focus { outline: none; border-color: var(--accent); }
+  .autostart { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -64,6 +65,7 @@
   <span class="pill" id="engine">…</span>
   <span class="pill" id="piweb">…</span>
   <label class="deskname"><span data-i18n="lbl_device_name">Device name</span><input id="desktop-name" maxlength="32" data-i18n-ph="ph_device_name" placeholder="desktop"></label>
+  <label class="autostart"><input id="autostart" type="checkbox"><span data-i18n="autostart">Start at login</span></label>
   <span class="spacer"></span>
   <button id="install" type="button" data-i18n="install">Install pi-web</button>
 </header>
@@ -135,7 +137,8 @@
     advanced: "高级",
     opt_auto: "自动（bun 优先，否则 node）", ph_cwd: "（自动）", ph_base: "/dev（自动识别）",
     save: "保存", reset: "重置",
-    lbl_device_name: "设备名", ph_device_name: "desktop", name_saved: "✓ 设备名已保存"
+    lbl_device_name: "设备名", ph_device_name: "desktop", name_saved: "✓ 设备名已保存",
+    autostart: "登录时启动", autostart_on: "✓ 已开启登录时启动", autostart_off: "已关闭登录时启动", autostart_failed: "无法更改登录时启动："
   } : {
     enter: "Enter", stop: "Stop", edit: "Edit", remove: "Remove", up: "Running", down: "Not running", foreign: "Port in use", unknown: "Unknown",
     local: "local", remote: "remote", empty: "No instances yet — add one.", saved: "Saved", removed: "Removed", entered: "Entering…",
@@ -151,7 +154,8 @@
     advanced: "Advanced",
     opt_auto: "auto (bun, else node)", ph_cwd: "(auto)", ph_base: "/dev (auto-detected)",
     save: "Save", reset: "Reset",
-    lbl_device_name: "Device name", ph_device_name: "desktop", name_saved: "✓ Device name saved"
+    lbl_device_name: "Device name", ph_device_name: "desktop", name_saved: "✓ Device name saved",
+    autostart: "Start at login", autostart_on: "✓ Start at login is on", autostart_off: "Start at login is off", autostart_failed: "Could not change Start at login: "
   };
   var $ = function (id) { return document.getElementById(id); };
   var list = $("list"), detected = $("detected"), form = $("form"), toast = $("toast");
@@ -372,12 +376,22 @@
   $("desktop-name").addEventListener("blur", saveDesktopName);
   $("desktop-name").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); this.blur(); } });
 
+  // Start at login: the per-user login entry for the background server (no
+  // window, no install). The checkbox reflects the entry on disk.
+  $("autostart").addEventListener("change", function () {
+    var box = this;
+    api("api/autostart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: box.checked }) })
+      .then(function (s) { box.checked = !!s.installed; say(box.checked ? L.autostart_on : L.autostart_off); })
+      .catch(function (e) { box.checked = !box.checked; say(L.autostart_failed + String(e.message), 6000); });
+  });
+
   function load() {
     api("api/state").then(function (state) {
       instances = state.instances;
       $("engine").textContent = state.runtime.launcher + (state.runtime.bun ? "  ·  bun ✓" : "  ·  " + L.no_bun);
       $("piweb").textContent = state.piWeb.resolved ? ("pi-web " + (state.piWeb.version || "?") + "  ·  " + state.piWeb.resolved) : L.no_piweb;
       if (state.desktopName) { savedDesktopName = state.desktopName; if (!$("desktop-name").value) $("desktop-name").value = state.desktopName; }
+      api("api/autostart").then(function (s) { $("autostart").checked = !!s.installed; });
       // pi-web resolved: the pill above says so — the install button is only
       // for the missing case (a forced reinstall stays a CLI action).
       $("install").style.display = state.piWeb.resolved ? "none" : "";

@@ -190,3 +190,27 @@ test("desktop name: state reports it and POST saves through the dep", async (t) 
   const { server: bare } = await setup(t);
   assert.equal((await post(`${bare.url}api/desktop-name`, { name: "x" })).status, 400);
 });
+
+test("autostart: state read and the boolean toggle go through the deps", async (t) => {
+  const { server } = await setup(t);
+  assert.deepEqual((await json(`${server.url}api/autostart`)).body, { installed: false, available: false });
+  assert.equal((await post(`${server.url}api/autostart`, { enabled: true })).status, 400);
+
+  let installed = false;
+  const writes = [];
+  const { server: wired } = await setup(t, {
+    autostartStatus: () => ({ installed, path: "/home/u/.config/autostart/pi-web-desktop.desktop" }),
+    setAutostart: async (enabled) => {
+      writes.push(enabled);
+      installed = enabled;
+      return { installed };
+    },
+  });
+  assert.deepEqual((await json(`${wired.url}api/autostart`)).body, { installed: false, path: "/home/u/.config/autostart/pi-web-desktop.desktop" });
+  assert.deepEqual((await post(`${wired.url}api/autostart`, { enabled: true })).body, { installed: true });
+  assert.deepEqual((await json(`${wired.url}api/autostart`)).body.installed, true);
+  assert.deepEqual((await post(`${wired.url}api/autostart`, { enabled: false })).body, { installed: false });
+  assert.equal((await post(`${wired.url}api/autostart`, { enabled: "yes" })).status, 400);
+  assert.equal((await post(`${wired.url}api/autostart`, {})).status, 400);
+  assert.deepEqual(writes, [true, false]);
+});

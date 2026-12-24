@@ -36,7 +36,11 @@ launcher's own default (port 30141, installing pi-web first when missing), and
 a local entry that is not running shows **Start** instead of Enter. The UI is
 bilingual (zh/en by browser locale); the runtime-install fallback screen links
 to [aiti.pw/guide/install.html](https://aiti.pw/guide/install.html), which
-also covers installing pi-web itself.
+also covers installing pi-web itself. A **Start at login** checkbox in the
+header writes or removes the per-user login entry (XDG autostart, macOS
+LaunchAgent, Windows Startup script) that starts the local pi-web server in
+the background without a window; the CLI exposes the same switch as
+`--install-autostart`, `--uninstall-autostart` and `--autostart-status`.
 
 ## Command line = the app icon
 

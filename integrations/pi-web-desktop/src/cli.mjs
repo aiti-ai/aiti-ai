@@ -39,6 +39,36 @@ const LAUNCHER_PATH = join(HERE, "..", "bin", "pi-web-desktop.mjs");
 const DEFAULT_SERVE_PORT = 30141;
 const DEFAULT_TITLE = "pi-web";
 
+/**
+ * Install or remove the per-user login entry that starts the local server
+ * headless. Shared by the CLI flags and the home window's Start at login
+ * toggle. Pin what login needs: the resolved pi-web entry and runtime binary
+ * and the port, and "never install". A desktop session's PATH is not this
+ * shell's PATH, and a login must never start a package install or open a
+ * browser tab. The server runs on the resolved runtime; the launcher itself is
+ * a Node script and runs on node whenever there is one, whatever the server
+ * uses.
+ */
+async function setAutostart(enabled, { options, port, stateDir }) {
+  const path = autostartPath();
+  if (!enabled) {
+    uninstallAutostart({ path });
+    return { installed: false, path };
+  }
+  const { cli, pathDirs } = await resolveCli(options);
+  if (!cli) throw new Error("needs a resolvable pi-web; install it first or pass --pi-web-cli <path>");
+  const runtime = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
+  const launcherBin = findOnPath("node", { env: withPathDirs(process.env, pathDirs) }) ?? runtime.bin;
+  const content = autostartContent({
+    runtimeBin: launcherBin,
+    launcherPath: LAUNCHER_PATH,
+    logPath: logFileIn(stateDir, port),
+    extraArgs: ["--pi-web-cli", cli.cli, "--runtime", runtime.bin, "--serve-port", String(port), "--install", "never"],
+  });
+  installAutostart({ path, content });
+  return { installed: true, path };
+}
+
 export const HELP = `pi-web-desktop — pi-web as a desktop app (aiti-desktop-widget shell)
 
 Usage: pi-web-desktop [--url <u>] [options]
@@ -445,23 +475,12 @@ export async function run(argv, { log = console.log } = {}) {
       console.log(`removed ${path}`);
       return 0;
     }
-    // Pin what login needs: the resolved pi-web entry and runtime binary and the
-    // port, and "never install". A desktop session's PATH is not this shell's
-    // PATH, and a login must never start a package install or open a browser tab.
-    // The server runs on the resolved runtime; the launcher itself is a Node
-    // script and runs on node whenever there is one, whatever the server uses.
-    const { cli, pathDirs } = await resolveCli(options);
-    if (!cli) throw new Error("--install-autostart needs a resolvable pi-web; install it first or pass --pi-web-cli <path>");
-    const runtime = resolveRuntime({ explicit: options.runtime ?? "auto", pathDirs });
-    const launcherBin = findOnPath("node", { env: withPathDirs(process.env, pathDirs) }) ?? runtime.bin;
-    const content = autostartContent({
-      runtimeBin: launcherBin,
-      launcherPath: LAUNCHER_PATH,
-      logPath: logFileIn(stateDir, port),
-      extraArgs: ["--pi-web-cli", cli.cli, "--runtime", runtime.bin, "--serve-port", String(port), "--install", "never"],
-    });
-    installAutostart({ path, content });
-    console.log(`installed ${path}`);
+    try {
+      const result = await setAutostart(true, { options, port, stateDir });
+      console.log(`installed ${result.path}`);
+    } catch (error) {
+      throw new Error(`--install-autostart ${error.message}`);
+    }
     return 0;
   }
 
@@ -533,6 +552,10 @@ export async function run(argv, { log = console.log } = {}) {
         lifecycle,
         log,
         identity: desktopIdentity({ launcherPath: LAUNCHER_PATH, repoRoot: REPO_ROOT, integrationsDir: join(HERE, ".."), stateDir }),
+        autostart: {
+          status: () => autostartStatus({ path: autostartPath() }),
+          set: (enabled) => setAutostart(enabled, { options, port, stateDir }),
+        },
       });
     } finally {
       if (instance) await instance.release();
