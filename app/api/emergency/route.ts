@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { apiAccessRefusal } from "@/lib/request-security";
 
 // Fallback temp working directory: when no cwd is given, create ~/aiti-<YYYYMMDD>
 // (isolated, never touches the home directory directly, one per day) so the rescue AI
@@ -34,6 +35,8 @@ export const maxDuration = 300;
 // extension's agentTools.enabled (off by default) → injects the aiti_configs_* tools,
 // satisfying "the rescue AI may use the config extension's tools".
 export async function POST(req: Request) {
+  const refusal = apiAccessRefusal(req, { requireJson: true, requireSameOrigin: true });
+  if (refusal) return refusal;
   let body: { message?: unknown; cwd?: unknown; sessionId?: unknown; model?: unknown; errors?: unknown };
   try { body = await req.json(); } catch { return Response.json({ error: "invalid json" }, { status: 400 }); }
   const message = typeof body.message === "string" ? body.message : "";

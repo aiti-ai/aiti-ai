@@ -310,6 +310,200 @@ export async function assertExtractedTreeSafe(dir: string): Promise<void> {
   }
 }
 
+// ───────────────────────── Pre-extraction validation (prevent tool writes outside staging) ─────────────────────────
+
+const MAX_LISTING_BYTES = 64 * 1024 * 1024;
+
+/** Run a listing command and capture stdout (used for pre-extraction validation only). */
+function runToolCapture(cmd: string, args: string[], label: string, timeoutMs = 10 * 60_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    let total = 0;
+    let settled = false;
+    const child = spawn(cmd, args, {
+      windowsHide: true,
+      timeout: timeoutMs,
+      env: { ...process.env, LC_ALL: "C", LANG: "C" },
+    });
+    const fail = (err: UploadError) => {
+      if (settled) return;
+      settled = true;
+      try { child.kill("SIGKILL"); } catch { /* ignore */ }
+      reject(err);
+    };
+    child.stdout?.on("data", (d) => {
+      total += d.length;
+      if (total > MAX_LISTING_BYTES) return fail(new UploadError(`${label} 输出过大（拒绝解压）`, 400));
+      stdout += String(d);
+    });
+    child.stderr?.on("data", (d) => { if (stderr.length < 4000) stderr += String(d); });
+    child.on("error", (e) => {
+      if (settled) return;
+      settled = true;
+      reject(new UploadError(`${label} 执行失败（${(e as NodeJS.ErrnoException).code ?? "error"}）`, 500));
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      if (code === 0) resolve(stdout);
+      else reject(new UploadError(`${label} 失败（exit ${code}）：${stderr.slice(-300) || "无 stderr"}`, 500));
+    });
+  });
+}
+
+/** Resolve a link target against the archive root (or the member directory for symlinks).
+ *  Returns null when the target is absolute or walks above the archive root. */
+function safeLinkDestination(entryParts: string[], target: string, fromRoot: boolean): string | null {
+  const raw = String(target || "").replace(/\\/g, "/");
+  if (!raw || raw.includes("\0")) return null;
+  if (raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) return null;
+  const out = fromRoot ? [] : entryParts.slice(0, -1);
+  for (const seg of raw.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) return null;
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  return out.join("/");
+}
+
+function splitListingLines(out: string): string[] {
+  return out.split(/\r?\n/).filter((line) => line.length > 0);
+}
+
+/** Listed entry path → safe parts. Leading `./` and a bare root entry are allowed. */
+function listedEntryParts(raw: string): string[] | null {
+  let p = String(raw || "").replace(/\\/g, "/");
+  while (p.startsWith("./")) p = p.slice(2);
+  if (p === "" || p === ".") return [];
+  return sanitizeArchivePath(p);
+}
+
+/** Validate tar-family entries before extraction: reject traversal names and escaping links/specials. */
+async function validateTarArchive(file: string, kind: ArchiveKind): Promise<void> {
+  const comp = kind === "tar" ? [] : kind === "tar.gz" ? ["-z"] : kind === "tar.bz2" ? ["-j"] : ["-J"];
+  const common = [...comp, ...(IS_WIN ? ["--force-local"] : []), "-f", file];
+  const [namesOut, verboseOut] = await Promise.all([
+    runToolCapture("tar", ["-t", ...common], "tar 列表"),
+    runToolCapture("tar", ["-t", "-v", ...common], "tar 详细列表"),
+  ]);
+  const names = splitListingLines(namesOut);
+  for (const name of names) {
+    if (!listedEntryParts(name)) throw new UploadError(`压缩包含非法路径（拒绝解压）：${name}`, 400);
+  }
+  const lines = splitListingLines(verboseOut);
+  const paired = lines.length === names.length ? lines : null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const type = line[0];
+    if (type === "-" || type === "d") continue;
+    if (type !== "l" && type !== "h") {
+      throw new UploadError(`压缩包含特殊条目（拒绝解压）：${names[i] || line.slice(0, 120)}`, 400);
+    }
+    if (!paired) throw new UploadError("压缩包含无法校验的链接条目（拒绝解压）", 400);
+    const name = names[i];
+    const parts = listedEntryParts(name);
+    if (!parts) throw new UploadError(`压缩包含非法路径（拒绝解压）：${name}`, 400);
+    const marker = type === "l" ? " -> " : " link to ";
+    const at = line.indexOf(marker);
+    const next = at >= 0 ? line.indexOf(marker, at + marker.length) : -1;
+    if (at < 0 || next >= 0) {
+      throw new UploadError(`压缩包含无法校验的链接条目（拒绝解压）：${name}`, 400);
+    }
+    const target = line.slice(at + marker.length).trim();
+    if (!target) throw new UploadError(`压缩包含无法校验的链接条目（拒绝解压）：${name}`, 400);
+    if (type === "l") {
+      if (safeLinkDestination(parts, target, false) === null) {
+        throw new UploadError(`压缩包含越界符号链接（拒绝解压）：${name} -> ${target}`, 400);
+      }
+    } else if (safeLinkDestination(parts, target, true) === null) {
+      throw new UploadError(`压缩包含越界硬链接（拒绝解压）：${name} -> ${target}`, 400);
+    }
+  }
+}
+
+/** Parse `7z l -slt` output into per-entry records (after the `----------` separator). */
+function parseSevenZipListing(out: string): Array<Record<string, string>> {
+  const lines = out.split(/\r?\n/);
+  const sep = lines.findIndex((line) => /^-{5,}$/.test(line.trim()));
+  const body = sep >= 0 ? lines.slice(sep + 1) : lines;
+  const records: Array<Record<string, string>> = [];
+  let current: Record<string, string> | null = null;
+  for (const line of body) {
+    if (!line.trim()) {
+      if (current) { records.push(current); current = null; }
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (eq < 0) continue;
+    const key = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim();
+    if (key === "Path") {
+      if (current) records.push(current);
+      current = {};
+    }
+    if (!current) current = {};
+    current[key] = value;
+  }
+  if (current) records.push(current);
+  return records.filter((record) => record.Path !== undefined);
+}
+
+/** Validate 7z/RAR-via-7z entries before extraction: reject traversal names, links, specials. */
+async function validateSevenZipArchive(tool: string, file: string): Promise<void> {
+  const out = await runToolCapture(tool, ["l", "-slt", "-p-", file], "7z 列表");
+  for (const rec of parseSevenZipListing(out)) {
+    const raw = String(rec.Path || "");
+    if (!raw || raw === "*" || !listedEntryParts(raw)) {
+      throw new UploadError(`压缩包含非法路径（拒绝解压）：${raw}`, 400);
+    }
+    if (rec["Symbolic Link"] || rec["Hard Link"]) {
+      throw new UploadError(`压缩包含链接条目（拒绝解压）：${raw}`, 400);
+    }
+    const attrs = String(rec.Attributes || "");
+    const mode = /[dlcbps-][rwxsStT-]{9}/.exec(attrs)?.[0];
+    if (mode && !/^[d-]/.test(mode)) {
+      throw new UploadError(`压缩包含特殊条目（拒绝解压）：${raw}`, 400);
+    }
+  }
+}
+
+/** Validate RAR entries listed by unrar before extraction. */
+async function validateUnrarArchive(file: string): Promise<void> {
+  const namesOut = await runToolCapture("unrar", ["lb", "-p-", file], "unrar 列表");
+  for (const name of splitListingLines(namesOut)) {
+    if (!listedEntryParts(name)) throw new UploadError(`压缩包含非法路径（拒绝解压）：${name}`, 400);
+  }
+  const detailOut = await runToolCapture("unrar", ["lt", "-p-", file], "unrar 详细列表");
+  for (const line of detailOut.split(/\r?\n/)) {
+    const match = /^\s*Type:\s*(.+?)\s*$/i.exec(line);
+    if (match && !/^(?:File|Directory)$/i.test(match[1])) {
+      throw new UploadError(`压缩包含特殊条目（拒绝解压）：${match[1]}`, 400);
+    }
+  }
+}
+
+/** Pre-extraction entry validation for the system-tool channels (tar/rar/7z). */
+async function validateArchiveEntries(file: string, kind: ArchiveKind, caps: ArchiveCapabilities): Promise<void> {
+  if (kind === "zip") return;
+  if (kind === "tar" || kind === "tar.gz" || kind === "tar.bz2" || kind === "tar.xz") {
+    return validateTarArchive(file, kind);
+  }
+  if (kind === "rar") {
+    if (caps.rar === "unrar") return validateUnrarArchive(file);
+    if (caps.rar) return validateSevenZipArchive(caps.rar, file);
+    throw new UploadError("解压 .rar 需要系统安装 unrar 或 p7zip（本机未检测到）", 415);
+  }
+  if (kind === "7z") {
+    if (!caps.sevenz) throw new UploadError("解压 .7z 需要系统安装 7-Zip/p7zip（本机未检测到）", 415);
+    return validateSevenZipArchive(caps.sevenz, file);
+  }
+}
+
 /** 按能力分发解压。返回文件条目数（zip 有精确值，其余 null——仅展示用）。 */
 async function extractArchive(
   file: string, kind: ArchiveKind, dest: string, caps: ArchiveCapabilities,
@@ -522,6 +716,9 @@ export async function handleWorkspaceUpload(req: Request, ctx: MinimalCtx): Prom
     const caps = await archiveCapabilities();
     let extracted: { entries: number | null };
     try {
+      // Validate entry names/links before any tool writes to disk, then keep the
+      // post-extraction containment check as a second line of defense.
+      await validateArchiveEntries(archivePath, cls.kind, caps);
       extracted = await extractArchive(archivePath, cls.kind, extractDir, caps);
       // Link/type containment for the tool channels (no-op for zip: it already sanitizes entries)
       await assertExtractedTreeSafe(extractDir);

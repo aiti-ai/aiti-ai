@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isWindowsAbsolutePath } from "@/lib/paths";
 import { listAtPath } from "@/lib/path-listing";
+import { apiAccessRefusal } from "@/lib/request-security";
 
 const MAX_PATH_LENGTH = 500;
 /** Mid-typing prefixes name no directory yet; without entries that is not an error. */
@@ -18,10 +19,14 @@ const UNLISTABLE_CODE = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"
 // lists any readable directory, with no allow-list — the user names the path,
 // the menu never wanders on its own — and, unlike it, names files too.
 export async function GET(req: NextRequest) {
+  const refusal = apiAccessRefusal(req, { requireSameOrigin: true });
+  if (refusal) return refusal;
   return handleBrowse(req.nextUrl.searchParams.get("cwd") ?? "", req.nextUrl.searchParams.get("path") ?? "");
 }
 
 export async function POST(req: NextRequest) {
+  const refusal = apiAccessRefusal(req, { requireJson: true, requireSameOrigin: true });
+  if (refusal) return refusal;
   let cwd = "";
   let path = "";
   try {

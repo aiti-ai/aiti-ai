@@ -34,7 +34,7 @@ Base URL：`http://<host>:<port><basePath>/api/extensions/aiti-model-gateway/v1`
 | GET | `/models` | 有可用凭据的 chat 模型（`id = provider/modelId`）+ 图像模型；`?all=1` 列全量目录 |
 | POST | `/chat/completions` | 流式（`stream:true`）与非流式；支持 `tools` |
 | POST | `/images/generations` | OpenAI 形态；`response_format: b64_json`（默认）或 `url` |
-| GET | `/files/images/<name>` | `response_format:"url"` 的文件输出 |
+| GET | `/files/images/<name>` | `response_format:"url"` 的文件输出（不可猜测的能力 URL，token 不进查询串） |
 | POST | `/messages` | Anthropic Messages（Claude Code 及一切走 `ANTHROPIC_BASE_URL` 的客户端） |
 | POST | `/responses` | OpenAI Responses（Codex ≥0.5x 线路协议，含 function_call 往返） |
 | POST | `/v1beta/models/<model>:generateContent` `:streamGenerateContent` | Gemini REST（gemini-cli）；model 段可含 `/`（pi ref 形态） |
@@ -140,7 +140,7 @@ print(client.chat.completions.create(
 | 数据面状态 | 行为 |
 |---|---|
 | 无 token 文件、无 env token、无 `requireToken` | 开放（本地便利；记 warning 日志） |
-| `tokens.json` 里存在任何 token | 必须携带 `Authorization: Bearer` / `x-api-key` / `?token=` |
+| `tokens.json` 里存在任何 token | 必须携带 `Authorization: Bearer` / `x-api-key` / `x-goog-api-key`（仅限请求头；不接受 URL 查询参数凭据） |
 | 设置了 `AITI_MODEL_GATEWAY_TOKEN` env | 视为一个有效 token，强制认证 |
 | `gateway.json: {"requireToken": true}` | 即使没有任何 token 也强制认证 |
 | token 文件存在但全部已吊销 | 仍强制认证；删除 `tokens.json` 才回到开放模式 |

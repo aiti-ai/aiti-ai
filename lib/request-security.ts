@@ -1,5 +1,11 @@
 import { isIP } from "node:net";
 import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox.ts";
+import {
+  isValidBasicAuthorization,
+  isValidWebSessionToken,
+  isWebPasswordEnabled,
+  PI_WEB_SESSION_COOKIE,
+} from "./web-auth.ts";
 
 // globalThis state written by the service-tunnels extension (self-expose config):
 // __piWebExposeConfig = parsed PI_WEB_EXPOSE result (allowHost etc.),
@@ -304,6 +310,89 @@ export function isApiRequestAllowed(
   if (isUserInitiatedSessionExportNavigation(request)) return true;
   if (isUserInitiatedDocumentNavigation(request)) return true;
   return !shouldCheckApiRequestOrigin(request) || isApiRequestOriginAllowed(request, configuredHostnames);
+}
+
+function cookieValue(header: string | null, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return undefined;
+}
+
+/** Same operator-login gate as proxy.ts (session cookie or Basic auth when PI_WEB_PASSWORD is set). */
+export function isWebPasswordAuthorized(request: Request): boolean {
+  const password = process.env.PI_WEB_PASSWORD;
+  if (!isWebPasswordEnabled(password)) return true;
+  if (isValidBasicAuthorization(request.headers.get("authorization"), password)) return true;
+  const cookie = cookieValue(request.headers.get("cookie"), PI_WEB_SESSION_COOKIE);
+  return isValidWebSessionToken(cookie, password);
+}
+
+/**
+ * Strict same-origin browser guard: unlike the default CSRF gate it does not honor
+ * API_ALLOW_ORIGINS=* (used by sensitive local-state routes such as the folder picker).
+ * Non-browser clients without Origin/Sec-Fetch metadata still pass the Host gate.
+ */
+function isStrictSameOriginRequest(
+  request: Request,
+  configuredHostnames = configuredHostnamesFromEnvironment(),
+): boolean {
+  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  if (forwardedHost) {
+    const hostname = hostnameFromAuthority(forwardedHost);
+    if (hostname && !isTrustedHostname(hostname, configuredHostnames)) return false;
+  }
+  const requestOrigin = getRequestOrigin(request);
+  if (requestOrigin !== null && canonicalOrigin(origin) === requestOrigin) return true;
+  return isProxyRewrittenSameOrigin(request, origin);
+}
+
+export interface ApiAccessOptions {
+  /** Require application/json (or application/*+json) for request bodies. */
+  requireJson?: boolean;
+  /** Reject cross-site browser requests even when API_ALLOW_ORIGINS is set to `*`. */
+  requireSameOrigin?: boolean;
+}
+
+/**
+ * Unified authorization gate for host API routes:
+ * Host/Origin CSRF gate + operator login (when PI_WEB_PASSWORD is enabled) + optional
+ * JSON content-type check. Returns the refusal Response, or null when the request may run.
+ */
+export function apiAccessRefusal(
+  request: Request,
+  options: ApiAccessOptions = {},
+  configuredHostnames = configuredHostnamesFromEnvironment(),
+): Response | null {
+  if (!isApiRequestHostAllowed(request, configuredHostnames)) {
+    return Response.json({ error: "Untrusted API request" }, { status: 403 });
+  }
+  const originAllowed = options.requireSameOrigin
+    ? isStrictSameOriginRequest(request, configuredHostnames)
+    : !shouldCheckApiRequestOrigin(request) || isApiRequestOriginAllowed(request, configuredHostnames);
+  if (!originAllowed) {
+    return Response.json({ error: "Untrusted API request" }, { status: 403 });
+  }
+  if (!isWebPasswordAuthorized(request)) {
+    return new Response(JSON.stringify({ error: "Authentication required" }), {
+      status: 401,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "www-authenticate": 'Basic realm="Pi Web", charset="UTF-8"',
+      },
+    });
+  }
+  if (options.requireJson && !hasJsonContentType(request)) {
+    return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  }
+  return null;
 }
 
 export function hasJsonContentType(request: Request): boolean {

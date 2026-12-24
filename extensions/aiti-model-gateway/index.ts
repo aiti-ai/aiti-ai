@@ -87,16 +87,36 @@ async function readJson(req: Request): Promise<any> {
   }
 }
 
-function presentedToken(req: Request, url: URL): string {
+function presentedToken(req: Request): string {
   const authorization = req.headers.get("authorization") || "";
   const bearer = /^Bearer\s+(.+)$/i.exec(authorization.trim());
   if (bearer) return bearer[1].trim();
   const apiKey = req.headers.get("x-api-key");
   if (apiKey) return apiKey.trim();
-  // Gemini-style transports (@google/genai sends x-goog-api-key; some tools use ?key=).
+  // Gemini-style transports (@google/genai sends x-goog-api-key).
+  // Credentials are accepted in headers only — never in URL query parameters, which
+  // leak into access logs, browser history, and referrer headers.
   const googKey = req.headers.get("x-goog-api-key");
   if (googKey && googKey.trim()) return googKey.trim();
-  return String(url.searchParams.get("token") || url.searchParams.get("key") || "").trim();
+  return "";
+}
+
+/** Browser cross-site guard for admin routes (also effective when API_ALLOW_ORIGINS=*). */
+function isSameOriginRequest(req: Request): boolean {
+  const site = req.headers.get("sec-fetch-site");
+  if (site === "cross-site") return false;
+  const origin = req.headers.get("origin");
+  if (!origin) return true; // non-browser client (local panel/CLI/extension fetch)
+  if (origin === "null") return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const hosts = [req.headers.get("host"), req.headers.get("x-forwarded-host")]
+      .filter(Boolean)
+      .map((value) => String(value).split(",")[0].trim().toLowerCase());
+    return hosts.includes(originHost);
+  } catch {
+    return false;
+  }
 }
 
 interface Authenticated {
@@ -106,11 +126,11 @@ interface Authenticated {
   subject: "agent" | "external";
 }
 
-function authenticate(req: Request, url: URL, allowBootstrap: boolean): Authenticated {
+function authenticate(req: Request, allowBootstrap: boolean): Authenticated {
   const cfg = readGatewayConfig(configDir);
   const state = authState(configDir, cfg.requireToken);
   if (!state.requireToken) return { tokenName: "open", open: true, subject: "external" };
-  const raw = presentedToken(req, url);
+  const raw = presentedToken(req);
   if (raw) {
     const row = verifyToken(configDir, raw);
     if (row) return { tokenName: row.name || row.id, open: false, subject: row.subject === "agent" ? "agent" : "external" };
@@ -919,7 +939,7 @@ async function handleApi(req: Request, path: string[], url: URL): Promise<Respon
     if (req.method !== "POST") throw new GatewayError(405, "method not allowed", { code: "method_not_allowed" });
     const geminiState = authState(configDir, readGatewayConfig(configDir).requireToken);
     const geminiCaller = geminiState.requireToken
-      ? authenticate(req, url, false)
+      ? authenticate(req, false)
       : { tokenName: "open", open: true, subject: "external" as const };
     const geminiLimit = concurrencyLimit();
     if (activeRequests >= geminiLimit) {
@@ -950,6 +970,14 @@ async function handleApi(req: Request, path: string[], url: URL): Promise<Respon
     });
   }
 
+  // Image files returned by response_format:"url" are addressed by an unguessable
+  // random filename (capability URL): browser <img> tags cannot send an Authorization
+  // header, and the gateway token must never be placed in a URL query string.
+  if (route.startsWith("files/images/")) {
+    if (req.method !== "GET") throw new GatewayError(405, "method not allowed", { code: "method_not_allowed" });
+    return handleImageFile(rest.slice(2).join("/"));
+  }
+
   // ── Two auth planes ──
   // admin/* (token/config/usage management): trusts the HOST-layer auth only. AI/web
   // requests reach pi-web through the operator's login layer (service-tunnels, Authelia,
@@ -958,9 +986,15 @@ async function handleApi(req: Request, path: string[], url: URL): Promise<Respon
   // tokens gate the DATA surface (v1/*) that external agents use — that is where
   // untrusted clients are.
   const isAdminRoute = route.startsWith("admin/");
+  // Admin routes rely on the host-layer login (proxy / PI_WEB_PASSWORD) instead of a
+  // gateway token, but they still reject cross-site browser requests even when the host
+  // runs with a broad API_ALLOW_ORIGINS setting.
+  if (isAdminRoute && !isSameOriginRequest(req)) {
+    throw new GatewayError(403, "admin routes accept same-origin requests only", { code: "forbidden" });
+  }
   // (admin routes themselves never reach the v1 handlers below; subject is filled so the
   // caller identity is always an Authenticated shape.)
-  const v1Caller: Authenticated = isAdminRoute ? { tokenName: "panel", open: false, subject: "external" } : authenticate(req, url, false);
+  const v1Caller: Authenticated = isAdminRoute ? { tokenName: "panel", open: false, subject: "external" } : authenticate(req, false);
 
   // 501s for protocol endpoints this gateway does not implement.
   if (["embeddings", "completions"].includes(route)) throw notImplemented(`/${route}`);
@@ -1050,22 +1084,12 @@ async function handleApi(req: Request, path: string[], url: URL): Promise<Respon
       body,
       stateDir,
       publicBase: `${forwardedProto}://${forwardedHost}${prefix}`,
-      // Presigned-URL semantics: the presented token (any method) rides in the query so
-      // browser <img>/agents that cannot send headers can still fetch the file. The token
-      // already belongs to the caller; this only changes its transport.
-      queryToken: presentedToken(req, url),
       listModels: async () => {
         const images = typeof core?.listImageModels === "function" ? await core.listImageModels() : [];
         return Array.isArray(images) ? images : [];
       },
     });
     return json(payload);
-  }
-
-  if (route.startsWith("files/images/")) {
-    if (req.method !== "GET") throw new GatewayError(405, "method not allowed", { code: "method_not_allowed" });
-    const name = rest.slice(2).join("/");
-    return handleImageFile(name);
   }
 
   if (route === "admin/tokens" || route.startsWith("admin/tokens/")) {

@@ -22,19 +22,18 @@
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  },
+  "devDependencies": {
     "@e965/xlsx": "^0.20.3",
-    "@univerjs/preset-sheets-core": "^0.25.1",
+    "@univerjs/core": "0.25.1",
+    "@univerjs/preset-sheets-core": "0.25.1",
+    "@univerjs/themes": "0.25.1",
     "exceljs": "^4.4.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "rxjs": "^7.8.1",
-    "@aiti-ai/ext-shared": "^0.1.22"
-  },
-  "devDependencies": {
-    "vite": "^6.4.3",
-    "@univerjs/core": "0.25.1",
-    "@univerjs/preset-sheets-core": "0.25.1",
-    "@univerjs/themes": "0.25.1"
+    "vite": "^6.4.3"
   },
   "piWeb": {
     "protocol": "1.0",
@@ -54,5 +53,9 @@
   "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "overrides": {
+    "unzipper": "^0.12.5",
+    "nanoid": "5.1.16"
   }
 }

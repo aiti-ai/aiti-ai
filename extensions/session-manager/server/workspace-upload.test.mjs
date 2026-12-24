@@ -226,6 +226,23 @@ test("tar 含越界符号链接：整包拒绝且零落盘", async () => {
   }
 });
 
+test("tar 含 ../ 越界路径：解压前预检拒绝且不落任何文件", async (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "wsu-tar-evil-"));
+  const target = join(parent, "dest");
+  const src = mkdtempSync(join(tmpdir(), "wsu-tar-src-"));
+  mkdirSync(target);
+  t.after(() => { rmRf(parent); rmRf(src); });
+  writeFileSync(join(src, "ok.txt"), "x");
+  const tarFile = join(src, "evil-name.tar");
+  const packed = spawnSync("tar", ["-cf", tarFile, "--transform", "s|ok.txt|../escape.txt|", "ok.txt"], { cwd: src });
+  if (packed.status !== 0) return; // tar without --transform: skip
+  const { status, body } = await upload("evil-name.tar", target, readFileSync(tarFile));
+  assert.equal(status, 400);
+  assert.match(body.error, /非法路径|拒绝解压/);
+  assert.equal(existsSync(join(parent, "escape.txt")), false);
+  assert.deepEqual(readdirSync(target), [], "staging 已清理，目标目录零落盘");
+});
+
 test("硬链接包含：树内互链放行，指向树外的硬链接拒绝", async () => {
   const parent = mkdtempSync(join(tmpdir(), "wsu-link-"));
   const dir = join(parent, "extract");

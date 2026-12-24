@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { stat } from "fs/promises";
-import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
+import { apiAccessRefusal } from "@/lib/request-security";
 import {
   createDirectory,
   getBrowseStartDirectory,
@@ -18,12 +18,8 @@ import {
 // - { path, name }: create — makes one direct child directory of the browsed
 //   folder (the "New folder" action in the pickers).
 export async function POST(request: NextRequest) {
-  if (!isApiRequestAllowed(request)) {
-    return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
-  }
-  if (!hasJsonContentType(request)) {
-    return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
-  }
+  const refusal = apiAccessRefusal(request, { requireJson: true, requireSameOrigin: true });
+  if (refusal) return refusal;
 
   try {
     const body = await request.json().catch(() => null) as { path?: unknown; name?: unknown } | null;

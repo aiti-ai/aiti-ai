@@ -480,3 +480,12 @@ test("preparePrintDocument：相对引用走预览命名空间，外链不动；
   await preparePrintDocument(doc, null, 50);
   assert.equal(plain.getAttribute("src"), "a.png");
 });
+
+test("预览：TOC 标题转义 HTML，postMessage 使用同源目标源", () => {
+  const html = markdownPreviewHtml("## <img src=x onerror=alert(1)>\n", false);
+  const tocBlock = html.slice(html.indexOf('id="tocHost"'), html.indexOf('<div id="content">'));
+  assert.doesNotMatch(tocBlock, /<img/);
+  assert.match(tocBlock, /&lt;img/);
+  assert.ok(!html.includes(', "*")'));
+  assert.match(html, /var __aitiMessageOrigin = /);
+});

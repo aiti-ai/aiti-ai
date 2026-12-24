@@ -1908,7 +1908,7 @@ export function EditorApp(props: Record<string, any>) {
   const gotoMdChg = useCallback(() => {
     if (!mdChgRanges.length) return;
     chgGotoRef.current += 1;
-    try { previewRef.current?.contentWindow?.postMessage({ type: "aiti-editor-chg-goto", idx: chgGotoRef.current - 1 }, "*"); } catch { /* 忽略 */ }
+    try { if (location.origin && location.origin !== "null") previewRef.current?.contentWindow?.postMessage({ type: "aiti-editor-chg-goto", idx: chgGotoRef.current - 1 }, location.origin); } catch { /* ignore */ }
   }, [mdChgRanges]);
 
   // Markdown preview shell signature: changes here (theme / smart-click / fence renderer set)

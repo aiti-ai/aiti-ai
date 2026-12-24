@@ -8,7 +8,7 @@
  * `response_format`:
  *   - `b64_json` (default): inline base64 in the response,
  *   - `url`: file written under `<stateDir>/images/` and served by the
- *     token-protected `files/images/<name>` route.
+ *     capability-URL `files/images/<name>` route (random name; no token in the URL).
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -23,7 +23,9 @@ const EXT_BY_MIME: Record<string, string> = {
   "image/gif": "gif",
 };
 
-const SAFE_FILE = /^[A-Za-z0-9_-]{1,80}\.(png|jpg|jpeg|webp|gif)$/;
+// Generated names are random UUIDs (122 bits): the path itself is the capability, so
+// keep a minimum length that rejects predictable/short hand-written names.
+const SAFE_FILE = /^[A-Za-z0-9_-]{32,80}\.(png|jpg|jpeg|webp|gif)$/;
 
 export interface ImagesInput {
   core: any;
@@ -31,8 +33,6 @@ export interface ImagesInput {
   stateDir: string;
   /** Absolute prefix of this extension's API (no trailing slash, no /v1 segment). */
   publicBase: string;
-  /** Forwarded only when the caller authenticated via ?token= (browser <img> cannot send headers). */
-  queryToken?: string;
   /** provider/modelId for every available image model, used for bare-id matching. */
   listModels: () => Promise<any[]>;
 }
@@ -113,8 +113,7 @@ export async function generateImages(input: ImagesInput): Promise<any> {
       const dir = join(stateDir, "images");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, name), Buffer.from(String(image.data || ""), "base64"));
-      const suffix = input.queryToken ? `?token=${encodeURIComponent(input.queryToken)}` : "";
-      return { url: `${publicBase.replace(/\/+$/, "")}/files/images/${name}${suffix}` };
+      return { url: `${publicBase.replace(/\/+$/, "")}/files/images/${name}` };
     }
     return { b64_json: String(image.data || ""), mime_type: String(image.mimeType || "image/png") };
   });

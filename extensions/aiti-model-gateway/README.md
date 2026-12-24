@@ -37,7 +37,7 @@ Base URL: `http://<host>:<port><basePath>/api/extensions/aiti-model-gateway/v1`
 | GET | `/models` | chat models with usable credentials (`id = provider/modelId`) + image models; `?all=1` lists the full catalog |
 | POST | `/chat/completions` | streaming (`stream:true`) and non-streaming; `tools` supported |
 | POST | `/images/generations` | OpenAI-shaped; `response_format: b64_json` (default) or `url` |
-| GET | `/files/images/<name>` | file output of `response_format:"url"` |
+| GET | `/files/images/<name>` | file output of `response_format:"url"` (unguessable capability URL, no token in query) |
 | POST | `/messages` | Anthropic Messages (Claude Code and anything on `ANTHROPIC_BASE_URL`) |
 | POST | `/responses` | OpenAI Responses (Codex ≥0.5x wire, incl. function_call round-trips) |
 | POST | `/v1beta/models/<model>:generateContent` `:streamGenerateContent` | Gemini REST (gemini-cli); the model segment may contain `/` (pi refs) |
@@ -147,7 +147,7 @@ never locks the panel out.
 | Data-plane state | Behaviour |
 |---|---|
 | no token file, no env token, no `requireToken` | open (local convenience; warning logged) |
-| any token in `tokens.json` | `Authorization: Bearer` / `x-api-key` / `?token=` required |
+| any token in `tokens.json` | `Authorization: Bearer` / `x-api-key` / `x-goog-api-key` required (headers only; URL query credentials are refused) |
 | `AITI_MODEL_GATEWAY_TOKEN` env | treated as one valid token, auth required |
 | `gateway.json: {"requireToken": true}` | auth required even with no tokens |
 | token file exists but every token is revoked | still requires auth; delete `tokens.json` to return to open mode |

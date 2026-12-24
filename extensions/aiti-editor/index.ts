@@ -33,6 +33,8 @@ import { ocrImageBuffer, ocrImageFile, ocrStatus, OCR_MAX_BYTES } from "./server
 import { subscribeOcrInstall } from "./server/ocr-install.ts";
 import { saveNotesImage } from "./server/notes-save.ts";
 import { fetchRemoteImage } from "./server/image-fetch.ts";
+import { isValidEditorSessionId } from "./server/editor-session-id.ts";
+import { verifyPortable7zBuffer, verifyPortable7zFile } from "./server/portable-7z.ts";
 
 // ── 7-Zip 解析链：系统已装 → 直接用；未装 → justget 多源下载 portable 7za（~1-2MB，缓存本地） ──
 //   主源 GitHub develar/7zip-bin；镜像多源（justget 竞速）：
@@ -106,7 +108,7 @@ function runProcAsync(cmd: string, args: string[], opts: { timeoutMs?: number; s
   });
 }
 
-/** 确保 portable 7za 就绪：已缓存 → 直接返回；未缓存 → justget 多源下载并校验 */
+/** Ensure portable 7za is ready: verify cached SHA-256 + executability, or download from mirrors with digest checks. */
 async function ensurePortable7z(): Promise<string | null> {
   if (_portable7zPath) return Promise.resolve(_portable7zPath);
   if (_portable7zInflight) return _portable7zInflight;
@@ -116,8 +118,10 @@ async function ensurePortable7z(): Promise<string | null> {
   const dest = portable7zPath();
   const { existsSync: _exists } = require("node:fs") as typeof import("node:fs");
   if (_exists(dest)) {
-    // 缓存已存在：快速校验可用
-    if (await test7zBin(dest)) { _portable7zPath = dest; return Promise.resolve(dest); }
+    // Cached binary must still match the pinned digest and be executable.
+    if (verifyPortable7zFile(key, dest) && await test7zBin(dest)) { _portable7zPath = dest; return Promise.resolve(dest); }
+    console.error("[aiti-editor] cached 7za failed integrity check — removing and re-downloading");
+    try { rmSync(dest, { force: true }); } catch { /* ignore */ }
   }
   _portable7zInflight = (async () => {
     const primary = "https://raw.githubusercontent.com/develar/7zip-bin/master/" + conf.rel;
@@ -134,7 +138,7 @@ async function ensurePortable7z(): Promise<string | null> {
       // 主源 + 多镜像竞速（justget -m 可重复）；失败降级 fetch 顺序尝试
       const jg = findJustgetCli();
       const srcs = [primary, ...mirrors];
-      let done = false;
+      let downloaded: Buffer | null = null;
       if (jg) {
         const base = jg === "justget" ? [jg] : [process.execPath, jg];
         try {
@@ -149,25 +153,34 @@ async function ensurePortable7z(): Promise<string | null> {
             const execOpts = { windowsHide: true, stdio: ["ignore", "ignore", "inherit"], timeout: 100000 };
             execFile(base[0], [...base.slice(1), ...jgArgs], execOpts, (err) => (err ? reject(err) : resolve()));
           });
-          done = true;
+          if (_exists(tmp)) {
+            const buf = _read(tmp);
+            if (verifyPortable7zBuffer(key, buf)) downloaded = buf;
+            else console.error("[aiti-editor] justget 7za failed SHA-256 integrity check; trying fallback sources");
+          }
         } catch (e) {
           console.error("[aiti-editor] justget 7za download failed, falling back to fetch: " + String((e as Error).message || e));
         }
       }
-      if (!done && _exists(tmp)) { try { _rm(tmp); } catch { /* 忽略 */ } }
-      if (!done) {
-        let buf: Buffer | null = null;
+      if (!downloaded && _exists(tmp)) { try { _rm(tmp); } catch { /* ignore */ } }
+      if (!downloaded) {
         for (const u of srcs) {
           try {
             const r = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(60000) });
-            if (r.ok) { buf = Buffer.from(await r.arrayBuffer()); console.log("[aiti-editor] 7za fallback source OK: " + u); break; }
+            if (!r.ok) continue;
+            const buf = Buffer.from(await r.arrayBuffer());
+            if (!verifyPortable7zBuffer(key, buf)) {
+              console.error("[aiti-editor] 7za source failed SHA-256 integrity check: " + u);
+              continue;
+            }
+            downloaded = buf;
+            console.log("[aiti-editor] 7za source OK (sha256 verified): " + u);
+            break;
           } catch { /* 试下一个源 */ }
         }
-        if (!buf) throw new Error("all sources failed (" + srcs.join(" | ") + ")");
-        _write(tmp, buf);
       }
-      const buf = _read(tmp);
-      _write(dest, buf);
+      if (!downloaded) throw new Error("all sources failed integrity check (" + srcs.join(" | ") + ")");
+      _write(dest, downloaded);
       if (!conf.isWindow) { try { _chmod(dest, 0o755); } catch { /* Windows 忽略 */ } }
       if (!(await test7zBin(dest))) throw new Error("downloaded 7za is not usable");
       _portable7zPath = dest;
@@ -177,7 +190,7 @@ async function ensurePortable7z(): Promise<string | null> {
       console.error("[aiti-editor] portable 7za download failed: " + String((e as Error).message || e));
       return null;
     } finally {
-      try { _rm(tmp, { force: true }); } catch { /* 忽略 */ }
+      try { _rm(tmp, { force: true }); } catch { /* ignore */ }
       _portable7zInflight = null;
     }
   })();
@@ -2531,6 +2544,7 @@ export default {
       if (p[p.length - 1] === "session-files" && req.method === "GET") {
         const sid = u.searchParams.get("sessionId") || "";
         if (!sid) return json({ ok: false, error: "sessionId is required" }, 400);
+        if (!isValidEditorSessionId(sid)) return json({ ok: false, error: "Invalid sessionId" }, 400);
         const f = join(ensureCacheDir(), "..", "state", "sessions", sid + ".json");
         try {
           const data = JSON.parse(readFileSync(f, "utf8"));
@@ -2541,11 +2555,12 @@ export default {
       // POST /session-files { sessionId, filePath, kind?:"file"|"folder", action:"add"|"remove" }
       if (p[p.length - 1] === "session-files" && req.method === "POST") {
         const body = await req.json().catch(() => null);
-        const sid = body?.sessionId || "";
-        const filePath = body?.filePath || "";
+        const sid = typeof body?.sessionId === "string" ? body.sessionId : "";
+        const filePath = typeof body?.filePath === "string" ? body.filePath : "";
         const kind = body?.kind === "folder" ? "folder" : "file";
         const action = body?.action || "add";
         if (!sid || !filePath) return json({ ok: false, error: "sessionId and filePath are required" }, 400);
+        if (!isValidEditorSessionId(sid)) return json({ ok: false, error: "Invalid sessionId" }, 400);
         const f = join(ensureCacheDir(), "..", "state", "sessions", sid + ".json");
         mkdirSync(join(ensureCacheDir(), "..", "state", "sessions"), { recursive: true });
         let data = { files: [] };

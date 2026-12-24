@@ -30,12 +30,30 @@ const SOURCES = [
   ["mac/arm64/7za", "https://raw.githubusercontent.com/develar/7zip-bin/master/mac/arm64/7za"],
 ];
 const GITEE_REMOTE = process.env.GITEE_REMOTE || "git@gitee.com:justdb-mirrors/downloads.git";
+// Pinned digests (keep in sync with server/portable-7z.ts). Refuse to mirror bytes
+// that do not match the runtime allow-list.
+const SHA256 = {
+  "linux/x64/7za": "afc9448bd0cc2eeda131cce313ef4994f9656417e0a15c8465fcda9ca859b280",
+  "linux/ia32/7za": "8400fe1f78c7033ddf16f55b82c3a520a91c424a29d5163c45c6e085c5834373",
+  "linux/arm/7za": "3a68d5c794bb8534040f3f93480a7fe8194bf5ed8e0d3e2ac0de4dea9677a64c",
+  "linux/arm64/7za": "d363b0055afb4f7f336152dd5d00f1cc992d6e86a56e4a1ec84b2ac26dee27ff",
+  "win/x64/7za.exe": "b0cfdeaf429f5cc53f85123dd8f5a5feb92c19d31aa34df257edf9a26be05f95",
+  "win/ia32/7za.exe": "31fd52f8996986623cf52c3b4d0f7ac74a9dec63fc16c902cef673eed550c435",
+  "mac/x64/7za": "434075f6ff5ea9250571033ca06b95d464efcad87a528dd0b224816c86b1a444",
+  "mac/arm64/7za": "6f4dd78a82cf574f49118d99be620fd3edcfa9e48971d8523816b7ed20419c47",
+};
 const UA = "aiti-editor-mirror/0.1";
 
-async function download(url) {
+async function download(url, rel) {
   const r = await fetch(url, { headers: { "user-agent": UA }, redirect: "follow", signal: AbortSignal.timeout(60000) });
   if (!r.ok) throw new Error("HTTP " + r.status + " " + url);
-  return Buffer.from(await r.arrayBuffer());
+  const buf = Buffer.from(await r.arrayBuffer());
+  const actual = createHash("sha256").update(buf).digest("hex");
+  const expected = SHA256[rel];
+  if (!expected || actual !== expected) {
+    throw new Error("SHA-256 mismatch for " + rel + ": expected " + expected + ", got " + actual);
+  }
+  return buf;
 }
 
 async function syncGitee(entries) {
@@ -79,7 +97,7 @@ async function main() {
     const tmpDir = resolve(tmpdir(), "aiti-editor-7za-" + Date.now());
     mkdirSync(tmpDir, { recursive: true });
     for (const [rel, url] of SOURCES) {
-      const buf = await download(url);
+      const buf = await download(url, rel);
       const dest = resolve(tmpDir, rel);
       mkdirSync(resolve(tmpDir, rel.split("/").slice(0, -1).join("/")), { recursive: true });
       writeFileSync(dest, buf);
@@ -92,7 +110,7 @@ async function main() {
     console.log("[fetch] 下载 8 平台 7za …");
     const entries = [];
     for (const [rel, url] of SOURCES) {
-      const buf = await download(url);
+      const buf = await download(url, rel);
       entries.push({ rel, buf });
       console.log("[fetch] " + rel + "（" + (buf.length / 1024).toFixed(0) + "KB）");
     }

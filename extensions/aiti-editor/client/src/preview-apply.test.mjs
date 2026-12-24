@@ -128,6 +128,13 @@ test("TOC is rebuilt when headings change", () => {
   assert.doesNotMatch(toc.innerHTML, /标题一/);
 });
 
+test("TOC escapes heading HTML instead of injecting it", () => {
+  const { toc, api } = boot("# 初始");
+  api.apply("# <img src=x onerror=alert(1)>\n\nbody", []);
+  assert.doesNotMatch(toc.innerHTML, /<img/);
+  assert.match(toc.innerHTML, /&lt;img/);
+});
+
 test("reading position is restored by source line after a mid-document edit", () => {
   const { doc, content, win, api } = boot(RAW);
   // Simulate: block #2 sits 400px down, the user is scrolled 300px with that block at viewport top.

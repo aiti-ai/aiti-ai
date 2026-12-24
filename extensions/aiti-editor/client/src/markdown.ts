@@ -12,6 +12,13 @@ import { t } from "./host-shim.ts";
 import { mdSlug } from "./lib.ts";
 import { previewDocBase, rewriteElementUrls } from "./preview-resource.ts";
 
+/** Escape text/attribute values interpolated into generated HTML. */
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] as string
+  ));
+}
+
 /**
  * 参与 srcdoc 构建的围栏渲染器描述（md-plugins M0 §3.1）。
  * 只有 `lang` + 已按主题求值的 `css` 需要烤进 srcdoc——`render` 是函数，不可序列化，
@@ -178,9 +185,10 @@ export function fenceShellScript(dark: boolean, langs: string[]): string {
       var src = (codes[i].textContent || "").replace(/\\n$/, ""); // 同上游 MarkdownBody：去尾换行再交渲染
       var w = document.createElement("div"); w.className = "md-fence";
       var head = document.createElement("div"); head.className = "md-fence-head";
-      head.innerHTML = '<span class="md-fence-lang">' + lm[1] + '</span>'
+      function __esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, function(c){ return c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;"; }); }
+      head.innerHTML = '<span class="md-fence-lang">' + __esc(lm[1]) + '</span>'
         + '<span class="md-fence-actions">'
-        + '<button type="button" class="md-fbtn md-fence-toggle" title="' + __i18n.viewSource + '">' + __i18n.src + '</button>'
+        + '<button type="button" class="md-fbtn md-fence-toggle" title="' + __esc(__i18n.viewSource) + '">' + __esc(__i18n.src) + '</button>'
         + '</span>';
       var body = document.createElement("div"); body.className = "md-fence-body";
       // 预览本体用真 <button>（键盘可达 / hover / focus-visible；渲染器可自行接点击开查看器）
@@ -361,7 +369,7 @@ function mdPreviewResourceScript(base: string, dir: string): string {
       if (r.status !== 403) return null;
       return r.clone().json().catch(function(){ return null; }).then(function(d){
         if (d && d.error === "ticket is invalid or expired") {
-          try { window.parent.postMessage({ type: "aiti-editor-preview-ticket-expired" }, "*"); } catch (e2) {}
+          try { window.parent.postMessage({ type: "aiti-editor-preview-ticket-expired" }, __aitiMessageOrigin); } catch (e2) {}
         }
       });
     }).catch(function(){});
@@ -374,7 +382,7 @@ function mdPreviewResourceScript(base: string, dir: string): string {
     if (!href || href.charAt(0) === "#") return;
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href) || href.indexOf("//") === 0) return;
     e.preventDefault();
-    try { window.parent.postMessage({ type: "aiti-editor-preview-open", href: href }, "*"); } catch (err) {}
+    try { window.parent.postMessage({ type: "aiti-editor-preview-open", href: href }, __aitiMessageOrigin); } catch (err) {}
   }, true);
 `;
 }
@@ -407,10 +415,10 @@ export function markdownPreviewHtml(
   const pvScript = pvBase ? mdPreviewResourceScript(pvBase, pvDir) : "";
   let tocHtml = "";
   if (tocItems.length > 0) {
-    tocHtml = "<div class=\"toc\"><div class=\"toc-title\">" + tocTitle + "</div>";
+    tocHtml = "<div class=\"toc\"><div class=\"toc-title\">" + escapeHtml(tocTitle) + "</div>";
     for (const item of tocItems) {
       const anchor = mdSlug(item.text);
-      tocHtml += "<div class=\"toc-item\" style=\"padding-left:" + ((item.level - 1) * 16) + "px\"><a href=\"#" + anchor + "\">" + item.text + "</a></div>";
+      tocHtml += "<div class=\"toc-item\" style=\"padding-left:" + ((item.level - 1) * 16) + "px\"><a href=\"#" + escapeHtml(anchor) + "\">" + escapeHtml(item.text) + "</a></div>";
     }
     tocHtml += "</div><hr>";
   }
@@ -426,8 +434,14 @@ export function markdownPreviewHtml(
   const fenceRs = activeFenceRenderers(content, renderers);
   const fenceLangs = fenceRs.map((r) => r.lang);
   const fenceCss = fenceRs.map((r) => r.css || "").join("");
+  const messageOrigin = (() => {
+    try {
+      const origin = typeof location !== "undefined" ? location.origin : "";
+      return origin && origin !== "null" ? origin : "http://localhost";
+    } catch { return "http://localhost"; }
+  })();
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
-${pvDocBase ? '<base href="' + pvDocBase.replace(/"/g, "%22") + '">' : ""}
+${pvDocBase ? '<base href="' + escapeHtml(pvDocBase) + '">' : ""}
 <link rel="stylesheet" href="${cssHref}">
 <style>
   /* 自适应全宽（不限 800px）：独立 viewer 大窗口铺满，窄窗/分栏自然收窄；边距随窗口适度放大 */
@@ -465,6 +479,7 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
   var __aitiContent = document.getElementById("content");
   var __aitiTocHost = document.getElementById("tocHost");
   var __aitiTocTitle = ${JSON.stringify(tocTitle)};
+  var __aitiMessageOrigin = ${JSON.stringify(messageOrigin)};
   var __aitiState = { raw: null, chg: null, blocks: [] };
   var chgRanges = ${changesJson};
   var __mdChg = [];
@@ -567,6 +582,7 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
       setTimeout(function(){ window.__aitiSuppressScroll = false; }, 120);
     } catch (e) {}
   }
+  function __aitiEsc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, function(c){ return c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&#39;"; }); }
   function __aitiTocHtml(raw){
     var lines = String(raw || "").split("\\n"), items = [];
     for (var i = 0; i < lines.length; i++) {
@@ -574,9 +590,9 @@ ${fenceRs.length ? fenceShellCss(dark) + fenceCss : ""}
       if (m) items.push({ level: m[1].length, text: m[2].trim() });
     }
     if (!items.length) return "";
-    var out = '<div class="toc"><div class="toc-title">' + __aitiTocTitle + "</div>";
+    var out = '<div class="toc"><div class="toc-title">' + __aitiEsc(__aitiTocTitle) + "</div>";
     for (var j = 0; j < items.length; j++) {
-      out += '<div class="toc-item" style="padding-left:' + ((items[j].level - 1) * 16) + 'px"><a href="#' + slug(items[j].text) + '">' + items[j].text + "</a></div>";
+      out += '<div class="toc-item" style="padding-left:' + ((items[j].level - 1) * 16) + 'px"><a href="#' + __aitiEsc(slug(items[j].text)) + '">' + __aitiEsc(items[j].text) + "</a></div>";
     }
     return out + "</div><hr>";
   }
@@ -724,12 +740,12 @@ ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
     if (li && cs) {
       window.parent.postMessage({ type: "aiti-editor-preview-click", blk: blk, kind: "code-line",
         text: li.text, row: li.row, charOffset: li.off, x: x, y: y,
-        srcStart: (+cs) + li.row, srcEnd: (+cs) + li.row }, "*");
+        srcStart: (+cs) + li.row, srcEnd: (+cs) + li.row }, __aitiMessageOrigin);
       return;
     }
     window.parent.postMessage({ type: "aiti-editor-preview-click", blk: blk, kind: "block",
       text: el.textContent || "", row: null, charOffset: null, x: x, y: y,
-      srcStart: +el.getAttribute("data-src-start"), srcEnd: +el.getAttribute("data-src-end") }, "*");
+      srcStart: +el.getAttribute("data-src-start"), srcEnd: +el.getAttribute("data-src-end") }, __aitiMessageOrigin);
   }
   // 拦截锚点链接点击：滚到文档内对应标题（不触发父页面导航/AI 窗）
   document.addEventListener("click", function(e){
@@ -740,7 +756,7 @@ ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
       var id = a.getAttribute("href").slice(1);
       var el = document.getElementById(id);
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-      if (window.parent) window.parent.postMessage({ type: "aiti-editor-scroll", anchor: id }, "*");
+      if (window.parent) window.parent.postMessage({ type: "aiti-editor-scroll", anchor: id }, __aitiMessageOrigin);
       return;
     }
     if (!SMART || __aitiNonCollapsed()) return; // 划选收尾的 click 不开弹层
@@ -759,7 +775,7 @@ ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
     var el = document.scrollingElement || document.documentElement;
     var max = Math.max(0, el.scrollHeight - window.innerHeight);
     var pct = max > 0 ? window.scrollY / max : 0;
-    window.parent.postMessage({ type: "aiti-editor-scroll-pct", pct: pct }, "*");
+    window.parent.postMessage({ type: "aiti-editor-scroll-pct", pct: pct }, __aitiMessageOrigin);
   }, { passive: true });
   // 预览内选区/点击 → 通知父窗口（@ 提及时识别选区来源：preview）。
   // 消息携带选中文本 + 由 data-src-start/end 反推的源码行区间：父窗用 mouseup 时捕获的存储值，
@@ -782,7 +798,7 @@ ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
     return null;
   }
   function __aitiPostSel() {
-    window.parent.postMessage({ type: "aiti-editor-preview-sel", loc: __aitiSelLoc(), text: __aitiSelText() }, "*");
+    window.parent.postMessage({ type: "aiti-editor-preview-sel", loc: __aitiSelLoc(), text: __aitiSelText() }, __aitiMessageOrigin);
   }
   document.addEventListener("mouseup", __aitiPostSel);
   document.addEventListener("keyup", __aitiPostSel);
@@ -790,6 +806,7 @@ ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
   // ── git 变更块高亮：与变更区间相交的块附加 .md-chg（有变更才标）──
   // 父窗发 {type:"aiti-editor-chg-goto", idx} 循环滚动到第 idx 个变更块并闪烁
   window.addEventListener("message", function(ev){
+    if (ev.source !== window.parent) return;
     var m = ev.data;
     if (!m || m.type !== "aiti-editor-chg-goto" || !__mdChg.length) return;
     var el = __mdChg[((m.idx % __mdChg.length) + __mdChg.length) % __mdChg.length];
@@ -844,8 +861,8 @@ export async function markdownRenderHtml(content: string, dark: boolean, title: 
   if (tocItems.length > 0) {
     tocHtml = "<div class=\"toc\"><div class=\"toc-title\">Contents</div>";
     for (const item of tocItems) {
-      const anchor = item.text.toLowerCase().replace(/[^\w\u4e00-\u9fff]+/g, "-").replace(/^-|-$/g, "");
-      tocHtml += "<div class=\"toc-item\" style=\"padding-left:" + ((item.level - 1) * 16) + "px\"><a href=\"#" + anchor + "\">" + item.text + "</a></div>";
+      const anchor = item.text.toLowerCase().replace(/[^\w\u4e00-\u9fff]+/g, "-").replace(/^-|-$/g, "") || "section";
+      tocHtml += "<div class=\"toc-item\" style=\"padding-left:" + ((item.level - 1) * 16) + "px\"><a href=\"#" + escapeHtml(anchor) + "\">" + escapeHtml(item.text) + "</a></div>";
     }
     tocHtml += "</div><hr>";
   }
@@ -859,7 +876,7 @@ export async function markdownRenderHtml(content: string, dark: boolean, title: 
     _vendorText("/assets/vendor/marked.min.js"),
     withMermaid ? _vendorText("/assets/vendor/mermaid.min.js") : Promise.resolve(""),
   ]);
-  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + (title || "export") + '</title>'
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + escapeHtml(title || "export") + '</title>'
     + '<style>' + gmCss + '</style>'
     + '<style>body{max-width:860px;margin:0 auto;padding:24px 32px;background:' + bg + ';color:' + fg + ';font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.6}'
     + '.markdown-body{background:' + bg + ';color:' + fg + '}'
@@ -873,7 +890,14 @@ export async function markdownRenderHtml(content: string, dark: boolean, title: 
     + '.md-export-mermaid{padding:12px;overflow:auto}.md-export-mermaid svg{display:block;margin:0 auto;max-width:100%}'
     + '</style></head><body class="markdown-body">' + tocHtml + '<div id="content"></div>'
     + '<script>' + markedInline + '</script>'
-    + '<script>document.getElementById("content").innerHTML=marked.parse(decodeURIComponent("' + escaped + '"));<' + '/script>'
+    + '<script>(function(){'
+    + 'var BAD={script:1,iframe:1,object:1,embed:1,applet:1,base:1,meta:1,link:1,frame:1,frameset:1,style:1};'
+    + 'var UA={href:1,src:1,action:1,formaction:1,poster:1,background:1};'
+    + 'function safe(v,isSrc){var s=String(v||""),c="";for(var q=0;q<s.length;q++){var cc=s.charCodeAt(q);if(cc>32)c+=s.charAt(q);}s=c.toLowerCase();if(!s||s.charAt(0)==="#")return true;var i=s.indexOf(":");if(i<0)return true;var p=s.slice(0,i);if(p==="http"||p==="https"||p==="mailto"||p==="tel")return true;if(p==="data"&&isSrc&&s.slice(5,11)==="image/")return true;return false;}'
+    + 'function sanitize(root){var els=root.querySelectorAll("*");for(var i=0;i<els.length;i++){var el=els[i];if(BAD[String(el.tagName||"").toLowerCase()]){if(el.parentNode)el.parentNode.removeChild(el);continue;}var as=el.attributes||[];for(var a=as.length-1;a>=0;a--){var nm=String(as[a].name||"").toLowerCase(),vl=String(as[a].value||"");var drop=nm.indexOf("on")===0||nm==="srcdoc"||nm==="style"||nm==="data";if(!drop&&(UA[nm]||nm.slice(-4)==="href"))drop=!safe(vl,nm==="src");if(drop)el.removeAttribute(as[a].name);}}}'
+    + 'var root=document.createElement("div");root.innerHTML=marked.parse(decodeURIComponent("' + escaped + '"));sanitize(root);'
+    + 'var content=document.getElementById("content");while(root.firstChild)content.appendChild(root.firstChild);'
+    + '})();<' + '/script>'
     + (withMermaid
       ? '<script>' + mermaidInline + '</script>'
         + '<script>(async function(){'

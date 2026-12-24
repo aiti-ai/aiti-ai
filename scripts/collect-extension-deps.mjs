@@ -66,6 +66,12 @@ for (const d of readdirSync(ROOT)) {
       if (!union[name]) union[name] = spec;
     }
   }
+  // Extension-level npm overrides apply to the shared build root too (e.g. a
+  // client bundle dependency pinning a patched transitive version). CLI
+  // --override values still win because they were parsed first.
+  for (const [name, spec] of Object.entries(p.overrides || {})) {
+    if (typeof spec === "string" && !(name in OVERRIDES)) OVERRIDES[name] = spec;
+  }
 }
 for (const name of OMIT) delete union[name];
 
