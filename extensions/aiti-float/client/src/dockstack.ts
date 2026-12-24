@@ -242,7 +242,7 @@ export function createDockStackApi(ctx: Record<string, any>) {
     const { block } = props;
     const collapsed = useBlockCollapsedCtx(block.key)[0];
     const expanded = !collapsed;
-    const weight = typeof props.flexWeight === "number" && Number.isFinite(props.flexWeight) && props.flexWeight > 0 ? props.flexWeight : DOCK_DEFAULT_WEIGHT;
+    const weight = typeof props.flexWeight === "number" && Number.isFinite(props.flexWeight) && props.flexWeight > 0 ? props.flexWeight : 1;
     // v6 pane layout (VS Code PaneView/SplitView):
     //   collapsed → header only (0 0 auto);
     //   expanded  → flex: <weight> 1 0, minimum box height 149px (29px header + 120px body min);
@@ -454,6 +454,15 @@ export function createDockStackApi(ctx: Record<string, any>) {
     const topExpanded = top.find((b) => !readBlockCollapsed(b.key)) || null;
     const bottomExpanded = bottom.find((b) => !readBlockCollapsed(b.key)) || null;
     const anyExpanded = !!(topExpanded || bottomExpanded);
+    // CSS flex-grow sums below 1 only consume that fraction of the free space — so normalize the
+    // weights across the currently expanded panes before handing them to flex (single pane = 1,
+    // filling the whole remaining stack; the bottom headers stay stacked at the bottom edge).
+    const expandedBlocks = ordered.filter((b) => !readBlockCollapsed(b.key));
+    const expandedWeightSum = expandedBlocks.reduce((sum, b) => sum + weightOf(b.key), 0);
+    const growOf = (key: string): number => {
+      const w = weightOf(key);
+      return expandedWeightSum > 0 ? w / expandedWeightSum : 1;
+    };
 
     /* ── boundary sash (top group ↔ bottom group) ── */
     const endSashDrag = () => {
@@ -647,7 +656,7 @@ export function createDockStackApi(ctx: Record<string, any>) {
       staticShell: props.staticShell,
       slotName: dockSlot,
       slotExtra: props.slotExtra,
-      flexWeight: weightOf(b.key),
+      flexWeight: growOf(b.key),
       cellRef: (el: unknown) => {
         if (el) cellElsRef.current[b.key] = el as HTMLElement;
         else delete cellElsRef.current[b.key];
