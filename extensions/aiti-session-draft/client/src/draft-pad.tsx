@@ -5,7 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, ClipboardEvent, DragEvent, ReactNode } from "react";
-import { extSvc, apiUrl, t } from "./host-shim";
+import { extSvc, hostCtx, createPortal, apiUrl, t } from "./host-shim";
 import { hostDraft, useChatOptions, useHostDraft } from "./host-draft";
 import { isDraftModeEnabled, setDraftMode, subscribeDraftMode } from "./draft-mode";
 import { insertAtSelection, mergePadImages } from "./pad-content";
@@ -57,6 +57,52 @@ function markTextareaDirty(ta: HTMLTextAreaElement): void {
   if (document.activeElement === ta && start !== null && end !== null) {
     try { ta.setSelectionRange(Math.min(start, value.length), Math.min(end, value.length)); } catch { /* ignore */ }
   }
+}
+
+/**
+ * Fallback viewer for when the aiti-editor extension (the unified image viewer's
+ * owner) is absent or fails to materialize: a plain fixed lightbox. It portals to
+ * document.body on purpose — the pad itself lives inside float/dock panels whose
+ * transform ancestors would clip or counter-zoom a fixed child.
+ */
+function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return createPortal(
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed", inset: 0, zIndex: 2147483000, background: "rgba(0,0,0,0.82)",
+        display: "flex", alignItems: "center", justifyContent: "center", cursor: "zoom-out",
+      }}
+    >
+      <img
+        src={src}
+        alt={alt}
+        onClick={(event) => event.stopPropagation()}
+        style={{ maxWidth: "92vw", maxHeight: "92vh", objectFit: "contain", borderRadius: 6, cursor: "default" }}
+      />
+      <button
+        type="button"
+        aria-label={t("pad.close")}
+        title={t("pad.close")}
+        onClick={onClose}
+        style={{
+          position: "absolute", top: 12, right: 16, width: 30, height: 30, borderRadius: "50%",
+          border: "none", background: "rgba(255,255,255,0.12)", color: "#fff", fontSize: 18,
+          lineHeight: "30px", padding: 0, cursor: "pointer",
+        }}
+      >
+        ×
+      </button>
+    </div>,
+    document.body,
+  );
 }
 
 function formatTarget(ms: number): string {
@@ -197,6 +243,7 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
   const [delayed, setDelayed] = useState<DelayedValue | null>(null);
   const [sent, setSent] = useState<{ ok: boolean; sessionId?: string; scheduledAt?: number; error?: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -276,6 +323,27 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
       el.focus();
       el.setSelectionRange(next.caret, next.caret);
     });
+  };
+  /**
+   * Open a draft image full-size: prefer the aiti-editor unified viewer (lazily
+   * materialized once, 1.5s cap — same semantics as the host bridge in
+   * components/editor-image-preview.ts); fall back to the built-in lightbox.
+   */
+  const openPreview = async (src: string, alt: string): Promise<void> => {
+    type PreviewSvc = { open?: (src: string, opts?: { alt?: string }) => boolean };
+    const tryOpen = (): boolean => {
+      const open = extSvc<PreviewSvc>("aiti-editor.image-preview")?.open;
+      return typeof open === "function" && open(src, { alt }) !== false;
+    };
+    if (tryOpen()) return;
+    const ensure = (hostCtx() as { ensureMaterialized?: (id: string) => Promise<boolean> } | null)?.ensureMaterialized;
+    if (typeof ensure === "function") {
+      try {
+        await Promise.race([ensure("aiti-editor"), new Promise((resolve) => setTimeout(resolve, 1500))]);
+      } catch { /* extension unavailable → fall back */ }
+      if (tryOpen()) return;
+    }
+    setLightbox({ src, alt });
   };
   const onImagePick = (event: ChangeEvent<HTMLInputElement>): void => {
     const files = Array.from(event.target.files ?? []);
@@ -468,7 +536,9 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
               <img
                 src={`data:${image.mimeType};base64,${image.data}`}
                 alt={t("pad.images") + " " + (index + 1)}
-                style={{ width: 42, height: 42, objectFit: "cover", borderRadius: 5, border: "1px solid var(--border, #e0e0e0)" }}
+                title={t("pad.previewImage")}
+                onClick={() => { void openPreview(`data:${image.mimeType};base64,${image.data}`, `${t("pad.images")} ${index + 1}`); }}
+                style={{ width: 42, height: 42, objectFit: "cover", borderRadius: 5, border: "1px solid var(--border, #e0e0e0)", cursor: "zoom-in" }}
               />
               <button
                 type="button"
@@ -566,6 +636,10 @@ export function DraftPad({ compact = false }: { compact?: boolean }) {
       {notice ? (
         <div role="status" style={{ fontSize: 10.5, color: "var(--text-muted, #888)", flexShrink: 0 }}>{notice}</div>
       ) : null}
+      {lightbox ? (
+        <ImageLightbox src={lightbox.src} alt={lightbox.alt} onClose={() => setLightbox(null)} />
+      ) : null}
+
       <input ref={imageInputRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={onImagePick} />
       <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={onFilePick} />
       {/* Composer-surface marker for aiti-ai-input: its suggestion bar and ghost text

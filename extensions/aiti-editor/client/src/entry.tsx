@@ -44,6 +44,14 @@ export default function register(ctx: Record<string, any>) {
     });
   } catch { /* older hosts have no client service registry */ }
 
+  // Cross-extension image preview (consumers read it via getExtService instead of
+  // window probing): same openImagePreview the host bridge (editor-image-preview.ts) calls.
+  try {
+    ctx.registerExtService?.("aiti-editor.image-preview", {
+      open: (src: string, options?: { alt?: string }): boolean => openImagePreview(src, options),
+    });
+  } catch { /* older hosts have no client service registry */ }
+
   initOpenWithContextMenu();
 
   ctx.registerItems?.("fileViewer", [{
