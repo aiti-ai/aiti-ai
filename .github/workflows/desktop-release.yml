@@ -65,6 +65,14 @@ jobs:
               echo "::error::tag $GITHUB_REF_NAME does not match launcher version $VERSION"
               exit 1
             fi
+            # Parity convention: odd patch = unsigned release, even patch = the
+            # Windows-signed SignPath release. Desktop has no signed flow yet, so
+            # an even patch tag must never publish.
+            PATCH=$(printf '%s' "$VERSION" | sed -E 's/^[0-9]+\.[0-9]+\.([0-9]+).*/\1/')
+            if [ $((10#$PATCH % 2)) -eq 0 ]; then
+              echo "::error::desktop releases use odd patch versions (got $VERSION); even patches are reserved for the Windows-signed SignPath release. Bump to the next odd patch."
+              exit 1
+            fi
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"

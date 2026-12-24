@@ -14,6 +14,12 @@ This updates `Cargo.toml`, `Cargo.lock`, `tauri.conf.json`, `Info.plist` and `np
 The tag format is `aiti-desktop-widget-vX.Y.Z` (plain semver; the app release uses `vX.Y.Z-aiti.N`, so
 the two never collide).
 
+**Patch parity (hard rule, same for `pi-web-desktop`)**: the patch number `Z` must be **odd** for an
+unsigned release; an **even** `Z` is the Windows-signed SignPath re-release of the previous code and
+may ship only when `SIGNPATH_ENABLED=true` (the release workflow's `validate` job rejects an even
+tag otherwise). New work after `.1` advances by odd patches: `.1` → `.3` → `.5`, never `.4` for a
+feature release.
+
 ## 2. Verify locally
 
 ```bash

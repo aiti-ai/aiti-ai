@@ -63,6 +63,14 @@ jobs:
               exit 1
             fi
             node "integrations/aiti-desktop-widget/scripts/version.mjs" --check --tag "$TAG"
+            # Parity convention: odd patch = unsigned release, even patch = the
+            # Windows-signed SignPath release. An even tag may ship only when the
+            # SignPath signing flow is enabled.
+            PATCH="${TAG##*.}"
+            if [ $((PATCH % 2)) -eq 0 ] && [ "${{ vars.SIGNPATH_ENABLED }}" != "true" ]; then
+              echo "::error::even patch tags are reserved for the Windows-signed SignPath release; SIGNPATH_ENABLED is not true, so release an odd patch"
+              exit 1
+            fi
           fi
           VERSION=$(node "integrations/aiti-desktop-widget/scripts/version.mjs" --print)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
