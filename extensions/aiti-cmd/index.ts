@@ -1418,7 +1418,9 @@ export default {
           sandbox: "none",
         });
         if (!r.ok) return json(r, 400);
-        return json({ ok: true, sessionId: r.sessionId, cwd: shellCwd, name: body.name ? String(body.name) : "终端" });
+        // Report the session's normalized cwd (expanded ~ / resolved path), not the raw request text.
+        const started = runner.getInfo(r.sessionId);
+        return json({ ok: true, sessionId: r.sessionId, cwd: started?.cwd ?? shellCwd, name: body.name ? String(body.name) : "终端" });
       }
 
       // GET /sessions

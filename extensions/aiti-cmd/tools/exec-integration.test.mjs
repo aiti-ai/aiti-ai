@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { pathToFileURL } from "node:url";
 import { rmSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -223,6 +223,32 @@ test("M0: audit.summarizeBySource 数量/失败率/排序", async () => {
   assert.deepEqual(counts, [...counts].sort((x, y) => y - x));
 
   for (const s of svc.list()) if (s.status !== "exit") svc.kill(s.id);
+  ext.default.server.shutdown();
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("M0+M2: /shell expands a home-relative cwd and rejects a missing workdir", async () => {
+  const { provided, ctx, root } = makeCtx();
+  const ext = await loadExt();
+  await ext.default.server.startup(ctx);
+  const svc = provided["aiti-cmd.runner"];
+
+  // `~` is expanded before the PTY spawns (chat links can pass home-relative paths).
+  const home = await api(ext, "POST", "/shell", { cwd: "~", name: "t-home" });
+  assert.equal(home.body.ok, true);
+  assert.equal(home.body.cwd, homedir());
+  const info = await api(ext, "GET", "/sessions/" + home.body.sessionId);
+  assert.equal(info.body.cwd, homedir());
+
+  // A missing workdir fails up front instead of spawning a shell that dies on chdir.
+  const missing = `~/aiti-cmd-test-missing-${process.pid}-${Date.now()}`;
+  const ghost = await api(ext, "POST", "/shell", { cwd: missing, name: "t-ghost" });
+  assert.equal(ghost.status, 400);
+  assert.equal(ghost.body.ok, false);
+  assert.match(ghost.body.error, /不存在/);
+
+  for (const s of svc.list()) if (s.status !== "exit") svc.kill(s.id);
+  await waitFor(() => svc.list().every((s) => s.status === "exit"));
   ext.default.server.shutdown();
   rmSync(root, { recursive: true, force: true });
 });

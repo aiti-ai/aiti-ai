@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { attachHost, entryProcessesAlive, killEntryProcesses, listEntries, probeDetach, pruneEntries, removeEntry, spawnHost, writeEntry, type HostEntry } from "./detach/index.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { homedir } from "node:os";
 import type { AuditRecord } from "./audit.js";
 import type { CommandStore } from "./store.js";
 import { spawnBunPty } from "@aiti-ai/ext-shared/pty-bun";
@@ -156,6 +157,27 @@ function signalName(n: number | null | undefined): string | null {
 function auditExit(exitCode: number | null, sigNum: number | null | undefined): number | null {
   if (sigNum) return 128 + sigNum;
   return exitCode;
+}
+
+/** Normalize a session cwd to an absolute path: expand a leading `~` (chat links and path inputs
+ *  can hand over home-relative paths) and resolve relative paths. When the directory must exist
+ *  (unsandboxed sessions), reject a missing one up front instead of letting the PTY die right
+ *  after spawn with an opaque `chdir(2) failed.` frame. */
+function resolveSessionCwd(raw: string | undefined, requireDirectory: boolean): { cwd?: string; error?: string } {
+  const value = raw?.trim();
+  if (!value) return {};
+  let cwd = value;
+  if (cwd === "~") cwd = homedir();
+  else if (cwd.startsWith("~/") || cwd.startsWith("~\\")) cwd = path.join(homedir(), cwd.slice(2));
+  cwd = path.resolve(cwd);
+  if (requireDirectory) {
+    try {
+      if (!fs.statSync(cwd).isDirectory()) return { error: `工作目录不是目录: ${cwd}` };
+    } catch {
+      return { error: `工作目录不存在: ${cwd}` };
+    }
+  }
+  return { cwd };
 }
 
 export interface RunOptions {
@@ -526,6 +548,9 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
     const cmd = String(opts.command || "").trim();
     if (!cmd) return { ok: false, error: "命令为空" };
     if (cmd.length > MAX_CMD_LEN) return { ok: false, error: "命令过长" };
+    const sandbox = opts.sandbox === "bwrap-ro" || opts.sandbox === "bwrap-offline" || opts.sandbox === "bwrap-tmp" || opts.sandbox === "none" ? opts.sandbox : undefined;
+    const resolved = resolveSessionCwd(opts.cwd, !sandbox || sandbox === "none");
+    if (resolved.error) return { ok: false, error: resolved.error };
     // 惰性清理过期会话
     const now = Date.now();
     for (const [id, x] of sessions) {
@@ -536,14 +561,14 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
     }
     const id = genId();
     const s: RunSession = {
-      id, pty: null, cmd, cwd: opts.cwd || undefined, name: opts.name,
+      id, pty: null, cmd, cwd: resolved.cwd, name: opts.name,
       source: opts.source || "manual", sourceDefaulted: opts.sourceDefaulted === true || undefined, piSessionId: opts.piSessionId,
       startTs: Date.now(), status: "running", exitCode: null, signal: null, sigNum: null, pid: null,
       ring: [], ringBytes: 0, all: "", allBytes: 0, seq: 0,
       allDroppedStart: false, truncated: false,
       ttlMs: opts.ttlMs || SESSION_TTL, lastSeen: Date.now(),
       danger: opts.danger || [], confirm: opts.confirm === true,
-      sandbox: opts.sandbox === "bwrap-ro" || opts.sandbox === "bwrap-offline" || opts.sandbox === "bwrap-tmp" || opts.sandbox === "none" ? opts.sandbox : undefined,
+      sandbox,
     };
     sessions.set(id, s);
     // Queue when the session's own pool (shell terminals / one-shot commands) is full — FIFO, never reject.

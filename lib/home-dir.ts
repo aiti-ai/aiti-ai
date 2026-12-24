@@ -31,6 +31,15 @@ export function getHomeDir(): string | null {
   return homeDir;
 }
 
+/** Expand a leading `~` with the home directory (the path is returned unchanged when it is not
+ *  home-relative or no home directory is known yet). */
+export function expandHomePath(value: string, home: string | null = getHomeDir()): string {
+  if (!home) return value;
+  if (value === "~") return home;
+  if (value.startsWith("~/") || value.startsWith("~\\")) return `${home.replace(/[\\/]+$/, "")}${value.slice(1)}`;
+  return value;
+}
+
 export function ensureHomeDir(): Promise<string | null> {
   if (typeof window === "undefined") return Promise.resolve(null);
   if (homeDir) return Promise.resolve(homeDir);

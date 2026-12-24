@@ -9,7 +9,7 @@ import { fetchSessionsList } from "@/lib/sessions-client";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
 import { fmtMoney, fmtMoneySmall, fxNote, useMoneySynced } from "@/lib/money";
-import { homeDirService } from "@/lib/home-dir";
+import { homeDirService, expandHomePath, ensureHomeDir, getHomeDir } from "@/lib/home-dir";
 import { initWidgetTray } from "@/lib/widget-tray";
 import { initDesktopHost } from "@/lib/desktop-host";
 
@@ -3469,13 +3469,25 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // native PTY panel when absent — see TerminalPanelBridge); no longer connects to
   // the legacy command global directly (single entry point prevents double opens).
   const handleOpenTerminal = useCallback((cwd: string, forceNew?: boolean) => {
-    const existing = forceNew ? undefined : terminalTabs.find((tab) => tab.cwd === cwd);
-    const tab = existing ?? newTerminalTab(cwd);
-    if (!existing) setTerminalTabs((tabs) => [...tabs, tab]);
-    setActiveFileTabId(tab.id);
-    revealFileTabOnOpen(); // user opened a terminal tab → the tab bar follows it into view
-    setRightPanelOpen(true);
-    if (isMobile) setSidebarOpen(false);
+    const open = (target: string) => {
+      const existing = forceNew ? undefined : terminalTabs.find((tab) => tab.cwd === target);
+      const tab = existing ?? newTerminalTab(target);
+      if (!existing) setTerminalTabs((tabs) => [...tabs, tab]);
+      setActiveFileTabId(tab.id);
+      revealFileTabOnOpen(); // user opened a terminal tab → the tab bar follows it into view
+      setRightPanelOpen(true);
+      if (isMobile) setSidebarOpen(false);
+    };
+    // Chat links hand over home-relative paths (`~/x`): a terminal tab needs the absolute working
+    // directory (the shell backend expands it too, but the tab identity and label use this path).
+    const wantsHome = cwd === "~" || cwd.startsWith("~/") || cwd.startsWith("~\\");
+    const home = getHomeDir();
+    if (wantsHome && !home) {
+      // Home directory not fetched yet: resolve it once, then open with the expanded path.
+      void ensureHomeDir().then((dir) => open(expandHomePath(cwd, dir)));
+      return;
+    }
+    open(expandHomePath(cwd, home));
   }, [terminalTabs, isMobile, revealFileTabOnOpen]);
 
   // `core.terminal.open`: the same tab the sidebar's terminal button would open.
