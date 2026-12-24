@@ -1,5 +1,5 @@
 /**
- * aiti-session-draft · New Session Draft Pad
+ * aiti-session-draft · New Session Pad
  *
  * Pure client extension: keeps the "next new session" draft surface alive while
  * the user reads an old session. The draft itself is still the host's parked
@@ -25,7 +25,7 @@
  */
 export default {
   id: "aiti-session-draft",
-  name: "New Session Draft Pad",
+  name: "New Session Pad",
   icon: "icon.svg",
   client: "dist/aiti-session-draft.mjs",
 
@@ -36,10 +36,10 @@ export default {
     {
       id: "draftMode",
       type: "boolean",
-      label: "Draft mode",
+      label: "Open pad on New",
       group: "Mode",
       default: true,
-      description: "The New-session button opens the draft pad by default. Off: New goes to the normal new-session page; the pad still opens from its own button.",
+      description: "The New-session button opens the New Session Pad by default. Off: New goes to the normal new-session page; the pad still opens from its own button.",
     },
   ],
 
@@ -53,8 +53,8 @@ export default {
     composerTools: [{ id: "draft-pad-open", label: "i18n:pad.title" }],
     i18n: {
       "zh-CN": {
-        "ext.displayName": "新会话草稿台",
-        "pad.title": "新会话草稿",
+        "ext.displayName": "新会话面板",
+        "pad.title": "新会话面板",
         "pad.empty": "从会话里复制文字，或直接粘贴截图。",
         "pad.target": "目标",
         "pad.options": "选项",
@@ -62,7 +62,7 @@ export default {
         "pad.sendSwitch": "新建并切换",
         "pad.sendStay": "新建并继续",
         "pad.minimize": "最小化",
-        "pad.discard": "丢弃草稿",
+        "pad.discard": "丢弃内容",
         "pad.discardConfirm": "再点一次丢弃",
         "pad.close": "关闭",
         "pad.sent": "已在新会话发送",
@@ -75,9 +75,9 @@ export default {
         "pad.imageSkipped": "部分图片超过 10 MB 或格式不支持，已跳过",
         "pad.uploadFailed": "附件上传失败：{message}",
         "pad.uploadNoTarget": "还没有目标目录，先选一个项目",
-        "pad.draftMode": "草稿模式",
-        "pad.draftModeHint": "新建会话默认打开草稿台；关闭后新建按钮回到普通新会话页，草稿台仍可手动打开",
-        "pad.draftModeFailed": "无法保存草稿模式，请在 ExtMan 里修改",
+        "pad.draftMode": "新建时打开面板",
+        "pad.draftModeHint": "新建会话默认打开新会话面板；关闭后新建按钮回到普通新会话页，面板仍可手动打开",
+        "pad.draftModeFailed": "无法保存该设置，请在 ExtMan 里修改",
         "pad.images": "图片",
         "pad.removeImage": "移除图片",
         "pad.previewImage": "预览图片",
@@ -94,14 +94,14 @@ export default {
         "pad.delayClear": "取消定时",
         "pad.scheduled": "已排定 {time}",
         "pad.delayNoSwitch": "定时发送不会立即创建会话，请用「新建并继续」",
-        "pad.commandOnly": "以 / 或 ! 开头的草稿请用回首页或新建并切换发送",
-        "pad.noHost": "当前宿主不支持草稿台接口，只保留本地显示。",
+        "pad.commandOnly": "以 / 或 ! 开头的内容请用回首页或新建并切换发送",
+        "pad.noHost": "当前宿主不支持新会话面板接口，只保留本地显示。",
         "pad.dockRight": "右栏",
         "pad.dockSidebar": "左栏",
       },
       en: {
-        "ext.displayName": "New Session Draft Pad",
-        "pad.title": "New session draft",
+        "ext.displayName": "New Session Pad",
+        "pad.title": "New Session Pad",
         "pad.empty": "Copy text from a session, or paste a screenshot.",
         "pad.target": "Target",
         "pad.options": "Options",
@@ -109,7 +109,7 @@ export default {
         "pad.sendSwitch": "Create & switch",
         "pad.sendStay": "Create & stay",
         "pad.minimize": "Minimize",
-        "pad.discard": "Discard draft",
+        "pad.discard": "Discard content",
         "pad.discardConfirm": "Click again to discard",
         "pad.close": "Close",
         "pad.sent": "Sent in a new session",
@@ -122,9 +122,9 @@ export default {
         "pad.imageSkipped": "Some images were over 10 MB or unsupported and got skipped",
         "pad.uploadFailed": "Attachment upload failed: {message}",
         "pad.uploadNoTarget": "No target directory yet; pick a project first",
-        "pad.draftMode": "Draft mode",
-        "pad.draftModeHint": "New session opens the draft pad by default; off returns the New button to the normal new-session page (the pad still opens manually)",
-        "pad.draftModeFailed": "Couldn't save draft mode; change it in ExtMan",
+        "pad.draftMode": "Open pad on New",
+        "pad.draftModeHint": "New session opens the New Session Pad by default; off returns the New button to the normal new-session page (the pad still opens manually)",
+        "pad.draftModeFailed": "Couldn't save this setting; change it in ExtMan",
         "pad.images": "Images",
         "pad.removeImage": "Remove image",
         "pad.previewImage": "Preview image",
@@ -141,8 +141,8 @@ export default {
         "pad.delayClear": "Clear schedule",
         "pad.scheduled": "Scheduled {time}",
         "pad.delayNoSwitch": "A scheduled send creates the session later; use Create & stay",
-        "pad.commandOnly": "A draft starting with / or ! goes through the home page or create & switch",
-        "pad.noHost": "This host has no draft-pad API; showing local content only.",
+        "pad.commandOnly": "Content starting with / or ! goes through the home page or create & switch",
+        "pad.noHost": "This host has no New Session Pad API; showing local content only.",
         "pad.dockRight": "Right panel",
         "pad.dockSidebar": "Sidebar",
       },

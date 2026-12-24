@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-session-draft
 
-> Floating, dockable draft pad for the next new session: keep collecting text and screenshots while reading an old session, then send in the background or hand the whole draft to the full new-session page.
+> Floating, dockable pad for the next new session: keep collecting text and screenshots while reading an old session, then send in the background or hand the whole draft to the full new-session page.
 
 English · [简体中文](./README.zh-CN.md)
 
@@ -19,7 +19,7 @@ When a fresh composer has content and you open any old session, the draft is par
 
 - **Paste or drop text and screenshots** (Ctrl+V, the paste button, or drag/drop), or pick images and attachments with the toolbar buttons, while the old session stays open (up to 10 images, 10 MB each). Attachments upload into the project's `.pi-attachments` and come back as @file mentions, like the composer's.
 - **Float, dock right, dock left (DockStack) or minimize** to a corner bar; reattach after a refresh. ✕ closes the window (the draft stays parked), – minimizes to the bar.
-- **Draft mode** (on by default, also a feature in ExtMan): the New-session action opens this pad; turn it off and New goes to the normal new-session page. Explicit pad opens and every other action are unchanged.
+- **Open pad on New** (on by default, also a feature in ExtMan): the New-session action opens this pad; turn it off and New goes to the normal new-session page. Explicit pad opens and every other action are unchanged.
 - **Create & stay** (`Ctrl/Cmd+Enter`): the host runs the normal new-session pipeline (preparers, composer gate and hooks, model/tool options, server checks) in the background and clears the draft on success; the pad stays open and empty for the next one.
 - **Create & switch** (`Ctrl/Cmd+Shift+Enter`): open the real new-session page and auto-submit the draft there, so the reply is immediately visible.
 - **Home**: hand every character and image back to the fresh composer, where every option is editable.

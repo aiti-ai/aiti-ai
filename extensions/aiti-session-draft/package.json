@@ -6,12 +6,12 @@
     "url": "https://github.com/aiti-ai"
   },
   "type": "module",
-  "description": "Floating, dockable draft pad for the next new session: keep collecting text and screenshots while reading an old session, then send or hand the whole draft to the full new-session page",
+  "description": "Floating, dockable pad for the next new session: keep collecting text and screenshots while reading an old session, then send or hand the whole draft to the full new-session page",
   "displayNameI18n": {
-    "en": "New Session Draft Pad"
+    "en": "New Session Pad"
   },
   "descriptionI18n": {
-    "zh-CN": "新会话草稿台 —— 在旧会话里阅读时持续收集文字与截图，浮窗/停靠/最小化常驻，准备好后直接发送或整份移交到完整新会话页"
+    "zh-CN": "新会话面板 —— 在旧会话里阅读时持续收集文字与截图，浮窗/停靠/最小化常驻，准备好后直接发送或整份移交到完整新会话页"
   },
   "scripts": {
     "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
