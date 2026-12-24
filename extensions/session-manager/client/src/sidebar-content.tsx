@@ -111,6 +111,12 @@ function SidebarDockFiller(props: {
  *  import：只为一个字符串内联整个 schedule-app 模块图不值得（DirectoryBrowser 先例是
  *  有意复用组件才内联）。 */
 const SCHED_KEY = "aiti-ai-schedule:panel";
+/** Manifest static items lose dock metadata (the host static-item whitelist keeps label/title/icon
+ *  only, no align/priority). Pin the lazy Tasks entry to the top group with its runtime priority so
+ *  Tasks shares the top accordion with Projects before the lazy client bundle materializes. */
+const DOCK_ITEM_META_OVERRIDES: Record<string, { priority?: number; align?: "top" | "bottom" }> = {
+  [SCHED_KEY]: { priority: 1, align: "top" },
+};
 
 /** 懒扩展静态条目（未物化）的区块壳：直接用本 bundle 的 DockBody 渲染——
  *  头行与物化后的真 face 完全一致（箭头 + 标题 + ⇱ detach + ⋮ 区块操作，同一折叠/排序
@@ -818,6 +824,7 @@ export function SidebarContentDock(props: Record<string, any>) {
           blocks={blocks}
           dockSlot="sidebarExplorerDock"
           staticShell={StaticDockShell}
+          itemMetaOverrides={DOCK_ITEM_META_OVERRIDES}
           filler={() => <SidebarDockFiller appCenterApi={appCenterApi} quickstartApi={quickstartApi} />}
           slotExtra={{
             cwd: cwdState,

@@ -59,25 +59,41 @@ globalThis.fetch = (...args) => {
 };
 
 const {
+  DOCK_PANE_MIN_HEIGHT_PX,
+  SIDEBAR_ACTIVE_EVENT,
+  SIDEBAR_ACTIVE_KEY,
   SIDEBAR_COLLAPSE_EVENT,
   SIDEBAR_COLLAPSE_PREFIX,
   SIDEBAR_ORDER_EVENT,
+  SIDEBAR_WEIGHTS_EVENT,
+  SIDEBAR_WEIGHTS_KEY,
+  SNAP_COLLAPSE_BELOW_PX,
+  SNAP_REVEAL_AT_PX,
   applyServerCollapseStates,
+  collapseTargetsOnExpand,
+  dockWord,
   effectiveBlockOrder,
+  equalizeDockWeights,
   flushCollapsePush,
   initDockCollapseSync,
   isSidebarDockState,
   migrateLegacyCollapseKeys,
   moveBlockKey,
   moveBlockTo,
+  normalizeDockWeight,
   pullDockCollapseState,
   readBlockCollapsed,
+  readDockActive,
   readDockOrder,
+  readDockWeights,
   resetDockCollapseSyncForTests,
+  resolveSashDrag,
   seedBlockCollapsedDefault,
   sidebarZoneOf,
   writeBlockCollapsed,
+  writeDockActive,
   writeDockOrder,
+  writeDockWeights,
 } = await import("./ext-float-dock-core.ts");
 
 test("effectiveBlockOrder: stable priority sort with an empty user order (projects0 → tasks1 → files2 → docks3+)", () => {
@@ -541,4 +557,119 @@ test("collapse sync: volatile keys (projects) start expanded every page life and
   initDockCollapseSync((p) => p);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(readBlockCollapsed("projects"), false, "next page life → expanded again");
+});
+
+/* ── pane weights / active keys / group accordion / sash snap ── */
+
+test("dock weights: read/write roundtrip, invalid/out-of-range values normalize to 0.5, event fires", () => {
+  try { localStorage.removeItem(SIDEBAR_WEIGHTS_KEY); } catch { /* ignore */ }
+  assert.deepEqual(readDockWeights(), {});
+  assert.equal(normalizeDockWeight(undefined), 0.5);
+  assert.equal(normalizeDockWeight("0.75"), 0.75);
+  assert.equal(normalizeDockWeight(1), 1);
+  assert.equal(normalizeDockWeight(1.5), 0.5);
+  assert.equal(normalizeDockWeight(303.25), 0.5);
+  assert.equal(normalizeDockWeight(0), 0.5);
+  assert.equal(normalizeDockWeight(-3), 0.5);
+  assert.equal(normalizeDockWeight("nope"), 0.5);
+  dispatched.length = 0;
+  writeDockWeights({ projects: 0.75, "folder:a": "0.25", bad: -1, zero: 0, huge: 200 });
+  assert.deepEqual(readDockWeights(), { projects: 0.75, "folder:a": 0.25, bad: 0.5, zero: 0.5, huge: 0.5 });
+  assert.ok(dispatched.some((e) => e.type === SIDEBAR_WEIGHTS_EVENT), "weights event broadcast");
+  store.set(SIDEBAR_WEIGHTS_KEY, "not-json");
+  assert.deepEqual(readDockWeights(), {});
+  store.set(SIDEBAR_WEIGHTS_KEY, JSON.stringify({ __proto__: 5, ok: 0.4 }));
+  assert.deepEqual(readDockWeights(), { ok: 0.4 });
+});
+
+test("dock active map: per-group last active block persists and validates", () => {
+  try { localStorage.removeItem(SIDEBAR_ACTIVE_KEY); } catch { /* ignore */ }
+  assert.deepEqual(readDockActive(), {});
+  dispatched.length = 0;
+  writeDockActive({ top: "tasks", bottom: "folder:a", extra: "x" });
+  assert.deepEqual(readDockActive(), { top: "tasks", bottom: "folder:a" });
+  assert.ok(dispatched.some((e) => e.type === SIDEBAR_ACTIVE_EVENT), "active event broadcast");
+  store.set(SIDEBAR_ACTIVE_KEY, JSON.stringify({ top: 42, bottom: "folder:b" }));
+  assert.deepEqual(readDockActive(), { bottom: "folder:b" });
+  store.set(SIDEBAR_ACTIVE_KEY, "broken");
+  assert.deepEqual(readDockActive(), {});
+});
+
+test("collapseTargetsOnExpand: group-scoped accordion (top Tasks/Projects; bottom folders/other docks)", () => {
+  const entries = [
+    { key: "projects", align: "top" },
+    { key: "tasks", align: "top" },
+    { key: "folder:a", align: "bottom" },
+    { key: "folder:b", align: "bottom" },
+    { key: "sysmon", align: "bottom" },
+  ];
+  const expanded = new Set(["projects", "folder:b"]);
+  const isCollapsed = (k) => !expanded.has(k);
+  assert.deepEqual(collapseTargetsOnExpand(entries, "tasks", isCollapsed), ["projects"], "top expansion collapses only top");
+  assert.deepEqual(collapseTargetsOnExpand(entries, "folder:a", isCollapsed), ["folder:b"], "bottom expansion collapses only bottom");
+  assert.deepEqual(collapseTargetsOnExpand(entries, "folder:b", isCollapsed), [], "expanding the already-expanded bottom block targets nothing");
+  assert.deepEqual(collapseTargetsOnExpand(entries, "missing", isCollapsed), []);
+  const noAlign = [{ key: "a" }, { key: "b" }];
+  assert.deepEqual(collapseTargetsOnExpand(noAlign, "b", () => false), ["a"], "default align = top");
+});
+
+test("resolveSashDrag: snap collapse below 149px, 24px hysteresis, re-expand at >=173px, weights only when both on", () => {
+  assert.equal(DOCK_PANE_MIN_HEIGHT_PX, 149);
+  assert.equal(SNAP_COLLAPSE_BELOW_PX, 149);
+  assert.equal(SNAP_REVEAL_AT_PX, 173);
+  const both = { topKey: "projects", bottomKey: "folder:a", topOn: true, bottomOn: true, startTopPx: 278, startBottomPx: 278 };
+
+  // Small drag: both stay on and normalized weights follow the desired pixel shares (sum 1).
+  let r = resolveSashDrag(both, 50);
+  assert.equal(r.topOn, true);
+  assert.equal(r.bottomOn, true);
+  assert.equal(r.weights.topKey, "projects");
+  assert.equal(r.weights.bottomKey, "folder:a");
+  assert.ok(Math.abs(r.weights.topWeight - 328 / 556) < 1e-9);
+  assert.ok(Math.abs(r.weights.bottomWeight - 228 / 556) < 1e-9);
+  assert.ok(Math.abs(r.weights.topWeight + r.weights.bottomWeight - 1) < 1e-9);
+
+  // Dragging the bottom below 149px collapses it (single-accordion result) and drops weights.
+  r = resolveSashDrag(both, 150);
+  assert.equal(r.topOn, true);
+  assert.equal(r.bottomOn, false);
+  assert.equal(r.desiredBottomPx, 128);
+  assert.equal(r.weights, undefined);
+
+  // From the collapsed single-top state: 29px collapsed header counts in the geometry.
+  const singleTop = { topKey: "projects", bottomKey: "folder:a", topOn: true, bottomOn: false, startTopPx: 527, startBottomPx: 29 };
+  // 100px drag up → desiredBottom = 129 (below 149, inside dead band) → stays collapsed.
+  r = resolveSashDrag(singleTop, -100);
+  assert.equal(r.bottomOn, false);
+  assert.equal(r.topOn, true);
+  // 140px drag up → desiredBottom = 169 (< 173 hysteresis) → still collapsed.
+  r = resolveSashDrag(singleTop, -140);
+  assert.equal(r.bottomOn, false);
+  // 150px drag up → desiredBottom = 179 >= 173 → re-expands with normalized weights.
+  r = resolveSashDrag(singleTop, -150);
+  assert.equal(r.bottomOn, true);
+  assert.equal(r.topOn, true);
+  assert.ok(Math.abs(r.weights.topWeight - 377 / 556) < 1e-9);
+  assert.ok(Math.abs(r.weights.bottomWeight - 179 / 556) < 1e-9);
+
+  // One continuous drag: top collapses when dragged up far enough, leaving only bottom on.
+  r = resolveSashDrag(both, -400);
+  assert.equal(r.topOn, false);
+  assert.equal(r.bottomOn, true);
+  assert.equal(r.weights, undefined);
+
+  // Never leave both sides collapsed from dragging.
+  r = resolveSashDrag({ ...both, startTopPx: 100, startBottomPx: 100 }, 0);
+  assert.equal(r.topOn || r.bottomOn, true);
+});
+
+test("equalizeDockWeights + dockWord resize words", () => {
+  const close = (a, b) => Math.abs(a - b) < 1e-9;
+  assert.deepEqual(equalizeDockWeights(0.7, 0.3), [0.5, 0.5]);
+  const e1 = equalizeDockWeights(0.8, 0.4);
+  assert.ok(close(e1[0], 0.6) && close(e1[1], 0.6));
+  const e2 = equalizeDockWeights(undefined, 0.8);
+  assert.ok(close(e2[0], 0.65) && close(e2[1], 0.65));
+  assert.ok(dockWord("resizeSections").length > 0);
+  assert.ok(dockWord("resizeHint").length > 0);
 });

@@ -367,6 +367,180 @@ export function writeDockOrder(order: string[]): void {
   try { window.dispatchEvent(new Event(SIDEBAR_ORDER_EVENT)); } catch { /* ignore */ }
 }
 
+/* ── Sidebar dock pane sizes: weights + last-active keys + snap-to-collapse ──
+ * Plan: docs/session-manager-sidebar-dock-paneview-plan.md (in the internal docs repo).
+ * Weights map blockKey → positive flex-grow weight (default 1). Active map remembers the
+ * last expanded block per align group (top / bottom) so a drag/double-click from the
+ * single-accordion state knows which block to reveal. Both are localStorage-only (same
+ * pattern as pi:sidebar-dock:order) and broadcast a window event for cross-tab sync. */
+export const SIDEBAR_WEIGHTS_KEY = "pi:sidebar-dock:weights";
+export const SIDEBAR_WEIGHTS_EVENT = "pi:sidebar-dock:weights-changed";
+export const SIDEBAR_ACTIVE_KEY = "pi:sidebar-dock:active";
+export const SIDEBAR_ACTIVE_EVENT = "pi:sidebar-dock:active-changed";
+
+/** Expanded pane minimum content height (VS Code Pane vertical minimumBodySize default). */
+export const DOCK_PANE_MIN_BODY_PX = 120;
+/** Expanded cell minimum height = header (29px) + body (120px) = 149px. */
+export const DOCK_PANE_MIN_HEIGHT_PX = 149;
+/** Default pane weight: a normalized share (0..1) — a pair of expanded panes sums to 1 (50/50). */
+export const DOCK_DEFAULT_WEIGHT = 0.5;
+/** Snap-to-collapse thresholds: below 149px while dragging → collapse that side;
+ *  back to >= 173px (24px hysteresis) → re-expand the collapsed side. */
+export const SNAP_COLLAPSE_BELOW_PX = DOCK_PANE_MIN_HEIGHT_PX;
+export const SNAP_REVEAL_AT_PX = DOCK_PANE_MIN_HEIGHT_PX + 24;
+
+export type DockWeightMap = Record<string, number>;
+export type DockActiveMap = { top?: string; bottom?: string };
+
+export function normalizeDockWeight(value: unknown, fallback: number = DOCK_DEFAULT_WEIGHT): number {
+  const n = typeof value === "number" ? value : (typeof value === "string" ? Number(value) : NaN);
+  // Weights are normalized shares in (0, 1]; out-of-range values (e.g. legacy raw-pixel values)
+  // fall back to the default share so a stale record cannot skew a fresh pair.
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : fallback;
+}
+
+export function readDockWeights(): DockWeightMap {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WEIGHTS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: DockWeightMap = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!key || key === "__proto__") continue;
+      out[key] = normalizeDockWeight(value);
+    }
+    return out;
+  } catch { return {}; }
+}
+
+export function writeDockWeights(map: DockWeightMap): void {
+  const clean: DockWeightMap = {};
+  for (const [key, value] of Object.entries(map ?? {})) {
+    if (!key || key === "__proto__") continue;
+    clean[key] = normalizeDockWeight(value);
+  }
+  try { localStorage.setItem(SIDEBAR_WEIGHTS_KEY, JSON.stringify(clean)); } catch { /* ignore */ }
+  try { window.dispatchEvent(new Event(SIDEBAR_WEIGHTS_EVENT)); } catch { /* ignore */ }
+}
+
+export function readDockActive(): DockActiveMap {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_ACTIVE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const obj = parsed as Record<string, unknown>;
+    const out: DockActiveMap = {};
+    if (typeof obj.top === "string" && obj.top) out.top = obj.top;
+    if (typeof obj.bottom === "string" && obj.bottom) out.bottom = obj.bottom;
+    return out;
+  } catch { return {}; }
+}
+
+export function writeDockActive(map: DockActiveMap): void {
+  const clean: DockActiveMap = {};
+  if (map && typeof map.top === "string" && map.top) clean.top = map.top;
+  if (map && typeof map.bottom === "string" && map.bottom) clean.bottom = map.bottom;
+  try { localStorage.setItem(SIDEBAR_ACTIVE_KEY, JSON.stringify(clean)); } catch { /* ignore */ }
+  try { window.dispatchEvent(new Event(SIDEBAR_ACTIVE_EVENT)); } catch { /* ignore */ }
+}
+
+/**
+ * Group-scoped accordion (2026-12-25 ruling: top = Tasks/Projects, bottom = folders/other
+ * docks; each group keeps at most one expanded block; the two groups can coexist).
+ * Returns the keys that must be collapsed when `expandedKey` expands: the other currently
+ * expanded blocks in the SAME align group only.
+ */
+export function collapseTargetsOnExpand<T extends { key: string; align?: BlockAlign }>(
+  entries: T[],
+  expandedKey: string,
+  isCollapsed: (key: string) => boolean,
+  defaultAlign: BlockAlign = "top",
+): string[] {
+  const target = entries.find((e) => e.key === expandedKey);
+  if (!target) return [];
+  const group = target.align ?? defaultAlign;
+  const out: string[] = [];
+  for (const e of entries) {
+    if (e.key === expandedKey) continue;
+    if ((e.align ?? defaultAlign) !== group) continue;
+    if (isCollapsed(e.key)) continue;
+    out.push(e.key);
+  }
+  return out;
+}
+
+export type SashDragInput = {
+  /** Expanded (or candidate) block keys of the top and bottom groups. */
+  topKey: string;
+  bottomKey: string;
+  /** Which sides are expanded at the start of this pointer move (drag state). */
+  topOn: boolean;
+  bottomOn: boolean;
+  /** Box heights at drag start (expanded pane height, or the collapsed header height ~29px). */
+  startTopPx: number;
+  startBottomPx: number;
+};
+
+export type SashDragOutcome = {
+  topOn: boolean;
+  bottomOn: boolean;
+  desiredTopPx: number;
+  desiredBottomPx: number;
+  /** Present only when both sides end up expanded: pixel-proportional weights to apply. */
+  weights?: { topKey: string; topWeight: number; bottomKey: string; bottomWeight: number };
+};
+
+/**
+ * One sash-drag step with snap-to-collapse and hysteresis:
+ *  - expanded side: collapse when its desired height drops below SNAP_COLLAPSE_BELOW_PX (149px);
+ *  - collapsed side: re-expand when its desired height reaches SNAP_REVEAL_AT_PX (173px);
+ *  - never leaves both sides collapsed (keeps the larger side on);
+ *  - when both are expanded, weights follow the desired pixel heights (min 149px).
+ * Pure function (no DOM/localStorage) so the drag contract is unit-tested.
+ */
+export function resolveSashDrag(
+  input: SashDragInput,
+  dy: number,
+  opts?: { collapseBelowPx?: number; revealAtPx?: number },
+): SashDragOutcome {
+  const collapseBelow = opts?.collapseBelowPx ?? SNAP_COLLAPSE_BELOW_PX;
+  const revealAt = opts?.revealAtPx ?? SNAP_REVEAL_AT_PX;
+  const desiredTopPx = input.startTopPx + dy;
+  const desiredBottomPx = input.startBottomPx - dy;
+  let topOn = input.topOn;
+  let bottomOn = input.bottomOn;
+  if (topOn) { if (desiredTopPx < collapseBelow) topOn = false; }
+  else if (desiredTopPx >= revealAt) topOn = true;
+  if (bottomOn) { if (desiredBottomPx < collapseBelow) bottomOn = false; }
+  else if (desiredBottomPx >= revealAt) bottomOn = true;
+  if (!topOn && !bottomOn) {
+    if (desiredTopPx >= desiredBottomPx) topOn = true;
+    else bottomOn = true;
+  }
+  const outcome: SashDragOutcome = { topOn, bottomOn, desiredTopPx, desiredBottomPx };
+  if (topOn && bottomOn) {
+    const topPx = Math.max(DOCK_PANE_MIN_HEIGHT_PX, desiredTopPx);
+    const bottomPx = Math.max(DOCK_PANE_MIN_HEIGHT_PX, desiredBottomPx);
+    const totalPx = topPx + bottomPx;
+    const topWeight = totalPx > 0 ? topPx / totalPx : DOCK_DEFAULT_WEIGHT;
+    outcome.weights = {
+      topKey: input.topKey,
+      topWeight,
+      bottomKey: input.bottomKey,
+      bottomWeight: 1 - topWeight,
+    };
+  }
+  return outcome;
+}
+
+/** Equalize two pane weights (double-click / Enter reset: the pair shares their combined height). */
+export function equalizeDockWeights(a: unknown, b: unknown): [number, number] {
+  const avg = (normalizeDockWeight(a) + normalizeDockWeight(b)) / 2;
+  return [avg, avg];
+}
+
 /** Effective order: the user's reorder array first (∩ present keys), the rest stably
  *  appended by priority (default projects0 → tasks1 → files2 → docks3+). */
 export function effectiveBlockOrder<T extends { key: string; priority?: number }>(entries: T[], order: string[]): T[] {
@@ -978,6 +1152,8 @@ const DOCK_WORDS: Record<string, { "zh-CN": string; en: string }> = {
   float: { "zh-CN": "浮窗", en: "Float" },
   zoneSidebar: { "zh-CN": "左栏 · 区块", en: "Left · blocks" },
   zoneRight: { "zh-CN": "右栏 · 面板", en: "Right · panels" },
+  resizeSections: { "zh-CN": "调整上下区块高度", en: "Resize top and bottom sections" },
+  resizeHint: { "zh-CN": "拖动调整比例 · 拖到边缘折叠 · 双击重置", en: "Drag to resize · drag to edge to collapse · double-click to reset" },
 };
 export function dockWord(key: keyof typeof DOCK_WORDS): string {
   let loc = "en";
