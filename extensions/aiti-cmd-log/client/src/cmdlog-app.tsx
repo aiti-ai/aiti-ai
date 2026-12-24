@@ -1355,6 +1355,43 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     setMeta((prev: any) => ({ ...(prev || {}), source: d.source ?? prev?.source, total: d.total, status: d.status, entry: d.entry ?? prev?.entry }));
   };
 
+  /**
+   * The source layout can change under the view: when a running command ends,
+   * its live target moves to a persisted copy (redirect file → outputs/redirect-*
+   * .log, pi temp capture → saved copy), so the next window response names a
+   * different path. Re-point the active file and refetch its windows instead of
+   * leaving the old path selected with nothing to render.
+   */
+  const rebaseActive = (prevPath: string, prevIndex = -1) => {
+    const Lx = L();
+    if (!Lx.files.length) return;
+    if (Lx.files.some((f) => f.path === activePathRef.current)) return;
+    const next = Lx.files.find((f) => f.source === activePathRef.current)
+      ?? Lx.files.find((f) => f.source === prevPath)
+      ?? Lx.files[Math.min(Math.max(prevIndex, 0), Lx.files.length - 1)]
+      ?? Lx.files[0];
+    if (!next) return;
+    // Keep naming the file by the path the command wrote when the new layout
+    // lost that mapping (the live API carries no redirect source).
+    if (!next.source && next.path !== prevPath) {
+      next.source = prevPath;
+      setTabs(Lx.files.map((f) => ({ path: f.path, bytes: f.bytes, source: f.source })));
+    }
+    activePathRef.current = next.path;
+    setActivePath(next.path);
+    winElsRef.current.clear();
+    const n = winCount(next.path);
+    const r = Lx.range;
+    if (Lx.stickBottom) {
+      applyRange({ lo: Math.max(0, n - 1 - WIN_OVERSCAN), hi: Math.max(-1, n - 1) });
+    } else {
+      const lo = Math.max(0, Math.min(r.lo, Math.max(0, n - 1)));
+      const hi = Math.max(lo, Math.min(r.hi < 0 ? n - 1 : r.hi, n - 1));
+      applyRange({ lo, hi });
+    }
+    setFetchTick((t) => t + 1);
+  };
+
   // ── window sources ───────────────────────────────────────────────────────
   function getJsonUrl(url: string): Promise<any> {
     return fetch(apiUrl(url), { cache: "no-store" }).then(async (res) => {
@@ -1403,7 +1440,11 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
     const off = streamStart(path) + i * WIN_BYTES;
     const req = L().mode === "archive" ? getArchive(off, WIN_BYTES) : getLive(off, WIN_BYTES);
     req.then((d) => {
+      const prevIndex = L().order.indexOf(path);
       applyMeta(d);
+      // The source migrated while we were following it (live → archive copy):
+      // this response belongs to the new layout, so rebase and refetch there.
+      if (!L().files.some((f) => f.path === path)) { rebaseActive(path, prevIndex); return; }
       const segs = (Array.isArray(d.segments) ? d.segments : []).filter((s: any) => String(s.path ?? "") === path);
       const text = segs.map((s: any) => String(s.content ?? "")).join("");
       const start = segs.length ? Number(segs[0].start ?? i * WIN_BYTES) : i * WIN_BYTES;
@@ -1642,6 +1683,19 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
           const dataBytes = typeof f.bytes === "number" ? f.bytes : byteLenOf(data);
           Lx.sizes.set(path, Math.max(Lx.sizes.get(path) ?? 0, offset + dataBytes));
           if (!Lx.order.includes(path)) Lx.order.push(path);
+          // A live file can appear after the probe saw none on disk: register
+          // it so its window mounts and fetches instead of staying invisible.
+          if (!Lx.files.some((f) => f.path === path)) {
+            Lx.files.push({ path, bytes: Lx.sizes.get(path) ?? 0 });
+            setTabs(Lx.files.map((f) => ({ path: f.path, bytes: f.bytes, source: f.source })));
+            if (!activePathRef.current) {
+              activePathRef.current = path;
+              setActivePath(path);
+              const n = winCount(path);
+              Lx.stickBottom = true;
+              applyRange({ lo: Math.max(0, n - 1 - WIN_OVERSCAN), hi: Math.max(-1, n - 1) });
+            }
+          }
           const wi = Math.floor(offset / WIN_BYTES);
           const m = winsOf(path);
           const e = m.get(wi);
@@ -1878,7 +1932,7 @@ function FollowView(props: { cmdId: string; sessionId?: string | null; command?:
   for (let j = range.hi + 1; file && j < n; j++) bottomH += winHeight(file.path, j, est);
   const mounted: number[] = [];
   for (let i = Math.max(0, range.lo); i <= Math.min(n - 1, range.hi); i++) mounted.push(i);
-  const activeTab = tabs.find((t) => t.path === activePath);
+  const activeTab = tabs.find((t) => t.path === activePath) ?? tabs.find((t) => t.path === (file?.path ?? "")) ?? tabs[0];
   const sourceLabel = meta
     ? meta.source === "redirect" ? "" // the file path below says what it is
       : meta.source === "tee" || meta.source === "live" ? tr("cl.full.sourceLive")
