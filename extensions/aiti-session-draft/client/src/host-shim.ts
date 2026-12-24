@@ -10,6 +10,8 @@
  * entry.tsx calls __setCtx(ctx) before any JSX renders.
  */
 
+import type { ReactElement } from "react";
+
 let _ctx: Record<string, unknown> | null = null;
 export function __setCtx(ctx: Record<string, unknown>): void { _ctx = ctx; }
 export function hostCtx(): Record<string, unknown> | null { return _ctx; }
@@ -58,8 +60,8 @@ export const Fragment = (typeof Symbol !== "undefined" && Symbol.for) ? Symbol.f
 export function createElement(...args: unknown[]): unknown {
   return c("h").call(null, ...args);
 }
-export function createPortal(children: unknown, container: Element | DocumentFragment): unknown {
-  const fn = _ctx?.createPortal as ((c: unknown, el: Element | DocumentFragment) => unknown) | undefined;
+export function createPortal(children: ReactElement, container: Element | DocumentFragment): ReactElement {
+  const fn = _ctx?.createPortal as ((c: ReactElement, el: Element | DocumentFragment) => ReactElement) | undefined;
   return typeof fn === "function" ? fn(children, container) : children;
 }
 

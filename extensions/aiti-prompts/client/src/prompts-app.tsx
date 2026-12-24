@@ -394,11 +394,11 @@ function SaveDialog() {
           </span>
           <span style={{ fontSize: 12, color: "var(--text)" }}>{suggest ? t("参与智能提示（aiti-ai-input 联想/补全）") : t("不参与智能提示")}</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: "pointer" }} onClick={() => setQuiet(!quiet)} title={t("空输入不提示；短词搜索需约 2 倍匹配字数")}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: "pointer" }} onClick={() => setQuiet(!quiet)} title={t("空输入不提示")}>
           <span style={{ position: "relative", width: 32, height: 18, borderRadius: 999, background: quiet ? "#4f46e5" : "var(--border)", flexShrink: 0, transition: "background .15s" }}>
             <span style={{ position: "absolute", top: 2, left: quiet ? 16 : 2, width: 14, height: 14, borderRadius: "50%", background: "#fff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left .15s" }} />
           </span>
-          <span style={{ fontSize: 12, color: "var(--text)" }}>{quiet ? t("已静默（空输入不提示，短词加严 2 倍）") : t("静默（空输入不提示，短词加严 2 倍）")}</span>
+          <span style={{ fontSize: 12, color: "var(--text)" }}>{quiet ? t("已静默（空输入不提示）") : t("静默（空输入不提示）")}</span>
         </div>
         {err && <p style={{ ...smallStyle, color: "var(--danger, #ef4444)", margin: "8px 0 0" }}>{String(err)}</p>}
         <div style={{ display: "flex", gap: 8, marginTop: 14 }}>

@@ -68,7 +68,7 @@ function promptSuggest(store: PromptStore | null, q: string, limit: number): unk
   return items.slice(0, Math.max(1, Math.min(limit || 6, 20))).map((it) => ({
     id: it.id, kind: "prompt", name: it.name, text: it.text,
     groupId: it.groupId || null, useCount: it.useCount || 0, lastUsedAt: it.lastUsedAt || null, source: it.source || null,
-    // The aggregator doubles its short-query strictness for quiet rows.
+    // Kept on rows so empty-hint surfaces can double-check the filter.
     quiet: it.quiet === true,
   }));
 }
@@ -175,9 +175,9 @@ export default {
       "刷新": "Refresh",
       "参与智能提示（aiti-ai-input 联想/补全）": "Include in smart suggestions (aiti-ai-input hints/completion)",
       "静默": "Quiet",
-      "空输入不提示；短词搜索需约 2 倍匹配字数": "Hidden from empty hints; short searches need about twice the match",
-      "已静默（空输入不提示，短词加严 2 倍）": "Quiet (hidden from empty hints; short matches need 2×)",
-      "静默（空输入不提示，短词加严 2 倍）": "Quiet (hide from empty hints; short matches need 2×)",
+      "空输入不提示": "Hidden from empty hints",
+      "已静默（空输入不提示）": "Quiet (hidden from empty hints)",
+      "静默（空输入不提示）": "Quiet (hide from empty hints)",
       "发送通道不可用：": "Send channel unavailable: ",
       "发送（followUp 排队：agent 全部收尾后投递）": "Send (followUp: delivered after the agent wraps up)",
       "发送（steer 插队：agent 忙时优先应答）": "Send (steer: answered first while the agent is busy)",

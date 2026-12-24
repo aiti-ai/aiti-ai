@@ -1466,8 +1466,8 @@ export function initSuggest(apiUrl: (p: string) => string) {
     return row;
   }
   /** Empty list's quiet ×: drop the row and persist quiet:true (silent by design).
-   *  Quiet prompts stay out of empty hints and need 2x the match on short
-   *  queries; the prompt panel's edit dialog can restore them. */
+   *  Quiet prompts stay out of empty hints; the prompt panel's edit dialog
+   *  can restore them. */
   function quietPrompt(id) {
     if (!id) return;
     SUG.items = (SUG.items || []).filter((x) => x.id !== id);
