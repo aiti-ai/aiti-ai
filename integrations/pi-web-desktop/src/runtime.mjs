@@ -42,23 +42,45 @@ export function findOnPath(name, { env = process.env, platform = process.platfor
 
 const usableCache = new Map();
 
-/** Does this Bun actually run? A Bun built for a newer OS (macOS 11 with a
- * Bun that needs 13+) or a broken symlink must never be chosen: the server
- * would die with a dyld error after the launcher had already reported a
- * start. One probe per binary, cached for the process. */
+// Next.js 16 refuses to start on Node < 20.9. Bun reports its Node compatibility
+// level as process.versions.node; old Bun builds still shipped for macOS 11
+// (1.0.x reports 20.8.0) pass `bun --version` but cannot serve pi-web.
+const MIN_BUN_NODE = [20, 9, 0];
+
+function versionAtLeast(version, minimum) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim());
+  if (!match) return false;
+  const current = match.slice(1).map(Number);
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (current[index] !== minimum[index]) return current[index] > minimum[index];
+  }
+  return true;
+}
+
+/** Does this Bun actually run and serve pi-web? A Bun built for a newer OS
+ * (macOS 11 with a Bun that needs 13+), a broken symlink or a Bun whose Node
+ * compatibility level is too old for Next.js must never be chosen: the server
+ * would die after the launcher had already reported a start. One probe per
+ * binary, cached for the process. */
 export function probeBun(bin, { run = spawnSync } = {}) {
   if (!usableCache.has(bin)) {
     const result = run(bin, ["--version"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
     const version = result.status === 0 ? String(result.stdout || "").trim() : "";
-    usableCache.set(bin, version || null);
+    let usableVersion = version;
+    if (version) {
+      const compat = run(bin, ["-e", "console.log(process.versions.node)"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+      const node = compat.status === 0 ? String(compat.stdout || "").trim() : "";
+      if (!versionAtLeast(node, MIN_BUN_NODE)) usableVersion = "";
+    }
+    usableCache.set(bin, usableVersion || null);
   }
   return usableCache.get(bin);
 }
 
 /** Resolve `--runtime auto|bun|node` — or an absolute binary path, as the
- * autostart entry pins it — to `{ kind, bin }`. auto = bun when present,
- * otherwise node. An explicit kind that is missing is an error (never silently
- * falls back to the other runtime). `pathDirs` are searched before PATH: a
+ * autostart entry pins it — to `{ kind, bin }`. auto = bun when present and
+ * able to serve pi-web, otherwise node. An explicit kind that is missing is an
+ * error (never silently falls back to the other runtime). `pathDirs` are searched before PATH: a
  * desktop or login session often lacks ~/.bun/bin, ~/.local/bin and the npm
  * global prefix on PATH, and bun being installed must not depend on that. The
  * kind of a pinned path comes from its file name (bun*, else node). */

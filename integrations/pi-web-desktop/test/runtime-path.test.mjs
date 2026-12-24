@@ -36,11 +36,25 @@ test("a bun that cannot run is never chosen: auto falls back to node, an explici
   assert.deepEqual(resolveRuntime({ explicit: "auto", env, find, usable: () => null }), { kind: "node", bin: "/n/node" });
   assert.throws(() => resolveRuntime({ explicit: "bun", env, find, usable: () => null }), /cannot run/);
   assert.equal(resolveRuntime({ explicit: "auto", env, find, usable: () => "1.4.4" }).kind, "bun");
+});
+
+test("a bun whose Node compatibility is too old for Next.js falls back to node", () => {
+  const env = { PATH: "/usr/bin" };
+  const find = (name) => (name === "bun" ? "/b/bun" : "/n/node");
+  const probe = (version, node) => (_bin, args) => ({ status: 0, stdout: `${args[0] === "--version" ? version : node}\n` });
   const calls = [];
-  probeBun("/x/bun", { run: () => { calls.push(1); return { status: 0, stdout: "1.4.4\n" }; } });
-  probeBun("/x/bun", { run: () => { calls.push(2); return { status: 0, stdout: "9.9.9\n" }; } });
-  assert.equal(calls.length, 1, "the probe is cached per binary");
-  assert.equal(probeBun("/x/bun"), "1.4.4");
+  const counted = (version, node) => (_bin, args) => {
+    calls.push(args[0]);
+    return { status: 0, stdout: `${args[0] === "--version" ? version : node}\n` };
+  };
+  assert.equal(probeBun("/x/bun-ok", { run: counted("1.4.4", "26.3.0") }), "1.4.4");
+  probeBun("/x/bun-ok", { run: () => { calls.push("cached"); return { status: 0, stdout: "9.9.9\n" }; } });
+  assert.deepEqual(calls, ["--version", "-e"], "version and compatibility are probed once per binary");
+  assert.equal(probeBun("/x/bun-old", { run: probe("1.0.20", "20.8.0") }), null, "macOS 11's Bun 1.0.20 reports Node 20.8.0: too old for Next.js 16");
+  assert.equal(probeBun("/x/bun-broken-compat", { run: (_bin, args) => ({ status: args[0] === "--version" ? 0 : 1, stdout: "1.4.4\n" }) }), null);
+  const usable = (bin) => probeBun(bin, { run: probe("1.0.20", "20.8.0") });
+  assert.deepEqual(resolveRuntime({ explicit: "auto", env, find, usable }), { kind: "node", bin: "/n/node" });
+  assert.throws(() => resolveRuntime({ explicit: "bun", env, find, usable }), /cannot run/);
 });
 
 test("bun installed in ~/.bun/bin but not on PATH is still found through pathDirs (desktop sessions)", () => {
