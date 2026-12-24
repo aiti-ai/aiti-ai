@@ -549,11 +549,14 @@ export async function scanSessionsFromRoot(root: string): Promise<SessionFileInf
   }
 
   return merged
-    .map((m) => m.info)
-    .sort((a, b) => b.modified.getTime() - a.modified.getTime()
-      // 合并：modified 相同（同毫秒写入）时的 tie-break 与 scanner 一致——basename 反向。
-      // 无此 tie-break 时顺序在缓存重建间漂移（list cache 的 Record 键序 ≠ 扫描序）。
-      || basename(b.path).localeCompare(basename(a.path)));
+    // Tie-break on the file mtime, then reverse filename, matching the incremental
+    // scanner (and the SDK's newest-mtime-first read order). Without the mtime step
+    // the first `?summary=1` paint and the full list disagree when sessions share
+    // an activity timestamp, and the sidebar reorders its rows on the second load.
+    .sort((a, b) => b.info.modified.getTime() - a.info.modified.getTime()
+      || b.entry.mtimeMs - a.entry.mtimeMs
+      || basename(b.info.path).localeCompare(basename(a.info.path)))
+    .map((m) => m.info);
 }
 
 /** Production entry: scan ~/.pi/agent/sessions incrementally. */

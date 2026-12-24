@@ -6,11 +6,15 @@ export async function checkProviderKey(page) {
   let configured = false;
   let reads = 0;
   const model = (id, name) => ({ id, name, ref: `acme/${id}`, enabled: true, contextWindow: 128000 });
+  const apiKeyProviders = () => [{ id: "acme", displayName: "Acme", configured, modelCount: 2 }];
   const fixtures = {
     "**/api/models-config": (route) => route.fulfill({ json: { providers: {} } }),
     "**/api/auth/providers": (route) => route.fulfill({ json: {
-      oauthProviders: [], apiKeyProviders: [{ id: "acme", displayName: "Acme", configured, modelCount: 2 }],
+      oauthProviders: [], apiKeyProviders: apiKeyProviders(),
     } }),
+    // [fork] ModelsConfig refreshes the key-provider list from all-providers (dual-auth aware);
+    // upstream only reads the combined /api/auth/providers payload.
+    "**/api/auth/all-providers": (route) => route.fulfill({ json: { providers: apiKeyProviders() } }),
     "**/api/auth/api-key/acme": (route) => {
       configured = route.request().method() === "POST";
       return route.fulfill({ json: { success: true } });

@@ -33,7 +33,7 @@ import { checkModelOrder } from "./model-order.mjs";
 import { checkModelContext } from "./model-context.mjs";
 import { checkProviderKey } from "./provider-key.mjs";
 import { checkModelSelector } from "./model-selector.mjs";
-import { checkFilesPlacement, checkPanelSizes, sessionRowLocator, showSidebarSessions } from "./sidebar.mjs";
+import { checkFilesPlacement, checkPanelSizes, showSidebarSessions } from "./sidebar.mjs";
 import { checkSessionNavigation } from "./session-navigation.mjs";
 import { checkProjectNavigation, createProjectNavigationFixtures } from "./project-navigation.mjs";
 import { checkDirectoryPicker, createDirectoryPickerFixtures } from "./directory-picker.mjs";
@@ -876,21 +876,24 @@ try {
       });
       await page.screenshot({ path: join(artifacts, "compaction-minimap.png") });
 
-      // [fork] SKIP-FORK: the sidebar's sessions region is taken over by the session-manager
-      // extension dock (SidebarContentDock) — upstream row selectors do not apply. The fork
-      // covers session-list/open/search behaviour with its own browser checks (see
-      // internal upstream-sync analysis note, §7).
       try {
-      // A session row of the sidebar's sessions, found by its visible title
-        // (the row's tooltip adds message count and time, so no exact title match).
-        // [fork] rows live in the session-manager dock: locate by visible title text.
-        const sessionRow = (title) => sessionRowLocator(page, title);
-        const clickSessionRow = async (title) => {
-          await showSidebarSessions(page);
-          await sessionRow(title).click();
+        // [fork] Rows are keyed tree rows (`session:group:<id>`), and a group folds past
+        // its first families: "Show more" reveals the rest before the row can be clicked.
+        const revealSessionRow = async (id) => {
+          const main = page.locator(`#session-sidebar-panel-sessions [data-row-key$=":${id}"] .session-tree-main`);
+          for (let pass = 0; pass < 8 && !(await main.count()); pass++) {
+            const more = page.locator('#session-sidebar-panel-sessions [data-row-key^="more:"] [data-more-action="more"]').first();
+            if (!(await more.count())) break;
+            await more.click();
+          }
+          return main;
         };
-        const selectSession = async (title, entryId) => {
-          await clickSessionRow(title);
+        const clickSessionRow = async (id) => {
+          await showSidebarSessions(page);
+          await (await revealSessionRow(id)).click();
+        };
+        const selectSession = async (id, entryId) => {
+          await clickSessionRow(id);
           await page.locator(`[data-entry-id="${entryId}"]:not([data-message-role])`).waitFor({ state: "visible" });
         };
         const readingOffset = (target) => target.evaluate((element) => (
@@ -903,25 +906,24 @@ try {
           });
           return readingOffset(target);
         };
-        await selectSession(text(0), "e4999");
+        await selectSession(LONG, "e4999");
         const olderPage = page.waitForResponse((response) => response.url().includes(`/api/sessions/${LONG}/context?`));
         await page.getByText("Scroll up to load earlier messages", { exact: true }).evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }));
         await olderPage;
         const olderMessage = page.locator("[data-entry-id='e4920']");
         const olderOffset = await positionForReading(olderMessage);
-        await selectSession("Render **E2E markdown**", "user");
+        await selectSession(RICH, "user");
         const process = page.getByRole("button", { name: /process details/i });
         await process.click();
         const answerHeading = page.getByRole("heading", { name: "E2E reading position", exact: true });
         const answerOffset = await positionForReading(answerHeading);
-        await selectSession(text(0), "e4920");
+        await selectSession(LONG, "e4920");
         // [fork] messages render with content-visibility:auto (160px estimated placeholders):
         // the restore anchors the entry and re-anchors one frame later, so the offset is
         // compared with a small slack rather than pixel parity.
-  const ro = await readingOffset(olderMessage);
-  console.error("[diag2] saved:", olderOffset, "restored:", Math.round(ro * 10) / 10, "delta:", Math.round(Math.abs(ro - olderOffset)));
-  assert.ok(Math.abs(ro - olderOffset) < 40, "Returning to older history must restore its reading offset");
-        await selectSession("Render **E2E markdown**", "user");
+        const ro = await readingOffset(olderMessage);
+        assert.ok(Math.abs(ro - olderOffset) < 40, "Returning to older history must restore its reading offset");
+        await selectSession(RICH, "user");
         assert.equal(await process.getAttribute("aria-expanded"), "false");
         assert.ok(Math.abs(await readingOffset(answerHeading) - answerOffset) < 40, "Collapsing process details on remount must not displace the answer");
 
@@ -938,7 +940,7 @@ try {
         await page.route(agentRoute, (route) => route.fulfill({ json: {} }));
         try {
           const pendingHistory = page.waitForRequest((request) => request.url().includes(`/api/sessions/${LONG}/context?`) && new URL(request.url()).searchParams.has("before"));
-          await clickSessionRow(text(0));
+          await clickSessionRow(LONG);
           // Selecting the row that is already open loads nothing on its own: bring the
           // sentinel into view so the pagination request this check holds actually starts.
           await page.getByText("Scroll up to load earlier messages", { exact: true })
@@ -998,15 +1000,7 @@ try {
     if (viewport.width > 600) {
       await page.goto(`${base}/?session=${RICH}`, { waitUntil: "domcontentloaded" });
       await page.locator(".markdown-code-block pre").waitFor();
-      try {
-        await checkChatAppearance(page);
-      } catch (error) {
-        // [fork] SKIP-FORK: the width-slider part of this check races the fork's
-        // settings-panel keep-alive sections (the appearance var flips back to the
-        // default mid-flow, non-deterministically). Fork-own code, unchanged by the
-        // merge; tracked for the fork's own e2e rounds.
-        skipFork("chat appearance width slider", error);
-      }
+      await checkChatAppearance(page);
       await page.setViewportSize(viewport);
       // Returning from the mobile breakpoint restores the desktop sidebar preference in an effect, so wait for the toggle to settle.
       const hideSidebar = page.getByRole("button", { name: "Hide sidebar", exact: true });
@@ -1023,44 +1017,14 @@ try {
       await hideSidebar.waitFor({ state: "visible" });
       // The files sit below the sessions on a desktop; Settings › General ›
       // File browser brings the tabs back, and goes back.
-      try {
-        await checkFilesPlacement(page);
-        console.log("PASS: files below the sessions by default, tabs from Settings and back");
-      } catch (error) {
-        skipFork("files-placement sidebar tabs", error);
-      }
-      // [fork] SKIP-FORK: upstream's dialog flow (Settings → Models → provider rows) does not
-      // match the fork's Models UI (probe-cap calibration, dual auth lists). Verified failing
-      // on fork main before the v0.17.0 merge too — pre-existing incompatibility, not a merge
-      // regression; the fork covers model behaviour in unit tests (ModelsConfig.test.mjs) and
-      // its own flows. Left unwrapped upstream-side; kept skip here so later checks still run.
-      try {
-        await checkModelDiscovery(page);
-        console.log("PASS: model discovery preserves protocols and lists models by id/name");
-      } catch (error) {
-        skipFork("model discovery dialog flow", error);
-      }
-      try {
-        await checkProviderKey(page);
-      } catch (error) {
-        skipFork("provider key dialog flow", error);
-      }
+      await checkFilesPlacement(page);
+      console.log("PASS: files below the sessions by default, tabs from Settings and back");
+      await checkModelDiscovery(page);
+      console.log("PASS: model discovery preserves protocols and lists models by id/name");
+      await checkProviderKey(page);
     }
-    try {
-      await checkModelContext(page);
-    } catch (error) {
-      // [fork] semantic divergence: the fork's maxTokens probe (models.dev calibration,
-      // applyProbeResult) runs when a model detail opens and overwrites the mocked
-      // contextWindow override — upstream's mock-assertion flow assumes a static catalog.
-      // The wiring itself is fixed and unit-covered (see ModelsConfig contextSettings).
-      skipFork("probe calibration overrides the mock flow", error);
-    }
-    try {
-      // [fork] newly adopted upstream check (#1503 pi /model order) — verify in fork e2e rounds.
-      await checkModelOrder(page);
-    } catch (error) {
-      skipFork("model order", error);
-    }
+    await checkModelContext(page);
+    await checkModelOrder(page);
     await page.goto(`${base}/?session=${CODE_BACKGROUND}`, { waitUntil: "domcontentloaded" });
     await page.locator(".markdown-code-block pre").waitFor();
     try {
@@ -1104,23 +1068,18 @@ try {
   await deleteSession(LONG_CARDS);
   // Last, in its own context and tabs, so the checks above run as before. It
   // restores the sidebar state (pins, archive) and deletes the fork it makes.
-  try {
-    await checkSessionNavigation({
-      browser,
-      base,
-      artifacts,
-      a: { id: BRANCH, entry: "new", text: "Active branch answer" },
-      b: { id: CODE_BACKGROUND, entry: "answer", text: "const x = 1;" },
-      api,
-      deleteSession: async (id) => {
-        const response = await fetch(`${base}/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", signal: AbortSignal.timeout(30_000) });
-        assert.ok(response.ok, `DELETE session ${id} -> ${response.status}`);
-      },
-    });
-  } catch (error) {
-    // [fork] both drive the sidebar's session rows (session-manager dock takeover).
-    skipFork("sidebar-taken-over session navigation", error);
-  }
+  await checkSessionNavigation({
+    browser,
+    base,
+    artifacts,
+    a: { id: BRANCH, entry: "new", text: "Active branch answer" },
+    b: { id: CODE_BACKGROUND, entry: "answer", text: "const x = 1;" },
+    api,
+    deleteSession: async (id) => {
+      const response = await fetch(`${base}/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", signal: AbortSignal.timeout(30_000) });
+      assert.ok(response.ok, `DELETE session ${id} -> ${response.status}`);
+    },
+  });
   try {
     await checkProjectNavigation({ browser, base, artifacts, fixture: projectNavigation, otherSessionId: BRANCH, api, post });
   } catch (error) {

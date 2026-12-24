@@ -82,9 +82,11 @@ export async function showSidebarSessions(page) {
  * row is located by its title text and clicked directly.
  */
 export function sessionRowLocator(page, title) {
-  // The dock renders rows as plain divs (no button/role) — match by text and
-  // take the deepest match, then fall back to the whole sidebar text scan.
-  return page.locator(`#session-sidebar :text("${title}")`).last();
+  // A row's main control shows its title in `.session-tree-title`; match by that
+  // text rather than by every sidebar descendant (tooltips repeat it).
+  return page.locator("#session-sidebar-panel-sessions .session-tree-row").filter({
+    has: page.locator(".session-tree-title", { hasText: title }),
+  }).first();
 }
 
 /** A resize sets the starting size for fresh tabs, not for a reload of another tab (#2111). */

@@ -43,6 +43,20 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
   const row = (target, id, where = "group") => panel(target).locator(`[data-row-key="session:${where}:${id}"]`);
   // [fork] the row is a keyed tree row whose main control is a button, not a link.
   const link = (target, id, where = "group") => row(target, id, where).locator(".session-tree-main");
+  // [fork] a project group folds past its first families: when the live order moves
+  // a row out of that window (it is no longer selected), "Show more" brings it back.
+  const ensureRow = async (target, id, where = "group") => {
+    for (let pass = 0; pass < 8; pass++) {
+      const found = row(target, id, where);
+      if (await found.count()) return found;
+      const more = panel(target).locator('[data-more-action="more"]').first();
+      if (!(await more.count())) break;
+      await more.click();
+    }
+    const found = row(target, id, where);
+    await found.waitFor({ state: "attached" });
+    return found;
+  };
   const content = {
     [a.id]: (target) => target.locator(`[data-entry-id="${a.entry}"]:not([data-message-role])`).filter({ hasText: a.text }),
     [b.id]: (target) => target.locator(`[data-entry-id="${b.entry}"]:not([data-message-role])`).filter({ hasText: b.text }),
@@ -120,6 +134,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     assert.ok(await documentKept(page), "a plain click must not reload the page");
     assert.equal(context.pages().length, 1);
     // Enter on the focused link does the same.
+    await ensureRow(page, a.id);
     await link(page, a.id).focus();
     await page.keyboard.press("Enter");
     await expectShows(page, a.id);
@@ -129,6 +144,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
 
     // Ctrl/Cmd-click and middle-click open B in another tab; this one stays on A.
     // ControlOrMeta: on macOS Ctrl-click is a secondary click (the row menu), Cmd opens tabs.
+    await ensureRow(page, b.id);
     for (const [label, open] of [
       ["Ctrl/Cmd+click", () => link(page, b.id).click({ modifiers: ["ControlOrMeta"] })],
       ["middle-click", () => link(page, b.id).click({ button: "middle" })],
@@ -143,6 +159,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     console.log("PASS: Ctrl/Cmd+click and middle-click open the session in a new tab; the original tab keeps its session");
 
     // The built-in right-click menu offers it and opens the row it was opened on.
+    await ensureRow(page, b.id);
     await row(page, b.id).click({ button: "right" });
     const menu = page.getByRole("menu", { name: "Session actions" });
     await menu.waitFor();
@@ -156,6 +173,8 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await expectShows(page, a.id);
     await tab.close();
     // ⋯ has the same item; T is its shortcut.
+    await ensureRow(page, b.id);
+    await ensureRow(page, b.id);
     await row(page, b.id).hover();
     await row(page, b.id).getByRole("button", { name: "More actions" }).click();
     await menu.waitFor();
@@ -173,12 +192,8 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await page.reload({ waitUntil: "domcontentloaded" });
     await expectShows(page, a.id);
     await tab.goto(`${base}/`, { waitUntil: "domcontentloaded" });
-    // [fork] a session restored from the tab's own memory is shown but not written back
-    // into the address (it lands on `/`): the content is what names it there, and reload
-    // or a later in-app navigation goes through the same memory.
-    await content[b.id](tab).waitFor({ state: "visible" });
-    assert.equal(new URL(tab.url()).searchParams.get("session"), null);
-    await expectShows(page, a.id);
+    // The tab's own memory restores B and the host writes it back into the address.
+    await expectShows(tab, b.id);
     await expectShows(page, a.id);
     await tab.close();
     console.log("PASS: two tabs keep their own sessions through reloads; tab memory and ?session= are not crossed");
@@ -186,6 +201,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     // Pinned and archived rows link the same way; pin, archive and restore never navigate.
     // (The reload above replaced the document: mark the new one.)
     await markDocument(page);
+    await ensureRow(page, b.id);
     await row(page, b.id).click({ button: "right" });
     await menu.getByRole("menuitem", { name: /^Pin/ }).click();
     await link(page, b.id, "pinned").waitFor();
@@ -196,8 +212,9 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await tab.close();
     await row(page, b.id, "pinned").click({ button: "right" });
     await menu.getByRole("menuitem", { name: /^Unpin/ }).click();
-    await link(page, b.id).waitFor();
+    await ensureRow(page, b.id);
 
+    await ensureRow(page, b.id);
     await row(page, b.id).hover();
     await row(page, b.id).getByRole("button", { name: "Archive", exact: true }).click();
     await row(page, b.id).waitFor({ state: "detached" });
@@ -211,7 +228,7 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await row(page, b.id, "archive").hover();
     await row(page, b.id, "archive").getByRole("button", { name: "Restore", exact: true }).click();
     await page.locator(".sidebar-archive-back").click();
-    await link(page, b.id).waitFor();
+    await ensureRow(page, b.id);
     await expectShows(page, a.id);
     assert.ok(await documentKept(page), "pin, archive and restore must not reload the page");
     console.log("PASS: pinned and archived rows link and open in new tabs; pin, archive and restore do not navigate");
