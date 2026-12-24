@@ -15,7 +15,7 @@
  * localStorage + 事件保证两份收敛）+ window 事件广播（事件驱动零轮询）。
  */
 import { useState, useEffect, useSyncExternalStore } from "react";
-import { openFile, openFolder, getFeatures, apiUrl, t } from "./host-shim";
+import { openFile, openFolder, getFeatures, apiUrl, t, extSvc } from "./host-shim";
 import { ct } from "./comp-i18n";
 import { lastSeg } from "./lib";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
@@ -25,13 +25,91 @@ import {
   DockBody, closePanel, present, useGate, useGateSidebar,
   sidebarZoneOf, seedBlockCollapsedDefault, seedDockDefault, declareDockZones,
   declareDockWindowOpener, dockIconEl,
-  SIDEBAR_COLLAPSE_PREFIX, clearDockPref,
+  SIDEBAR_COLLAPSE_PREFIX, SIDEBAR_DISMISS_PREFIX, clearDockPref,
   useDockHeaderStateOf, requestDockCommand,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
 import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
 import { isDirectoryPickerTarget } from "@aiti-ai/ext-shared/directory-picker-dom";
 import type { DockZone, DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
+
+/* ── Tilde paths (`~/x`) ─────────────────────────────────────────────────────
+ * Chat links and a few host callers can hand a folder to the dock as a home-relative
+ * shape (`~/workspace/...`). The file API expands it server-side, but git endpoints
+ * (`/api/git/*` and aiti-git-ops) require an absolute cwd: the tree lists while git
+ * says "This directory is not a Git repository" and every git action degrades.
+ * Resolve the leading `~` before a path enters keys / the manifest / the faces. */
+export function isTildeFolderPath(path: string): boolean {
+  const p = String(path ?? "").trim();
+  return p === "~" || p.startsWith("~/") || p.startsWith("~\\");
+}
+/** Expand a leading `~` against the host home directory; non-tilde paths stay verbatim. */
+export function expandFolderPath(path: string, home?: string | null): string {
+  const raw = String(path ?? "");
+  if (!home || !isTildeFolderPath(raw)) return raw;
+  const p = raw.trim();
+  const base = String(home).replace(/[\\/]+$/, "");
+  if (p === "~") return base;
+  const rest = p.slice(2).replace(/\\/g, "/");
+  return rest ? `${base}/${rest}` : base;
+}
+let knownHomeDir: string | null = null;
+function cachedHomeDir(): string | null {
+  if (knownHomeDir) return knownHomeDir;
+  try {
+    const svc = extSvc<{ get?: () => string | null }>("pi-web.home");
+    const h = svc?.get?.();
+    if (typeof h === "string" && h.trim()) { knownHomeDir = h.trim(); return knownHomeDir; }
+  } catch { /* old host / service not ready */ }
+  return null;
+}
+let homeDirPromise: Promise<string | null> | null = null;
+function resolveHomeDir(): Promise<string | null> {
+  const hit = cachedHomeDir();
+  if (hit) return Promise.resolve(hit);
+  if (homeDirPromise) return homeDirPromise;
+  let pending: Promise<string | null>;
+  try {
+    const svc = extSvc<{ ensure?: () => Promise<string | null> }>("pi-web.home");
+    pending = typeof svc?.ensure === "function"
+      ? Promise.resolve(svc.ensure())
+      : fetch(apiUrl("/api/home")).then((r) => r.json()).then((d: any) => (typeof d?.home === "string" ? d.home : null));
+  } catch {
+    pending = Promise.resolve(null);
+  }
+  homeDirPromise = pending.catch(() => null).then((h) => {
+    homeDirPromise = null;
+    const val = typeof h === "string" && h.trim() ? h.trim() : null;
+    if (val) knownHomeDir = val;
+    return val;
+  });
+  return homeDirPromise;
+}
+/** Tilde expansion using the cached home (sync); unchanged while home is unknown. */
+function canonicalFolderPath(path: string): string {
+  const raw = String(path ?? "");
+  return isTildeFolderPath(raw) ? expandFolderPath(raw, cachedHomeDir()) : raw;
+}
+/** Resolve a folder path to its absolute form (for consumers reading props directly). */
+export function ensureAbsoluteFolderPath(path: string): Promise<string> {
+  const raw = String(path ?? "").trim();
+  if (!raw || !isTildeFolderPath(raw)) return Promise.resolve(raw);
+  const home = cachedHomeDir();
+  if (home) return Promise.resolve(expandFolderPath(raw, home));
+  return resolveHomeDir().then((dir) => expandFolderPath(raw, dir));
+}
+/** Run with the canonical absolute path: a `~` path waits for the host home once,
+ *  absolute paths stay synchronous. Empty paths are a no-op. */
+function withAbsoluteFolderPath(path: string, fn: (p: string) => void): void {
+  const raw = String(path ?? "").trim();
+  if (!raw) return;
+  if (!isTildeFolderPath(raw)) { fn(raw); return; }
+  const home = cachedHomeDir();
+  if (home) { fn(expandFolderPath(raw, home)); return; }
+  void resolveHomeDir().then((dir) => {
+    try { fn(expandFolderPath(raw, dir)); } catch { /* ignore */ }
+  });
+}
 
 /* ── multi-instance manifest (v2 entries carry pin flag; legacy string[] read-compat) ──
  * Key is scoped per deployment sub-path (basePath): localStorage is origin-shared,
@@ -108,10 +186,11 @@ function normalizeEntries(raw: unknown): FolderEntry[] {
   const byKey = new Map<string, FolderEntry>();
   for (const x of raw) {
     let e: FolderEntry | null = null;
-    if (typeof x === "string") e = { p: x };
+    if (typeof x === "string") e = { p: canonicalFolderPath(x) };
     else if (x && typeof x === "object" && typeof (x as Record<string, unknown>).p === "string") {
       const src = x as FolderEntry;
-      e = src.pin ? { p: src.p, pin: 1 } : { p: src.p };
+      const p = canonicalFolderPath(src.p);
+      e = src.pin ? { p, pin: 1 } : { p };
     }
     if (!e) continue;
     const key = folderPathKey(e.p);
@@ -150,7 +229,7 @@ export function readFolderPins(): Set<string> {
  *  not, so only win-shaped paths get folded. Same policy as session-manager's
  *  workspace key normalization. Trailing separators drop on both platforms. */
 function folderPathKey(path: string): string {
-  const p = (path || "").trim().replace(/[\\/]+$/, "");
+  const p = canonicalFolderPath(path).trim().replace(/[\\/]+$/, "");
   if (/^[a-zA-Z]:[\\/]/.test(p) || p.includes("\\")) return p.replace(/\\/g, "/").toLowerCase();
   return p;
 }
@@ -181,11 +260,12 @@ function readRoots(): Record<string, string> {
 }
 /** Recorded browsing root of a dock instance (null = still at its manifest path). */
 export function readItemRoot(itemKey: string): string | null {
-  return readRoots()[itemKey] ?? null;
+  const root = readRoots()[itemKey] ?? null;
+  return root ? canonicalFolderPath(root) : null;
 }
 /** Browsing-root record value: null when it is just the instance path (no entry kept). */
 function rootRecordValue(path: string, root: string): string | null {
-  const norm = (root || "").trim().replace(/[\\/]+$/, "");
+  const norm = canonicalFolderPath(root || "").trim().replace(/[\\/]+$/, "");
   if (!norm) return null;
   return folderPathKey(norm) === folderPathKey(path) ? null : norm;
 }
@@ -203,7 +283,7 @@ export function forgetItemRoot(path: string): void { writeItemRoot(folderItemKey
  *  manifest entry) — those keep their in-place switch semantics. Faces re-register so the
  *  titles follow; the panel keeps its key, so an open tab / float / block stays where it is. */
 export function recordDockRoot(path: string, root: string): void {
-  const p = (path || "").trim();
+  const p = canonicalFolderPath(path).trim();
   if (!p) return;
   if (!readFolderEntries().some((e) => folderPathKey(e.p) === folderPathKey(p))) return;
   const itemKey = folderItemKey(p);
@@ -235,41 +315,42 @@ function openFolderWindow(p: string, cwd?: string): void {
  *  文件夹默认折叠 = 政策延续（用户手动展开/折叠后永不覆盖）。
  *  同时声明「新窗口打开」能力（B 图标；据 2026-09-15 拍板仅文件/文件夹支持）。 */
 export function declareFolderInstance(path: string): void {
-  const key = folderItemKey(path);
+  const p = canonicalFolderPath(path);
+  const key = folderItemKey(p);
   const zones: DockZone[] = [sidebarZoneOf(key), "right-panel"];
   seedBlockCollapsedDefault(key, true);
   seedDockDefault(key, sidebarZoneOf(key)); // 首次 open 直达左栏区块位（用户偏好优先）
   declareDockZones(key, zones, sidebarZoneOf(key));
-  declareDockWindowOpener(key, () => openFolderWindow(path));
+  declareDockWindowOpener(key, () => openFolderWindow(p));
 }
 
 /** 添加实例（同路径去重）+ 未钉 FIFO 配额（>3 挤最旧未钉：移出清单 + 关其面板）。 */
 export function addFolderInstance(path: string): void {
-  const p = (path || "").trim();
-  if (!p) return;
-  declareFolderInstance(p);
-  const key = folderPathKey(p);
-  const entries = readFolderEntries();
-  if (entries.some((e) => folderPathKey(e.p) === key)) return;
-  let next: FolderEntry[] = [...entries, { p }];
-  const unpinned = next.filter((e) => !e.pin);
-  const victims = unpinned.slice(0, Math.max(0, unpinned.length - maxUnpinnedFolders()));
-  if (victims.length > 0) {
-    const victimSet = new Set(victims.map((e) => e.p));
-    next = next.filter((e) => !victimSet.has(e.p));
-    for (const v of victims) {
-      try { present(folderItemKey(v.p), "close"); } catch { /* ignore */ }
-      declareDockWindowOpener(folderItemKey(v.p), null); // FIFO 挤出同步注销新窗口能力
+  withAbsoluteFolderPath(path, (p) => {
+    declareFolderInstance(p);
+    const key = folderPathKey(p);
+    const entries = readFolderEntries();
+    if (entries.some((e) => folderPathKey(e.p) === key)) return;
+    let next: FolderEntry[] = [...entries, { p }];
+    const unpinned = next.filter((e) => !e.pin);
+    const victims = unpinned.slice(0, Math.max(0, unpinned.length - maxUnpinnedFolders()));
+    if (victims.length > 0) {
+      const victimSet = new Set(victims.map((e) => e.p));
+      next = next.filter((e) => !victimSet.has(e.p));
+      for (const v of victims) {
+        try { present(folderItemKey(v.p), "close"); } catch { /* ignore */ }
+        declareDockWindowOpener(folderItemKey(v.p), null); // FIFO eviction also drops the "open in new window" entry
+      }
     }
-  }
-  writeFolderEntries(next);
+    writeFolderEntries(next);
+  });
 }
 
 /** 钉住切换（钉住 = 豁免 FIFO 自动关闭配额；跨刷新持久）。
  *  清单缺席（旧式 folder tab / 「打开上级目录」开的临时 tab 等非 dock 实例）→ 追加钉住条目：
  *  钉住语义 = 「保留为区块」，不能静默 no-op（否则 tab 菜单「钉住」看似无效，2026-09-18）。 */
 export function toggleFolderPin(path: string): void {
-  const p = (path || "").trim();
+  const p = canonicalFolderPath(path).trim();
   if (!p) return;
   const key = folderPathKey(p);
   const entries = readFolderEntries();
@@ -301,11 +382,11 @@ function noteRecentOpen(path: string): void {
 }
 
 export function openFolderInstance(path: string, opts?: { auto?: boolean }): void {
-  const p = (path || "").trim();
-  if (!p) return;
-  addFolderInstance(p);
-  if (!opts?.auto) noteRecentOpen(p);
-  try { present(folderItemKey(p), "open", opts); } catch { /* ignore */ }
+  withAbsoluteFolderPath(path, (p) => {
+    addFolderInstance(p);
+    if (!opts?.auto) noteRecentOpen(p);
+    try { present(folderItemKey(p), "open", opts); } catch { /* ignore */ }
+  });
 }
 
 /** 显式落位打开（pathPicker 顶栏选择器用）：加入清单 + 直接 dock 到指定区。
@@ -313,16 +394,16 @@ export function openFolderInstance(path: string, opts?: { auto?: boolean }): voi
  *  全套齐全；与旧式宿主 openFolder 文件夹 tab（无 dock 菜单）的本质区别在此。
  *  auto = 恢复性落位（宿主 select:false 后台打开）：宿主据此不拉小屏右栏、不递增 reveal。 */
 export function openFolderDocked(path: string, zone: DockZone = "right-panel", opts?: { auto?: boolean }): void {
-  const p = (path || "").trim();
-  if (!p) return;
-  addFolderInstance(p);
-  if (!opts?.auto) noteRecentOpen(p);
-  try { present(folderItemKey(p), `dock:${zone}`, opts); } catch { /* ignore */ }
+  withAbsoluteFolderPath(path, (p) => {
+    addFolderInstance(p);
+    if (!opts?.auto) noteRecentOpen(p);
+    try { present(folderItemKey(p), `dock:${zone}`, opts); } catch { /* ignore */ }
+  });
 }
 
 /** 移除实例（⋮「关闭」= 关面板 + 移出清单——与 FIFO 自动关闭同款对外语义）。 */
 export function removeFolderInstance(path: string): void {
-  const p = (path || "").trim();
+  const p = canonicalFolderPath(path).trim();
   if (!p) return;
   const key = folderPathKey(p);
   writeFolderEntries(readFolderEntries().filter((e) => folderPathKey(e.p) !== key));
@@ -705,7 +786,7 @@ export function FolderDockRightFace(props: FolderFaceProps) {
  *  与 present 状态机/折叠/排序 key 精确一致；传带前缀 id 会双前缀断链（dock tab 链断裂）。
  *  registerExtUiItems 幂等覆盖不删旧项 → 收缩时对差量集合显式 disposeItems + 关面板
  *  （被挤出/移除实例若停在浮窗/右栏，宿主 tab/浮窗即时消隐）。 */
-let prevFacePaths: string[] | null = null;
+let prevFacePaths: { path: string; raw: string }[] | null = null;
 /** 常驻自动入栈由编排器驱动（stackApi 上线后 present，免「present 早于 float 状态机安装
  *  落进降级 store」竞态）；本模块只负责声明落位/默认折叠 + 三面注册。 */
 
@@ -777,12 +858,76 @@ function faceItemsOf(p: string) {
   return hit && hit.root === recorded ? hit : buildFaceItems(p, recorded);
 }
 
+function hasStoredTildeEntries(): boolean {
+  try {
+    const raw = JSON.parse(localStorage.getItem(INSTANCES_KEY) ?? "[]");
+    if (!Array.isArray(raw)) return false;
+    return raw.some((x: any) => typeof x === "string"
+      ? isTildeFolderPath(x)
+      : x && typeof x.p === "string" && isTildeFolderPath(x.p));
+  } catch { return false; }
+}
+function moveStorageValue(from: string, to: string): void {
+  if (from === to) return;
+  try {
+    const val = localStorage.getItem(from);
+    if (val === null) return;
+    if (localStorage.getItem(to) === null) localStorage.setItem(to, val);
+    localStorage.removeItem(from);
+  } catch { /* ignore */ }
+}
+/** Carry the per-instance persisted preferences (dock position, collapse, browsing root)
+ *  from the old tilde key to the canonical absolute key. */
+function legacyFolderPathKey(path: string): string {
+  const p = String(path ?? "").trim().replace(/[\\/]+$/, "");
+  if (/^[a-zA-Z]:[\\/]/.test(p) || p.includes("\\")) return p.replace(/\\/g, "/").toLowerCase();
+  return p;
+}
+function migrateStoredFolderIdentity(oldPath: string, newPath: string): void {
+  const oldKey = `aiti-folder:folder:${legacyFolderPathKey(oldPath)}`;
+  const newKey = folderItemKey(newPath);
+  if (oldKey === newKey) return;
+  moveStorageValue(SIDEBAR_COLLAPSE_PREFIX + oldKey, SIDEBAR_COLLAPSE_PREFIX + newKey);
+  moveStorageValue(SIDEBAR_DISMISS_PREFIX + oldKey, SIDEBAR_DISMISS_PREFIX + newKey);
+  moveStorageValue(`pi-web:ext-float:dockpref:v1:${oldKey}`, `pi-web:ext-float:dockpref:v1:${newKey}`);
+  try {
+    const map = readRoots();
+    if (oldKey in map) {
+      const next = { ...map };
+      const val = next[oldKey];
+      delete next[oldKey];
+      if (!(newKey in next) && val) next[newKey] = val;
+      localStorage.setItem(ROOTS_KEY, JSON.stringify(next));
+    }
+  } catch { /* ignore */ }
+}
+let tildeMigration: Promise<void> | null = null;
+/** Persisted manifests written by an older build (or a `~/` open before home was known)
+ *  heal once the home directory arrives: rewrite canonical absolute paths, carry the
+ *  instance's saved preferences, and re-register the faces under their real keys. */
+function migrateStoredTildePaths(): void {
+  if (tildeMigration) return;
+  tildeMigration = resolveHomeDir().then((home) => {
+    if (!home || !hasStoredTildeEntries()) return;
+    let raw: unknown[] = [];
+    try { raw = JSON.parse(localStorage.getItem(INSTANCES_KEY) ?? "[]") as unknown[]; } catch { return; }
+    if (!Array.isArray(raw)) return;
+    for (const x of raw) {
+      const oldPath = typeof x === "string" ? x : (x && typeof (x as FolderEntry).p === "string" ? (x as FolderEntry).p : "");
+      if (oldPath && isTildeFolderPath(oldPath)) migrateStoredFolderIdentity(oldPath, expandFolderPath(oldPath, home));
+    }
+    writeFolderEntries(readFolderEntries());
+    if (folderExtCtx) { try { syncFolderDockFaces(folderExtCtx); } catch { /* ignore */ } }
+  }).catch(() => { /* keep the unexpanded path */ }).finally(() => { tildeMigration = null; });
+}
+
 export function syncFolderDockFaces(ctx: Record<string, unknown>): void {
   folderExtCtx = ctx; // face 渲染时读宿主 pi-web.ui 服务用（resolveHostFace）
   const register = ctx.registerItems as ((slot: string, items: FolderFaceItem[]) => void) | undefined;
   const dispose = ctx.disposeItems as ((slot: string, ids: string[]) => void) | undefined;
   migrateFolderCollapseKeys();
   const paths = readFolderInstances();
+  if (paths.some(isTildeFolderPath)) migrateStoredTildePaths();
   const stackItems: FolderFaceItem[] = [];
   const floatItems: FolderFaceItem[] = [];
   const rightItems: FolderFaceItem[] = [];
@@ -794,17 +939,19 @@ export function syncFolderDockFaces(ctx: Record<string, unknown>): void {
     rightItems.push(right);
   }
   if (prevFacePaths) {
-    for (const p of prevFacePaths) {
-      if (paths.includes(p)) continue;
-      faceItemsCache.delete(p); // 移除路径：渲染闭包缓存一并回收（重新加入时重建）
-      forgetItemRoot(p); // recycle the recorded browsing root (a re-add starts at the manifest path)
-      const raw = folderRawId(p);
-      try { dispose?.("sidebarExplorerDock", [raw]); dispose?.("dialogs", [raw]); dispose?.("rightFileDock", [raw]); } catch { /* ignore */ }
-      try { present(folderItemKey(p), "close"); } catch { /* ignore */ }
+    for (const old of prevFacePaths) {
+      if (paths.includes(old.path)) continue;
+      faceItemsCache.delete(old.path); // Removed path: recycle the render closure cache (rebuilt on re-add)
+      forgetItemRoot(old.path); // recycle the recorded browsing root (a re-add starts at the manifest path)
+      // Use the raw id captured at registration: a path migrated from `~/x` to its
+      // absolute form would otherwise canonicalize to the NEW id and leave the old
+      // tilde face registered (and close the new panel instead of the old one).
+      try { dispose?.("sidebarExplorerDock", [old.raw]); dispose?.("dialogs", [old.raw]); dispose?.("rightFileDock", [old.raw]); } catch { /* ignore */ }
+      try { present(`aiti-folder:${old.raw}`, "close"); } catch { /* ignore */ }
     }
   }
   try { register?.("sidebarExplorerDock", stackItems); } catch { /* ignore */ }
   try { register?.("dialogs", floatItems); } catch { /* ignore */ }
   try { register?.("rightFileDock", rightItems); } catch { /* ignore */ }
-  prevFacePaths = paths;
+  prevFacePaths = paths.map((path) => ({ path, raw: folderRawId(path) }));
 }

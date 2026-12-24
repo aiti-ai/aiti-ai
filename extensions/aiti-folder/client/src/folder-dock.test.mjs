@@ -364,3 +364,66 @@ test("目录切换记录：浏览根持久化、标题跟随、回到实例路�
   mod.removeFolderInstance("/a");
   assert.equal(mod.readItemRoot("aiti-folder:folder:/a"), null, "移除实例回收浏览根记录");
 });
+
+test("tilde 路径展开：openFolderDocked 先取 home 再落位（git 端点需绝对 cwd）", async (t) => {
+  const { mod, dom } = await loadFolderDock(t);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    json: async () => (String(url).endsWith("/api/home") ? { home: "/home/me" } : {}),
+  });
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  writeEntries([]);
+  const seen = [];
+  dom.window.addEventListener("piwe-float-present-change", (e) => seen.push(e.detail));
+
+  mod.openFolderDocked("~/workspace/wt", "right-panel");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.deepEqual(readEntries(), [{ p: "/home/me/workspace/wt" }], "manifest 存展开后的绝对路径");
+  assert.deepEqual(seen, [
+    { key: "aiti-folder:folder:/home/me/workspace/wt", state: "docked:right-panel" },
+  ], "dock 事件使用绝对 itemKey");
+
+  // Pure expansion shapes (Windows home trailing separator, \\ form, non-tilde untouched).
+  assert.equal(mod.expandFolderPath("~", "/home/me"), "/home/me");
+  assert.equal(mod.expandFolderPath("~/a/b", "/home/me/"), "/home/me/a/b");
+  assert.equal(mod.expandFolderPath("~\\a\\b", "C:\\Users\\me"), "C:\\Users\\me/a/b");
+  assert.equal(mod.expandFolderPath("/abs/path", "/home/me"), "/abs/path");
+});
+
+test("存量 tilde manifest 自愈：home 到达后改写清单并按绝对 key 重注册 faces", async (t) => {
+  const { mod, dom } = await loadFolderDock(t);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    json: async () => (String(url).endsWith("/api/home") ? { home: "/home/me" } : {}),
+  });
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  writeEntries([{ p: "~/proj", pin: 1 }]);
+  globalThis.localStorage.setItem("pi-web:ext-float:dockpref:v1:aiti-folder:folder:~/proj", "right-panel");
+  globalThis.localStorage.setItem("pi:sidebar-dock:collapsed:aiti-folder:folder:~/proj", "0");
+  const batches = [];
+  const disposed = [];
+  const ctx = {
+    registerItems: (slot, items) => batches.push([slot, items]),
+    disposeItems: (slot, ids) => disposed.push([slot, ids]),
+  };
+  mod.syncFolderDockFaces(ctx);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.deepEqual(readEntries(), [{ p: "/home/me/proj", pin: 1 }], "清单改写为绝对路径且保留钉标");
+  const latest = itemsOf(batches, "sidebarExplorerDock");
+  assert.ok(latest.has("folder:/home/me/proj"), "faces 重新注册为绝对 key");
+  assert.ok(disposed.some(([slot, ids]) => slot === "sidebarExplorerDock" && ids.includes("folder:~/proj")),
+    "旧 tilde face 被 dispose");
+  assert.equal(mod.folderItemKey("~/proj"), "aiti-folder:folder:/home/me/proj", "cached home 后 itemKey 归一到绝对路径");
+  assert.equal(globalThis.localStorage.getItem("pi-web:ext-float:dockpref:v1:aiti-folder:folder:/home/me/proj"), "right-panel",
+    "旧 tilde 实例的停靠偏好迁移到绝对 key");
+  assert.equal(globalThis.localStorage.getItem("pi:sidebar-dock:collapsed:aiti-folder:folder:/home/me/proj"), "0",
+    "旧 tilde 实例的折叠偏好迁移到绝对 key");
+  assert.equal(globalThis.localStorage.getItem("pi-web:ext-float:dockpref:v1:aiti-folder:folder:~/proj"), null,
+    "旧 tilde 偏好键已移除");
+});

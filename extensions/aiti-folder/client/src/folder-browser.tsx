@@ -25,7 +25,7 @@ import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 // the installed ext-shared dist types the icon component's return as unknown; JSX is the real contract
 const FileTypeIconEl = FileTypeIcon as (p: { name: string; size?: number }) => any;
 import { FolderSwitcher } from "./folder-switcher";
-import { isFolderPinned, toggleFolderPin, folderItemKey, readItemRoot, recordDockRoot, removeFolderInstance, isShowIgnored, useShowIgnored, toggleShowIgnored } from "./folder-dock";
+import { isFolderPinned, toggleFolderPin, folderItemKey, readItemRoot, recordDockRoot, removeFolderInstance, isShowIgnored, useShowIgnored, toggleShowIgnored, isTildeFolderPath, ensureAbsoluteFolderPath } from "./folder-dock";
 import { DirectoryPicker } from "./directory-picker";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
@@ -1691,6 +1691,17 @@ export function FolderBrowser(props: any) {
   const cachedRootsRef = peekEntries(startRoot, startShowIgnored);
   const cachedListRef = peekList(startRoot, startShowIgnored);
   const [root, setRoot] = useState(startRoot);
+  // Heal a home-relative root (`~/x` from a chat link or an older stored face): the file
+  // API expands `~` server-side, but git endpoints require an absolute cwd.
+  useEffect(() => {
+    if (!isTildeFolderPath(root)) return;
+    let alive = true;
+    const target = root;
+    void ensureAbsoluteFolderPath(target).then((abs) => {
+      if (alive && abs !== target) setRoot((prev) => (prev === target ? abs : prev));
+    });
+    return () => { alive = false; };
+  }, [root]);
   // Controlled by the dock faces; a plain folder tab follows the same per-root stored switch.
   const storedShowIgnored = useShowIgnored(root);
   const showIgnored = showIgnoredControlled ? props.showIgnored === true : storedShowIgnored;
