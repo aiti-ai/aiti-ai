@@ -45,7 +45,7 @@ test("the desktop preview and phone panel share ChatMinimapTurnsList and its sty
   assert.match(minimap, /export const ChatMinimapTurnsList = memo/);
   // The fork's desktop rail is its own hover preview (refs, not the shared list): the
   // shared list serves the phone panel, and the rail keeps the same data-* hooks.
-  assert.match(minimap, /previewItemRefs\.current\.get\(nearestNodeIndex\)/);
+  assert.match(minimap, /previewItemRefs\.current\.get\(nodeIndex\)/);
   assert.match(panel, /<ChatMinimapTurnsList[\s\S]*?activeIndex=\{activeIndex\}/);
   assert.match(minimap, /data-minimap-preview-index=/);
   assert.match(minimap, /data-minimap-preview-earlier=/);

@@ -58,10 +58,11 @@ test("keeps an open Process details header in reach while reading (#2121)", () =
   // Open, the header sticks at the top of the transcript; the negative top undoes
   // the transcript's pt-4 so no strip of the steps shows above it.
   assert.match(source, /data-process-header=""/);
-  assert.match(source, /position: "sticky", top: -16, zIndex: 2, background: "var\(--bg\)"/);
-  // Folding from deep in the turn puts the header back where it was clicked.
-  assert.match(source, /foldFromTopRef\.current = headerRef\.current\.getBoundingClientRect\(\)\.top/);
-  assert.match(source, /container\.scrollTop \+= header\.getBoundingClientRect\(\)\.top - fromTop/);
+  // 合并适配（上游 #2248/#2113 收敛）：sticky 顶部改走 --spacing 变量、zIndex 3，
+  // 折回原位交给共享的 useFoldInPlace 钩子（MessageView 的卡片同样使用它）。
+  assert.match(source, /position: "sticky", top: "calc\(var\(--spacing\) \* -4\)", zIndex: 3, background: "var\(--bg\)"/);
+  assert.match(source, /const \{ ref: headerRef, holdPlace \} = useFoldInPlace<HTMLDivElement>\(expanded\);/);
+  assert.match(source, /if \(expanded\) holdPlace\(\);/);
   // A search hit inside the group lands below the stuck header, not under it.
   assert.match(source, /scrollToMessage\(element, 16 \+ \(processHeader\?\.offsetHeight \?\? 0\)\)/);
 });

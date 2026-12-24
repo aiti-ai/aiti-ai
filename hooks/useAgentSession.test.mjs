@@ -68,8 +68,8 @@ test("keeps the session event stream open through the idle grace window", () => 
   // A stopped run ends quietly: the event says so (pi 1.1's agent_settled.aborted, carried on prompt_done).
   // A stopped run ends quietly: the event says so (pi 1.1's agent_settled.aborted).
   // 合并适配：fork 在此处附加 subagentsActive 标记。
-  assert.match(agentSettledSource, /onAgentEnd\?\.\(\{ aborted: event\.aborted === true, \.\.\.\(event\.subagentsActive === true \? \{ subagentsActive: true \} : \{\}\) \}\)/);
-  assert.match(promptDoneSource, /notifyPromptStage\(runId, event\.aborted === true(, event\.subagentsActive === true)?\)/);
+  assert.match(agentSettledSource, /onAgentEnd\?\.\(agentEndInfo\(event\)\)/);
+  assert.match(promptDoneSource, /notifyPromptStage\(runId, agentEndInfo\(event\)\)/);
   assert.match(promptDoneSource, /scheduleEventStreamClose\(sid\)/);
   assert.match(sendSource, /if \(!definitivelyRejected && sentSessionId\) \{[\s\S]*?waitForPromptSettlement/);
   assert.match(sendSource, /if \(!definitivelyRejected && sentSessionId\) \{[\s\S]*?closeEvents\(/);
@@ -407,7 +407,8 @@ test("stale fresh-session completion cannot replace the active composer", () => 
     appShellSource.indexOf("  const handleAgentEnd = useCallback"),
   );
 
-  assert.match(newSessionSource, /const draftKey = `new:\$\{sessionId\}:\$\{cwd\}`/);
+  // 合并适配：draft key 统一走 newSessionDraftKeyFor（上游 #2258）。
+  assert.match(newSessionSource, /const draftKey = newSessionDraftKeyFor\(sessionId, cwd\)/);
   assert.match(newSessionSource, /activeNewSessionDraftKeyRef\.current = draftKey/);
   assert.match(createdSource, /activeNewSessionDraftKeyRef\.current !== sourceDraftKey/);
   assert.match(cwdChangeSource, /const currentFreshCwd = newSessionCwd \?\? activeCwd/);
@@ -530,9 +531,10 @@ test("uses server pagination state instead of guessing from rendered rows", () =
     source.indexOf("const loadTools = useCallback"),
   );
   assert.match(source, /const \[hasEarlierMessages, setHasEarlierMessages\] = useState\(false\)/);
-  assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
-  assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
-  assert.match(loadContextSource, /setData\(\(prev\) => \{[\s\S]*messages: \[\.\.\.d\.context\.messages, \.\.\.prev\.context\.messages\]/);
+  // 合并适配：读到的视图经 view.context / page 落地（上游 #2258 阅读历史保留）。
+  assert.match(source, /setHasEarlierMessages\(view\.context\.hasMore\)/);
+  assert.match(source, /setHistoryCursor\(view\.context\.oldestEntryId\)/);
+  assert.match(loadContextSource, /setData\(\(prev\) => \{[\s\S]*messages: \[\.\.\.page\.messages, \.\.\.prev\.context\.messages\]/);
   // 合并适配（上游 v0.21.0）：哨兵分页收敛进 lib/chat-lazy-load.ts 的 onHistorySentinel——
   // ChatWindow 只把服务器分页态（hasEarlierMessages/historyCursor）交给它，不再自算 oldestId。
   assert.match(chatWindowSource, /onHistorySentinel\(entries, \{[\s\S]*?hasEarlierMessages(?::[^,]*)?,\s*historyCursor,/);
@@ -1161,7 +1163,7 @@ test("run elapsed badge recovers its start from the last prompt after page reope
   assert.match(source, /adoptRunStartedAt\(st\.runStartedAt\)/);
   assert.match(source, /adoptRunStartedAt\(st\?\.runStartedAt\)/);
   // loadSession mirrors synchronously: a running adoption in the same flow must immediately read the just-loaded messages
-  assert.match(source, /messagesRef\.current = persistedMessages/);
+  assert.match(source, /messagesRef\.current = view\.context\.messages/);
 
   // All remote adoption points (connected / agent_start / grace reconciliation /
   // adoptRemoteRun / mount) go through adoptRunStartedAt — "the moment of opening" must

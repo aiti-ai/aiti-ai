@@ -27,7 +27,7 @@ const { getNextNodeArgs } = require("./pi-web-node-args");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { ignoreClosedOutput, wireChildProcessLifecycle } = require("./process-lifecycle");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { rotatePreviewSecrets, getRotationWarning } = require("./rotate-preview-secrets");
+const { preparePreviewSecrets } = require("./rotate-preview-secrets");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { openWhenServing } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -37,7 +37,7 @@ const { chooseServerRuntime, reExecPlan } = require("./runtime-preference");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { provisionPiPlugins } = require("./pi-plugins-provision.js");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getPackageVersion, runCommand } = require("./pi-web-commands");
+const { checkStartPort, getPackageVersion, runCommand } = require("./pi-web-commands");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { findActiveUpdateLock } = require("./pi-web-update");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -153,7 +153,12 @@ async function main() {
   }
 
   if (launchOptions.command === "start") {
-    runStart(launchOptions);
+    ignoreClosedOutput();
+    // A check that fails leaves the port to Next.js, as before it existed.
+    checkStartPort(launchOptions).catch(() => null).then((code) => {
+      if (code === null) runStart(launchOptions);
+      else exitWhenIdle(code);
+    });
   } else {
     runCommand(launchOptions).then(
       exitWhenIdle,
@@ -211,7 +216,6 @@ function repairMacPtyHelpers() {
 async function startServer({ port, hostname, openBrowser }) {
   ignoreClosedOutput();
   repairMacPtyHelpers();
-
   const pkgDir = path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");
 
@@ -303,13 +307,8 @@ async function startServer({ port, hostname, openBrowser }) {
     process.exit(1);
   }
 
-  // Replace the published preview-mode secrets with fresh random values so the
-  // previewModeId baked into the npm tarball cannot be used to skip the proxy
-  // (via the x-prerender-revalidate header). Must happen before `next start`.
-  const rotation = rotatePreviewSecrets(nextDir);
-  if (!rotation.ok) {
-    console.warn(getRotationWarning(rotation.reason));
-  }
+  // Fail closed even on loopback. Next caches these files at startup.
+  if (!preparePreviewSecrets(nextDir)) return;
 
   if (!loopbackHostnames.has(hostname)) {
     if (passwordEnabled) {

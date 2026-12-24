@@ -31,6 +31,7 @@ import {
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { sessionCommandEnvironment } from "./session-display.ts";
 import { isBlankUserMessage } from "./message-display.ts";
+import { sessionNotificationTitle } from "./session-fork-name.ts";
 
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 
@@ -452,6 +453,20 @@ function runtimeMessageText(entry: SessionMessageEntry): string {
     .map((block: { type: string; text?: string }) => block.type === "text" ? block.text ?? "" : "")
     .filter(Boolean)
     .join(" ");
+}
+
+/**
+ * A live session's title for its pushes, as its sidebar row has it once the file is listed: `name`,
+ * else the first user message with text (scanSessionFileInfo()), a skill expansion as its command.
+ */
+export function runtimeNotificationTitle(name: string | undefined, manager: Pick<SessionManager, "getEntries">): string | undefined {
+  if (name) return sessionNotificationTitle({ name });
+  for (const entry of manager.getEntries()) {
+    if (entry.type !== "message" || entry.message.role !== "user") continue;
+    const text = runtimeMessageText(entry);
+    if (text.trim()) return sessionNotificationTitle({ firstMessage: catalogFirstMessage(text) });
+  }
+  return undefined;
 }
 
 function runtimeMessageActivityMs(entry: SessionMessageEntry): number | undefined {
@@ -1466,7 +1481,7 @@ async function startReservedRpcSession(
         });
       },
       onAwaitingInput: (waitingSessionId, sessionName, requestId, message) => {
-        void notifySessionWaiting(waitingSessionId, sessionName, requestId, message).catch((error) => {
+        void notifySessionWaiting(waitingSessionId, runtimeNotificationTitle(sessionName, inner.sessionManager), requestId, message).catch((error) => {
           console.error("[pi-web] failed to send waiting push:", error instanceof Error ? error.message : error);
         });
       },

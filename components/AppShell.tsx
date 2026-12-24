@@ -184,7 +184,7 @@ import { useAudio } from "@/hooks/useAudio";
 import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-prefetch";
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
-import { parkedNewSessionDraftKey } from "@/lib/draft-store";
+import { newSessionDraftKeyFor, parkedNewSessionDraftKey } from "@/lib/draft-store";
 import { getChatOptions, setChatOptions } from "@/lib/chat-options-store";
 import { setNewSessionWorkspaceOptions } from "@/lib/new-session-workspace-store";
 import {
@@ -223,6 +223,7 @@ import {
 } from "@/lib/browser-notifications";
 import { removePushSubscription, setupPushSubscription } from "@/lib/push-client";
 import { notificationAllowed, type NotificationKind } from "@/lib/notification-preferences";
+import { sessionNotificationTitle } from "@/lib/session-fork-name";
 import { getNotificationPreferences, useNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { startPageVisibilityTracking } from "@/lib/page-debug";
 import type { DebugClientSession } from "@/lib/debug-types";
@@ -288,18 +289,19 @@ import { focusIfLost } from "@/lib/stacked-dialog";
 import { closesOnOutsidePress, createTopPanelEscapeListener, isPressOutside, type TopPanel } from "@/lib/top-panel-dismiss";
 import { claimDoneChime } from "@/lib/done-chime";
 
+import { loadPagePart } from "@/lib/page-part";
 import { errorMessage } from "@/lib/errors";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 
 // Lazy-load default-closed heavy panels (xterm, FileViewer, Settings, Debug, etc.)
 // so the initial `/` route avoids parsing and shipping their bundles until opened.
-const FileViewer = dynamic(() => import("./FileViewer.tsx").then((mod) => mod.FileViewer), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
-const SettingsPanel = dynamic(() => import("./SettingsPanel.tsx").then((mod) => mod.SettingsPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
-const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog.tsx").then((mod) => mod.ProjectTrustDialog), { ssr: false });
-const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel.tsx").then((mod) => mod.SystemPromptPanel), { ssr: false });
-const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel.tsx").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
-const DebugPanel = dynamic(() => import("./DebugPanel.tsx").then((mod) => mod.DebugPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
-const TerminalPanel = dynamic(() => import("./TerminalPanel.tsx").then((mod) => mod.TerminalPanel), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const FileViewer = dynamic(() => loadPagePart(() => import("./FileViewer.tsx").then((mod) => mod.FileViewer)), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const SettingsPanel = dynamic(() => loadPagePart(() => import("./SettingsPanel.tsx").then((mod) => mod.SettingsPanel)), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const ProjectTrustDialog = dynamic(() => loadPagePart(() => import("./ProjectTrustDialog.tsx").then((mod) => mod.ProjectTrustDialog)), { ssr: false });
+const SystemPromptPanel = dynamic(() => loadPagePart(() => import("./SystemPromptPanel.tsx").then((mod) => mod.SystemPromptPanel)), { ssr: false });
+const ToolDefinitionsPanel = dynamic(() => loadPagePart(() => import("./ToolDefinitionsPanel.tsx").then((mod) => mod.ToolDefinitionsPanel)), { ssr: false });
+const DebugPanel = dynamic(() => loadPagePart(() => import("./DebugPanel.tsx").then((mod) => mod.DebugPanel)), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
+const TerminalPanel = dynamic(() => loadPagePart(() => import("./TerminalPanel.tsx").then((mod) => mod.TerminalPanel)), { ssr: false }); // eslint-disable-line @typescript-eslint/no-unused-vars -- pinned lazy-panel contract (AppShell.lazy-panels.test.mjs)
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -1814,7 +1816,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // Terminal tabs span workspaces and keep control of the panel while active.
     if (!activeFileTabId || activeFileId || activeFileTabId.startsWith("agent:")) {
       setActiveFileTabId(next.activeTabId);
-      setRightPanelOpen(next.open);
+      // The page's first project parks nothing: a panel opened before it was known stays open.
+      if (currentKey) setRightPanelOpen(next.open);
     }
   }, [activeFileTabId, fileTabs, rememberSideTabs, rightPanelOpen]);
 
@@ -1908,8 +1911,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       setAgentTabs((tabs) => [...tabs.filter((tab) => !tab.side), ...restored.tabs]);
       const nextId = restored.activeId === `agent:${selectedSession?.id}` ? null : restored.activeId;
       if (nextId || activeFileTabId?.startsWith("agent:") || !activeFileTabId) {
+        // With no session before (the page's load, a new chat) an empty panel lost no tab.
+        const staysOpen = !previous && !activeFileTabId && rightPanelOpen;
         setActiveFileTabId(nextId ?? fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? null);
-        setRightPanelOpen(nextId ? restored.open : Boolean(fileTabs.length || terminalTabs.length) && rightPanelOpen);
+        setRightPanelOpen(staysOpen || (nextId ? restored.open : Boolean(fileTabs.length || terminalTabs.length) && rightPanelOpen));
       }
       return;
     }
@@ -2046,8 +2051,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           && activeNewSessionDraftKeyRef.current.endsWith(`:${data.cwd}`)
           ? activeNewSessionDraftKeyRef.current.slice(4, activeNewSessionDraftKeyRef.current.length - data.cwd.length - 1)
           : `initial-${requestedCwd}`;
+        const draftKey = newSessionDraftKeyFor(draftId, data.cwd);
+        // The draft this cwd's fresh composer had before a reload comes back.
+        restoreNewSessionDraft(data.cwd, draftKey);
         setNewSessionDraftId(draftId);
-        activeNewSessionDraftKeyRef.current = `new:${draftId}:${data.cwd}`;
+        activeNewSessionDraftKeyRef.current = draftKey;
         setNewSessionCwd(data.cwd);
         setInitialCwdStatus("ready");
         // [URL 规范] cwd 不进 URL（本地路径不入地址栏）：刷新恢复由 tab-session
@@ -2201,7 +2209,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const draftId = typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : fallbackRandomId();
-    const draftKey = `new:${draftId}:${cwd}`;
+    const draftKey = newSessionDraftKeyFor(draftId, cwd);
     restoreNewSessionDraft(cwd, draftKey);
     setNewSessionDraftId(draftId);
     activeNewSessionDraftKeyRef.current = draftKey;
@@ -2413,7 +2421,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     invalidateWorkspaceRestore();
     sessionSourceRef.current = "cwd-switch";
     setNewSessionWorkspace(null); // explicit new session → return to the current workspace, do not inherit a stale staged target
-    const draftKey = `new:${sessionId}:${cwd}`;
+    const draftKey = newSessionDraftKeyFor(sessionId, cwd);
     // Leaving a fresh composer for another cwd parks its draft there, as a
     // workspace switch does; New in the same cwd still starts empty. The bar
     // above the composer moves the composer instead: its draft (the live
@@ -2820,15 +2828,35 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // project(+branch) + status text, so the notification shows at a glance "which task
     // in which project" and its result.
     const projectLabel = notificationProjectLabel(targetSession);
+    const title = (targetSession && sessionNotificationTitle(targetSession)) || translate("i18n.sessionComplete");
     const deliverCompleted = () => deliverSessionNotification({
       kind: "turnComplete",
       targetSession,
-      title: notificationSessionTitle(targetSession, translate("i18n.sessionComplete")),
+      title,
       body: projectLabel
         ? translate("i18n.taskFinishedWithContext", { project: projectLabel })
         : translate("i18n.taskFinished"),
       tag: targetSession ? `pi-session-complete:${targetSession.id}` : "pi-session-complete",
     });
+    const deliverFailed = (error?: string) => deliverSessionNotification({
+      kind: "turnComplete",
+      targetSession,
+      title: (targetSession && sessionNotificationTitle(targetSession)) || translate("i18n.sessionFailed"),
+      body: projectLabel
+        ? (error
+          ? translate("i18n.taskFailedWithContextAndError", { project: projectLabel, error })
+          : translate("i18n.taskFailedWithContext", { project: projectLabel }))
+        : (error
+          ? translate("i18n.taskFailedWithError", { error })
+          : translate("i18n.taskFailed")),
+      tag: targetSession ? `pi-session-complete:${targetSession.id}` : "pi-session-complete",
+    });
+    // The wrapper marks a run that ended on an error (`agent_settled`/`prompt_done` failed):
+    // announce it as failed at once, without waiting on the /meta read below.
+    if (end.failed) {
+      deliverFailed();
+      return;
+    }
 
     // Outcome triage (2026-09-15): the run's final status is derived from the session
     // file (lightweight single /meta fetch) — failed → "task failed: <error summary>";
@@ -2847,20 +2875,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         const lastRun = d?.session?.lastRun;
         if (lastRun && !runOutcomeNotifies(lastRun.status)) return;
         if (lastRun?.status === "failed") {
-          const error = truncateRunError(lastRun.error, 120);
-          deliverSessionNotification({
-            kind: "turnComplete",
-            targetSession,
-            title: notificationSessionTitle(targetSession, translate("i18n.sessionFailed")),
-            body: projectLabel
-              ? (error
-                ? translate("i18n.taskFailedWithContextAndError", { project: projectLabel, error })
-                : translate("i18n.taskFailedWithContext", { project: projectLabel }))
-              : (error
-                ? translate("i18n.taskFailedWithError", { error })
-                : translate("i18n.taskFailed")),
-            tag: `pi-session-complete:${targetSession.id}`,
-          });
+          deliverFailed(truncateRunError(lastRun.error, 120));
           return;
         }
         deliverCompleted();
@@ -3091,8 +3106,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const draftId = typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
         : fallbackRandomId();
+      const draftKey = cwd ? newSessionDraftKeyFor(draftId, cwd) : null;
+      // What was left unsent in this cwd, as for New.
+      if (cwd && draftKey) restoreNewSessionDraft(cwd, draftKey);
       setNewSessionDraftId(draftId);
-      activeNewSessionDraftKeyRef.current = cwd ? `new:${draftId}:${cwd}` : null;
+      activeNewSessionDraftKeyRef.current = draftKey;
       setSelectedSession(null);
       setNewSessionCwd(cwd ?? null);
       setNewSessionWorkspace(null);
@@ -3878,7 +3896,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // An extension's ctx.shutdown() ended the session's runtime, as pi quits: leave it the
   // way a deleted session is left (the refreshed list shows whether its file remains).
   const handleSessionEnded = useCallback((sessionId: string) => {
+    const shown = selectedSessionRef.current?.id === sessionId;
     handleSessionDeleted(sessionId);
+    // Ended or deleted elsewhere: what was typed there goes to the fresh composer in its place.
+    const draftKey = activeNewSessionDraftKeyRef.current;
+    if (shown && draftKey) {
+      const input = chatInputRef.current;
+      if (input) input.rekeyDraft(sessionId, draftKey);
+      else apiRekeyDraft(sessionId, draftKey);
+    }
     handleCloseFileTab(`agent:${sessionId}`);
   }, [handleSessionDeleted, handleCloseFileTab]);
 
@@ -3955,7 +3981,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     setSessionKey((k) => k + 1);
   }, [activeCwd, newSessionCwd, newSessionWorkspace]);
   const newSessionDraftKey = selectedSession === null && effectiveNewSessionCwd
-    ? `new:${newSessionDraftId}:${effectiveNewSessionCwd}`
+    ? newSessionDraftKeyFor(newSessionDraftId, effectiveNewSessionCwd)
     : null;
   // A "Create & switch" prompt rides the fresh composer once (see the send delegate).
   const freshSessionPrompt = selectedSession === null && newSessionCwd ? pendingNewSessionPrompt : null;
@@ -5757,7 +5783,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
       </svg>
-      {!mobile && <span>{translate("agentSwitcher.title")}</span>}
+      {!mobile && <span className="top-bar-label">{translate("agentSwitcher.title")}</span>}
       {agentsBadge && agentsBadge.count > 0 && renderAgentsBadge(agentsBadge, mobile)}
     </button>
   );
@@ -6433,7 +6459,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               buttonHidden
               containerRef={topBarRef}
               open={activeTopPanel === "branches"}
-              onToggle={() => toggleTopPanel("branches")}
               hasSession={showChat}
             />
           )}

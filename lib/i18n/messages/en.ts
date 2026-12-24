@@ -804,6 +804,7 @@ export const enMessages = {
   "sidebar.toggleSessionSearch": "Search conversations",
   "sidebar.sessionSearching": "Searching...",
   "sidebar.sessionSearchEmpty": "No matching conversations",
+  "sidebar.sessionSearchCountOne": "{count} matching conversation",
   "sidebar.sessionSearchCount": "{count} matching conversations",
   "sidebar.sideChatOf": "Side chat of {name}",
   "sidebar.sessionSearchPartial": "Search limit reached. Results may be incomplete.",
@@ -1141,6 +1142,7 @@ export const enMessages = {
   "settings.noticesDescription": "pi's own notices in the chat: a reply re-billing a large part of the prompt cache, what cache warming and compactions cost, a provider dropping reasoning from a request. Saved to the global settings.json; a project's .pi/settings.json can override each one.",
   "chat.filesWritten": "Files changed",
   "chat.openWrittenFile": "Open {name}",
+  "chat.copyWrittenFilePath": "Copy path of {name}",
   "chat.loadEarlier": "Scroll up to load earlier messages",
   "chat.entryLabel": "Label: {label}",
   "chat.refreshSession": "Refresh session content",
@@ -1211,6 +1213,7 @@ export const enMessages = {
   "chat.indexTruncated": " · index truncated",
 
   "chat.agentPlaceholder": "Agent is running…",
+  "chat.waitingForAnswer": "Waiting for your answer above…",
   "chat.steerPlaceholder": "Steer now / queue follow-up...",
   "chat.queueOnlyPlaceholder": "Enter to queue; sent after this turn",
   "chat.messagePlaceholder": "Message… / cmds @ files",

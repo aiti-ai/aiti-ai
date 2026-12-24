@@ -43,6 +43,7 @@ import {
   snapshotCoversLoadedEntries,
 } from "@/lib/session-view-cache";
 import { sessionViewReadUrl, snapshotOfSessionRead } from "@/lib/session-view-prefetch";
+import { fromLoadedStart, VISIBLE_PAGE_SIZE } from "@/lib/chat-lazy-load";
 import type { EntryLabels } from "@/lib/entry-labels";
 import { clearDraft, getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission, setDraft, type ChatDraft } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
@@ -375,6 +376,8 @@ export interface PendingBash {
 export interface AgentEndInfo {
   /** The run was stopped (Esc, Stop, another client's abort), not finished: nothing to announce. */
   aborted: boolean;
+  /** The run ended on an error (a refused key, a quota, retries used up): announced as such. */
+  failed?: boolean;
   /**
    * Subagents of this session are still at work and will report back with a run of their own:
    * the task is not done yet, so nothing to announce either (#1434).
@@ -454,6 +457,8 @@ export interface UseAgentSessionOptions {
   promptAnchorSpacerHeightRef?: React.MutableRefObject<number>;
   bottomComposerHeightRef?: React.MutableRefObject<number>;
   deferInitialScroll?: boolean;
+  /** Whether the reader has scrolled up from the tail (useTranscriptScroll's): a read then leaves the history above it loaded. */
+  isReadingHistory?: () => boolean;
   /** A fresh composer's model and reasoning picks to start with: the composer it replaces had them. */
   initialNewSessionChoices?: NewSessionChoices | null;
   /** A fresh composer's tool preset to start with (draft-pad handoff); consumed once. */
@@ -559,6 +564,15 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** How the run behind a `prompt_done` or `agent_settled` ended, as the wrapper marked it. */
+function agentEndInfo(event: { aborted?: boolean; failed?: true; subagentsActive?: true }): AgentEndInfo {
+  return {
+    aborted: event.aborted === true,
+    ...(event.failed === true ? { failed: true } : {}),
+    ...(event.subagentsActive === true ? { subagentsActive: true } : {}),
+  };
+}
+
 function readCompactResult(result: unknown, reason: string): CompactResultInfo | null {
   if (!result || typeof result !== "object") return null;
   const r = result as CompactCommandResult;
@@ -639,7 +653,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onForkInputNamed, onEditFromHereHandoff, onSideSession,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     newSessionBackend,
-    onOpenSettings, onDebugSnapshotReaderChange, onPromptSent, onStreamOutput,
+    onOpenSettings, onDebugSnapshotReaderChange, onPromptSent, onStreamOutput, isReadingHistory,
   } = opts;
 
   const { t } = useI18n();
@@ -967,6 +981,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // widgets, footer/header. Fork extras ride along as options/returns (see the hook).
   const {
     openExtensionUiCount,
+    awaitsAnswer,
     extensionDialog,
     waitingExtensionDialogCount,
     extensionCustomUi,
@@ -1188,7 +1203,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
     modelSwitchPending, modelsRefreshing, modelsRefreshable, refreshModels,
-    newSessionModelOverrideRef, thinkingLevelOverrideRef,
+    newSessionModelOverrideRef, thinkingLevelOverrideRef, modelPicksRef,
     setPendingModel, syncLiveModel, noteModelSelect, noteModelApplied, applySessionRead, applyNewSessionStartState,
     loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   } = useSessionModels({
@@ -1241,6 +1256,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   historyCursorRef.current = historyCursor;
   hasEarlierMessagesRef.current = hasEarlierMessages;
   earlierTurnCountRef.current = earlierTurnCount;
+  const isReadingHistoryRef = useRef(isReadingHistory);
+  isReadingHistoryRef.current = isReadingHistory;
   isCompactingRef.current = isCompacting;
   extensionUiCountRef.current = openExtensionUiCount;
 
@@ -1524,24 +1541,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const applyLiveUsage = useCallback((state: AgentStateResponse | undefined, sid: string, runId: number, requestId: number) => {
     if (!sessionHookMountedRef.current || sessionIdRef.current !== sid
-      || promptRunIdRef.current !== runId || requestId <= contextUsageAppliedIdRef.current) return;
+      || promptRunIdRef.current !== runId || requestId <= contextUsageAppliedIdRef.current) return false;
     contextUsageAppliedIdRef.current = requestId;
     if (state?.contextUsage !== undefined) setContextUsage(state.contextUsage ?? null);
     if (typeof state?.totalActiveMs === "number") setLiveTotalActiveMs({ sessionId: sid, value: state.totalActiveMs });
+    return true;
   }, []);
 
-  const refreshContextUsage = useCallback(async (sid: string) => {
+  const refreshContextUsage = useCallback(async (sid: string, options?: { model?: boolean }) => {
     const runId = promptRunIdRef.current;
     const requestId = ++contextUsageRequestIdRef.current;
+    const picks = modelPicksRef.current;
     try {
       const res = await fetch(agentStatusUrl(sid));
       if (!res.ok) return;
       const data = await res.json() as { state?: AgentStateResponse };
-      applyLiveUsage(data.state, sid, runId, requestId);
+      // The newest usage read only; a reply without a runtime knows no model and must not blank it.
+      if (applyLiveUsage(data.state, sid, runId, requestId) && options?.model && data.state) syncLiveModel(data.state, picks);
     } catch {
       // A later message or the running-state poll retries the usage read.
     }
-  }, [applyLiveUsage]);
+  }, [applyLiveUsage, modelPicksRef, syncLiveModel]);
 
   // A run's end makes every read already out stale: the end's own read, and any
   // caller after it, must not share one started before (the reconnect's read,
@@ -1552,6 +1572,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadFlightsRef.current.delete(`force:${sid}`);
   };
 
+  const readAgainRef = useRef<(sid: string) => void>(() => {});
+  // A no-answer outage is retried by readAgain(); the fork auto-retry stays out of its way.
+  const readAgainOutageRef = useRef(false);
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; fresh?: boolean }) => {
     // A run's end makes every read already out stale; a read that started before it
     // re-reads instead of returning the stale flight (see readsBeforeRunEndRef below).
@@ -1567,6 +1590,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (inflight) return inflight;
     const flight = (async (): Promise<SessionLoad> => {
       let messagesLoaded = false;
+      let answered = false;
       // Unconfirmed-send settlement (upstream #1432) tracks the newest read's window.
       const readSeq = ++sessionReadSeqRef.current;
       // pi writes a `!` result held during a run before the run settles: a read
@@ -1575,6 +1599,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       try {
         if (showLoading) setLoading(true);
         const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary" });
+        // For a reader up in the history the read goes below what is loaded (fromLoadedStart()), so it
+        // must reach back past what a run added since: messages with no entry id yet. A window counts
+        // user and assistant messages only.
+        const added = isReadingHistoryRef.current?.()
+          ? messagesRef.current.slice(entryIdsRef.current.length).filter(({ role }) => role === "user" || role === "assistant").length
+          : 0;
+        if (added) params.set("tail", String(VISIBLE_PAGE_SIZE + added));
         // ?fresh=1: the server reclaims the idle wrapper and re-reads from disk (aligns with external progress; see reloadCurrentSession)
         if (options?.fresh) params.set("fresh", "1");
         // ?force=1: the server checks whether the disk is ahead of the in-memory index (another pi process appended); if so it evicts and rebuilds
@@ -1617,9 +1648,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // process …") instead of an opaque status code — genuine 409s are actionable,
         // and the spurious-race ones are fixed server-side (attach in-flight dedupe).
         const body = await res.json().catch(() => null) as { error?: string } | null;
-        throw new Error(body?.error || `HTTP ${res.status}`);
+        // Above 500 a proxy says that the server behind it does not answer.
+        answered = res.status <= 500;
+        throw new Error(body?.error ? `HTTP ${res.status}: ${body.error}` : `HTTP ${res.status}`);
       }
       const d = await res.json() as SessionData;
+      readAgainOutageRef.current = false;
+      answered = true;
       if (sessionIdRef.current !== sid) return { status: "stale" };
       // A run ended while this read was out: its snapshot lacks the run's last
       // messages, so read again rather than show it.
@@ -1640,7 +1675,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Freshness check: when the window on screen has the disk's revision,
       // keep any history the user already paged in instead of collapsing back
       // to the fresh 50-entry window. The state hooks then only need the
-      // server's tree/leaf/stats — never a history reset.
+      // server's tree/leaf/stats — never a history reset. With new entries it
+      // does collapse, so a chat left open does not grow with every run, but
+      // not under a reader who scrolled up: they would lose their place.
       const cached = getSessionViewSnapshot(sid);
       const shown = shownRevisionRef.current;
       const revisionUnchanged = Boolean(
@@ -1650,20 +1687,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && entryIdsRef.current.length >= (d.context.entryIds ?? []).length,
       );
       shownRevisionRef.current = d.snapshotRevision ? { sid, revision: d.snapshotRevision } : null;
-      const persistedMessages = revisionUnchanged ? messagesRef.current : d.context.messages;
-      setData(revisionUnchanged
-        ? {
-            ...d,
-            context: {
-              ...d.context,
-              messages: messagesRef.current,
-              entryIds: entryIdsRef.current,
-              oldestEntryId: historyCursorRef.current,
-              hasMore: hasEarlierMessagesRef.current,
-              turnsBefore: earlierTurnCountRef.current,
-            },
-          }
-        : d);
+      const loaded = {
+        messages: messagesRef.current,
+        entryIds: entryIdsRef.current,
+        oldestEntryId: historyCursorRef.current,
+        hasMore: hasEarlierMessagesRef.current,
+        turnsBefore: earlierTurnCountRef.current,
+      };
+      const view: SessionData = revisionUnchanged
+        ? { ...d, context: { ...d.context, ...loaded } }
+        : isReadingHistoryRef.current?.() ? { ...d, context: fromLoadedStart(d.context, loaded) } : d;
+      setData(view);
       setActiveLeafId(d.leafId);
       // Unconfirmed-send settlement (upstream #1432) tracks the newest read's
       // window — the revision-unchanged branch keeps the wider cached window,
@@ -1693,15 +1727,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           loadedEntryIds: entryIdsRef.current,
         });
       } else {
-        const previous = { messages: messagesRef.current, entryIds: entryIdsRef.current };
-        const next = { messages: persistedMessages, entryIds: d.context.entryIds ?? [] };
-        setMessageKeyAliases((aliases) => carryMessageKeys({ ...previous, aliases }, next));
+        const next = { messages: view.context.messages, entryIds: view.context.entryIds ?? [] };
+        setMessageKeyAliases((aliases) => carryMessageKeys({ ...loaded, aliases }, next));
         // The read has their entry ids in `entryIds`.
         setLiveUserEntryIds(new Map());
         setMessages(next.messages);
         // Mirror synchronously (don't wait for useEffect): the running adoption later in this same flow (the mount
         // agentState.then, state fetches) must immediately use this message batch to derive the elapsed-time origin.
-        messagesRef.current = persistedMessages;
+        messagesRef.current = view.context.messages;
         // The pagination fields move with the same read. A second forced read landing before
         // this render (React StrictMode's double-invoked mount effect, or any back-to-back
         // bypass read) otherwise stores a snapshot of half-updated refs — this read's messages
@@ -1716,9 +1749,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
           lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
         }
-        setHistoryCursor(d.context.oldestEntryId);
-        setHasEarlierMessages(d.context.hasMore);
-        setEarlierTurnCount(d.context.turnsBefore ?? 0);
+        setHistoryCursor(view.context.oldestEntryId);
+        setHasEarlierMessages(view.context.hasMore);
+        setEarlierTurnCount(view.context.turnsBefore ?? 0);
       }
       // Tool-preset state is independent of the view cache: it must be applied
       // on every read, cached window or not (#700).
@@ -1729,7 +1762,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // applySessionRead; the live state, when read, is applied below instead).
       applySessionRead(includeState ? undefined : d.context.thinkingLevel);
       setError(null);
-      const readSnapshot = revisionUnchanged ? null : snapshotOfSessionRead(sid, d);
+      const readSnapshot = revisionUnchanged ? null : snapshotOfSessionRead(sid, view);
       if (readSnapshot) setSessionViewSnapshot(readSnapshot);
       if (d.wrapperRebuilt) {
         // Inline connection calls (fork): the wrappers are declared below loadSession.
@@ -1802,10 +1835,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return { status: "loaded", agentState: null };
       }
     } catch (e) {
-      // Keep the raw message: ChatWindow maps transport failures (backend restarting /
-      // network down) to a friendly localized line plus a retry button, and the recovery
-      // watcher below recognizes the same class via isTransportLoadError.
-      setError(String(e));
+      // No answer (a page back before the network, a server restarting) says nothing about the
+      // session: the chat on screen stays, and is read again once the server can be reached. The
+      // error takes the chat's place only if Pi Web did answer, or while nothing is shown yet.
+      if (!answered && sessionIdRef.current === sid) {
+        readAgainOutageRef.current = true;
+        readAgainRef.current(sid);
+      }
+      if (answered || (!dataRef.current && messagesRef.current.length === 0)) setError(String(e));
+      else console.error("Failed to read the session:", e);
       return { status: "error" };
     } finally {
       if (showLoading && !messagesLoaded) setLoading(false);
@@ -1862,6 +1900,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** Automatic recovery: only transport-level failures self-heal (the backend was down
    *  and something just said it is back); other errors keep their own remedies. */
   const autoRetrySessionLoad = useCallback(() => {
+    if (readAgainOutageRef.current) return;
     if (!isTransportLoadError(sessionLoadErrorRef.current)) return;
     void retrySessionLoad();
   }, [retrySessionLoad]);
@@ -1900,7 +1939,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   loadSessionRef.current = loadSession;
 
-  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
+  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; through?: string; signal?: AbortSignal }) => {
     try {
       const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", deferUploads: "1" });
       if (leafId) params.set("leafId", leafId);
@@ -1908,36 +1947,38 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // then prepend them. Omitting `before` fetches the most-recent `tail`.
       if (before) params.set("before", before);
       if (options?.tail) params.set("tail", String(options.tail));
+      if (options?.through) params.set("through", options.through);
       const url = apiUrl(`/api/sessions/${encodeURIComponent(sid)}/context?${params}`);
       const readSeq = ++sessionReadSeqRef.current;
       const res = await fetch(url, { signal: options?.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await res.json() as { context: SessionData["context"] };
-      if (sessionIdRef.current !== sid || options?.signal?.aborted || !sessionHookMountedRef.current) return;
+      // No context: `through` is not on this branch.
+      const { context: page } = await res.json() as { context: SessionData["context"] | null };
+      if (sessionIdRef.current !== sid || options?.signal?.aborted || !sessionHookMountedRef.current || !page) return;
       if (readSeq < (lastReadContextRef.current?.seq ?? 0) && lastReadContextRef.current?.sid === sid) return;
-      setHistoryCursor(d.context.oldestEntryId);
-      setHasEarlierMessages(d.context.hasMore);
-      setEarlierTurnCount(d.context.turnsBefore ?? 0);
+      setHistoryCursor(page.oldestEntryId);
+      setHasEarlierMessages(page.hasMore);
+      setEarlierTurnCount(page.turnsBefore ?? 0);
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
         const context = before ? {
           ...prev.context,
-          messages: [...d.context.messages, ...prev.context.messages],
-          entryIds: [...d.context.entryIds, ...prev.context.entryIds],
-          oldestEntryId: d.context.oldestEntryId,
-          hasMore: d.context.hasMore,
-          turnsBefore: d.context.turnsBefore,
-        } : d.context;
+          messages: [...page.messages, ...prev.context.messages],
+          entryIds: [...page.entryIds, ...prev.context.entryIds],
+          oldestEntryId: page.oldestEntryId,
+          hasMore: page.hasMore,
+          turnsBefore: page.turnsBefore,
+        } : page;
         return { ...prev, context };
       });
       if (before) {
         // Older page: prepend so scroll position stays anchored.
-        setMessages((prev) => [...d.context.messages, ...prev]);
-        setEntryIds((prev) => [...d.context.entryIds, ...prev]);
+        setMessages((prev) => [...page.messages, ...prev]);
+        setEntryIds((prev) => [...page.entryIds, ...prev]);
         // Record the paged-in ids in the cached view so the unmount check
         // (`snapshotCoversLoadedEntries`) keeps the wider window instead of
         // dropping the snapshot.
-        const addedEntryIds = d.context.entryIds ?? [];
+        const addedEntryIds = page.entryIds ?? [];
         const snapshot = getSessionViewSnapshot(sid);
         if (snapshot && addedEntryIds.length > 0) {
           setSessionViewSnapshot({
@@ -1946,13 +1987,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           });
         }
       } else {
-        setMessages(d.context.messages);
-        setEntryIds(d.context.entryIds ?? []);
+        setMessages(page.messages);
+        setEntryIds(page.entryIds ?? []);
         if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
-          lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
+          lastReadContextRef.current = { sid, seq: readSeq, messages: page.messages, entryIds: page.entryIds ?? [] };
         }
       }
-      return d.context;
+      return page;
     } catch (e) {
       if (!options?.signal?.aborted) console.error("Failed to load context:", e);
     }
@@ -2123,6 +2164,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEventStreamGrace,
     scheduleEventStreamClose,
     withSessionStartStream,
+    readAgain,
   } = useSessionEventStream({
     selectedSessionId: session?.id,
     idle: eventStreamIdle,
@@ -2212,6 +2254,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // `connected` frame handler, so no second session read here.
     readMissedOnResume: false,
   });
+  readAgainRef.current = readAgain;
 
   // Null when get_commands failed, which an empty list (a Chat-only session's) must not be mistaken for.
   const requestSlashCommands = useCallback((): Promise<SlashCommandInfo[] | null> => {
@@ -2446,10 +2489,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (wasRunning) onAgentEnd?.({ aborted: false });
   };
 
-  const notifyPromptStage = useCallback((runId: number, aborted = false, subagentsActive = false) => {
+  const notifyPromptStage = useCallback((runId: number, end: AgentEndInfo = { aborted: false }) => {
     if (notifiedPromptRunIdRef.current === runId) return false;
     notifiedPromptRunIdRef.current = runId;
-    onAgentEnd?.({ aborted, ...(subagentsActive ? { subagentsActive } : {}) });
+    onAgentEnd?.(end);
     return true;
   }, [onAgentEnd]);
 
@@ -2891,8 +2934,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         }
         // Opening the stream is what resumes an idle-reaped session, so the
-        // mount's state read may have found no runtime and no usage to show.
-        if (sessionIdRef.current) void refreshContextUsage(sessionIdRef.current);
+        // mount's state read may have found no runtime: no usage to show, and
+        // not the model pi fell back to or a saved level the file shows as auto.
+        if (sessionIdRef.current) void refreshContextUsage(sessionIdRef.current, { model: true });
         break;
       }
       case "session_backend_dead": {
@@ -3074,7 +3118,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           scheduleEventStreamClose(sid);
         }
         if (wasRunning) {
-          onAgentEnd?.({ aborted: event.aborted === true, ...(event.subagentsActive === true ? { subagentsActive: true } : {}) });
+          onAgentEnd?.(agentEndInfo(event));
         }
         break;
       }
@@ -3085,7 +3129,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const promptWasPending = rpcPromptPendingRef.current;
           rpcPromptPendingRef.current = false;
           optimisticUserMessageKeyRef.current = null;
-          const firstNotification = notifyPromptStage(runId, event.aborted === true, event.subagentsActive === true);
+          const firstNotification = notifyPromptStage(runId, agentEndInfo(event));
           if (!promptWasPending && !firstNotification) break;
 
           const sid = sessionIdRef.current;
@@ -4032,12 +4076,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Rejection only describes this submission. Another tab or an event we
       // missed may still have a real run active for the same session, so keep
       // its SSE connection until server state says the wrapper is idle.
-      if (sentSessionId) {
+      if (sentSessionId && promptRequestStarted) {
         void reconcileAgentState(sentSessionId);
         return;
       }
+      // A prompt that never left the page leaves it as idle as before the send:
+      // no server proof is needed, and none comes while the server is away. The
+      // open session's stream keeps reconnecting, so a run another tab started
+      // still shows (`connected`).
       agentRunningRef.current = false;
-      closeEvents("send_failed");
+      if (!session) closeEvents("send_failed");
       setAgentRunning(false);
       setAgentPhase(null);
       dispatchStream({ type: "end" });
@@ -5745,6 +5793,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage,
     notices: noticeItems, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, resizeExtensionFooter,
+    awaitsAnswer,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     

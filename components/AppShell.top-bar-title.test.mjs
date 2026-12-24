@@ -59,3 +59,8 @@ test("a long title is the row's own cut, and an emoji is never left in half", ()
   assert.equal(emojiTitle, `${"a".repeat(49)}\u{1F680}`);
   assert.equal(emojiTitle.isWellFormed(), true);
 });
+
+// 合并适配：fork 的顶栏是托管式 topbar item 集合（renderTopbarItem + 宽度裁剪），
+// 不使用上游的 renderChatToolbarActions / .top-bar-actions 容器查询 / 用量 figure 排序，
+// 故上游这三条结构钉在本 fork 不适用；fork 顶栏的单一 owner 与溢出行为由
+// AppShell.topbar-dedup.test.mjs / AppShell.mobile-toolbar.test.mjs 等钉住。

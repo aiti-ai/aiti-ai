@@ -63,7 +63,7 @@ export interface UseSessionEventStreamOptions {
    * nothing then. A throw checks again later.
    */
   checkGraceEnd: (sid: string, isCurrent: () => boolean) => Promise<EventStreamGraceCheck>;
-  /** A released stream opened again, or a dropped one reconnected: read what it missed. */
+  /** A released stream opened again, a dropped one reconnected, or a read got no answer: read what was missed. */
   onReattached: (sid: string) => void;
   /** Registers the debug panel's reader of this page's stream and lease. */
   onDebugSnapshotReaderChange?: (reader: (() => DebugClientSession) | null) => void;
@@ -101,6 +101,8 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
   callbacksRef.current = options;
 
   const eventConnectionRef = useRef<AgentEventConnection | null>(null);
+  // A failed session read waiting for the next `connected` to read again.
+  const readAgainPendingRef = useRef<string | null>(null);
   const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const graceGenerationRef = useRef(0);
   const graceActiveRef = useRef(false);
@@ -172,7 +174,11 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
       // result, whole assistant messages, a run that settled. Read them as a
       // released stream that opens again does. Fork: the connected frame does it.
       onResumed: (sid) => {
-        if (callbacksRef.current.readMissedOnResume === false) return;
+        // A failed session read asks for this read itself (`readAgain`), even when the fork
+        // handles ordinary reconnect reads in the `connected` frame handler.
+        const forced = readAgainPendingRef.current === sid;
+        if (forced) readAgainPendingRef.current = null;
+        if (!forced && callbacksRef.current.readMissedOnResume === false) return;
         if (sessionHookMountedRef.current && sessionIdRef.current === sid) callbacksRef.current.onReattached(sid);
       },
       onUnexpectedError: (error) => {
@@ -223,6 +229,12 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
 
   const maintainEventsConnected = useCallback((sid: string) => {
     eventConnectionRef.current!.maintain(sid);
+  }, []);
+
+  // A read of the session got no answer: read again (`onReattached`) once the stream has the server.
+  const readAgain = useCallback((sid: string) => {
+    readAgainPendingRef.current = sid;
+    eventConnectionRef.current!.readAgain(sid);
   }, []);
 
   // Keep the selected session's stream open even while its agent is idle. The
@@ -583,5 +595,6 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
     cancelEventStreamGrace,
     scheduleEventStreamClose,
     withSessionStartStream,
+    readAgain,
   };
 }

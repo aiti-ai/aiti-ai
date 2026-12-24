@@ -571,6 +571,9 @@ export class AgentSessionWrapper {
   private agentRunNeedsCompletion = false;
   // Whether the last run ended because it was stopped (pi 1.1's `agent_settled.aborted`), not finished.
   private lastRunAborted = false;
+  // Whether the last run ended on an error: its last reply's `stopReason`, as pi's program status
+  // reports it, so a reply a retry replaced does not count.
+  private lastRunFailed = false;
   // Whether the stopped prompt's prompt_done has been said at the compaction's start
   // (pi 1.8 settles its promise only after compaction ends): the promise's own delivery
   // then stays silent instead of repeating it inside the parked prompt's run.
@@ -726,6 +729,7 @@ export class AgentSessionWrapper {
         if (!scope || scope.wrapper !== this) return undefined;
         return { command: scope.command, release: scope.release };
       },
+      isCommandsOwnUi: () => this.isCommandsOwnUi(),
       webPlugins: options.webPlugins,
       rememberWebCards: options.rememberWebCards === true,
     });
@@ -1018,8 +1022,13 @@ export class AgentSessionWrapper {
       if (event.type === "agent_start") {
         this.agentRunNeedsCompletion = true;
         this.lastRunAborted = false;
+        this.lastRunFailed = false;
         this.runStartedAtMs = Date.now();
         this.armRunIntent();
+      }
+      if (event.type === "message_end") {
+        const ended = event.message as { role?: string; stopReason?: string } | undefined;
+        if (ended?.role === "assistant") this.lastRunFailed = ended.stopReason === "error";
       }
       if (event.type === "agent_settled") {
         this.lastRunAborted = event.aborted === true;
@@ -1100,7 +1109,7 @@ export class AgentSessionWrapper {
         : event;
       this.emit(
         liveEvent.type === "message_end" ? this.withTranscriptNotices(liveEvent)
-          : liveEvent.type === "agent_settled" ? this.withSubagentsActive(liveEvent)
+          : liveEvent.type === "agent_settled" ? this.withSubagentsActive(this.withRunFailed(liveEvent))
             // pi's queue_update reports text only: forward the merged view (pi's queue
             // + parked prompts) with authoritative attachment flags instead, so queue
             // rows mark image-carrying entries at once (same projection as get_state).
@@ -1591,11 +1600,19 @@ export class AgentSessionWrapper {
   }
 
   /**
-   * `prompt_done`, saying `aborted` when the prompt's run was stopped rather than finished, and
-   * `subagentsActive` while a subagent under this session can still start another run here.
+   * `prompt_done`, saying `aborted` when the prompt's run was stopped rather than finished, `failed`
+   * when it ended on an error, and `subagentsActive` while a subagent under this session can still
+   * start another run here.
    */
   private promptDoneEvent(): AgentEvent {
-    return this.withSubagentsActive({ type: "prompt_done", ...(this.lastRunAborted ? { aborted: true } : {}) });
+    return this.withSubagentsActive(this.withRunFailed({ type: "prompt_done", ...(this.lastRunAborted ? { aborted: true as const } : {}) }));
+  }
+
+  /** The end of a run that failed, for the page's notification; a stopped run is only stopped. */
+  private withRunFailed(event: AgentEvent): AgentEvent {
+    return this.lastRunFailed && !this.lastRunAborted && (event.type === "prompt_done" || event.type === "agent_settled")
+      ? { ...event, failed: true }
+      : event;
   }
 
   /** The end of a run of this session's, marked when its subagents keep the task going: no chime yet. */
@@ -2037,6 +2054,17 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * An extension command opens a dialog or a custom UI for itself: the person just typed the
+   * command, and no run waits for it. pi runs a command typed mid-run at once, so `isStreaming`
+   * alone would count its UI as the run's. A run the command started itself (sendUserMessage while
+   * idle) opens its own.
+   */
+  private isCommandsOwnUi(): boolean {
+    const command = commandPromptScope.getStore();
+    return command?.wrapper === this && (command.duringRun || !this.inner.isStreaming);
+  }
+
+  /**
    * A main session's run parked on a dialog until the person answers: pushed once per request
    * if it is still unanswered after the delay, so whoever sits at the page is not alerted.
    * Nothing else is: a command's own dialog (the person just typed it), a dialog with a timeout
@@ -2045,10 +2073,7 @@ export class AgentSessionWrapper {
    */
   private scheduleAwaitingInputPush(request: BlockingExtensionUiRequest): void {
     if (!this.onAwaitingInput || this.suppressCompletionNotifications || !this.inner.isStreaming) return;
-    // pi runs a command typed mid-run at once, so `isStreaming` alone would count its dialog as the
-    // run's. A run the command starts itself (sendUserMessage while idle) still counts.
-    const command = commandPromptScope.getStore();
-    if (command?.wrapper === this && command.duringRun) return;
+    if (this.isCommandsOwnUi()) return;
     if (this.awaitingInputPushes.has(request.id)) return;
     if ("expiresAt" in request && request.expiresAt !== undefined) return;
     if (this.ui.blockedMessage(request) === undefined) return;
@@ -2675,7 +2700,10 @@ export class AgentSessionWrapper {
           // A new prompt, not one queued into a run: what an earlier run's Stop said is over.
           // Not at acceptance: pi accepts a command that awaits a run of its own after that
           // run settled, and the run's Stop must still keep its push and chime away.
-          if (!streamingBehavior) this.lastRunAborted = false;
+          if (!streamingBehavior) {
+            this.lastRunAborted = false;
+            this.lastRunFailed = false;
+          }
           // A command's card placed in the panel hands the prompt back (ADR 0008): the
           // release settles this admission without a run, as pi's TUI reports the command.
           let released = false;

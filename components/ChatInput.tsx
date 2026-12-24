@@ -361,6 +361,11 @@ interface Props {
    * waiting card sits in the transcript, so unlike `extensionUiOpen` it leaves the menus alone.
    */
   extensionUiWaiting?: boolean;
+  /**
+   * An extension asked something the person has not answered: a dialog, or what a run waits for.
+   * No message is steered or queued beside it. A panel a command opened (`/context`) asks nothing.
+   */
+  awaitsAnswer?: boolean;
   onLoadSlashCommands?: () => Promise<SlashCommandInfo[]> | SlashCommandInfo[];
   onGetArgumentCompletions?: (name: string, prefix: string, signal: AbortSignal) => Promise<Array<{ value: string; label: string; description?: string }> | null>;
   onBuiltinCommand?: (message: string) => Promise<BuiltinSlashCommandResult>;
@@ -1728,7 +1733,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onExportQueue, onImportQueue, onStageImport, onMoveQueue, onRecallOne, onRequeueAt, onRemoveQueueItem,
   queueTrash, onRestoreQueueItem, onPurgeQueueTrash, onTrashComposerInput, onRestoreComposerTrash,
   slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions,
-  extensionUiOpen = false, extensionUiWaiting = false,
+  extensionUiOpen = false, extensionUiWaiting = false, awaitsAnswer = false,
   onBuiltinCommand,
   soundEnabled, onSoundToggle, onAudioUnlock,
   onPromptWithStreamingBehavior,
@@ -3313,6 +3318,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     ? t(slashQuery ? "chat.match" : "chat.command")
     : t(slashQuery ? "chat.matches" : "chat.commands", { count: filteredSlashCommands.length });
   const hasInputText = Boolean(value.trim());
+  const holdsMessages = isStreaming && awaitsAnswer;
   const canQueueStreamingMessage = hasInputText || attachedImages.length > 0;
   // With no typed text, the steer button still works when the queue holds a
   // follow-up: clicking it dispatches the FIRST queued follow-up as a steer
@@ -3880,6 +3886,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // cancel) before anything leaves the composer, then the extension chat hooks
     // ([element N]/[answer N]/[error N]) on whatever survived the gate.
     const dispatch = async () => {
+      // pi's TUI puts a question in the editor's place: a message typed beside it is never
+      // steered or queued; the draft stays until it is answered.
+      if (holdsMessages) return;
       const gate = await runComposerGate(msg, attachedImages.length);
       if (gate.cancel || !gate.text.trim()) return;
       const finalMsg = applyChatHooks(gate.text);
@@ -3906,7 +3915,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     void dispatch();
-  }, [value, attachedImages, queuedMessages, onPromptWithStreamingBehavior, onSteer, onFollowUp, onQueueSteerSend, onExportQueue, handleRemoveQueueItem, clearInput, onAudioUnlock, applyChatHooks, onBuiltinCommand, runBuiltinCommand, handleSend]);
+  }, [value, attachedImages, queuedMessages, onPromptWithStreamingBehavior, onSteer, onFollowUp, onQueueSteerSend, onExportQueue, handleRemoveQueueItem, clearInput, onAudioUnlock, applyChatHooks, onBuiltinCommand, runBuiltinCommand, handleSend, holdsMessages]);
 
   const getNextSlashIndex = useCallback((direction: "up" | "down" | "left" | "right") => {
     const lastIndex = displayedSlashCommands.length - 1;
@@ -5774,6 +5783,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
             onPaste={handlePaste}
             placeholder={isCompacting
               ? t("chat.compactingPlaceholder")
+              : holdsMessages ? t("chat.waitingForAnswer")
               : isStreaming && (onSteer || onFollowUp)
               ? queueOnlyBackend ? t("chat.queueOnlyPlaceholder") : t("chat.steerPlaceholder")
               : isStreaming ? t("chat.agentPlaceholder")
@@ -6195,10 +6205,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {onSteer && (
                 <StreamingActionButton
                   label={t("chat.steer")}
-                  hint={canSteerFromQueue ? t("chat.steerFromQueueHint")
+                  hint={holdsMessages ? t("chat.waitingForAnswer")
+                    : canSteerFromQueue ? t("chat.steerFromQueueHint")
                     : queueDisabledNoInput ? t("chat.steerNoInput")
                     : t("chat.steerHint")}
-                  disabled={!canQueueStreamingMessage && !canSteerFromQueue}
+                  disabled={holdsMessages || (!canQueueStreamingMessage && !canSteerFromQueue)}
                   onClick={() => { sendQueued("steer"); refocusInput(); }}
                   bg="rgba(234,179,8,0.12)"
                   border="rgba(234,179,8,0.35)"
@@ -6213,10 +6224,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {onFollowUp && (hasInputText || !isMobile) && (
                 <StreamingActionButton
                   label={t("chat.followUp")}
-                  hint={queueDisabledNoInput ? t("chat.followUpNoInput")
+                  hint={holdsMessages ? t("chat.waitingForAnswer")
+                    : queueDisabledNoInput ? t("chat.followUpNoInput")
                     : queueOnlyBackend ? t("chat.followUpHintQueueOnly")
                     : t("chat.followUpHint")}
-                  disabled={!canQueueStreamingMessage}
+                  disabled={holdsMessages || !canQueueStreamingMessage}
                   onClick={() => { sendQueued("followup"); refocusInput(); }}
                   bg="rgba(129,140,248,0.16)"
                   border="rgba(129,140,248,0.45)"

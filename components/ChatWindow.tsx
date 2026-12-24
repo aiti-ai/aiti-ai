@@ -11,7 +11,7 @@ import { TerminalFrame } from "./TerminalFrame.tsx";
 import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui-feed";
 import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type MouseEvent as ReactMouseEvent, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
 import type { AttachedFile } from "@/hooks/useAgentSession";
@@ -95,6 +95,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { phaseLabel } from "@/lib/chat-phase-label";
 import { useAgentSession, type AgentEndInfo, type NewSessionChoices, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
+import { useFoldInPlace } from "@/hooks/useFoldInPlace";
 import { useIsMobile, useIsCompact } from "@/hooks/useIsMobile";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
@@ -299,24 +300,13 @@ function getUserInputText(message: AgentMessage): string | null {
 
 function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; durationMs?: number; cost?: number; cacheMisses?: CacheMissSummary; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: Translate }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const headerRef = useRef<HTMLDivElement>(null);
-  // Where the header stood on screen when it was clicked to fold (#2121).
-  const foldFromTopRef = useRef<number | null>(null);
+  // Open, the header sticks to the top of the transcript, so a long turn folds from
+  // wherever the reading is (#2113).
+  const { ref: headerRef, holdPlace } = useFoldInPlace<HTMLDivElement>(expanded);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
-  // Open, the header sticks to the top of the transcript, so a long turn folds from
-  // wherever the reading is. Folding drops the steps above the reading position; the
-  // header is put back where it was clicked, with the answer under it, instead of
-  // leaving the scroll offset to land in whatever now sits below the turn.
-  useLayoutEffect(() => {
-    const fromTop = foldFromTopRef.current;
-    foldFromTopRef.current = null;
-    const header = headerRef.current;
-    if (fromTop === null || !header) return;
-    const container = scrollParent(header);
-    if (container) container.scrollTop += header.getBoundingClientRect().top - fromTop;
-  }, [expanded]);
+  // The chevron already says this folds; the words stay in the accessible name.
   const parts = [t("chat.processDetails"), `${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
   if (toolCallCount > 0) parts.push(`${toolCallCount} ${t(toolCallCount === 1 ? "chat.toolCall" : "chat.toolCalls")}`);
   if (durationMs !== undefined) parts.push(t("chat.turnDuration", { time: formatTurnDuration(durationMs) }));
@@ -330,14 +320,14 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, de
         ref={headerRef}
         data-process-header=""
         // A sticky box stops at its scroller's padding edge: the negative top undoes the
-        // transcript's `pt-4` (16px), so no strip of the steps shows above the stuck header.
-        style={expanded || reveal ? { position: "sticky", top: -16, zIndex: 2, background: "var(--bg)" } : undefined}
+        // transcript's `pt-4`, so no strip of the steps shows above the stuck header.
+        style={expanded || reveal ? { position: "sticky", top: "calc(var(--spacing) * -4)", zIndex: 3, background: "var(--bg)" } : undefined}
       >
         <button
           type="button"
           aria-expanded={expanded || reveal}
           onClick={() => {
-            if (expanded && headerRef.current) foldFromTopRef.current = headerRef.current.getBoundingClientRect().top;
+            if (expanded) holdPlace();
             setExpanded((v) => !v);
           }}
           style={{
@@ -366,7 +356,8 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, de
         </button>
       </div>
       {(expanded || reveal) && (
-        <div style={{ marginTop: 8 }}>
+        // A code fence's header, or an open card's, stops under this group's, 24px tall.
+        <div style={{ marginTop: 8, "--stuck-top": "calc(24px - var(--spacing) * 4)", "--card-stuck-top": "calc(24px - var(--spacing) * 4)" } as CSSProperties}>
           {children}
         </div>
       )}
@@ -376,16 +367,6 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, de
 
 /** Whether this page has already put the caret in the main composer once (#1973). */
 let composerFocusedOnPageLoad = false;
-
-/** The nearest scrolling ancestor of `element`, as the browser scrolls it. */
-function scrollParent(element: HTMLElement): HTMLElement | null {
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const { overflowY } = getComputedStyle(parent);
-    if (overflowY === "auto" || overflowY === "scroll") return parent;
-  }
-  return null;
-}
-
 export interface CompactControls {
   compact?: (customInstructions?: string) => boolean | Promise<boolean>;
   abort?: () => void;
@@ -608,7 +589,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     isCompacting, compactError, compactResult, compactQueued, cancelCompactQueue, modelSwitchPending, displayModel: displayModelValue, sessionStats, modelSwitching,
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
-    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, resizeExtensionFooter, setNoticePaused, dismissNotice,
+    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, resizeExtensionFooter, setNoticePaused, dismissNotice, awaitsAnswer,
     interactionRequest, providerHeadersRequest,
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
@@ -1398,7 +1379,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // The cursor of the older page asked for last, kept until the next cursor
   // renders (loadOlderHistoryPage() in lib/chat-lazy-load.ts).
   const requestedCursorRef = useRef<string | null>(null);
-  const loadOlderPage = useCallback((sid: string, before: string, options?: { tail?: number; signal?: AbortSignal }) => (
+  const loadOlderPage = useCallback((sid: string, before: string, options?: { tail?: number; through?: string; signal?: AbortSignal }) => (
     loadOlderHistoryPage(requestedCursorRef, before, () => loadContext(sid, activeLeafId, before, options))
   ), [activeLeafId, loadContext]);
   useEffect(() => {
@@ -1577,30 +1558,48 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   useEffect(() => {
     if (!searchTarget || loading) return;
     const controller = new AbortController();
+    // An aborted page never lands (loadContext() drops it), so the abort lets go of the history at once.
+    let holdsHistory = false;
+    const letGo = () => {
+      if (holdsHistory) loadingOlderRef.current = false;
+      holdsHistory = false;
+    };
     const locate = async () => {
       const history = searchHistoryRef.current;
       let found = history.entryIds.includes(searchTarget.entryId);
-      if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
+      let loaded = 0;
+      if (!found && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
         loadingOlderRef.current = true;
+        holdsHistory = true;
         // Hold the reader's row while the page for the hit loads.
         armScrollAnchor();
-        // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
-        const context = await loadOlderPage(searchTarget.sessionId, history.historyCursor, { tail: 200, signal: controller.signal });
-        loadingOlderRef.current = false;
-        found = Boolean(context?.entryIds.includes(searchTarget.entryId));
+        try {
+          // One page down through the hit, however far up it is; none when it is on another branch.
+          const context = await loadOlderPage(searchTarget.sessionId, history.historyCursor, { through: searchTarget.entryId, signal: controller.signal });
+          found = Boolean(context?.entryIds.includes(searchTarget.entryId));
+          loaded = context?.entryIds.length ?? 0;
+          // Nothing landed: no place to hold.
+          if (!context) disarmScrollAnchor();
+        } finally {
+          letGo();
+        }
       }
       if (controller.signal.aborted) return;
       if (found) {
         disarmScrollAnchor();
-        setVisibleCount((current) => Math.max(current, (searchHistoryRef.current.entryIds.length + 200) * 2));
+        // Rows from the hit to the end: an answer and its thinking are two.
+        setVisibleCount((current) => Math.max(current, (history.entryIds.length + loaded) * 2));
         setPendingSearchScroll(searchTarget);
       } else {
         onSearchTargetHandled?.(searchTarget);
       }
     };
     void locate();
-    return () => controller.abort();
-  }, [searchTarget, loading, sessionBusy, loadOlderPage, onSearchTargetHandled, armScrollAnchor, disarmScrollAnchor, scrollContainerRef]);
+    return () => {
+      controller.abort();
+      letGo();
+    };
+  }, [searchTarget, loading, loadOlderPage, onSearchTargetHandled, armScrollAnchor, disarmScrollAnchor]);
 
   useLayoutEffect(() => {
     if (!pendingSearchScroll || pendingSearchScroll !== searchTarget) return;
@@ -2510,6 +2509,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onGetArgumentCompletions={requestArgumentCompletions}
       extensionUiOpen={Boolean(extensionDialog || extensionCustomUi)}
       extensionUiWaiting={extensionUiWaiting}
+      awaitsAnswer={awaitsAnswer}
       onBuiltinCommand={handleBuiltinSlashCommand}
       soundEnabled={soundEnabled}
       onSoundToggle={onSoundToggle}
@@ -2740,7 +2740,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           style={{ paddingBottom: bottomEyeRoom, visibility: pendingScrollRestore ? "hidden" : undefined }}
         >
           <div style={{ minWidth: 0, padding: `0 ${CHAT_COLUMN_PADDING}px` }}>
-            <div ref={messageContentRef} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
+            <div ref={messageContentRef} className="chat-transcript" style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
             {/* An extension's header stands where pi's does: above the session's first message. */}
             {!hasEarlierMessages && !sideHistory.collapsed && <ExtensionHeader lines={extensionHeader} />}
             {(() => {
@@ -3687,7 +3687,7 @@ function NoticeFloatCard({ notice, onAskAi, onDismiss }: {
 function NoticeToastCard({ notice, floating = false, onPauseChange, onAskAi, onDismiss }: {
   notice: NoticeItem;
   floating?: boolean;
-  onPauseChange?: (id: string | null) => void;
+  onPauseChange?: Dispatch<SetStateAction<string | null>>;
   onAskAi?: (message: string) => void;
   onDismiss?: (id: string) => void;
 }) {
@@ -3776,18 +3776,25 @@ function NoticeToastCard({ notice, floating = false, onPauseChange, onAskAi, onD
 
   const color = noticeAccentColor(notice.type);
   const lift = Math.min(-dragY, NOTICE_SWIPE_DISMISS_PX);
+  // A notice lets go of its own hold only: the pointer may already rest on another.
+  const letGo = () => onPauseChange?.((held) => (held === notice.id ? null : held));
   return (
     <div
       ref={cardRef}
       className="notice-shelf-item"
       onClick={onDismiss ? handleClick : undefined}
       onMouseEnter={() => onPauseChange?.(notice.id)}
+      // A click focuses the text too, but its focus holds no notice: it stays when the
+      // pointer leaves, and the notice would never go. The keyboard's does, and so does
+      // a tap where nothing hovers: a phone has no other way to keep one for reading.
       onMouseLeave={(event) => {
-        if (!event.currentTarget.contains(document.activeElement)) onPauseChange?.(null);
+        if (!event.currentTarget.querySelector(":focus-visible")) letGo();
       }}
-      onFocus={() => onPauseChange?.(notice.id)}
+      onFocus={(event) => {
+        if (event.target.matches(":focus-visible") || !window.matchMedia?.("(hover: hover)").matches) onPauseChange?.(notice.id);
+      }}
       onBlur={(event) => {
-        if (!event.currentTarget.matches(":hover")) onPauseChange?.(null);
+        if (!event.currentTarget.matches(":hover")) letGo();
       }}
       style={{
         display: "flex",
@@ -3904,7 +3911,7 @@ function NoticeToastCard({ notice, floating = false, onPauseChange, onAskAi, onD
   );
 }
 
-function NoticeShelf({ notices, floating = false, align = "left", onPauseChange, onAskAi, onDismiss }: { notices: NoticeItem[]; floating?: boolean; align?: "left" | "right"; onPauseChange?: (id: string | null) => void; onAskAi?: (message: string) => void; onDismiss?: (id: string) => void }) {
+function NoticeShelf({ notices, floating = false, align = "left", onPauseChange, onAskAi, onDismiss }: { notices: NoticeItem[]; floating?: boolean; align?: "left" | "right"; onPauseChange?: Dispatch<SetStateAction<string | null>>; onAskAi?: (message: string) => void; onDismiss?: (id: string) => void }) {
   if (notices.length === 0) return null;
   return (
     <div

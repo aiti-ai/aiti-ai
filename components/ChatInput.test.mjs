@@ -476,6 +476,33 @@ test("follow-up button renders with the fork hover-tooltip wrapper", () => {
   assert.match(html, /follow-up/i);
 });
 
+test("while an extension's question waits beside a run, the composer says so and its queue buttons wait", () => {
+  const render = (awaitsAnswer) => renderToStaticMarkup(
+    React.createElement(I18nProvider, null, React.createElement(ChatInput, {
+      onSend() {}, onAbort() {}, onSteer() {}, onFollowUp() {}, isStreaming: true, extensionUiWaiting: true, awaitsAnswer,
+    })),
+  );
+  const queueButtons = (html) => [...html.matchAll(/<button [^>]*aria-label="(?:Steer|Follow-up)"[^>]*>/g)].map((match) => match[0]);
+
+  const waiting = render(true);
+  assert.match(waiting, /placeholder="Waiting for your answer above…"/);
+  assert.equal(queueButtons(waiting).length, 2);
+  for (const button of queueButtons(waiting)) {
+    assert.match(button, /\bdisabled=""/);
+  }
+
+  // A panel a command opened is there too, but asks nothing. (In this fork SSR has no
+  // draft text, so an empty running composer disables the queue buttons either way; the
+  // holdsMessages wiring itself is pinned in the source below.)
+  const running = render(false);
+  assert.match(running, /placeholder="Steer now \/ queue follow-up\.\.\."/);
+  assert.equal(queueButtons(running).length, 2);
+  const chatInput = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
+  assert.match(chatInput, /hint=\{holdsMessages \? t\("chat\.waitingForAnswer"\)/);
+  assert.match(chatInput, /disabled=\{holdsMessages \|\| \(!canQueueStreamingMessage && !canSteerFromQueue\)\}/);
+  assert.match(chatInput, /disabled=\{holdsMessages \|\| !canQueueStreamingMessage\}/);
+});
+
 test("scrolls a long queue inside its own box, under the count and Recall (#1428)", () => {
   const html = renderToStaticMarkup(
     React.createElement(I18nProvider, null, React.createElement(ChatInput, {
@@ -974,6 +1001,7 @@ function chatInputCallback(name, context) {
     // [fork] the composer bus gate runs first; these checks drive the send paths
     // after it, so it lets every submission through.
     runComposerGate: async (text) => ({ text, cancel: false }),
+    holdsMessages: false,
     valueRef: { current: typeof context?.value === "string" ? context.value : "" },
     ...context,
   });
@@ -1014,6 +1042,44 @@ test("while a run streams, a bare /mcp opens Settings or is queued as before", a
   assert.deepEqual(await run("/mcp", true, { images: [{}] }), { builtin: [], prompts: [["/mcp", "steer", 1]], steered: [], cleared: 1 });
   // The composer's own built-ins are unchanged.
   assert.deepEqual(await run("/copy", true), { builtin: ["/copy"], prompts: [], steered: [], cleared: 0 });
+});
+
+test("while an extension's question waits beside a run, no message is queued and the draft stays", async () => {
+  // Typed as the answer, it reached the agent as another message.
+  const run = async (value, { mode = "steer", images = [], handled = false } = {}) => {
+    const calls = [];
+    const sendQueued = chatInputCallback("sendQueued", {
+      holdsMessages: true,
+      value,
+      recalledRef: { current: null },
+      setRecalledVisible() {},
+      applyChatHooks: (text) => text,
+      runComposerSubmit: (msg) => ({ text: msg, images: [] }),
+      attachedFiles: [], setAttachedFiles() {},
+      attachedImages: images,
+      onAudioUnlock() {},
+      clearInput: () => calls.push("cleared"),
+      onBuiltinCommand: async () => ({ handled }),
+      canRunBuiltinSlashCommandWhileStreaming,
+      isBareMcpCommand,
+      runBuiltinCommand: async (message) => { calls.push(`ran ${message}`); return handled; },
+      handleSend: async () => calls.push("sent"),
+      onPromptWithStreamingBehavior: () => calls.push("queued"),
+      onSteer: () => calls.push("queued"),
+      onFollowUp: () => calls.push("queued"),
+    });
+    sendQueued(mode);
+    await new Promise((resolve) => setImmediate(resolve));
+    return calls;
+  };
+  assert.deepEqual(await run("staging first please"), []);
+  assert.deepEqual(await run("staging first please", { mode: "followup" }), []);
+  assert.deepEqual(await run("like this", { images: [{}] }), []);
+  assert.deepEqual(await run("/skill:docx draft it"), []);
+  assert.deepEqual(await run("/mcp"), ["ran /mcp"]);
+  // A shell command and the composer's own commands are no message to the agent.
+  assert.deepEqual(await run("!git log -1"), ["sent"]);
+  assert.deepEqual(await run("/copy", { handled: true }), ["ran /copy"]);
 });
 
 test("handleSend lets a handled /mcp through while streaming and sends an unowned one when idle", async () => {

@@ -26,6 +26,7 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     sessionKey: 0,
     routerReplaced: null,
     refreshBumped: false,
+    draftsMoved: [],
   };
   const context = vm.createContext({
     crypto: globalThis.crypto,
@@ -35,6 +36,10 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
     selectedSession: capturedSelectedSession, // the stale closure value, if the code reads it
     selectedSessionRef: { current: active },
     activeNewSessionDraftKeyRef: { current: null },
+    newSessionDraftKeyFor: (draftId, cwd) => `new:${draftId}:${cwd}`,
+    parkedNewSessionDraftKey: (cwd) => `parked-new:${cwd}`,
+    rekeyDraft: (from, to) => { state.draftsMoved.push([from, to]); },
+    restoreNewSessionDraft: (cwd, key) => { state.draftsMoved.push([`parked-new:${cwd}`, key]); },
     invalidateWorkspaceRestore() {},
     clearTabOpenSession() {},
     setRefreshKey: () => { state.refreshBumped = true; },
@@ -57,6 +62,30 @@ function runHandleSessionDeleted(capturedSelectedSession, active) {
   return state;
 }
 
+function runHandleSessionEnded(sessionId, shown) {
+  assert.match(source, /onSessionEnded=\{handleSessionEnded\}/);
+  const start = source.indexOf("  const handleSessionEnded = useCallback");
+  const end = source.indexOf("  // The Agents switcher's Delete", start);
+  const state = { deleted: [], closed: [], moved: [] };
+  const activeNewSessionDraftKeyRef = { current: null };
+  const context = vm.createContext({
+    useCallback: (callback) => callback,
+    selectedSessionRef: { current: { id: shown } },
+    activeNewSessionDraftKeyRef,
+    chatInputRef: { current: { rekeyDraft: (from, to) => state.moved.push([from, to]) } },
+    apiRekeyDraft: () => assert.fail("the composer's own rekey keeps its live text"),
+    handleSessionDeleted: (id) => {
+      state.deleted.push(id);
+      if (id === shown) activeNewSessionDraftKeyRef.current = "new:fresh:/project";
+    },
+    handleCloseFileTab: (id) => state.closed.push(id),
+  });
+  vm.runInContext(stripTypeScriptTypes(`${source.slice(start, end)}
+    handleSessionEnded(${JSON.stringify(sessionId)});
+  `), context);
+  return state;
+}
+
 test("the delete callback guards on the render-synced ref, not captured state", () => {
   const body = handleSessionDeletedBody();
   assert.match(body, /const active = selectedSessionRef\.current;/);
@@ -70,21 +99,18 @@ test("the delete callback guards on the render-synced ref, not captured state", 
 });
 
 test("an extension's session end leaves the session and closes only its panel", () => {
-  assert.match(source, /onSessionEnded=\{handleSessionEnded\}/);
-  const start = source.indexOf("  const handleSessionEnded = useCallback");
-  const end = source.indexOf("  // The Agents switcher's Delete", start);
-  const state = { deleted: [], closed: [] };
-  const context = vm.createContext({
-    useCallback: (callback) => callback,
-    handleSessionDeleted: (id) => state.deleted.push(id),
-    handleCloseFileTab: (id) => state.closed.push(id),
-  });
-  vm.runInContext(stripTypeScriptTypes(`${source.slice(start, end)}
-    handleSessionEnded("side-session");
-  `), context);
+  const state = runHandleSessionEnded("side-session", "main-session");
   assert.deepEqual(state.deleted, ["side-session"]);
   assert.deepEqual(state.closed, ["agent:side-session"]);
+  assert.deepEqual(state.moved, [], "the main chat's draft stays");
 });
+
+test("the main chat's session ending, or deleted elsewhere, hands its draft to the fresh composer", () => {
+  const state = runHandleSessionEnded("main-session", "main-session");
+  assert.deepEqual(state.deleted, ["main-session"]);
+  assert.deepEqual(state.moved, [["main-session", "new:fresh:/project"]]);
+});
+
 
 test("a delete completing after the user navigated away keeps the new chat", () => {
   const deleting = { id: "gone-session", cwd: "/project-a", projectKey: "/project-a" };
@@ -106,6 +132,7 @@ test("a delete completing while the user is still on it falls back to the empty 
   assert.deepEqual(state.setNewSessionCwd, ["/project-a"]);
   assert.ok(state.newSessionDraftId);
   assert.equal(state.sessionKey, 1, "chat remounts as a fresh composer");
+  assert.deepEqual(state.draftsMoved, [["parked-new:/project-a", `new:${state.newSessionDraftId}:/project-a`]], "with what was left unsent in the project");
   assert.equal(state.routerReplaced, "/"); // [URL 规范] cwd 不进 URL：落裸应用路径，cwd 走 tab-session
 });
 

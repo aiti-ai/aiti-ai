@@ -213,6 +213,9 @@ export function useSessionModels(options: SessionModelsOptions) {
   const thinkingLevelPinsRef = useRef<Record<string, string>>({});
   const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
   const modelSwitchPendingRef = useRef(false);
+  // Counts a model or level pick made here as it starts and as it lands: a state read started
+  // before either must not put the earlier model or level back (`syncLiveModel(state, picks)`).
+  const modelPicksRef = useRef(0);
 
   useEffect(() => {
     if (isNew) onNewSessionChoicesChange?.({ model: newSessionModel, thinkingLevel: newSessionThinkingLevel });
@@ -232,7 +235,8 @@ export function useSessionModels(options: SessionModelsOptions) {
     ? (newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
     : currentThinkingLevel ?? (context?.messageCount === 0 ? newSessionDefaultThinkingLevel : null);
 
-  const syncLiveModel = useCallback((state?: LiveModelState) => {
+  const syncLiveModel = useCallback((state?: LiveModelState, picks?: number) => {
+    if (picks !== undefined && picks !== modelPicksRef.current) return;
     const next = state?.model
       ? { provider: state.model.provider, modelId: state.model.id }
       : null;
@@ -333,6 +337,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     const target = { provider, modelId };
     const previousOverride = currentModelOverride;
     modelSwitchPendingRef.current = true;
+    modelPicksRef.current += 1;
     setCurrentModelOverride(target);
     setModelSwitching(true);
     // Dormant session: hold the pick until the next real start instead of
@@ -399,6 +404,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       else await loadSession(sid, false, true);
     } finally {
       modelSwitchPendingRef.current = false;
+      modelPicksRef.current += 1;
       setModelSwitching(false);
     }
   }, [addNotice, agentRunning, currentModelOverride, deferControlCommand, isNew, loadSession, onLiveModelChange, syncLiveModel]);
@@ -726,6 +732,7 @@ export function useSessionModels(options: SessionModelsOptions) {
       setNewSessionThinkingLevel(level);
     } else {
       setCurrentThinkingOverride(level);
+      modelPicksRef.current += 1;
     }
     const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
     if (!sid) return;
@@ -733,6 +740,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     if (deferControlCommand(sid, { type: "set_thinking_level", level })) return;
     try {
       await sendAgentCommand(sid, { type: "set_thinking_level", level });
+      modelPicksRef.current += 1;
       if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
         setLiveThinkingLevel(level);
         setCurrentThinkingOverride(null);
@@ -797,7 +805,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, newSessionThinkingLevel,
     newSessionDefaultModel, savedDefaultThinkingLevel, currentModel, displayModel, displayThinkingLevel, modelSwitching,
     modelSwitchPending, modelsRefreshing, modelsRefreshable, refreshModels,
-    newSessionModelOverrideRef, thinkingLevelOverrideRef,
+    newSessionModelOverrideRef, thinkingLevelOverrideRef, modelPicksRef,
     setPendingModel, syncLiveModel, noteModelSelect, noteModelApplied, applySessionRead, applyNewSessionStartState,
     loadModels, loadAllModels, handleModelChange, handleSetDefaultModel, handleThinkingLevelChange, handleSetDefaultThinkingLevel,
   };

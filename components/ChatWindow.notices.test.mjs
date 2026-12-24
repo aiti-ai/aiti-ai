@@ -69,9 +69,9 @@ test("measures the notice line box from the card's own font size and line height
 });
 
 test("lets keyboard users pause and scroll long notices", () => {
-  assert.match(source, /onFocus=\{\(\) => onPauseChange\?\.\(notice\.id\)\}/);
-  assert.match(source, /onBlur=\{\(event\) => \{\s*if \(!event\.currentTarget\.matches\(":hover"\)\) onPauseChange\?\.\(null\)/);
-  assert.match(source, /onMouseLeave=\{\(event\) => \{\s*if \(!event\.currentTarget\.contains\(document\.activeElement\)\) onPauseChange\?\.\(null\)/);
+  assert.match(source, /onFocus=\{\(event\) => \{\s*if \(event\.target\.matches\(":focus-visible"\) \|\| !window\.matchMedia\?\.\("\(hover: hover\)"\)\.matches\) onPauseChange\?\.\(notice\.id\)/);
+  assert.match(source, /onBlur=\{\(event\) => \{\s*if \(!event\.currentTarget\.matches\(":hover"\)\) letGo\(\)/);
+  assert.match(source, /onMouseLeave=\{\(event\) => \{\s*if \(!event\.currentTarget\.querySelector\(":focus-visible"\)\) letGo\(\)/);
   // The text's padding is interpolated, so the pattern skips the style's braces
   assert.match(source, /<span\s+tabIndex=\{0\}\s+style=\{\{[\s\S]*?overflowY: "auto"/);
 });
@@ -136,4 +136,19 @@ test("a floating window stays until it is closed", () => {
   // whose remembered geometry it inherits.
   assert.match(queueLibSource, /const visible = action\.notice\.sticky\s*\?\s*state\.visible\.map\(\(notice\) => \(notice\.sticky && !notice\.exiting/);
   assert.match(queueLibSource, /const pending = action\.notice\.sticky\s*\?\s*state\.pending\.filter\(\(notice\) => !notice\.sticky\)/);
+});
+
+test("a clicked notice goes on leaving once the pointer is off it; the keyboard's focus or a phone's tap holds one", () => {
+  // The toast card follows the upstream pause rules, source-pinned (fork's custom toast card):
+  assert.match(source, /const letGo = \(\) => onPauseChange\?\.\(\(held\) => \(held === notice\.id \? null : held\)\);/);
+  assert.match(source, /onMouseLeave=\{\(event\) => \{\s*if \(!event\.currentTarget\.querySelector\(":focus-visible"\)\) letGo\(\);/);
+  assert.match(source, /onFocus=\{\(event\) => \{\s*if \(event\.target\.matches\(":focus-visible"\) \|\| !window\.matchMedia\?\.\("\(hover: hover\)"\)\.matches\) onPauseChange\?\.\(notice\.id\);\s*\}\}/);
+  assert.match(source, /onBlur=\{\(event\) => \{\s*if \(!event\.currentTarget\.matches\(":hover"\)\) letGo\(\);\s*\}\}/);
+});
+
+test("each notice has a close button that closes that one", () => {
+  // The fork's toast card renders the close button and calls onDismiss with its own id.
+  assert.match(source, /aria-label=\{t\("common\.close"\)\}/);
+  assert.match(source, /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\);\s*onDismiss\(notice\.id\);\s*\}\}/);
+  assert.match(source, /onDismiss=\{dismissNotice\}/);
 });

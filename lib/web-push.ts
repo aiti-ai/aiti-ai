@@ -47,10 +47,10 @@ export interface WebPushNotifier {
   removeSubscription: (endpoint: string) => void;
   notifySessionComplete: (sessionId: string, outcome?: SessionLastRun) => Promise<void>;
   /**
-   * A run waits on a dialog: the session's name titles it (else "Pi needs your attention"),
+   * A run waits on a dialog: the session's title titles it (else "Pi needs your attention"),
    * what the dialog asks is the body (else "An extension is waiting for your input.").
    */
-  notifySessionWaiting: (sessionId: string, sessionName: string | undefined, requestId: string, message: string) => Promise<void>;
+  notifySessionWaiting: (sessionId: string, title: string | undefined, requestId: string, message: string) => Promise<void>;
 }
 
 /**
@@ -262,9 +262,9 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
         tag: `pi-session-complete:${sessionId}`,
       }));
     },
-    notifySessionWaiting(sessionId, sessionName, requestId, message) {
+    notifySessionWaiting(sessionId, title, requestId, message) {
       return sendAll("needsInput", (locale) => ({
-        title: sessionName ?? localeText(locale, "attentionNeeded"),
+        title: title ?? localeText(locale, "attentionNeeded"),
         body: sliceText(message.trim(), 0, MAX_PUSH_BODY_CHARS) || localeText(locale, "extensionInputNeeded"),
         url: `/?session=${encodeURIComponent(sessionId)}`,
         // The page's own notification for this dialog (AppShell's handleAttentionNeeded) has the
@@ -328,7 +328,7 @@ export async function notifySessionComplete(sessionId: string, outcome?: Session
   await notifier.notifySessionComplete(sessionId, outcome);
 }
 
-export async function notifySessionWaiting(sessionId: string, sessionName: string | undefined, requestId: string, message: string): Promise<void> {
+export async function notifySessionWaiting(sessionId: string, title: string | undefined, requestId: string, message: string): Promise<void> {
   const notifier = await getNotifier();
-  await notifier.notifySessionWaiting(sessionId, sessionName, requestId, message);
+  await notifier.notifySessionWaiting(sessionId, title, requestId, message);
 }

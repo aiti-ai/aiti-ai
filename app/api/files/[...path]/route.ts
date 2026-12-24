@@ -61,6 +61,7 @@ import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
 import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
+import { compareFileNames } from "@/lib/search-tree";
 
 // 忽略规则已改为纯文件驱动（.gitignore + .aitignore，见 lib/file-ignore.ts）——
 // 不再有硬编码忽略集合；无 ignore 文件时全部显示（所见即磁盘）。
@@ -1278,9 +1279,9 @@ async function handleFileRequest(
         return [hidden ? { ...entry, hidden } : entry];
       })
       .sort((a, b) => {
-        // Dirs first, then files, both alphabetically
+        // Dirs first, then files, both by name
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        return a.name.localeCompare(b.name);
+        return compareFileNames(a.name, b.name);
       });
 
     // The ascendable parent directory (present only within allowed file roots, otherwise null) — the boundary

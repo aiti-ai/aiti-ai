@@ -1,6 +1,8 @@
 import { createAgentEventStream, createPendingAgentSessionHandle, type AgentEventStreamSession } from "@/lib/agent-event-stream";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
+import { wasSessionDeleted } from "@/lib/session-delete";
+import type { AgentWireEvent } from "@/lib/agent-events";
 import { waitForLiveSessionById } from "@/lib/session/live-wait";
 import { isValidLivenessHolder } from "@/lib/session-liveness";
 import { describeStreamClient } from "@/lib/stream-client";
@@ -80,6 +82,7 @@ export async function GET(
   if (live?.isAlive()) {
     sessionPromise = Promise.resolve(live);
   } else if (filePath) {
+    if (req.signal.aborted) return new Response(null, { status: 204 });
     // E3: a placeholder uuid is an external anchor, never a local pi session.
     // Opening the page (SSE included) must not resume the backend: stay pending
     // until an explicit start/send registers a handle (waitForLiveSessionById).
@@ -95,18 +98,21 @@ export async function GET(
       (onReady) => waitForLiveSessionById(id, onReady),
     ));
   } else {
-    return new Response("Session not found", { status: 404 });
+    if (!wasSessionDeleted(id)) return new Response("Session not found", { status: 404 });
+    // A page still on a session deleted elsewhere leaves it, as after ctx.shutdown(); a 404 only made it retry.
+    const ended: AgentWireEvent = { type: "session_ended", sessionId: id };
+    return new Response(`data: ${JSON.stringify(ended)}\n\n`, { headers: SSE_HEADERS });
   }
 
   const outputDeltas = query.get("outputDeltas") === "1";
   const stream = createAgentEventStream(req, id, sessionPromise as Promise<AgentEventStreamSession>, { holder, since, ...describeStreamClient(req.headers) }, { outputDeltas });
 
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
-  });
+  return new Response(stream, { headers: SSE_HEADERS });
 }
+
+const SSE_HEADERS = {
+  "Content-Type": "text/event-stream",
+  "Cache-Control": "no-cache, no-transform",
+  Connection: "keep-alive",
+  "X-Accel-Buffering": "no",
+};
