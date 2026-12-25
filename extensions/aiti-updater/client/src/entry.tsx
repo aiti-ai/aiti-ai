@@ -51,7 +51,10 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
   const config = opts?.config;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
   setLaunchState({ phase: "starting", startedAt: Date.now(), launchUrl, zh, ...(opts?.plan ? { plan: opts.plan } : {}) });
-  openUpdaterPanelWindow();
+  // Only the upgrade flow belongs to the updater panel (version + install & restart).
+  // Service restarts/stops get their own service-tunnels launch card instead — popping
+  // the updater panel there showed upgrade-only controls for a restart (2026-12-26).
+  if (!opts?.plan || opts.plan === "upgrade") openUpdaterPanelWindow();
   const post = (body: Record<string, unknown>) => fetch(launchUrl, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }).then((r) => r.json());

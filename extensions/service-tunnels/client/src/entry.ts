@@ -82,7 +82,7 @@ export default function register(ctx: {
     const isOpen = st !== "closed";
     return h("button", {
       type: "button",
-      title: "服务端口与隧道（发现 / 暴露 / 认证 / 自暴露）",
+      title: "服务端口与隧道（发现 / 公开 / 认证 / 自身公开）",
       "aria-label": "服务端口",
       "aria-haspopup": "dialog",
       "aria-expanded": isOpen,

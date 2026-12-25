@@ -988,6 +988,45 @@ async function launchSpawnAssistant(
   return { viaCmd, cmdError, launched };
 }
 
+/** Build the /launch success responder: enroll the assistant port + token,
+ *  probe candidate URLs from the request's browser host, and answer with the
+ *  launch payload (plan comes from the config the session was started with —
+ *  NOT from whatever the caller's default config happens to be). */
+function makeRespondWithUrls(opts: {
+  settings: UpdaterSettings;
+  activeConfig: string;
+  providerConfigured: () => boolean | undefined;
+  req: Request;
+}) {
+  return async (
+    runner: string,
+    lock: LockShape,
+    alreadyRunning: boolean,
+    exposedUrl?: { kind: string; url: string },
+  ) => {
+    const tk = assistantToken(lock);
+    // Re-register port + token on every response (idempotent reopen included):
+    // the service-tunnels token map is memory-only and dies with a host restart.
+    enrollAssistantPort(lock.port, tk, resolveSelfPort(opts.settings));
+    const browserHost = opts.req.headers.get("host");
+    const urls = await (launchDeps.probeCandidatesFn || defaultProbeCandidates)(lock.port!, tk, browserHost);
+    lastAssistantUrls = urls as typeof lastAssistantUrls;
+    if (exposedUrl) urls.unshift({ url: exposedUrl.url, reachable: true, source: "expose" } as any);
+    const rec = urls.find((u) => u.reachable);
+    return jsonResponse({
+      launched: true,
+      runner,
+      port: lock.port,
+      plan: readPlanFromConfigFile(opts.activeConfig),
+      urls,
+      recommended: rec?.url ?? null,
+      allUnreachable: !rec,
+      providerConfigured: opts.providerConfigured(),
+      ...(alreadyRunning ? { alreadyRunning: true } : {}),
+    });
+  };
+}
+
 /** Shared launch tail: ready wait → (timeout: still-starting 504 carrying the
  *  terminal session) → expose wait → port enrollment → candidate probing response.
  *  Used by BOTH the legacy synchronous flow and the two-phase "wait" call. */
@@ -3384,6 +3423,40 @@ const ext = {
         const launchPhase = String((launchBodyEarly as any)?.phase || "");
         const startPhase = launchPhase === "start";
         const waitPhase = launchPhase === "wait";
+        // Phase "wait" resumes the session created by phase "start". Handle it FIRST,
+        // before the existing-assistant preamble below: by the time this request
+        // lands, the freshly spawned assistant has already written lock.json, and the
+        // preamble compared the wait request's default config (no config in the body →
+        // settings.upgradeConfig) against the session's config, concluded "different
+        // config" and shut the new assistant down (2026-12-26 07:10 incident: assistant
+        // gone → exposed URL 502). The session already carries the config/plan it
+        // was started with.
+        if (waitPhase) {
+          const waitLaunchId = String((launchBodyEarly as any)?.launchId || "");
+          const sess = waitLaunchId ? launchSessions.get(waitLaunchId) : undefined;
+          if (sess) {
+            launchSessions.delete(waitLaunchId);
+            const sessProvider = sess.providerConfigured;
+            const respond = makeRespondWithUrls({
+              settings,
+              activeConfig: sess.activeConfig,
+              providerConfigured: () => sessProvider,
+              req,
+            });
+            return await launchWaitAndRespond({
+              ctx: serverCtx ?? ctx,
+              settings,
+              launched: sess.launched,
+              viaCmd: sess.viaCmd,
+              cmdError: sess.cmdError,
+              startedAt: sess.startedAt,
+              prevMtime: sess.prevMtime,
+              exposeMode: sess.exposeMode ?? (String((launchBodyEarly as any)?.exposeMode || "") || undefined),
+              respond,
+            });
+          }
+          // unknown/expired session → fall through to the legacy synchronous flow below
+        }
         const cfgOverride = ((launchBodyEarly as any)?.config as string | undefined) || "";
         // config override: the register flow generates a one-shot config and
         // launches with it (settings.upgradeConfig stays the upgrade default).
@@ -3420,28 +3493,12 @@ const ext = {
         // page answers, return its URL instead of spawning a second one (the st
         // core refuses concurrent runs — repeated Update clicks must reopen the
         // existing assistant window, not fail).
-        const respondWithUrls = async (runner: string, lock: LockShape, alreadyRunning: boolean, exposedUrl?: { kind: string; url: string }) => {
-          const tk = assistantToken(lock);
-          // Re-register port + token on every response (idempotent reopen included):
-          // the service-tunnels token map is memory-only and dies with a host restart.
-          enrollAssistantPort(lock.port, tk, resolveSelfPort(settings));
-          const browserHost = req.headers.get("host");
-          const urls = await (launchDeps.probeCandidatesFn || defaultProbeCandidates)(lock.port!, tk, browserHost);
-          lastAssistantUrls = urls as typeof lastAssistantUrls;
-          if (exposedUrl) urls.unshift({ url: exposedUrl.url, reachable: true, source: "expose" } as any);
-          const rec = urls.find((u) => u.reachable);
-          return jsonResponse({
-            launched: true,
-            runner,
-            port: lock.port,
-            plan: readPlanFromConfigFile(activeConfig),
-            urls,
-            recommended: rec?.url ?? null,
-            allUnreachable: !rec,
-            providerConfigured,
-            ...(alreadyRunning ? { alreadyRunning: true } : {}),
-          });
-        };
+        const respondWithUrls = makeRespondWithUrls({
+          settings,
+          activeConfig,
+          providerConfigured: () => providerConfigured,
+          req,
+        });
         const existing = readLock();
         if (existing && !existing.port) {
           // A lock without a port is either a booting/prefetching assistant (live
@@ -3529,25 +3586,6 @@ const ext = {
         const src = (launchBodyEarly as any)?.source as { url?: string; title?: string } | undefined;
         if (src?.url || src?.title) {
           extraEnv = { ...(extraEnv || {}), ASSISTANT_SOURCE_URL: String(src.url || "").slice(0, 500), ASSISTANT_SOURCE_TITLE: String(src.title || "").slice(0, 200) };
-        }
-        // Two-phase "wait": resume the session phase "start" stored (single-use).
-        // Unknown/expired session → fall through to the full synchronous flow below.
-        const waitLaunchId = waitPhase ? String((launchBody as any)?.launchId || "") : "";
-        const sess = waitLaunchId ? launchSessions.get(waitLaunchId) : undefined;
-        if (sess) {
-          launchSessions.delete(waitLaunchId);
-          providerConfigured = sess.providerConfigured;
-          return await launchWaitAndRespond({
-            ctx: serverCtx ?? ctx,
-            settings,
-            launched: sess.launched,
-            viaCmd: sess.viaCmd,
-            cmdError: sess.cmdError,
-            startedAt: sess.startedAt,
-            prevMtime: sess.prevMtime,
-            exposeMode: sess.exposeMode ?? exposeMode,
-            respond: respondWithUrls,
-          });
         }
         // Two-phase "start": spawn + open the observation terminal NOW, remember the
         // session, answer. The operator sees the "view details" button within seconds
