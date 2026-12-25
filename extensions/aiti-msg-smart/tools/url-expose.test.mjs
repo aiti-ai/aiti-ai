@@ -11,7 +11,7 @@ import test from "node:test";
 const r172 = (n) => `172.${n}.0.1`;
 const r192 = (n) => `192.${n}.1.1`;
 import {
-  localHostKind, analyzeUrl, maskUrl, normalizeBasePath, suggestBasePath,
+  localHostKind, analyzeUrl, maskUrl, normalizeBasePath, suggestBasePath, defaultExposeProtocol,
   composeExposedUrl, normalizeStatus, tunnelChoices, paramDefaults, cleanParams,
   buildExposeBody, pickResultUrls, isOpenableUrl, composeResultUrls,
 } from "../client/src/url-expose.js";
@@ -113,6 +113,21 @@ test("composeExposedUrl: Base Path is not written twice", () => {
     composeExposedUrl("https://x.example.com/dev", "http://127.0.0.1:30142/chat", "dev"),
     "https://x.example.com/dev/chat",
   );
+});
+
+test("defaultExposeProtocol: probe fallback tcp never overrides an http(s) URL", () => {
+  const http = analyzeUrl("http://127.0.0.1:18088/feature-tour-showcase/");
+  const https = analyzeUrl("https://127.0.0.1:8443/x");
+  // A dead port (or non-HTTP socket) makes detectProtocol fall back to "tcp"; the URL
+  // scheme must win so the form does not drop into the tcp-only path (no auth choices,
+  // forced risk confirm, ngrok TCP needs a paid card).
+  assert.equal(defaultExposeProtocol(http, "tcp"), "http");
+  assert.equal(defaultExposeProtocol(http, undefined), "http");
+  assert.equal(defaultExposeProtocol(https, "tcp"), "https");
+  assert.equal(defaultExposeProtocol(https, ""), "https");
+  // A real HTTP(S) observation still wins.
+  assert.equal(defaultExposeProtocol(http, "https"), "https");
+  assert.equal(defaultExposeProtocol(https, "http"), "http");
 });
 
 test("composeExposedUrl: keeps the expose token and merges queries", () => {

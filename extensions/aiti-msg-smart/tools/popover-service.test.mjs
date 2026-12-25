@@ -66,6 +66,24 @@ test("卡片点击穿透只针对非交互区：表单控件 / 可选择文本 /
   assert.match(clientSrc, /target\.closest\("input,textarea,select,option,label,a,\[data-msg-smart-selectable\],\[data-msg-smart-interactive\]"\)/);
 });
 
+test("expose form: protocol follows the URL scheme on dead-port tcp fallback; feedback stays visible; autofill blocked", async () => {
+  assert.match(clientSrc, /const protocol = defaultExposeProtocol\(analysis, detect && detect\.protocol\)/);
+  // Invisible feedback made a click on Expose look dead: error/result + submit live in a sticky footer.
+  assert.match(clientSrc, /"data-msg-smart-expose-footer": "1"/);
+  assert.match(clientSrc, /position: "sticky", bottom: "-6px"/);
+  assert.match(clientSrc, /"data-msg-smart-expose-feedback": "error"/);
+  assert.match(clientSrc, /"data-msg-smart-expose-feedback": "result"/);
+  // Validation points at the checkbox instead of echoing its label as an error.
+  assert.match(clientSrc, /ex\.error = T\.exposeNeedRisk/);
+  assert.match(clientSrc, /ex\.error = T\.exposeNeedOwnHost/);
+  // Saved site credentials must not autofill into tunnel params (ngrok Authtoken).
+  assert.match(clientSrc, /autoComplete: s\.type === "password" \? "new-password" : "off"/);
+  assert.match(clientSrc, /type: "text", value: String\(value \?\? ""\), autoComplete: "off"/);
+  const indexSrc = await readFile(new URL("../index.ts", import.meta.url), "utf8");
+  assert.equal((indexSrc.match(/"url\.expose\.needRisk"/g) || []).length, 3);
+  assert.equal((indexSrc.match(/"url\.expose\.needOwnHost"/g) || []).length, 3);
+});
+
 test("selection card vertical fit: measured card height decides below → above → clamp", () => {
   // A tall card (the expose form) used to hang below the viewport under a 130px check.
   assert.match(clientSrc, /const cardH = \(card && card\.offsetHeight\) \|\| 0;/);

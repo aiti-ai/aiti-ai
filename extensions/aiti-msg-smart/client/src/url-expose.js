@@ -119,6 +119,24 @@ export function normalizeBasePath(value) {
 }
 
 /**
+ * Default protocol for the compact expose form.
+ *
+ * The service-tunnels /status?detect=<port> probe falls back to "tcp" when
+ * nothing is listening (connection refused) or the socket is not HTTP(S). A URL
+ * the user explicitly wrote as http(s):// must not land in the tcp-only path
+ * (no auth providers, forced risk acknowledgement, ngrok TCP needs a paid
+ * account) just because the local service is down. Trust the probe only when it
+ * actually observed HTTP(S); otherwise follow the URL scheme.
+ */
+export function defaultExposeProtocol(analysis, detected) {
+  const d = String(detected || "").toLowerCase();
+  if (d === "http" || d === "https") return d;
+  let scheme = "";
+  try { scheme = String((analysis && analysis.url && analysis.url.protocol) || "").toLowerCase(); } catch {}
+  return scheme === "https:" ? "https" : "http";
+}
+
+/**
  * Prefill Base Path: the pi-web deployment prefix when the URL targets this
  * instance's own port, else the page's first path segment when the URL shares
  * it (both are conservative signals). Empty means "root".

@@ -41,7 +41,7 @@ import { actionKey, keyedTitle, keyedAttrs, installCardKeys } from "./card-keys.
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
 import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import {
-  analyzeUrl, maskUrl, suggestBasePath, normalizeStatus,
+  analyzeUrl, maskUrl, suggestBasePath, normalizeStatus, defaultExposeProtocol,
   tunnelChoices, paramDefaults, buildExposeBody, composeResultUrls, isOpenableUrl,
 } from "./url-expose.js";
 
@@ -180,7 +180,9 @@ export default function register(ctx) {
     exposeAuthParams: tr("url.expose.authParams") || "认证参数",
     exposeAllowDownload: tr("url.expose.allowDownload") || "允许下载隧道工具",
     exposeRiskNone: tr("url.expose.riskNone") || "无认证公开到公网，我明白风险",
+    exposeNeedRisk: tr("url.expose.needRisk") || "请先勾选「无认证公开到公网，我明白风险」",
     exposeOwnHost: tr("url.expose.ownHost") || "确认该地址属于本机",
+    exposeNeedOwnHost: tr("url.expose.needOwnHost") || "请先勾选「确认该地址属于本机」",
     exposeSelfPort: tr("url.expose.selfPort") || "这是 pi-web 自身端口，建议用 Self 页签",
     exposeExisting: tr("url.expose.existing") || "已暴露",
     exposeStop: tr("url.expose.stop") || "停止暴露",
@@ -755,7 +757,7 @@ export default function register(ctx) {
       const detect = detectRes.status === "fulfilled" && detectRes.value ? detectRes.value : null;
       ex.status = status;
       ex.selfPort = status.self && status.self.port ? Number(status.self.port) : null;
-      const protocol = detect && detect.protocol ? detect.protocol : "http";
+      const protocol = defaultExposeProtocol(analysis, detect && detect.protocol);
       const choices = tunnelChoices(status, protocol);
       const tunnel = choices.length ? choices[0].id : "cloudflared";
       const provider = status.providers.includes(status.defaultProvider) ? status.defaultProvider : "none";
@@ -807,8 +809,8 @@ export default function register(ctx) {
     const f = ex.form;
     const port = Number(f.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) { ex.error = "port 1-65535"; view.rerender(); return; }
-    if ((f.provider === "none" || f.protocol === "tcp") && !f.riskConfirm) { ex.error = T.exposeRiskNone; view.rerender(); return; }
-    if (ex.local && ex.local !== "loopback" && !f.ownHostConfirm) { ex.error = T.exposeOwnHost; view.rerender(); return; }
+    if ((f.provider === "none" || f.protocol === "tcp") && !f.riskConfirm) { ex.error = T.exposeNeedRisk; view.rerender(); return; }
+    if (ex.local && ex.local !== "loopback" && !f.ownHostConfirm) { ex.error = T.exposeNeedOwnHost; view.rerender(); return; }
     ex.busy = true;
     ex.error = null;
     ex.submittedBasePath = f.basePath;
@@ -890,7 +892,7 @@ export default function register(ctx) {
   }
   function urlTextInput(value, onValue, extra) {
     return h("input", {
-      type: "text", value: String(value ?? ""),
+      type: "text", value: String(value ?? ""), autoComplete: "off",
       onChange: (e) => onValue(e.target.value),
       onInput: (e) => onValue(e.target.value),
       style: { ...urlInputStyle, ...(extra || {}) },
@@ -920,6 +922,11 @@ export default function register(ctx) {
           type: s.type === "password" ? "password" : s.type === "number" ? "number" : "text",
           value: String(v ?? ""),
           placeholder: s.placeholder || "",
+          // Keep the browser's credential manager from autofilling saved site logins into
+          // tunnel params (e.g. the ngrok Authtoken password field paired with the site username).
+          name: prefix + s.key,
+          autoComplete: s.type === "password" ? "new-password" : "off",
+          spellCheck: false,
           onChange: (e) => setValue(s.key, e.target.value),
           onInput: (e) => setValue(s.key, e.target.value),
           style: { ...urlInputStyle, width: s.type === "number" ? 80 : 150 },
@@ -963,7 +970,7 @@ export default function register(ctx) {
         view.rerender();
       }, [{ value: "http", label: "http" }, { value: "https", label: "https" }, { value: "tcp", label: "tcp" }]), "proto"),
       urlField(T.exposePort, h("input", {
-        type: "number", min: 1, max: 65535, value: String(f.port),
+        type: "number", min: 1, max: 65535, value: String(f.port), autoComplete: "off",
         onChange: (e) => { f.port = e.target.value; }, onInput: (e) => { f.port = e.target.value; },
         style: { ...urlInputStyle, width: 76 },
       }), "port")));
@@ -1039,20 +1046,26 @@ export default function register(ctx) {
           h("span", { style: { ...urlMonoStyle, wordBreak: "break-all", flex: 1, minWidth: 0 } }, e.url || e.name || ""),
           h("button", { type: "button", style: urlDangerStyle, onClick: (ev) => { ev.stopPropagation(); stopExpose(view, e.name); } }, T.exposeStop)))));
     }
-    nodes.push(h("div", { key: "ex-submit", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
-      h("button", { type: "button", disabled: ex.busy, style: ex.busy ? { ...urlPrimaryStyle, opacity: 0.6, cursor: "default" } : urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); submitExpose(view); } }, ex.busy ? T.exposeBusy : T.exposeSubmit),
-      h("button", { type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
-    if (ex.error) nodes.push(h("div", { key: "ex-err", style: { fontSize: 10.5, color: "var(--danger, #f87171)", wordBreak: "break-word" } }, T.exposeError + ": " + ex.error));
+    // The form is usually taller than the panel's capped height. Feedback placed after
+    // the scroll area landed below the fold (clicking Expose looked like it did nothing:
+    // validation hints and tunnel errors were rendered out of view). Keep the error /
+    // result + submit row in a sticky footer so they always stay on screen.
+    const footer = [];
+    if (ex.error) footer.push(h("div", { key: "ex-err", "data-msg-smart-expose-feedback": "error", style: { fontSize: 10.5, color: "var(--danger, #f87171)", wordBreak: "break-word" } }, T.exposeError + ": " + ex.error));
     if (ex.result) {
       const urls = composeResultUrls(ex.result, view.urlAsk, ex.submittedBasePath !== undefined ? ex.submittedBasePath : f.basePath);
       if (urls.length) {
-        nodes.push(h("div", { key: "ex-res", style: { display: "flex", flexDirection: "column", gap: 3 } },
+        footer.push(h("div", { key: "ex-res", "data-msg-smart-expose-feedback": "result", style: { display: "flex", flexDirection: "column", gap: 3 } },
           h("div", { style: urlGroupTitle }, T.exposeResult),
           ...urls.map((u) => h("div", { key: u, style: { display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" } },
             h("button", { type: "button", title: u, style: { ...urlMonoStyle, flex: 1, minWidth: 0, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "3px 6px", color: "var(--accent)", cursor: "pointer" }, onClick: (ev) => { ev.stopPropagation(); openUrlPanel(view, u, view.urlAsk, true); } }, u),
             h("button", { type: "button", style: urlBtnStyle, onClick: (ev) => { ev.stopPropagation(); copyUrlTarget(view, u); } }, T.copy)))));
       }
     }
+    footer.push(h("div", { key: "ex-submit", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+      h("button", { type: "button", disabled: ex.busy, style: ex.busy ? { ...urlPrimaryStyle, opacity: 0.6, cursor: "default" } : urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); submitExpose(view); } }, ex.busy ? T.exposeBusy : T.exposeSubmit),
+      h("button", { type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
+    nodes.push(h("div", { key: "ex-foot", "data-msg-smart-expose-footer": "1", style: { position: "sticky", bottom: "-6px", margin: "auto -7px -6px", padding: "5px 7px 6px", background: "var(--bg)", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 5, zIndex: 1 } }, ...footer));
     // data-msg-smart-interactive: the card container is globally pointer-events:none (click-through); this block
     // needs normal interaction (form controls, wheel scrolling) — the marker lets the injected stylesheet restore pointer-events:auto.
     return [h("div", { key: "expose-panel", "data-msg-smart-interactive": "1", style: { display: "flex", flexDirection: "column", gap: 5, padding: "6px 7px", border: "1px solid var(--border)", borderRadius: 6, background: "color-mix(in srgb, var(--bg-hover) 55%, transparent)", maxHeight: "min(58vh, 430px)", overflow: "auto" } }, ...nodes)];
