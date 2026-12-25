@@ -34,6 +34,8 @@ import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./co
 import { prependHeader } from "./wi-pick-core";
 import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 import { isConflictXy } from "./nested-git";
+import { conflictItemsFromRefs } from "./conflict-ai";
+import { ConflictAiDialog } from "./conflict-ai-dialog";
 
 export type RepoOperation = "merge" | "rebase" | "cherry-pick" | "revert" | "am";
 
@@ -47,6 +49,8 @@ export interface FolderGitRefs {
   operation: RepoOperation | null;
   /** Unmerged conflict paths (never capped). */
   conflicts: string[];
+  /** Repository toplevel path (engine refs.repo) — AI handoff cwd + prompt path base. */
+  repo: string | null;
 }
 
 export interface FolderGit {
@@ -95,6 +99,7 @@ export function useFolderGit(root: string): FolderGit {
         dirtyFiles: r.data.dirtyFiles ?? [],
         operation: r.data.operation ?? null,
         conflicts: Array.isArray(r.data.conflicts) ? r.data.conflicts : [],
+        repo: typeof r.data.repo === "string" ? r.data.repo : null,
       });
     } else if (r.status === 404) {
       // Engine absent/disabled: hide the whole git surface.
@@ -212,6 +217,7 @@ export function OperationBanner(p: { git: FolderGit }) {
   const conflicts = git.refs?.conflicts ?? [];
   const [busy, setBusy] = useState<"continue" | "abort" | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
   if (!op) return null;
   const label = ct(OP_LABEL_KEY[op]);
   const runContinue = async () => {
@@ -245,6 +251,7 @@ export function OperationBanner(p: { git: FolderGit }) {
     }
   };
   return (
+    <>
     <div role="status" data-folder-git-op={op}
       style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "3px 10px", borderBottom: "1px solid var(--border)", fontSize: 10.5,
         background: conflicts.length > 0 ? "color-mix(in srgb, var(--git-conflict, #ad0707) 8%, transparent)" : "color-mix(in srgb, var(--warn, #b45309) 8%, transparent)" }}>
@@ -253,6 +260,11 @@ export function OperationBanner(p: { git: FolderGit }) {
       </span>
       <span style={{ flex: 1 }} />
       {err ? <span title={err} style={{ color: "var(--danger, #f87171)", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{err}</span> : null}
+      <button type="button" disabled={busy !== null} onClick={() => setAiOpen(true)} data-op-action="ai"
+        style={{ height: 20, padding: "0 8px", borderRadius: 5, fontSize: 10.5, fontWeight: 700, cursor: busy ? "not-allowed" : "pointer",
+          border: "1px solid color-mix(in srgb, var(--git-conflict, #ad0707) 45%, transparent)", background: "transparent", color: "var(--git-conflict, #ad0707)", opacity: busy ? 0.45 : 1 }}>
+        {ct("git.aiLaunch")}
+      </button>
       <button type="button" disabled={busy !== null || conflicts.length > 0} title={conflicts.length > 0 ? ct("git.opContinueBlocked") : undefined}
         onClick={() => void runContinue()} data-op-action="continue"
         style={{ height: 20, padding: "0 8px", borderRadius: 5, fontSize: 10.5, fontWeight: 700, cursor: busy || conflicts.length > 0 ? "not-allowed" : "pointer",
@@ -265,6 +277,11 @@ export function OperationBanner(p: { git: FolderGit }) {
         {busy === "abort" ? "…" : ct("git.opAbort", { op: label })}
       </button>
     </div>
+    {aiOpen ? (
+      <ConflictAiDialog repo={git.refs?.repo || ""} operation={git.refs?.operation ?? null} branch={git.refs?.current ?? null}
+        conflicts={conflictItemsFromRefs(git.refs)} onClose={() => setAiOpen(false)} />
+    ) : null}
+    </>
   );
 }
 
