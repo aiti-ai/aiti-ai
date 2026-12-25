@@ -1084,3 +1084,29 @@ test("push：按目标分支判断 upstream（当前分支有 upstream 时也正
   assert.equal(gitAt(w, ["for-each-ref", "--format=%(upstream:short)", "refs/heads/main"]).trim(), "origin/main");
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("refs.dirtyFiles：超过 200 条污染区时冲突项仍保留在前列", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-conflict-"));
+  initRepo(dir);
+  mkdirSync(join(dir, "sub"), { recursive: true });
+  commitFile(dir, "sub/conflict.txt", "base\n", "base");
+  gitAt(dir, ["checkout", "-qb", "other"]);
+  commitFile(dir, "sub/conflict.txt", "theirs\n", "theirs");
+  gitAt(dir, ["checkout", "-q", "main"]);
+  commitFile(dir, "sub/conflict.txt", "ours\n", "ours");
+  try {
+    gitAt(dir, ["merge", "other"]);
+    assert.fail("merge should conflict");
+  } catch { /* expected non-zero exit for the conflicting merge */ }
+  // >200 other dirty entries that sort BEFORE the conflicted path.
+  for (let i = 0; i < 210; i++) {
+    writeFileSync(join(dir, "a" + String(i).padStart(3, "0") + ".txt"), "x\n");
+  }
+  const refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.status, 200);
+  assert.equal(refs.body.dirtyFiles.length, 200);
+  const conflict = refs.body.dirtyFiles.find((f) => f.path === "sub/conflict.txt");
+  assert.ok(conflict, "unmerged path survives the dirtyFiles cap");
+  assert.equal(conflict.xy, "UU");
+  rmSync(dir, { recursive: true, force: true });
+});

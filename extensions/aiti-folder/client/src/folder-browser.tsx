@@ -41,7 +41,7 @@ import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { RemoteDialog } from "@aiti-ai/ext-shared/git-ops-client/remote-dialog";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
-import { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, nestedStatusRows, peekNestedRepos } from "./nested-git";
+import { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, nestedStatusRows, peekNestedRepos, changeBucketOf, isConflictXy } from "./nested-git";
 import { ct } from "./comp-i18n";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
@@ -830,15 +830,17 @@ async function discardUntrackedToTrash(absPath: string): Promise<void> {
 
 // ── 桶头（已暂存/工作区折叠项）：label (count) + hover 显示批量按钮；
 // 点击进 busy 态（spinner 常显直到完成——批量操作慢时给用户明确反馈），完成后恢复 hover 显隐。──
-function BucketHead(p: { label: string; count: number; batches?: Array<{ id: string; title: string; label: string; color?: string; confirm?: string; run: () => Promise<void> | void }>; requestDiscard?: (o: { title: string; message: string; run: () => void }) => void }) {
+function BucketHead(p: { label: string; count: number; tone?: "danger"; hint?: string; batches?: Array<{ id: string; title: string; label: string; color?: string; confirm?: string; run: () => Promise<void> | void }>; requestDiscard?: (o: { title: string; message: string; run: () => void }) => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
   const busy = busyId !== null;
   const show = busy || hovered;
+  const danger = p.tone === "danger";
   return (
     <div onMouseEnter={(e) => setHovered(true)} onMouseLeave={(e) => setHovered(false)}
-      style={{ display:"flex", alignItems:"center", gap:6, padding:"4px 10px 1px", fontSize:10, fontWeight:600, letterSpacing:"0.05em", textTransform:"uppercase" as const, color:"var(--text-dim)" }}>
+      style={{ display:"flex", alignItems:"center", gap:6, padding:"4px 10px 1px", fontSize:10, fontWeight:600, letterSpacing:"0.05em", textTransform:"uppercase" as const, color: danger ? "var(--git-conflict, #ad0707)" : "var(--text-dim)" }}>
       <span style={{ fontWeight:600 }}>{p.label} ({p.count})</span>
+      {p.hint ? <span style={{ fontWeight:400, letterSpacing:0, textTransform:"none" as const, color:"var(--text-dim)" }}>{p.hint}</span> : null}
       <span style={{ flex:1 }} />
       {(p.batches || []).map((b) => (
         <button key={b.id} data-batch-btn type="button" title={b.title} aria-label={b.title} disabled={busy}
@@ -857,8 +859,8 @@ function BucketHead(p: { label: string; count: number; batches?: Array<{ id: str
 // ── 变更区段文件行：与树内文件行同款 hover 操作区（FileOpsMenu：@/🗑/⬇️/⋮ 菜单）──
 // 相对路径显示走 relFromBase（分隔符/大小写兼容 Windows——git status 的 filePath 是
 // 服务端 path.resolve 产物反斜杠形式，直接 startsWith(root+"/") 必失败→显示完整绝对路径）。
-function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (x: { path: string; name: string; isDir: boolean }) => void; t: TFn; onRefresh: () => void; staged?: boolean; untracked?: boolean; onGitIgnore?: (rel: string) => void; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope (nested repo files = nested dir; default = open root) */ gitScope?: string }) {
-  const { st, root, cwd, onOpenFile, onAtMention, onTrash, t: tt, onRefresh, staged, untracked, onGitIgnore, gitOp, onRequestDiscard } = o;
+function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (x: { path: string; name: string; isDir: boolean }) => void; t: TFn; onRefresh: () => void; staged?: boolean; untracked?: boolean; conflict?: boolean; onGitIgnore?: (rel: string) => void; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope (nested repo files = nested dir; default = open root) */ gitScope?: string }) {
+  const { st, root, cwd, onOpenFile, onAtMention, onTrash, t: tt, onRefresh, staged, untracked, conflict, onGitIgnore, gitOp, onRequestDiscard } = o;
   const [hovered, setHovered] = useState(false);
   const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
   const rel = relFromBase(st.filePath, root) || st.filePath;
@@ -879,16 +881,18 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
     <div onClick={openRow} title={targetPath}
       onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
       onContextMenu={(e:any)=>{ e.preventDefault(); e.stopPropagation(); setHovered(true); setCtxAnchor({ x: e.clientX, y: e.clientY }); }}
-      style={{ position:"relative", display:"flex", alignItems:"center", gap:6, paddingLeft:10, paddingRight:8, height:24, cursor:"pointer", borderRadius:4, userSelect:"none", background:hovered?"var(--bg-hover)":"transparent" }}>
+      style={{ position:"relative", display:"flex", alignItems:"center", gap:6, paddingLeft:10, paddingRight:8, height:24, cursor:"pointer", borderRadius:4, userSelect:"none", background:hovered?"var(--bg-hover)":(conflict?"color-mix(in srgb, var(--git-conflict, #ad0707) 8%, transparent)":"transparent") }}>
       <GitBadge status={st} t={tt} />
       {isDir ? <span style={{ flexShrink:0, display:"flex", alignItems:"center", color:"var(--text-dim)" }}><FolderIcon open={false} size={13} /></span> : null}
       <span ref={relLabelRef} style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{relLabel}</span>
       {/* hover = git 快捷钮（＋/diff/✕，2026-11-24 用户拍板恢复）+ ⋮（文件动作全量菜单，快捷钮 @/🗑/⬇ 隐藏防叠压） */}
       {gitOp ? (
         <span data-fileops style={{ display:"flex", alignItems:"center", gap:2, opacity:hovered?1:0, transition:"opacity 0.12s", flexShrink:0 }}>
-          {gitBtn(staged ? ct("git.unstageTitle") : ct("git.stageTitle"), staged ? "−" : "＋", () => gitOp(staged ? "unstage" : "stage", rel), "st")}
+          {conflict
+            ? gitBtn(ct("git.resolveTitle"), "＋", () => gitOp("stage", rel), "rs", "var(--git-conflict, #ad0707)")
+            : gitBtn(staged ? ct("git.unstageTitle") : ct("git.stageTitle"), staged ? "−" : "＋", () => gitOp(staged ? "unstage" : "stage", rel), "st")}
           {!isDir ? gitBtn(ct("git.diffTitle"), "diff", () => { void openGitReview({ kind: "file", path: st.filePath }); }, "df") : null}
-          {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : ct("git.discardConfirm", { path: rel }); const run = () => { if (un) { onTrash({ path: targetPath, name: lastSeg(targetPath) || targetPath, isDir }); } else { gitOp("discard", rel); } }; if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; run(); }); } }, "ds", "#d6a84b")}
+          {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : conflict ? ct("git.discardConflictConfirm", { path: rel }) : ct("git.discardConfirm", { path: rel }); const run = () => { if (un) { onTrash({ path: targetPath, name: lastSeg(targetPath) || targetPath, isDir }); } else { gitOp("discard", rel); } }; if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; run(); }); } }, "ds", "#d6a84b")}
         </span>
       ) : null}
       <FileOpsMenu filePath={targetPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} isDir={isDir} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} />
@@ -925,15 +929,22 @@ export function ChangesList(p: {
   const xyMap = new Map((git.refs?.dirtyFiles ?? []).map((f) => [f.path.replace(/\\/g, "/"), f.xy]));
   const relOf = (filePath: string) => (relFromBase(filePath, root) || filePath).replace(/\\/g, "/");
   const relRows = p.files.map((st: any) => ({ st, rel: relOf(st.filePath) }));
-  const isStaged = (rel: string) => { const xy = xyMap.get(rel) ?? xyMap.get(rel + "/"); return !!xy && xy[0] !== " " && xy[0] !== "?"; };
-  const stagedRows = git.avail === true ? relRows.filter((r) => isStaged(r.rel)) : [];
-  const unstagedRows = relRows.filter((r) => !stagedRows.includes(r));
+  // The status payload carries indexStatus/worktreeStatus on every row, so bucket classification
+  // stays complete even when the engine's dirtyFiles list is capped. Conflicts are their own group.
+  const bucketOf = (r: { st: any; rel: string }) => changeBucketOf(r.st, xyMap.get(r.rel) ?? xyMap.get(r.rel + "/"));
+  const conflictRows = relRows.filter((r) => bucketOf(r) === "conflict");
+  const otherRows = relRows.filter((r) => bucketOf(r) !== "conflict");
+  const stagedRows = git.avail === true ? otherRows.filter((r) => bucketOf(r) === "staged") : [];
+  const unstagedRows = otherRows.filter((r) => !stagedRows.includes(r));
 
-  const rowEl = (r: { st: any; rel: string }) => (
-    <ChangedFileRow key={r.st.filePath} st={r.st} root={root} cwd={p.cwd} onOpenFile={p.onOpenFile} onOpenFolder={p.onOpenFolder} onAtMention={p.onAtMention} onTrash={p.onTrash} t={t} onRefresh={p.onRefresh} untracked={r.st.status === "untracked"} onGitIgnore={p.onGitIgnore} onRequestDiscard={p.onRequestDiscard} gitScope={root}
-      staged={git.avail === true ? isStaged(r.rel) : undefined}
-      gitOp={git.avail === true ? (kind, rel) => { void git.op(kind, rel); } : undefined} />
-  );
+  const rowEl = (r: { st: any; rel: string }) => {
+    const conflict = bucketOf(r) === "conflict";
+    return (
+      <ChangedFileRow key={r.st.filePath} st={r.st} root={root} cwd={p.cwd} onOpenFile={p.onOpenFile} onOpenFolder={p.onOpenFolder} onAtMention={p.onAtMention} onTrash={p.onTrash} t={t} onRefresh={p.onRefresh} untracked={r.st.status === "untracked"} conflict={conflict} onGitIgnore={p.onGitIgnore} onRequestDiscard={p.onRequestDiscard} gitScope={root}
+        staged={conflict ? false : git.avail === true ? bucketOf(r) === "staged" : undefined}
+        gitOp={git.avail === true ? (kind, rel) => { void git.op(kind, rel); } : undefined} />
+    );
+  };
   const stats = p.stats;
   return (
     <div style={p.nested
@@ -942,6 +953,9 @@ export function ChangesList(p: {
       {!p.nested ? (
         <div style={{ display: "flex", alignItems: "center", gap: 6, height: 24, padding: "0 10px", fontSize: 12 }}>
           <span style={{ color: "var(--text-dim)" }}>{t("files.changedCount", { count: p.files.length })}</span>
+          {conflictRows.length > 0 ? (
+            <span style={{ color: "var(--git-conflict, #ad0707)", fontWeight: 600 }}>{ct("git.conflictCount", { count: conflictRows.length })}</span>
+          ) : null}
           {stats ? (
             <>
               <span style={{ color: "var(--git-added, #587c0c)", fontFamily: "var(--font-mono)" }}>+{stats.additions}</span>
@@ -949,6 +963,12 @@ export function ChangesList(p: {
             </>
           ) : null}
         </div>
+      ) : null}
+      {conflictRows.length > 0 ? (
+        <>
+          <BucketHead label={ct("git.conflictBucket")} count={conflictRows.length} tone="danger" hint={ct("git.conflictHint")} />
+          {conflictRows.map(rowEl)}
+        </>
       ) : null}
       {git.avail === true && stagedRows.length > 0 ? (
         <BucketHead label={ct("git.stagedBucket")} count={stagedRows.length} requestDiscard={p.onRequestDiscard} batches={[
@@ -1087,6 +1107,7 @@ function NestedGitBar(p: {
 }) {
   const { dir, git, open, t: tt } = p;
   const engine = git.avail === true && !!git.refs?.current;
+  const conflictCount = (git.refs?.dirtyFiles ?? []).filter((f) => isConflictXy(f.xy)).length;
   const [hovered, setHovered] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncTarget, setSyncTarget] = useState<{ remote?: string; branch?: string } | null>(null);
@@ -1198,6 +1219,13 @@ function NestedGitBar(p: {
         style={{ display: "inline-flex", alignItems: "center", maxWidth: "100%", minWidth: 0, cursor: "pointer", flexShrink: 1 }}>
         <BranchChipBadge branch={branch} dirtyCount={count} open={open} title={chipTitle} />
       </span>
+      {conflictCount > 0 ? (
+        <button type="button" title={ct("git.conflictChipTitle")} onClick={p.onToggleOpen}
+          style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "1px 5px", borderRadius: 5, cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 10, fontWeight: 700, flexShrink: 0,
+            color: "var(--git-conflict, #ad0707)", border: "1px solid color-mix(in srgb, var(--git-conflict, #ad0707) 45%, transparent)", background: "color-mix(in srgb, var(--git-conflict, #ad0707) 10%, transparent)" }}>
+          ⚠ {ct("git.conflictChip", { count: conflictCount })}
+        </button>
+      ) : null}
       {/* Sync counters: always visible when expanded (engine only) — same semantics as the root GitBar */}
       {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => setSyncTarget({}), children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
       {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => setSyncTarget({}), children: <><MiArrowDownSmall />{ab[1]}</> }) : null}

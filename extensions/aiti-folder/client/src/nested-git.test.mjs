@@ -9,7 +9,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
-const { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, statusFromXy, nestedStatusRows } = await import("./nested-git.ts");
+const { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, statusFromXy, nestedStatusRows, isConflictXy, changeBucketOf } = await import("./nested-git.ts");
 
 // ── fetch mock (module-level fetch is what nested-git.ts calls) ──
 const calls = [];
@@ -81,4 +81,20 @@ test("nestedStatusRows: synthesizes absolute rows, skips ignored, guards empty i
   assert.equal(dirRows[0].isDirectory, true);
   assert.equal(nestedStatusRows("", [{ xy: "M ", path: "x" }]).length, 0);
   assert.equal(nestedStatusRows("/w", undefined).length, 0);
+});
+
+test("isConflictXy / changeBucketOf: unmerged pairs get their own bucket", () => {
+  for (const pair of ["DD", "AU", "UD", "UA", "DU", "AA", "UU"]) assert.equal(isConflictXy(pair), true, pair);
+  assert.equal(isConflictXy("MM"), false);
+  assert.equal(isConflictXy("A "), false);
+  // Row's own index/worktree status wins over a missing/truncated xy list.
+  assert.equal(changeBucketOf({ status: "conflict", indexStatus: "U", worktreeStatus: "U" }), "conflict");
+  assert.equal(changeBucketOf({ status: "modified", indexStatus: "U", worktreeStatus: "U" }, "UU"), "conflict");
+  assert.equal(changeBucketOf({ status: "modified", indexStatus: "M", worktreeStatus: " " }), "staged");
+  assert.equal(changeBucketOf({ status: "modified", indexStatus: " ", worktreeStatus: "M" }), "unstaged");
+  assert.equal(changeBucketOf({ status: "untracked", indexStatus: "?", worktreeStatus: "?" }), "unstaged");
+  // Fallback to xy when the row has no pair fields.
+  assert.equal(changeBucketOf(null, "UU"), "conflict");
+  assert.equal(changeBucketOf(null, "M "), "staged");
+  assert.equal(changeBucketOf(null, " M"), "unstaged");
 });

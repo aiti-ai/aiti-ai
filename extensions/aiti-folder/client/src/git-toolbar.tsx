@@ -33,6 +33,7 @@ import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./commit-actions";
 import { prependHeader } from "./wi-pick-core";
 import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
+import { isConflictXy } from "./nested-git";
 
 export interface FolderGitRefs {
   current: string | null;
@@ -202,6 +203,7 @@ export function GitBar(p: {
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const ab = git.refs?.aheadBehind ?? null;
+  const conflictCount = (git.refs?.dirtyFiles ?? []).filter((f) => isConflictXy(f.xy)).length;
   // Worktree surface for the shared branch panel (Worktrees tab + wt mode): host /api/worktrees*,
   // lazily loaded the first time the panel opens.
   const worktree = useWorktree({ cwd: root, apiUrl, onCwdChange: p.onCwdChange });
@@ -359,6 +361,13 @@ export function GitBar(p: {
         </svg>
         <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{git.refs.current}</span>
       </span>
+      {conflictCount > 0 ? (
+        <button type="button" data-folder-git-conflicts="1" title={ct("git.conflictChipTitle")} onClick={() => p.onToggleChanges?.()}
+          style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "1px 6px", borderRadius: 5, cursor: p.onToggleChanges ? "pointer" : "default", fontFamily: "var(--font-mono)", fontSize: 10.5, fontWeight: 700, flexShrink: 0,
+            color: "var(--git-conflict, #ad0707)", border: "1px solid color-mix(in srgb, var(--git-conflict, #ad0707) 45%, transparent)", background: "color-mix(in srgb, var(--git-conflict, #ad0707) 10%, transparent)" }}>
+          ⚠ {ct("git.conflictChip", { count: conflictCount })}
+        </button>
+      ) : null}
       {/* SyncBar: ↑ahead ↓behind */}
       {ab && ab[0] > 0 ? (
         <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => setSyncTarget({})}
@@ -594,7 +603,10 @@ function CommitDialogBody(p: {
   onDraftChange?: (message: string, auto: string | null) => void;
 }) {
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
-  const staged0 = useMemo(() => new Set(p.dirtyFiles.filter((f) => f.xy[0] !== " " && f.xy[0] !== "?").map((f) => f.path)), [p.dirtyFiles]);
+  // Unmerged entries (UU/AA/DD/...) are not staged: checking one stages it as resolved
+  // (`git add`), so keep them out of the initial selection and lower the bulk actions.
+  const staged0 = useMemo(() => new Set(p.dirtyFiles.filter((f) => !isConflictXy(f.xy) && f.xy[0] !== " " && f.xy[0] !== "?").map((f) => f.path)), [p.dirtyFiles]);
+  const conflictCount = p.dirtyFiles.filter((f) => isConflictXy(f.xy)).length;
   const [checked, setChecked] = useState<Set<string>>(staged0);
   const [message, setMessage] = useState(p.initialDraft?.message ?? p.initialMessage ?? "");
   const [amend, setAmend] = useState(false);
@@ -797,17 +809,23 @@ function CommitDialogBody(p: {
     <>
         <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "6px 12px" }}>
           <div style={{ display: "flex", gap: 6, margin: "4px 0" }}>
-            <button type="button" onClick={() => setChecked(new Set(p.dirtyFiles.map((f) => f.path)))} style={miniGhost()}>{ct("git.stageAll")}</button>
+            <button type="button" onClick={() => setChecked(new Set(p.dirtyFiles.filter((f) => !isConflictXy(f.xy)).map((f) => f.path)))} style={miniGhost()}>{ct("git.stageAll")}</button>
             <button type="button" onClick={() => setChecked(new Set(staged0))} style={miniGhost()}>{ct("git.stageNone")}</button>
             <span style={{ flex: 1 }} />
             <span style={{ fontSize: 10.5, color: "var(--text-dim)", alignSelf: "center", fontFamily: "var(--font-mono)" }}>
               {ct("git.stagedCount", { count: checked.size })}
             </span>
           </div>
+          {conflictCount > 0 ? (
+            <div role="note" style={{ fontSize: 10.5, color: "var(--git-conflict, #ad0707)", margin: "0 0 4px" }}>
+              {ct("git.commitConflictHint", { count: conflictCount })}
+            </div>
+          ) : null}
           {p.dirtyFiles.map((f) => {
             const on = checked.has(f.path);
+            const conflict = isConflictXy(f.xy);
             return (
-              <label key={f.path} style={{ display: "flex", alignItems: "center", gap: 7, padding: "2.5px 0", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)" }}>
+              <label key={f.path} title={conflict ? ct("git.resolveTitle") : undefined} style={{ display: "flex", alignItems: "center", gap: 7, padding: "2.5px 0", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 10.5, color: conflict ? "var(--git-conflict, #ad0707)" : "var(--text-muted)" }}>
                 <input type="checkbox" checked={on} onChange={(e) => setChecked((prev) => {
                   const next = new Set(prev);
                   if (e.target.checked) next.add(f.path); else next.delete(f.path);

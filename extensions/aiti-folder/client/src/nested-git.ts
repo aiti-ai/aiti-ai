@@ -46,16 +46,38 @@ export async function fetchNestedRepos(apiUrlFn: (p: string) => string, dir: str
 
 // ── xy → status synthesis ──
 const CONFLICT_PAIRS = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+/** Whether an xy pair (git status porcelain v1) is an unmerged entry. */
+export function isConflictXy(xy: string): boolean {
+  const pair = (xy || "  ").slice(0, 2).padEnd(2, " ");
+  return CONFLICT_PAIRS.has(pair) || pair.includes("U");
+}
 /** Engine dirtyFiles xy pair → GitFileStatus kind. `!!` (ignored) → null (not surfaced). */
 export function statusFromXy(xy: string): { status: string; code: string } | null {
   const pair = (xy || "  ").slice(0, 2).padEnd(2, " ");
   if (pair === "??") return { status: "untracked", code: "U" };
   if (pair === "!!") return null;
-  if (CONFLICT_PAIRS.has(pair) || pair.includes("U")) return { status: "conflict", code: "C" };
+  if (isConflictXy(pair)) return { status: "conflict", code: "C" };
   if (pair.includes("D")) return { status: "deleted", code: "D" };
   if (pair.includes("R") || pair.includes("C")) return { status: "renamed", code: "R" };
   if (pair.includes("A")) return { status: "added", code: "A" };
   return { status: "modified", code: "M" };
+}
+/**
+ * Changes-list bucket for a status row: unmerged entries win, then staged (index column
+ * non-blank and not `?`), everything else is an unstaged worktree change.
+ * Prefers the row's own indexStatus/worktreeStatus (the host status payload always carries
+ * them, so a truncated dirtyFiles list cannot misclassify); falls back to the xy pair.
+ */
+export function changeBucketOf(
+  st: { status?: string; indexStatus?: string; worktreeStatus?: string } | null | undefined,
+  xy?: string,
+): "conflict" | "staged" | "unstaged" {
+  if (st && st.status === "conflict") return "conflict";
+  const hasPair = !!(st && typeof st.indexStatus === "string" && typeof st.worktreeStatus === "string"
+    && st.indexStatus.length === 1 && st.worktreeStatus.length === 1);
+  const pair = hasPair ? (st!.indexStatus! + st!.worktreeStatus!).slice(0, 2) : (xy || "").slice(0, 2).padEnd(2, " ");
+  if (isConflictXy(pair)) return "conflict";
+  return pair[0] !== " " && pair[0] !== "?" ? "staged" : "unstaged";
 }
 /** Engine refs.dirtyFiles (repo-relative) → absolute GitFileStatus rows for the badge merge. */
 export function nestedStatusRows(repoDir: string, dirtyFiles: { xy: string; path: string }[] | undefined | null): any[] {

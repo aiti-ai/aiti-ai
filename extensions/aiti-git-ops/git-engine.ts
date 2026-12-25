@@ -346,6 +346,11 @@ export async function gitRefs(cwd: string): Promise<Refs> {
     abCache.set(repo, ab);
   }
   const dirty = await statusEntries(repo);
+  // Unmerged entries (merge/rebase conflicts) are what the UI must surface first: keep them
+  // ahead of the cap so a large dirty tree can never drop a conflict row from dirtyFiles.
+  const isUnmerged = (e: StatusEntry) => e.xy.includes("U") || e.xy === "DD" || e.xy === "AA";
+  const unmerged = dirty.filter(isUnmerged);
+  const merged = dirty.filter((e) => !isUnmerged(e));
   let head: string | null = null;
   try {
     head = (await run(repo, ["rev-parse", "HEAD"], 15_000)).trim() || null;
@@ -359,8 +364,9 @@ export async function gitRefs(cwd: string): Promise<Refs> {
     branchMeta: { ...bRefs.meta, ...rRefs.meta, ...tRefs.meta },
     aheadBehind: ab.v,
     dirtyCount: dirty.length,
-    // 部分暂存勾选清单（cap 200 防超大脏区；xy 供 UI 标 staged/??）
-    dirtyFiles: dirty.slice(0, 200).map((e) => ({ xy: e.xy, path: e.path })),
+    // Partial staging pick list (cap 200 to bound huge dirty trees; xy drives staged/?? in the UI).
+    // Conflicts stay in front so the UI always sees every unmerged path.
+    dirtyFiles: [...unmerged, ...merged.slice(0, Math.max(0, 200 - unmerged.length))].map((e) => ({ xy: e.xy, path: e.path })),
   };
 }
 
