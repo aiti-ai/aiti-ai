@@ -136,6 +136,7 @@ export function LaunchCard({ t, onClose }: {
         <span style={{ flex: 1 }} />
         <button onClick={() => void loadLogs()} style={{ padding: "3px 10px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text)" }}>{t("up.launch.log")}</button>
         <button onClick={closeAndStop} title={t("up.launch.closeHint")} style={{ padding: "3px 10px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--danger, #f87171)" }}>{t("up.launch.close")}</button>
+        <button onClick={onClose} title={t("up.launch.dismissHint")} aria-label={t("up.launch.dismiss")} style={{ padding: "3px 9px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text-muted)" }}>✕</button>
       </div>
 
       <div style={{ flex: "1 1 auto", overflow: "auto", padding: "10px 12px" }}>
