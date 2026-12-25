@@ -552,10 +552,13 @@ export function PortsTab({
 /** `excludeModes` lets a host that cannot serve some modes hide them: the upgrade
  *  assistant card drops "proxy", because proxy is tied to the pi-web host itself and the
  *  whole point of that card is to stay reachable while the host is stopped. */
-export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes }: {
+export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes, urlToken }: {
   port: number;
   t: (key: string, params?: Record<string, string>) => string;
   openInNewTab: (url: string) => void;
+  /** Token for ports whose pages gate on ?tk= (the assistant): appended to every
+   *  displayed / opened expose URL when it is not already present. */
+  urlToken?: string;
   /** This port's exposes (running or not) — decides the button state. */
   exposes: ExposeInfo[];
   /** Stop ONE expose by name (the currently-selected combo's channel). */
@@ -1474,14 +1477,21 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           {(() => {
             // One address, two spellings: the fresh result carries ?tk= while the stored
             // expose record does not, so plain string de-dup showed the same URL twice.
-            // Key by origin+path and keep the variant that carries the token.
+            // Key by origin+path and keep the variant that carries the token. When the
+            // caller knows the port's token (urlToken), bare URLs get it appended here so
+            // every click / QR code opens an authorized page.
+            const withToken = (raw: string): string => {
+              if (!urlToken || /[?&]tk=/.test(raw)) return raw;
+              return `${raw}${raw.includes("?") ? "&" : "?"}tk=${encodeURIComponent(urlToken)}`;
+            };
             const byBase = new Map<string, string>();
-            for (const u of [
+            for (const raw of [
               ...(result ? [result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])] : []),
               ...(existing ? [existing.url, existing.localUrl, existing.baseUrl, existing.domainUrl] : []),
             ]) {
-              if (!u) continue;
-              const key = String(u).split("?")[0];
+              if (!raw) continue;
+              const u = withToken(String(raw));
+              const key = u.split("?")[0];
               const prev = byBase.get(key);
               if (!prev || (!/[?&]tk=/.test(prev) && /[?&]tk=/.test(u))) byBase.set(key, u);
             }
@@ -1496,7 +1506,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
             </div>
           ))}
           {result.loginUrl && (
-            <button onClick={() => openInNewTab(result.loginUrl!)}
+            <button onClick={() => openInNewTab(urlToken && !/[?&]tk=/.test(result.loginUrl!) ? `${result.loginUrl}${result.loginUrl!.includes("?") ? "&" : "?"}tk=${encodeURIComponent(urlToken)}` : result.loginUrl!)}
               style={{ marginTop: 6, padding: "4px 12px", background: "none", border: "1px solid var(--border)", borderRadius: 5, color: "var(--text-muted)", cursor: "pointer", fontSize: 11, flexShrink: 0 }}>
               {t("services.openLogin")}
             </button>

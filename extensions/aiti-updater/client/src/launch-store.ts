@@ -36,6 +36,8 @@ export interface LaunchState {
   recommended?: string;
   urls?: LaunchCandidate[];
   allUnreachable?: boolean;
+  /** assistant plan from the launch response (upgrade / restart-service / ...) */
+  plan?: string;
 }
 
 type Listener = () => void;

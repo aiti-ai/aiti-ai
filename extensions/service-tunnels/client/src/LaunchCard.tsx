@@ -31,6 +31,11 @@ export function LaunchCard({ t, onClose }: {
   const [logs, setLogs] = useState<string[] | null>(null);
   /** Candidate addresses of THIS launch. `ok === null` = still probing from this browser. */
   const [addrs, setAddrs] = useState<Array<{ url: string; ok: boolean | null }>>([]);
+  /** Plan of the running assistant (upgrade / restart-service / ...) — drives the title. */
+  const [plan, setPlan] = useState<string>("upgrade");
+  /** Access token for the assistant port (?tk=), taken from the candidate addresses.
+   *  Exposed tunnel URLs have to carry it too, or opening them lands on the invalid page. */
+  const [urlToken, setUrlToken] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -41,6 +46,7 @@ export function LaunchCard({ t, onClose }: {
       ]);
       const p = Number(upd?.port) || null;
       setPort(p);
+      setPlan(String(upd?.plan || "upgrade"));
       // injectSources lives at the TOP level of /status (not under self); self carries basePath.
       const inject = (st?.injectSources ?? []) as Array<{ id: string; label: string; description?: string }>;
       const selfState = (st?.self ?? {}) as { basePath?: string };
@@ -64,6 +70,13 @@ export function LaunchCard({ t, onClose }: {
         .then((r) => r.json()).catch(() => null);
       const list = ((j?.urls ?? []) as Array<{ url: string }>).filter((u) => u?.url);
       if (!alive) return;
+      // Every candidate carries ?tk=; reuse it for exposed addresses of this port.
+      for (const u of list) {
+        try {
+          const q = new URL(u.url).searchParams.get("tk");
+          if (q) { setUrlToken(q); break; }
+        } catch { /* malformed candidate */ }
+      }
       setAddrs(list.map((u) => ({ url: u.url, ok: null })));
       const probed = await Promise.all(list.map(async (u) => {
         try {
@@ -104,6 +117,11 @@ export function LaunchCard({ t, onClose }: {
     } catch { setLogs([]); }
   };
 
+  const titleKey = plan === "restart-service" ? "up.launch.titleRestart"
+    : plan === "stop-service" ? "up.launch.titleStop"
+    : plan === "unregister-service" ? "up.launch.titleUnregister"
+    : plan === "register-service" ? "up.launch.titleRegister"
+    : "up.launch.title";
   return (
     <div
       data-ext-float="1"
@@ -113,7 +131,7 @@ export function LaunchCard({ t, onClose }: {
       style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg-panel, var(--bg))", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", boxShadow: "0 10px 40px rgba(0,0,0,.28)" }}
     >
       <div data-ext-float-drag style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border)", cursor: "move" }}>
-        <b style={{ fontSize: 13 }}>{t("up.launch.title")}</b>
+        <b style={{ fontSize: 13 }}>{t(titleKey)}</b>
         <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{port ? `:${port}` : "…"}</span>
         <span style={{ flex: 1 }} />
         <button onClick={() => void loadLogs()} style={{ padding: "3px 10px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text)" }}>{t("up.launch.log")}</button>
@@ -151,6 +169,7 @@ export function LaunchCard({ t, onClose }: {
           <AuthExposeSection
             port={port}
             t={t}
+            urlToken={urlToken}
             openInNewTab={(u: string) => { try { window.open(u, "_blank", "noopener"); } catch { /* ignore */ } }}
             exposes={exposes as ExposeInfo[]} // (subset: the card only reads port/url/mode/name/auth)
             onStopExpose={async (name: string) => {

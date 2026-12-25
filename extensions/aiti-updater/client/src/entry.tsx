@@ -46,11 +46,11 @@ function openUpdaterPanelWindow(): void {
  *  "view details" button) appears at once instead of after the whole ready wait;
  *  phase "wait" then runs the long ready wait server-side. An older server that
  *  answers with the full payload (j.launched) right away is handled as final. */
-export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, opts?: { exposeMode?: string; config?: string }): Promise<void> {
+export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, opts?: { exposeMode?: string; config?: string; plan?: string }): Promise<void> {
   const exposeMode = opts?.exposeMode;
   const config = opts?.config;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
-  setLaunchState({ phase: "starting", startedAt: Date.now(), launchUrl, zh });
+  setLaunchState({ phase: "starting", startedAt: Date.now(), launchUrl, zh, ...(opts?.plan ? { plan: opts.plan } : {}) });
   openUpdaterPanelWindow();
   const post = (body: Record<string, unknown>) => fetch(launchUrl, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -77,6 +77,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
       allUnreachable: !!j?.allUnreachable,
       cmdSessionId: j?.cmdSessionId ? String(j.cmdSessionId) : undefined,
       runner: j?.runner ? String(j.runner) : undefined,
+      ...(j?.plan ? { plan: String(j.plan) } : {}),
     });
   };
   const failFast = (message: string, extra?: Record<string, unknown>) => {
@@ -128,6 +129,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     runner: j?.runner ? String(j.runner) : undefined,
     cmdError: j?.cmdError ? String(j.cmdError) : undefined,
     hint: j?.hint ? String(j.hint) : undefined,
+    ...(j?.plan ? { plan: String(j.plan) } : {}),
   });
   let w: any = null;
   try {
@@ -157,7 +159,7 @@ export function openLaunchTerminal(sessionId: string, zh: boolean): void {
   // the host asserts "<extId>.<name>" ownership on register, so the key is the contract.
   const svc = extSvc<(id: string, title?: string) => void>("aiti-cmd.open-session");
   if (typeof svc === "function") {
-    try { svc(sessionId, zh ? "升级助手 启动日志" : "Upgrade assistant launch"); return; } catch { /* fall through */ }
+    try { svc(sessionId, zh ? "助手启动日志" : "Assistant launch log"); return; } catch { /* fall through */ }
   }
   void uiAlert({
     message: zh
@@ -229,9 +231,9 @@ export default function register(ctx: Record<string, any>) {
    *  loopback, so a hardcoded http://127.0.0.1:<port>/ is unreachable for anyone not on the
    *  host, and only this flow probes each candidate from the operator's own browser and
    *  offers the reachable ones as links. */
-  ctx.registerExtService?.("aiti-updater.launch-and-show", async (opts?: { exposeMode?: string; config?: string }) => {
+  ctx.registerExtService?.("aiti-updater.launch-and-show", async (opts?: { exposeMode?: string; config?: string; plan?: string }) => {
     const zh = /^zh/i.test(navigator.language || "");
-    await launchAndShowCandidates(apiUrl(EXT_API + "/launch"), null, zh, { exposeMode: opts?.exposeMode, config: opts?.config });
+    await launchAndShowCandidates(apiUrl(EXT_API + "/launch"), null, zh, { exposeMode: opts?.exposeMode, config: opts?.config, plan: opts?.plan });
     return { ok: true };
   });
 

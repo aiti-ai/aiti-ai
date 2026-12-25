@@ -176,8 +176,8 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
  *  launch flow probes each candidate from THIS browser and lists the reachable ones. Doing
  *  it locally meant opening the server-side guess (http://127.0.0.1:<port>/) — dead for
  *  anyone not on the host — and getting blocked as a non-gesture popup. */
-const launchAssistant = async (opts: { config?: string; exposeMode?: string }) => {
-  const svc = extSvc<(o?: { config?: string; exposeMode?: string }) => Promise<any>>("aiti-updater.launch-and-show");
+const launchAssistant = async (opts: { config?: string; exposeMode?: string; plan?: string }) => {
+  const svc = extSvc<(o?: { config?: string; exposeMode?: string; plan?: string }) => Promise<any>>("aiti-updater.launch-and-show");
   if (typeof svc === "function") {
     await svc(opts);
     // The updater owns the launch; re-read its last-launch instead of trusting a return
@@ -368,7 +368,7 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
             // failed start; terminal page stays up with the result.
             await act("restart", async () => {
               const gen = await post("/assist-plan", { plan: "restart-service" });
-              await launchAssistant({ config: gen.configPath });
+              await launchAssistant({ config: gen.configPath, plan: "restart-service" });
             });
           })} title={t("services.svcRestartAssistantHint")}>⟳ {t("services.svcRestart")}</button>
           <button style={danger} disabled={busy !== null} onClick={() => openPlan("stop", async () => {
@@ -377,7 +377,7 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
             // stop verification. Confirm gate = the assistant window's trigger.
             await act("stop", async () => {
               const gen = await post("/assist-plan", { plan: "stop-service" });
-              await launchAssistant({ config: gen.configPath });
+              await launchAssistant({ config: gen.configPath, plan: "stop-service" });
             });
           })} title={t("services.svcStopAssistantHint")}>⏹ {t("services.svcStop")}</button>
           {isSvc ? (
@@ -387,7 +387,7 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
               // the stop verification and the manual relaunch command.
               await act("unregister", async () => {
                 const gen = await post("/assist-plan", { plan: "unregister-service" });
-                await launchAssistant({ config: gen.configPath });
+                await launchAssistant({ config: gen.configPath, plan: "unregister-service" });
               });
             })} title={t("services.svcUnregisterHint")}>⤫ {t("services.svcUnregister")}</button>
           ) : null}

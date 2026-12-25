@@ -467,8 +467,17 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
           // 当前 binding 的 serviceBasePath（vhost 剥部署前缀后接回的服务前缀，
           // 详情弹窗展示；proxy/both 模式才有，open 绑定可能为空字符串）
           const binding = st.proxy.bindings().find((b) => b.port === e.port && (b.label ?? "") === (e.label ?? ""));
+          // Tokened ports (the upgrade assistant) carry ?tk= on every exposed URL here too:
+          // stored expose records have no token, and after a host restart the in-memory token
+          // map is re-hydrated by aiti-updater on its next /last-launch or /assistant-urls read.
+          const tk = (v: unknown) => (typeof v === "string" && v ? withPortToken(e.port, v) : v);
           return {
             ...e,
+            url: tk((e as { url?: unknown }).url) ?? (e as { url?: unknown }).url,
+            ...(typeof (e as { localUrl?: unknown }).localUrl === "string" ? { localUrl: tk((e as { localUrl?: unknown }).localUrl) } : {}),
+            ...(typeof (e as { baseUrl?: unknown }).baseUrl === "string" ? { baseUrl: tk((e as { baseUrl?: unknown }).baseUrl) } : {}),
+            ...(typeof (e as { domainUrl?: unknown }).domainUrl === "string" ? { domainUrl: tk((e as { domainUrl?: unknown }).domainUrl) } : {}),
+            ...(typeof (e as { loginUrl?: unknown }).loginUrl === "string" ? { loginUrl: tk((e as { loginUrl?: unknown }).loginUrl) } : {}),
             running,
             startedAt: getExposeStartedAt(e.name) ?? null,
             params: cfg ? exposeParams(cfg) : null,
@@ -477,7 +486,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
             // 回环域名(*.localhost)的 vhost URL——必须带 pi-web 真实端口才可点
             // (库端 baseUrl 只输出首个部署域,localhost 域名被漏掉)。
             altUrls: (e.mode === "proxy" || e.mode === "both") && running
-              ? getLocalhostVhostUrls(e.port, e.label)
+              ? getLocalhostVhostUrls(e.port, e.label).map((u) => withPortToken(e.port, u) ?? u)
               : [],
           };
         }),

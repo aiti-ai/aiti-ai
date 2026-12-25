@@ -861,10 +861,13 @@ function enrollAssistantPort(port: number | null | undefined, token?: string | n
     st?.proxy?.enroll?.(port);
     // Hand service-tunnels this port's token so IT builds openable URLs (?tk=). Extensions share
     // one process, so write the map directly — an HTTP round trip needed the instance port and
-    // basePath to be guessed correctly, and silently did nothing when they were not.
+    // basePath to be guessed correctly, and silently did nothing when they were not. The map is
+    // created here when service-tunnels has not been materialized yet: after a pi-web restart
+    // the in-memory token registry starts empty and every exposed URL would lose its ?tk=.
     if (token) {
-      const registry = (globalThis as unknown as { __piStPortTokens?: Map<number, string> }).__piStPortTokens;
-      if (registry) registry.set(port, token);
+      const g = globalThis as unknown as { __piStPortTokens?: Map<number, string> };
+      const registry = (g.__piStPortTokens ??= new Map<number, string>());
+      registry.set(port, token);
     }
     void selfPort;
   } catch { /* best effort */ }
@@ -876,6 +879,8 @@ function unenrollAssistantPort(port: number | null | undefined): void {
     if (!port) return;
     const st = (globalThis as unknown as { __piServiceTunnels?: { proxy?: { unenroll?: (p: number) => void } } }).__piServiceTunnels;
     st?.proxy?.unenroll?.(port);
+    const g = globalThis as unknown as { __piStPortTokens?: Map<number, string> };
+    g.__piStPortTokens?.delete(port);
   } catch { /* best effort */ }
 }
 
@@ -938,7 +943,7 @@ async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Pro
     if (typeof runner.run !== "function") return { error: `aiti-cmd.runner has no run() (got ${typeof runner})` };
     // tail -f equivalent per platform: keep following, and show what already happened.
     const command = buildLogWatcherCommand(process.platform, runDir, svcAssistDir());
-    const r = runner.run({ command, cwd: homeDir() || process.cwd(), name: "升级助手 启动日志", source: "service" });
+    const r = runner.run({ command, cwd: homeDir() || process.cwd(), name: "助手 启动日志", source: "service" });
     if (r && r.ok && r.sessionId) return { sessionId: r.sessionId };
     return { error: `aiti-cmd watcher rejected: ${JSON.stringify(r ?? null).slice(0, 160)}` };
   } catch (e) {
@@ -1332,6 +1337,23 @@ export async function readLastReportAsync(): Promise<Record<string, unknown> | n
   } catch {
     return null;
   }
+}
+
+/** The plan of a generated assistant config (restart-service, stop-service, ...).
+ *  Absent/invalid plan keeps the legacy "upgrade" semantics. */
+function readPlanFromConfigFile(file: string | null | undefined): string | null {
+  if (!file) return null;
+  try {
+    const j = JSON.parse(readFileSync(file, "utf8")) as { plan?: string };
+    return typeof j?.plan === "string" && j.plan ? j.plan : "upgrade";
+  } catch { return null; }
+}
+
+/** Plan of the assistant recorded in the lock (the run-dir config copy keeps it). */
+function readLockPlan(lock: LockShape | null): string | null {
+  if (!lock) return null;
+  const runCfg = lock.runDir ? join(lock.runDir, "upgrade.json") : null;
+  return readPlanFromConfigFile(runCfg ?? lock.configPath);
 }
 
 function assistantToken(lock: LockShape): string | null {
@@ -2619,22 +2641,47 @@ const ext = {
       // the entry vanish while the assistant kept running; when an assistant is still locked
       // in, re-open the watcher from the lock's run dir so the button comes back.
       if (seg === "assistant-urls" && method === "GET") {
-        return jsonResponse({ port: lastLaunch?.port ?? readLock()?.port ?? null, urls: lastAssistantUrls });
+        const lock = readLock();
+        const liveLock = lock?.port && lockAssistantAlive(lock) ? lock : null;
+        if (liveLock) {
+          // Self-heal after a host restart: re-register the assistant port + its token
+          // with service-tunnels and rebuild the candidate list from the lock so the
+          // launch card works without another /launch round trip.
+          const settings = resolveSettings(ctx);
+          const tk = assistantToken(liveLock);
+          enrollAssistantPort(liveLock.port, tk, resolveSelfPort(settings));
+          if (!lastAssistantUrls.length) {
+            try {
+              lastAssistantUrls = (await (launchDeps.probeCandidatesFn || defaultProbeCandidates)(liveLock.port, tk, req.headers.get("host"))) as typeof lastAssistantUrls;
+            } catch { /* probe is best-effort */ }
+          }
+        }
+        return jsonResponse({ port: lastLaunch?.port ?? liveLock?.port ?? null, urls: lastAssistantUrls, plan: readLockPlan(liveLock) });
       }
 
       if (seg === "last-launch" && method === "GET") {
+        const lock = readLock();
+        const liveLock = lock?.port && lockAssistantAlive(lock) ? lock : null;
+        if (liveLock) {
+          const settings = resolveSettings(ctx);
+          enrollAssistantPort(liveLock.port, assistantToken(liveLock), resolveSelfPort(settings));
+        }
         // Rebuild at most once per 30s: the panel re-reads this on every focus/action,
         // and each rebuild would otherwise spawn another tail session when the watcher
         // keeps rejecting (no aiti-cmd installed).
         if (!lastLaunch?.cmdSessionId && Date.now() - lastLaunchRebuildAt > 30_000) {
           lastLaunchRebuildAt = Date.now();
-          const lock = readLock();
-          if (lock?.port && lockAssistantAlive(lock)) {
-            const watch = await openLogWatcher(serverCtx ?? ctx, lock.runDir ?? null);
-            if (watch && "sessionId" in watch) lastLaunch = { cmdSessionId: watch.sessionId, port: lock.port, at: new Date().toISOString() };
+          if (liveLock) {
+            const watch = await openLogWatcher(serverCtx ?? ctx, liveLock.runDir ?? null);
+            if (watch && "sessionId" in watch) lastLaunch = { cmdSessionId: watch.sessionId, port: liveLock.port, at: new Date().toISOString() };
           }
         }
-        return jsonResponse({ ...(lastLaunch ?? {}), available: !!(lastLaunch && lastLaunch.cmdSessionId) });
+        return jsonResponse({
+          ...(lastLaunch ?? {}),
+          port: lastLaunch?.port ?? liveLock?.port ?? null,
+          plan: readLockPlan(liveLock),
+          available: !!(lastLaunch && lastLaunch.cmdSessionId),
+        });
       }
 
       // ---------------------------------------------------------------------
@@ -3375,6 +3422,9 @@ const ext = {
         // existing assistant window, not fail).
         const respondWithUrls = async (runner: string, lock: LockShape, alreadyRunning: boolean, exposedUrl?: { kind: string; url: string }) => {
           const tk = assistantToken(lock);
+          // Re-register port + token on every response (idempotent reopen included):
+          // the service-tunnels token map is memory-only and dies with a host restart.
+          enrollAssistantPort(lock.port, tk, resolveSelfPort(settings));
           const browserHost = req.headers.get("host");
           const urls = await (launchDeps.probeCandidatesFn || defaultProbeCandidates)(lock.port!, tk, browserHost);
           lastAssistantUrls = urls as typeof lastAssistantUrls;
@@ -3384,6 +3434,7 @@ const ext = {
             launched: true,
             runner,
             port: lock.port,
+            plan: readPlanFromConfigFile(activeConfig),
             urls,
             recommended: rec?.url ?? null,
             allUnreachable: !rec,
@@ -3528,6 +3579,7 @@ const ext = {
             started: true,
             launchId: id,
             runner: spawned.launched.runner,
+            plan: readPlanFromConfigFile(activeConfig),
             ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
             ...(cmdError ? { cmdError } : {}),
             hint: viaCmd

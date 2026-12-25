@@ -79,9 +79,14 @@ function LaunchSection({ face }: { face?: "float" | "dock" }): any {
   const retry = () => { void launchAndShowCandidates(ls.launchUrl, null, zh); };
   const minimize = () => { try { present(UPDATER_KEY, "dock:right-panel"); } catch { /* float absent */ } };
   const close = () => setLaunchState(null);
+  // plan-aware label: a restart / stop assistant must not read "upgrade assistant"
+  const planId = ls.plan || "upgrade";
+  const assistantName = zh
+    ? (planId === "restart-service" ? "重启助手" : planId === "stop-service" ? "停止助手" : planId === "unregister-service" ? "注销助手" : planId === "register-service" ? "注册助手" : "升级助手")
+    : (planId === "restart-service" ? "restart assistant" : planId === "stop-service" ? "stop assistant" : planId === "unregister-service" ? "unregister assistant" : planId === "register-service" ? "register assistant" : "upgrade assistant");
   const title = ls.phase === "ready" ? (zh ? "助手已就绪" : "Assistant is ready")
     : ls.phase === "failed" ? (zh ? "启动失败" : "Launch failed")
-    : ls.phase === "starting" ? (zh ? "正在启动升级助手…" : "Starting the upgrade assistant…")
+    : ls.phase === "starting" ? (zh ? `正在启动${assistantName}…` : `Starting the ${assistantName}…`)
     : ls.phase === "waiting" ? (zh ? "助手启动中 — 首次启动的依赖 reconcile 与预取可能要几分钟" : "Assistant is booting — first-boot reconcile/prefetch can take minutes")
     : (zh ? "助手仍在启动 — 首次启动要先 reconcile 扩展依赖与预取，几分钟是正常的" : "Still starting — first-boot reconcile/prefetch can take minutes");
   return (
