@@ -127,14 +127,15 @@ export function useFolderGit(root: string): FolderGit {
     return () => { cancelled = true; };
   }, [root, probe]);
 
-  // External git activity (a terminal, another agent/session, a push from elsewhere) writes the
-  // repo directly and never emits the engine topic above, so without this the branch /
-  // ahead-behind chip would stay stale forever. Re-probe when the page is focused again or
-  // becomes visible (user-driven, zero polling).
+  // External git activity (a terminal, another agent/session, a push from elsewhere, or the
+  // conflict AI handoff) writes the repo directly and never emits the engine topic above, so
+  // without this the branch chip AND the changes list would stay stale forever. Re-probe refs
+  // and bump the status scan when the page is focused again or becomes visible (user-driven,
+  // zero polling; the folder's /api/git/status fetch depends on statusBump).
   useEffect(() => {
     if (!root) return;
-    const onFocus = () => { void probe(root); };
-    const onVisible = () => { if (document.visibilityState === "visible") void probe(root); };
+    const onFocus = () => { void probe(root); setStatusBump((v) => v + 1); };
+    const onVisible = () => { if (document.visibilityState === "visible") { void probe(root); setStatusBump((v) => v + 1); } };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
