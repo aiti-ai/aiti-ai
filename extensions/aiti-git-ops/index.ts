@@ -142,6 +142,11 @@ export default {
           case "commit-diff": return json({ ok: true, ...(await engine.gitCommitDiff(cwd, body?.sha, body?.paths)) });
           case "cherry-pick": return json(await engine.gitCherryPick(cwd, body?.sha, body || {}));
           case "stage": return json(await engine.gitStage(cwd, body?.paths));
+          case "resolve-conflict": return json(await engine.gitResolveConflict(cwd, String(body?.path ?? ""), body?.side === "theirs" ? "theirs" : "ours"));
+          case "op":
+            if (p[2] === "continue") return json(await engine.gitContinueOp(cwd));
+            if (p[2] === "abort") return json(await engine.gitAbortOp(cwd));
+            break;
           case "unstage": return json(await engine.gitUnstage(cwd, body?.paths));
           case "discard": return json(await engine.gitDiscard(cwd, body?.paths));
           case "ignore-add": return json(await engine.gitIgnoreAdd(cwd, body?.paths));

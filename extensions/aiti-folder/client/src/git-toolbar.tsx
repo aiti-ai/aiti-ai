@@ -35,12 +35,18 @@ import { prependHeader } from "./wi-pick-core";
 import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 import { isConflictXy } from "./nested-git";
 
+export type RepoOperation = "merge" | "rebase" | "cherry-pick" | "revert" | "am";
+
 export interface FolderGitRefs {
   current: string | null;
   detached: boolean;
   aheadBehind: [number, number] | null;
   dirtyCount: number;
   dirtyFiles: { xy: string; path: string }[];
+  /** In-progress multi-step operation (merge / rebase / cherry-pick / revert / am), null when idle. */
+  operation: RepoOperation | null;
+  /** Unmerged conflict paths (never capped). */
+  conflicts: string[];
 }
 
 export interface FolderGit {
@@ -59,6 +65,12 @@ export interface FolderGit {
   opPaths: (kind: "stage" | "unstage" | "discard", paths: string[]) => Promise<number>;
   /** Untracked row "add to .gitignore" (engine ignore-add); declared for callers (folder nested-git) */
   ignoreAdd: (rel: string) => Promise<unknown>;
+  /** Take one side of a conflicted file wholesale (git checkout --ours/--theirs + git add). */
+  resolveConflict: (path: string, side: "ours" | "theirs") => Promise<{ status: number; data: any }>;
+  /** Continue the in-progress merge/rebase/cherry-pick/revert/am after all conflicts are resolved. */
+  continueOp: () => Promise<{ status: number; data: any }>;
+  /** Abort the in-progress operation, restoring the pre-operation worktree. */
+  abortOp: () => Promise<{ status: number; data: any }>;
 }
 
 export function useFolderGit(root: string): FolderGit {
@@ -81,6 +93,8 @@ export function useFolderGit(root: string): FolderGit {
         aheadBehind: r.data.aheadBehind ?? null,
         dirtyCount: r.data.dirtyCount ?? 0,
         dirtyFiles: r.data.dirtyFiles ?? [],
+        operation: r.data.operation ?? null,
+        conflicts: Array.isArray(r.data.conflicts) ? r.data.conflicts : [],
       });
     } else if (r.status === 404) {
       // Engine absent/disabled: hide the whole git surface.
@@ -162,7 +176,96 @@ export function useFolderGit(root: string): FolderGit {
     setStatusBump((v) => v + 1);
     return r.status;
   }, [api, root, probe]);
-  return { engine, avail, refs, statusBump, refresh, op, opPaths, ignoreAdd };
+  const resolveConflict = useCallback(async (path: string, side: "ours" | "theirs") => {
+    const r = await api.resolveConflict(root, path, side);
+    void probe(root);
+    setStatusBump((v) => v + 1);
+    return r;
+  }, [api, root, probe]);
+  const continueOp = useCallback(async () => {
+    const r = await api.opContinue(root);
+    void probe(root);
+    setStatusBump((v) => v + 1);
+    return r;
+  }, [api, root, probe]);
+  const abortOp = useCallback(async () => {
+    const r = await api.opAbort(root);
+    void probe(root);
+    setStatusBump((v) => v + 1);
+    return r;
+  }, [api, root, probe]);
+  return { engine, avail, refs, statusBump, refresh, op, opPaths, ignoreAdd, resolveConflict, continueOp, abortOp };
+}
+
+const OP_LABEL_KEY: Record<RepoOperation, string> = {
+  merge: "git.op.merge",
+  rebase: "git.op.rebase",
+  "cherry-pick": "git.op.cherryPick",
+  revert: "git.op.revert",
+  am: "git.op.am",
+};
+
+/** Banner for an in-progress merge/rebase/cherry-pick/revert: remaining conflicts, Continue, Abort. */
+export function OperationBanner(p: { git: FolderGit }) {
+  const { git } = p;
+  const op = git.refs?.operation ?? null;
+  const conflicts = git.refs?.conflicts ?? [];
+  const [busy, setBusy] = useState<"continue" | "abort" | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  if (!op) return null;
+  const label = ct(OP_LABEL_KEY[op]);
+  const runContinue = async () => {
+    if (busy) return;
+    setBusy("continue");
+    setErr(null);
+    try {
+      const r = await git.continueOp();
+      if (r.status !== 200 || r.data?.ok === false) setErr(String(r.data?.error || ("HTTP " + r.status)));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const runAbort = async () => {
+    if (busy) return;
+    const ok = await uiConfirm({
+      title: ct("git.opAbort", { op: label }),
+      message: ct("git.opAbortConfirm", { op: label }),
+      confirmText: ct("git.opAbort", { op: label }),
+      cancelText: ct("files.cancel"),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy("abort");
+    setErr(null);
+    try {
+      const r = await git.abortOp();
+      if (r.status !== 200 || r.data?.ok === false) setErr(String(r.data?.error || ("HTTP " + r.status)));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div role="status" data-folder-git-op={op}
+      style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "3px 10px", borderBottom: "1px solid var(--border)", fontSize: 10.5,
+        background: conflicts.length > 0 ? "color-mix(in srgb, var(--git-conflict, #ad0707) 8%, transparent)" : "color-mix(in srgb, var(--warn, #b45309) 8%, transparent)" }}>
+      <span style={{ fontWeight: 700, color: conflicts.length > 0 ? "var(--git-conflict, #ad0707)" : "var(--warn, #b45309)" }}>
+        ⚠ {conflicts.length > 0 ? ct("git.opBannerConflicts", { op: label, count: conflicts.length }) : ct("git.opBannerReady", { op: label })}
+      </span>
+      <span style={{ flex: 1 }} />
+      {err ? <span title={err} style={{ color: "var(--danger, #f87171)", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{err}</span> : null}
+      <button type="button" disabled={busy !== null || conflicts.length > 0} title={conflicts.length > 0 ? ct("git.opContinueBlocked") : undefined}
+        onClick={() => void runContinue()} data-op-action="continue"
+        style={{ height: 20, padding: "0 8px", borderRadius: 5, fontSize: 10.5, fontWeight: 700, cursor: busy || conflicts.length > 0 ? "not-allowed" : "pointer",
+          border: "1px solid var(--accent)", background: "var(--accent)", color: "var(--bg, #fff)", opacity: busy || conflicts.length > 0 ? 0.45 : 1 }}>
+        {busy === "continue" ? "…" : ct("git.opContinue", { op: label })}
+      </button>
+      <button type="button" disabled={busy !== null} onClick={() => void runAbort()} data-op-action="abort"
+        style={{ height: 20, padding: "0 8px", borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
+          border: "1px solid color-mix(in srgb, var(--danger, #f87171) 45%, transparent)", background: "transparent", color: "var(--danger, #f87171)", opacity: busy ? 0.45 : 1 }}>
+        {busy === "abort" ? "…" : ct("git.opAbort", { op: label })}
+      </button>
+    </div>
+  );
 }
 
 /* ── GitBar: the single-line toolbar above the changes section ── */
@@ -203,7 +306,7 @@ export function GitBar(p: {
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const ab = git.refs?.aheadBehind ?? null;
-  const conflictCount = (git.refs?.dirtyFiles ?? []).filter((f) => isConflictXy(f.xy)).length;
+  const conflictCount = git.refs?.conflicts?.length ?? (git.refs?.dirtyFiles ?? []).filter((f) => isConflictXy(f.xy)).length;
   // Worktree surface for the shared branch panel (Worktrees tab + wt mode): host /api/worktrees*,
   // lazily loaded the first time the panel opens.
   const worktree = useWorktree({ cwd: root, apiUrl, onCwdChange: p.onCwdChange });
@@ -339,6 +442,7 @@ export function GitBar(p: {
   if (!git.refs?.current) return null;
 
   return (
+    <>
     <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 10px 3px", borderBottom: "1px solid var(--border)", fontSize: 11 }}>
       {/* ⎇ branch chip (shared BranchPanel) */}
       <span
@@ -513,6 +617,8 @@ export function GitBar(p: {
         onSync={(target) => { setRemoteOpen(false); setSyncTarget(target); }}
         onAskAi={askAiRemote} />
     </div>
+    <OperationBanner git={git} />
+    </>
   );
 }
 

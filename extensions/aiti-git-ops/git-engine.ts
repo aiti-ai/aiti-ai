@@ -13,6 +13,7 @@
  * - 审计 jsonl（state 层 5MB 滚动）+ 事件 onChanged 回调（index.ts 接 event-bus topic）。
  */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, cp, appendFile, stat } from "node:fs/promises";
 import { dirname, join, isAbsolute, relative, resolve as pathResolve } from "node:path";
 import { execFileAsync, queueRepo } from "@aiti-ai/ext-shared/exec-async";
@@ -272,6 +273,49 @@ async function statusEntries(repo: string): Promise<StatusEntry[]> {
   return parseStatusZ(await run(repo, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"], 15_000));
 }
 
+// ── in-progress operations & conflict resolution ────────────────────────────
+
+/** A multi-step git operation that can stop on conflicts (merge/rebase/pull/cherry-pick/revert/am). */
+export type RepoOperation = "merge" | "rebase" | "cherry-pick" | "revert" | "am" | null;
+
+/** Whether a porcelain xy pair is unmerged (conflict). */
+export const isUnmergedXy = (xy: string): boolean => xy.includes("U") || xy === "DD" || xy === "AA";
+
+/** Absolute path of the repository's git dir (worktree-aware: linked worktrees point at their own dir). */
+async function gitDirOf(repo: string): Promise<string> {
+  try {
+    const abs = (await run(repo, ["rev-parse", "--absolute-git-dir"], 15_000)).trim();
+    if (abs) return abs;
+  } catch { /* very old git */ }
+  const raw = (await run(repo, ["rev-parse", "--git-dir"], 15_000)).trim();
+  return isAbsolute(raw) ? raw : pathResolve(repo, raw);
+}
+
+/** Current in-progress operation, read from git's state markers (read-only, worktree-aware). */
+async function currentOperation(repo: string): Promise<RepoOperation> {
+  let gitDir = "";
+  try { gitDir = await gitDirOf(repo); } catch { return null; }
+  const has = (name: string) => existsSync(join(gitDir, name));
+  if (has("rebase-merge")) return "rebase";
+  if (has("rebase-apply")) return has("rebase-apply/applying") ? "am" : "rebase";
+  if (has("MERGE_HEAD")) return "merge";
+  if (has("CHERRY_PICK_HEAD")) return "cherry-pick";
+  if (has("REVERT_HEAD")) return "revert";
+  return null;
+}
+
+/** Unmerged (conflict) paths from `git ls-files -u -z` (stage 1/2/3 rows deduped, raw git paths). */
+async function unmergedPaths(repo: string): Promise<string[]> {
+  const out = await run(repo, ["ls-files", "-u", "-z"], 30_000);
+  const seen = new Set<string>();
+  for (const tok of out.split("\0")) {
+    if (!tok) continue;
+    const tab = tok.indexOf("\t");
+    if (tab >= 0) seen.add(tok.slice(tab + 1));
+  }
+  return [...seen];
+}
+
 // ── checkout 预检管道（§1.3） ────────────────────────────────────────────────
 
 /**
@@ -304,6 +348,10 @@ export interface Refs {
   aheadBehind: [number, number] | null;
   dirtyCount: number;
   dirtyFiles: { xy: string; path: string }[];
+  /** In-progress multi-step operation (merge/rebase/cherry-pick/revert/am), null when idle. */
+  operation: RepoOperation;
+  /** Unmerged (conflict) paths, uncapped — drives the conflict bucket and continue/abort flow. */
+  conflicts: string[];
 }
 
 // ahead-behind 60s 内存 TTL（freshness 数据无需重启存续；§1.4 的 cache/ 磁盘缓存留 M2 按需）
@@ -348,9 +396,12 @@ export async function gitRefs(cwd: string): Promise<Refs> {
   const dirty = await statusEntries(repo);
   // Unmerged entries (merge/rebase conflicts) are what the UI must surface first: keep them
   // ahead of the cap so a large dirty tree can never drop a conflict row from dirtyFiles.
-  const isUnmerged = (e: StatusEntry) => e.xy.includes("U") || e.xy === "DD" || e.xy === "AA";
-  const unmerged = dirty.filter(isUnmerged);
-  const merged = dirty.filter((e) => !isUnmerged(e));
+  const unmerged = dirty.filter((e) => isUnmergedXy(e.xy));
+  const merged = dirty.filter((e) => !isUnmergedXy(e.xy));
+  let operation: RepoOperation = null;
+  try { operation = await currentOperation(repo); } catch { operation = null; }
+  let conflicts: string[] = [];
+  try { conflicts = await unmergedPaths(repo); } catch { conflicts = unmerged.map((e) => e.path); }
   let head: string | null = null;
   try {
     head = (await run(repo, ["rev-parse", "HEAD"], 15_000)).trim() || null;
@@ -367,6 +418,8 @@ export async function gitRefs(cwd: string): Promise<Refs> {
     // Partial staging pick list (cap 200 to bound huge dirty trees; xy drives staged/?? in the UI).
     // Conflicts stay in front so the UI always sees every unmerged path.
     dirtyFiles: [...unmerged, ...merged.slice(0, Math.max(0, 200 - unmerged.length))].map((e) => ({ xy: e.xy, path: e.path })),
+    operation,
+    conflicts,
   };
 }
 
@@ -759,6 +812,107 @@ async function restoreOrLegacy(repo: string, trackedArgs: string[][], legacyArgs
     if (!looksLikeUnknownOption(e)) gitErr(e, "git restore 失败");
     for (const a of legacyArgs) await run(repo, a);
   }
+}
+
+/**
+ * Resolve one conflicted path by taking one side wholesale (`git checkout --ours/--theirs`
+ * + `git add`). When the chosen side deleted the file, the deletion is staged instead.
+ * `--ours` = index stage 2 (HEAD side), `--theirs` = index stage 3 (incoming side).
+ */
+export async function gitResolveConflict(cwd: string, path: string, side: "ours" | "theirs"): Promise<{ ok: true; path: string }> {
+  if (side !== "ours" && side !== "theirs") fail(400, "side 必须为 ours 或 theirs");
+  const repo = await repoRoot(cwd);
+  const rel = relPaths(repo, [path])[0];
+  const gitRel = toGitPath(rel);
+  return queueRepo(repo, async () => {
+    const unmerged = await unmergedPaths(repo);
+    if (!unmerged.includes(gitRel)) fail(409, "该文件当前不是冲突文件：" + gitRel);
+    const stage = side === "ours" ? "2" : "3";
+    const stageRows = (await run(repo, ["ls-files", "-u", "-z", "--", gitRel], 15_000)).split("\0").filter(Boolean);
+    const hasStage = stageRows.some((tok) => {
+      const m = /^\S+ \S+ (\d)\t/.exec(tok);
+      return !!m && m[1] === stage;
+    });
+    if (hasStage) {
+      try { await run(repo, ["checkout", `--${side}`, "--", gitRel], 30_000); } catch (e) { gitErr(e, `采用 ${side} 版本失败`); }
+      try { await run(repo, ["add", "--", gitRel], 30_000); } catch (e) { gitErr(e, "标记冲突已解决失败"); }
+    } else {
+      // The chosen side removed the file: record that deletion as the resolution.
+      try { await run(repo, ["rm", "-f", "--ignore-unmatch", "--", gitRel], 30_000); } catch (e) { gitErr(e, "采用删除版本失败"); }
+    }
+    await audit({ repo, cmd: "resolve-conflict", path: gitRel, side });
+    changed(repo, "stage", `resolve ${gitRel} (${side})`);
+    return { ok: true as const, path: gitRel };
+  });
+}
+
+/** Run a git command with a no-op editor so continue commands never hang on an interactive editor. */
+const runNoEditor = (repo: string, args: string[]) => execFileAsync("git", args, {
+  windowsHide: true, cwd: repo, timeoutMs: 120_000,
+  env: { ...process.env, GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true", GIT_TERMINAL_PROMPT: "0" },
+});
+
+/** Continue the in-progress operation once every conflict is resolved (merge/rebase/cherry-pick/revert/am). */
+export async function gitContinueOp(cwd: string): Promise<{ ok: true; operation: Exclude<RepoOperation, null> }> {
+  const repo = await repoRoot(cwd);
+  return queueRepo(repo, async () => {
+    const op = await currentOperation(repo);
+    if (!op) fail(409, "没有进行中的合并 / 变基 / 挑拣 / 还原操作");
+    const left = await unmergedPaths(repo);
+    if (left.length > 0) fail(409, `还有 ${left.length} 个冲突文件未解决`, { conflict: true, files: left });
+    let commandError: unknown = null;
+    try {
+      if (op === "merge") {
+        try {
+          await runNoEditor(repo, ["merge", "--continue"]);
+        } catch (e) {
+          // Git < 2.12 has no `merge --continue`: finish with the prepared merge message instead.
+          if (!looksLikeUnknownOption(e)) throw e;
+          await runNoEditor(repo, ["commit", "--no-edit"]);
+        }
+      } else if (op === "rebase") {
+        await runNoEditor(repo, ["rebase", "--continue"]);
+      } else if (op === "am") {
+        await runNoEditor(repo, ["am", "--continue"]);
+      } else if (op === "cherry-pick") {
+        await runNoEditor(repo, ["cherry-pick", "--continue"]);
+      } else {
+        await runNoEditor(repo, ["revert", "--continue"]);
+      }
+    } catch (e) {
+      commandError = e;
+    }
+    if (commandError) {
+      // Rebase/cherry-pick can land on the next commit's conflict: report the fresh conflict set.
+      const remaining = await unmergedPaths(repo).catch(() => []);
+      const after = await currentOperation(repo).catch(() => null);
+      if (remaining.length > 0 && after) {
+        fail(409, `继续 ${op} 时遇到新的冲突，还有 ${remaining.length} 个文件待解决`, { conflict: true, files: remaining });
+      }
+      gitErr(commandError, `继续 ${op} 失败`);
+    }
+    await audit({ repo, cmd: "op-continue", operation: op });
+    changed(repo, "commit", `${op} continue`);
+    return { ok: true as const, operation: op };
+  });
+}
+
+/** Abort the in-progress operation, restoring the pre-operation worktree (conflicts discarded). */
+export async function gitAbortOp(cwd: string): Promise<{ ok: true; operation: Exclude<RepoOperation, null> }> {
+  const repo = await repoRoot(cwd);
+  return queueRepo(repo, async () => {
+    const op = await currentOperation(repo);
+    if (!op) fail(409, "没有进行中的合并 / 变基 / 挑拣 / 还原操作");
+    const args = op === "merge" ? ["merge", "--abort"]
+      : op === "rebase" ? ["rebase", "--abort"]
+      : op === "am" ? ["am", "--abort"]
+      : op === "cherry-pick" ? ["cherry-pick", "--abort"]
+      : ["revert", "--abort"];
+    try { await run(repo, args, 120_000); } catch (e) { gitErr(e, `中止 ${op} 失败`); }
+    await audit({ repo, cmd: "op-abort", operation: op });
+    changed(repo, "commit", `${op} abort`);
+    return { ok: true as const, operation: op };
+  });
 }
 
 export async function gitStage(cwd: string, paths: string[]): Promise<{ ok: true }> {

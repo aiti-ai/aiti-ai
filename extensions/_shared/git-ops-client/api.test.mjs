@@ -60,3 +60,24 @@ test("a network failure is a normal status-0 result", async () => {
   assert.equal(r.status, 0);
   assert.equal(r.data.error, "offline");
 });
+
+test("conflict resolution helpers post to their engine endpoints", async () => {
+  const seen = [];
+  const api = createGitOpsApi({
+    fetchImpl: async (url, init) => {
+      seen.push({ url, body: JSON.parse(init.body) });
+      return { status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  const r1 = await api.resolveConflict("/repo", "src/a.ts", "theirs");
+  const r2 = await api.opContinue("/repo");
+  const r3 = await api.opAbort("/repo");
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  assert.equal(r3.status, 200);
+  assert.deepEqual(seen.map((s) => [s.url, s.body]), [
+    ["/api/extensions/aiti-git-ops/git/resolve-conflict", { cwd: "/repo", path: "src/a.ts", side: "theirs" }],
+    ["/api/extensions/aiti-git-ops/git/op/continue", { cwd: "/repo" }],
+    ["/api/extensions/aiti-git-ops/git/op/abort", { cwd: "/repo" }],
+  ]);
+});

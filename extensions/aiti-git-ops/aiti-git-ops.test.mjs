@@ -1110,3 +1110,103 @@ test("refs.dirtyFiles：超过 200 条污染区时冲突项仍保留在前列", 
   assert.equal(conflict.xy, "UU");
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("conflict：refs 报告 merge 状态与 conflicts；resolve-conflict 采用 ours + continue 提交合并", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-resolve-"));
+  initRepo(dir);
+  commitFile(dir, "f.txt", "base\n", "base");
+  gitAt(dir, ["checkout", "-qb", "other"]);
+  commitFile(dir, "f.txt", "theirs\n", "theirs");
+  gitAt(dir, ["checkout", "-q", "main"]);
+  commitFile(dir, "f.txt", "ours\n", "ours");
+  try { gitAt(dir, ["merge", "other"]); } catch { /* expected conflict */ }
+
+  let refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, "merge");
+  assert.deepEqual(refs.body.conflicts, ["f.txt"]);
+  assert.equal(refs.body.dirtyFiles[0].xy, "UU");
+
+  // Continue must refuse while conflicts remain.
+  const blocked = await call(["git", "op", "continue"], { cwd: dir });
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(blocked.body.files, ["f.txt"]);
+
+  const resolved = await call(["git", "resolve-conflict"], { cwd: dir, path: "f.txt", side: "ours" });
+  assert.equal(resolved.status, 200);
+  assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "ours\n");
+  refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, "merge");
+  assert.deepEqual(refs.body.conflicts, []);
+
+  const cont = await call(["git", "op", "continue"], { cwd: dir });
+  assert.equal(cont.status, 200);
+  refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, null);
+  assert.deepEqual(refs.body.conflicts, []);
+  const parents = gitAt(dir, ["rev-list", "--parents", "-n", "1", "HEAD"]).trim().split(/\s+/);
+  assert.equal(parents.length, 3, "merge commit has two parents");
+  assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "ours\n");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("conflict：resolve-conflict 采用 theirs 的删除侧（modify/delete）+ op abort 恢复原状", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-abort-"));
+  initRepo(dir);
+  commitFile(dir, "keep.txt", "base\n", "base");
+  writeFileSync(join(dir, "gone.txt"), "base\n");
+  gitAt(dir, ["add", "-A"]);
+  gitAt(dir, ["commit", "-qm", "base-gone"]);
+  gitAt(dir, ["checkout", "-qb", "other"]);
+  gitAt(dir, ["rm", "-q", "gone.txt"]);
+  gitAt(dir, ["commit", "-qm", "delete gone"]);
+  gitAt(dir, ["checkout", "-q", "main"]);
+  writeFileSync(join(dir, "gone.txt"), "ours-modified\n");
+  gitAt(dir, ["commit", "-qam", "modify gone"]);
+  try { gitAt(dir, ["merge", "other"]); } catch { /* expected conflict */ }
+
+  let refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, "merge");
+  assert.deepEqual(refs.body.conflicts, ["gone.txt"]);
+  const resolved = await call(["git", "resolve-conflict"], { cwd: dir, path: "gone.txt", side: "theirs" });
+  assert.equal(resolved.status, 200);
+  assert.equal(existsSync(join(dir, "gone.txt")), false, "theirs deleted the file → deletion resolution");
+  refs = await call(["git", "refs"], { cwd: dir });
+  assert.deepEqual(refs.body.conflicts, []);
+
+  const aborted = await call(["git", "op", "abort"], { cwd: dir });
+  assert.equal(aborted.status, 200);
+  refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, null);
+  assert.deepEqual(refs.body.conflicts, []);
+  assert.equal(readFileSync(join(dir, "gone.txt"), "utf8"), "ours-modified\n");
+  assert.equal(existsSync(join(dir, ".git", "MERGE_HEAD")), false);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("conflict：rebase 冲突 → refs.operation=rebase；resolve theirs + continue 完成变基", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "git-ops-rebase-"));
+  initRepo(dir);
+  commitFile(dir, "f.txt", "base\n", "base");
+  gitAt(dir, ["checkout", "-qb", "feat"]);
+  commitFile(dir, "f.txt", "feat\n", "feat change");
+  gitAt(dir, ["checkout", "-q", "main"]);
+  commitFile(dir, "f.txt", "main\n", "main change");
+  gitAt(dir, ["checkout", "-q", "feat"]);
+  try { gitAt(dir, ["rebase", "main"]); } catch { /* expected conflict */ }
+
+  let refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, "rebase");
+  assert.deepEqual(refs.body.conflicts, ["f.txt"]);
+
+  const resolved = await call(["git", "resolve-conflict"], { cwd: dir, path: "f.txt", side: "theirs" });
+  assert.equal(resolved.status, 200);
+  assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "feat\n");
+  const cont = await call(["git", "op", "continue"], { cwd: dir });
+  assert.equal(cont.status, 200);
+  refs = await call(["git", "refs"], { cwd: dir });
+  assert.equal(refs.body.operation, null);
+  assert.equal(gitAt(dir, ["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "feat");
+  assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "feat\n");
+  assert.equal(gitAt(dir, ["log", "-1", "--pretty=%s"]).trim(), "feat change");
+  rmSync(dir, { recursive: true, force: true });
+});
