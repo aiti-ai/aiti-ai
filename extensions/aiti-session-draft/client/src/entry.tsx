@@ -14,6 +14,7 @@ import { DraftPadDialogs, DraftPadRightFace, DraftPadSidebarFace, PAD_KEY, openP
 import { isMinimized, setMinimized, subscribeUi } from "./ui-store";
 import { hostDraft } from "./host-draft";
 import { isDraftModeEnabled } from "./draft-mode";
+import { isSmallScreen, shouldOpenPadOnNew } from "./pad-follow";
 import type { SessionDraftService } from "./types";
 
 function OpenButton() {
@@ -69,7 +70,10 @@ export default function register(ctx: Record<string, any>): void {
   const service: SessionDraftService = {
     add: (payload) => hostDraft()?.add(payload) ?? false,
     open: () => { openPadFor(); },
-    openFor: (cwd) => isDraftModeEnabled() && openPadFor(cwd),
+    // Implicit New-session path only: small screens always go to the normal
+    // new-session page (the pad is full-screen there and would swallow the
+    // button); explicit pad opens stay available.
+    openFor: (cwd) => shouldOpenPadOnNew({ draftMode: isDraftModeEnabled(), smallScreen: isSmallScreen() }) && openPadFor(cwd),
     getState: () => ({ snapshot: hostDraft()?.get() ?? null, minimized: isMinimized() }),
     subscribe: (cb) => {
       const offHost = hostDraft()?.subscribe(cb);

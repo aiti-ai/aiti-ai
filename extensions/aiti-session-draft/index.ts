@@ -10,7 +10,8 @@
  *   - minimize to a corner bar;
  *   - text + pasted/dropped screenshots, picked images and attachments
  *     (uploads land in .pi-attachments as @file mentions);
- *   - a "draft mode" feature (default on): the New-session action opens the pad;
+ *   - a "draft mode" feature (default on): on large screens the New-session
+ *     action opens the pad (small screens always go to the normal page);
  *     off = the normal new-session page (explicit pad opens are unaffected);
  *   - auto-show (desktop widths) when a non-empty draft is left behind for an
  *     old session (host `pi-web.newSessionDraft` service notifications);
@@ -39,7 +40,7 @@ export default {
       label: "Open pad on New",
       group: "Mode",
       default: true,
-      description: "The New-session button opens the New Session Pad by default. Off: New goes to the normal new-session page; the pad still opens from its own button.",
+      description: "The New-session button opens the New Session Pad by default on large screens (small screens always go to the normal new-session page). Off: New goes to the normal new-session page; the pad still opens from its own button.",
     },
   ],
 
@@ -77,7 +78,7 @@ export default {
         "pad.uploadFailed": "附件上传失败：{message}",
         "pad.uploadNoTarget": "还没有目标目录，先选一个项目",
         "pad.draftMode": "新建时打开面板",
-        "pad.draftModeHint": "新建会话默认打开新会话面板；关闭后新建按钮回到普通新会话页，面板仍可手动打开",
+        "pad.draftModeHint": "新建会话默认打开新会话面板（仅大屏；小屏新建直接回到普通新会话页）；关闭后新建按钮回到普通新会话页，面板仍可手动打开",
         "pad.draftModeFailed": "无法保存该设置，请在 ExtMan 里修改",
         "pad.images": "图片",
         "pad.removeImage": "移除图片",
@@ -125,7 +126,7 @@ export default {
         "pad.uploadFailed": "Attachment upload failed: {message}",
         "pad.uploadNoTarget": "No target directory yet; pick a project first",
         "pad.draftMode": "Open pad on New",
-        "pad.draftModeHint": "New session opens the New Session Pad by default; off returns the New button to the normal new-session page (the pad still opens manually)",
+        "pad.draftModeHint": "New session opens the New Session Pad by default on large screens (small screens go straight to the normal new-session page); off returns the New button to the normal new-session page (the pad still opens manually)",
         "pad.draftModeFailed": "Couldn't save this setting; change it in ExtMan",
         "pad.images": "Images",
         "pad.removeImage": "Remove image",

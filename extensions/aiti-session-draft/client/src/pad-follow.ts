@@ -33,3 +33,13 @@ export function shouldAutoShowPad(input: AutoShowInput): boolean {
   if (!input.hasDraft || input.hadDraft || input.minimized || input.smallScreen) return false;
   return input.present === "closed";
 }
+
+/**
+ * Whether the implicit New-session action should open the pad. Small screens
+ * always skip it: there the pad is full-screen and would swallow the New button,
+ * so New goes straight to the normal new-session page. Explicit pad opens ignore
+ * this check.
+ */
+export function shouldOpenPadOnNew(input: { draftMode: boolean; smallScreen: boolean }): boolean {
+  return input.draftMode && !input.smallScreen;
+}
