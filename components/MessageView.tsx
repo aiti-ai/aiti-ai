@@ -9,6 +9,7 @@ import { splitSessionReferences } from "@/lib/session-reference-block";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { ThinkingIcon } from "./ThinkingIcon.tsx";
 import { ForkNewIcon } from "./SidebarIcons.tsx";
+import { FileText } from "./HighlightedText.tsx";
 import { copyText } from "@/lib/clipboard";
 import { apiUrl } from "@/lib/base-path";
 import { fmtMoney, useMoneySynced } from "@/lib/money";
@@ -552,6 +553,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
       {imageBlocks.map((img, i) => {
         const src = imageSrc(img);
+        if (!src) return null;
         return (
           <ImagePreview key={i} src={src} galleryEntryId={entryId}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1595,6 +1597,9 @@ function ToolCallBlock({ block, result, notRun, duration, startedAt, clock, onOp
   );
   const writtenFileText = getWrittenFileText(block);
   const inputStr = writtenFileText ?? getToolCallInputText(block);
+  // A read's text and a write's take their file's colors, as in pi's TUI; an error does not.
+  const filePath = toolFilePath(block);
+  const readPath = block.toolName === "read" && !result?.isError ? filePath : null;
   const isStreamingInput = block.rawInput !== undefined;
   const isEditTool = isEditToolName(block.toolName);
   const resultDiff = result && !result.isError ? getResultDiff(result) : null;
@@ -1791,7 +1796,11 @@ function ToolCallBlock({ block, result, notRun, duration, startedAt, clock, onOp
               wordBreak: "break-all",
             }}
           >
-            {codemode ? codemode.code.replace(/\r/g, "").trimEnd() : inputStr}
+            {codemode
+              ? codemode.code.replace(/\r/g, "").trimEnd()
+              : writtenFileText !== null && filePath !== null
+                ? <FileText text={writtenFileText} path={filePath} />
+                : inputStr}
           </pre>
           {!toolCallActionsSettled ? <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 4, padding: "0 10px 6px", background: "var(--bg-subtle)" }}>{toolCallActions}</div> : null}
           </>
@@ -1861,6 +1870,7 @@ function ToolCallBlock({ block, result, notRun, duration, startedAt, clock, onOp
           isEmpty={resultIsEmpty}
           isError={isError}
           pending={pending}
+          filePath={readPath}
         />
       )}
       </>)}
@@ -2318,12 +2328,14 @@ function ResultImages({ images, isError }: { images: ImageContent[]; isError: bo
   );
 }
 
-function PairedResult({ text, isEmpty, isError, pending = false }: {
+function PairedResult({ text, isEmpty, isError, pending = false, filePath = null }: {
   text: string;
   isEmpty: boolean;
   isError: boolean;
   /** A shell's live output, before the call's final result. */
   pending?: boolean;
+  /** The file whose text this is, for its colors. */
+  filePath?: string | null;
 }) {
   const { t } = useI18n();
   return (
@@ -2349,7 +2361,7 @@ function PairedResult({ text, isEmpty, isError, pending = false }: {
           opacity: isEmpty ? 0.6 : 1,
         }}
       >
-        {isEmpty ? t("i18n.noOutput") : text}
+        {isEmpty ? t("i18n.noOutput") : filePath !== null ? <FileText text={text} path={filePath} /> : text}
       </pre>
     </div>
   );
@@ -2762,6 +2774,12 @@ function getWrittenFileText(block: ToolCallContent): string | null {
   const { content } = block.input;
   if (typeof content !== "string" || content === "") return null;
   return Object.keys(block.input).every((key) => WRITE_VIEW_KEYS.has(key)) ? content : null;
+}
+
+/** The file a call names, as pi's `read` and `write` take it. */
+function toolFilePath(block: ToolCallContent): string | null {
+  const path = block.input?.file_path ?? block.input?.path;
+  return typeof path === "string" && path !== "" ? path : null;
 }
 
 const TOOL_FIELD_LABEL: CSSProperties = {

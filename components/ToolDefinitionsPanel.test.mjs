@@ -24,14 +24,14 @@ test("keeps System and Tools in separate adjacent toolbar actions", () => {
 });
 
 test("header bar carries a title and a top-right close button (session-info parity)", () => {
-  assert.match(panelSource, /className="tool-definitions-header"/);
-  assert.match(panelSource, /className="tool-definitions-title"/);
+  assert.match(panelSource, /className="system-info-header"/);
+  assert.match(panelSource, /className="system-info-title"/);
   assert.match(panelSource, /\{translate\("tools\.title"\)\}/);
   assert.match(panelSource, /onClick=\{onClose\}/);
   assert.match(panelSource, /translate\("i18n\.close"\)/);
   assert.match(appShellSource, /<ToolDefinitionsPanel[\s\S]*?onClose=\{\(\) => setActiveTopPanel\(null\)\}/);
   // System prompt panel: same header bar + close, wired through AppShell.
-  assert.match(systemSource, /className="system-prompt-header"/);
+  assert.match(systemSource, /className="system-info-header"/);
   assert.match(systemSource, /\{translate\("system\.prompt"\)\}/);
   assert.match(systemSource, /onClick=\{onClose\}/);
   assert.match(appShellSource, /<SystemPromptPanel[\s\S]*?onClose=\{\(\) => setActiveTopPanel\(null\)\}/);
@@ -47,9 +47,9 @@ test("renders declared tool definitions in a selectable master-detail layout", (
   assert.match(panelSource, /tools\?\.filter\(\(tool\) => tool\.active && !tool\.declarationHidden\)/);
   assert.match(panelSource, /setSelectedToolName\(tool\.name\)/);
   assert.match(panelSource, /declaredTools\?\.some\(\(tool\) => tool\.name === current\)/);
-  assert.match(panelSource, /className="tool-definitions-sidebar"/);
-  assert.match(panelSource, /className="tool-definition-detail"/);
-  assert.match(panelCssSource, /\.tool-definitions-panel \{[\s\S]*?grid-template-columns: clamp\(112px, 26%, 220px\) minmax\(0, 1fr\)/);
+  assert.match(panelSource, /className="system-info-nav"/);
+  assert.match(panelSource, /className="system-info-detail"/);
+  assert.match(panelCssSource, /\.system-info-panel \{[\s\S]*?grid-template-columns: clamp\(112px, 26%, 220px\) minmax\(0, 1fr\)/);
   assert.match(panelCssSource, /grid-template-rows: auto minmax\(0, 1fr\)/);
 });
 
@@ -64,7 +64,7 @@ test("shows schema fields and metadata in the detail form", () => {
 test("preserves the two-column layout on narrow screens", () => {
   assert.match(
     panelCssSource,
-    /@media \(max-width: 640px\)[\s\S]*?\.tool-definitions-panel \{[\s\S]*?grid-template-columns: 112px minmax\(0, 1fr\)/,
+    /@media \(max-width: 640px\)[\s\S]*?\.system-info-panel \{[\s\S]*?grid-template-columns: 112px minmax\(0, 1fr\)/,
   );
-  assert.doesNotMatch(panelCssSource, /@media \(max-width: 640px\)[\s\S]*?\.tool-definitions-panel \{[\s\S]*?display: block/);
+  assert.doesNotMatch(panelCssSource, /@media \(max-width: 640px\)[\s\S]*?\.system-info-panel \{[\s\S]*?display: block/);
 });

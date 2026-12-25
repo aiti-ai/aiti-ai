@@ -4,7 +4,7 @@ import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import type { Element, Root } from "hast";
-import { useMathPlugins } from "@/hooks/useMathPlugins";
+import { useLazyMarkdownPlugins } from "@/hooks/useLazyMarkdownPlugins";
 import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLinkTarget } from "@/lib/file-links";
 import { buildTicketUrl } from "@/lib/file-tickets";
 
@@ -157,7 +157,7 @@ interface MarkdownBlockProps {
 
 /** One parse; skipped while its text and renderers stay the same. */
 const MarkdownBlock = memo(function MarkdownBlock({ markdown, remarkPlugins, urlTransform, rehypePlugins, components }: MarkdownBlockProps) {
-  const mathPlugins = useMathPlugins(rehypePlugins);
+  const mathPlugins = useLazyMarkdownPlugins(rehypePlugins);
   return (
     <ReactMarkdown
       remarkPlugins={remarkPlugins}

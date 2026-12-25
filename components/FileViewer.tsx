@@ -498,6 +498,7 @@ const DiffLineCode = memo(function DiffLineCode({
           lineHeight: "inherit",
           whiteSpace: "inherit",
           overflowWrap: "inherit",
+          wordBreak: "inherit",
         }}
         codeTagProps={{
           style: {
@@ -763,7 +764,8 @@ export function DiffView({
                   color: "var(--text)",
                 }}
               >
-                <DiffLineCode text={line.text} language={language} prismReady={highlight} isDark={isDark} wrapLines={wrapLines} />              </span>
+                <DiffLineCode text={line.text} language={language} prismReady={highlight} isDark={isDark} wrapLines={wrapLines} />
+              </span>
             </div>
           );
         });

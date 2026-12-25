@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { ChatWindow } from "./ChatWindow.tsx";
 import type { ChatInputHandle } from "./ChatInput.tsx";
 import { useI18n } from "@/hooks/useI18n";
+import { sessionViewReadUrl } from "@/lib/session-view-prefetch";
 import type { SessionInfo } from "@/lib/types";
 
 type ChatProps = ComponentProps<typeof ChatWindow>;
@@ -34,7 +35,8 @@ export function SessionChatPanel({ sessionId, running, ...chatProps }: Props) {
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}`), { signal: controller.signal, cache: "no-store" });
+        // Only `info` is read here: one message and the light tree, not the history, thinking and images the chat then reads itself.
+        const res = await fetch(apiUrl(sessionViewReadUrl(sessionId, false, 1)), { signal: controller.signal, cache: "no-store" });
         if (res.status === 404) {
           setState("missing");
           if (running) retry = setTimeout(() => void load(), RETRY_MS);

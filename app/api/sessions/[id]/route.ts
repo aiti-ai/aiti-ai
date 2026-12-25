@@ -12,6 +12,7 @@ import {
   readSessionHeader,
   findBridgeSessionFileById,
   invalidateSessionPathCache,
+  catalogFirstMessage,
 } from "@/lib/session-reader";
 import { getLiveRpcSession, getRpcSession, getAliveRpcSessionIds, renameRpcSession, stopIdleRpcSession, subagentDisplayStatus } from "@/lib/rpc-manager";
 import { isBlankUserMessage } from "@/lib/message-display";
@@ -659,12 +660,13 @@ export async function GET(
       created: header.timestamp,
       modified,
       messageCount: stats.totalMessages,
-      firstMessage: firstUserMessage
+      // A title, as in the session list: a pasted first prompt would go out whole with every read.
+      firstMessage: catalogFirstMessage(firstUserMessage
         ? (() => {
             const c = (firstUserMessage as { content: unknown }).content;
             return typeof c === "string" ? c : (Array.isArray(c) ? (c.find((b: { type: string }) => b.type === "text") as { text: string } | undefined)?.text ?? "" : "") || "(no messages)";
           })()
-        : "(no messages)",
+        : "(no messages)"),
       parentSessionId,
       ...(subagent
         ? { relation: { kind: "subagent" as const, parentSessionId: subagent.parentSessionId, profile: subagent.profile, description: subagent.description, status: subagentDisplayStatus(header.id, subagent.status) } }

@@ -2601,32 +2601,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     return () => window.removeEventListener("message", handler);
   }, [handleNewSession, activeCwd]);
 
-  // Client-built transient SessionInfo (new session / fork) lacks the
-  // server-computed projectKey, which the same-project check in
-  // handleCwdChange relies on. Hydrate it from the session list so switching
-  // worktrees right after creating a session doesn't close the chat.
-  const hydrateSelectedSession = useCallback((sessionId: string) => {
-    // Use ?refresh=1 to bypass the 5s TTL cache: a new session's .jsonl may
-    // have just been persisted, and a stale cache hit would leave
-    // selectedSession as a transient draft (no name, transient=true).
-    // P0-A: a single hydrate uses the lightweight meta endpoint; on 404 fall back to
-    // the single /api/sessions/<id> (info shape, direct id lookup unaffected by list
-    // scan caching) — no longer falling back to a full refresh=1.
-    void fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/meta`), { cache: "no-store" })
-      .then((r) => (r.status === 404 ? fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}`), { cache: "no-store" }) : r))
-      .then((r) => (r.ok ? (r.json() as Promise<{ session?: SessionInfo; info?: SessionInfo; sessions?: SessionInfo[] }>) : null))
-      .then((d) => {
-        const full = d?.session ?? d?.info ?? d?.sessions?.find((s) => s.id === sessionId);
-        if (!full) return;
-        setSelectedSession((prev) => (
-          prev?.id === sessionId
-            ? { ...prev, ...full, transient: full.transient ?? false }
-            : prev
-        ));
-      })
-      .catch(() => {});
-  }, []);
-
   const handleOpenSession = useCallback(async (sessionId: string, options?: { initialRestore?: boolean }) => {
     // [restore resilience] A by-id request landing inside an extension hot-reload window
     // can fail transiently (extension routes flap while the layer restarts). Retry
@@ -2760,9 +2734,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       }
     }
     setSelectedSession(session);
-    hydrateSelectedSession(session.id);
     replaceLocationIfChanged(router, `?session=${encodeURIComponent(session.id)}`, { scroll: false });
-  }, [activeCwd, activeFileTabId, invalidateWorkspaceRestore, router, hydrateSelectedSession]);
+  }, [activeCwd, activeFileTabId, invalidateWorkspaceRestore, router]);
 
   const deliverSessionNotification = useCallback(({
     kind,
@@ -2811,7 +2784,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleAgentEnd = useCallback((end: AgentEndInfo) => {
     setRefreshKey((k) => k + 1);
     setExplorerRefreshKey((k) => k + 1);
-    if (selectedSession) hydrateSelectedSession(selectedSession.id);
 
     if (end.aborted || end.subagentsActive || isHiddenRelation(selectedSession?.relation)) return;
     if (!shouldShowBrowserNotification()) return;
@@ -2884,7 +2856,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         // Failed to read the final status: keep the old behavior (completion notification)
         if (shouldShowBrowserNotification()) deliverCompleted();
       });
-  }, [deliverSessionNotification, hydrateSelectedSession, selectedSession, translate]);
+  }, [deliverSessionNotification, selectedSession, translate]);
 
   // The badge is for an unseen tab: opening it puts the finished chat on screen.
   useEffect(() => {
@@ -3051,9 +3023,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       id: newSessionId,
       transient: false,
     }));
-    hydrateSelectedSession(newSessionId);
     replaceLocationIfChanged(router, `?session=${encodeURIComponent(newSessionId)}`, { scroll: false });
-  }, [handleSelectSession, invalidateWorkspaceRestore, router, hydrateSelectedSession]);
+  }, [handleSelectSession, invalidateWorkspaceRestore, router]);
 
   // A session change that must land with its first message: "edit from here" on
   // rebind-fork backends (pi spawn) and the composer's Fork. The shell switches to the
@@ -6614,6 +6585,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               )}
               {activeTopPanel === "system" && !coldExternalSession && (
                 <SystemPromptPanel
+                  cwd={selectedSession?.cwd ?? effectiveNewSessionCwd}
                   loading={systemInfoLoading}
                   prompt={systemPrompt}
                   translate={translate}

@@ -57,7 +57,7 @@ import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry"
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
 import { contentDisposition } from "@/lib/content-disposition";
 import { grantHtmlPreview, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
-import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
+import { languageOfFile } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
 import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
@@ -74,16 +74,6 @@ const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 // Multipart boundaries and headers are not file bytes, but must be bounded too.
 const MAX_UPLOAD_REQUEST_BYTES = MAX_UPLOAD_TOTAL_BYTES + 1024 * 1024;
-
-function getLanguage(filePath: string): string {
-  const base = path.basename(filePath).toLowerCase();
-  // Special full-name matches
-  if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
-  if (base === ".env" || base.startsWith(".env.")) return "bash";
-  if (base === "makefile" || base === "gnumakefile") return "makefile";
-  const ext = base.split(".").pop() ?? "";
-  return EXT_TO_LANGUAGE[ext] ?? "text";
-}
 
 function parseFileRequestType(value: string): FileRequestType | null {
   return FILE_REQUEST_TYPE_SET.has(value) ? (value as FileRequestType) : null;
@@ -761,7 +751,7 @@ async function handleRevisionRequest(
       return NextResponse.json({ error: "Invalid text preview offset" }, { status: 400 });
     }
     const chunk = revisionTextChunk(blob, size, offset);
-    return NextResponse.json({ ...chunk, language: getLanguage(filePath), size });
+    return NextResponse.json({ ...chunk, language: languageOfFile(filePath), size });
   } catch {
     return NextResponse.json({ error: "Revision read failed" }, { status: 500 });
   }
@@ -1028,7 +1018,7 @@ async function handleFileRequest(
       if (allowedBySessionReference) {
         return NextResponse.json({ error: "Access denied" }, { status: 403 });
       }
-      if (!stat?.isFile() || getLanguage(filePath) !== "html") {
+      if (!stat?.isFile() || languageOfFile(filePath) !== "html") {
         return NextResponse.json({ error: "Not an HTML file" }, { status: 400 });
       }
       const realFile = fs.realpathSync(filePath);
@@ -1073,7 +1063,7 @@ async function handleFileRequest(
         return NextResponse.json({ error: "Invalid text preview offset" }, { status: 400 });
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
-      const language = getLanguage(filePath);
+      const language = languageOfFile(filePath);
       // Editing goes through the explorer's write checks: a file only a
       // session referenced, a link, or one inside .git is shown but not edited.
       if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
@@ -1102,7 +1092,7 @@ async function handleFileRequest(
         size: stat.size,
         // The watch's `change` events carry the same pair (lib/file-version.ts).
         mtime: stat.mtime.toISOString(),
-        language: getLanguage(filePath),
+        language: languageOfFile(filePath),
         mime: imageMime || audioMime || videoMime || documentMime || "text/plain",
         previewKind: documentPreviewKind(filePath),
       });

@@ -13,6 +13,8 @@ import { randomUUID } from "crypto";
 
 
 import { deriveRunOutcome, type SessionLastRun } from "./run-outcome.ts";
+import { isRecord } from "./is-record.ts";
+import { liveOutputPreview } from "./message-display.ts";
 import { noteProviderNetworkFailure } from "./server-internet.ts";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
 import { isDeepStrictEqual } from "util";
@@ -251,7 +253,7 @@ export function chatOnlyExtensionModelError(provider: string, modelId: string): 
 
 export const MCP_WAIT_STOPPED_MESSAGE = "Stopped while MCP servers were connecting; the message was not sent.";
 
-/** A running `!` command's output tail sent to the page (UTF-16 units), and how often (createBashOutputSnapshots). */
+/** A running `!` command's output tail kept for the page (UTF-16 units), and how often its last lines go out (createBashOutputSnapshots). */
 const BASH_OUTPUT_TAIL_CHARS = 16 * 1024;
 const BASH_OUTPUT_INTERVAL_MS = 150;
 
@@ -853,9 +855,9 @@ export class AgentSessionWrapper {
 
   /**
    * A running `!` command's output for the page, as pi's TUI draws it while it runs:
-   * the tail (`BASH_OUTPUT_TAIL_CHARS`) at most every `BASH_OUTPUT_INTERVAL_MS`, as
-   * `bash_output` snapshots a later one replaces, never pi's per-chunk deltas, which a
-   * command printing megabytes would pile up in a slow stream.
+   * the lines the page shows (`liveOutputPreview()` of the last `BASH_OUTPUT_TAIL_CHARS`) at
+   * most every `BASH_OUTPUT_INTERVAL_MS`, as `bash_output` snapshots a later one replaces,
+   * never pi's per-chunk deltas, which a command printing megabytes would pile up in a slow stream.
    */
   private createBashOutputSnapshots(command: string, id: string): { onChunk: (chunk: string) => void; stop: () => void } {
     let tail = "";
@@ -868,7 +870,7 @@ export class AgentSessionWrapper {
         if (timer) return;
         timer = setTimeout(() => {
           timer = null;
-          this.emit({ type: "bash_output", id, command, output: tail } as unknown as AgentEvent);
+          this.emit({ type: "bash_output", id, command, output: liveOutputPreview(tail) } as unknown as AgentEvent);
         }, BASH_OUTPUT_INTERVAL_MS);
       },
       stop: () => {
@@ -1117,7 +1119,7 @@ export class AgentSessionWrapper {
               ? { type: "queue_update", ...this.mergedQueuedMessages(), ...this.getQueueAttachmentView() } as AgentEvent
               : liveEvent,
       );
-      if (event.type === "message_end") this.announceUserMessageEntry(event.message);
+      if (event.type === "message_end") this.announceMessageEntry(event.message);
       if (event.type === "agent_settled") this.notifyAgentRunCompleteIfIdle();
       // After the compaction_start itself: pi 1.8 settles a compacted-over prompt's promise
       // only after compaction ends, so its prompt_done would land inside a prompt parked
@@ -1470,19 +1472,23 @@ export class AgentSessionWrapper {
    * same synchronous step, and announces the id to no one; the chat's "New session" on that
    * message needs it before the run's end reads the file (#1746). The entry holds the very
    * message object the event carried. `timestamp` is the message's, for the page to match it.
+   * `tool_result_entry` does the same for a tool result with images: a page that left their
+   * data off its stream loads them by this id.
    */
-  private announceUserMessageEntry(message: unknown): void {
-    if (this.listeners.size === 0 || (message as { role?: unknown } | undefined)?.role !== "user") return;
+  private announceMessageEntry(message: unknown): void {
+    if (this.listeners.size === 0 || !isRecord(message)) return;
+    const { role, toolCallId, content } = message;
+    const imageResult = role === "toolResult" && typeof toolCallId === "string"
+      && Array.isArray(content) && content.some((block) => isRecord(block) && block.type === "image");
+    if (role !== "user" && !imageResult) return;
     queueMicrotask(() => {
       const branch = this.inner.sessionManager.getBranch() as unknown as SessionEntry[];
       for (let i = branch.length - 1; i >= 0; i--) {
         const entry = branch[i];
         if (entry.type !== "message" || (entry as SessionMessageEntry).message !== message) continue;
-        this.emit({
-          type: "user_message_entry",
-          entryId: entry.id,
-          timestamp: (message as { timestamp?: unknown }).timestamp,
-        });
+        this.emit(imageResult
+          ? { type: "tool_result_entry", entryId: entry.id, toolCallId }
+          : { type: "user_message_entry", entryId: entry.id, timestamp: message.timestamp });
         return;
       }
     });
@@ -3120,7 +3126,8 @@ export class AgentSessionWrapper {
           const clonedPath = sourceManager.createBranchedSession(leafId);
           if (!clonedPath || !existsSync(clonedPath)) throw new Error("Failed to clone current session branch");
 
-          const newSessionId = SessionManager.open(clonedPath, sessionDir).getSessionId();
+          // As fork_branch: the manager that wrote the copy knows its id.
+          const newSessionId = sourceManager.getSessionId();
           cacheSessionPath(newSessionId, clonedPath);
           invalidateSessionListCache();
           // Unified creator-side notification: the caller usually switches

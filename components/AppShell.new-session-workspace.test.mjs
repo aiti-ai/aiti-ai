@@ -54,7 +54,7 @@ test("switches into the selected workspace and opens the new session only after 
 test("explicit context changes clear the staged target; same-cwd identity hydration does not", () => {
   for (const [name, nextName] of [
     ["handleSelectSession", "handleNewSession"],
-    ["handleNewSession", "hydrateSelectedSession"],
+    ["handleNewSession", "handleOpenSession"],
     ["handleSessionForked", "handleInitialRestoreDone"],
   ]) {
     assert.match(callbackBody(appShell, name, nextName), /setNewSessionWorkspace\(null\)/, `${name} should clear the staged target`);

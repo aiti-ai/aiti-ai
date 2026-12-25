@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { installCoreKeybindings } from "../lib/ext/keybindings-core.ts";
+import { registerRuntimeKeybinding } from "../lib/ext/keybindings-runtime.ts";
+import { apiUrl } from "@/lib/base-path";
+import { interruptKeySpec, isInterruptKey, setInterruptKeys } from "@/lib/interrupt-key";
 
 // ---------------------------------------------------------------------------
 // Module-level registry — ChatWindow registers the abort handler here so that
@@ -20,15 +23,16 @@ export function registerAbortHandler(handler: (() => void) | null): void {
 
 /**
  * The body of the `core.agent.stop` action: stops the running agent unless the
- * key belongs to something else. Typed into a textarea or input, it is that
- * field's (ChatInput has its own Esc logic). Marked handled already
- * (`defaultPrevented`), it was something nearer's: Settings, a menu or a viewer
- * that closed on it. Those listen on `document` or below and run before the
- * registry's window listener, and closing them must not stop a run as well.
+ * key belongs to something else. `isInterruptKey()` accepts Esc or the keys
+ * pi's `app.interrupt` names (`lib/interrupt-key.ts`). Typed into a textarea or
+ * input, it is that field's (ChatInput has its own Esc logic). Marked handled
+ * already (`defaultPrevented`), it was something nearer's: Settings, a menu or
+ * a viewer that closed on it. Those listen on `document` or below and run before
+ * the registry's window listener, and closing them must not stop a run as well.
  * Returns whether it stopped the agent.
  */
 export function handleGlobalEscape(event: KeyboardEvent): boolean {
-  if (event.key !== "Escape" || event.defaultPrevented || !globalAbortHandler) return false;
+  if (event.defaultPrevented || !globalAbortHandler || !isInterruptKey(event)) return false;
 
   const tag = (event.target as HTMLElement | null)?.tagName;
   // Let textarea/input handle Esc internally (ChatInput menus / stop).
@@ -99,7 +103,8 @@ interface UseGlobalKeyboardShortcutsOptions extends HostKeybindingCapabilities {
 
 /**
  * Registers the host's actions and default bindings with the shortcut registry
- * and installs its single window listener.
+ * and installs its single window listener. The keys pi's `app.interrupt` names
+ * stop the run too: they join the registry as runtime `core.agent.stop` bindings.
  *
  * The shortcuts themselves live in the registry (`Esc` → `core.agent.stop`,
  * `Ctrl+Alt+N` → `core.session.new`; extension manifests contribute the rest),
@@ -130,6 +135,28 @@ export function useGlobalKeyboardShortcuts(options: UseGlobalKeyboardShortcutsOp
     openSettings: options.openSettings,
     openAppCenter: options.openAppCenter,
   };
+
+  // Until this answers, and when it cannot, Esc stops the agent, pi's default.
+  useEffect(() => {
+    let cancelled = false;
+    const disposers: Array<() => void> = [];
+    fetch(apiUrl("/api/keybindings"))
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: { interrupt?: string[] } | null) => {
+        if (cancelled || !Array.isArray(data?.interrupt)) return;
+        setInterruptKeys(data.interrupt);
+        for (const id of data.interrupt) {
+          const key = interruptKeySpec(id);
+          if (!key) continue;
+          disposers.push(registerRuntimeKeybinding("pi-interrupt", { command: "core.agent.stop", key, when: "!textInputFocus" }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      for (const dispose of disposers) dispose();
+    };
+  }, []);
 
   useEffect(() => {
     if (!onNewSession) return;

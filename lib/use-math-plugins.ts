@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { Options as ReactMarkdownOptions } from "react-markdown";
-import { hasMathMarker, getLoadedMathPlugins, loadMathPlugins, type MathPlugins } from "@/lib/markdown";
+import { hasMathMarker, getLoadedMathPlugins, loadMathPlugins, rehypeRawHtml, type MathPlugins } from "@/lib/markdown";
 
 export function useMathMarkdownPlugins(
   content: string,
@@ -24,6 +24,14 @@ export function useMathMarkdownPlugins(
   // Initial value takes the loaded snapshot: when the module is already ready
   // (re-renders / preloaded tests / SSR preload), math plugins apply synchronously
   const [math, setMath] = useState<MathPlugins | null>(() => getLoadedMathPlugins());
+  // Upstream #2295: rehype-raw's parser loads lazily too; a raw-HTML body must
+  // render again once it arrives. Wrap the base rehype list the same way.
+  const [htmlLoads, setHtmlLoads] = useState(0);
+  const htmlRehype = useMemo<ReactMarkdownOptions["rehypePlugins"]>(() => baseRehype?.map((plugin) => (
+    plugin === rehypeRawHtml
+      ? [rehypeRawHtml, { onLoaded: () => setHtmlLoads(htmlLoads + 1) }] as [typeof rehypeRawHtml, { onLoaded: () => void }]
+      : plugin
+  )), [baseRehype, htmlLoads]);
 
   useEffect(() => {
     if (!wanted || math) return;
@@ -39,8 +47,8 @@ export function useMathMarkdownPlugins(
   return useMemo(
     () =>
       math
-        ? { remark: [...(baseRemark ?? []), ...(math.remark ?? [])], rehype: [...(baseRehype ?? []), ...(math.rehype ?? [])] }
-        : { remark: baseRemark, rehype: baseRehype },
-    [baseRemark, baseRehype, math],
+        ? { remark: [...(baseRemark ?? []), ...(math.remark ?? [])], rehype: [...(htmlRehype ?? []), ...(math.rehype ?? [])] }
+        : { remark: baseRemark, rehype: htmlRehype },
+    [baseRemark, htmlRehype, math],
   );
 }

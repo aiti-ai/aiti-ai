@@ -16,7 +16,8 @@ const { loadPrismLanguage } = await jiti.import("@/lib/prism-languages");
 // Import through the same alias the component uses: jiti keeps relative and
 // alias specifiers in separate module instances, and loadMathPlugins() only
 // primes the instance MarkdownBody reads from.
-const { normalizeDisplayMath, loadMathPlugins, markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins, markdownRemarkPlugins, markdownRehypePlugins } = await jiti.import("@/lib/markdown");
+const { normalizeDisplayMath, loadMathPlugins, loadHtmlParser, markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins, markdownRemarkPlugins, markdownRehypePlugins } = await jiti.import("@/lib/markdown");
+await loadHtmlParser();
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function renderMarkdown(markdown, props = {}) {

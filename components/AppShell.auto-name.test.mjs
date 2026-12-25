@@ -18,7 +18,8 @@ test("sessions not yet persisted do not trigger JSONL-dependent auto naming", ()
   );
 });
 
-test("once persisted, the session clears transient state via the server record", () => {
-  assert.match(source, /\{ \.\.\.prev, \.\.\.full, transient: full\.transient \?\? false \}/);
-  assert.match(source, /if \(selectedSession\) hydrateSelectedSession\(selectedSession\.id\)/);
+test("once persisted, the session takes the server row through the sidebar reload", () => {
+  assert.match(source, /return refreshed \? mergeCatalogRow\(current, refreshed\) : current;/);
+  assert.doesNotMatch(source, /hydrateSelectedSession/);
+  assert.match(source, /import \{ mergeCatalogRow \} from "\.\/session-catalog-helpers\.ts"/);
 });

@@ -118,14 +118,14 @@ export function ToolDefinitionsPanel({ loading, tools, translate, onClose }: Pro
   const fields = selectedTool ? getToolParameterFields(selectedTool.parameters) : [];
 
   return (
-    <div className="tool-definitions-panel">
+    <div className="system-info-panel">
       {/* Header bar spanning both columns: title + close at the top-right
           (parity with the session-info popover's sticky top bar in AppShell). */}
-      <div className="tool-definitions-header">
-        <span className="tool-definitions-title">{translate("tools.title")}</span>
+      <div className="system-info-header">
+        <span className="system-info-title">{translate("tools.title")}</span>
         <button
           type="button"
-          className="tool-definitions-close"
+          className="system-info-close"
           title={translate("i18n.close")}
           aria-label={translate("i18n.close")}
           onClick={onClose}
@@ -136,15 +136,15 @@ export function ToolDefinitionsPanel({ loading, tools, translate, onClose }: Pro
           </svg>
         </button>
       </div>
-      <nav className="tool-definitions-sidebar" aria-label={translate("tools.title")}>
-        <div className="tool-definitions-list">
+      <nav className="system-info-nav" aria-label={translate("tools.title")}>
+        <div className="system-info-list">
           {declaredTools && declaredTools.length > 0 ? declaredTools.map((tool) => {
             const selected = tool.name === selectedTool?.name;
             return (
               <button
                 key={tool.name}
                 type="button"
-                className={`tool-definitions-item${selected ? " selected" : ""}`}
+                className={`system-info-item${selected ? " selected" : ""}`}
                 aria-pressed={selected}
                 onClick={() => setSelectedToolName(tool.name)}
               >
@@ -159,7 +159,7 @@ export function ToolDefinitionsPanel({ loading, tools, translate, onClose }: Pro
         </div>
       </nav>
 
-      <section className="tool-definition-detail" aria-label={translate("tools.details")}>
+      <section className="system-info-detail" aria-label={translate("tools.details")}>
         {selectedTool ? (
           <div className="tool-definition-scroll">
             {selectedTool.description && (

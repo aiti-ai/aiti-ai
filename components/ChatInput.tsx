@@ -82,6 +82,7 @@ import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 // the fork's keydown keeps its own imperative structure but derives the slash/@
 // menu state from this hook instead of paired useStates.
 import { useTokenMenu } from "@/hooks/useTokenMenu.ts";
+import { isInterruptKey } from "@/lib/interrupt-key";
 // Upstream #1921's file-pick helper (clears the input's value so the same file can
 // be picked again); the image pipeline stays the fork's inline one.
 import { attachPickedFiles } from "@/lib/composer-images.ts";
@@ -4309,10 +4310,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
 
-      // Esc stops the agent when no slash/@/history menu or IME composition is active
+      // The key pi's `app.interrupt` names (Esc by default; upstream #2280) stops the
+      // agent when no slash/@/history menu or IME composition is active
       // (upstream #1870: not while an extension's dialog, panel or waiting web card
-      // holds the person — Esc is that UI's, as in pi's TUI).
-      if (e.key === "Escape" && !isComposing && !extensionUiWaiting && isStreaming && onAbort) {
+      // holds the person — that UI owns the key, as in pi's TUI).
+      if (isInterruptKey(nativeEvent) && !isComposing && !extensionUiWaiting && isStreaming && onAbort) {
         e.preventDefault();
         onAbort();
         return;
@@ -4383,11 +4385,16 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = Array.from(e.clipboardData?.items ?? []);
-    const imageItems = items.filter((item) => item.type.startsWith("image/"));
-    if (!compact && imageItems.length) {
+    const files = items
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f !== null);
+    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+    const otherFiles = files.filter((file) => !file.type.startsWith("image/"));
+    if (!compact && (imageFiles.length > 0 || (otherFiles.length > 0 && onAttachFiles))) {
       e.preventDefault();
-      const files = imageItems.map((item) => item.getAsFile()).filter((f): f is File => f !== null);
-      processImageFiles(files);
+      if (imageFiles.length > 0) processImageFiles(imageFiles);
+      if (otherFiles.length > 0) onAttachFiles?.(otherFiles);
       return;
     }
 
@@ -4438,7 +4445,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       ta.setSelectionRange(start + markdown.length, start + markdown.length);
       scrollTextareaCaretIntoView(ta);
     });
-  }, [compact, processImageFiles, updateAtQuery]);
+  }, [compact, processImageFiles, onAttachFiles, updateAtQuery]);
 
   useEffect(() => {
     if (slashQuery === null) {

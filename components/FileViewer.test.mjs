@@ -166,6 +166,26 @@ test("the diff view wraps when the viewer wraps, and the key reaches the diff", 
   assert.match(source, /\(editing \|\| effectiveDisplayMode === "source" \|\| \(effectiveDisplayMode === "diff" && diffLayout === "stacked"\)\) && !isBinary/);
 });
 
+test("a highlighted diff line keeps the row's line box, wrap and background", async () => {
+  const lineCode = await readFile(new URL("./HighlightedText.tsx", import.meta.url), "utf8");
+  const customStyle = lineCode.slice(lineCode.indexOf("customStyle={{"), lineCode.indexOf("}}", lineCode.indexOf("customStyle={{")));
+  // The theme's <pre> rules land on the inline wrapper: vs draws a border, both
+  // set their own font and `white-space: pre`, which grew every row by a pixel
+  // or two and kept a wrapped long line on one row.
+  for (const rule of [/border: 0/, /fontFamily: "inherit"/, /lineHeight: "inherit"/, /whiteSpace: "inherit"/]) {
+    assert.match(customStyle, rule);
+  }
+  // vs colors <pre> with backgroundColor: the shorthand beside it left a white
+  // box behind each line after a dark-to-light switch (as #1060 in the source view).
+  assert.match(customStyle, /backgroundColor: "transparent"/);
+  assert.doesNotMatch(customStyle, /\bbackground:/);
+  // The code span's own white-space comes from the highlighter.
+  assert.match(lineCode, /wrapLongLines=\{wrapLines\}/);
+  // Unrelated renders reuse the tokens instead of running Prism on every line.
+  assert.match(lineCode, /const HighlightedText = memo\(function HighlightedText/);
+  assert.match(source, /const MemoizedDiffView = memo\(DiffView\);/);
+});
+
 test("partly loaded HTML previews up to the HTML cap; partly loaded markdown does not", () => {
   const hasPreview = (data, isHtml, isMarkdown, isDelimitedTable, cap) => {
     assert.equal(cap, HTML_PREVIEW_MAX_BYTES);

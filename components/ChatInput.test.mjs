@@ -21,10 +21,46 @@ const { autoGrowTextarea, replaceLinksWithMarkdown, replaceTextareaRange, scroll
 const { BUILTIN_SLASH_COMMANDS, canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter } = await jiti.import("../lib/composer-slash-commands.ts");
 const { cycleListIndex, getUpwardMenuMaxHeight, showCompletionMenu } = await jiti.import("../lib/composer-menus.ts");
 const { composerKeyAction } = await jiti.import("../lib/composer-keys.ts");
+const { pasteIntoComposer } = await jiti.import("../lib/composer-paste.ts");
 const { effectiveEnterSendMode } = await jiti.import("../hooks/useEnterSendMode.ts");
 const { canClearBuiltinCommandInput } = await jiti.import("../lib/composer-send.ts");
 const { ModelSelector, chooseModelOption } = await jiti.import("./ModelSelector.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+
+
+test("pasted non-image files take the chat attach path, images stay prompt images", () => {
+  const img = { name: "shot.png", type: "image/png" };
+  const pdf = { name: "doc.pdf", type: "application/pdf" };
+  const txt = { name: "notes.txt", type: "text/plain" };
+  const item = (file) => (typeof file.getAsFile === "function" ? file : { kind: "file", type: file.type, getAsFile: () => file });
+
+  function paste(files, { compact = false, withAttach = true } = {}) {
+    const images = [];
+    const attached = [];
+    const nativeEvent = { defaultPrevented: false };
+    pasteIntoComposer({
+      clipboardData: { items: files.map((file) => item(file)), getData: () => "" },
+      currentTarget: { selectionStart: 0, selectionEnd: 0, isConnected: true },
+      nativeEvent,
+      preventDefault() { nativeEvent.defaultPrevented = true; },
+    }, {
+      compact,
+      processImageFiles: (list) => images.push(...list),
+      ...(withAttach ? { onAttachFiles: (list) => attached.push(...list) } : {}),
+      pendingPasteRef: { current: null },
+      valueRef: { current: "" }, setValue() {}, setHistoryMenuOpen() {}, updateAtQuery() {}, updateHashQuery() {},
+    });
+    return { images, attached, prevented: nativeEvent.defaultPrevented };
+  }
+
+  assert.deepEqual(paste([pdf]), { images: [], attached: [pdf], prevented: true });
+  assert.deepEqual(paste([img]), { images: [img], attached: [], prevented: true });
+  assert.deepEqual(paste([img, pdf, txt]), { images: [img], attached: [pdf, txt], prevented: true });
+  assert.deepEqual(paste([pdf], { withAttach: false }), { images: [], attached: [], prevented: false });
+  assert.deepEqual(paste([img, pdf], { compact: true }), { images: [], attached: [], prevented: false });
+  const nullFile = { kind: "file", type: "application/pdf", getAsFile: () => null };
+  assert.deepEqual(paste([nullFile]), { images: [], attached: [], prevented: false });
+});
 
 function keyState(overrides) {
   const old = {
@@ -179,6 +215,7 @@ test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer 
       Date: { now: () => 1000 },
       COMPOSITION_END_ENTER_GRACE_MS: 100,
       isMobile: false, isStreaming: true, enterSendMode: "enter",
+      isInterruptKey: (event) => event.key === "Escape",
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
       recalledRef: { current: false }, historyNavIndexRef: { current: 0 },
       valueRef: { current: "" }, isExactSlashCommand: () => false,
@@ -395,6 +432,7 @@ test("an empty menu can be dismissed but leaves the caret keys alone; IME owns i
     assert.equal(composerKeyAction({ key, isComposing: true }, commands).type, "native");
   }
   assert.equal(composerKeyAction({ key: "Escape" }, slash).type, "closeSlash");
+  assert.equal(composerKeyAction({ key: "Escape", isInterrupt: true }, { ...hash, isStreaming: true, canAbort: true }).type, "closeHash");
   assert.equal(composerKeyAction({ key: "Escape" }, hash).type, "closeHash");
 });
 

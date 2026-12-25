@@ -10,6 +10,7 @@ import { ToolOutputEncoder } from "./tool-output-delta.ts";
 import { canonicalCompositeId } from "./session/hosting-core.ts";
 import { acquireSessionLivenessLease } from "./session-liveness.ts";
 import { withoutMessageSignatures } from "./message-signatures.ts";
+import { withoutImageData } from "./live-images.ts";
 
 export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
@@ -258,13 +259,14 @@ export function createPendingAgentSessionHandle(
  * `meta` (the page's id, the request's reported address and browser label) only labels the
  * stream for the debug panel. `outputDeltas`: the page puts a running tool's output together from
  * its changes (lib/tool-output-delta.ts); without it every update carries the whole output.
+ * `deferImages`: it loads a message's images by URL (lib/live-images.ts).
  */
 export function createAgentEventStream(
   req: Request,
   sessionId: string,
   sessionPromise: Promise<AgentEventStreamSession>,
   meta?: { holder?: string | null; address?: string | null; client?: string | null; since?: number | null },
-  { outputDeltas = false }: { outputDeltas?: boolean } = {},
+  { outputDeltas = false, deferImages = false }: { outputDeltas?: boolean; deferImages?: boolean } = {},
 ): ReadableStream<Uint8Array> {
   let cancelStream: (closeController: boolean | "error") => void = () => {};
 
@@ -398,7 +400,9 @@ export function createAgentEventStream(
       const forwardEvent = (event: ServerAgentEvent, snapshot: unknown, seq?: number) => {
         if (isEventIncludedInSnapshot(event, snapshot)) return;
         const clientEvent = toClientAgentEvent(event);
-        if (clientEvent) {
+        if (deferImages && clientEvent?.type === "message_end") {
+          sendClientEvent({ ...clientEvent, message: withoutImageData(clientEvent.message) }, seq);
+        } else if (clientEvent) {
           // Deep-clone message_start events to prevent the shared .content array
           // (shallow-copied from the agent's live partialMessage) from being mutated
           // by subsequent thinking_delta events before JSON.stringify serializes it.
