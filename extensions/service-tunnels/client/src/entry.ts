@@ -355,10 +355,9 @@ export default function register(ctx: {
       onClose: () => {
         setDismissed(true);
         try { closePanel(LAUNCH_KEY); } catch { /* ignore */ }
-        // Physical guarantee: whatever the float state machine does, the window must be gone
-        // once the operator pressed "关闭并停止". The aiti-float enhancer re-adopts nothing here
-        // because the node leaves the DOM.
-        try { document.querySelector('[data-launch-card="1"]')?.remove(); } catch { /* ignore */ }
+        // No imperative node removal: the node belongs to React, and detaching it behind
+        // React's back makes the next unmount commit throw NotFoundError (removeChild).
+        // The dismissed state above already guarantees the card disappears via React.
       },
     });
   }
