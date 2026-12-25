@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { EXT_ARCHIVE_REF, type SessionIndex } from "../lib/session-index.ts";
-import { createIndexFacade } from "../lib/session-index-async.ts";
+import { createIndexFacade, type IndexFacade } from "../lib/session-index-async.ts";
 import { indexDbPath } from "../lib/index-db-path.ts";
 import {
   collectCandidates, writeArchive, writeArchiveFromBytes, deleteOriginals, packageNameFor,
@@ -15,6 +15,11 @@ import {
 } from "../lib/session-archive.ts";
 import { createHash } from "node:crypto";
 import { extId, type AgentAdapter } from "../lib/agents/types.ts";
+import {
+  backfillArchiveIndexIntoIndex, invalidateArchiveScanCache, scanArchiveEntries, archiveDirKey,
+  type ArchiveBackfillResult,
+} from "../lib/archive-backfill.ts";
+export { invalidateArchiveScanCache };
 
 export interface Settings {
   archiveAgeDays: number;
@@ -93,7 +98,7 @@ export async function releaseIdleFor(ids: string[], core: ExtCoreLike): Promise<
 }
 
 interface Runtime {
-  index: SessionIndex;
+  index: IndexFacade;
   settings: Settings;
   /** Tombstones: ids just archived/deleted/removed → timestamp. Drives the 20s
    *  live-bucket suppression in the sessions assembly (see recentRemovedIds). */
@@ -190,13 +195,107 @@ export function recentRemovedIds(configDir: string): Set<string> {
   return out;
 }
 
+// ── Archive <-> index reconciliation ─────────────────────────────────────────────
+// dev and prod share one dataDir + sessions dir + state/archive, but each has its own
+// index SQLite DB (see lib/index-db-path.ts). An archive written by one instance is
+// invisible in the other's archived view until its index learns about the package:
+// rows used to be GC'd (live file vanished) and never recreated, so archived sessions
+// disappeared from the archived view on the peer instance (2026-12-26: 468 missing on
+// prod, 1710 on dev). Reconcile marks live rows archived before sync's GC and schedules
+// the worker to backfill rows this index never had (lib/archive-backfill.ts).
+let archiveBackfillState: { key: string; running: boolean } | null = null;
+
+function getSessionRowsChunked(index: SessionIndex, ids: string[]): Map<string, ReturnType<SessionIndex["getSession"]>> {
+  const out = new Map<string, ReturnType<SessionIndex["getSession"]>>();
+  for (let i = 0; i < ids.length; i += 400) {
+    for (const [id, row] of index.getSessionBatch(ids.slice(i, i + 400))) out.set(id, row);
+  }
+  return out;
+}
+
+/**
+ * Make this instance's index agree with the shared archive packages:
+ *   - a live file wins over a stale archived flag (peer restored the session);
+ *   - rows whose live file vanished but which live in a package flip to archived before
+ *     index.sync's GC runs, so the peer can never GC them out of the archived view.
+ * Rows missing entirely are left to the worker backfill.
+ */
+export function reconcileArchiveMarks(
+  configDir: string,
+  index: SessionIndex,
+  sessions: Array<{ id: string; path?: string }>,
+): void {
+  const live = sessions.filter((s) => typeof s.path === "string" && s.path && existsSync(s.path)) as Array<{ id: string; path: string }>;
+  const liveIds = new Set(live.map((s) => s.id));
+  if (live.length) {
+    const rows = getSessionRowsChunked(index, live.map((s) => s.id));
+    for (const s of live) {
+      const row = rows.get(s.id);
+      if (row?.archived && row.archiveRef !== EXT_ARCHIVE_REF) index.restoreToLive(s.id, s.path);
+    }
+  }
+  const scan = scanArchiveEntries(configDir);
+  if (!scan.size) return;
+  const ids = [...scan.keys()].filter((id) => !liveIds.has(id));
+  if (!ids.length) return;
+  const rows = getSessionRowsChunked(index, ids);
+  const byPkg = new Map<string, string[]>();
+  for (const id of ids) {
+    const row = rows.get(id);
+    if (!row) continue; // never indexed here -> backfill imports it
+    if (row.archiveRef === EXT_ARCHIVE_REF) continue; // external view-layer hide, not a real archive
+    const ref = scan.get(id)!;
+    if (row.archived && row.archiveRef === ref.packageRef) continue;
+    const list = byPkg.get(ref.packageRef) ?? [];
+    list.push(id);
+    byPkg.set(ref.packageRef, list);
+  }
+  for (const [packageRef, list] of byPkg) index.markArchived(packageRef, list);
+}
+
+/** Import archived sessions this index has no row for. The heavy part (extract + parse +
+ *  messages/FTS writes) runs in the index worker when the bundle is present; inline only
+ *  in the degraded no-bundle test/install mode. */
+export async function backfillArchiveIndex(
+  configDir: string,
+  opts?: { liveIds?: Set<string> },
+): Promise<ArchiveBackfillResult> {
+  const index = runtime(configDir).index;
+  const liveIds = opts?.liveIds ? [...opts.liveIds] : undefined;
+  if (bundleBackfillSupported(index)) {
+    return (await index.backfillArchived(configDir, { liveIds })) ?? { scanned: 0, imported: 0, skipped: 0 };
+  }
+  return backfillArchiveIndexIntoIndex(index, configDir, { liveIds });
+}
+
+function bundleBackfillSupported(index: IndexFacade): boolean {
+  return typeof index.backfillArchived === "function";
+}
+
+function scheduleArchiveBackfill(configDir: string, liveIds: Set<string>): void {
+  const key = archiveDirKey(configDir);
+  if (archiveBackfillState?.running) return;
+  if (archiveBackfillState && archiveBackfillState.key === key && archiveBackfillState.key !== "") return;
+  archiveBackfillState = { key, running: true };
+  void backfillArchiveIndex(configDir, { liveIds })
+    .catch((e) => { console.error("[session-manager] archive index backfill failed:", e instanceof Error ? e.message : e); })
+    .finally(() => {
+      archiveBackfillState = { key: archiveDirKey(configDir) === key ? key : "", running: false };
+    });
+}
+
 /** Incremental index sync against core's live session list.
  *  opts.refresh = 强制重扫磁盘（绕过 core 的 5s 缓存）——归档前调用，确保刚落盘/
  *  新出现的会话一定入索引（否则 markArchived 0 行 → 归档后无记录不可恢复）。 */
 export async function syncIndex(configDir: string, core: ExtCoreLike, opts: { refresh?: boolean } = {}): Promise<{ indexed: number }> {
   const sessions = await core.listSessions(opts.refresh ? { refresh: true } : {});
   const r = runtime(configDir);
+  // Peer instances share sessions + archive packages but not their index DBs; flip
+  // vanished-file rows to archived before index.sync's GC can delete them.
+  reconcileArchiveMarks(configDir, r.index, sessions);
   const result = await r.index.sync(sessions.map((s) => ({ path: s.path, id: s.id, cwd: s.cwd })));
+  const liveIds = new Set(sessions.filter((s) => s.path && existsSync(s.path)).map((s) => s.id));
+  scheduleArchiveBackfill(configDir, liveIds);
   return { indexed: result.indexed };
 }
 
@@ -329,6 +428,7 @@ export async function runArchive(
     // （api.test.mjs 已钉住）。归档不可再生 → 落 state 层（不可整体删除），与 cache/ 的可再生数据物理分离。
     const pkgPath = join(archivePackagesDir(configDir), pkg);
     const { entries } = writeArchive(pkgPath, batch);
+    invalidateArchiveScanCache();
     // §10 guarantee: never delete originals unless the package is verifiably readable.
     if (!readArchiveManifest(pkgPath)) {
       try { unlinkSync(pkgPath); } catch { /* best-effort */ }
@@ -408,6 +508,7 @@ export function restoreArchived(configDir: string, sessionId: string): boolean {
   }
   const restored = restoreFromArchive(configDir, sessionId);
   if (!restored) return false;
+  invalidateArchiveScanCache();
   r.index.restoreToLive(sessionId, restored);
   // Clear both spellings: wrapper-bound rows are tombstoned under their composite id
   // (hideWrapperExtSession), while this restore is addressed by the wrapper uuid —
@@ -429,6 +530,7 @@ export function deleteArchived(configDir: string, sessionId: string): boolean {
   if (!row?.archived) return false;
   if (row.archiveRef === EXT_ARCHIVE_REF) return false;
   if (!removeFromArchive(configDir, sessionId)) return false;
+  invalidateArchiveScanCache();
   r.index.removeSession(sessionId);
   markRecentlyRemoved(configDir, [sessionId]);
   return true;
@@ -579,6 +681,7 @@ export async function runExtArchive(
   const pkgPath = join(archivePackagesDir(configDir), pkgName);
   try {
     writeArchiveFromBytes(pkgPath, [{ sessionId: id, path: snap.layout, bytes: snap.bytes, mtimeMs: ref.rev }]);
+    invalidateArchiveScanCache();
   } catch (e: any) {
     return fail("写归档包失败：" + String(e?.message ?? e));
   }
@@ -636,6 +739,7 @@ export async function restoreExtArchive(
   }
   // 撤包条目（数据已活）+ 行翻回 live（sync 重摄新数据）
   removeFromArchive(configDir, id);
+  invalidateArchiveScanCache();
   const r = runtime(configDir);
   r.index.setExtArchived(id, false);
   clearRecentlyRemoved(configDir, [id]); // restored rows must reappear immediately

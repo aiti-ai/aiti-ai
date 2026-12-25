@@ -47,6 +47,11 @@ export interface SessionIndex {
   extRows(agents?: string[]): Array<IndexedSessionRow & { agent: string }>;
   /** Mark sessions archived (called by the archive pipeline before deletion). */
   markArchived(packageRef: string, sessionIds: string[]): { changed: number };
+  /** Import one archived session (parsed from its .pwarc block) into the index as archived=1.
+   *  Used when a peer instance archived the file and this index never had a row for it
+   *  (shared data dir, separate per-instance index DBs): without this the archived view
+   *  and search silently miss the session. */
+  upsertArchivedParsed(parsed: ParsedSessionFile, packageRef: string): void;
   /** ext 源行视图层归档翻转（hide/unhide）。与 markArchived 不同：path 保留——
    *  ext 同步 GC 靠 path 判活，置 NULL 会让 archived 行被 GC 误删、随后源同步复活。 */
   setExtArchived(id: string, archived: boolean): number;
@@ -397,11 +402,11 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       const unchangedPaths = new Set<string>();
       const upsertSession = db.prepare(`
         INSERT INTO sessions (id, path, cwd, name, created, modified, message_count, first_message, last_message, agent, ext_id, archived, archive_ref)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT archived FROM sessions WHERE id = ?), 0), COALESCE((SELECT archive_ref FROM sessions WHERE id = ?), NULL))
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
         ON CONFLICT(id) DO UPDATE SET
           path=excluded.path, cwd=excluded.cwd, name=excluded.name, created=excluded.created,
           modified=excluded.modified, message_count=excluded.message_count, first_message=excluded.first_message, last_message=excluded.last_message,
-          agent=excluded.agent, ext_id=excluded.ext_id;
+          agent=excluded.agent, ext_id=excluded.ext_id, archived=0, archive_ref=NULL;
       `);
       const upsertFile = db.prepare("INSERT OR REPLACE INTO files (path, mtime_ms, size, indexed_at) VALUES (?, ?, ?, ?)");
       const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text, thinking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -455,7 +460,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       for (const { st, parsed } of jobs) {
         const m = parsed.meta;
         tx(() => {
-          upsertSession.run(m.id, m.path, m.cwd, m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null, m.id, m.id);
+          upsertSession.run(m.id, m.path, m.cwd, m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null);
           dropSessionRows(m.id);
           for (const msg of parsed.messages) {
             const ins = insertMessage.run(m.id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text, msg.thinking ?? null);
@@ -482,7 +487,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           if (orphanCheck.get(parsed.meta.id)) continue;
           const st = statSync(p);
           const m = parsed.meta;
-          upsertSession.run(m.id, m.path, m.cwd, m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null, m.id, m.id);
+          upsertSession.run(m.id, m.path, m.cwd, m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null);
           indexed++;
         }
 
@@ -506,6 +511,33 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       });
       try { db.exec("PRAGMA wal_checkpoint(PASSIVE)"); } catch { /* 忙时跳过，下轮再试 */ }
       return { indexed, removed: 0 };
+    },
+
+    upsertArchivedParsed(parsed, packageRef) {
+      const m = parsed.meta;
+      const upsert = db.prepare(`
+        INSERT INTO sessions (id, path, cwd, name, created, modified, message_count, first_message, last_message, agent, ext_id, archived, archive_ref)
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          path=NULL, cwd=excluded.cwd, name=excluded.name, created=excluded.created,
+          modified=excluded.modified, message_count=excluded.message_count,
+          first_message=excluded.first_message, last_message=excluded.last_message,
+          agent=excluded.agent, ext_id=excluded.ext_id, archived=1, archive_ref=excluded.archive_ref;
+      `);
+      const insMsg = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text, thinking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      db.exec("BEGIN");
+      try {
+        upsert.run(m.id, m.cwd ?? "", m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null, packageRef);
+        dropSessionRows(m.id);
+        for (const msg of parsed.messages) {
+          const ins = insMsg.run(m.id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text, msg.thinking ?? null);
+          stmt.insFts.run(Number(ins.lastInsertRowid), m.id, msg.role, ftsTextOf(msg));
+        }
+        db.exec("COMMIT");
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
     },
 
     /** M1: incremental sync of one external agent source (scoped, no cross-agent GC). */

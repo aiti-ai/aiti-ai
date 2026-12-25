@@ -23,6 +23,7 @@ import { Worker } from "node:worker_threads";
 import { existsSync } from "node:fs";
 import { openSessionIndex, type SessionIndex } from "./session-index.ts";
 import { builtinAdapters } from "./agents/registry.ts";
+import { backfillArchiveIndexIntoIndex } from "./archive-backfill.ts";
 import type { ExtSessionRef } from "./agents/types.ts";
 import type { ParsedSessionFile } from "./session-file.ts";
 import type { IndexedSessionRow } from "./session-index.ts";
@@ -37,6 +38,8 @@ const facades = new Map<string, { requestVacuum(): boolean }>();
 export interface IndexFacade extends SessionIndex {
   /** 索引库瘦身触发（worker 不在场返回 false，绝不本地跑 VACUUM）。 */
   requestVacuum(): boolean;
+  /** Import archived sessions missing from the index (worker-side; inline when no bundle). */
+  backfillArchived(configDir: string, opts?: { liveIds?: string[] }): Promise<{ scanned: number; imported: number; skipped: number } | null>;
 }
 
 export function createIndexFacade(dbPath: string, opts: { workerPath?: string; retryDelaysMs?: number[] } = {}): IndexFacade {
@@ -183,6 +186,14 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
       return local().syncExt(agent, refs, parse, opts);
     },
 
+    async backfillArchived(configDir, opts) {
+      if (!bundlePresent) return backfillArchiveIndexIntoIndex(local(), configDir, { liveIds: opts?.liveIds });
+      return retryRoundtrip<{ scanned: number; imported: number; skipped: number }>(
+        () => roundtrip({ cmd: "archiveBackfill", configDir, liveIds: opts?.liveIds ?? [] }),
+        "archiveBackfill",
+      );
+    },
+
     requestVacuum(): boolean {
       if (!bundlePresent) return false;
       const w = ensureWorker();
@@ -195,6 +206,7 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
     refreshExtTimestamps: (agent, fresh) => local().refreshExtTimestamps(agent, fresh),
     extRows: (agents) => local().extRows(agents),
     markArchived: (packageRef, sessionIds) => local().markArchived(packageRef, sessionIds),
+    upsertArchivedParsed: (parsed, packageRef) => local().upsertArchivedParsed(parsed, packageRef),
     setExtArchived: (id, archived) => local().setExtArchived(id, archived),
     setExtName: (agent, sid, name) => local().setExtName(agent, sid, name),
     search: (q, limit, filters?: SearchFilters) => local().search(q, limit, filters),

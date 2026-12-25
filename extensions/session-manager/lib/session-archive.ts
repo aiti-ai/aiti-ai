@@ -68,7 +68,12 @@ export function collectCandidates(
         return null;
       }
       const ageDays = (now - Date.parse(s.modified)) / 86400000;
-      if (ageDays < opts.ageDays && sizeBytes < opts.maxLiveSizeMb * 1024 * 1024) return null;
+      // Auto-archive requires BOTH gates: the time condition is mandatory and the size
+      // condition is a second gate (maxLiveSizeMb=0 archives any old session). A fresh
+      // oversized session must never be archived for size alone (2026-12-26 incident:
+      // a same-day 46MB recording session was archived two hours after its last turn).
+      if (!Number.isFinite(ageDays) || ageDays < opts.ageDays) return null;
+      if (sizeBytes < opts.maxLiveSizeMb * 1024 * 1024) return null;
       return { path, sessionId: s.id, cwd: s.cwd, modified: s.modified, sizeBytes, ageDays };
     })
     .filter((c): c is ArchiveCandidate => c !== null);

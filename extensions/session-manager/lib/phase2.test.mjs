@@ -545,25 +545,30 @@ test("restoreFromArchive: archived file returns to live path, package entry gone
   }
 });
 
-test("collectCandidates: excludes running, includes old/oversized", () => {
+test("collectCandidates: requires running-guard + BOTH time and size gates", () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-can-"));
   try {
     const now = new Date();
     const oldTs = new Date(now.getTime() - 200 * 86400000).toISOString();
     const freshTs = now.toISOString();
-    const fOld = join(dir, "old.jsonl");
-    writeFileSync(fOld, makeSessionRaw("old", "/w", oldTs, [userMsg("m1", oldTs, "x")]));
-    const fRun = join(dir, "run.jsonl");
-    writeFileSync(fRun, makeSessionRaw("running", "/w", oldTs, [userMsg("m1", oldTs, "x")]));
-    const fFresh = join(dir, "fresh.jsonl");
-    writeFileSync(fFresh, makeSessionRaw("fresh", "/w", freshTs, [userMsg("m1", freshTs, "x")]));
+    const pad = "x".repeat(4096); // > maxLiveSizeMb (0.001 MB ≈ 1 KB)
+    const mk = (name, id, ts, text) => {
+      const p = join(dir, name);
+      writeFileSync(p, makeSessionRaw(id, "/w", ts, [userMsg("m1", ts, text)]));
+      return p;
+    };
+    const fOld = mk("old.jsonl", "old", oldTs, "old big " + pad);
+    const fOldSmall = mk("old-small.jsonl", "oldSmall", oldTs, "old small");
+    const fRun = mk("run.jsonl", "running", oldTs, "old big run " + pad);
+    const fFresh = mk("fresh.jsonl", "fresh", freshTs, "fresh big " + pad);
     const sessions = [
       { id: "old", cwd: "/w", modified: oldTs, path: fOld },
+      { id: "oldSmall", cwd: "/w", modified: oldTs, path: fOldSmall },
       { id: "running", cwd: "/w", modified: oldTs, path: fRun },
       { id: "fresh", cwd: "/w", modified: freshTs, path: fFresh },
     ];
-    const out = collectCandidates(sessions, new Set(["running"]), { ageDays: 90, maxLiveSizeMb: 20 });
-    // only old qualifies; running excluded; fresh excluded
+    const out = collectCandidates(sessions, new Set(["running"]), { ageDays: 90, maxLiveSizeMb: 0.001 });
+    // old+big qualifies; running excluded; fresh-big excluded (time gate); old-small excluded (size gate)
     assert.deepEqual(out.map((c) => c.sessionId), ["old"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

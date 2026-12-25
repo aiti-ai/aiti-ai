@@ -24,11 +24,12 @@ import { parentPort, workerData } from "node:worker_threads";
 import { openSync, closeSync, statSync, unlinkSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { openSessionIndex, type SessionIndex } from "../lib/session-index.ts";
+import { backfillArchiveIndexIntoIndex } from "../lib/archive-backfill.ts";
 import { builtinAdapters } from "../lib/agents/registry.ts";
 import type { AgentAdapter, ExtSessionRef } from "../lib/agents/types.ts";
 import type { ParsedSessionFile } from "../lib/session-file.ts";
 
-export type WorkerMsg = { cmd: "sync" | "syncExt" | "vacuum"; id?: number } & Record<string, unknown>;
+export type WorkerMsg = { cmd: "sync" | "syncExt" | "vacuum" | "archiveBackfill"; id?: number } & Record<string, unknown>;
 export type WorkerReply =
   | { type: "ready" }
   | { type: "done"; id?: number; result: unknown }
@@ -51,6 +52,9 @@ export async function runCommand(
     const adapter = adapters.get(agent);
     if (!adapter) throw Object.assign(new Error(`NO_ADAPTER:${agent}`), { code: "NO_ADAPTER" });
     return index.syncExt(agent, refs, (ref) => adapter.parse(ref) as ParsedSessionFile | null, { reparseAll: msg.reparseAll === true });
+  }
+  if (msg.cmd === "archiveBackfill") {
+    return backfillArchiveIndexIntoIndex(index, String(msg.configDir), { liveIds: (msg.liveIds as string[] | undefined) ?? [] });
   }
   if (msg.cmd === "vacuum") {
     const wd = workerData as { dbPath?: string } | null;
