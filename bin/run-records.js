@@ -203,7 +203,8 @@ function selectRunRecord(records, port) {
 
 function formatRunRecord(record) {
   const pid = record.orphaned ? `Next.js pid ${record.stopPid} (launcher gone)` : `pid ${record.pid}`;
-  return `  ${record.url}  ${pid}  v${record.version}  started ${record.startedAt}`;
+  const install = typeof record.installDir === "string" && record.installDir ? `  (${record.installDir})` : "";
+  return `  ${record.url}  ${pid}  v${record.version}  started ${record.startedAt}${install}`;
 }
 
 // Writes the record once the server is ready and removes it when the launcher

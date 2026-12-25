@@ -218,6 +218,14 @@ async function startServer({ port, hostname, openBrowser }) {
   repairMacPtyHelpers();
   const pkgDir = path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");
+  // Recorded in the run record so `update` can tell which installation a
+  // running server belongs to without inspecting its process.
+  let installDir = pkgDir;
+  try {
+    installDir = fs.realpathSync(pkgDir);
+  } catch {
+    // keep the resolved package path
+  }
 
   // Turbopack externalizes serverExternalPackages as `.next/node_modules/<pkg>-<hash>`
   // links; npm pack drops them, so restore them against this install's node_modules.
@@ -365,6 +373,7 @@ async function startServer({ port, hostname, openBrowser }) {
       webRoot: recordWebRoot,
       extensionsRoot: process.env.PI_WEB_EXTENSIONS_DIR || path.join(recordWebRoot, "extensions"),
       dataRoot: process.env.PI_WEB_DATA_DIR || path.join(recordWebRoot, "data"),
+      installDir,
       version: getPackageVersion(pkgDir),
       startedAt: new Date().toISOString(),
     },

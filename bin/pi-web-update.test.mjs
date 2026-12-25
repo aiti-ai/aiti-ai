@@ -918,11 +918,12 @@ test("runningForInstall only blocks processes that point into this install", asy
       if (file.includes("222")) return root;
       throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
     };
-    // 111: another install on this host; 222: ours; 333: pid gone (blocked on the safe side).
+    // 111: another install on this host; 222: ours; 333: alive but unreadable (blocked on the safe side).
     // The platform is pinned explicitly so the /proc-inspection semantics and the
     // win32 command-line semantics are both exercised on every host.
-    const kept = await runningForInstall(async () => records, install, { platform: "linux", readFile, readlink });
-    assert.deepEqual(kept.map((record) => record.pid), [222, 333]);
+    const isAlive = (pid) => pid !== 444;
+    const kept = await runningForInstall(async () => [...records, { pid: 444, port: 20398 }], install, { platform: "linux", isAlive, readFile, readlink });
+    assert.deepEqual(kept.map((record) => record.pid), [222, 333], "a dead process (444) holds nothing; 333 is alive but uninspectable");
     // win32: the command line is read through CIM; a record whose process cannot be
     // inspected (333) still blocks - the update guard stays safe when in doubt.
     const spawnSync = (command, args) => {
@@ -931,8 +932,19 @@ test("runningForInstall only blocks processes that point into this install", asy
       if (pid === 222) return { stdout: `node ${install}\\bin\\pi-web.js` };
       return { stdout: "" };
     };
-    const winKept = await runningForInstall(async () => records, install, { platform: "win32", readFile, readlink, spawnSync });
+    const winKept = await runningForInstall(async () => records, install, { platform: "win32", isAlive, readFile, readlink, spawnSync });
     assert.deepEqual(winKept.map((record) => record.pid), [222, 333]);
+    // A record that names its install is scoped without asking the OS.
+    const named = [
+      { pid: 445, port: 20397, installDir: install },
+      { pid: 446, port: 20396, installDir: path.join(root, "other-install") },
+    ];
+    const namedKept = await runningForInstall(async () => named, install, {
+      platform: "win32",
+      isAlive: () => { throw new Error("installDir must be decided by path alone"); },
+      spawnSync: () => { throw new Error("installDir must be decided by path alone"); },
+    });
+    assert.deepEqual(namedKept.map((record) => record.pid), [445]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

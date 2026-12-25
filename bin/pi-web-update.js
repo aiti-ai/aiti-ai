@@ -2979,21 +2979,49 @@ function rollbackGit({
   };
 }
 
+// Whether a command line names `dir` as a whole path (not just a prefix of a
+// longer sibling directory: `.../pi-web` must not match `.../pi-web-dev`).
+function commandMentionsDir(command, dir, fold) {
+  const haystack = fold(command);
+  const needle = fold(dir);
+  if (!needle) return false;
+  let from = 0;
+  for (;;) {
+    const index = haystack.indexOf(needle, from);
+    if (index === -1) return false;
+    const next = haystack[index + needle.length];
+    if (next === undefined || /[\s"'\\/]/.test(next)) return true;
+    from = index + needle.length;
+  }
+}
+
 // A host can run several installations (prod :20341, dev :30142, a sandbox).
-// Run records carry no install path, so ask the OS: only a process whose command
-// line or cwd points into THIS install can be holding its files. Unknown → block
-// (a wrong swap under a running server is the failure mode worth avoiding).
+// Only a server belonging to THIS install can be holding its files. Newer run
+// records carry the install path directly; older ones do not, so ask the OS:
+// only a process whose command line or cwd points into this install counts.
+// A process that is gone holds nothing (stale record); one that exists but
+// cannot be inspected stays conservative (block) — a wrong swap under a
+// running server is the failure mode worth avoiding.
 function recordReferencesInstall(record, installDir, {
   platform = process.platform,
   readFile = fs.readFileSync,
   readlink = fs.readlinkSync,
   realpath = fs.realpathSync,
   spawnSync: spawn = spawnSync,
+  isAlive = isProcessAlive,
 } = {}) {
-  const pid = Number(record?.pid);
+  const fold = (s) => (platform === "win32" ? s.toLowerCase() : s);
+  const target = path.resolve(realpathOrSelf(installDir, realpath));
+  if (typeof record?.installDir === "string" && record.installDir) {
+    const recorded = path.resolve(realpathOrSelf(record.installDir, realpath));
+    return fold(recorded) === fold(target);
+  }
+  // The process the record stands for: the launcher, or the Next.js child left
+  // serving after the launcher was killed (`stopPid`, set by listRunRecords).
+  const pid = Number(record?.stopPid ?? record?.pid);
   if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (!isAlive(pid)) return false;
   if (platform === "linux") {
-    const target = path.resolve(realpathOrSelf(installDir, realpath));
     try {
       // /proc/<pid>/cwd is a symlink; reading it as a file fails with EISDIR.
       const cwd = path.resolve(realpathOrSelf(readlink(`/proc/${pid}/cwd`), realpath));
@@ -3003,22 +3031,17 @@ function recordReferencesInstall(record, installDir, {
     }
     try {
       const cmdline = readFile(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
-      if (cmdline.includes(target)) return true;
-      // The directory may be reported through a symlinked path; compare realpaths.
-      const resolved = path.resolve(realpathOrSelf(installDir, realpath));
-      return cmdline.includes(resolved);
+      return commandMentionsDir(cmdline, target, fold);
     } catch {
-      // The process vanished (stale record) or /proc is restricted: blocking is
-      // the safe side — the caller still gets a clear message.
+      // Still alive (checked above): /proc is restricted rather than the process
+      // being gone — blocking is the safe side.
       return true;
     }
   }
   // win32 / darwin: a machine hosts several installs (npm global, release
   // archive, checkouts) and an upgrade of one must not be blocked by another.
   // Read the process command line when the platform offers it; when nothing
-  // comes back (process gone, restricted), blocking stays the safe side.
-  const target = path.resolve(realpathOrSelf(installDir, realpath));
-  const fold = (s) => (platform === "win32" ? s.toLowerCase() : s);
+  // comes back while the process still exists, blocking stays the safe side.
   try {
     let cmdline = "";
     if (platform === "win32") {
@@ -3028,10 +3051,14 @@ function recordReferencesInstall(record, installDir, {
       const r = spawn("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 10000 });
       cmdline = String(r?.stdout || "");
     }
-    if (!cmdline.trim()) return true;
-    return fold(cmdline).includes(fold(target));
+    if (!cmdline.trim()) return isAlive(pid);
+    if (commandMentionsDir(cmdline, target, fold)) return true;
+    // The command line may report the install through a symlinked path; compare
+    // the unresolved install path too.
+    const resolved = path.resolve(installDir);
+    return resolved !== target && commandMentionsDir(cmdline, resolved, fold);
   } catch {
-    return true;
+    return isAlive(pid);
   }
 }
 
