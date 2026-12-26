@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const source = await readFile(new URL("../../../lib/file-stream-response.ts", import.meta.url), "utf8");
+const routeSource = await readFile(new URL("./[...path]/route.ts", import.meta.url), "utf8");
 const start = source.indexOf("function streamFile");
 const end = source.length;
 assert.notEqual(start, -1, "streamFile not found");
@@ -28,4 +29,10 @@ test("the restrictive headers are applied to every streamFile response shape", (
   const headerObject = streamBlock.indexOf("const headers");
   const firstReturn = streamBlock.indexOf("createFileBodyStream", headerObject);
   assert.ok(headerObject !== -1 && firstReturn > headerObject, "headers must be built before any response");
+});
+
+test("the file route uses the shared streamFile implementation", () => {
+  assert.match(routeSource, /import \{ streamFile \} from "@\/lib\/file-stream-response";/);
+  assert.doesNotMatch(routeSource, /function streamFile\(/);
+  assert.doesNotMatch(routeSource, /function createFileBodyStream\(/);
 });
