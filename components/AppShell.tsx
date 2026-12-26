@@ -790,8 +790,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // "Directory does not exist" notice bar (made visible on trust-check 400
   // "Directory does not exist", replacing a silent console error)
   const [cwdMissingNotice, setCwdMissingNotice] = useState<string | null>(null);
-  // Upstream #712: collapse the sidebar initially when embedding with ?sidebar=collapsed
-  const [sidebarOpen, setSidebarOpen] = useState(() => !initialNavigation.sidebarCollapsed);
+  // Right from the first render, which is the browser's own (the page waits for
+  // its language, app/page.tsx), so the width is known: a phone's drawer starts
+  // closed. An effect that closed it would come late: what a mount effect sets
+  // has React's idle priority here, and the chat can show first.
+  const [sidebarOpen, setSidebarOpen] = useState(() => sidebarOpenAtBreakpoint(isMobile, !initialNavigation.sidebarCollapsed));
   const desktopSidebarOpenRef = useRef(!initialNavigation.sidebarCollapsed);
   // True once a closing sidebar has finished its slide: CSS stops rendering the
   // panel's contents from then on (`sidebar-settled`), which takes the tree, the
@@ -853,7 +856,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // as closed — same-batch it would clamp against the stale open-sidebar max and
   // shrink the target width, which would change the chat width.
   const widePendingWidthRef = useRef<number | null>(null);
-  const [mobileSidebarReady, setMobileSidebarReady] = useState(false);
   const sidebarWidthRef = useRef(SIDEBAR_DEFAULT_WIDTH);
   const rightPanelWidthRef = useRef(RIGHT_PANEL_FALLBACK_WIDTH);
   const getResponsiveRightPanelWidth = useCallback(
@@ -907,15 +909,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   });
   const reclampSidebarWidth = sidebarResizer.reclampWidth;
   const reclampRightPanelWidth = rightPanelResizer.reclampWidth;
-  // On mobile the sidebar is an overlay drawer; hide it by default so the chat
-  // is visible on load. Runs once the breakpoint resolves after hydration.
-  // Mobile drawer actions must not change the remembered desktop preference.
+  // Crossing the breakpoint: on mobile the sidebar is an overlay drawer, closed
+  // so the chat is visible; a desktop gets its own choice back. Mobile drawer
+  // actions must not change that remembered desktop preference.
   useEffect(() => {
     setSidebarOpen(sidebarOpenAtBreakpoint(isMobile, desktopSidebarOpenRef.current));
   }, [isMobile]);
-  useEffect(() => {
-    setMobileSidebarReady(true);
-  }, []);
   // A closing sidebar keeps drawing until its slide is over (200 ms on a desktop,
   // 250 ms on a phone), then CSS stops rendering its contents — the tree, the file
   // explorer and the toolbar leave style, layout and paint until it is opened
@@ -1740,7 +1739,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     });
   }, [activeFileTabId, terminalTabs]);
 
-  useEffect(() => {
+  // Before the first paint: a plain effect's update has React's idle priority
+  // on load, and the panel came after the chat. Not the states' own start: the
+  // sidebar's width is restored first, with the panel closed, or it would be cut
+  // to what a panel of the default width leaves, and saved so.
+  useLayoutEffect(() => {
     try {
       const saved = restoreTerminalTabs(window.sessionStorage.getItem(TERMINAL_TABS_KEY));
       setTerminalTabs(saved.tabs);
@@ -5852,7 +5855,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // is the original close action. Desktop (≥641px) does not participate: the browser
   // back semantics stay untouched. Declaration order equals effect order within the
   // same commit, so both close-old-then-open-new orders are safe (see plan §3.1).
-  useOverlayBack(isMobile && mobileSidebarReady && sidebarOpen, () => setSidebarOpen(false));
+  useOverlayBack(isMobile && sidebarOpen, () => setSidebarOpen(false));
   useOverlayBack(isMobile && rightPanelOpen, () => setRightPanelOpen(false));
   useOverlayBack(isMobile && settingsSection !== null, () => setSettingsSection(null));
   useOverlayBack(isMobile && projectTrustDialogOpen, () => setProjectTrustDialogOpen(false));
@@ -5953,16 +5956,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           animation: none;
         }
       }
-      @media (max-width: 640px) {
-        .sidebar-overlay-backdrop.sidebar-mobile-pending {
-          opacity: 0 !important;
-          pointer-events: none !important;
-        }
-        .sidebar-container.sidebar-mobile-pending.sidebar-open {
-          transform: translateX(calc(-100% - env(safe-area-inset-left)));
-          box-shadow: none;
-        }
-      }
     `}</style>
     <div
       className="app-shell-row"
@@ -5984,7 +5977,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }}>
       {/* Mobile overlay backdrop */}
       <div
-        className={`sidebar-overlay-backdrop${mobileSidebarReady ? "" : " sidebar-mobile-pending"}`}
+        className="sidebar-overlay-backdrop"
         onClick={closeSidebar}
         style={{
           position: "fixed",
@@ -6002,7 +5995,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         ref={sidebarResizer.panelRef}
         id="session-sidebar"
         inert={rightPanelFullWidth}
-        className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${sidebarSettled && !sidebarOpen ? " sidebar-settled" : ""}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
+        className={`sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${sidebarSettled && !sidebarOpen ? " sidebar-settled" : ""}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         style={{
           "--sidebar-width": `${sidebarResizer.width}px`,
           background: "var(--bg-panel)",

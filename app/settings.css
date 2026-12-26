@@ -1763,7 +1763,8 @@
 
 /* The page scrolls across the dialog's full width, so its scrollbar sits at the
    dialog's edge; only the content keeps a readable column, centered so a wide
-   dialog leaves its spare width on both sides. */
+   dialog leaves its spare width on both sides. This is the page's one width:
+   text and controls fill it, so their edges line up. */
 .settings-general {
   width: 100%;
   height: 100%;
@@ -1772,7 +1773,7 @@
 }
 
 .settings-general > * {
-  max-width: 600px;
+  max-width: 480px;
   margin-inline: auto;
 }
 
@@ -1942,7 +1943,6 @@
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: 420px;
 }
 
 /* The description under the chat options reads as a caption for them, not as
@@ -2042,7 +2042,6 @@
 
 .settings-builtin-tools {
   flex-wrap: wrap;
-  max-width: 420px;
   font-family: var(--font-mono);
 }
 
@@ -2064,7 +2063,6 @@
   flex-direction: column;
   gap: 3px;
   width: 100%;
-  max-width: 420px;
 }
 
 .settings-language-option {
@@ -2129,7 +2127,6 @@
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  max-width: 420px;
   min-height: 44px;
   padding: 8px 10px;
   border-radius: 5px;

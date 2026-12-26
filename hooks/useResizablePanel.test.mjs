@@ -182,3 +182,28 @@ test("resized values continue to persist and reset through the shared panel cont
   assert.match(source, /event\.key === "Enter"/);
   assert.match(source, /window\.addEventListener\("resize", onResize\)/);
 });
+
+test("the saved size is there from the first render, not after a restore", () => {
+  mounted?.unmount();
+  stored.clear();
+  stored.set(KEY, "400");
+  const widths = [];
+  const widthRef = { current: 240 };
+  mounted = renderHook(() => {
+    const panel = useResizablePanel({
+      ariaLabel: "Resize",
+      cssVariable: "--test-width",
+      defaultWidth: 240,
+      getMaxWidth: () => 380,
+      growthDirection: "right",
+      maxWidth: 800,
+      minWidth: 120,
+      storageKey: KEY,
+      widthRef,
+    });
+    widths.push(panel.width);
+    return panel;
+  });
+  // The width transitions: a first render at 240 slid to 380 on every load.
+  assert.deepEqual([...new Set(widths)], [380]);
+});

@@ -524,8 +524,8 @@ test("row controls stop clicks from also selecting the row and keys skip IME com
   assert.match(source, /if \(isImeKey\(event\)\) return;\s*if \(event\.key === "Enter"\)/);
   assert.match(source, /if \(event\.key !== "Escape" \|\| isImeKey\(event\)\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*handlers\.current\.onDeleteCancel\(\);/);
   // Only a normal row reacts to clicks and right-clicks; rename and confirm return earlier.
-  // Two: the session row and the project group header.
-  assert.equal((source.match(/onContextMenu=/g) ?? []).length, 2);
+  // Three: the session row, the project group header and the archive group header.
+  assert.equal((source.match(/onContextMenu=/g) ?? []).length, 3);
   const rowContext = source.indexOf("onContextMenu={(event) => handlers.current.onRowContextMenu(row, event)}");
   assert.ok(rowContext > source.indexOf("if (renaming) {"));
   assert.ok(rowContext > source.indexOf("if (confirming) {"));
@@ -579,18 +579,20 @@ test("row CSS stays flat, themed and quiet", () => {
   assert.match(css, /@supports not \(scrollbar-gutter: stable\) \{\s*\.session-tree-scroll \{\s*overflow-y: scroll;\s*\}\s*\}/);
   assert.match(cssRule(".session-tree-session"), /right: var\(--session-tree-inset-right\);\s*left: var\(--session-tree-inset-left\);[\s\S]*?border-radius: 7px;/);
   assert.match(cssRule(".session-tree-session.is-running:hover .session-tree-meta"), /display: flex;/);
-  assert.match(cssRule(".session-tree-session.is-selected"), /^\s*background: var\(--bg-selected\);\s*$/);
+  assert.match(cssRule(".session-tree-session.is-selected"), /^\s*background: var\(--bg-selected-row\);\s*$/);
   // Selection deepens the title to the text color; no heavier weight.
   assert.match(cssRule(".session-tree-title"), /color: color-mix\(in srgb, var\(--text\) 75%, var\(--bg-panel\)\);/);
   assert.match(cssRule(".session-tree-session.is-selected .session-tree-title"), /^\s*color: var\(--text\);\s*$/);
   assert.doesNotMatch(css, /border-left/);
   assert.match(cssRule(".session-tree-group"), /right: var\(--session-tree-inset-right\);\s*left: var\(--session-tree-inset-left\);[\s\S]*?border-radius: 7px;/);
-  assert.match(cssRule(".session-tree-action"), /display: none;/);
-  assert.match(cssRule(".session-tree.is-mobile .session-tree-more-action"), /display: flex;/);
+  // Hidden row buttons stay laid out, clipped away, so Tab can reach them (upstream #2348).
+  assert.match(cssRule(".session-tree-action"), /display: flex;/);
+  assert.match(css, /\.session-tree-action,\s*\.session-tree-group-actions,\s*\.file-tree-action \{\s*position: absolute;\s*right: 2px;\s*clip-path: inset\(50%\);\s*\}/);
+  assert.match(css, /\.session-tree-session:hover \.session-tree-action,[\s\S]*?\.file-tree\.is-mobile \.file-tree-change-mention \{\s*position: static;\s*clip-path: none;\s*\}/);
+  assert.match(cssRule(".session-tree.is-mobile .session-tree-more-action"), /width: 32px;/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.session-tree-unread::after \{\s*animation: none;/);
   // Keyboard focus reveals row actions; a mouse-focused (clicked) row does not keep them up.
-  assert.match(cssRule(".session-tree-session:has(:focus-visible) .session-tree-action"), /display: flex;/);
-  assert.match(cssRule(".session-tree-group:has(:focus-visible) .session-tree-group-actions"), /display: flex;/);
+  assert.match(css, /\.session-tree-session:has\(:focus-visible\) \.session-tree-action,\s*\.session-tree-group:has\(:focus-visible\) \.session-tree-group-actions,\s*\.file-tree-row:has\(:focus-visible\) \.file-tree-action \{\s*position: static;\s*clip-path: none;\s*\}/);
   const outsideFallback = css.replace(/@supports not selector\(:has\(\*\)\) \{[\s\S]*?\n\}\n/, "");
   assert.notEqual(outsideFallback, css, "the :focus-within fallback block exists");
   assert.doesNotMatch(outsideFallback.replace(/\/\*[\s\S]*?\*\//g, ""), /:focus-within/);
@@ -820,6 +822,15 @@ test("headers lead with their chevron, and every row's text starts in one column
       assert.equal(SIDEBAR_ROW_HEIGHTS[layout][kind], height, `${layout} ${kind}`);
     }
   }
+});
+
+test("a project header's buttons take clicks over the spacer above it", () => {
+  assert.match(cssRule(".session-tree-scroll"), new RegExp(`--session-tree-spacer: ${SIDEBAR_ROW_HEIGHTS.desktop.spacer}px;`));
+  assert.equal(SIDEBAR_ROW_HEIGHTS.mobile.spacer, SIDEBAR_ROW_HEIGHTS.desktop.spacer);
+  // Over the toggle, "+" and ⋯, never in the archive view, whose headers follow a row directly.
+  assert.match(css, /\.session-tree-group:not\(\.session-tree-archive-group\) \.session-tree-group-toggle::before,\s*\.session-tree-group:not\(\.session-tree-archive-group\) \.session-tree-group-action::before \{[^}]*inset: calc\(var\(--hit-inset\) - var\(--session-tree-spacer\)\) 0 var\(--hit-inset\);/);
+  // The row itself fills the gaps between them, or its hover flickers there.
+  assert.match(css, /\.session-tree-group:not\(\.session-tree-archive-group\)::before \{[^}]*inset: calc\(0px - var\(--session-tree-spacer\)\) 0 100%;/);
 });
 
 test("group headers draw nothing for a drag while idle", () => {

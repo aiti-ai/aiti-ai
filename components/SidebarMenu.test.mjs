@@ -230,51 +230,32 @@ test("focus moves into the menu on open and back to the opener on close", () => 
   const restore = source.slice(source.indexOf("// On close, focus returns"), source.indexOf("// Keys, in the capture phase"));
   assert.match(restore, /if \(!visible \|\| !surface\) return;\s*const opener = returnFocusToRef\.current;\s*return \(\) => \{/);
   assert.doesNotMatch(restore.slice(restore.indexOf("return () => {")), /returnFocusToRef/);
-  assert.match(restore, /if \(active && active !== document\.body && !surface\.contains\(active\)\) return;\s*const target = menuFocusReturnTarget\(opener\);\s*if \(!target\) return;\s*target\.focus\(\{ preventScroll: true \}\);/);
-  assert.match(restore, /if \(opener && target !== opener && isRendered\(opener\)\) opener\.focus\(\{ preventScroll: true \}\);/);
+  assert.match(restore, /if \(active && active !== document\.body && !surface\.contains\(active\)\) return;\s*menuFocusReturnTarget\(opener\)\?\.focus\(\{ preventScroll: true \}\);/);
 });
 
-/** A stand-in for an element: whether it is laid out, its row, and what it holds. */
-function fakeElement({ rendered = true, connected = true, disabled = false, tabIndex = 0, children = [], row = null } = {}) {
+/** A stand-in for an element: whether it is laid out, and what it holds. */
+function fakeElement({ rendered = true, connected = true, disabled = false, tabIndex = 0, children = [], filterField = false } = {}) {
   const element = {
     isConnected: connected,
     disabled,
     tabIndex,
     getAttribute: () => null,
     getClientRects: () => ({ length: rendered ? 1 : 0 }),
-    closest: (selector) => (selector === "[data-row-key]" ? element.row : null),
+    matches: (selector) => filterField && selector === "[data-sidebar-menu-filter]",
     querySelectorAll: () => children,
     focus() {},
-    row,
   };
   return element;
 }
 
-test("focus never goes to an opener that is hidden: the row's own button takes it", () => {
-  // A rendered opener (the selected row's ⋯, a phone's) gets focus back itself.
-  const shown = fakeElement();
-  assert.equal(menuFocusReturnTarget(shown), shown);
+test("focus goes back to the menu's opener while it is on the page and laid out", () => {
+  const opener = fakeElement();
+  assert.equal(menuFocusReturnTarget(opener), opener);
 
-  // A row's ⋯ is display: none once its menu has closed (not hovered, not selected).
-  const main = fakeElement();
-  const hiddenMore = fakeElement({ rendered: false });
-  const row = fakeElement({ children: [main, hiddenMore] });
-  hiddenMore.row = row;
-  assert.equal(menuFocusReturnTarget(hiddenMore), main);
-
-  // A group's + and ⋯ hide with their container; disabled, untabbable and hidden controls are skipped.
-  const toggle = fakeElement();
-  const groupRow = fakeElement({ children: [fakeElement({ disabled: true }), fakeElement({ tabIndex: -1 }), fakeElement({ rendered: false }), toggle] });
-  const groupMore = fakeElement({ rendered: false, row: groupRow });
-  assert.equal(menuFocusReturnTarget(groupMore), toggle);
-
-  // Nothing to focus: no opener, an opener gone from the page, a hidden one
-  // outside a row, or a row that is hidden as a whole (the tab or view went away).
+  // Nothing to focus: no opener, one gone from the page, one in a tab or view that went away.
   assert.equal(menuFocusReturnTarget(null), null);
   assert.equal(menuFocusReturnTarget(fakeElement({ connected: false })), null);
   assert.equal(menuFocusReturnTarget(fakeElement({ rendered: false })), null);
-  const hiddenRow = fakeElement({ children: [fakeElement({ rendered: false })] });
-  assert.equal(menuFocusReturnTarget(fakeElement({ rendered: false, row: hiddenRow })), null);
 });
 
 test("menu, sheet and toast styles: layers above the drawer, reduced motion", () => {
@@ -404,6 +385,21 @@ test("filter keys: Up and Down leave the field, Escape clears it before it close
   assert.match(source, /useEffect\(\(\) => \{\s*setFilterQuery\(""\);\s*\}, \[visible, custom\]\);/);
   // A marked control takes the focus first: the filter, or a confirmation's Cancel.
   assert.match(source, /const marked = Array\.from\(surface\.querySelectorAll<HTMLElement>\(AUTOFOCUS_SELECTOR\)\)\.find\(isFocusable\);\s*if \(marked\) return marked;/);
+});
+
+test("a right-click in the menu shows the browser's menu on a field only", () => {
+  const rightClick = (sheet, target) => {
+    const calls = [];
+    const layer = SidebarMenuSurface({ sheet, ariaLabel: "Session actions", items, cancelLabel: "Cancel", onActivate: noop, onClose: noop });
+    layer.props.onContextMenu({ target, preventDefault: () => calls.push("prevent"), stopPropagation: () => calls.push("stop") });
+    return calls;
+  };
+  for (const sheet of [false, true]) {
+    // The row under the menu never sees it: it would open its own menu.
+    assert.deepEqual(rightClick(sheet, { tagName: "INPUT", type: "text" }), ["stop"]);
+    assert.deepEqual(rightClick(sheet, { tagName: "BUTTON" }), ["prevent", "stop"]);
+    assert.deepEqual(rightClick(sheet, { tagName: "INPUT", type: "checkbox" }), ["prevent", "stop"]);
+  }
 });
 
 test("an item's secondary action is its own menu item at the row's end; a badge sits before the note", () => {

@@ -33,13 +33,14 @@ import { checkModelOrder } from "./model-order.mjs";
 import { checkModelContext } from "./model-context.mjs";
 import { checkProviderKey } from "./provider-key.mjs";
 import { checkModelSelector } from "./model-selector.mjs";
-import { checkFilesPlacement, checkPanelSizes, showSidebarSessions } from "./sidebar.mjs";
+import { checkFilesPlacement, checkPanelSizes, checkRowButtonFocus, checkSavedLayout, showSidebarSessions } from "./sidebar.mjs";
 import { checkSessionNavigation } from "./session-navigation.mjs";
 import { checkProjectNavigation, createProjectNavigationFixtures } from "./project-navigation.mjs";
 import { checkDirectoryPicker, createDirectoryPickerFixtures } from "./directory-picker.mjs";
 import { checkMissingCwdFork, createMissingCwdForkFixtures } from "./missing-cwd-fork.mjs";
 import { checkMissingCwdNewSession, createMissingCwdNewSessionFixtures } from "./missing-cwd-new-session.mjs";
 import { checkThemes } from "./themes.mjs";
+import { checkBackButton } from "./back-button.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mode = process.env.E2E_SERVER_MODE || "dev";
@@ -1116,6 +1117,31 @@ try {
     await checkThemes({ browser, base, artifacts });
   } catch (error) {
     skipFork("themes", error);
+  }
+
+  try {
+    // [fork] newly adopted upstream check (row buttons that show on hover reachable by Tab).
+    await checkRowButtonFocus({ browser, base, session: BRANCH });
+  } catch (error) {
+    skipFork("row button focus", error);
+  }
+  try {
+    // [fork] newly adopted upstream check (saved layout from the first frame).
+    await checkSavedLayout({ browser, base, project, session: { id: BRANCH, text: "Active branch answer" } });
+  } catch (error) {
+    skipFork("saved layout", error);
+  }
+  try {
+    // [fork] newly adopted upstream check (Android Back closes layers).
+    await checkBackButton({
+      browser,
+      base,
+      artifacts,
+      a: { id: BRANCH, entry: "new" },
+      b: { id: CODE_BACKGROUND, entry: "answer" },
+    });
+  } catch (error) {
+    skipFork("back button", error);
   }
 } catch (error) {
   console.error(error);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import { openImageInEditorViewer, type ImageGalleryPayload } from "./editor-image-preview.ts";
 import { useImageGallery } from "./ImageGalleryContext.tsx";
@@ -65,6 +66,7 @@ export function ImagePreview({ src, alt = "", galleryEntryId, children, classNam
     if (dialogRef.current?.open) dialogRef.current.close();
     setOpen(false);
   };
+  useBackToClose(open, closePreview);
 
   return (
     <>

@@ -293,7 +293,9 @@ export async function checkElementPick(page, filePath) {
     await composer.fill("");
 
     await panel.getByRole("button", { name: "Source", exact: true }).click();
-    assert.equal(await pick.count(), 0, "no pick key outside the preview");
+    // The key goes a frame after the click, with the preview's address: a count
+    // taken at once could still find it.
+    await pick.waitFor({ state: "detached" });
     await panel.getByRole("button", { name: "Preview", exact: true }).click();
     await hideRightPanel(page);
     console.log(`PASS: HTML preview element pick at ${page.viewportSize().width}px`);

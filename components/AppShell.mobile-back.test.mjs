@@ -19,7 +19,7 @@ test("exposes the overlay-back primitive to extension clients via pi-web.overlay
 test("wires every host overlay to the back stack on small screens only", () => {
   assert.match(hookSource, /export function useOverlayBack\(active: boolean, close: \(\) => void\): void/);
   const expected = [
-    /useOverlayBack\(isMobile && mobileSidebarReady && sidebarOpen, \(\) => setSidebarOpen\(false\)\);/,
+    /useOverlayBack\(isMobile && sidebarOpen, \(\) => setSidebarOpen\(false\)\);/,
     /useOverlayBack\(isMobile && rightPanelOpen, \(\) => setRightPanelOpen\(false\)\);/,
     /useOverlayBack\(isMobile && settingsSection !== null, \(\) => setSettingsSection\(null\)\);/,
     /useOverlayBack\(isMobile && projectTrustDialogOpen, \(\) => setProjectTrustDialogOpen\(false\)\);/,

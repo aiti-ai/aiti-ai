@@ -224,13 +224,13 @@ const MANAGE_TYPES = new Set(["mkdir", "move", "delete"]);
  * filesystem path into every access log).
  *   mkdir:  { type: "mkdir", path: <parent folder>, name }
  *   move:   { type: "move", path: <entry>, destination: <folder>, name? } (a rename keeps its folder)
- *   delete: { type: "delete", path: <entry> }
+ *   delete: { type: "delete", path: <entry>, isDir } (what the user was asked about)
  */
 async function manageEntry(request: NextRequest): Promise<NextResponse> {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
-  const body = await request.json().catch(() => null) as { path?: unknown; type?: unknown; name?: unknown; destination?: unknown } | null;
+  const body = await request.json().catch(() => null) as { path?: unknown; type?: unknown; name?: unknown; destination?: unknown; isDir?: unknown } | null;
   const type = typeof body?.type === "string" ? body.type : "";
   if (!MANAGE_TYPES.has(type)) {
     return NextResponse.json({ error: "Invalid manage type" }, { status: 400 });
@@ -250,7 +250,7 @@ async function manageEntry(request: NextRequest): Promise<NextResponse> {
       }
       return NextResponse.json({ path: await moveEntry(target, body.destination, body.name, roots) });
     }
-    await deleteEntry(target, roots);
+    await deleteEntry(target, roots, body?.isDir === false);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof FileManageError) {
@@ -757,7 +757,21 @@ async function handleRevisionRequest(
   }
 }
 
-function streamFile(filePath: string, stat: fs.Stats, contentType: string, rangeHeader: string | null, asDownload = false): Response {
+/** A file changed this recently may change again within the file system's clock tick, unseen by its times. */
+const ETAG_MIN_AGE_MS = 2_000;
+
+/** A strong validator of a file's bytes, or null while they may still be changing. */
+function fileETag(stat: fs.Stats): string | null {
+  if (Date.now() - Math.max(stat.mtimeMs, stat.ctimeMs) < ETAG_MIN_AGE_MS) return null;
+  return `"${[stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join("-")}"`;
+}
+
+/** Whether an `If-None-Match` list names `etag`, by the weak comparison the header asks for. */
+function namesETag(ifNoneMatch: string | null, etag: string): boolean {
+  return ifNoneMatch?.split(",").some((item) => item.trim().replace(/^W\//, "") === etag) ?? false;
+}
+
+function streamFile(filePath: string, stat: fs.Stats, contentType: string, requestHeaders: Headers, asDownload = false): Response {
   const headers: Record<string, string> = {
     "Content-Type": contentType,
     // no-transform: Next gzips compressible route responses (SVG among them), a 206 included,
@@ -778,6 +792,15 @@ function streamFile(filePath: string, stat: fs.Stats, contentType: string, range
     headers["Referrer-Policy"] = "no-referrer";
   }
 
+  const etag = headers["Cache-Control"].includes("no-store") ? null : fileETag(stat);
+  if (etag) {
+    headers.ETag = etag;
+    if (namesETag(requestHeaders.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
+  }
+
+  // A range that continues a copy of other bytes (`If-Range`) gets the whole file.
+  const ifRange = requestHeaders.get("if-range");
+  const rangeHeader = ifRange === null || ifRange === etag ? requestHeaders.get("range") : null;
   if (!rangeHeader) {
     return new Response(createFileBodyStream(filePath), {
       headers: {
@@ -1040,19 +1063,19 @@ async function handleFileRequest(
         if (stat.size > IMAGE_PREVIEW_MAX_BYTES) {
           return NextResponse.json({ error: "Image too large (>10MB)" }, { status: 413 });
         }
-        return streamFile(filePath, stat, imageMime, request.headers.get("range"));
+        return streamFile(filePath, stat, imageMime, request.headers);
       }
       const audioMime = getAudioMime(filePath);
       if (audioMime) {
-        return streamFile(filePath, stat, audioMime, request.headers.get("range"));
+        return streamFile(filePath, stat, audioMime, request.headers);
       }
       const videoMime = getVideoMime(filePath);
       if (videoMime) {
-        return streamFile(filePath, stat, videoMime, request.headers.get("range"));
+        return streamFile(filePath, stat, videoMime, request.headers);
       }
       const documentMime = getDocumentMime(filePath);
       if (documentMime) {
-        return streamFile(filePath, stat, documentMime, request.headers.get("range"));
+        return streamFile(filePath, stat, documentMime, request.headers);
       }
       const rawOffset = request.nextUrl.searchParams.get("offset");
       if (rawOffset !== null && !/^\d+$/.test(rawOffset)) {
@@ -1077,7 +1100,7 @@ async function handleFileRequest(
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
       const mime = getImageMime(filePath) || getAudioMime(filePath) || getVideoMime(filePath) || getDocumentMime(filePath) || "application/octet-stream";
-      return streamFile(filePath, stat, mime, request.headers.get("range"), true);
+      return streamFile(filePath, stat, mime, request.headers, true);
     }
 
     if (type === "meta") {

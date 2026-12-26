@@ -3,6 +3,7 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { default as vs } from "react-syntax-highlighter/dist/esm/styles/prism/vs";
 import { default as vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus";
+import { useBackToClose } from "@/hooks/useBackToClose";
 import { useTheme } from "@/hooks/useTheme";
 import { useFoldInPlace } from "@/hooks/useFoldInPlace";
 import { useI18n } from "@/hooks/useI18n";
@@ -315,6 +316,7 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [zoom, setZoom] = useState(1);
+  useBackToClose(true, onClose);
 
   useEffect(() => {
     const dialog = dialogRef.current;

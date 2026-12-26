@@ -337,6 +337,9 @@ const MESSAGE_ACTION_STYLE: React.CSSProperties = {
   cursor: "pointer",
   fontSize: 11, fontWeight: 400,
   whiteSpace: "nowrap",
+  // A selection that runs past the message leaves the label out (#2334).
+  userSelect: "none",
+  WebkitUserSelect: "none",
 };
 
 /** A message's Copy action, the same on user, assistant and extension messages. */
@@ -645,6 +648,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
             opacity: (hovered || forking || canCancelEdit) ? 1 : 0,
             pointerEvents: (hovered || forking || canCancelEdit) ? "auto" : "none",
             transition: "opacity 0.12s",
+            userSelect: "none", WebkitUserSelect: "none",
           }}>
             <button
               onClick={copyContent}

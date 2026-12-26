@@ -157,6 +157,7 @@ export interface SessionTreeProps {
   onToggleArchiveGroup?(projectKey: string, all: boolean): void;
   /** An archive header's ⋯: Restore all, Delete…. */
   onArchiveGroupMenu?(project: SidebarProject, opener: HTMLElement): void;
+  onArchiveGroupContextMenu?(project: SidebarProject, event: ReactMouseEvent): void;
   onOpenOtherProject(opener: HTMLElement): void;
   onOpenArchive(): void;
   /** Scroll a row into view (and maybe focus it); see SessionTreeReveal. */
@@ -1007,6 +1008,12 @@ const GroupRowView = memo(function GroupRowView({
       data-row-key={row.key}
       data-ctx-surface="project-group"
       onContextMenu={(event) => {
+        // A finger's long press picks the group up. Windows sends its menu event
+        // on the release, when the drag no longer holds it back.
+        if (canDrag && (event.nativeEvent as PointerEvent).pointerType === "touch") {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
         const rect = event.currentTarget.getBoundingClientRect();
         const anchor: SidebarMenuAnchor = event.clientX === 0 && event.clientY === 0
@@ -1040,7 +1047,7 @@ const GroupRowView = memo(function GroupRowView({
             handlers.current.onGroupNew(project, event.currentTarget);
           }}
         >
-          <PlusIcon size={13} />
+          <PlusIcon size={16} />
         </button>
         <button
           type="button"
@@ -1259,7 +1266,12 @@ const ArchiveGroupRowView = memo(function ArchiveGroupRowView({
     menuOpen ? "is-active" : "",
   ].filter(Boolean).join(" ");
   return (
-    <div className={className} style={rowStyle(top, height)} data-row-key={row.key}>
+    <div
+      className={className}
+      style={rowStyle(top, height)}
+      data-row-key={row.key}
+      onContextMenu={(event) => handlers.current.onArchiveGroupContextMenu?.(project, event)}
+    >
       <button
         type="button"
         className="session-tree-group-toggle"
