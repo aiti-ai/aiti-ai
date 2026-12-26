@@ -1071,7 +1071,16 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
     onStopExpose(existing.name);
   };
 
-  const select = { padding: "4px 6px", border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg)", color: "var(--text)", fontSize: 11, flexShrink: 0 };
+  const select = { padding: "5px 8px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text)", fontSize: 12, minWidth: 0, boxSizing: "border-box" } as const;
+  const fieldRow = { display: "grid", gridTemplateColumns: "76px minmax(0, 1fr)", alignItems: "center", columnGap: 8, rowGap: 6 } as const;
+  const fieldLabel = { fontSize: 11.5, color: "var(--text-dim)", lineHeight: 1.35 } as const;
+  const fieldControl = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 } as const;
+  const card = { padding: "8px 10px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6, boxSizing: "border-box" } as const;
+  const cardTitle = { fontSize: 11, color: "var(--text-dim)", fontWeight: 600 } as const;
+  const checkLabel = { display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer", minWidth: 0 } as const;
+  const smallBtn = { flexShrink: 0, padding: "6px 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", cursor: "pointer", fontSize: 11.5, lineHeight: 1.2 } as const;
+  const primaryBtn = { ...smallBtn, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 600 } as const;
+  const subField = { display: "flex", flexDirection: "column", gap: 4, fontSize: 11, color: "var(--text-dim)", minWidth: 0 } as const;
 
   /** 当前表单选项 → 方案配置（保存/另存共用一份果照）。Base Path 跟端口走
    *  （inject-ports 登记），一并入方案，加载时同步回写。 */
@@ -1168,134 +1177,141 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   }, []);
 
   return (
-    <div style={{ borderTop: "1px solid var(--border)", padding: "10px 0 0", marginTop: 10, background: "var(--bg-panel)" }}>
-      <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", margin: "4px 0 6px" }}>
+    <div style={{ borderTop: "1px solid var(--border)", padding: "10px 0 0", marginTop: 10, display: "flex", flexDirection: "column", gap: 8, background: "var(--bg-panel)" }}>
+      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", lineHeight: 1.3 }}>
         {t("services.exposeSection")}
       </div>
       {!formReady ? (
-        /* 骨架：加载中占位（高度近似，避免跳动） */
-        <div style={{ padding: "14px 0", fontSize: 11, color: "var(--text-dim)" }}>⏳ {t("services.exposeLoading")}</div>
+        /* Skeleton while the first status/preset load settles. */
+        <div style={{ padding: "12px 0", fontSize: 11.5, color: "var(--text-dim)" }}>{t("services.exposeLoading")}</div>
       ) : (
       <Fragment>
       {/* 方案：下拉选已存方案/上次使用；另存当前选项为方案 */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.preset")}</span>
-        <select
-          value={presetId}
-          onChange={(e) => { setPresetId(e.target.value); loadPresetIntoForm(e.target.value); }}
-          disabled={presetBusy}
-          style={select}
-          title={t("services.presetHint")}
-        >
-          <option value="__last__">
-            {lastUsedAt ? `${t("services.presetLastUsed")}（${new Date(lastUsedAt).toLocaleString()}）` : t("services.presetLastUsedNone")}
-          </option>
-          {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        {presetId !== "__last__" && (
-          <button onClick={deletePreset} disabled={presetBusy} title={t("services.presetDeleteHint")}
-            style={{ flexShrink: 0, padding: "3px 10px", background: "none", border: "1px solid var(--border)", borderRadius: 5, color: "var(--danger, #f87171)", cursor: "pointer", fontSize: 11 }}>
-            {t("services.presetDelete")}
-          </button>
-        )}
-        {!saveOpen ? (
-          <button onClick={() => { setSaveOpen(true); setPresetName(suggestPresetName()); }}
-            title={t("services.presetSaveAsHint")}
-            style={{ flexShrink: 0, padding: "3px 10px", background: "var(--bg-hover)", border: "1px solid var(--accent)", borderRadius: 5, color: "var(--text)", cursor: "pointer", fontSize: 11 }}>
-            ＋ {t("services.presetSaveAs")}
-          </button>
-        ) : (
-          <>
-            <input
-              value={presetName}
-              onChange={(e) => setPresetName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") savePreset(); if (e.key === "Escape") { setSaveOpen(false); setPresetName(""); } }}
-              placeholder={t("services.presetNamePlaceholder")}
-              autoFocus
-              style={{ padding: "3px 6px", border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg)", color: "var(--text)", fontSize: 11, width: 120 }}
-            />
-            <button onClick={savePreset} disabled={presetBusy || !presetName.trim()}
-              style={{ flexShrink: 0, padding: "3px 10px", background: "var(--accent)", border: "none", borderRadius: 5, color: "#fff", cursor: presetBusy || !presetName.trim() ? "default" : "pointer", fontSize: 11 }}>
-              {t("services.presetSave")}
+      <div style={{ ...fieldRow, alignItems: "start" }}>
+        <span style={{ ...fieldLabel, paddingTop: 10 }}>{t("services.preset")}</span>
+        <div style={fieldControl}>
+          <select
+            value={presetId}
+            onChange={(e) => { setPresetId(e.target.value); loadPresetIntoForm(e.target.value); }}
+            disabled={presetBusy}
+            style={{ ...select, flex: "1 1 150px", width: "auto" }}
+            title={t("services.presetHint")}
+          >
+            <option value="__last__">
+              {lastUsedAt ? `${t("services.presetLastUsed")}（${new Date(lastUsedAt).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}）` : t("services.presetLastUsedNone")}
+            </option>
+            {presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {presetId !== "__last__" && (
+            <button onClick={deletePreset} disabled={presetBusy} title={t("services.presetDeleteHint")}
+              style={{ ...smallBtn, color: "var(--danger, #f87171)" }}>
+              {t("services.presetDelete")}
             </button>
-            {/* 一键动作：应用方案时自动执行（登记/公开/开启注入源） */}
-            <div style={{ width: "100%", display: "flex", gap: 10, flexWrap: "wrap", padding: "2px 0 0", fontSize: 10, color: "var(--text-dim)" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }} title={t("services.presetActionsEnrollHint")}>
-                <input type="checkbox" checked={!!presetActions.enroll} onChange={(e) => setPresetActions((p) => ({ ...p, enroll: e.target.checked }))} style={{ accentColor: "var(--accent)" }} />
-                {t("services.presetActionsEnroll")}
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 4, cursor: "pointer" }} title={t("services.presetActionsExposeHint")}>
-                <input type="checkbox" checked={!!presetActions.expose} onChange={(e) => setPresetActions((p) => ({ ...p, expose: e.target.checked }))} style={{ accentColor: "var(--accent)" }} />
-                {t("services.presetActionsExpose")}
-              </label>
-            </div>
-            <button onClick={() => { setSaveOpen(false); setPresetName(""); }}
-              style={{ flexShrink: 0, padding: "3px 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 5, color: "var(--text-muted)", cursor: "pointer", fontSize: 11 }}>
-              {t("services.exposeAbort")}
+          )}
+          {!saveOpen ? (
+            <button onClick={() => { setSaveOpen(true); setPresetName(suggestPresetName()); }}
+              title={t("services.presetSaveAsHint")}
+              style={{ ...smallBtn, borderColor: "var(--accent)" }}>
+              ＋ {t("services.presetSaveAs")}
             </button>
-          </>
-        )}
+          ) : (
+            <>
+              <input
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") savePreset(); if (e.key === "Escape") { setSaveOpen(false); setPresetName(""); } }}
+                placeholder={t("services.presetNamePlaceholder")}
+                autoFocus
+                style={{ ...select, flex: "1 1 120px", width: "auto" }}
+              />
+              <button onClick={savePreset} disabled={presetBusy || !presetName.trim()}
+                style={{ ...primaryBtn, opacity: presetBusy || !presetName.trim() ? 0.6 : 1, cursor: presetBusy || !presetName.trim() ? "default" : "pointer" }}>
+                {t("services.presetSave")}
+              </button>
+              <button onClick={() => { setSaveOpen(false); setPresetName(""); }} style={smallBtn}>
+                {t("services.exposeAbort")}
+              </button>
+              {/* Preset actions: auto-run when the preset is applied (enroll / expose / enable injectors). */}
+              <div style={{ width: "100%", display: "flex", gap: "4px 12px", flexWrap: "wrap", paddingTop: 2, fontSize: 10.5, color: "var(--text-dim)" }}>
+                <label style={checkLabel} title={t("services.presetActionsEnrollHint")}>
+                  <input type="checkbox" checked={!!presetActions.enroll} onChange={(e) => setPresetActions((p) => ({ ...p, enroll: e.target.checked }))} style={{ accentColor: "var(--accent)", margin: 0 }} />
+                  {t("services.presetActionsEnroll")}
+                </label>
+                <label style={checkLabel} title={t("services.presetActionsExposeHint")}>
+                  <input type="checkbox" checked={!!presetActions.expose} onChange={(e) => setPresetActions((p) => ({ ...p, expose: e.target.checked }))} style={{ accentColor: "var(--accent)", margin: 0 }} />
+                  {t("services.presetActionsExpose")}
+                </label>
+              </div>
+            </>
+          )}
+        </div>
       </div>
       {/* 模式（tcp 仅 tunnel） */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeMode")}</span>
-        <select value={protocol === "tcp" ? "tunnel" : mode} onChange={(e) => setMode(e.target.value as "tunnel" | "proxy" | "both" | "portmap" | "ipv6")} disabled={protocol === "tcp"} style={select}>
-          <option value="tunnel">{t("services.exposeModeTunnel")}</option>
-          {!excludeModes?.includes("proxy") && <option value="proxy">{t("services.exposeModeProxy")}</option>}
-          {!excludeModes?.includes("both") && <option value="both">{t("services.exposeModeBoth")}</option>}
-          {(!caps?.exposeModes || caps.exposeModes.includes("portmap")) && <option value="portmap">portmap (router)</option>}
-          {(!caps?.exposeModes || caps.exposeModes.includes("ipv6")) && <option value="ipv6">ipv6 (direct)</option>}
-        </select>
-        {/* 站点（认证域）只对有本地用户库的 provider（basic/authelia/portal，
-            库的 userManagers）有意义——none/oauth2 系无用户库，站点字段不适用，
-            不渲染。 */}
-        {(provider ?? "") !== "none" && userManagers.includes(provider ?? "") && (
-          <>
-            <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeSite")}</span>
-            <select value={site} onChange={(e) => setSite(e.target.value)} style={select}>
+      <div style={fieldRow}>
+        <span style={fieldLabel}>{t("services.exposeMode")}</span>
+        <div style={fieldControl}>
+          <select value={protocol === "tcp" ? "tunnel" : mode} onChange={(e) => setMode(e.target.value as "tunnel" | "proxy" | "both" | "portmap" | "ipv6")} disabled={protocol === "tcp"} style={{ ...select, flex: "1 1 150px", width: "auto" }}>
+            <option value="tunnel">{t("services.exposeModeTunnel")}</option>
+            {!excludeModes?.includes("proxy") && <option value="proxy">{t("services.exposeModeProxy")}</option>}
+            {!excludeModes?.includes("both") && <option value="both">{t("services.exposeModeBoth")}</option>}
+            {(!caps?.exposeModes || caps.exposeModes.includes("portmap")) && <option value="portmap">portmap (router)</option>}
+            {(!caps?.exposeModes || caps.exposeModes.includes("ipv6")) && <option value="ipv6">ipv6 (direct)</option>}
+          </select>
+        </div>
+      </div>
+      {/* Site (auth realm) only applies to providers with a local user store; none/oauth2 omit it. */}
+      {(provider ?? "") !== "none" && userManagers.includes(provider ?? "") && (
+        <div style={fieldRow}>
+          <span style={fieldLabel}>{t("services.exposeSite")}</span>
+          <div style={fieldControl}>
+            <select value={site} onChange={(e) => setSite(e.target.value)} style={{ ...select, flex: "1 1 120px", width: "auto" }}>
               <option value="">{t("services.exposeSiteDefault")}</option>
               {sites.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
-          </>
-        )}
-      </div>
-      {/* tunnel 选项 + 协议（仅 tunnel/both；proxy/portmap/ipv6 无隧道） */}
+          </div>
+        </div>
+      )}
+      {/* Protocol + tunnel (tunnel/both modes only) */}
       {modeAllowsTunnel && (
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeProtocol")}</span>
-        <select value={protocol} onChange={(e) => { const p = e.target.value as "http" | "https" | "tcp"; setProtocol(p); if (p === "tcp") setTunnel((cur) => (tcpTunnels.includes(cur) ? cur : (tcpTunnels[0] ?? cur))); if (p === "tcp") setMode("tunnel"); }} style={select}>
-          <option value="http">http</option>
-          <option value="https">https</option>
-          <option value="tcp">tcp</option>
-        </select>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeTunnelTool")}</span>
-        <select value={tunnel} onChange={(e) => setTunnel(e.target.value)} style={select}>
-          {[...Object.entries(tunnelSchemas ?? {})]
-            // dangerous types (library TunnelMeta.dangerous — "command" runs a
-            // raw shell command) are hidden from the one-click picker; name
-            // fallback keeps older service-tunnels versions safe too.
-            .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command")
-            .filter(([p]) => protocol !== "tcp" || tcpTunnels.includes(p))
-            // 推荐(零账号/参数少)优先, 再按参数数量少在前
-            .sort((a, b) => {
-              const fa = tunnelMetas?.[a[0]]?.favorite ? 1 : 0;
-              const fb = tunnelMetas?.[b[0]]?.favorite ? 1 : 0;
-              if (fa !== fb) return fb - fa;
-              return a[1].length - b[1].length;
-            })
-            .map(([k]) => (
-              <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
-            ))}
-        </select>
-      </div>
+        <>
+          <div style={fieldRow}>
+            <span style={fieldLabel}>{t("services.exposeProtocol")}</span>
+            <div style={fieldControl}>
+              <select value={protocol} onChange={(e) => { const p = e.target.value as "http" | "https" | "tcp"; setProtocol(p); if (p === "tcp") setTunnel((cur) => (tcpTunnels.includes(cur) ? cur : (tcpTunnels[0] ?? cur))); if (p === "tcp") setMode("tunnel"); }} style={{ ...select, width: 110 }}>
+                <option value="http">http</option>
+                <option value="https">https</option>
+                <option value="tcp">tcp</option>
+              </select>
+            </div>
+          </div>
+          <div style={fieldRow}>
+            <span style={fieldLabel}>{t("services.exposeTunnelTool")}</span>
+            <div style={fieldControl}>
+              <select value={tunnel} onChange={(e) => setTunnel(e.target.value)} style={{ ...select, flex: "1 1 150px", width: "auto" }}>
+                {[...Object.entries(tunnelSchemas ?? {})]
+                  .filter(([p]) => !tunnelMetas?.[p]?.dangerous && p !== "command")
+                  .filter(([p]) => protocol !== "tcp" || tcpTunnels.includes(p))
+                  .sort((a, b) => {
+                    const fa = tunnelMetas?.[a[0]]?.favorite ? 1 : 0;
+                    const fb = tunnelMetas?.[b[0]]?.favorite ? 1 : 0;
+                    if (fa !== fb) return fb - fa;
+                    return a[1].length - b[1].length;
+                  })
+                  .map(([k]) => (
+                    <option key={k} value={k}>{k}{tunnelMetas?.[k]?.favorite ? " ★" : ""}</option>
+                  ))}
+              </select>
+            </div>
+          </div>
+        </>
       )}
       {/* tunnel 参数 */}
       {modeAllowsTunnel && tunnelSchemas?.[tunnel] && (
-        <div style={{ marginTop: 6, padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
-          <div style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600 }}>
-            {t("services.tunnelParams")}
+        <div style={card}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={cardTitle}>{t("services.tunnelParams")}</span>
             {tunnelMetas?.[tunnel]?.favorite && (
-              <span style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 8, background: "var(--accent)", color: "#fff", fontSize: 9, fontWeight: 600 }}>
+              <span style={{ padding: "1px 6px", borderRadius: 4, background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)", fontSize: 9.5, fontWeight: 600 }}>
                 {t("services.recommended")}
               </span>
             )}
@@ -1306,29 +1322,29 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
       {modeAllowsTunnel && loginTargets.includes(tunnel) && <CliLogin target={tunnel} />}
       {/* P3a: portmap 模式——路由器映射参数 + 探测路由器 */}
       {mode === "portmap" && (
-        <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
-          <div style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600, marginBottom: 4 }}>{t("ui.portmap.title")}</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <label style={{ fontSize: 10, color: "var(--text-muted)" }}>
+        <div style={card}>
+          <div style={cardTitle}>{t("ui.portmap.title")}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 8 }}>
+            <label style={subField}>
               {t("ui.portmap.method")}
-              <select value={pmParams.method} onChange={(e) => setPmParams({ ...pmParams, method: e.target.value })} style={{ ...select, display: "block", marginTop: 2 }}>
+              <select value={pmParams.method} onChange={(e) => setPmParams({ ...pmParams, method: e.target.value })} style={{ ...select, width: "100%" }}>
                 <option value="auto">auto</option><option value="upnp">UPnP</option><option value="pcp">NAT-PMP/PCP</option><option value="ssh-router">ssh-router</option>
               </select>
             </label>
-            <label style={{ fontSize: 10, color: "var(--text-muted)" }}>
+            <label style={subField}>
               {t("ui.portmap.gateway")}
               <input value={pmParams.gateway} onChange={(e) => setPmParams({ ...pmParams, gateway: e.target.value })} placeholder="10.203.10.1"
-                style={{ ...select, display: "block", marginTop: 2, width: 120, background: "var(--bg)", color: "var(--text)" }} />
+                style={{ ...select, width: "100%" }} />
             </label>
-            <label style={{ fontSize: 10, color: "var(--text-muted)" }}>
+            <label style={subField}>
               {t("ui.portmap.externalPort")}
               <input value={pmParams.externalPort} onChange={(e) => setPmParams({ ...pmParams, externalPort: e.target.value.replace(/\D/g, "") })} placeholder={t("ui.portmap.autoAssign")}
-                style={{ ...select, display: "block", marginTop: 2, width: 80, background: "var(--bg)", color: "var(--text)" }} />
+                style={{ ...select, width: "100%" }} />
             </label>
-            <label style={{ fontSize: 10, color: "var(--text-muted)" }}>
+            <label style={subField}>
               {t("ui.portmap.leaseSeconds")}
               <input value={pmParams.leaseSeconds} onChange={(e) => setPmParams({ ...pmParams, leaseSeconds: e.target.value.replace(/\D/g, "") })} placeholder="1800"
-                style={{ ...select, display: "block", marginTop: 2, width: 80, background: "var(--bg)", color: "var(--text)" }} />
+                style={{ ...select, width: "100%" }} />
             </label>
             <button
               disabled={probing}
@@ -1344,19 +1360,19 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
                   .catch((e) => setProbeHint(t("ui.portmap.probeFail", { error: String(e) })))
                   .finally(() => setProbing(false));
               }}
-              style={{ ...select, alignSelf: "flex-end", padding: "4px 12px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 5, color: "var(--text)", cursor: probing ? "default" : "pointer" }}>
+              style={{ ...smallBtn, alignSelf: "end", padding: "6px 10px", textAlign: "center", cursor: probing ? "default" : "pointer" }}>
               {probing ? "…" : t("ui.portmap.probe")}
             </button>
           </div>
-          <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+          <div style={{ fontSize: 10, color: "var(--text-dim)" }}>
             {probeHint ?? t("ui.portmap.hint")}
           </div>
         </div>
       )}
       {/* P3a: ipv6 模式——候选地址下拉（懒加载；auto/候选含出口标注/手动输入） */}
       {mode === "ipv6" && (
-        <div style={{ marginTop: 8, padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
-          <div style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600, marginBottom: 4 }}>
+        <div style={card}>
+          <div style={cardTitle}>
             {t("ui.ports.ipv6Address")} <span style={{ fontWeight: 400 }}>({t("ui.ports.ipv6Optional")})</span>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1371,7 +1387,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
                   })
                   .catch(() => { setIpv6Cands([]); setIpv6Public([]); });
               }
-            }} style={{ ...select, minWidth: 220 }}>
+            }} style={{ ...select, flex: "1 1 180px", width: "auto" }}>
               <option value="auto">{t("ui.ipv6.auto")}</option>
               {(ipv6Cands ?? []).filter((a) => a.scope === "global").map((a) => (
                 <option key={a.address} value={a.address}>{`[${a.address}] (${a.iface}${ipv6Public.includes(a.address) ? `, ${t("ui.ipv6.public")}` : ""})`}</option>
@@ -1383,49 +1399,51 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
             </select>
             {ipv6Addr === "__manual" && (
               <input value={ipv6Manual} onChange={(e) => setIpv6Manual(e.target.value)} placeholder="2001:db8::1"
-                style={{ ...select, flex: 1, minWidth: 160, background: "var(--bg)", color: "var(--text)" }} />
+                style={{ ...select, flex: "1 1 140px", width: "auto" }} />
             )}
           </div>
-          <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>{t("ui.ports.ipv6Hint")}</div>
+          <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("ui.ports.ipv6Hint")}</div>
         </div>
       )}
-      {/* Base Path：公开表单字段（端口真实服务前缀，如 vite base=/dev → dev）。
-          编辑失焦/回车即写 binding（持久化）；公开/另存方案也带上。 */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>Base Path</span>
-        <input
-          type="text"
-          value={bpDraft ?? serviceBasePath ?? ""}
-          placeholder={t("services.injectJsBasePathPlaceholder")}
-          onChange={(e) => setBpDraft(e.target.value)}
-          onBlur={() => { if (bpDraft !== null) { onSetBasePath?.(port, bpDraft); setBpDraft(null); } }}
-          onKeyDown={(e) => { if (e.key === "Enter") { onSetBasePath?.(port, bpDraft ?? serviceBasePath ?? ""); setBpDraft(null); (e.target as HTMLInputElement).blur(); } }}
-          title={t("services.injectJsBasePathHint")}
-          style={{ width: 90, padding: "2px 6px", border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg)", color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)" }}
-        />
+      {/* Base Path: the service prefix behind the port (e.g. vite base=/dev -> dev). */}
+      <div style={fieldRow}>
+        <span style={fieldLabel}>Base Path</span>
+        <div style={fieldControl}>
+          <input
+            type="text"
+            value={bpDraft ?? serviceBasePath ?? ""}
+            placeholder={t("services.injectJsBasePathPlaceholder")}
+            onChange={(e) => setBpDraft(e.target.value)}
+            onBlur={() => { if (bpDraft !== null) { onSetBasePath?.(port, bpDraft); setBpDraft(null); } }}
+            onKeyDown={(e) => { if (e.key === "Enter") { onSetBasePath?.(port, bpDraft ?? serviceBasePath ?? ""); setBpDraft(null); (e.target as HTMLInputElement).blur(); } }}
+            title={t("services.injectJsBasePathHint")}
+            style={{ ...select, width: "100%", maxWidth: 240, fontFamily: "var(--font-mono)" }}
+          />
+        </div>
       </div>
       {/* Upstream request override (Host / headers / path rewrite) — advanced, http(s) only */}
       {protocol !== "tcp" && (
-        <div style={{ marginTop: 8 }}>
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
           <button type="button" onClick={() => setUpOpen((v) => !v)}
-            style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--text-dim)", fontSize: 10 }}>
-            {upOpen ? "▾" : "▸"} {t("services.upstreamTitle")} ({upHost})
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 0", background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", fontSize: 11, lineHeight: 1.3 }}>
+            <span>{upOpen ? "▾" : "▸"}</span>
+            <span>{t("services.upstreamTitle")} ({upHost})</span>
           </button>
           {upOpen && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, paddingLeft: 2 }}>
-              <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.upstreamHint")}</div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68 }}>{t("services.upstreamHost")}</span>
-                <div ref={hostMenuRef} style={{ position: "relative", display: "flex", alignItems: "center", gap: 4, flex: 1, minWidth: 180 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+              <div style={{ fontSize: 10.5, color: "var(--text-dim)" }}>{t("services.upstreamHint")}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ fontSize: 10.5, color: "var(--text-dim)", minWidth: 56 }}>{t("services.upstreamHost")}</span>
+                <div ref={hostMenuRef} style={{ position: "relative", display: "flex", alignItems: "center", gap: 4, flex: 1, minWidth: 0 }}>
                   <input value={upHost} onChange={(e) => setUpHost(e.target.value)} placeholder={t("services.upstreamHostPlaceholder")}
                     style={{ ...select, flex: 1, minWidth: 0, fontFamily: "var(--font-mono)" }} />
                   <button type="button" onClick={toggleHostMenu} title={t("services.upstreamHostPick")} aria-label={t("services.upstreamHostPick")}
                     aria-expanded={hostMenuOpen}
-                    style={{ width: 28, height: 26, borderRadius: 5, border: "1px solid var(--border)", background: hostMenuOpen ? "var(--bg-hover)" : "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: 14, lineHeight: 1, flexShrink: 0 }}>
+                    style={{ width: 28, height: 28, borderRadius: 6, border: "1px solid var(--border)", background: hostMenuOpen ? "var(--bg-hover)" : "var(--bg)", color: "var(--text)", cursor: "pointer", fontSize: 14, lineHeight: 1, flexShrink: 0 }}>
                     +
                   </button>
                   {hostMenuOpen && (
-                    <div role="menu" style={{ position: "absolute", top: "100%", right: 0, marginTop: 4, zIndex: 30, minWidth: 230, maxHeight: 260, overflowY: "auto", padding: 4, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg-panel)", boxShadow: "0 8px 24px rgba(0,0,0,0.22)", display: "flex", flexDirection: "column", gap: 2 }}>
+                    <div role="menu" style={{ position: "absolute", top: "100%", right: 0, marginTop: 4, zIndex: 30, minWidth: 230, maxHeight: 260, overflowY: "auto", padding: 4, borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", boxShadow: "0 8px 24px rgba(0,0,0,0.22)", display: "flex", flexDirection: "column", gap: 2 }}>
                       {["127.0.0.1", "localhost", "$host"].map((v) => (
                         <button key={v} type="button" role="menuitem" onClick={() => pickHost(v)}
                           style={{ textAlign: "left", padding: "4px 8px", borderRadius: 4, border: "none", background: "none", color: "var(--text)", cursor: "pointer", fontSize: 11, fontFamily: "var(--font-mono)" }}>
@@ -1433,7 +1451,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
                         </button>
                       ))}
                       {localIps.length > 0 && (
-                        <div style={{ fontSize: 9, color: "var(--text-dim)", padding: "3px 8px 1px", borderTop: "1px solid var(--border)", marginTop: 2 }}>
+                        <div style={{ fontSize: 9.5, color: "var(--text-dim)", padding: "4px 8px 2px", borderTop: "1px solid var(--border)", marginTop: 2 }}>
                           {t("services.upstreamHostLocalIp")}
                         </div>
                       )}
@@ -1441,126 +1459,131 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
                         <button key={ip.address} type="button" role="menuitem" onClick={() => pickHost(ip.address)} title={ip.iface}
                           style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left", padding: "4px 8px", borderRadius: 4, border: "none", background: "none", color: "var(--text)", cursor: "pointer", fontSize: 11 }}>
                           <span style={{ fontFamily: "var(--font-mono)" }}>{ip.address}</span>
-                          <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{ip.iface}</span>
+                          <span style={{ fontSize: 9.5, color: "var(--text-dim)" }}>{ip.iface}</span>
                         </button>
                       ))}
                     </div>
                   )}
                 </div>
               </div>
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
-                <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68, paddingTop: 4 }}>{t("services.upstreamHeaders")}</span>
+              <label style={subField}>
+                {t("services.upstreamHeaders")}
                 <textarea value={upHeaders} onChange={(e) => setUpHeaders(e.target.value)}
                   placeholder={t("services.upstreamHeadersPlaceholder")} rows={3}
                   title={t("services.upstreamHeadersHint")}
-                  style={{ ...select, flex: 1, minWidth: 180, resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 10 }} />
+                  style={{ ...select, width: "100%", resize: "vertical", fontFamily: "var(--font-mono)", fontSize: 10.5 }} />
+              </label>
+              <div style={subField}>
+                <span>URL</span>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+                  <input value={upStrip} onChange={(e) => setUpStrip(e.target.value)} placeholder={t("services.upstreamStripPrefix")}
+                    style={{ ...select, width: "100%", fontFamily: "var(--font-mono)", fontSize: 10.5 }} />
+                  <input value={upAdd} onChange={(e) => setUpAdd(e.target.value)} placeholder={t("services.upstreamAddPrefix")}
+                    style={{ ...select, width: "100%", fontFamily: "var(--font-mono)", fontSize: 10.5 }} />
+                  <input value={upPattern} onChange={(e) => setUpPattern(e.target.value)} placeholder={t("services.upstreamPattern")}
+                    style={{ ...select, width: "100%", fontFamily: "var(--font-mono)", fontSize: 10.5 }} />
+                  <input value={upReplacement} onChange={(e) => setUpReplacement(e.target.value)} placeholder={t("services.upstreamReplacement")}
+                    style={{ ...select, width: "100%", fontFamily: "var(--font-mono)", fontSize: 10.5 }} />
+                </div>
+                <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.upstreamRewriteHint")}</span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 10, color: "var(--text-dim)", minWidth: 68 }}>URL</span>
-                <input value={upStrip} onChange={(e) => setUpStrip(e.target.value)} placeholder={t("services.upstreamStripPrefix")}
-                  style={{ ...select, width: 110, fontFamily: "var(--font-mono)" }} />
-                <input value={upAdd} onChange={(e) => setUpAdd(e.target.value)} placeholder={t("services.upstreamAddPrefix")}
-                  style={{ ...select, width: 110, fontFamily: "var(--font-mono)" }} />
-                <input value={upPattern} onChange={(e) => setUpPattern(e.target.value)} placeholder={t("services.upstreamPattern")}
-                  style={{ ...select, width: 150, fontFamily: "var(--font-mono)" }} />
-                <input value={upReplacement} onChange={(e) => setUpReplacement(e.target.value)} placeholder={t("services.upstreamReplacement")}
-                  style={{ ...select, width: 130, fontFamily: "var(--font-mono)" }} />
-              </div>
-              <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.upstreamRewriteHint")}</div>
-              <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10, cursor: "pointer", color: upResponseAuto ? "var(--text)" : "var(--text-dim)" }}
+              <label style={{ ...checkLabel, color: upResponseAuto ? "var(--text)" : "var(--text-dim)" }}
                 title={t("services.upstreamResponseAutoHint")}>
                 <input type="checkbox" checked={upResponseAuto} onChange={(e) => setUpResponseAuto(e.target.checked)}
-                  style={{ accentColor: "var(--accent)", cursor: "pointer" }} />
+                  style={{ accentColor: "var(--accent)", margin: 0 }} />
                 {t("services.upstreamResponseAuto")}
               </label>
             </div>
           )}
         </div>
       )}
-      {/* 登录信息按钮（库内置注入）：FAB 显示登录用户名 + 退出登录——仅带认证 provider */}
+      {/* Login-info button (library-built-in injection) — authenticated providers only */}
       {provider && provider !== "none" && protocol !== "tcp" && (
-        <label style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 8, fontSize: 10, cursor: "pointer", color: loginInfoButton ? "var(--text)" : "var(--text-dim)" }} title={t("services.loginInfoButtonHint")}>
-          <input
-            type="checkbox"
-            checked={loginInfoButton}
-            onChange={(e) => setLoginInfoButton(e.target.checked)}
-            style={{ accentColor: "var(--accent)", cursor: "pointer" }}
-          />
-          👤 {t("services.loginInfoButton")}
-        </label>
+        <div style={fieldRow}>
+          <span />
+          <label style={checkLabel} title={t("services.loginInfoButtonHint")}>
+            <input
+              type="checkbox"
+              checked={loginInfoButton}
+              onChange={(e) => setLoginInfoButton(e.target.checked)}
+              style={{ accentColor: "var(--accent)", margin: 0, cursor: "pointer" }}
+            />
+            {t("services.loginInfoButton")}
+          </label>
+        </div>
       )}
       {/* 注入源勾选：公开配置的一部分（本通道页面注入哪些源）——随公开提交 */}
       {injectSources.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-          <span style={{ fontSize: 10, color: "var(--text-dim)" }}>🧰 {t("services.injectJs")}</span>
-          {injectSources.map((s) => {
-            const on = injectSel.includes(s.id);
-            return (
-              <label key={s.id} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, cursor: "pointer", color: on ? "var(--text)" : "var(--text-dim)" }} title={s.description ?? ""}>
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={(e) => setInjectSel((prev) => (e.target.checked ? [...prev, s.id] : prev.filter((x) => x !== s.id)))}
-                  style={{ accentColor: "var(--accent)", cursor: "pointer" }}
-                />
-                {s.label}
-              </label>
-            );
-          })}
+        <div style={fieldRow}>
+          <span style={fieldLabel}>{t("services.injectJs")}</span>
+          <div style={{ ...fieldControl, gap: "6px 12px" }}>
+            {injectSources.map((s) => {
+              const on = injectSel.includes(s.id);
+              return (
+                <label key={s.id} style={{ ...checkLabel, color: on ? "var(--text)" : "var(--text-dim)" }} title={s.description ?? ""}>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={(e) => setInjectSel((prev) => (e.target.checked ? [...prev, s.id] : prev.filter((x) => x !== s.id)))}
+                    style={{ accentColor: "var(--accent)", margin: 0, cursor: "pointer" }}
+                  />
+                  {s.label}
+                </label>
+              );
+            })}
+          </div>
         </div>
       )}
-      {/* auth 选项 + 立即公开（认证 provider 在站点之前——站点仅对
-          basic/authelia/portal 适用，跟认证联动） */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeProvider")}</span>
-        <select value={provider ?? ""} onChange={(e) => {
-          const next = e.target.value;
-          setProvider(next);
-          // 切到无本地用户库的 provider（none/oauth2 系）→ 站点不适用，清空
-          if (!userManagers.includes(next)) setSite("");
-        }} style={select}>
-          <option value="" disabled>{t("services.selectProvider")}</option>
-          {providers.map((p) => <option key={p} value={p}>{providerDisplayLabel(p, t, authMetas)}</option>)}
-        </select>
-        <span style={{ flex: 1 }} />
+      {/* auth provider */}
+      <div style={fieldRow}>
+        <span style={fieldLabel}>{t("services.exposeProvider")}</span>
+        <div style={fieldControl}>
+          <select value={provider ?? ""} onChange={(e) => {
+            const next = e.target.value;
+            setProvider(next);
+            if (!userManagers.includes(next)) setSite("");
+          }} style={{ ...select, flex: "1 1 160px", width: "auto" }}>
+            <option value="" disabled>{t("services.selectProvider")}</option>
+            {providers.map((p) => <option key={p} value={p}>{providerDisplayLabel(p, t, authMetas)}</option>)}
+          </select>
+        </div>
+      </div>
+      {/* Auth parameters */}
+      {provider && provider !== "none" && authSchemas?.[provider] && authSchemas[provider].length > 0 && (
+        <div style={card}>
+          <div style={cardTitle}>{t("services.authParams")}</div>
+          <SchemaForm specs={authSchemas[provider]} values={providerParams} onChange={(k, v) => setProviderParams((prev) => ({ ...prev, [k]: v }))} t={t} />
+        </div>
+      )}
+      {error && (
+        <div style={{ padding: "8px 10px", borderRadius: 8, background: "color-mix(in srgb, var(--danger, #f87171) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--danger, #f87171) 35%, transparent)", color: "var(--danger, #f87171)", fontSize: 11, lineHeight: 1.45, wordBreak: "break-word" }}>
+          {t("services.exposeFailed")}: {error}
+        </div>
+      )}
+      {/* Primary action (aligned full width for easy taps on mobile) */}
+      <div style={{ display: "flex", marginTop: 2 }}>
         {existing ? (
           <button
             onClick={stop}
             title={t("services.exposeStopHint")}
-            style={{ flexShrink: 0, padding: "5px 14px", background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text-muted)", cursor: "pointer", fontSize: 11, fontWeight: 600 }}
+            style={{ ...smallBtn, width: "100%", padding: "8px 14px", color: "var(--text-muted)", fontWeight: 600 }}
           >
             {t("services.exposeStop")}
           </button>
         ) : (
           <button
-            onClick={() => go()} // (wrapper: go takes an overrides arg, not a click event)
+            onClick={() => go()}
             disabled={busy || checking}
-            style={{ flexShrink: 0, padding: "5px 14px", background: "var(--accent)", border: "none", borderRadius: 6, color: "#fff", cursor: busy || checking ? "default" : "pointer", fontSize: 11, fontWeight: 600 }}
+            style={{ ...primaryBtn, width: "100%", padding: "8px 14px", fontSize: 12, opacity: busy || checking ? 0.65 : 1, cursor: busy || checking ? "default" : "pointer" }}
           >
             {busy ? t("services.exposing") : t("services.exposeGo")}
           </button>
         )}
       </div>
-      {/* auth 参数 */}
-      {provider && provider !== "none" && authSchemas?.[provider] && authSchemas[provider].length > 0 && (
-        <div style={{ marginTop: 6, padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
-          <div style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600 }}>{t("services.authParams")}</div>
-          <SchemaForm specs={authSchemas[provider]} values={providerParams} onChange={(k, v) => setProviderParams((prev) => ({ ...prev, [k]: v }))} t={t} />
-        </div>
-      )}
-      {error && <div style={{ fontSize: 11, color: "var(--danger, #f87171)", marginTop: 6 }}>{t("services.exposeFailed")}: {error}</div>}
       {result && (result.url || result.localUrl || result.baseUrl || result.domainUrl || (result.altUrls ?? []).length > 0) && (
-        <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
-          <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeResult")}</div>
-          {/* Show the LIVE expose's URLs too: opening the panel on a port that is already
-              exposed used to show only a stop button with no link, so the operator could not
-              tell what they were about to stop. */}
+        <div style={card}>
+          <div style={cardTitle}>{t("services.exposeResult")}</div>
           {(() => {
-            // One address, two spellings: the fresh result carries ?tk= while the stored
-            // expose record does not, so plain string de-dup showed the same URL twice.
-            // Key by origin+path and keep the variant that carries the token. When the
-            // caller knows the port's token (urlToken), bare URLs get it appended here so
-            // every click / QR code opens an authorized page.
             const withToken = (raw: string): string => {
               if (!urlToken || /[?&]tk=/.test(raw)) return raw;
               return `${raw}${raw.includes("?") ? "&" : "?"}tk=${encodeURIComponent(urlToken)}`;
@@ -1579,9 +1602,9 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
             }
             return [...byBase.values()];
           })().map((u) => (
-            <div key={u} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2, minWidth: 0 }}>
+            <div key={u} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
               <button onClick={() => openInNewTab(u!)} title={u}
-                style={{ flex: 1, minWidth: 0, textAlign: "left", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "4px 8px", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                style={{ flex: 1, minWidth: 0, textAlign: "left", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 8px", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {u}
               </button>
               <MiniQr url={u!} size={110} />
@@ -1589,7 +1612,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           ))}
           {result.loginUrl && (
             <button onClick={() => openInNewTab(urlToken && !/[?&]tk=/.test(result.loginUrl!) ? `${result.loginUrl}${result.loginUrl!.includes("?") ? "&" : "?"}tk=${encodeURIComponent(urlToken)}` : result.loginUrl!)}
-              style={{ marginTop: 6, padding: "4px 12px", background: "none", border: "1px solid var(--border)", borderRadius: 5, color: "var(--text-muted)", cursor: "pointer", fontSize: 11, flexShrink: 0 }}>
+              style={{ ...smallBtn, alignSelf: "flex-start" }}>
               {t("services.openLogin")}
             </button>
           )}

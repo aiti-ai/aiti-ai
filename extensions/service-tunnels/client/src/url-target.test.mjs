@@ -105,6 +105,8 @@ test("URL expose dialog reuses AuthExposeSection (single form source) and keeps 
   assert.match(dialog, /allowToolDownload=\{allowToolDownload\}/);
   // Outer-layer /status cache is handed to AuthExposeSection (no duplicate GET on mount).
   assert.match(dialog, /initialStatus=\{data\}/);
+  // Compact auto-height floating dialog (no fixed tall box leaving a dead band).
+  assert.match(dialog, /data-ext-float-autoh="1"/);
   // Self port guard + no-local-enroll: dialog must not call the enroll endpoint from Base Path edits.
   assert.match(dialog, /const isSelfPort = selfPort !== undefined/);
   assert.match(dialog, /t\("st.urlExpose\.selfPort"\)/);
@@ -116,7 +118,7 @@ test("URL expose dialog reuses AuthExposeSection (single form source) and keeps 
   assert.match(form, /\.\.\.\(allowToolDownload \? \{ allowToolDownload: true \} : \{\}\)/);
   assert.match(form, /setProtocol\(d\.protocol === "tcp" && preferProtocol \? preferProtocol : d\.protocol\)/);
   // The collapsed upstream section title always shows the current Host value in parentheses.
-  assert.match(form, /\{upOpen \? "▾" : "▸"\} \{t\("services\.upstreamTitle"\)\} \(\{upHost\}\)/);
+  assert.match(form, /\{t\("services\.upstreamTitle"\)\} \(\{upHost\}\)/);
   assert.match(form, /initialStatus\?: any;/);
   assert.match(form, /initialStatus != null\s*\n\s*\? Promise\.resolve\(initialStatus\)/);
 });
