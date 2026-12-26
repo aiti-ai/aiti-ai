@@ -228,6 +228,7 @@ function UrlExposeDialog({ url, onClose, onOpenSelf, onOpenUsers }: {
             allowToolDownload={allowToolDownload}
             mapResultUrl={(u) => composeExposedUrl(u, url, basePath ?? "")}
             preferProtocol={target.protocol}
+            initialStatus={data}
           />
         ) : null}
       </div>

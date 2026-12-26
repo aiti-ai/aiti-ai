@@ -103,6 +103,8 @@ test("URL expose dialog reuses AuthExposeSection (single form source) and keeps 
   assert.match(dialog, /mapResultUrl=\{\(u\) => composeExposedUrl\(u, url, basePath \?\? ""\)\}/);
   assert.match(dialog, /preferProtocol=\{target\.protocol\}/);
   assert.match(dialog, /allowToolDownload=\{allowToolDownload\}/);
+  // Outer-layer /status cache is handed to AuthExposeSection (no duplicate GET on mount).
+  assert.match(dialog, /initialStatus=\{data\}/);
   // Self port guard + no-local-enroll: dialog must not call the enroll endpoint from Base Path edits.
   assert.match(dialog, /const isSelfPort = selfPort !== undefined/);
   assert.match(dialog, /t\("st.urlExpose\.selfPort"\)/);
@@ -113,6 +115,8 @@ test("URL expose dialog reuses AuthExposeSection (single form source) and keeps 
   assert.match(form, /preferProtocol\?: "http" \| "https";/);
   assert.match(form, /\.\.\.\(allowToolDownload \? \{ allowToolDownload: true \} : \{\}\)/);
   assert.match(form, /setProtocol\(d\.protocol === "tcp" && preferProtocol \? preferProtocol : d\.protocol\)/);
+  assert.match(form, /initialStatus\?: any;/);
+  assert.match(form, /initialStatus != null\s*\n\s*\? Promise\.resolve\(initialStatus\)/);
 });
 
 test("i18n: URL expose keys exist in both en and zh-CN tables", () => {

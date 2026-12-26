@@ -555,7 +555,7 @@ export function PortsTab({
 /** `excludeModes` lets a host that cannot serve some modes hide them: the upgrade
  *  assistant card drops "proxy", because proxy is tied to the pi-web host itself and the
  *  whole point of that card is to stay reachable while the host is stopped. */
-export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes, urlToken, allowToolDownload, mapResultUrl, preferProtocol }: {
+export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes, urlToken, allowToolDownload, mapResultUrl, preferProtocol, initialStatus }: {
   port: number;
   t: (key: string, params?: Record<string, string>) => string;
   openInNewTab: (url: string) => void;
@@ -589,6 +589,9 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   /** Preferred protocol when the detect probe falls back to tcp (URL scheme http/https from a
    *  clicked link must not drop into the tcp-only path just because the local port is down). */
   preferProtocol?: "http" | "https";
+  /** Pre-fetched /status payload from the caller (URL expose dialog caches it at its outer layer);
+   *  when present the mount effect skips its own GET (preset-load still runs). */
+  initialStatus?: any;
 }) {
   // 多语:子组件独立拿 locale(与服务页一致,?lang= 与切换同步)
   const { locale: secLocale } = useI18n();
@@ -839,9 +842,11 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   // 打开对话框多等一个 RTT）。preset 请求在无记录时返回 error，静默忽略。
   useEffect(() => {
     setPresetBusy(true);
-    const statusP = fetch(`${apiUrl("/api/extensions/service-tunnels/status")}?lang=${encodeURIComponent(secLocale)}`)
-      .then((r) => r.json())
-      .catch(() => null);
+    const statusP: Promise<any> = initialStatus != null
+      ? Promise.resolve(initialStatus)
+      : fetch(`${apiUrl("/api/extensions/service-tunnels/status")}?lang=${encodeURIComponent(secLocale)}`)
+          .then((r) => r.json())
+          .catch(() => null);
     const presetP = fetch(apiUrl("/api/extensions/service-tunnels/status"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
