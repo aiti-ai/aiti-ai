@@ -26,6 +26,7 @@ import { stopLeftoverServices } from "../runner/env-setup.mjs";
 import { analyzePace, attachPaceContext, parseSrtCues } from "../server/pace.ts";
 import { verifyVideo } from "../server/verify.ts";
 import { analyzeAttackCandidates, analyzeBeatGrid, beatsCsv } from "../server/beat.ts";
+import { dataRoot as hostDataRoot } from "@aiti-ai/ext-shared/paths";
 
 const EXT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -34,7 +35,7 @@ let cliAuto = false;
 let sigintInstalled = false;
 
 function rootDir() {
-  return process.env.AITI_VS_DATA_ROOT || cliDataRootOverride || join(homedir(), ".pi", "web", "data", "aiti-video-studio");
+  return process.env.AITI_VS_DATA_ROOT || cliDataRootOverride || join(hostDataRoot(), "aiti-video-studio");
 }
 
 function init() {

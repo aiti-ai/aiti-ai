@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { devWebRoot, prodWebRoot } from "@aiti-ai/ext-shared/paths";
 
 type VaultStoreLike = { get(alias: string, opts?: { touch?: boolean }): { value: string }; list(opts?: { scope?: "global" | "project" }): Array<{ alias: string; scope: string; desc?: string; tags?: string[]; version: number }> };
 type CoreLike = { VaultStore: new (opts: { dir?: string; cwd?: string }) => VaultStoreLike; DEFAULT_VAULT_DIR?: string };
@@ -19,10 +20,10 @@ let corePromise: Promise<CoreLike> | null = null;
 async function candidates(): Promise<string[]> {
   const out: string[] = [];
   if (process.env.AITI_VAULT_CORE) out.push(process.env.AITI_VAULT_CORE);
-  const home = process.env.HOME || process.env.USERPROFILE || homedir();
+  const nm = (...segs: string[]) => join(segs[0] as string, "node_modules", ...segs.slice(1) as string[]);
   out.push(
-    join(home, ".pi", "web-dev", "node_modules", "@aiti-ai", "secret-vault-core", "dist", "index.js"),
-    join(home, ".pi", "web", "node_modules", "@aiti-ai", "secret-vault-core", "dist", "index.js"),
+    nm(devWebRoot(), "@aiti-ai", "secret-vault-core", "dist", "index.js"),
+    nm(prodWebRoot(), "@aiti-ai", "secret-vault-core", "dist", "index.js"),
   );
   return out;
 }

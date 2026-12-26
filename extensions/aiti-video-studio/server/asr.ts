@@ -19,6 +19,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { resolveBin } from "./tools.ts";
 import { resolveVaultSecret } from "./vault.ts";
+import { dataRoot as hostDataRoot } from "@aiti-ai/ext-shared/paths";
 
 export interface AsrSegment {
   id: string;
@@ -158,12 +159,10 @@ async function cloudTranscribeSegment(opts: AsrOptions, key: string, file: strin
 function localPythonCandidates(): string[] {
   const out: string[] = [];
   if (process.env.AITI_ASR_PYTHON) out.push(process.env.AITI_ASR_PYTHON);
-  const home = process.env.HOME || process.env.USERPROFILE || "";
-  if (home) {
-    out.push(
-      join(home, ".pi", "web", "data", "aiti-ai-input", "asr-venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
-    );
-  }
+  const root = hostDataRoot();
+  out.push(
+    join(root, "aiti-ai-input", "asr-venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"),
+  );
   out.push(process.platform === "win32" ? "python" : "python3");
   return out;
 }

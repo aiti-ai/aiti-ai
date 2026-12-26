@@ -8,8 +8,8 @@
  * Usage: node tools/migrate-rename.mjs [--dry-run] [--old DIR] [--new DIR]
  */
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { dataRoot as hostDataRoot } from "@aiti-ai/ext-shared/paths";
 
 const args = process.argv.slice(2);
 const dry = args.includes("--dry-run");
@@ -17,7 +17,7 @@ const valueOf = (flag, def) => {
   const i = args.indexOf(flag);
   return i >= 0 && args[i + 1] ? resolve(args[i + 1]) : def;
 };
-const dataRoot = join(homedir(), ".pi", "web", "data");
+const dataRoot = hostDataRoot();
 const oldDir = valueOf("--old", join(dataRoot, "aiti-demo-studio"));
 const newDir = valueOf("--new", join(dataRoot, "aiti-video-studio"));
 
