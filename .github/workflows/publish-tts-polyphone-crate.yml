@@ -1,0 +1,231 @@
+# publish-tts-polyphone-crate.yml — publish the Rust crate to crates.io and
+# build multi-platform binaries for GitHub Release + Gitee mirror.
+#
+# Trigger: push tag tts-polyphone-vX.Y.Z (or workflow_dispatch).
+#
+# Required secrets:
+#   CRATES_TOKEN       — crates.io API token (Account Settings → API token)
+#   AITI_GITEE_TOKEN   — Gitee access token (release mirror)
+
+name: tts-polyphone Crate Publish
+
+on:
+  push:
+    tags:
+      - "tts-polyphone-v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build/test only (no crates.io / GitHub Release / Gitee publish)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tts-polyphone-crate-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PKG_DIR: packages/tts-polyphone/rust
+  CRATES_TOKEN: ${{ secrets.CRATES_TOKEN }}
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          workspaces: "${{ env.PKG_DIR }} -> target"
+      - name: fmt + clippy + test
+        run: |
+          cargo fmt --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" -- --check
+          cargo clippy --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" -- -D warnings
+          cargo test --manifest-path "${{ env.PKG_DIR }}/Cargo.toml"
+
+  publish-crate:
+    needs: test
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    environment: crates.io
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify version matches tag
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          CARGO_VER=$(cargo metadata --no-deps --format-version 1 --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" | python3 -c "import json,sys; print(json.load(sys.stdin)['packages'][0]['version'])")
+          EXPECTED="tts-polyphone-v${CARGO_VER}"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "::error::tag $TAG != expected $EXPECTED (Cargo.toml version)"
+            exit 1
+          fi
+      - name: Dry-run publish (crates.io)
+        run: cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --dry-run
+      - name: Publish to crates.io (skip when the version already exists)
+        run: |
+          set -euo pipefail
+          VER=$(cargo metadata --no-deps --format-version 1 --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" | python3 -c "import json,sys; print(json.load(sys.stdin)['packages'][0]['version'])")
+          if curl -sf --max-time 20 -H 'User-Agent: aiti-ci' "https://crates.io/api/v1/crates/tts-polyphone/$VER" >/dev/null 2>&1; then
+            echo "tts-polyphone $VER already on crates.io — skipping publish"
+            exit 0
+          fi
+          cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --token "$CRATES_TOKEN"
+
+  binaries:
+    needs: test
+    if: ${{ !inputs.dry_run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: win32-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2.9.3 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
+        with:
+          workspaces: "${{ env.PKG_DIR }} -> target"
+      - name: Build (release)
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path "${{ env.PKG_DIR }}/Cargo.toml"
+      - name: Stage binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLATFORM="${{ matrix.platform }}"
+          VERSION="${GITHUB_REF_NAME#tts-polyphone-v}"
+          OUT="tts-polyphone-${VERSION}-${PLATFORM}"
+          mkdir -p dist
+          BIN="${{ env.PKG_DIR }}/target/${{ matrix.target }}/release/tts-polyphone"
+          if [ -f "${BIN}.exe" ]; then BIN="${BIN}.exe"; OUT="${OUT}.exe"; fi
+          [ -f "$BIN" ] || { echo "::error::binary not found: $BIN"; exit 1; }
+          cp "$BIN" "dist/$OUT"
+          ( cd dist && (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") >> checksums-${PLATFORM}.txt )
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: tts-polyphone-${{ matrix.platform }}
+          path: dist/
+
+  release:
+    needs: [publish-crate, binaries]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # GitHub Release
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Flatten + generate checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find dist-artifacts -type f -name 'tts-polyphone-*' -exec cp {} release-assets/ \;
+          find dist-artifacts -name 'checksums-*.txt' -exec cat {} \; | sort -k2 > release-assets/checksums.txt
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2.6.2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+
+  gitee:
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Mirror release assets to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find dist-artifacts -type f \( -name 'tts-polyphone-*' -o -name 'checksums.txt' \) -exec cp {} release-assets/ \;
+          ls -la release-assets
+          python3 - <<'PY'
+          import json, os, pathlib, sys, urllib.request, urllib.error
+
+          token = os.environ["GITEE_TOKEN"]
+          tag = os.environ["TAG"]
+          api = "https://gitee.com/api/v5/repos/aiti-ai/aiti-ai"
+
+          def call(url, data=None, method=None):
+              req = urllib.request.Request(url, method=method or ("POST" if data else "GET"))
+              req.add_header("Authorization", f"token {token}")
+              if data is not None:
+                  body = urllib.parse.urlencode(data).encode()
+                  req.add_header("Content-Type", "application/x-www-form-urlencoded")
+                  req.data = body
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return json.loads(r.read().decode() or "{}")
+              except urllib.error.HTTPError as e:
+                  print(f"HTTP {e.code} {url}: {e.read().decode()[:300]}", file=sys.stderr)
+                  raise
+
+          # find or create the release
+          rel = None
+          try:
+              for r in call(f"{api}/releases?per_page=100"):
+                  if r.get("tag_name") == tag:
+                      rel = r
+                      break
+          except Exception as e:
+              print(f"list releases failed: {e}", file=sys.stderr)
+          if rel is None:
+              # target_commitish is mandatory since the 2026-12 Gitee API change; the other
+              # mirror scripts (publish-gitee-mirror.mjs, desktop-widget publish-gitee.mjs)
+              # pass the branch name and Gitee resolves it
+              rel = call(f"{api}/releases", {"tag_name": tag, "name": tag,
+                                             "body": f"tts-polyphone {tag} — prebuilt CLI binaries",
+                                             "target_commitish": "main", "prerelease": "false"})
+          rel_id = rel["id"]
+          existing = {a["name"] for a in rel.get("assets", [])}
+
+          # upload (multipart via curl for file bodies; token stays in env)
+          for f in sorted(pathlib.Path("release-assets").iterdir()):
+              if not f.is_file() or f.name in existing:
+                  continue
+              os.system(f'curl -sf -X POST "{api}/releases/{rel_id}/attach_files" '
+                        f'-H "Authorization: token {token}" -F "file=@{f}" >/dev/null')
+              print(f"uploaded {f.name}")
+          PY

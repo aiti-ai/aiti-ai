@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-app-home"
+description = "Allows the page to ask the shell to navigate back to the launcher home (optionally with a hash), without receiving the address."
+commands.allow = ["app_home"]

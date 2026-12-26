@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/errors";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { projectIdentityKey } from "@/lib/project-identity";
 import { resolveProject } from "@/lib/worktree";
+import { apiAccessRefusal } from "@/lib/request-security";
 
 function normalizeCwd(cwd: string): string {
   if (cwd === "~") return runtimeHome();
@@ -18,6 +19,8 @@ function normalizeCwd(cwd: string): string {
 // POST /api/cwd/validate  body: { cwd: string }
 // Validates a candidate workspace before the UI selects it.
 export async function POST(req: Request) {
+  const refusal = apiAccessRefusal(req, { requireJson: true, requireSameOrigin: true });
+  if (refusal) return refusal;
   try {
     const body = await req.json() as { cwd?: unknown };
     const cwd = typeof body.cwd === "string" ? body.cwd.trim() : "";

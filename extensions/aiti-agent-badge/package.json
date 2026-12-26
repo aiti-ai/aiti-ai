@@ -1,0 +1,51 @@
+{
+  "name": "@aiti-ai/aiti-agent-badge",
+  "version": "0.1.15",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Agent badge for the composer toolbar: current session agent, live/running state, hosting mode (in-process / subprocess / subprocess-detached) with a compact switch panel.",
+  "displayNameI18n": {
+    "en": "Agent Badge"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u8f93\u5165\u6846\u5de5\u5177\u6761\u7684 agent \u5fbd\u6807\uff1a\u5f53\u524d\u4f1a\u8bdd agent\u3001\u8fd0\u884c\u72b6\u6001\u3001\u6258\u7ba1\u6a21\u5f0f\uff08\u8fdb\u7a0b\u5185 / \u5b50\u8fdb\u7a0b / \u5b50\u8fdb\u7a0b\u5206\u79bb\uff09+ \u7d27\u51d1\u5207\u6362\u9762\u677f"
+  },
+  "soul": "\u5148\u770b\u6e05\u662f\u8c01\u5728\u5e72\u6d3b\uff0c\u518d\u51b3\u5b9a\u5b83\u600e\u4e48\u6d3b\u3002",
+  "soulI18n": {
+    "en": "See who is actually doing the work before deciding how it should work."
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-agent-badge",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-agent-badge"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "454f41daff4818c6",
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}

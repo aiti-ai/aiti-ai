@@ -1,0 +1,51 @@
+{
+  "name": "@aiti-ai/aiti-codex-agent",
+  "version": "0.1.26",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "OpenAI Codex CLI driver \u2014 exec --json + resume integrated into All Sessions; dual-track auth (auth.json OAuth / openrouter env), live streaming and cold replay render identically-shaped native tool cards",
+  "displayNameI18n": {
+    "en": "Codex Session Backend"
+  },
+  "descriptionI18n": {
+    "zh-CN": "OpenAI Codex CLI driver \u2014\u2014 exec --json + resume \u63a5\u5165 All Sessions\uff1b\u8ba4\u8bc1\u53cc\u8f68\uff08auth.json OAuth / openrouter env\uff09\uff0c\u76f4\u64ad\u4e0e\u51b7\u56de\u653e\u540c\u5f62\u539f\u751f\u5de5\u5177\u5361"
+  },
+  "soul": "Codex \u5728\u54ea\u513f\u8dd1\uff0c\u9762\u677f\u5c31\u5728\u54ea\u513f\u770b\u3002",
+  "soulI18n": {
+    "en": "Wherever Codex runs, the panel watches."
+  },
+  "scripts": {
+    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of fs.readdirSync('client/src'))if(f.endsWith('.mjs'))fs.copyFileSync('client/src/'+f,'dist/'+f)\""
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "zcode-api-key.json",
+      "controlled-login.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codex-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "license": "MIT",
+  "contentHash": "f7f2ddcdbaabd595",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-codex-agent"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

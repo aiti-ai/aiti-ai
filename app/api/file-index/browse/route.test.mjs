@@ -35,7 +35,7 @@ async function browse(cwd, rawPath) {
   const url = new URL("http://localhost/api/file-index/browse");
   url.searchParams.set("cwd", cwd);
   if (rawPath !== undefined) url.searchParams.set("path", rawPath);
-  const response = await GET(new NextRequest(url));
+  const response = await GET(new NextRequest(url, { headers: { host: "localhost" } }));
   return { status: response.status, body: await response.json() };
 }
 

@@ -88,7 +88,8 @@ function breadthFirst(root) {
   const queue = [{ rel: "", depth: 0 }];
   for (const { rel, depth } of queue) {
     for (const entry of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
-      if (entry.name === "node_modules") continue;
+      // Fork file-ignore engine: no hardcoded name list outside git; only .git is always ignored.
+      if (entry.name === ".git") continue;
       const child = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isFile()) files.push(child);
       else if (depth < 8) queue.push({ rel: child, depth: depth + 1 });
@@ -108,7 +109,8 @@ test("a folder outside git is listed breadth first, without synchronous reads", 
   assert.deepEqual(readsIn(readdirSync, root), []);
   assert.deepEqual(files, expected);
   assert.ok(files.includes(LAST_FILE));
-  assert.ok(!files.some((file) => file.includes("too-deep") || file.includes("node_modules")));
+  assert.ok(!files.some((file) => file.includes("too-deep")));
+  assert.ok(files.includes("node_modules/dep/index.js"), "fork: no hardcoded name list outside git");
 });
 
 test("requests made while a folder is being walked share that walk", async (t) => {

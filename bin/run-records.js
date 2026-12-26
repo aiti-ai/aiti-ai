@@ -75,11 +75,14 @@ function readProcessCommand(pid, { platform = process.platform, run = spawnSync,
 // Whether pid still is the launcher or the Next.js server of a record. After a
 // crash or a reboot the pid may belong to an unrelated process, which stop must
 // never signal. Next.js renames its process to "next-server (vX)". Windows only
-// gives the image name. When nothing can tell, the URL check alone decides.
+// gives the image name: node.exe, or bun.exe when pi-web runs under Bun — a
+// record under Bun must not be mistaken for a stale one, or `stop` reports
+// success without stopping anything. When nothing can tell, the URL check alone
+// decides.
 function isRecordProcess(pid, role, { platform = process.platform, readCommand = readProcessCommand } = {}) {
   const command = readCommand(pid, { platform });
   if (command === null) return true;
-  if (platform === "win32") return /^node/i.test(command);
+  if (platform === "win32") return /^(node|bun)/i.test(command);
   return role === "launcher" ? command.includes("pi-web") : command.includes("next");
 }
 
@@ -200,7 +203,8 @@ function selectRunRecord(records, port) {
 
 function formatRunRecord(record) {
   const pid = record.orphaned ? `Next.js pid ${record.stopPid} (launcher gone)` : `pid ${record.pid}`;
-  return `  ${record.url}  ${pid}  v${record.version}  started ${record.startedAt}`;
+  const install = typeof record.installDir === "string" && record.installDir ? `  (${record.installDir})` : "";
+  return `  ${record.url}  ${pid}  v${record.version}  started ${record.startedAt}${install}`;
 }
 
 // Writes the record once the server is ready and removes it when the launcher

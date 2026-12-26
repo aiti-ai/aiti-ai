@@ -1,0 +1,47 @@
+{
+  "name": "@aiti-ai/aiti-ai-schedule",
+  "version": "0.4.26",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "pi-web resident scheduler \u2014 extension declarative scheduled tasks + AI plans (cron/interval/one-shot) + three-mode execution engine + AI self-service plan tool + management page",
+  "displayNameI18n": {
+    "en": "AI Schedule"
+  },
+  "descriptionI18n": {
+    "zh-CN": "pi-web \u5e38\u9a7b\u8c03\u5ea6\u5668 \u2014\u2014 \u6269\u5c55\u58f0\u660e\u5f0f\u5b9a\u65f6\u4efb\u52a1 + AI \u8ba1\u5212\uff08cron/\u95f4\u9694/\u4e00\u6b21\u6027\uff09+ \u4e09\u6a21\u5f0f\u6267\u884c\u5f15\u64ce + AI \u81ea\u5efa\u8ba1\u5212\u5de5\u5177 + \u7ba1\u7406\u9875"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ai-schedule",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "fe7d2ec78da149f4",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-ai-schedule"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai-schedule#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.55"
+  }
+}

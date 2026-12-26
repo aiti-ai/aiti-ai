@@ -84,3 +84,23 @@ export function isInterruptKey(press: InterruptKeyPress): boolean {
   const copies = (press.ctrlKey || press.metaKey) && !press.altKey && press.key.toLowerCase() === "c";
   return !(copies && hasSelectedText());
 }
+
+/** The shortcut registry's key spec for one pi `app.interrupt` id, or null when pi would refuse it. */
+export function interruptKeySpec(id: string): string | null {
+  const parsed = parseKeyId(id);
+  if (!parsed) return null;
+  const mods = [
+    parsed.ctrl ? "ctrl" : "",
+    parsed.alt ? "alt" : "",
+    parsed.shift ? "shift" : "",
+    parsed.super ? "meta" : "",
+  ].filter(Boolean);
+  const lower = parsed.key.toLowerCase();
+  const token = parsed.key === " " ? "space"
+    : lower === "arrowup" ? "up"
+      : lower === "arrowdown" ? "down"
+        : lower === "arrowleft" ? "left"
+          : lower === "arrowright" ? "right"
+            : parsed.key.length === 1 ? lower : lower;
+  return mods.length ? `${mods.join("+")}+${token}` : token;
+}

@@ -12,10 +12,10 @@ import {
   type WorktreeChoice,
 } from "@/lib/new-session-context";
 import { projectNameOf } from "@/lib/session-tree";
-import { ActivitySummary } from "./SessionTree";
-import { SidebarMenu, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
-import { BranchIcon, ChevronIcon, FolderIcon, FolderPlusIcon, PlusIcon, TrashIcon } from "./SidebarIcons";
-import { WorktreeCreateForm } from "./WorktreeCreateForm";
+import { ActivitySummary } from "./SessionTree.tsx";
+import { SidebarMenu, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu.tsx";
+import { BranchIcon, ChevronIcon, FolderIcon, FolderPlusIcon, PlusIcon, TrashIcon } from "./SidebarIcons.tsx";
+import { WorktreeCreateForm } from "./WorktreeCreateForm.tsx";
 import { errorMessage } from "@/lib/errors";
 
 /** The picker's two controls. A pick names the one it came from. */
@@ -88,6 +88,9 @@ interface Props {
   onCreateWorktree: (project: ProjectChoice, branch: string) => Promise<{ path: string } | { error: string }>;
   /** Given, each linked checkout has a remove button (the files tab). */
   onRemoveWorktree?: (project: ProjectChoice, path: string, force: boolean) => Promise<WorktreeRemoval>;
+  /** Extension content at the bottom of the project menu (the fork's workspacePickerActions
+   *  slot — session-manager's workspace manage actions). Nothing renders without a provider. */
+  projectMenuFooter?: ReactNode;
 }
 
 /** Narrower than this, a files box's menu keeps this width instead of the box's. */
@@ -216,6 +219,7 @@ export function ProjectWorktreePicker({
   onRefreshWorktrees,
   onCreateWorktree,
   onRemoveWorktree,
+  projectMenuFooter,
 }: Props) {
   const { t } = useI18n();
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -501,6 +505,7 @@ export function ProjectWorktreePicker({
   } else if (menu?.kind === "project") {
     menuTitle = t("workspace.project");
     menuItems = projectItems();
+    menuFooter = projectMenuFooter ?? null;
   } else if (menu?.kind === "worktree") {
     menuTitle = t("sidebar.switchWorktree");
     menuItems = worktreeItems();

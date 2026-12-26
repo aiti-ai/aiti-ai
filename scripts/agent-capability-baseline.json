@@ -1,0 +1,1008 @@
+{
+  "version": 1,
+  "baselineOf": "aiti-ai/extensions/*-agent capability declarations",
+  "extensions": {
+    "aiti-acp-agent": {
+      "objects": [
+        {
+          "label": "ACP_CAPABILITIES",
+          "file": "extensions/aiti-acp-agent/index.ts",
+          "line": 684,
+          "kind": "object",
+          "entries": {
+            "steer": "false",
+            "followUp": "true",
+            "getMessages": "true",
+            "contextUsage": "true",
+            "setModel": "true",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "false",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "true",
+            "respondPermission": "true",
+            "getUsage": "true",
+            "queueManage": "true",
+            "listModels": "true",
+            "fileAttachments": "true",
+            "setPermissionMode": "true"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-acp-agent/index.ts",
+          "line": 2437,
+          "kind": "object",
+          "entries": {
+            "...": "...ACP_CAPABILITIES",
+            "gateway": "gatewayPostureFor(agent.name)"
+          }
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-acp-agent/index.ts",
+          "line": 2556,
+          "kind": "expression",
+          "expression": "ACP_CAPABILITIES"
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-acp-agent/index.ts",
+          "line": 3594,
+          "kind": "object",
+          "entries": {
+            "...": "...ACP_CAPABILITIES",
+            "gateway": "gatewayPostureFor(body.name)"
+          }
+        }
+      ],
+      "union": {
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "true"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "true"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "fork": [
+          "false"
+        ],
+        "gateway": [
+          "gatewayPostureFor(agent.name)",
+          "gatewayPostureFor(body.name)"
+        ],
+        "getCommands": [
+          "true"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "getUsage": [
+          "true"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "false"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondPermission": [
+          "true"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setPermissionMode": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ]
+      }
+    },
+    "aiti-attach-agent": {
+      "objects": [
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-attach-agent/index.ts",
+          "line": 680,
+          "kind": "expression",
+          "expression": "new AttachSessionHandle(\"cap-probe\", \"/nonexistent\").capabilities"
+        }
+      ],
+      "union": {}
+    },
+    "aiti-claude-code-agent": {
+      "objects": [
+        {
+          "label": "CC_CAPABILITIES",
+          "file": "extensions/aiti-claude-code-agent/index.ts",
+          "line": 244,
+          "kind": "object",
+          "entries": {
+            "steer": "false",
+            "followUp": "true",
+            "getMessages": "true",
+            "respondPermission": "true",
+            "getUsage": "true",
+            "listModels": "true",
+            "fileAttachments": "true",
+            "contextUsage": "true",
+            "setModel": "true",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "true",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "true",
+            "queueManage": "true"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-claude-code-agent/index.ts",
+          "line": 1389,
+          "kind": "object",
+          "entries": {
+            "...": "...capsFor(member)",
+            "gateway": "\"rpc\" as const"
+          }
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-claude-code-agent/index.ts",
+          "line": 1494,
+          "kind": "expression",
+          "expression": "capsFor(primary)"
+        }
+      ],
+      "union": {
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "true"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "true"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "fork": [
+          "false"
+        ],
+        "gateway": [
+          "\"rpc\" as const"
+        ],
+        "getCommands": [
+          "true"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "getUsage": [
+          "true"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "true"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondPermission": [
+          "true"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ]
+      }
+    },
+    "aiti-codebuddy-agent": {
+      "objects": [
+        {
+          "label": "CBC_CAPABILITIES",
+          "file": "extensions/aiti-codebuddy-agent/codebuddy-handles.ts",
+          "line": 118,
+          "kind": "object",
+          "entries": {
+            "steer": "false",
+            "followUp": "true",
+            "contextUsage": "true",
+            "setModel": "true",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "true",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "true",
+            "respondPermission": "true",
+            "getUsage": "true",
+            "listModels": "true",
+            "fileAttachments": "false",
+            "setPermissionMode": "true",
+            "queueManage": "true",
+            "respondInteraction": "false"
+          }
+        },
+        {
+          "label": "CBC_EXEC_CAPABILITIES",
+          "file": "extensions/aiti-codebuddy-agent/codebuddy-handles.ts",
+          "line": 143,
+          "kind": "object",
+          "entries": {
+            "...": "...CBC_CAPABILITIES",
+            "respondPermission": "false"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-codebuddy-agent/index.ts",
+          "line": 720,
+          "kind": "expression",
+          "expression": "CBC_CAPABILITIES"
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-codebuddy-agent/index.ts",
+          "line": 773,
+          "kind": "expression",
+          "expression": "CBC_CAPABILITIES"
+        }
+      ],
+      "union": {
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "true"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "false"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "fork": [
+          "false"
+        ],
+        "getCommands": [
+          "true"
+        ],
+        "getUsage": [
+          "true"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "true"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondInteraction": [
+          "false"
+        ],
+        "respondPermission": [
+          "false",
+          "true"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setPermissionMode": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ]
+      }
+    },
+    "aiti-codex-agent": {
+      "objects": [
+        {
+          "label": "CODEX_CAPABILITIES",
+          "file": "extensions/aiti-codex-agent/index.ts",
+          "line": 194,
+          "kind": "object",
+          "entries": {
+            "steer": "false",
+            "followUp": "true",
+            "queueManage": "true",
+            "contextUsage": "true",
+            "setModel": "true",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "false",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "false",
+            "respondPermission": "false",
+            "getUsage": "true",
+            "listModels": "true",
+            "fileAttachments": "true",
+            "getMessages": "true"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-codex-agent/index.ts",
+          "line": 1055,
+          "kind": "object",
+          "entries": {
+            "windowsHide": "true",
+            "...": "...CODEX_CAPABILITIES",
+            "gateway": "\"rpc\" as const"
+          }
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-codex-agent/index.ts",
+          "line": 1148,
+          "kind": "expression",
+          "expression": "CODEX_CAPABILITIES"
+        }
+      ],
+      "union": {
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "true"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "true"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "fork": [
+          "false"
+        ],
+        "gateway": [
+          "\"rpc\" as const"
+        ],
+        "getCommands": [
+          "false"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "getUsage": [
+          "true"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "false"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondPermission": [
+          "false"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ],
+        "windowsHide": [
+          "true"
+        ]
+      }
+    },
+    "aiti-cursor-agent": {
+      "objects": [
+        {
+          "label": "CURSOR_CAPABILITIES",
+          "file": "extensions/aiti-cursor-agent/index.ts",
+          "line": 121,
+          "kind": "object",
+          "entries": {
+            "prompt": "true",
+            "followUp": "true",
+            "queueManage": "true",
+            "abort": "true",
+            "getMessages": "true",
+            "listModels": "true",
+            "respondPermission": "false",
+            "getUsage": "false",
+            "fileAttachments": "false",
+            "contextUsage": "false",
+            "setModel": "true",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "false",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "false",
+            "setPermissionMode": "true",
+            "steer": "false"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-cursor-agent/index.ts",
+          "line": 991,
+          "kind": "expression",
+          "expression": "CURSOR_CAPABILITIES"
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-cursor-agent/index.ts",
+          "line": 1020,
+          "kind": "expression",
+          "expression": "CURSOR_CAPABILITIES"
+        }
+      ],
+      "union": {
+        "abort": [
+          "true"
+        ],
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "false"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "false"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "fork": [
+          "false"
+        ],
+        "getCommands": [
+          "false"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "getUsage": [
+          "false"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "false"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "prompt": [
+          "true"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondPermission": [
+          "false"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setPermissionMode": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ]
+      }
+    },
+    "aiti-custom-agent": {
+      "objects": [
+        {
+          "label": "GENERIC_CAPABILITIES",
+          "file": "extensions/aiti-custom-agent/index.ts",
+          "line": 130,
+          "kind": "object",
+          "entries": {
+            "steer": "false",
+            "followUp": "false",
+            "getMessages": "true",
+            "contextUsage": "false",
+            "setModel": "false",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "false",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "false"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-custom-agent/index.ts",
+          "line": 242,
+          "kind": "expression",
+          "expression": "launch!.capabilities"
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-custom-agent/index.ts",
+          "line": 261,
+          "kind": "expression",
+          "expression": "GENERIC_CAPABILITIES"
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-custom-agent/index.ts",
+          "line": 706,
+          "kind": "expression",
+          "expression": "handle.capabilities"
+        }
+      ],
+      "union": {
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "false"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "followUp": [
+          "false"
+        ],
+        "fork": [
+          "false"
+        ],
+        "getCommands": [
+          "false"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "listTools": [
+          "false"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "false"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ]
+      }
+    },
+    "aiti-omp-agent": {
+      "objects": [
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-omp-agent/index.ts",
+          "line": 448,
+          "kind": "object",
+          "entries": {
+            "...": "...capabilitiesFor(spec)",
+            "gateway": "\"rpc\" as const"
+          }
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-omp-agent/index.ts",
+          "line": 492,
+          "kind": "expression",
+          "expression": "capabilitiesFor(spec)"
+        }
+      ],
+      "union": {
+        "gateway": [
+          "\"rpc\" as const"
+        ]
+      }
+    },
+    "aiti-pi-agent": {
+      "objects": [
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-pi-agent/index.ts",
+          "line": 242,
+          "kind": "expression",
+          "expression": "capabilitiesFor(spec)"
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-pi-agent/index.ts",
+          "line": 290,
+          "kind": "expression",
+          "expression": "capabilitiesFor(spec)"
+        }
+      ],
+      "union": {}
+    },
+    "aiti-qoder-agent": {
+      "objects": [
+        {
+          "label": "QODER_CAPABILITIES",
+          "file": "extensions/aiti-qoder-agent/index.ts",
+          "line": 755,
+          "kind": "object",
+          "entries": {
+            "steer": "false",
+            "followUp": "true",
+            "queueManage": "true",
+            "getMessages": "true",
+            "contextUsage": "true",
+            "setModel": "true",
+            "setThinkingLevel": "false",
+            "fork": "false",
+            "forkSession": "false",
+            "renameSession": "false",
+            "compact": "true",
+            "executeBash": "false",
+            "listTools": "true",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "true",
+            "respondInteraction": "true",
+            "getUsage": "true",
+            "listModels": "true",
+            "fileAttachments": "false",
+            "setPermissionMode": "true",
+            "taskList": "true"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-qoder-agent/index.ts",
+          "line": 3413,
+          "kind": "object",
+          "entries": {
+            "...": "...qoderCapabilitiesFor(bin)",
+            "gateway": "\"env-restart\" as const"
+          }
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-qoder-agent/index.ts",
+          "line": 3486,
+          "kind": "expression",
+          "expression": "qoderCapabilitiesFor(resolveQoderCli(primary.variant))"
+        }
+      ],
+      "union": {
+        "compact": [
+          "true"
+        ],
+        "contextUsage": [
+          "true"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "false"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "fork": [
+          "false"
+        ],
+        "forkSession": [
+          "false"
+        ],
+        "gateway": [
+          "\"env-restart\" as const"
+        ],
+        "getCommands": [
+          "true"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "getUsage": [
+          "true"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "true"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondInteraction": [
+          "true"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setPermissionMode": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "false"
+        ],
+        "taskList": [
+          "true"
+        ]
+      }
+    },
+    "aiti-zcode-agent": {
+      "objects": [
+        {
+          "label": "ZCODE_CAPABILITIES_BASE",
+          "file": "extensions/aiti-zcode-agent/index.ts",
+          "line": 218,
+          "kind": "object",
+          "entries": {
+            "steer": "true",
+            "followUp": "true",
+            "contextUsage": "true",
+            "setModel": "true",
+            "gateway": "\"rpc\" as const",
+            "setThinkingLevel": "false",
+            "renameSession": "false",
+            "compact": "false",
+            "executeBash": "false",
+            "listTools": "false",
+            "setActiveTools": "false",
+            "navigateTree": "false",
+            "deleteSession": "false",
+            "getCommands": "false",
+            "respondPermission": "false",
+            "getUsage": "true",
+            "listModels": "true",
+            "fileAttachments": "true",
+            "getMessages": "true",
+            "setPermissionMode": "true",
+            "queueManage": "true",
+            "respondInteraction": "true",
+            "respondProviderHeaders": "true"
+          }
+        },
+        {
+          "label": "maxCapabilities",
+          "file": "extensions/aiti-zcode-agent/index.ts",
+          "line": 2186,
+          "kind": "expression",
+          "expression": "zcodeCapabilities()"
+        },
+        {
+          "label": "capabilities",
+          "file": "extensions/aiti-zcode-agent/index.ts",
+          "line": 2217,
+          "kind": "expression",
+          "expression": "zcodeCapabilities()"
+        }
+      ],
+      "union": {
+        "compact": [
+          "false"
+        ],
+        "contextUsage": [
+          "true"
+        ],
+        "deleteSession": [
+          "false"
+        ],
+        "executeBash": [
+          "false"
+        ],
+        "fileAttachments": [
+          "true"
+        ],
+        "followUp": [
+          "true"
+        ],
+        "gateway": [
+          "\"rpc\" as const"
+        ],
+        "getCommands": [
+          "false"
+        ],
+        "getMessages": [
+          "true"
+        ],
+        "getUsage": [
+          "true"
+        ],
+        "listModels": [
+          "true"
+        ],
+        "listTools": [
+          "false"
+        ],
+        "navigateTree": [
+          "false"
+        ],
+        "queueManage": [
+          "true"
+        ],
+        "renameSession": [
+          "false"
+        ],
+        "respondInteraction": [
+          "true"
+        ],
+        "respondPermission": [
+          "false"
+        ],
+        "respondProviderHeaders": [
+          "true"
+        ],
+        "setActiveTools": [
+          "false"
+        ],
+        "setModel": [
+          "true"
+        ],
+        "setPermissionMode": [
+          "true"
+        ],
+        "setThinkingLevel": [
+          "false"
+        ],
+        "steer": [
+          "true"
+        ]
+      }
+    }
+  }
+}

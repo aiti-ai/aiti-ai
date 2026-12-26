@@ -1,0 +1,45 @@
+{
+  "name": "@aiti-ai/aiti-codebuddy-agent",
+  "version": "0.1.24",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "description": "Tencent CodeBuddy Code CLI (cbc) driver \u2014 stream long connection (default) + exec fallback dual mode + --resume into All Sessions, control_request three channels, API-key env login",
+  "displayNameI18n": {
+    "en": "CodeBuddy Code (Tencent)"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u817e\u8baf CodeBuddy Code CLI\uff08cbc\uff09\u9a71\u52a8 \u2014\u2014 stream \u957f\u8fde\u63a5\uff08\u9ed8\u8ba4\uff09+ exec \u515c\u5e95\u53cc\u6a21\u5f0f + --resume \u63a5\u5165 All Sessions\uff0ccontrol_request \u4e09\u901a\u9053\uff0cAPI-key env \u767b\u5f55"
+  },
+  "soul": "\u817e\u8baf CodeBuddy \u4f1a\u8bdd\uff0c\u54ea\u513f\u90fd\u80fd\u63a5\u4e0a\u804a\u3002",
+  "soulI18n": {
+    "en": "Tencent CodeBuddy sessions, ready to chat anywhere."
+  },
+  "scripts": {
+    "build:client": "true"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codebuddy-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "license": "MIT",
+  "contentHash": "65799900d415d686",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-codebuddy-agent"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

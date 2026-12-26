@@ -2,13 +2,14 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { apiUrl } from "@/lib/base-path";
 import { copyText } from "@/lib/clipboard";
 import type { DebugClientSession, DebugEventConnectionSnapshot, DebugSessionDetail, DebugSessionSummary, DebugSnapshotResponse } from "@/lib/debug-types";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
-import { StatusIcon } from "./AgentSessionPanel";
-import { MCP_SESSION_STATE_KEYS } from "./mcp-config-helpers";
-import { sessionRowTitle } from "./SessionTree";
-import { FolderIcon, SpinnerIcon } from "./SidebarIcons";
+import { StatusIcon } from "./AgentSessionPanel.tsx";
+import { MCP_SESSION_STATE_KEYS } from "./mcp-config-helpers.ts";
+import { sessionRowTitle } from "./SessionTree.tsx";
+import { FolderIcon, SpinnerIcon } from "./SidebarIcons.tsx";
 import {
   DEBUG_CLOSE_REASON_KEYS,
   DEBUG_LEASE_OUTCOME_KEYS,
@@ -75,7 +76,7 @@ import {
   type DebugTitleOf,
   type DebugTone,
   type DebugVerdict,
-} from "./debug-panel-state";
+} from "./debug-panel-state.ts";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 
 /**
@@ -93,9 +94,16 @@ interface Props {
   selectedSessionId: string | null;
   /** AppShell's session catalog: names and projects for the sessions the server lists. */
   sessions: readonly SessionInfo[];
+  /** The header's close button (fork): Escape is the top bar's shared dismiss rules now. */
+  onCloseRequest?: () => void;
 }
 
-export function DebugPanel({ readerRef, selectedSessionId, sessions }: Props) {
+/** Keeps a render error in the panel from taking the page down with it.
+ *  Moved to ./DebugPanelBoundary.tsx (AppShell imports the boundary without this
+ *  module's heavy family; re-exported here for any legacy consumers). */
+export { DebugPanelBoundary } from "./DebugPanelBoundary.tsx";
+
+export function DebugPanel({ readerRef, selectedSessionId, sessions, onCloseRequest }: Props) {
   const { t } = useI18n();
   const selectedRef = useRef(selectedSessionId);
   selectedRef.current = selectedSessionId;
@@ -144,7 +152,8 @@ export function DebugPanel({ readerRef, selectedSessionId, sessions }: Props) {
   useEffect(() => {
     disposedRef.current = false;
     const poller = createDebugPoller({
-      fetch: (url, init) => fetch(url, init),
+      // fork: basePath (/dev 等) 由 apiUrl 包装——上游裸写 /api，非根部署下全 404。
+      fetch: (url, init) => fetch(apiUrl(url), init),
       sessionId: () => debugTargetSessionId(readClientSession(readerRef.current).client, selectedRef.current),
       isVisible: () => document.visibilityState === "visible",
       onReading: (reading) => {
@@ -216,6 +225,7 @@ export function DebugPanel({ readerRef, selectedSessionId, sessions }: Props) {
       sessions={sessions}
       copied={copied}
       onCopy={handleCopy}
+      onClose={() => onCloseRequest?.()}
       t={t}
       sectionRef={sectionRef}
     />
@@ -237,6 +247,8 @@ interface ViewProps {
   sessions: readonly SessionInfo[];
   copied: boolean;
   onCopy(): void;
+  /** The header's top-right close button (fork). */
+  onClose(): void;
   t: Translate;
   /** The panel's element, for the Escape that closes it to tell whether focus was inside. */
   sectionRef?: Ref<HTMLElement>;
@@ -255,7 +267,7 @@ interface Ctx {
 }
 
 /** The panel itself, from what DebugPanel read; pure, so tests render it from fixtures. */
-export function DebugPanelView({ page, server, samples = EMPTY_DEBUG_SAMPLES, selectedSessionId, sessions, copied, onCopy, t, sectionRef }: ViewProps) {
+export function DebugPanelView({ page, server, samples = EMPTY_DEBUG_SAMPLES, selectedSessionId, sessions, copied, onCopy, onClose, t, sectionRef }: ViewProps) {
   const now = page?.at ?? server.receivedAt ?? 0;
   const client = page?.client ?? null;
   const targetSessionId = debugTargetSessionId(client, selectedSessionId);
@@ -283,6 +295,12 @@ export function DebugPanelView({ page, server, samples = EMPTY_DEBUG_SAMPLES, se
         <VerdictView verdict={verdict} t={t} />
         <button type="button" className="debug-panel-copy" onClick={onCopy} title={t("debug.copyTitle")}>
           {copied ? t("debug.copied") : t("debug.copyJson")}
+        </button>
+        <button type="button" className="debug-panel-close" onClick={onClose} title={t("i18n.close")} aria-label={t("i18n.close")}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
         </button>
       </div>
       {page !== null && (

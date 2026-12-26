@@ -49,8 +49,16 @@ export async function checkThemes({ browser, base, artifacts }) {
       const openSettings = async () => {
         if (!desktop) await page.getByRole("button", { name: "Show sidebar", exact: true }).click();
         await settings.click();
-        // The section tabs on a desktop, the list of sections a phone opens Settings on.
-        await page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("button", { name: "General", exact: true }).click();
+        await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor();
+        if (desktop) {
+          await page.locator(".settings-section-tabs").getByRole("button", { name: "General", exact: true }).click();
+        } else if (!(await radio("System").count())) {
+          // [fork] a phone opens one section full-screen: the section list is a level up
+          // (the header's back button), and the tabs row is hidden there.
+          const back = page.locator("[aria-label^='Back to']");
+          if (await back.count()) await back.first().click();
+          await page.locator(".settings-phone-home-item").filter({ hasText: "General" }).first().click();
+        }
         await radio("System").waitFor({ state: "attached" });
       };
       const expectTheme = async (theme) => {

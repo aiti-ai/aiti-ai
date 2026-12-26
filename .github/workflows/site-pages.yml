@@ -32,14 +32,17 @@ concurrency:
 
 jobs:
   build:
+    # This fork publishes its own desktop apps and home page; the upstream
+    # workflows stay for tree parity. Upstream repo only.
+    if: github.repository == 'agegr/pi-web'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
         working-directory: demo
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v4.4.0
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22.19.0
           cache: npm
@@ -48,7 +51,7 @@ jobs:
             site/scene/package-lock.json
       - id: pages
         if: github.event_name != 'pull_request'
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v5.0.0
       - run: npm ci
       - run: npm run lint
       - run: npm run build
@@ -73,7 +76,7 @@ jobs:
           cp site/scene/dist/scene.mjs _site/scene.mjs
           cp -R demo/out _site/demo
       - if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v3.0.1
         with:
           path: _site
 
@@ -89,4 +92,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v4.0.5

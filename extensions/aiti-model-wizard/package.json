@@ -1,0 +1,57 @@
+{
+  "name": "@aiti-ai/aiti-model-wizard",
+  "version": "0.1.37",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "Guided AI provider/model onboarding \u2014 catalog search (models.dev + domestic AI catalog, Chinese/English, paste an API URL to reverse-search) \u2192 enter token \u2192 test (both 2xx/429 count as pass) \u2192 pick/type a model \u2192 write models.json; on miss, baseUrl reverse matching (auto-extracts URLs from any doc/code snippet) or auto detection (fills missing v1/v2, pulls the model list with a key + OpenAPI/model-prefix brand signals); tokens are masked on every read and never returned to the frontend",
+  "displayNameI18n": {
+    "en": "Model Wizard"
+  },
+  "descriptionI18n": {
+    "zh-CN": "\u5f15\u5bfc\u6dfb\u52a0 AI \u63d0\u4f9b\u5546/\u6a21\u578b\uff1a\u76ee\u5f55\u641c\u7d22\uff08models.dev + \u56fd\u5185 AI \u76ee\u5f55\uff0c\u4e2d\u82f1\u6587\uff0c\u8d34 API \u5730\u5740\u4e5f\u80fd\u53cd\u5411\u641c\u5230\uff09\u2192 \u586b token \u2192 \u6d4b\u8bd5\uff082xx/429 \u90fd\u7b97\u901a\u8fc7\uff09\u2192 \u9009/\u8f93\u6a21\u578b \u2192 \u5199 models.json\uff1b\u627e\u4e0d\u5230\u7528 baseUrl \u53cd\u5411\u5339\u914d\uff08\u4efb\u610f\u6587\u6863/\u4ee3\u7801\u7247\u6bb5\u81ea\u52a8\u63d0\u53d6 URL\uff09/ \u81ea\u52a8\u63a2\u6d4b\uff08\u6f0f v1/v2 \u4e5f\u80fd\u8865\uff0c\u547d\u4e2d\u5e26 key \u62c9\u6a21\u578b\u5217\u8868 + OpenAPI/\u6a21\u578b\u524d\u7f00\u54c1\u724c\u4fe1\u53f7\uff09\uff1b\u7f16\u8f91\u65f6 token \u6253\u7801\u4e0d\u8fd4\u56de\u524d\u7aef"
+  },
+  "scripts": {
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "\u5730\u5740\u3001token\u3001\u6ce8\u518c\u9875\u2014\u2014\u6563\u843d\u56db\u65b9\u7684\u94a5\u5319\uff0c\u4e32\u6210\u4e00\u4e32\u3002",
+  "soulI18n": {
+    "en": "Addresses, tokens, signup pages \u2014 keys scattered far and wide, strung into one chain."
+  },
+  "dependencies": {
+    "@lobehub/icons": "^5.16.0",
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "config.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-model-wizard",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "be07591b03697214",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-model-wizard"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

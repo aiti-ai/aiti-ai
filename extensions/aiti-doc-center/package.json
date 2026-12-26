@@ -1,0 +1,52 @@
+{
+  "name": "@aiti-ai/aiti-doc-center",
+  "version": "0.1.26",
+  "publisher": {
+    "name": "aiti-ai",
+    "url": "https://github.com/aiti-ai"
+  },
+  "type": "module",
+  "description": "workspace markdown collection/organization/search \u2014 FTS5 trigram Chinese full-text + tag seven-source two-layer + \ud83d\udcda float dialog four views",
+  "displayNameI18n": {
+    "en": "Doc Center"
+  },
+  "descriptionI18n": {
+    "zh-CN": "workspace md \u6536\u96c6/\u6574\u7406/\u68c0\u7d22\u2014\u2014FTS5 trigram \u4e2d\u6587\u5168\u6587 + tag \u4e03\u6765\u6e90\u4e24\u5c42 + \ud83d\udcda float \u5f39\u7a97\u56db\u89c6\u56fe"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test doc-core.test.mjs doc-worker.test.mjs",
+    "deploy": "node tools/deploy.mjs",
+    "build:client": "node ../_shared/ensure-build-deps.mjs && vite build --config vite.config.ts",
+    "postbuild:client": "node tools/copy-worker.mjs",
+    "watch": "vite build --watch --config vite.config.ts"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "aitiConfigs": {
+    "configFiles": []
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-doc-center",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "12022ff70ae549d8",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-doc-center"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}
