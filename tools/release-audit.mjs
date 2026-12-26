@@ -79,8 +79,29 @@ const REGISTRY = TARGET === "official"
 // ---- 脱敏规则（与 sync-extensions-to-aiti-ai.mjs 同口径 + 官方源补充）----
 const REDACT = (PRIV?.redact ?? []).map((r) => [new RegExp(r.find, r.flags || "g"), r.replace]);
 
+// Rule-scoped allowlist: glob (repo-relative POSIX path) -> RegExp; `*` one segment, `**` any depth.
+function globToRegExp(glob) {
+  const src = String(glob).replace(/\\/g, "/").replace(/^\.\//, "");
+  let out = "";
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "*") {
+      if (src[i + 1] === "*") {
+        i++;
+        if (src[i + 1] === "/") { i++; out += "(?:.*/)?"; } else out += ".*";
+      } else out += "[^/]*";
+    } else if (c === "?") out += "[^/]";
+    else out += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`);
+}
+
 // A1 扫描的额外敏感形态（官方源口径：私源引用本身也是违规）
-const SCAN_PATTERNS = (PRIV?.scan ?? []).map((r) => [new RegExp(r.pattern, r.flags || "g"), r.label]);
+const SCAN_RULES = (PRIV?.scan ?? []).map((r) => ({
+  re: new RegExp(r.pattern, r.flags || "g"),
+  label: r.label,
+  allow: (Array.isArray(r.allow) ? r.allow : []).filter((g) => typeof g === "string" && g.trim()).map((g) => globToRegExp(g.trim())),
+}));
 
 const MIT_LICENSE = `MIT License
 
@@ -171,12 +192,14 @@ const checks = {
     const hits = [];
     for (const f of srcFiles(pkgDir)) {
       const text = readFileSync(f, "utf8");
-      for (const [pat, label] of SCAN_PATTERNS) {
+      const relRepo = relative(REPO, f).replace(/\\/g, "/");
+      for (const rule of SCAN_RULES) {
+        if (rule.allow.some((allowRe) => allowRe.test(relRepo))) continue;
         let m;
-        const re = new RegExp(pat.source, "gm");
+        const re = new RegExp(rule.re.source, [...new Set(`${rule.re.flags}gm`)].join(""));
         while ((m = re.exec(text))) {
           const line = text.slice(0, m.index).split("\n").length;
-          hits.push(`${relative(pkgDir, f).replace(/\\/g, "/")}:${line} ${label}`);
+          hits.push(`${relative(pkgDir, f).replace(/\\/g, "/")}:${line} ${rule.label}`);
           if (hits.length > 20) return { state: "fail", hits };
         }
       }

@@ -24,7 +24,26 @@ if (!priv || !Array.isArray(priv.scan)) {
   console.error("AITI_RELEASE_REDACT.scan missing (or local config absent)");
   process.exit(1);
 }
-const patterns = priv.scan.map((r) => [new RegExp(r.pattern, "gm"), r.label || ""]);
+function globToRegExp(glob) {
+  const src = String(glob).replace(/\\/g, "/").replace(/^\.\//, "");
+  let out = "";
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === "*") {
+      if (src[i + 1] === "*") {
+        i++;
+        if (src[i + 1] === "/") { i++; out += "(?:.*/)?"; } else out += ".*";
+      } else out += "[^/]*";
+    } else if (c === "?") out += "[^/]";
+    else out += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`);
+}
+const rules = priv.scan.map((r) => ({
+  re: new RegExp(r.pattern, r.flags || "g"),
+  label: r.label || "",
+  allow: (Array.isArray(r.allow) ? r.allow : []).filter((g) => typeof g === "string" && g.trim()).map((g) => globToRegExp(g.trim())),
+}));
 const listing = JSON.parse(
   execSync("npm pack --dry-run --json --ignore-scripts", { windowsHide: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }),
 );
@@ -37,12 +56,14 @@ for (const rel of files) {
   } catch {
     continue;
   }
-  for (const [re, label] of patterns) {
-    re.lastIndex = 0;
+  const relPosix = String(rel).replace(/\\/g, "/").replace(/^\.\//, "");
+  for (const rule of rules) {
+    if (rule.allow.some((allowRe) => allowRe.test(relPosix))) continue;
+    const re = new RegExp(rule.re.source, [...new Set(`${rule.re.flags}gm`)].join(""));
     let m;
     while ((m = re.exec(text))) {
       const line = text.slice(0, m.index).split("\n").length;
-      console.log(`HIT ${rel}:${line} ${label}`);
+      console.log(`HIT ${rel}:${line} ${rule.label}`);
       hits++;
       if (hits > 20) process.exit(1);
     }
