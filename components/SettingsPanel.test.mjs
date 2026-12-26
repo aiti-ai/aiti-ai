@@ -42,6 +42,13 @@ test("keeps every requested configuration surface inside the settings panel", ()
   }
 });
 
+test("the theme selector fills the General page's one 480px column", () => {
+  assert.match(cssSource, /\.settings-general > \* \{\n\s*max-width: 480px;/);
+  const theme = cssSource.match(/\.settings-theme-options \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(theme, /width: 100%;/);
+  assert.doesNotMatch(theme, /max-width:/);
+});
+
 test("Settings › MCP works without a project, and only project sections fall back to General", () => {
   // Mounted with or without a cwd, and remounted when the project changes.
   assert.match(panelSource, /\{sectionHost\("mcp", <McpConfig embedded key=\{cwd \?\? ""\} cwd=\{cwd\} [^\n]*onClose=\{onClose\} \/>\)\}/);
