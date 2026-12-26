@@ -1144,6 +1144,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     scrollContainerRef.current = node;
     setScReady((n) => n + 1);
   }, [scrollContainerRef]);
+  // The composer's PageUp and PageDown: a page of the transcript, less a few lines kept in view.
+  const scrollTranscriptByPage = useCallback((direction: "up" | "down") => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const page = Math.max(1, container.clientHeight - 60);
+    container.scrollTo({ top: container.scrollTop + (direction === "up" ? -page : page), behavior: "instant" });
+  }, [scrollContainerRef]);
   const [scrollViewportH, setScrollViewportH] = useState(0);
   useLayoutEffect(() => {
     const sc = scrollContainerRef.current;
@@ -2401,6 +2408,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       sessionId={session?.id ?? null}
       onSend={handleSendWrapped}
       onAbort={handleAbortRequest}
+      onScrollTranscript={isEmptyNew ? undefined : scrollTranscriptByPage}
       aborting={aborting}
       // Fork copies the session on disk (the sidebar's engine): available to every pi
       // session — in-process, spawn/subprocess and TUI-bridge — running or idle, since no

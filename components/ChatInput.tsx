@@ -204,6 +204,8 @@ interface Props {
    *  input content is left untouched. */
   onForkNew?: (message: string, images?: AttachedImage[], files?: AttachedFile[]) => Promise<boolean> | boolean | void;
   onAbort: () => void;
+  /** PageUp and PageDown scroll the transcript above; absent where none shows. */
+  onScrollTranscript?: (direction: "up" | "down") => void;
   /** A stop request has been sent and the agent is winding down (the backend is
    *  fire-and-forget but still waits for agent_settled): the stop button switches
    *  to a "stopping" spinning hourglass + disabled to prevent double clicks. */
@@ -1727,7 +1729,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 
 const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   sessionId,
-  onSend, onAbort, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, gatewayRestartHint, onRefreshModels, onReloadModels, sessionBackendType, modelsRefreshing,
+  onSend, onAbort, onScrollTranscript, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, gatewayRestartHint, onRefreshModels, onReloadModels, sessionBackendType, modelsRefreshing,
   sessionCapabilities, onSwitchPermissionMode, permissionMode, permissionModes,
   contextPercent, contextUsage, onSessionStatsPanelOpen, onCompact, onAbortCompaction, isCompacting, compactError, compactResult, compactQueued, onCancelCompactQueue, modelSwitchPending, toolPreset, onToolPresetChange,  thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo, queuedMessages, tasks, inputHistory = [], onRecallQueue,
@@ -4143,6 +4145,26 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
 
+      // PageUp and PageDown scroll the transcript while the composer keeps the keys,
+      // as pi's fullscreen TUI does (#2351): an open menu, a modifier, an IME
+      // composition or a draft taller than its box keeps them.
+      if ((e.key === "PageUp" || e.key === "PageDown") && !isComposing && onScrollTranscript) {
+        const ta = textareaRef.current;
+        const menuOpen = !extensionUiOpen && !aiInputPalette && (
+          hasCurrentArgumentResults
+          || historyMenuOpen
+          || (slashMenuOpen && slashQuery !== null)
+          || (atMenuOpen && atQuery !== null)
+        );
+        const modified = e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
+        const draftScrolls = Boolean(ta?.value && ta.scrollHeight > ta.clientHeight);
+        if (!modified && !menuOpen && !draftScrolls) {
+          e.preventDefault();
+          onScrollTranscript(e.key === "PageUp" ? "up" : "down");
+          return;
+        }
+      }
+
       if (historyMenuOpen && !extensionUiOpen && !isComposing) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
@@ -4368,7 +4390,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, closeSlashMenu, closeAtMenu, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, applyHistoryNav, navigateRecalled, handleRecallOne, queuedMessages, value, aiInputPalette, setAtActiveIndex, setSlashActiveIndex]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, onScrollTranscript, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, closeSlashMenu, closeAtMenu, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, applyHistoryNav, navigateRecalled, handleRecallOne, queuedMessages, value, aiInputPalette, setAtActiveIndex, setSlashActiveIndex]
   );
 
   // onInput only measures height (upstream semantics) — never reuse resizeTextarea
