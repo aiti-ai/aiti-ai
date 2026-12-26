@@ -1409,7 +1409,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         <div style={{ marginTop: 8 }}>
           <button type="button" onClick={() => setUpOpen((v) => !v)}
             style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: "var(--text-dim)", fontSize: 10 }}>
-            {upOpen ? "▾" : "▸"} {t("services.upstreamTitle")}
+            {upOpen ? "▾" : "▸"} {t("services.upstreamTitle")} ({upHost})
           </button>
           {upOpen && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, paddingLeft: 2 }}>

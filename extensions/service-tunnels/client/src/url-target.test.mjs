@@ -115,6 +115,8 @@ test("URL expose dialog reuses AuthExposeSection (single form source) and keeps 
   assert.match(form, /preferProtocol\?: "http" \| "https";/);
   assert.match(form, /\.\.\.\(allowToolDownload \? \{ allowToolDownload: true \} : \{\}\)/);
   assert.match(form, /setProtocol\(d\.protocol === "tcp" && preferProtocol \? preferProtocol : d\.protocol\)/);
+  // The collapsed upstream section title always shows the current Host value in parentheses.
+  assert.match(form, /\{upOpen \? "▾" : "▸"\} \{t\("services\.upstreamTitle"\)\} \(\{upHost\}\)/);
   assert.match(form, /initialStatus\?: any;/);
   assert.match(form, /initialStatus != null\s*\n\s*\? Promise\.resolve\(initialStatus\)/);
 });
