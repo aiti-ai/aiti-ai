@@ -1018,10 +1018,13 @@ export default function register(ctx) {
 
   function openServiceTunnels(view, tab) {
     const port = Number((view.expose && view.expose.form && view.expose.form.port) || (analyzeUrl(view.urlAsk) || {}).port || 0);
+    const closePopup = () => { try { if (view && typeof view.close === "function") view.close(); } catch (e) {} };
     const run = () => {
       let svc = null;
       try { svc = ctx.getExtService ? ctx.getExtService("service-tunnels.open-dialog") : null; } catch (e) {}
-      if (typeof svc === "function") { try { svc(tab || "ports", port ? { port } : undefined); return; } catch (e) {} }
+      if (typeof svc === "function") {
+        try { svc(tab || "ports", port ? { port } : undefined); closePopup(); return; } catch (e) {}
+      }
       if (view.expose) { view.expose.error = T.exposeUnavailable; view.rerender(); }
     };
     try {
