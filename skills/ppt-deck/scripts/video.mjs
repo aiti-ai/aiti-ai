@@ -28,7 +28,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "./lib.mjs";
-import { readNarration, pauseMs, stripPauses } from "./narration.mjs";
+import { readNarration, autoNarration, normalizeNarration, pauseMs, stripPauses } from "./narration.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -131,7 +131,16 @@ const assetsDir = path.join(projectDir, "assets");
 // slide images + optional recorded narration audio
 shotFiles.forEach((f, i) => copyFileSync(path.join(shotDir, f), path.join(assetsDir, `slide-${i + 1}.png`)));
 const raw = readFileSync(deckAbs, "utf8");
-const narration = readNarration(raw) || { slides: [] };
+let narration = readNarration(raw);
+const hasSpeech = !!(narration && Array.isArray(narration.slides) && narration.slides.some((s) => s && (String(s.text || "").trim() || s.audio)));
+if (!hasSpeech) {
+  // No narration block (or only silent timing data): draft one from each slide's
+  // visible text so the video still gets TTS voice + burned subtitles.
+  const auto = autoNarration(raw);
+  const prevSlides = narration && Array.isArray(narration.slides) ? narration.slides : [];
+  const merged = (auto.slides || []).map((a, i) => ({ ...(prevSlides[i] || {}), text: a.text }));
+  narration = normalizeNarration({ ...(narration || {}), slides: merged }, merged.length);
+}
 const audioFiles = new Map();
 for (let i = 0; i < narration.slides.length; i++) {
   const a = narration.slides[i]?.audio;

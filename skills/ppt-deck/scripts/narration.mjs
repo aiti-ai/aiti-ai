@@ -90,14 +90,53 @@ export function writeNarration(html, narration) {
   return src + "\n" + block;
 }
 
-/** One-line narration from a slide's visible text (headings first, then paragraphs/list items). */
+/** Plain narration draft from a slide's visible text; tables are summarized per row instead of read cell by cell. */
 export function narrationFromSlide(slideEl) {
-  const pick = (sel) => [...slideEl.querySelectorAll(sel)].map((e) => (e.textContent || "").replace(/\s+/g, " ").trim()).filter(Boolean);
-  const heads = pick("h1, h2, h3");
-  const body = pick("p, li, td, blockquote");
-  const parts = [...heads, ...body].filter((t, i, a) => t && a.indexOf(t) === i);
-  const text = parts.join("。").replace(/[。.]{2,}/g, "。").slice(0, 600);
-  return text || (slideEl.textContent || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  const clean = (v) => String(v || "").replace(/\s+/g, " ").trim();
+  const parts = [];
+  const push = (v) => {
+    const t = clean(v).replace(/[。．.!！?？；;]+$/, "");
+    if (t && !parts.includes(t)) parts.push(t);
+  };
+  // Visible text in document order (outermost blocks only, so nested p/li don't repeat).
+  const blocks = [...slideEl.querySelectorAll("h1, h2, h3, p, li, blockquote, figcaption, dt, dd")]
+    .filter((el) => !el.closest("table"))
+    .filter((el) => {
+      let p = el.parentElement;
+      while (p && p !== slideEl) {
+        if (/^(H1|H2|H3|P|LI|BLOCKQUOTE|FIGCAPTION|DT|DD)$/.test(p.tagName)) return false;
+        p = p.parentElement;
+      }
+      return true;
+    });
+  for (const el of blocks) push(el.textContent);
+  // Tables: turn each row into a compact clause; keep the header labels as the row's field names.
+  for (const table of slideEl.querySelectorAll("table")) {
+    const rows = [...table.querySelectorAll("tr")]
+      .map((tr) => [...tr.children].filter((c) => /^(TD|TH)$/i.test(c.tagName)).map((c) => clean(c.textContent)))
+      .filter((r) => r.some(Boolean));
+    if (!rows.length) continue;
+    const firstRow = table.querySelector("tr");
+    let headers = [];
+    if (firstRow && firstRow.querySelectorAll("th").length >= 2) headers = rows.shift() || [];
+    const phrases = rows.map((r) => {
+      if (!r.length) return "";
+      if (headers.length >= 2 && r.length >= 2) {
+        const pairs = [];
+        for (let i = 1; i < r.length; i++) {
+          const v = r[i];
+          if (!v) continue;
+          const h = headers[i] || "";
+          pairs.push(h ? `${h}：${v}` : v);
+        }
+        return r[0] ? `${r[0]}${pairs.length ? `（${pairs.join("，")}）` : ""}` : pairs.join("，");
+      }
+      return r.filter(Boolean).join("，");
+    }).filter(Boolean);
+    if (phrases.length) push(phrases.join("；"));
+  }
+  const text = (parts.length ? parts.join("。") + "。" : clean(slideEl.textContent)).slice(0, 600);
+  return text;
 }
 
 /** Draft narration for every slide (never written back automatically). */
