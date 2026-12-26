@@ -43,6 +43,50 @@ export async function openDeck(htmlPath, { width = 1920, height = 1080 } = {}) {
   return { browser, page };
 }
 
+/**
+ * Convert a pptxtojson slide `fill` object into inline CSS properties.
+ * The renderer (@jvmr/pptx-to-html) only understands `bgPr/solidFill` and
+ * `bgRef/schemeClr` direct theme-color lookups, so theme bgFillStyleLst
+ * references (bg1/bg2/tx1/tx2 aliases, phClr recoloring, gradients, blipFill)
+ * come back without a background. pptxtojson resolves those already.
+ */
+export function pptxFillToCss(fill) {
+  if (!fill || typeof fill !== "object") return null;
+  if (fill.type === "color" || fill.type === "solid") {
+    const value = fill.value ?? fill.color;
+    if (typeof value === "string" && value) return { backgroundColor: value };
+    if (value && typeof value === "object" && value.color) return { backgroundColor: value.color };
+    return null;
+  }
+  if (fill.type === "gradient") {
+    const v = fill.value || {};
+    const colors = Array.isArray(v.colors) ? v.colors.filter((c) => c && c.color) : [];
+    if (colors.length < 2) return null;
+    const stops = colors.map((c) => `${c.color}${c.pos != null ? " " + c.pos : ""}`).join(", ");
+    if ((v.path || "line") === "line") {
+      // OOXML ang is clockwise from +x (0 = left-to-right); CSS 0deg points up.
+      const cssAngle = ((Number(v.rot) || 0) + 90) % 360;
+      return { backgroundImage: `linear-gradient(${cssAngle}deg, ${stops})` };
+    }
+    // Radial/path gradients are approximated as a centered circle.
+    return { backgroundImage: `radial-gradient(circle at center, ${stops})` };
+  }
+  if (fill.type === "image") {
+    const v = fill.value || {};
+    const src = typeof v.base64 === "string" && v.base64.startsWith("data:")
+      ? v.base64
+      : (typeof v.blob === "string" && v.blob ? v.blob : (typeof v.src === "string" ? v.src : ""));
+    if (!src) return null;
+    return {
+      backgroundImage: `url("${src}")`,
+      backgroundSize: "100% 100%",
+      backgroundPosition: "center",
+      backgroundRepeat: "no-repeat",
+    };
+  }
+  return null;
+}
+
 export function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

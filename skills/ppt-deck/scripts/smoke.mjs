@@ -9,10 +9,11 @@
  * Usage: node scripts/smoke.mjs
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { pptxFillToCss } from "./lib.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEMO = path.join(ROOT, "demo", "slides.html");
@@ -34,6 +35,13 @@ function check(name, cond, detail) {
 }
 
 try {
+  const solid = pptxFillToCss({ type: "color", value: "#123456" });
+  check("fill->css: solid", solid?.backgroundColor === "#123456", JSON.stringify(solid));
+  const grad = pptxFillToCss({ type: "gradient", value: { rot: 217, path: "line", colors: [{ pos: "0%", color: "#000000" }, { pos: "100%", color: "#ffffff" }] } });
+  check("fill->css: gradient angle", /^linear-gradient\(307deg,/.test(grad?.backgroundImage || ""), grad?.backgroundImage);
+  const imgFill = pptxFillToCss({ type: "image", value: { base64: "data:image/png;base64,AAAA" } });
+  check("fill->css: image", /url\("data:image\/png;base64,AAAA"\)/.test(imgFill?.backgroundImage || ""), imgFill?.backgroundImage);
+
   const v = run("validate.mjs", [DEMO, "--json"]);
   check("validate: demo passes", v.ok && v.slides === 4, `${v.slides} slides, ${v.errors} errors, ${v.warnings} warnings`);
 
@@ -47,9 +55,31 @@ try {
   const imported = run("import.mjs", [path.join(dir, "editable.pptx"), "--json", "-o", importedHtml]);
   check("import PPTX: slide count", imported.slides === 4, String(imported.slides));
   check("import PPTX: text present", imported.characters > 50, `${imported.characters} chars`);
+  check("import PPTX: background injected", imported.backgrounds >= 1, `${imported.backgrounds} slide(s)`);
+  const importedHtmlText = readFileSync(importedHtml, "utf8");
+  check("import PPTX: slide background style", /class="slide"[^>]*background-(color|image)/.test(importedHtmlText));
   const roundTrip = run("export.mjs", [importedHtml, "--json", "-o", path.join(dir, "round-trip.pptx")]);
   check("round trip: slide count", roundTrip.slides === 4, String(roundTrip.slides));
   check("round trip: text preserved", roundTrip.textRuns > 0, `${roundTrip.textRuns} text runs`);
+
+  // Hidden slides: data-pptx-hidden on a .slide survives export -> import -> export.
+  const demoHtml = readFileSync(DEMO, "utf8");
+  const tag = '<section class="slide">';
+  const first = demoHtml.indexOf(tag);
+  const second = demoHtml.indexOf(tag, first + 1);
+  if (second < 0) throw new Error("demo has fewer than 2 plain slides");
+  const hiddenTail = demoHtml.slice(second + tag.length - 1);
+  const hiddenHtmlText = demoHtml.slice(0, second) + '<section class="slide" data-pptx-hidden="1">' + hiddenTail;
+  const hiddenHtml = path.join(dir, "hidden.html");
+  writeFileSync(hiddenHtml, hiddenHtmlText);
+  const hiddenExport = run("export.mjs", [hiddenHtml, "--json", "-o", path.join(dir, "hidden.pptx")]);
+  check("hidden: export marks one slide", hiddenExport.hiddenSlides === 1, String(hiddenExport.hiddenSlides));
+  const hiddenImported = run("import.mjs", [path.join(dir, "hidden.pptx"), "--json", "-o", path.join(dir, "hidden-imported.html")]);
+  check("hidden: import reads flag", hiddenImported.hiddenSlides === 1, String(hiddenImported.hiddenSlides));
+  const hiddenImportedText = readFileSync(path.join(dir, "hidden-imported.html"), "utf8");
+  check("hidden: data-pptx-hidden in html", hiddenImportedText.includes('data-pptx-hidden="1"'));
+  const hiddenRoundTrip = run("export.mjs", [path.join(dir, "hidden-imported.html"), "--json", "-o", path.join(dir, "hidden-rt.pptx")]);
+  check("hidden: round trip keeps flag", hiddenRoundTrip.hiddenSlides === 1, String(hiddenRoundTrip.hiddenSlides));
 
   const image = run("export.mjs", [DEMO, "--image", "--json", "-o", path.join(dir, "image.pptx")]);
   check("export image: slide count", image.slides === 4, String(image.slides));

@@ -98,7 +98,10 @@ demo/screenshots/              HTML vs exported PPTX comparison sheets
   layout is reconstructed from absolute positions - text, tables, images and
   common shapes survive, but a round trip is not pixel-identical (measured
   RMSE 10-65/255 per slide on the demo).
-- Complex full-slide backgrounds may be rasterized into a large PNG.
+- Complex full-slide backgrounds may be rasterized into a large PNG (on import,
+  slide backgrounds resolved from theme `bgFillStyleLst` / `p:bgRef` are restored
+  as CSS color/gradient/image; hidden slides survive as `data-pptx-hidden` ->
+  `<p:sld show="0">`).
 - Local fonts are not embedded; use fonts available on the target machine or a
   CORS web font.
 - A list usually becomes one text box (editable, but not one box per bullet).

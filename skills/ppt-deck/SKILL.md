@@ -124,8 +124,17 @@ of our own) and writes a deck at the PPTX native size (usually 960x540).
 size automatically and a PPTX -> HTML -> PPTX round trip keeps the original
 10 x 5.625in slide size.
 
-`export.mjs` prints a summary (`slides / text runs / pictures / tables / media
-size / duration`) and exits non-zero when the output is empty or has no editable
+`import.mjs` also restores slide backgrounds that `@jvmr/pptx-to-html` misses
+(theme `bgFillStyleLst` via `p:bgRef`, including solid, gradient and image
+fills, resolved through `pptxtojson`) and marks hidden slides (`<p:sld show="0">`)
+with `data-pptx-hidden="1"`. `export.mjs` turns those markers back into
+`<p:sld show="0">` and reports `hiddenSlides` (`import.mjs` reports `hiddenSlides`
+and `backgrounds`). Repeated inline `url(data:...)` values are shared via CSS
+custom properties to keep large decks small; when the HTML exceeds 32 MB a
+hint is printed if export fails.
+
+`export.mjs` prints a summary (`slides / text runs / pictures / tables / hidden /
+media size / duration`) and exits non-zero when the output is empty or has no editable
 text. Dimensions are inches: `--width 10 --height 5.625` = 16:9.
 
 ## Choosing the mode
@@ -138,7 +147,9 @@ text. Dimensions are inches: `--width 10 --height 5.625` = 16:9.
 
 Editable mode is a best-effort reconstruction: full-slide gradient backgrounds
 may be rasterized, local fonts are not embedded, and one list usually becomes one
-text box. Run `preview.mjs` and compare before delivering.
+text box. Run `preview.mjs` and compare before delivering. Round-tripped decks
+keep slide backgrounds and hidden-slide flags, but very large decks (huge base64
+images) can still fail inside `dom-to-pptx`; use `--image` or split the deck then.
 
 ## Narration (embedded, invisible while presenting)
 
