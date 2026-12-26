@@ -67,6 +67,7 @@ export function applySessionNameLocal() {}
 const RELATED_STUB = `export function showRelatedDocs() {}\n`;
 const EXPORT_STUB = `export function openExportDialog() {}\n`;
 const TOAST_STUB = `export function showToast(m, o) { globalThis.__smToast = m; globalThis.__smToastDetail = o?.detail; }\n`;
+const CLIPBOARD_STUB = `export function copyText() { return Promise.resolve(true); }\n`;
 const ENTRY = `export * from "./row-menu.tsx";\n`;
 
 async function loadRowMenu(t) {
@@ -90,11 +91,17 @@ async function loadRowMenu(t) {
   const runtimeStub = join(dir, "jsx-runtime-stub.js");
   writeFileSync(reactStub, REACT_STUB);
   writeFileSync(runtimeStub, JSX_RUNTIME_STUB);
+  const clipboardStub = join(dir, "clipboard-stub.js");
+  writeFileSync(clipboardStub, CLIPBOARD_STUB);
   const outfile = join(dir, "bundle.mjs");
   await build({
     entryPoints: [join(src, "__test-entry.ts")],
     bundle: true, format: "esm", platform: "node", jsx: "automatic",
-    alias: { react: reactStub, "react/jsx-runtime": runtimeStub },
+    alias: {
+      react: reactStub,
+      "react/jsx-runtime": runtimeStub,
+      "@aiti-ai/ext-shared/clipboard": clipboardStub,
+    },
     outfile, logLevel: "silent",
   });
   return import(pathToFileURL(outfile).href);

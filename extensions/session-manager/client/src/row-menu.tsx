@@ -15,6 +15,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import { t, apiUrl, getCtx, getExtService } from "./host-shim";
 import { ensureReadability, sessionTitle, SIc } from "./helpers";
 import { refreshSessions, applySessionNameLocal } from "./store";
@@ -308,6 +309,17 @@ function pushCommonRowItems(items: MenuItem[], sess: any, extras?: { anchor: () 
   // Reference & share group first, then inspect; the caller appends the organize group
   // (tags / archive) after one more separator.
   items.push({ key: "insert-into-chat", icon: <SIc name="messageSquare" size={13} />, label: t("sm.insertIntoChat") ?? "引用到输入框", onClick: () => insertSessionReference(sess) });
+  items.push({
+    key: "copy-id", icon: <SIc name="copy" size={13} />, label: t("sm.copyId") ?? "复制会话 ID",
+    onClick: () => {
+      const id = String(sess?.id ?? "");
+      if (!id) return;
+      void copyText(id).then((ok) => {
+        if (ok) showToast(t("sm.viewer.copied") ?? "已复制", { tone: "success" });
+        else showToast(t("sm.copyFailed") ?? "复制失败", { tone: "error" });
+      });
+    },
+  });
   items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
   // External row-menu actions via topic extension point (e.g. aiti-msg-share's
   // "share session"). Providers register at client boot and gate themselves via match().

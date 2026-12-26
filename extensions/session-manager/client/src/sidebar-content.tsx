@@ -649,7 +649,8 @@ export function SidebarContentDock(props: Record<string, any>) {
                 flexShrink: 0,
                 transition: "background 0.12s, color 0.12s, border-color 0.12s",
               }}
-              title={cwdState ? t("sidebar.newSessionTitle", { path: cwdState }) : t("sidebar.selectProject")}
+              title={cwdState ? `${t("sidebar.newSessionTitle", { path: cwdState })} (Ctrl+Alt+N)` : t("sidebar.selectProject")}
+              aria-keyshortcuts="Control+Alt+N"
               data-aiti-shortkey="core.session.new"
               onMouseEnter={(e: any) => {
                 if (!cwdState) return;

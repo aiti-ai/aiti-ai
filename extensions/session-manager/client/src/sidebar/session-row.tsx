@@ -381,10 +381,10 @@ function SessionItem({
         cursor: confirmDelete || renaming || removing ? "default" : "pointer",
         background: confirmDelete
           ? "color-mix(in srgb, var(--danger, #ef4444) 6%, transparent)"
-          : isSelected ? "var(--bg-selected)" : hovered ? "var(--bg-hover)" : "transparent",
+          : isSelected ? "var(--bg-selected-row, var(--bg-selected))" : hovered ? "var(--bg-hover)" : "transparent",
         borderLeft: confirmDelete
           ? "2px solid var(--danger, #ef4444)"
-          : isSelected ? "2px solid var(--accent)" : "2px solid transparent",
+          : "2px solid transparent",
         transition: "background 0.1s",
         opacity: removing ? 0.5 : 1,
         gap: 6,

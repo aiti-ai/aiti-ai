@@ -56,6 +56,7 @@ const STUBS = {
   "toast.ts": `export function showToast() {}\n`,
   "export-dialog.tsx": `export function openExportDialog() {}\n`,
 };
+const CLIPBOARD_STUB = `export function copyText() { return Promise.resolve(true); }\n`;
 
 async function loadRowMenu(t) {
   const dir = mkdtempSync(join(tmpdir(), "sm-ext-menu-test-"));
@@ -74,11 +75,17 @@ async function loadRowMenu(t) {
   const runtimeStub = join(dir, "jsx-runtime-stub.js");
   writeFileSync(reactStub, REACT_STUB);
   writeFileSync(runtimeStub, JSX_RUNTIME_STUB);
+  const clipboardStub = join(dir, "clipboard-stub.js");
+  writeFileSync(clipboardStub, CLIPBOARD_STUB);
   const outfile = join(dir, "bundle.mjs");
   await build({
     entryPoints: [join(src, "__test-entry.ts")],
     bundle: true, format: "esm", platform: "node", jsx: "automatic",
-    alias: { react: reactStub, "react/jsx-runtime": runtimeStub },
+    alias: {
+      react: reactStub,
+      "react/jsx-runtime": runtimeStub,
+      "@aiti-ai/ext-shared/clipboard": clipboardStub,
+    },
     outfile, logLevel: "silent",
   });
   return import(pathToFileURL(outfile).href);
@@ -90,7 +97,7 @@ const PI_ONLY = ["rename", "autoname", "move", "inprocess-start", "detach-start"
 test("外部行菜单没有 pi-only 入口，保留置顶与通用项", async (t) => {
   const mod = await loadRowMenu(t);
   const keys = mod.buildExtRowMenuItems({ sess: EXT_SESS, pin: { pinned: false, onToggle: () => {} } }).map((i) => i.key);
-  assert.deepEqual(keys, ["pin", "sep", "insert-into-chat", "related-docs", "export-json", "sep", "timeline"]);
+  assert.deepEqual(keys, ["pin", "sep", "insert-into-chat", "copy-id", "related-docs", "export-json", "sep", "timeline"]);
   for (const k of PI_ONLY) assert.equal(keys.includes(k), false, `${k} 不应出现在外部行菜单里`);
 });
 
@@ -101,7 +108,7 @@ test("源支持按自身格式改名时（startRename 传入），ext 菜单给�
     pin: { pinned: true, onToggle: () => {} },
     startRename: () => {},
   }).map((i) => i.key);
-  assert.deepEqual(keys, ["pin", "rename", "sep", "insert-into-chat", "related-docs", "export-json", "sep", "timeline"]);
+  assert.deepEqual(keys, ["pin", "rename", "sep", "insert-into-chat", "copy-id", "related-docs", "export-json", "sep", "timeline"]);
 });
 
 test("dock 行按 session.canRename 传入 startRename", () => {
@@ -116,7 +123,7 @@ test("同一份通用尾部仍挂在 pi 全量菜单上（抽取无回归）", a
     sess: { id: "11111111-1111-1111-1111-111111111111", cwd: "/tmp" },
     running: false, startRename: () => {}, onMove: () => {},
   }).map((i) => i.key);
-  for (const k of ["rename", "autoname", "move", "detach-start", "related-docs", "insert-into-chat", "export-json", "timeline"]) {
+  for (const k of ["rename", "autoname", "move", "detach-start", "related-docs", "insert-into-chat", "copy-id", "export-json", "timeline"]) {
     assert.ok(keys.includes(k), `pi 菜单应含 ${k}，实际 ${JSON.stringify(keys)}`);
   }
 });

@@ -39,6 +39,8 @@ test("组件：无 cwd 不渲染、走宿主服务、带 E2E 标记", () => {
   assert.match(component, /if \(!cwd\) return null;/, "no workspace → no dead button");
   assert.match(component, /getExtService<NewSessionService>\("pi-web\.newSession"\)/);
   assert.match(component, /data-new-session="true"/);
+  assert.match(component, /\(Ctrl\+Alt\+N\)/);
+  assert.match(component, /aria-keyshortcuts="Control\+Alt\+N"/);
 });
 
 test("注册：宿主 topbarMobileLeading 槽 + 静态声明 + 三语 i18n 都在", () => {

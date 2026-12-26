@@ -14,6 +14,7 @@
  */
 import { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallback, memo } from "react";
 import { t, apiUrl } from "./host-shim";
+import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
 import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
@@ -42,20 +43,6 @@ export interface ViewerMsg {
 
 const AVATAR = 22;
 const AVATAR_GAP = 6;
-
-function fallbackCopy(text: string): boolean {
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch { return false; }
-}
 
 /* ── 样式 ── */
 
@@ -104,11 +91,7 @@ function useCopy(): [boolean, (text: string) => void] {
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 1500);
     };
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).then(done, () => { if (fallbackCopy(text)) done(); });
-      } else if (fallbackCopy(text)) done();
-    } catch { /* 剪贴板不可用：静默 */ }
+    void copyText(text).then((ok) => { if (ok) done(); });
   };
   return [copied, copy];
 }

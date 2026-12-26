@@ -46,6 +46,7 @@ import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, nestedStatusRows, peekNestedRepos, changeBucketOf, isConflictXy } from "./nested-git";
 import { ct } from "./comp-i18n";
+import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { buildGitOpsFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
@@ -176,15 +177,14 @@ function menuActionRow(rowKey: string, label: string, actions: MenuRowAction[]) 
   );
 }
 
-// 剪贴板写文本：clipboard API 优先，execCommand 兜底（非安全上下文）
-async function copyTextToClipboard(text: string): Promise<void> {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return; }
-  } catch { /* 落 execCommand 兜底 */ }
-  const ta = document.createElement("textarea");
-  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-  document.body.appendChild(ta); ta.focus(); ta.select();
-  try { document.execCommand("copy"); } finally { ta.remove(); }
+// Menus render inside row containers whose right-click handler reopens the row menu.
+// Keep the native menu on text fields (Paste / spelling) and stop every other click.
+function stopMenuContextMenu(e: any) {
+  e.stopPropagation();
+  const el = e.target as HTMLElement | null;
+  const field = !!el && (el.tagName === "TEXTAREA" || el.isContentEditable
+    || (el.tagName === "INPUT" && (el as HTMLInputElement).type !== "checkbox"));
+  if (!field) e.preventDefault();
 }
 
 // ── 正文模式 snippet 高亮：doc-center 返回的 <mark>…</mark> 切分渲染为高亮 span，其余走 React 文本转义（零 innerHTML）──
@@ -558,7 +558,7 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
   };
   const doAt = ()=>{ if(!onAtMention) return; onAtMention(relTo(dir,cwd),false); setOpen(false); };
   // 复制路径（绝对路径）：菜单保持开，反馈写菜单底部 msg 行
-  const doCopyPath = ()=>{ copyTextToClipboard(dir).then(()=>setMsg({ok: tt("files.copyDone")}), (e:any)=>setMsg({err:(e&&e.message)?e.message:tt("files.copyFailed")})); };
+  const doCopyPath = ()=>{ void copyText(dir).then((ok)=>{ if (ok) setMsg({ok: tt("files.copyDone")}); else setMsg({err: tt("files.copyFailed")}); }); };
   const doTrash = ()=>{ if(!onTrash) return; onTrash({path:dir, name:lastSeg(dir)!, isDir:true}); setOpen(false); };
   const doDownload = async ()=>{ try{
     // 两步下载：POST 换票据（路径不进 URL，避免落入隧道/代理 access log）→ 带 ticket 的 GET 流式下载
@@ -614,7 +614,7 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
       <button type="button" onClick={toggle} title={tt("files.rename")+" / "+tt("files.insertPath")+" / "+tt("files.download")+" / "+tt("files.trash")+" / "+tt("files.newFile")}
         style={{ width:24, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background: open?"var(--bg-selected)":"var(--bg-panel)", color: open?"var(--accent)":"var(--text-dim)", cursor:"pointer", fontSize:14, fontWeight:700, lineHeight:1, transition:"color 0.12s, background 0.12s" }}>⋮</button>
       {open ? (
-        <div style={{ position:"fixed", left:pos!.left, top:pos!.top, zIndex:400, minWidth:220, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2 }}>
+        <div onContextMenu={stopMenuContextMenu} style={{ position:"fixed", left:pos!.left, top:pos!.top, zIndex:400, minWidth:220, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2 }}>
           {kind ? (
             <div style={{display:"flex",flexDirection:"column",gap:6,padding:"2px 2px 4px"}}>
               <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{kind==="file"?tt("files.newFile"):tt("files.newFolder")}</div>
@@ -693,8 +693,11 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
 
 // ── 文件行操作区（与文件夹 DirOpsMenu 同款：大屏悬停显示操作按钮；小屏无悬停→点击后部等效悬停，
 // 再点「+」展开菜单。点击文件名仍开文件；点击操作区不冒泡到行）。
-function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; /** the entry is a directory (a git status row for a nested repo): file-only actions hide, trash/terminal act on the folder */ isDir?: boolean; /** the entry is already gone per git status (D badge): hide the trash action */ missing?: boolean; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void; onOpenChange?: (open: boolean) => void }) {
-  const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, staged, gitOp, onRequestDiscard, gitScope, isDir, missing } = props;
+function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpenFile?: (p: string) => void; onOpenFolder?: (p: string, name?: string) => void; onAtMention?: (rel: string, b: boolean) => void; onTrash?: (o: { path: string; name: string; isDir: boolean }) => void; hovered: boolean; t: TFn; onRefresh?: (p?: string) => void; gitIgnore?: (() => void) | null; /** true = render the ⋮ entry only (quick @/trash/download buttons hidden — change rows and git buttons are mutually exclusive to avoid squeeze) */ quickOnly?: boolean; /** change-row: omit Rename/Download; when missing (D badge) only path + git actions stay */ changed?: boolean; /** change-row git context: when provided the ⋮ menu renders the Git group (stage/diff/discard/gitignore) */ staged?: boolean; gitOp?: (kind: "stage" | "unstage" | "discard", rel: string) => void; /** discard confirm goes through the in-page dialog (host FolderBrowser requestDiscard) */ onRequestDiscard?: (o: { title: string; message: string; run: () => void }) => void; /** Git Review scope（嵌套仓库内文件=嵌套目录；默认=打开的根） */ gitScope?: string; /** the entry is a directory (a git status row for a nested repo): file-only actions hide, trash/terminal act on the folder */ isDir?: boolean; /** the entry is already gone per git status (D badge): hide the trash action */ missing?: boolean; anchor?: { x: number; y: number } | null; onAnchorConsumed?: () => void; onOpenChange?: (open: boolean) => void }) {
+  const { filePath, cwd, root, onOpenFile, onAtMention, onTrash, hovered, t: tt, onRefresh, gitIgnore, quickOnly, changed, staged, gitOp, onRequestDiscard, gitScope, isDir, missing } = props;
+  const gone = !!changed && !!missing;
+  const showOrganize = !gone && (!changed || (!!onTrash && !missing));
+  const showDownload = !changed && !isDir && !missing;
   const [open, setOpen] = useState(false); const [pos, setPos] = useState<{left:number;top:number}|null>(null);
   const opsRef = useRef<HTMLDivElement | null>(null);
   const onOpenChange = props.onOpenChange;
@@ -729,7 +732,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
     setPos({left:left/zf,top:top/zf}); setOpen(true); };
   const handleAt = ()=>{ if(!onAtMention) return; onAtMention(relTo(filePath,cwd),false); setOpen(false); };
   // 复制路径（绝对路径）：菜单保持开，反馈写菜单底部 msg 行
-  const doCopyPath = ()=>{ copyTextToClipboard(filePath).then(()=>setMsg({ok: tt("files.copyDone")}), (e:any)=>setMsg({err:(e&&e.message)?e.message:tt("files.copyFailed")})); };
+  const doCopyPath = ()=>{ void copyText(filePath).then((ok)=>{ if (ok) setMsg({ok: tt("files.copyDone")}); else setMsg({err: tt("files.copyFailed")}); }); };
   const handleTrash = ()=>{ if(!onTrash) return; onTrash({path:filePath, name:lastSeg(filePath)!, isDir:!!isDir}); setOpen(false); };
   const doDownload = ()=>{ try{
     // 两步下载：POST 换票据（路径不进 URL，避免落入隧道/代理 access log）→ 带 ticket 的 GET 流式下载
@@ -759,7 +762,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
       {!quickOnly && !isDir ? <button onClick={()=>doDownload()} title={tt("files.download")} style={{ width:22, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--accent)", cursor:"pointer", fontSize:12, fontWeight:700, lineHeight:1, flexShrink:0 }}><MiDownload/></button> : null}
       <button onClick={toggle} title={tt("files.rename")+" / "+tt("files.download")+" / "+tt("files.insertPath")+" / "+tt("files.trash")} style={{ width:24, height:22, padding:0, display:"flex", alignItems:"center", justifyContent:"center", border:"1px solid var(--border)", borderRadius:4, background:open?"var(--bg-selected)":"var(--bg-panel)", color:open?"var(--accent)":"var(--text-dim)", cursor:"pointer", fontSize:14, fontWeight:700, lineHeight:1, flexShrink:0, transition:"color 0.12s, background 0.12s" }}>⋮</button>
       {open ? (
-        <div style={{ position:"fixed", left:pos!.left, top:pos!.top, zIndex:400, minWidth:220, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2 }}>
+        <div onContextMenu={stopMenuContextMenu} style={{ position:"fixed", left:pos!.left, top:pos!.top, zIndex:400, minWidth:220, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2 }}>
           {renameMode ? (
             <div key="ri" style={{display:"flex",flexDirection:"column",gap:6,padding:"2px 2px 4px"}}>
               <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{tt("files.rename")}</div>
@@ -772,11 +775,11 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             </div>
           ) : [
             // ── 浏览/窗口排（2026-11-24 菜单单行化，方案 docs/aiti-menu-single-row-plan.md §3.2/§5.2）──
-            menuActionRow("row-browse", tt("files.menuBrowse"), [
+            gone ? null : menuActionRow("row-browse", tt("files.menuBrowse"), [
               // 不关菜单：EntryInfoModal 挂本组件内，受 visibility=hovered||open 控制（保真契约 §5.2#3）
               { key:"info", title: tt("files.entryInfo"), icon:<MiInfo/>, onClick: ()=>setInfoOpen(true) },
             ]),
-            menuActionRow("row-window", tt("files.menuWindow"), [
+            gone ? null : menuActionRow("row-window", tt("files.menuWindow"), [
               { key:"nw", title: tt("files.openNewWindow"), icon:<NewWindowIcon/>, onClick: ()=>{ setOpen(false); openNewWindow(isDir ? "folder" : "file", filePath); } },
               { key:"ot", title: tt("files.openTerminal"), icon:<TerminalIcon/>, onClick: ()=>{ setOpen(false); void openTerminal(isDir ? filePath : dirOf(filePath), lastSeg(filePath)).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
               { key:"fm", title: tt("files.openInFileManager"), icon:<MiFolderOpen/>, onClick: ()=>{ setOpen(false); void openInFileManager(filePath).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
@@ -804,16 +807,16 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
               gitIgnore ? menuItem(<MiEyeOff/>, tt("files.gitIgnoreAdd"), gitIgnore, "gi") : null,
             ] : null,
             // ── 整理（图标排 + 文字行；回收站条件 onTrash，handleTrash 行为不变）──
-            menuSep("s-org"),
-            menuActionRow("row-org", tt("files.menuOrganize"), [
-              { key:"rn", title: tt("files.rename"), icon:<MiPencil/>, onClick: doRename },
+            showOrganize ? menuSep("s-org") : null,
+            showOrganize ? menuActionRow("row-org", tt("files.menuOrganize"), [
+              ...(!changed ? [{ key:"rn", title: tt("files.rename"), icon:<MiPencil/>, onClick: doRename }] : []),
               ...(onTrash && !missing ? [{ key:"tr", title: tt("files.trash"), icon:<MiTrash/>, onClick: handleTrash }] : []),
-            ]),
-            menuItem(<MiMove/>, tt("files.move"), ()=>{ setTransfer("move"); }, "mv"),
-            menuItem(<MiCopyTo/>, tt("files.copyTo"), ()=>{ setTransfer("copy"); }, "cpto"),
+            ]) : null,
+            !gone ? menuItem(<MiMove/>, tt("files.move"), ()=>{ setTransfer("move"); }, "mv") : null,
+            !gone ? menuItem(<MiCopyTo/>, tt("files.copyTo"), ()=>{ setTransfer("copy"); }, "cpto") : null,
             // ── 导出 ──
-            menuSep("s-exp"),
-            isDir ? null : menuItem(<MiDownload/>, tt("files.download"), doDownload, "dl"),
+            showDownload ? menuSep("s-exp") : null,
+            showDownload ? menuItem(<MiDownload/>, tt("files.download"), doDownload, "dl") : null,
           ]}
           {msg ? <div style={{fontSize:10,color:msg.err?"var(--danger, #f87171)":"var(--ok, #4ade80)",padding:"2px 4px"}}>{msg.err?msg.err:(msg.ok||"")}</div> : null}
         </div>
@@ -866,13 +869,16 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
   const { st, root, cwd, onOpenFile, onAtMention, onTrash, t: tt, onRefresh, staged, untracked, conflict, onResolve, onAi, onGitIgnore, gitOp, onRequestDiscard } = o;
   const [hovered, setHovered] = useState(false);
   const [ctxAnchor, setCtxAnchor] = useState<{ x: number; y: number } | null>(null);
-  const rel = relFromBase(st.filePath, root) || st.filePath;
+  const normalizedPath = normSlash(st.filePath) || st.filePath;
+  const rel = relFromBase(normalizedPath, root) || normalizedPath;
   // A status row can be a directory (nested repo: even -uall cannot recurse; older rows keep
   // the trailing slash). Viewing one as a file fails in the editor, so route it to the folder
-  // opener and drop file-only actions.
+  // opener and drop file-only actions. Git's Windows answers use backslashes; tabs and drafts
+  // key files by slash paths, so normalize before opening/deleting.
   const isDir = st.isDirectory === true || /[\\/]$/.test(st.filePath);
-  const targetPath = isDir ? st.filePath.replace(/[\\/]+$/, "") : st.filePath;
-  const openRow = () => { if (conflict && onResolve) { onResolve(); return; } if (isDir && o.onOpenFolder) o.onOpenFolder(targetPath, lastSeg(targetPath) || undefined); else onOpenFile(st.filePath); };
+  const targetPath = normSlash(isDir ? st.filePath.replace(/[\\/]+$/, "") : normalizedPath) || normalizedPath;
+  const missing = st.status === "deleted";
+  const openRow = () => { if (conflict && onResolve) { onResolve(); return; } if (isDir && o.onOpenFolder) o.onOpenFolder(targetPath, lastSeg(targetPath) || undefined); else onOpenFile(targetPath); };
   // Width-aware relative path label (same fit-to-width scheme as the tree rows).
   const [relLabel, relLabelRef] = useFitLabel(rel, "path");
   const gitBtn = (title: string, label: string, fn: () => void, key: string, color = "var(--text-dim)") => (
@@ -918,7 +924,7 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
           {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : conflict ? ct("git.discardConflictConfirm", { path: rel }) : ct("git.discardConfirm", { path: rel }); const run = () => { if (un) { onTrash({ path: targetPath, name: lastSeg(targetPath) || targetPath, isDir }); } else { gitOp("discard", rel); } }; if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; run(); }); } }, "ds", "#d6a84b")}
         </span>
       ) : null}
-      <FileOpsMenu filePath={targetPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} isDir={isDir} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} />
+      <FileOpsMenu filePath={targetPath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} changed missing={missing} staged={staged} gitOp={gitOp} isDir={isDir} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} anchor={ctxAnchor} onAnchorConsumed={()=>setCtxAnchor(null)} />
     </div>
   );
 }
@@ -2236,10 +2242,11 @@ export function FolderBrowser(props: any) {
   }, [moreOpen]);
   // 复制路径（对齐文件顶栏「复制路径」；结果走头部通知位，失败显错误）
   const doCopyRoot = useCallback(()=>{
-    copyTextToClipboard(root).then(
-      ()=>{ setTimedMsg({ ok: t("files.copyDone") }); setMoreOpen(false); },
-      ()=>{ setUploadMsg({ err: t("files.copyFailed") }); setMoreOpen(false); }
-    );
+    void copyText(root).then((ok)=>{
+      if (ok) setTimedMsg({ ok: t("files.copyDone") });
+      else setUploadMsg({ err: t("files.copyFailed") });
+      setMoreOpen(false);
+    });
   }, [root]);
   // 重命名根目录：成功后打开新路径（tab 跟随新名；与子目录重命名行为一致，旧 tab 不强制迁移）
   const doRenameRoot = useCallback(async ()=>{

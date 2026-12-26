@@ -33,6 +33,7 @@ export const SM_ICONS: Record<string, SvgNode[]> = {
   play: [_p("m6 3 14 9-14 9V3z")],
   clock: [{ tag: "circle", attrs: { cx: 12, cy: 12, r: 9 } }, _p("M12 7v5l3 2")],
   messageSquare: [_p("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")],
+  copy: [{ tag: "rect", attrs: { x: 8, y: 8, width: 14, height: 14, rx: 2 } }, _p("M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2")],
   cpu: [{ tag: "rect", attrs: { x: 4, y: 4, width: 16, height: 16, rx: 2 } }, { tag: "rect", attrs: { x: 9, y: 9, width: 6, height: 6 } }, _p("M15 2v2"), _p("M15 20v2"), _p("M9 20v2"), _p("M9 2v2"), _p("M2 9h2"), _p("M2 15h2"), _p("M20 9h2"), _p("M20 15h2")],
 };
 /** 线图标渲染：<SIc name="archive" size={13} /> —— stroke 走 currentColor，颜色由外层 color 控制 */

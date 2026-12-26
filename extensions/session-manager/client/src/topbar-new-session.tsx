@@ -26,8 +26,9 @@ export function TopbarNewSession({ cwd }: Props) {
       type="button"
       data-new-session="true"
       data-aiti-shortkey="core.session.new"
-      title={t("sm.newSessionIn", { path: cwd })}
+      title={`${t("sm.newSessionIn", { path: cwd })} (Ctrl+Alt+N)`}
       aria-label={t("sm.newSession")}
+      aria-keyshortcuts="Control+Alt+N"
       onClick={() => {
         // Default to the draft pad when it is installed (same surface as the sidebar +).
         const pad = getExtService<{ openFor?: (path: string) => boolean }>("aiti-session-draft.pad");
