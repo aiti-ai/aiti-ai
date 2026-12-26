@@ -2943,8 +2943,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // always fire onChange normally.
     const tracker = (ta as unknown as { _valueTracker?: { setValue(v: string): void } })._valueTracker;
     tracker?.setValue(ta.value);
-    ta.style.height = "auto";
-    if (ta.value) ta.style.height = `${Math.min(ta.scrollHeight, composerCapPx(ta))}px`;
+    if (ta.value) autoGrowTextarea(ta);
+    else {
+      ta.style.height = "auto";
+      ta.style.overflowY = "hidden";
+    }
   }, [value]);
 
   useLayoutEffect(resizeTextarea, [value, fontSize, uiFontFamily, uiWeight, resizeTextarea]);
@@ -4401,8 +4404,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     pendingPasteRef.current = null;
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = "auto";
-    if (ta.value) ta.style.height = `${Math.min(ta.scrollHeight, composerCapPx(ta))}px`;
+    autoGrowTextarea(ta);
   }, []);
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
