@@ -536,7 +536,7 @@ export async function openChromeWindow(chromium, url, opts = {}) {
   await sleep(2500);
   // best-effort always-on-top via wmctrl (X11 only; silently skipped elsewhere)
   if (opts.onTop !== false) {
-    try { execFile("wmctrl", ["-r", title, "-b", "add,above"], () => {}); } catch { /* optional tool */ }
+    try { execFile("wmctrl", ["-r", title, "-b", "add,above"], { windowsHide: true }, () => {}); } catch { /* optional tool */ }
   }
   const close = async () => {
     if (!exited) {

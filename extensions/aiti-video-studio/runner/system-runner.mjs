@@ -1136,7 +1136,7 @@ function caption(text) {
   if (overlay.kind === "sse") {
     try { overlay.srv.broadcast({ kind: "subtitle", text: t }); } catch { /* overlay gone */ }
     // Firefox is raised by os-focus; keep the caption bar above it.
-    try { execFile("wmctrl", ["-r", CAPTION_TITLE, "-b", "add,above"], () => {}); } catch { /* optional */ }
+    try { execFile("wmctrl", ["-r", CAPTION_TITLE, "-b", "add,above"], { windowsHide: true }, () => {}); } catch { /* optional */ }
     return;
   }
   try { overlay.proc.stdin?.write(JSON.stringify({ text: t }) + "\n"); } catch { /* overlay gone */ }
