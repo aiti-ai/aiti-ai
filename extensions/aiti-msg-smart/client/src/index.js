@@ -14,6 +14,12 @@
  *     the file card renders one button per matching item; providers own their gating.
  *     Row order: ascending `order` (built-ins: Open = 10, external default = 20, Reveal = 30 —
  *     see file-actions.js), so the default row reads Open → external (Share) → Reveal.
+ *   - url confirmation panel: generic link actions (copy / open) plus external `msg-url-action`
+ *     topic providers (e.g. a local-service expose action):
+ *     contract: registerTopicItem("msg-url-action", { id, label, title?, icon?, type?, order?, match(url, info), onClick(url, info) })
+ *     info = { href, host, port, protocol, pathname, search, hash, local, kind } (generic link metadata).
+ *     Matched items render as buttons before Back; clicking calls onClick(url, info) and closes the card —
+ *     the provider owns whatever UI/testing follows (msg-smart knows nothing about expose).
  *   - icons: every action button renders one (see ./action-icons.js). Provider actions
  *     resolve icon first, then type: icon {svg} inline markup | semantic name (copy/quote/
  *     new-session/share/file/folder-open/reveal/command/url/bookmark/code) | short text/emoji;
@@ -41,10 +47,8 @@ import { actionKey, keyedTitle, keyedAttrs, installCardKeys } from "./card-keys.
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
 import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import {
-  analyzeUrl, maskUrl, suggestBasePath, normalizeStatus, defaultExposeProtocol,
-  tunnelChoices, paramDefaults, buildExposeBody, composeResultUrls, isOpenableUrl,
-  normalizeExposePresets, applyPresetConfig, presetConfigFromForm, suggestPresetName,
-} from "./url-expose.js";
+  analyzeUrl, maskUrl, isOpenableUrl, describeUrl, matchingUrlActions,
+} from "./url-info.js";
 
 const state = { opening: null };
 
@@ -160,55 +164,12 @@ export default function register(ctx) {
     quoteCode: tr("chat.quoteCode") || "把该行引用到输入框",
     quoteSelection: tr("chat.quoteSelection") || "把选中片段引用到当前会话输入框",
     quotePara: tr("chat.quotePara") || "把整段引用到输入框",
-    // URL confirmation + local expose (service-tunnels HTTP API)
+    // URL confirmation (generic link actions + msg-url-action topic providers)
     urlConfirmTitle: tr("url.confirm.title") || "链接",
     urlOpen: tr("url.confirm.open") || "打开链接",
-    urlExpose: tr("url.confirm.expose") || "公开",
     urlBack: tr("url.confirm.back") || "返回",
     urlLocalHint: tr("url.confirm.localHint") || "本机/局域网地址",
     urlOpenBlocked: tr("url.confirm.openBlocked") || "浏览器拦截了新窗口，请复制链接后手动打开",
-    exposeTitle: tr("url.expose.title") || "公开参数",
-    exposeLoading: tr("url.expose.loading") || "正在读取 service-tunnels 配置…",
-    exposeUnavailable: tr("url.expose.unavailable") || "未安装或未启用 service-tunnels",
-    exposeMode: tr("url.expose.mode") || "方式",
-    exposeProtocol: tr("url.expose.protocol") || "协议",
-    exposeTunnel: tr("url.expose.tunnel") || "隧道",
-    exposeProvider: tr("url.expose.provider") || "认证",
-    exposeSite: tr("url.expose.site") || "站点",
-    exposePort: tr("url.expose.port") || "端口",
-    exposeBasePath: tr("url.expose.basePath") || "Base Path",
-    exposeTunnelParams: tr("url.expose.tunnelParams") || "隧道参数",
-    exposeAuthParams: tr("url.expose.authParams") || "认证参数",
-    exposeAllowDownload: tr("url.expose.allowDownload") || "允许下载隧道工具",
-    exposeRiskNone: tr("url.expose.riskNone") || "无认证公开到公网，我明白风险",
-    exposeNeedRisk: tr("url.expose.needRisk") || "请先勾选「无认证公开到公网，我明白风险」",
-    exposeOwnHost: tr("url.expose.ownHost") || "确认该地址属于本机",
-    exposeNeedOwnHost: tr("url.expose.needOwnHost") || "请先勾选「确认该地址属于本机」",
-    exposeSelfPort: tr("url.expose.selfPort") || "这是 pi-web 自身端口，建议用 Self 页签",
-    exposeExisting: tr("url.expose.existing") || "已公开",
-    exposeStop: tr("url.expose.stop") || "停止公开",
-    exposeSubmit: tr("url.expose.submit") || "开始公开",
-    exposeBusy: tr("url.expose.busy") || "公开中…",
-    exposeResult: tr("url.expose.result") || "公开结果",
-    exposeError: tr("url.expose.error") || "公开失败",
-    exposeOpenPanel: tr("url.expose.openPanel") || "打开完整面板",
-    exposeModeUnsupported: tr("url.expose.modeUnsupported") || "当前环境未检测到此能力，仍可尝试",
-    exposeIpv6Manual: tr("url.expose.ipv6Manual") || "手动地址",
-    exposeRiskHint: tr("url.expose.riskHint") || "公开会把本机服务发布到公网；没有认证时任何人可访问。",
-    exposePortmap: tr("url.expose.portmap") || "路由器映射",
-    exposeIpv6: tr("url.expose.ipv6") || "IPv6 地址",
-    exposePreset: tr("url.expose.preset") || "方案",
-    exposePresetHint: tr("url.expose.presetHint") || "选择已保存的方案直接带回全部配置；每次打开时自动回填上次使用的选项",
-    exposePresetLastUsed: tr("url.expose.presetLastUsed") || "上次使用",
-    exposePresetLastUsedNone: tr("url.expose.presetLastUsedNone") || "上次使用（暂无）",
-    exposePresetSaveAs: tr("url.expose.presetSaveAs") || "另存为方案",
-    exposePresetSaveAsHint: tr("url.expose.presetSaveAsHint") || "把当前表单选项保存为命名方案（敏感参数加密存储）",
-    exposePresetSave: tr("url.expose.presetSave") || "保存",
-    exposePresetCancel: tr("url.expose.presetCancel") || "取消",
-    exposePresetNamePlaceholder: tr("url.expose.presetNamePlaceholder") || "方案名称",
-    exposePresetDelete: tr("url.expose.presetDelete") || "删除",
-    exposePresetDeleteHint: tr("url.expose.presetDeleteHint") || "删除该方案（表单内容保持不变）",
-    exposePresetLoadFailed: tr("url.expose.presetLoadFailed") || "方案加载失败",
   };
 
   // ── quick copy first, smart popover second ──
@@ -683,23 +644,14 @@ export default function register(ctx) {
     if (overlayState.layer) { overlayState.layer.remove(); overlayState.layer = null; }
   }
 
-  // ── URL confirmation + local expose (service-tunnels HTTP API) ──
-  // State lives on `view` because the card is rebuilt on every structural change;
-  // text inputs update state without a rebuild so the caret is not stolen.
+  // ── URL confirmation panel (generic link actions + msg-url-action topic providers) ──
+  // State lives on `view` because the card is rebuilt on every structural change.
   const urlMonoStyle = { fontFamily: "var(--font-mono)", fontSize: 11 };
-  const urlInputStyle = {
-    padding: "3px 6px", fontSize: 11, background: "var(--bg)", color: "var(--text)",
-    border: "1px solid var(--border)", borderRadius: 5, minWidth: 0, maxWidth: "100%",
-  };
   const urlBtnStyle = {
     padding: "3px 9px", fontSize: 11, borderRadius: 6, cursor: "pointer",
     border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)",
   };
   const urlPrimaryStyle = { ...urlBtnStyle, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 600 };
-  const urlDangerStyle = { ...urlBtnStyle, color: "var(--danger, #f87171)" };
-  const urlGroupStyle = { display: "flex", flexDirection: "column", gap: 4, padding: "5px 7px", border: "1px solid var(--border)", borderRadius: 6 };
-  const urlGroupTitle = { fontSize: 9.5, fontWeight: 600, color: "var(--text-dim)" };
-  const apiPath = (p) => (typeof ctx.apiUrl === "function" ? ctx.apiUrl(p) : p);
 
   function localKindHint(kind) {
     return kind === "loopback" ? "loopback" : kind === "private" ? "LAN" : kind === "link-local" ? "link-local" : kind === "local-name" ? "mDNS" : "";
@@ -724,10 +676,8 @@ export default function register(ctx) {
     });
   }
 
-  function openUrlPanel(view, url, prev, keepExpose) {
+  function openUrlPanel(view, url) {
     view.urlAsk = url;
-    view.urlPrev = prev || null;
-    if (!keepExpose) view.expose = null;
     view.urlCopied = null;
     view.urlOpenBlocked = false;
     view.setHold(true);
@@ -735,543 +685,12 @@ export default function register(ctx) {
   }
 
   function closeUrlPanel(view) {
-    if (view.urlPrev) { view.urlAsk = view.urlPrev; view.urlPrev = null; view.rerender(); return; }
     if (view.bareUrl) { view.close(); return; }
     view.urlAsk = null;
-    view.expose = null;
     view.urlCopied = null;
     view.urlOpenBlocked = false;
     view.setHold(false);
     view.rerender();
-  }
-
-  function ensureExpose(view, analysis) {
-    if (view.expose && !view.expose.unavailable && !view.expose.failed) return view.expose;
-    const port = analysis.port;
-    let lang = "en";
-    try { lang = (rcx.doc && rcx.doc.documentElement && rcx.doc.documentElement.lang) || navigator.language || "en"; } catch (e) {}
-    const ex = {
-      open: true, loading: true, local: analysis.kind, port, status: null,
-      form: null, existing: [], busy: false, error: null, result: null,
-      ipv6Cands: null, ipv6Public: [], selfPort: null, unavailable: false,
-      // Presets: same service-tunnels store as the Ports page.
-      presets: [], lastUsedAt: null, presetId: "__last__", presetBusy: false,
-      savePresetOpen: false, presetName: "",
-    };
-    view.expose = ex;
-    view.rerender();
-    Promise.allSettled([
-      fetch(apiPath("/api/extensions/service-tunnels/status?lang=" + encodeURIComponent(lang)), { cache: "no-store" })
-        .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
-      fetch(apiPath("/api/extensions/service-tunnels/status?detect=" + port), { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      // Last-used preset is fetched in parallel (mirrors PortsTab's mount fetch; 404 when none).
-      fetch(apiPath("/api/extensions/service-tunnels/status"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "preset-load", id: "__last__" }),
-      }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([statusRes, detectRes, lastUsedRes]) => {
-      if (view.closed || view.expose !== ex) return;
-      ex.loading = false;
-      if (statusRes.status !== "fulfilled") { ex.unavailable = true; view.rerender(); return; }
-      const status = normalizeStatus(statusRes.value);
-      const detect = detectRes.status === "fulfilled" && detectRes.value ? detectRes.value : null;
-      ex.status = status;
-      ex.selfPort = status.self && status.self.port ? Number(status.self.port) : null;
-      ex.presets = status.exposePresets.presets;
-      ex.lastUsedAt = status.exposePresets.lastUsedAt;
-      const protocol = defaultExposeProtocol(analysis, detect && detect.protocol);
-      const choices = tunnelChoices(status, protocol);
-      const tunnel = choices.length ? choices[0].id : "cloudflared";
-      const provider = status.providers.includes(status.defaultProvider) ? status.defaultProvider : "none";
-      let pagePath = "";
-      try { pagePath = (rcx.win || window).location.pathname; } catch (e) {}
-      ex.form = {
-        mode: "tunnel",
-        protocol,
-        tunnel,
-        provider,
-        site: "",
-        port,
-        basePath: suggestBasePath(analysis, status.self && status.self.port, status.self && status.self.basePath, pagePath),
-        tunnelParams: paramDefaults(status.tunnelSchemas[tunnel]),
-        providerParams: paramDefaults(status.authProviderSchemas[provider]),
-        portmap: { method: "auto", gateway: "", externalPort: "", leaseSeconds: "" },
-        ipv6: "auto", ipv6Manual: "",
-        allowToolDownload: false,
-        riskConfirm: false,
-        ownHostConfirm: analysis.kind === "loopback",
-      };
-      // Restore the last-used preset like the Ports page does (saved choices win over
-      // the port probe); apply it only when the preset store has a last-used record.
-      const lastUsed = lastUsedRes.status === "fulfilled" && lastUsedRes.value && lastUsedRes.value.config ? lastUsedRes.value.config : null;
-      if (ex.lastUsedAt && lastUsed) {
-        ex.form = coerceFormToStatus(applyPresetConfig(ex.form, lastUsed), status);
-        if (ex.form.mode === "ipv6") loadIpv6(view);
-      }
-      ex.existing = status.exposes.filter((e) => Number(e.port) === port);
-      view.rerender();
-    });
-    return ex;
-  }
-
-  /** Keep a preset-filled form inside the host's current schema (removed tunnel/provider fall back). */
-  function coerceFormToStatus(form, status) {
-    if (!form || !status) return form;
-    const choices = tunnelChoices(status, form.protocol);
-    if (choices.length && !choices.some((c) => c.id === form.tunnel)) {
-      form.tunnel = choices[0].id;
-      form.tunnelParams = paramDefaults(status.tunnelSchemas[form.tunnel]);
-    }
-    if (form.protocol !== "tcp" && !status.providers.includes(form.provider)) {
-      form.provider = status.providers.includes(status.defaultProvider) ? status.defaultProvider : "none";
-      form.providerParams = paramDefaults(status.authProviderSchemas[form.provider]);
-    }
-    return form;
-  }
-
-  /** Load one preset (id or __last__) into the form; failures surface only for explicit picks. */
-  function loadPreset(view, id) {
-    const ex = view.expose;
-    if (!ex || !ex.form || ex.presetBusy) return;
-    ex.presetId = id;
-    ex.presetBusy = true;
-    view.rerender();
-    fetch(apiPath("/api/extensions/service-tunnels/status"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "preset-load", id }),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.presetBusy = false;
-        if (d && d.config) {
-          ex.error = null;
-          ex.form = coerceFormToStatus(applyPresetConfig(ex.form, d.config), ex.status);
-          if (ex.form.mode === "ipv6") loadIpv6(view);
-        } else if (id !== "__last__") {
-          ex.error = (d && d.error) ? String(d.error) : T.exposePresetLoadFailed;
-        }
-        view.rerender();
-      })
-      .catch(() => {
-        if (view.closed || view.expose !== ex) return;
-        ex.presetBusy = false;
-        if (id !== "__last__") ex.error = T.exposePresetLoadFailed;
-        view.rerender();
-      });
-  }
-
-  /** Save the current form as a named preset (same config shape as the Ports page). */
-  function savePreset(view) {
-    const ex = view.expose;
-    if (!ex || !ex.form || ex.presetBusy) return;
-    const name = String(ex.presetName || "").trim();
-    if (!name) return;
-    ex.presetBusy = true;
-    ex.error = null;
-    view.rerender();
-    fetch(apiPath("/api/extensions/service-tunnels/status"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "preset-save", name, presetConfig: presetConfigFromForm(ex.form) }),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.presetBusy = false;
-        if (d && d.error) {
-          ex.error = String(d.error);
-          view.rerender();
-          return;
-        }
-        if (d && d.presets) ex.presets = normalizeExposePresets(d.presets).presets;
-        if (d && d.saved && d.saved.id) ex.presetId = d.saved.id;
-        ex.savePresetOpen = false;
-        ex.presetName = "";
-        view.rerender();
-      })
-      .catch((e) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.presetBusy = false;
-        ex.error = String(e);
-        view.rerender();
-      });
-  }
-
-  /** Delete the selected preset; the form keeps its values (same as the Ports page). */
-  function deletePreset(view) {
-    const ex = view.expose;
-    if (!ex || ex.presetBusy || ex.presetId === "__last__") return;
-    ex.presetBusy = true;
-    ex.error = null;
-    view.rerender();
-    fetch(apiPath("/api/extensions/service-tunnels/status"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "preset-delete", id: ex.presetId }),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.presetBusy = false;
-        if (d && d.error) { ex.error = String(d.error); view.rerender(); return; }
-        if (d && d.presets) ex.presets = normalizeExposePresets(d.presets).presets;
-        ex.presetId = "__last__";
-        view.rerender();
-      })
-      .catch((e) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.presetBusy = false;
-        ex.error = String(e);
-        view.rerender();
-      });
-  }
-
-  function loadIpv6(view) {
-    const ex = view.expose;
-    if (!ex || ex.ipv6Cands) return;
-    fetch(apiPath("/api/extensions/service-tunnels/ipv6-addresses"), { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.ipv6Cands = Array.isArray(d && d.addresses) ? d.addresses : [];
-        ex.ipv6Public = Array.isArray(d && d.public) ? d.public : [];
-        view.rerender();
-      })
-      .catch(() => {
-        if (view.closed || view.expose !== ex) return;
-        ex.ipv6Cands = [];
-        view.rerender();
-      });
-  }
-
-  function submitExpose(view) {
-    const ex = view.expose;
-    if (!ex || !ex.form || ex.busy) return;
-    const f = ex.form;
-    const port = Number(f.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) { ex.error = "port 1-65535"; view.rerender(); return; }
-    if ((f.provider === "none" || f.protocol === "tcp") && !f.riskConfirm) { ex.error = T.exposeNeedRisk; view.rerender(); return; }
-    if (ex.local && ex.local !== "loopback" && !f.ownHostConfirm) { ex.error = T.exposeNeedOwnHost; view.rerender(); return; }
-    ex.busy = true;
-    ex.error = null;
-    ex.submittedBasePath = f.basePath;
-    view.rerender();
-    fetch(apiPath("/api/extensions/service-tunnels/status"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(buildExposeBody(f)),
-    })
-      .then((r) => r.json())
-      .then((d) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.busy = false;
-        if (d && d.error) {
-          ex.error = String(d.error);
-        } else {
-          ex.result = d;
-          // The server records this successful expose as last-used.
-          ex.lastUsedAt = Date.now();
-          ex.presetId = "__last__";
-          if (d && d.name) {
-            ex.existing = [...ex.existing.filter((e) => e.name !== d.name), { name: d.name, port, url: d.url, mode: d.mode, running: true }];
-          }
-        }
-        view.rerender();
-      })
-      .catch((e) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.busy = false;
-        ex.error = String(e);
-        view.rerender();
-      });
-  }
-
-  function stopExpose(view, name) {
-    const ex = view.expose;
-    if (!ex || !name) return;
-    ex.busy = true;
-    view.rerender();
-    fetch(apiPath("/api/extensions/service-tunnels/status"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "tunnel-stop", name }),
-    })
-      .then((r) => r.json())
-      .then(() => {
-        if (view.closed || view.expose !== ex) return;
-        ex.existing = ex.existing.filter((e) => e.name !== name);
-        if (ex.result && ex.result.name === name) ex.result = null;
-        ex.busy = false;
-        view.rerender();
-      })
-      .catch((e) => {
-        if (view.closed || view.expose !== ex) return;
-        ex.busy = false;
-        ex.error = String(e);
-        view.rerender();
-      });
-  }
-
-  function openServiceTunnels(view, tab) {
-    const port = Number((view.expose && view.expose.form && view.expose.form.port) || (analyzeUrl(view.urlAsk) || {}).port || 0);
-    const closePopup = () => { try { if (view && typeof view.close === "function") view.close(); } catch (e) {} };
-    const run = () => {
-      let svc = null;
-      try { svc = ctx.getExtService ? ctx.getExtService("service-tunnels.open-dialog") : null; } catch (e) {}
-      if (typeof svc === "function") {
-        try { svc(tab || "ports", port ? { port } : undefined); closePopup(); return; } catch (e) {}
-      }
-      if (view.expose) { view.expose.error = T.exposeUnavailable; view.rerender(); }
-    };
-    try {
-      const p = ctx.ensureMaterialized ? ctx.ensureMaterialized("service-tunnels") : null;
-      if (p && typeof p.then === "function") p.then(run, run); else run();
-    } catch (e) { run(); }
-  }
-
-  function urlField(label, control, key) {
-    return h("label", { key, style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "var(--text-dim)", minWidth: 0, maxWidth: "100%" } },
-      h("span", { style: { whiteSpace: "nowrap" } }, label), control);
-  }
-  function urlSelect(value, onChange, options, extra, props) {
-    return h("select", { value: String(value ?? ""), onChange, style: { ...urlInputStyle, ...(extra || {}) }, ...(props || {}) },
-      ...options.map((o) => h("option", { key: String(o.value), value: String(o.value) }, o.label)));
-  }
-  function urlTextInput(value, onValue, extra) {
-    return h("input", {
-      type: "text", value: String(value ?? ""), autoComplete: "off",
-      onChange: (e) => onValue(e.target.value),
-      onInput: (e) => onValue(e.target.value),
-      style: { ...urlInputStyle, ...(extra || {}) },
-    });
-  }
-  function urlCheck(checked, onChange, label, title, key) {
-    return h("label", { key, style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, color: "var(--text-muted)", cursor: "pointer" }, title: title || "" },
-      h("input", { type: "checkbox", checked: !!checked, onChange: (e) => onChange(!!e.target.checked), style: { accentColor: "var(--accent)" } }),
-      label);
-  }
-  function schemaFields(specs, values, setValue, prefix) {
-    const rows = [];
-    for (const s of Array.isArray(specs) ? specs : []) {
-      if (!s || typeof s.key !== "string") continue;
-      const label = s.label || s.key;
-      if (s.fixed) {
-        rows.push(urlField(label, h("span", { style: { ...urlMonoStyle, color: "var(--text-muted)", wordBreak: "break-all" } }, String(s.value ?? values[s.key] ?? "-")), prefix + s.key));
-        continue;
-      }
-      const v = values[s.key] !== undefined ? values[s.key] : (s.default !== undefined && s.default !== null ? s.default : "");
-      if (Array.isArray(s.options) && s.options.length) {
-        rows.push(urlField(label, urlSelect(v, (e) => setValue(s.key, e.target.value), s.options.map((o) => ({ value: o.value, label: o.label || o.value }))), prefix + s.key));
-      } else if (s.type === "boolean") {
-        rows.push(urlCheck(v === true || v === "true", (on) => setValue(s.key, on ? "true" : "false"), label, s.description || "", prefix + s.key));
-      } else {
-        rows.push(urlField(label, h("input", {
-          type: s.type === "password" ? "password" : s.type === "number" ? "number" : "text",
-          value: String(v ?? ""),
-          placeholder: s.placeholder || "",
-          // Keep the browser's credential manager from autofilling saved site logins into
-          // tunnel params (e.g. the ngrok Authtoken password field paired with the site username).
-          name: prefix + s.key,
-          autoComplete: s.type === "password" ? "new-password" : "off",
-          spellCheck: false,
-          onChange: (e) => setValue(s.key, e.target.value),
-          onInput: (e) => setValue(s.key, e.target.value),
-          style: { ...urlInputStyle, width: s.type === "number" ? 80 : 150 },
-        }), prefix + s.key));
-      }
-      if (s.description) rows.push(h("div", { key: prefix + s.key + "-desc", style: { fontSize: 9.5, color: "var(--text-dim)", marginLeft: 4 } }, s.description));
-    }
-    return rows;
-  }
-
-  function exposeSection(view) {
-    const ex = view.expose;
-    if (!ex) return [];
-    if (ex.loading) return [h("div", { key: "ex-loading", style: { fontSize: 10.5, color: "var(--text-dim)" } }, T.exposeLoading)];
-    if (ex.unavailable) return [h("div", { key: "ex-un", style: { fontSize: 10.5, color: "var(--text-dim)" } }, T.exposeUnavailable)];
-    const f = ex.form;
-    if (!f) return [];
-    const nodes = [];
-    nodes.push(h("div", { key: "ex-title", style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
-      h("span", { style: { fontSize: 10, fontWeight: 600, color: "var(--text-dim)" } }, T.exposeTitle),
-      // Quick jump: open the service-tunnels panel directly and expand that port (the deep link is handled by openDialog({port}))
-      h("button", { type: "button", style: { ...urlBtnStyle, padding: "2px 8px", fontSize: 10 }, title: `${T.exposeOpenPanel}: ${f.port}`,
-        onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
-    // Presets: same dropdown / save-as / delete flow as the service-tunnels Ports page.
-    const presetRow = [
-      h("span", { key: "preset-label", style: { fontSize: 10, color: "var(--text-dim)" } }, T.exposePreset),
-      h("select", {
-        key: "preset-select", value: ex.presetId, disabled: ex.presetBusy, title: T.exposePresetHint,
-        onChange: (e) => { loadPreset(view, e.target.value); },
-        style: { ...urlInputStyle, flex: "1 1 120px", minWidth: 0, maxWidth: 230 },
-      },
-        h("option", { key: "__last__", value: "__last__" },
-          ex.lastUsedAt ? `${T.exposePresetLastUsed}（${new Date(ex.lastUsedAt).toLocaleString()}）` : T.exposePresetLastUsedNone),
-        ...ex.presets.map((p) => h("option", { key: p.id, value: p.id }, p.name))),
-    ];
-    if (ex.presetId !== "__last__") {
-      presetRow.push(h("button", {
-        key: "preset-delete", type: "button", disabled: ex.presetBusy, title: T.exposePresetDeleteHint,
-        style: { ...urlDangerStyle, opacity: ex.presetBusy ? 0.6 : 1 },
-        onClick: (e) => { e.stopPropagation(); deletePreset(view); },
-      }, T.exposePresetDelete));
-    }
-    if (!ex.savePresetOpen) {
-      presetRow.push(h("button", {
-        key: "preset-save-as", type: "button", disabled: ex.presetBusy, title: T.exposePresetSaveAsHint,
-        style: { ...urlBtnStyle, borderColor: "var(--accent)" },
-        onClick: (e) => {
-          e.stopPropagation();
-          ex.savePresetOpen = true;
-          ex.presetName = suggestPresetName(f);
-          view.rerender();
-        },
-      }, "＋ " + T.exposePresetSaveAs));
-    } else {
-      presetRow.push(h("input", {
-        key: "preset-name", type: "text", value: ex.presetName, autoComplete: "off",
-        placeholder: T.exposePresetNamePlaceholder,
-        onInput: (ev) => { ex.presetName = ev.target.value; },
-        onChange: (ev) => { ex.presetName = ev.target.value; },
-        onKeyDown: (ev) => {
-          if (ev.key === "Enter") { ev.preventDefault(); savePreset(view); }
-          else if (ev.key === "Escape") { ex.savePresetOpen = false; ex.presetName = ""; view.rerender(); }
-        },
-        style: { ...urlInputStyle, width: 120 },
-      }));
-      presetRow.push(h("button", {
-        key: "preset-save", type: "button", disabled: ex.presetBusy, style: urlPrimaryStyle,
-        onClick: (e) => { e.stopPropagation(); savePreset(view); },
-      }, T.exposePresetSave));
-      presetRow.push(h("button", {
-        key: "preset-cancel", type: "button", style: urlBtnStyle,
-        onClick: (e) => { e.stopPropagation(); ex.savePresetOpen = false; ex.presetName = ""; view.rerender(); },
-      }, T.exposePresetCancel));
-    }
-    nodes.push(h("div", { key: "ex-preset", style: { display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" } }, ...presetRow));
-    nodes.push(h("div", { key: "ex-risk", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.exposeRiskHint));
-    const caps = (ex.status && ex.status.exposeModes) || [];
-    const modeOpts = ["tunnel", "proxy", "both", "portmap", "ipv6"].map((m2) => ({ value: m2, label: m2 }));
-    nodes.push(h("div", { key: "ex-row1", style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
-      urlField(T.exposeMode, urlSelect(f.mode, (e) => {
-        f.mode = e.target.value;
-        if (f.mode === "ipv6") loadIpv6(view);
-        view.rerender();
-      }, modeOpts, undefined, { disabled: f.protocol === "tcp" }), "mode"),
-      urlField(T.exposeProtocol, urlSelect(f.protocol, (e) => {
-        f.protocol = e.target.value;
-        if (f.protocol === "tcp") f.mode = "tunnel";
-        const choices = tunnelChoices(ex.status, f.protocol);
-        if (choices.length && !choices.some((c) => c.id === f.tunnel)) {
-          f.tunnel = choices[0].id;
-          f.tunnelParams = paramDefaults(ex.status.tunnelSchemas[f.tunnel]);
-        }
-        view.rerender();
-      }, [{ value: "http", label: "http" }, { value: "https", label: "https" }, { value: "tcp", label: "tcp" }]), "proto"),
-      urlField(T.exposePort, h("input", {
-        type: "number", min: 1, max: 65535, value: String(f.port), autoComplete: "off",
-        onChange: (e) => { f.port = e.target.value; }, onInput: (e) => { f.port = e.target.value; },
-        style: { ...urlInputStyle, width: 76 },
-      }), "port")));
-    if ((f.mode === "portmap" && caps.length && !caps.includes("portmap")) || (f.mode === "ipv6" && caps.length && !caps.includes("ipv6"))) {
-      nodes.push(h("div", { key: "ex-cap", style: { fontSize: 9.5, color: "var(--warn, #b45309)" } }, T.exposeModeUnsupported));
-    }
-    if (f.mode === "tunnel" || f.mode === "both") {
-      const choices = tunnelChoices(ex.status, f.protocol);
-      nodes.push(h("div", { key: "ex-row2", style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
-        urlField(T.exposeTunnel, urlSelect(f.tunnel, (e) => {
-          f.tunnel = e.target.value;
-          f.tunnelParams = paramDefaults(ex.status.tunnelSchemas[f.tunnel]);
-          view.rerender();
-        }, choices.map((c) => ({ value: c.id, label: c.id + (c.favorite ? " ★" : "") }))), "tunnel")));
-      const specs = ex.status.tunnelSchemas[f.tunnel];
-      if (specs && specs.length) {
-        nodes.push(h("div", { key: "ex-tp", style: urlGroupStyle },
-          h("div", { style: urlGroupTitle }, T.exposeTunnelParams),
-          ...schemaFields(specs, f.tunnelParams, (k, v) => { f.tunnelParams[k] = v; }, "tp-")));
-      }
-    }
-    if (f.protocol !== "tcp") {
-      nodes.push(h("div", { key: "ex-row3", style: { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } },
-        urlField(T.exposeProvider, urlSelect(f.provider, (e) => {
-          f.provider = e.target.value;
-          f.providerParams = paramDefaults(ex.status.authProviderSchemas[f.provider]);
-          if (!ex.status.userManagers.includes(f.provider)) f.site = "";
-          view.rerender();
-        }, ex.status.providers.map((p) => ({ value: p, label: p === "none" ? "none (no auth)" : p }))), "provider")));
-      if (ex.status.userManagers.includes(f.provider)) {
-        nodes.push(urlField(T.exposeSite, urlSelect(f.site, (e) => { f.site = e.target.value; }, [{ value: "", label: "default" }, ...ex.status.sites.filter((s) => s !== "default").map((s) => ({ value: s, label: s }))]), "site"));
-      }
-      const authSpecs = ex.status.authProviderSchemas[f.provider];
-      if (f.provider !== "none" && authSpecs && authSpecs.length) {
-        nodes.push(h("div", { key: "ex-ap", style: urlGroupStyle },
-          h("div", { style: urlGroupTitle }, T.exposeAuthParams),
-          ...schemaFields(authSpecs, f.providerParams, (k, v) => { f.providerParams[k] = v; }, "ap-")));
-      }
-    }
-    nodes.push(urlField(T.exposeBasePath, urlTextInput(f.basePath, (v) => { f.basePath = v; }, { width: 110 }), "bp"));
-    if (f.mode === "portmap") {
-      nodes.push(h("div", { key: "ex-pm", style: urlGroupStyle },
-        h("div", { style: urlGroupTitle }, T.exposePortmap),
-        h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" } },
-          urlField("method", urlSelect(f.portmap.method, (e) => { f.portmap.method = e.target.value; }, [{ value: "auto", label: "auto" }, { value: "upnp", label: "UPnP" }, { value: "pcp", label: "NAT-PMP/PCP" }, { value: "ssh-router", label: "ssh-router" }]), "pm-method"),
-          urlField("gateway", urlTextInput(f.portmap.gateway, (v) => { f.portmap.gateway = v; }, { width: 110 }), "pm-gw"),
-          urlField("external", h("input", { type: "number", value: f.portmap.externalPort, onChange: (e) => { f.portmap.externalPort = e.target.value.replace(/\D/g, ""); }, onInput: (e) => { f.portmap.externalPort = e.target.value.replace(/\D/g, ""); }, style: { ...urlInputStyle, width: 70 } }), "pm-ext"),
-          urlField("lease", h("input", { type: "number", value: f.portmap.leaseSeconds, onChange: (e) => { f.portmap.leaseSeconds = e.target.value.replace(/\D/g, ""); }, onInput: (e) => { f.portmap.leaseSeconds = e.target.value.replace(/\D/g, ""); }, style: { ...urlInputStyle, width: 70 } }), "pm-lease"))));
-    }
-    if (f.mode === "ipv6") {
-      nodes.push(h("div", { key: "ex-v6", style: urlGroupStyle },
-        h("div", { style: urlGroupTitle }, T.exposeIpv6),
-        h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, alignItems: "center" } },
-          urlSelect(f.ipv6, (e) => { f.ipv6 = e.target.value; if (f.ipv6 !== "auto") loadIpv6(view); view.rerender(); }, [
-            { value: "auto", label: "auto" },
-            ...((ex.ipv6Cands || []).map((a) => ({ value: a.address, label: `[${a.address}] (${a.iface}${ex.ipv6Public.includes(a.address) ? ", public" : ""})` }))),
-            { value: "__manual", label: T.exposeIpv6Manual },
-          ]),
-          f.ipv6 === "__manual" ? urlTextInput(f.ipv6Manual, (v) => { f.ipv6Manual = v; }, { width: 160 }) : null)));
-    }
-    nodes.push(urlCheck(f.allowToolDownload, (on) => { f.allowToolDownload = on; }, T.exposeAllowDownload, "", "allow-dl"));
-    if (f.provider === "none" || f.protocol === "tcp") nodes.push(urlCheck(f.riskConfirm, (on) => { f.riskConfirm = on; }, T.exposeRiskNone, "", "risk"));
-    if (ex.local && ex.local !== "loopback") nodes.push(urlCheck(f.ownHostConfirm, (on) => { f.ownHostConfirm = on; }, T.exposeOwnHost, "", "own-host"));
-    if (ex.selfPort && Number(f.port) === Number(ex.selfPort)) {
-      nodes.push(h("div", { key: "ex-self", style: { fontSize: 10, color: "var(--warn, #b45309)", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
-        T.exposeSelfPort,
-        h("button", { type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "self"); } }, T.exposeOpenPanel)));
-    }
-    if (ex.existing.length) {
-      nodes.push(h("div", { key: "ex-existing", style: { display: "flex", flexDirection: "column", gap: 3 } },
-        h("div", { style: urlGroupTitle }, T.exposeExisting),
-        ...ex.existing.map((e) => h("div", { key: "e-" + (e.name || e.url), style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
-          h("span", { style: { ...urlMonoStyle, wordBreak: "break-all", flex: 1, minWidth: 0 } }, e.url || e.name || ""),
-          h("button", { type: "button", style: urlDangerStyle, onClick: (ev) => { ev.stopPropagation(); stopExpose(view, e.name); } }, T.exposeStop)))));
-    }
-    // The form is usually taller than the panel's capped height. Feedback placed after
-    // the scroll area landed below the fold (clicking Expose looked like it did nothing:
-    // validation hints and tunnel errors were rendered out of view). Keep the error /
-    // result + submit row in a sticky footer so they always stay on screen.
-    const footer = [];
-    if (ex.error) footer.push(h("div", { key: "ex-err", "data-msg-smart-expose-feedback": "error", style: { fontSize: 10.5, color: "var(--danger, #f87171)", wordBreak: "break-word" } }, T.exposeError + ": " + ex.error));
-    if (ex.result) {
-      const urls = composeResultUrls(ex.result, view.urlAsk, ex.submittedBasePath !== undefined ? ex.submittedBasePath : f.basePath);
-      if (urls.length) {
-        footer.push(h("div", { key: "ex-res", "data-msg-smart-expose-feedback": "result", style: { display: "flex", flexDirection: "column", gap: 3 } },
-          h("div", { style: urlGroupTitle }, T.exposeResult),
-          ...urls.map((u) => h("div", { key: u, style: { display: "flex", gap: 4, alignItems: "center", flexWrap: "wrap" } },
-            h("button", { type: "button", title: u, style: { ...urlMonoStyle, flex: 1, minWidth: 0, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "3px 6px", color: "var(--accent)", cursor: "pointer" }, onClick: (ev) => { ev.stopPropagation(); openUrlPanel(view, u, view.urlAsk, true); } }, u),
-            h("button", { type: "button", style: urlBtnStyle, onClick: (ev) => { ev.stopPropagation(); copyUrlTarget(view, u); } }, T.copy)))));
-      }
-    }
-    footer.push(h("div", { key: "ex-submit", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
-      h("button", { type: "button", disabled: ex.busy, style: ex.busy ? { ...urlPrimaryStyle, opacity: 0.6, cursor: "default" } : urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); submitExpose(view); } }, ex.busy ? T.exposeBusy : T.exposeSubmit),
-      h("button", { type: "button", style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
-    nodes.push(h("div", { key: "ex-foot", "data-msg-smart-expose-footer": "1", style: { position: "sticky", bottom: "-6px", margin: "auto -7px -6px", padding: "5px 7px 6px", background: "var(--bg)", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 5, zIndex: 1 } }, ...footer));
-    // data-msg-smart-interactive: the card container is globally pointer-events:none (click-through); this block
-    // needs normal interaction (form controls, wheel scrolling) — the marker lets the injected stylesheet restore pointer-events:auto.
-    return [h("div", { key: "expose-panel", "data-msg-smart-interactive": "1", style: { display: "flex", flexDirection: "column", gap: 5, padding: "6px 7px", border: "1px solid var(--border)", borderRadius: 6, background: "color-mix(in srgb, var(--bg-hover) 55%, transparent)", maxHeight: "min(58vh, 430px)", overflow: "auto" } }, ...nodes)];
   }
 
   function urlPanelSection(view) {
@@ -1279,6 +698,7 @@ export default function register(ctx) {
     if (!raw) return null;
     const info = analyzeUrl(raw);
     const shown = maskUrl(raw);
+    const plain = describeUrl(raw);
     const rows = [];
     rows.push(h("div", { key: "u-head", style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
       h("span", { style: { fontSize: 10, fontWeight: 600, color: "var(--text-dim)" } }, T.urlConfirmTitle),
@@ -1291,11 +711,32 @@ export default function register(ctx) {
       h("button", { key: "copy", type: "button", title: keyedTitle(T.copy, "C"), ...keyedAttrs("C"), style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); copyUrlTarget(view, raw); } }, iconEl("copy"), view.urlCopied === "ok" ? T.copied : view.urlCopied === "fail" ? T.copyFail : T.copy),
       isOpenableUrl(raw) ? h("button", { key: "open", type: "button", title: keyedTitle(T.urlOpen, "O"), ...keyedAttrs("O"), style: urlPrimaryStyle, onClick: (e) => { e.stopPropagation(); openUrlTarget(view, raw); } }, T.urlOpen) : null,
     ];
-    if (info && info.local) btns.push(h("button", { key: "expose", type: "button", title: keyedTitle(T.urlExpose, "U"), ...keyedAttrs("U"), style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); ensureExpose(view, info); } }, T.urlExpose));
+    // External link actions via the msg-url-action topic extension point (e.g. a
+    // local-service expose action). Providers own match/label/click + the follow-up UI; any provider error is isolated.
+    let urlActions = [];
+    try { urlActions = ctx.getTopicItems ? ctx.getTopicItems("msg-url-action") : []; } catch (e) {}
+    for (const a of matchingUrlActions(urlActions, raw, plain)) {
+      const k = actionKey(a.id);
+      const label = typeof a.label === "string" && a.label ? a.label : a.id;
+      const icon = providerIconEl(a, 13);
+      btns.push(h("button", {
+        key: "url-action-" + a.id, type: "button",
+        title: keyedTitle(a.title || label, k), ...keyedAttrs(k),
+        "data-msg-smart-url-action": a.id,
+        style: { ...urlBtnStyle, display: "inline-flex", alignItems: "center", gap: 4 },
+        onClick: (e) => {
+          e.stopPropagation();
+          try {
+            const r = a.onClick(raw, plain);
+            if (r && typeof r.catch === "function") r.catch(() => {});
+          } catch (err) { /* provider errors never break the link panel */ }
+          view.close();
+        },
+      }, icon, label));
+    }
     btns.push(h("button", { key: "back", type: "button", title: keyedTitle(T.urlBack, "B"), ...keyedAttrs("B"), style: urlBtnStyle, onClick: (e) => { e.stopPropagation(); closeUrlPanel(view); } }, T.urlBack));
     rows.push(h("div", { key: "u-btns", style: { display: "flex", flexWrap: "wrap", gap: 4 } }, ...btns));
     if (view.urlOpenBlocked) rows.push(h("div", { key: "u-blocked", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.urlOpenBlocked));
-    rows.push(...exposeSection(view));
     return h("div", { key: "url-panel", style: { display: "flex", flexDirection: "column", gap: 5, maxWidth: "100%" } }, ...rows);
   }
 
@@ -1993,7 +1434,7 @@ export default function register(ctx) {
       const view = {
         fullText, onPick, onNewSession, segments,
         paths: [], providerActions: [], extraActions: [], providerPending: 0,
-        urlAsk: info.bareUrl || null, urlPrev: null, urlCopied: null, urlOpenBlocked: false, expose: null,
+        urlAsk: info.bareUrl || null, urlCopied: null, urlOpenBlocked: false,
         holdDismiss: !!info.bareUrl, bareUrl: info.bareUrl || null,
         isCode: !!isLineEl(info.element),
         isThought: !!(info.element && info.element.hasAttribute && info.element.hasAttribute("data-thinking-content")),
@@ -2203,7 +1644,7 @@ export default function register(ctx) {
           view.extraActions.push({
             id: "url:" + url, type: "url", keepOpen: true, label: url.length > maxUrl ? url.slice(0, maxUrl) + "…" : url,
             title: T.openUrl + ": " + maskUrl(url), // masked host stays visible on hover (label may truncate)
-            onClick: () => { if (view.urlAsk !== url) openUrlPanel(view, url, null); },
+            onClick: () => { if (view.urlAsk !== url) openUrlPanel(view, url); },
           });
         }
       }

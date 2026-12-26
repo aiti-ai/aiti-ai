@@ -54,54 +54,29 @@ test("float card clamping: measured size fits the viewport on every path (chat a
   assert.doesNotMatch(clientSrc, /const framed = !!\x28/);
 });
 
-test("卡片点击穿透只针对非交互区：表单控件 / 可选择文本 / interactive 区块保持可点", () => {
-  // The card container is pointer-events:none (clicks pass through to the covered source line), but interactive elements must restore auto,
-  // otherwise the expose form's select/input/checkbox cannot be clicked and the click lands below the card → the outside-click listener closes the popover.
+test("msg-url-action topic: URL panel renders matched provider buttons and delegates the follow-up UI", async () => {
+  assert.match(clientSrc, /ctx\.getTopicItems\("msg-url-action"\)/);
+  assert.match(clientSrc, /matchingUrlActions\(urlActions, raw, plain\)/);
+  assert.match(clientSrc, /"data-msg-smart-url-action": a\.id/);
+  assert.match(clientSrc, /const r = a\.onClick\(raw, plain\);/);
+  // Provider errors never break the link panel; clicking closes the popover so the provider owns the next UI.
+  assert.match(clientSrc, /catch \(err\) \{ \/\* provider errors never break the link panel \*\/ \}/);
+  assert.match(clientSrc, /view\.close\(\);/);
+  // msg-smart no longer knows about service-tunnels or expose-specific state/API.
+  assert.doesNotMatch(clientSrc, /service-tunnels/);
+  assert.doesNotMatch(clientSrc, /ensureExpose|exposeSection|url\.expose/);
+  const indexSrc = await readFile(new URL("../index.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(indexSrc, /service-tunnels|url\.expose|url\.confirm\.expose/);
+  assert.match(indexSrc, /optionalDependsOn: \["aiti-git-trace"\]/);
+});
+
+test("卡片点击穿透：表单控件 / 可选择文本 / interactive 区块保持可点", () => {
+  // The card container is pointer-events:none (clicks pass through the covered source line), but interactive elements must restore auto.
   for (const sel of ["button", "input", "select", "textarea", "option", "label", "a", "[data-msg-smart-selectable]", "[data-msg-smart-interactive]"]) {
     assert.ok(clientSrc.includes(`[data-msg-smart-card] ${sel}`), `pointer-events 白名单缺: ${sel}`);
   }
-  // The expose form root is marked interactive (scroll container + controls are interactive as a whole)
-  assert.match(clientSrc, /key: "expose-panel", "data-msg-smart-interactive": "1"/);
   // mousedown does not swallow the default behavior of form controls / labels / interactive blocks (focus, checking, scrollbar drag)
   assert.match(clientSrc, /target\.closest\("input,textarea,select,option,label,a,\[data-msg-smart-selectable\],\[data-msg-smart-interactive\]"\)/);
-});
-
-test("expose form: protocol follows the URL scheme on dead-port tcp fallback; feedback stays visible; autofill blocked", async () => {
-  assert.match(clientSrc, /const protocol = defaultExposeProtocol\(analysis, detect && detect\.protocol\)/);
-  // Invisible feedback made a click on Expose look dead: error/result + submit live in a sticky footer.
-  assert.match(clientSrc, /"data-msg-smart-expose-footer": "1"/);
-  assert.match(clientSrc, /position: "sticky", bottom: "-6px"/);
-  assert.match(clientSrc, /"data-msg-smart-expose-feedback": "error"/);
-  assert.match(clientSrc, /"data-msg-smart-expose-feedback": "result"/);
-  // Validation points at the checkbox instead of echoing its label as an error.
-  assert.match(clientSrc, /ex\.error = T\.exposeNeedRisk/);
-  assert.match(clientSrc, /ex\.error = T\.exposeNeedOwnHost/);
-  // Saved site credentials must not autofill into tunnel params (ngrok Authtoken).
-  assert.match(clientSrc, /autoComplete: s\.type === "password" \? "new-password" : "off"/);
-  assert.match(clientSrc, /type: "text", value: String\(value \?\? ""\), autoComplete: "off"/);
-  const indexSrc = await readFile(new URL("../index.ts", import.meta.url), "utf8");
-  assert.equal((indexSrc.match(/"url\.expose\.needRisk"/g) || []).length, 3);
-  assert.equal((indexSrc.match(/"url\.expose\.needOwnHost"/g) || []).length, 3);
-});
-
-test("expose form: presets match the service-tunnels Ports page (last used, dropdown, save as, delete)", async () => {
-  // status + last-used preset fetched in parallel; the last-used config fills the form
-  assert.match(clientSrc, /body: JSON\.stringify\(\{ action: "preset-load", id: "__last__" \}\)/);
-  assert.match(clientSrc, /if \(ex\.lastUsedAt && lastUsed\) \{\s*\n\s*ex\.form = coerceFormToStatus\(applyPresetConfig\(ex\.form, lastUsed\), status\);/);
-  // preset list + timestamp come from status.exposePresets (same payload the Ports page reads)
-  assert.match(clientSrc, /ex\.presets = status\.exposePresets\.presets/);
-  assert.match(clientSrc, /ex\.lastUsedAt = status\.exposePresets\.lastUsedAt/);
-  // switching the dropdown loads a preset; saving/deleting use the shared preset actions
-  assert.match(clientSrc, /action: "preset-load", id \}/);
-  assert.match(clientSrc, /action: "preset-save", name, presetConfig: presetConfigFromForm\(ex\.form\)/);
-  assert.match(clientSrc, /action: "preset-delete", id: ex\.presetId/);
-  // a successful expose becomes the new last-used entry (the server records it too)
-  assert.match(clientSrc, /ex\.lastUsedAt = Date\.now\(\);\s*\n\s*ex\.presetId = "__last__";/);
-  // every new T.* key exists in all three locale tables (zh-CN / en / zh-TW)
-  const indexSrc = await readFile(new URL("../index.ts", import.meta.url), "utf8");
-  for (const key of ["url.expose.preset", "url.expose.presetHint", "url.expose.presetLastUsed", "url.expose.presetLastUsedNone", "url.expose.presetSaveAs", "url.expose.presetSaveAsHint", "url.expose.presetSave", "url.expose.presetCancel", "url.expose.presetNamePlaceholder", "url.expose.presetDelete", "url.expose.presetDeleteHint", "url.expose.presetLoadFailed"]) {
-    assert.equal((indexSrc.match(new RegExp(`"${key.replace(/\./g, "\\.")}"`, "g")) || []).length, 3, key);
-  }
 });
 
 test("selection card vertical fit: measured card height decides below → above → clamp", () => {
@@ -111,7 +86,7 @@ test("selection card vertical fit: measured card height decides below → above 
   assert.match(clientSrc, /top = up >= 8 \? up : Math\.max\(8, vh - 8 - cardH\);/);
 });
 
-test("float card refits when its own size changes (async expose form)", () => {
+test("float card refits when its own size changes (async provider sections)", () => {
   assert.match(clientSrc, /new ResizeObserver\(/);
   assert.match(clientSrc, /observeFloatCard\(cardEl, el, info\.rowIndex\)/);
   assert.match(clientSrc, /floatResizeObserver\.disconnect\(\)/);

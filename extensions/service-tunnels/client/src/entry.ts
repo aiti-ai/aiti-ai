@@ -9,7 +9,7 @@
  * API 走 /api/extensions/service-tunnels/*（宿主 catch-all 分发，DNS-rebinding
  * 门禁由宿主完成）。文件打开经 aiti_open_file postMessage（宿主 AppShell 监听）。
  */
-import { __setCtx, openFileInHost, setHostCwd } from "./host-shim";
+import { __setCtx, openFileInHost, setHostCwd, translate } from "./host-shim";
 import { useI18n as useI18nShim } from "./host-shim";
 // 库 CATALOG 新域键合并进 I18N（构建期静态；模块副作用——必须先于消费组件求值）
 import "./lib-i18n";
@@ -18,6 +18,7 @@ import { LaunchCard } from "./LaunchCard";
 import { SelfExposeAlert } from "./SelfExposeAlert";
 import { MobileAccessCard } from "./MobileAccessCard";
 import { MOBILE_KEY, type MobileLaunch } from "./mobile-logic";
+import { UrlExposeDialogHost, openUrlExpose } from "./UrlExposeDialog";
 // dock v3（P3 批）：面板显隐收口展示状态机 + 右栏停靠 face
 import { usePresent, DockBody, openFloat, closePanel, seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock";
 
@@ -371,6 +372,34 @@ export default function register(ctx: {
     meta: { label: "i18n:st.ports.chip", title: "i18n:st.ports.title", onClick: () => openDialog("ports") },
   }]);
   ctx.registerItems("dialogs", [{ id: "mobile-face", render: MobileDialogSlot }]);
+  // URL expose dialog + msg-url-action topic provider: aiti-msg-smart's link confirmation
+  // panel renders our expose button for local links; everything after the click (dialog,
+  // form, presets, results) lives in this extension.
+  function UrlExposeDialogSlot() {
+    return h(UrlExposeDialogHost, {
+      onOpenSelf: () => openDialog("self"),
+      onOpenUsers: () => openDialog("users"),
+    });
+  }
+  ctx.registerItems("dialogs", [{ id: "url-expose", render: UrlExposeDialogSlot }]);
+  try {
+    (ctx as { registerTopicItem?: (topic: string, item: unknown) => unknown }).registerTopicItem?.(
+      "msg-url-action",
+      {
+        id: "service-tunnels-expose",
+        label: translate("st.urlExpose.action"),
+        title: translate("st.urlExpose.title"),
+        icon: { svg: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>' },
+        order: 20,
+        // Only local links offered by the generic link analysis; the scheme is re-checked here.
+        match: (url: string, info?: { local?: boolean } | null) =>
+          !!info?.local && /^https?:\/\//i.test(String(url || "")),
+        onClick: (url: string) => { openUrlExpose(url); },
+      },
+    );
+  } catch (e) {
+    console.warn("[service-tunnels] registerTopicItem(msg-url-action) failed", e);
+  }
   // 「手机访问」底行按钮（sidebarFooter slot = 底行最右端，「扩展」之后；extman 同款范式）
   ctx.registerItems?.("sidebarFooter", [{ id: "service-tunnels-mobile", render: MobileFooterButton, meta: { label: "i18n:mobile.footerLabel", title: "i18n:mobile.footerTitle", icon: "icons/qr-code.svg", onClick: () => openMobile() } }]);
   // aiti-float dock v3（P3 批）：右栏「服务端口」tab

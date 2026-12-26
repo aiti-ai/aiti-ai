@@ -555,7 +555,7 @@ export function PortsTab({
 /** `excludeModes` lets a host that cannot serve some modes hide them: the upgrade
  *  assistant card drops "proxy", because proxy is tied to the pi-web host itself and the
  *  whole point of that card is to stay reachable while the host is stopped. */
-export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes, urlToken }: {
+export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes, urlToken, allowToolDownload, mapResultUrl, preferProtocol }: {
   port: number;
   t: (key: string, params?: Record<string, string>) => string;
   openInNewTab: (url: string) => void;
@@ -581,6 +581,14 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   onChanged: () => void;
   /** Switch to the Users tab (no users for the selected auth combo). */
   onGoManageUsers: () => void;
+  /** Optional per-expose consent to download tunnel tools (URL expose dialog keeps its checkbox). */
+  allowToolDownload?: boolean;
+  /** Optional URL transform applied to displayed/result expose URLs (URL expose dialog appends
+   *  the clicked link's path/query/hash); omitted = identity (PortsTab behavior unchanged). */
+  mapResultUrl?: (url: string) => string;
+  /** Preferred protocol when the detect probe falls back to tcp (URL scheme http/https from a
+   *  clicked link must not drop into the tcp-only path just because the local port is down). */
+  preferProtocol?: "http" | "https";
 }) {
   // 多语:子组件独立拿 locale(与服务页一致,?lang= 与切换同步)
   const { locale: secLocale } = useI18n();
@@ -885,7 +893,11 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
       .then((r) => r.json())
       .then((d: { protocol?: "http" | "https" | "tcp" }) => {
         // 预填过方案/上次使用 → 用户保存的选择优先，探测不覆盖
-        if (!cancelled && d.protocol && !prefilledRef.current) setProtocol(d.protocol);
+        if (!cancelled && d.protocol && !prefilledRef.current) {
+          // A dead/non-HTTP port makes the probe fall back to tcp; a clicked http(s) link
+          // must keep its scheme (URL expose dialog passes preferProtocol).
+          setProtocol(d.protocol === "tcp" && preferProtocol ? preferProtocol : d.protocol);
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -949,6 +961,7 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         ...(bp ? { serviceBasePath: bp } : {}),
         ...(injectSel.length ? { inject: injectSel } : {}),
         ...(loginInfoButton ? { loginInfoButton: true } : {}),
+        ...(allowToolDownload ? { allowToolDownload: true } : {}),
         ...(upstreamBody ? { upstream: upstreamBody } : {}),
       }),
     })
@@ -1553,7 +1566,8 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
               ...(existing ? [existing.url, existing.localUrl, existing.baseUrl, existing.domainUrl] : []),
             ]) {
               if (!raw) continue;
-              const u = withToken(String(raw));
+              const tokened = withToken(String(raw));
+              const u = mapResultUrl ? mapResultUrl(tokened) : tokened;
               const key = u.split("?")[0];
               const prev = byBase.get(key);
               if (!prev || (!/[?&]tk=/.test(prev) && /[?&]tk=/.test(u))) byBase.set(key, u);
