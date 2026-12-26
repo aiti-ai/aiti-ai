@@ -80,6 +80,8 @@ try {
   check("hidden: data-pptx-hidden in html", hiddenImportedText.includes('data-pptx-hidden="1"'));
   const hiddenRoundTrip = run("export.mjs", [path.join(dir, "hidden-imported.html"), "--json", "-o", path.join(dir, "hidden-rt.pptx")]);
   check("hidden: round trip keeps flag", hiddenRoundTrip.hiddenSlides === 1, String(hiddenRoundTrip.hiddenSlides));
+  const hiddenImage = run("export.mjs", [hiddenHtml, "--image", "--json", "-o", path.join(dir, "hidden-image.pptx")]);
+  check("hidden: image export skips hidden slide", hiddenImage.slides === 3 && hiddenImage.hiddenSkipped === 1, `${hiddenImage.slides} slides, skipped ${hiddenImage.hiddenSkipped}`);
 
   const image = run("export.mjs", [DEMO, "--image", "--json", "-o", path.join(dir, "image.pptx")]);
   check("export image: slide count", image.slides === 4, String(image.slides));

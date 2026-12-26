@@ -22,6 +22,8 @@ import { pptxToHtml } from "@jvmr/pptx-to-html";
 // pptxtojson has no usable CJS/ESM root export (UMD exports nothing); its ESM build is the entry.
 import { parse as parsePptxJson } from "pptxtojson/dist/index.js";
 import { parseArgs, withExt, pptxFillToCss } from "./lib.mjs";
+import { renderDeck, collectImageBoxes } from "./render-slides.mjs";
+import sharp from "sharp";
 
 const args = parseArgs(process.argv.slice(2), { booleans: ["json"], aliases: { o: "output" } });
 const input = args._[0];
@@ -188,33 +190,150 @@ function decorateSlides(fragment, pptx, hiddenFlags) {
     const fill = pptx?.slides?.[i]?.fill;
     const css = fill ? pptxFillToCss(fill) : null;
     if (!css) return;
+    const hasBgImage = Boolean(el.style.backgroundImage && el.style.backgroundImage !== "none");
+    const bgColor = el.style.backgroundColor || "";
+    const hasBgColor = Boolean(bgColor && !/^(transparent|#fff|#ffffff|rgb\(255, 255, 255\)|rgba\(0, 0, 0, 0\))$/i.test(bgColor));
     for (const child of [...el.children]) {
       if (isRendererBgDiv(child)) child.remove();
     }
-    for (const [prop, value] of Object.entries(css)) el.style[prop] = value;
+    if (!hasBgImage && !hasBgColor) {
+      for (const [prop, value] of Object.entries(css)) el.style[prop] = value;
+    }
     backgrounds++;
   });
   return { html: doc.body.innerHTML, backgrounds, hidden };
 }
 
 /** Share repeated url(data:...) values through CSS custom properties (keeps huge decks small). */
-function dedupeDataUrls(html) {
+function dedupeDataUrls(html, prefix = "ppt-img") {
   // jsdom serializes double quotes inside style attributes as &quot;.
   const re = /url\((?:&quot;|&apos;|['"]?)(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)(?:&quot;|&apos;|['"]?)\)/g;
   const counts = new Map();
   for (const m of html.matchAll(re)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
   const vars = new Map();
-  for (const [url, n] of counts) if (n > 1) vars.set(url, `--ppt-img-${vars.size + 1}`);
+  for (const [url, n] of counts) if (n > 1) vars.set(url, `--${prefix}-${vars.size + 1}`);
   if (!vars.size) return { html, style: "" };
   const deduped = html.replace(re, (all, url) => (vars.has(url) ? `var(${vars.get(url)})` : all));
   const decls = [...vars.entries()].map(([url, name]) => `${name}:url("${url}")`).join(";");
-  return { html: deduped, style: `<style id="ppt-deck-image-vars">:root{${decls}}</style>` };
+  return { html: deduped, style: `<style id="ppt-deck-image-vars-${prefix}">:root{${decls}}</style>` };
 }
 
-const repaired = repairLineHeights(repairTables(body, pptxJson), pptxJson);
+/** Display boxes (px) for images in a @jvmr-rendered slide (fallback slides). */
+function collectHtmlImageBoxes(html, map) {
+  const add = (url, w, h) => {
+    if (!url || !url.startsWith("data:image")) return;
+    const bw = Number(w), bh = Number(h);
+    if (!(bw > 0 && bh > 0)) return;
+    const cur = map.get(url);
+    if (!cur || bw * bh > cur.w * cur.h) map.set(url, { w: bw, h: bh });
+  };
+  for (const m of html.matchAll(/<div style="([^"]*)"[^>]*>\s*<img[^>]*\bsrc="(data:image\/[^"]+)"/g)) {
+    const w = /width:\s*([\d.]+)px/.exec(m[1])?.[1];
+    const h = /height:\s*([\d.]+)px/.exec(m[1])?.[1];
+    if (w && h) add(m[2], w, h);
+  }
+  for (const m of html.matchAll(/<div style="([^"]*background-image:\s*url\(['"]?(data:image\/[^)'"]+)['"]?\)[^"]*)"/g)) {
+    const w = /width:\s*([\d.]+)px/.exec(m[1])?.[1];
+    const h = /height:\s*([\d.]+)px/.exec(m[1])?.[1];
+    if (w && h) add(m[2], w, h);
+  }
+}
+
+/**
+ * Downscale oversized embedded images to at most 2x their on-slide display box.
+ * Keeps the HTML self-contained while making huge PPTX bitmaps (e.g. a 25 MB
+ * 2500x2500 PNG shown at 519 px) practical to convert and export.
+ */
+async function downscaleEmbeddedImages(html, boxes, { maxScale = 2 } = {}) {
+  let out = html;
+  const stats = { imagesDownscaled: 0, imageBytesBefore: 0, imageBytesAfter: 0 };
+  if (!boxes || !boxes.size) return { html: out, ...stats };
+  for (const [url, box] of boxes) {
+    if (!url.startsWith("data:image") || !out.includes(url)) continue;
+    const comma = url.indexOf(",");
+    if (comma < 0) continue;
+    let buf;
+    try { buf = Buffer.from(url.slice(comma + 1), "base64"); } catch { continue; }
+    if (buf.length < 150 * 1024) continue;
+    let meta;
+    try { meta = await sharp(buf, { failOn: "none" }).metadata(); } catch { continue; }
+    if (!meta.width || !meta.height) continue;
+    const tw = Math.max(1, Math.ceil(box.w * maxScale));
+    const th = Math.max(1, Math.ceil(box.h * maxScale));
+    if (meta.width <= tw * 1.05 && meta.height <= th * 1.05) continue;
+    try {
+      const pipe = sharp(buf, { failOn: "none" }).rotate().resize({ width: tw, height: th, fit: "inside", withoutEnlargement: true });
+      let outBuf;
+      let mime;
+      if (meta.hasAlpha) {
+        outBuf = await pipe.png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer();
+        mime = "png";
+      } else {
+        outBuf = await pipe.jpeg({ quality: 85 }).toBuffer();
+        mime = "jpeg";
+      }
+      if (outBuf.length >= buf.length) continue;
+      const nextUrl = `data:image/${mime};base64,${outBuf.toString("base64")}`;
+      out = out.split(url).join(nextUrl);
+      stats.imagesDownscaled++;
+      stats.imageBytesBefore += url.length;
+      stats.imageBytesAfter += nextUrl.length;
+    } catch { /* keep the original image on any codec issue */ }
+  }
+  return { html: out, ...stats };
+}
+
+
+/**
+ * Turn inline `<img src="data:...">` tags into background-image divs so repeated
+ * images can share one CSS custom-property data URL (no script needed).
+ */
+function convertInlineImagesToDivs(html) {
+  return html.replace(/<img\b([^>]*?)\bsrc="(data:image\/[^"]+)"([^>]*)>/g, (all, before, url, after) => {
+    const attrs = `${before} ${after}`;
+    const styleMatch = /\bstyle="([^"]*)"/.exec(attrs);
+    const style = styleMatch ? styleMatch[1] : "";
+    const hasBox = /(?:^|;)\s*(?:width|left)\s*:/.test(style) && /(?:^|;)\s*(?:height|top)\s*:/.test(style);
+    if (!hasBox) return all;
+    // Only convert plain full-box images: dom-to-pptx clips cropped <img> elements
+    // (percentage offsets inside an overflow-hidden wrapper), which it cannot do
+    // for a background-image div. Keep cropped images as <img>.
+    if (!/width\s*:\s*100%/.test(style) || !/height\s*:\s*100%/.test(style)) return all;
+    const extra = `;background-image:url('${url}');background-repeat:no-repeat;background-size:100% 100%;`;
+    const rest = attrs
+      .replace(/\bstyle="[^"]*"/g, "")
+      .replace(/\balt="[^"]*"/g, "")
+      .replace(/\bdraggable="[^"]*"/g, "")
+      .trim();
+    const cls = /\bclass="[^"]*"/.exec(rest)?.[0] || "";
+    return `<div ${cls ? cls + " " : ""}style="${style}${extra}"></div>`;
+  });
+}
+
+// Prefer our pptxtojson-based renderer (clrMap, custom geometry, gradients,
+// inherited text styles); fall back to @jvmr slide HTML when a slide contains
+// elements only it can draw (charts, SmartArt, video).
+const rendered = pptxJson && Array.isArray(pptxJson.slides) && pptxJson.slides.length === slides.length
+  ? renderDeck(pptxJson)
+  : null;
+const finalSlides = slides.map((slideHtml, i) => {
+  if (rendered && rendered[i]) return rendered[i];
+  const slideJson = pptxJson?.slides?.[i] ?? null;
+  if (!slideJson) return slideHtml;
+  const mini = { ...pptxJson, slides: [slideJson] };
+  return repairLineHeights(repairTables(slideHtml, mini), mini);
+});
+const finalBody = finalSlides.join("\n");
+// Downscale oversized bitmaps to 2x their on-slide display box before the DOM pass.
+const imageBoxes = pptxJson ? collectImageBoxes(pptxJson) : new Map();
+for (let i = 0; i < slides.length; i++) if (!rendered?.[i]) collectHtmlImageBoxes(slides[i], imageBoxes);
+const downscaled = await downscaleEmbeddedImages(finalBody, imageBoxes);
+const divImages = convertInlineImagesToDivs(downscaled.html);
+const dedupedFirst = dedupeDataUrls(divImages, "ppt-img");
 const hiddenFlags = await readHiddenSlides(ab);
-const decorated = decorateSlides(repaired, pptxJson, hiddenFlags);
-const deduped = dedupeDataUrls(decorated.html);
+const decorated = decorateSlides(dedupedFirst.html, pptxJson, hiddenFlags);
+const deduped = dedupeDataUrls(decorated.html, "ppt-img2");
+deduped.style = dedupedFirst.style + deduped.style;
 const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -223,6 +342,7 @@ const html = `<!DOCTYPE html>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #eef1f7; }
+  .slide p { margin: 0; }
 </style>
 ${deduped.style}
 </head>
@@ -235,20 +355,27 @@ ${deduped.html}
 const out = withExt(path.resolve(args.output || input.replace(/\.[^.]+$/, "") + ".html"), ".html");
 writeFileSync(out, html);
 
-const sizeMatch = body.match(/width:\s*(\d+(?:\.\d+)?)px;\s*height:\s*(\d+(?:\.\d+)?)px/);
+const sizeMatch = finalBody.match(/width:\s*(\d+(?:\.\d+)?)(?:px|pt);\s*height:\s*(\d+(?:\.\d+)?)(?:px|pt)/);
+const sizeFromPptx = pptxJson?.size?.width && pptxJson?.size?.height
+  ? { w: Math.round((Number(pptxJson.size.width) * 96) / 72), h: Math.round((Number(pptxJson.size.height) * 96) / 72) }
+  : null;
 const summary = {
   ok: true,
   input: path.resolve(input),
   output: out,
   slides: slides.length,
-  slideWidth: sizeMatch ? Number(sizeMatch[1]) : null,
-  slideHeight: sizeMatch ? Number(sizeMatch[2]) : null,
-  characters: body.replace(/<[^>]+>/g, "").replace(/</g, "").replace(/\s+/g, " ").trim().length,
-  images: (body.match(/<img\b/g) || []).length,
+  slideWidth: sizeFromPptx ? sizeFromPptx.w : sizeMatch ? Number(sizeMatch[1]) : null,
+  slideHeight: sizeFromPptx ? sizeFromPptx.h : sizeMatch ? Number(sizeMatch[2]) : null,
+  characters: finalBody.replace(/<[^>]+>/g, "").replace(/</g, "").replace(/\s+/g, " ").trim().length,
+  images: (finalBody.match(/<img\b/g) || []).length,
   bytes: Buffer.byteLength(html),
   tableRepair: !!pptxJson,
   hiddenSlides: decorated.hidden,
   backgrounds: decorated.backgrounds,
+  pptxJsonSlides: rendered ? rendered.filter(Boolean).length : 0,
+  imagesDownscaled: downscaled.imagesDownscaled,
+  imageBytesBefore: downscaled.imageBytesBefore,
+  imageBytesAfter: downscaled.imageBytesAfter,
 };
 
 if (args.json) {

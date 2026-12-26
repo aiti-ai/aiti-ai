@@ -17,10 +17,11 @@
  *
  * Dimensions --width/--height are in inches (default 10 x 5.625 = 16:9).
  */
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import puppeteer from "puppeteer";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
 import { openDeck, parseArgs, num, fmtBytes, withExt } from "./lib.mjs";
@@ -77,29 +78,103 @@ const browserHeight = num(args["browser-height"], box.h);
 const widthIn = num(args.width, 10);
 const heightIn = num(args.height, (widthIn * box.h) / box.w);
 
-/** Run the dom-to-pptx CLI from this skill's own node_modules. */
-function runEditable() {
-  const bin = path.join(ROOT, "node_modules", "dom-to-pptx", "bin", "cli-main.js");
-  if (!existsSync(bin)) throw new Error(`dom-to-pptx is not installed (${bin}); run npm install in ${ROOT}`);
-  const cliArgs = ["export", path.resolve(html), "-o", out, "--selector", selector, "--width", String(widthIn), "--height", String(heightIn), "--browser-width", String(browserWidth), "--browser-height", String(browserHeight)];
-  if (args.template) cliArgs.push("--template", path.resolve(args.template));
-  if (args["base-layout"]) cliArgs.push("--base-layout", String(args["base-layout"]));
-  if (args.lang) cliArgs.push("--lang", String(args.lang));
-  if (args["no-pseudo"]) cliArgs.push("--no-pseudo");
-  if (args.title) cliArgs.push("--title", String(args.title));
-  if (args.author) cliArgs.push("--author", String(args.author));
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [bin, ...cliArgs], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => { stdout += d; });
-    child.stderr.on("data", (d) => { stderr += d; });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve({ stdout, stderr });
-      else reject(new Error(`dom-to-pptx exited ${code}\n${stderr || stdout}`));
-    });
-  });
+const D2P_BUNDLE = path.join(ROOT, "node_modules", "dom-to-pptx", "dist", "dom-to-pptx.bundle.js");
+
+/**
+ * Patch the injected dom-to-pptx bundle copy (never the installed package):
+ *  - keep the original image data URL when no mask/filter/opacity/crop is needed
+ *    (its canvas path always re-encodes at 2x as PNG, turning a 100 KB background
+ *    photo into a 4 MB raster per slide),
+ *  - otherwise rasterize at 1x instead of 2x.
+ */
+function patchedDomToPptxBundle() {
+  if (!existsSync(D2P_BUNDLE)) throw new Error(`dom-to-pptx is not installed (${D2P_BUNDLE}); run npm install in ${ROOT}`);
+  let src = readFileSync(D2P_BUNDLE, "utf8");
+  const needle = "      img.onload = () => {\n        const canvas = document.createElement('canvas');\n        const scale = 2; // Double resolution";
+  if (!src.includes(needle)) {
+    // Upstream bundle changed shape: fall back to the naive 2x scale patch if possible.
+    if (src.includes("const scale = 2; // Double resolution")) {
+      src = src.replace("const scale = 2; // Double resolution", "const scale = 1; // ppt-deck: 1x raster");
+      return src;
+    }
+    return src;
+  }
+  const fastPath = `      img.onload = () => {
+        // ppt-deck: reuse the original image when no mask/filter/opacity/crop is needed.
+        try {
+          const zeroRadius = typeof radius === 'number' ? radius <= 0 : (!radius || ((radius.tl || 0) <= 0 && (radius.tr || 0) <= 0 && (radius.br || 0) <= 0 && (radius.bl || 0) <= 0));
+          const fitOk = objectFit === 'fill' || objectFit === '100% 100%';
+          const fillExact = objectFit === '100% 100%';
+          const posOk = fillExact || !objectPosition || objectPosition === '50% 50%' || objectPosition === 'center' || objectPosition === 'center center';
+          if (zeroRadius && filter === 'none' && opacity === 1 && fitOk && posOk && typeof img.src === 'string' && img.src.startsWith('data:')) {
+            const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
+            if (sw > 0 && sh > 0 && Math.abs((sw / sh) - (targetW / targetH)) < 0.02) { resolve(img.src); return; }
+          }
+        } catch (e) {}
+        const canvas = document.createElement('canvas');
+        const scale = 1; // ppt-deck: 1x raster`;
+  src = src.replace(needle, fastPath);
+  return src;
+}
+
+/** Export the deck in-process with dom-to-pptx so we control the bundle patch and blob transfer. */
+async function runEditable() {
+  const bundle = patchedDomToPptxBundle();
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "ppt-deck-d2p-"));
+  const bundleFile = path.join(tmpDir, "bundle.js");
+  writeFileSync(bundleFile, bundle);
+  const browser = await puppeteer.launch({ headless: true, protocolTimeout: 900000 });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: browserWidth, height: browserHeight });
+    await page.goto(pathToFileURL(path.resolve(html)).href, { waitUntil: "networkidle0", timeout: 300000 });
+    await page.addScriptTag({ path: bundleFile });
+    const hasLib = await page.evaluate(() => typeof window.domToPptx !== "undefined");
+    if (!hasLib) throw new Error("dom-to-pptx bundle failed to load in the page");
+    const pptxOpts = {
+      ...(args.title ? { title: String(args.title) } : {}),
+      ...(args.author ? { author: String(args.author) } : {}),
+      ...(args.lang ? { lang: String(args.lang) } : {}),
+      ...(args["base-layout"] ? { defaultBaseLayout: String(args["base-layout"]) } : {}),
+      ...(args.template ? { template: readFileSync(path.resolve(args.template)).toString("base64"), _templateEncoding: "base64" } : {}),
+      width: widthIn,
+      height: heightIn,
+      includePseudoElements: !args["no-pseudo"],
+    };
+    await page.evaluate(async (sel, opts) => {
+      let o = opts;
+      if (o && o._templateEncoding === "base64" && typeof o.template === "string") {
+        const binary = atob(o.template);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        o = { ...o, template: bytes };
+        delete o._templateEncoding;
+      }
+      const targets = Array.from(document.querySelectorAll(sel));
+      if (!targets.length) throw new Error(`no elements matched selector ${sel}`);
+      const blob = await window.domToPptx.exportToPptx(targets, { ...o, skipDownload: true });
+      window.__pptDeckBlob = blob;
+      return blob.size;
+    }, selector, pptxOpts);
+    const size = await page.evaluate(() => window.__pptDeckBlob.size);
+    const CHUNK = 6 * 1024 * 1024;
+    const parts = [];
+    for (let offset = 0; offset < size; offset += CHUNK) {
+      const b64 = await page.evaluate(async (off, len) => {
+        const buf = new Uint8Array(await window.__pptDeckBlob.slice(off, off + len).arrayBuffer());
+        let bin = "";
+        const step = 0x8000;
+        for (let i = 0; i < buf.length; i += step) bin += String.fromCharCode.apply(null, buf.subarray(i, i + step));
+        return btoa(bin);
+      }, offset, CHUNK);
+      parts.push(Buffer.from(b64, "base64"));
+    }
+    writeFileSync(out, Buffer.concat(parts));
+    return { stdout: "", stderr: "" };
+  } finally {
+    await browser.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 /** Screenshot each slide and place it full-bleed on a PPTX slide. */
@@ -113,6 +188,7 @@ async function runImage() {
     const slides = await page.$$(selector);
     if (!slides.length) throw new Error(`no elements matched ${selector}`);
     for (const el of slides) {
+      if (await el.evaluate((n) => n.getAttribute("data-pptx-hidden") === "1")) continue;
       const png = await el.screenshot({ type: "png" });
       const slide = pptx.addSlide();
       slide.addImage({ data: "image/png;base64," + png.toString("base64"), x: 0, y: 0, w: widthIn, h: heightIn });
@@ -221,8 +297,9 @@ if (!existsSync(out)) {
   console.error(`export finished but output is missing: ${out}`);
   process.exit(1);
 }
-await applyHiddenSlides(out, hiddenFlags);
+if (mode === "editable") await applyHiddenSlides(out, hiddenFlags);
 const info = await inspect();
+if (mode === "image") info.hiddenSkipped = hiddenFlags.filter(Boolean).length;
 const size = statSync(out).size;
 const durationMs = Date.now() - started;
 const problems = [];

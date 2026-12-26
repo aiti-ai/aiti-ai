@@ -118,20 +118,22 @@ node scripts/publish.mjs deck.html --target github-pages --push --repo <git-url>
 node scripts/publish.mjs deck.html --target edgeone --deploy        # needs edgeone login
 ```
 
-`import.mjs` uses the existing `@jvmr/pptx-to-html` renderer (no OOXML parsing
-of our own) and writes a deck at the PPTX native size (usually 960x540).
-`export.mjs` and `validate.mjs` measure the first `.slide`, so they adapt to that
-size automatically and a PPTX -> HTML -> PPTX round trip keeps the original
-10 x 5.625in slide size.
+`import.mjs` renders slides from `pptxtojson` data (`scripts/render-slides.mjs`:
+text/shape geometry, custom & preset paths, gradients, clrMap colors, inherited
+placeholder text styles, tables, groups, images) and falls back to the
+`@jvmr/pptx-to-html` slide HTML for slides it cannot draw (charts, SmartArt,
+equations, video/audio) or when parsing fails. It writes a deck at the PPTX
+native size (usually 960x540). `export.mjs` and `validate.mjs` measure the first
+`.slide`, so they adapt to that size automatically and a PPTX -> HTML -> PPTX
+round trip keeps the original slide size.
 
-`import.mjs` also restores slide backgrounds that `@jvmr/pptx-to-html` misses
-(theme `bgFillStyleLst` via `p:bgRef`, including solid, gradient and image
-fills, resolved through `pptxtojson`) and marks hidden slides (`<p:sld show="0">`)
-with `data-pptx-hidden="1"`. `export.mjs` turns those markers back into
-`<p:sld show="0">` and reports `hiddenSlides` (`import.mjs` reports `hiddenSlides`
-and `backgrounds`). Repeated inline `url(data:...)` values are shared via CSS
-custom properties to keep large decks small; when the HTML exceeds 32 MB a
-hint is printed if export fails.
+`import.mjs` also marks hidden slides (`<p:sld show="0">`) with
+`data-pptx-hidden="1"` and downscales oversized bitmaps to 2x their on-slide
+display box (using `sharp`) so huge source images stay practical. Repeated
+inline `url(data:...)` values are shared via CSS custom properties. `export.mjs`
+turns hidden markers back into `<p:sld show="0">` (image mode skips hidden
+slides and reports `hiddenSkipped`), embeds original images instead of its
+default 2x PNG raster, and reports `hiddenSlides`.
 
 `export.mjs` prints a summary (`slides / text runs / pictures / tables / hidden /
 media size / duration`) and exits non-zero when the output is empty or has no editable
@@ -145,11 +147,12 @@ text. Dimensions are inches: `--width 10 --height 5.625` = 16:9.
 | Pixel-perfect visuals, complex CSS, gradients, charts-as-CSS | `--image` |
 | Corporate master/logo/footer | editable + `--template` |
 
-Editable mode is a best-effort reconstruction: full-slide gradient backgrounds
-may be rasterized, local fonts are not embedded, and one list usually becomes one
+Editable mode is a best-effort reconstruction: complex full-slide gradients may
+be rasterized, local fonts are not embedded, and one list usually becomes one
 text box. Run `preview.mjs` and compare before delivering. Round-tripped decks
-keep slide backgrounds and hidden-slide flags, but very large decks (huge base64
-images) can still fail inside `dom-to-pptx`; use `--image` or split the deck then.
+keep slide backgrounds and hidden-slide flags; image mode omits hidden slides.
+Slides with charts/SmartArt/equations use the `@jvmr/pptx-to-html` fallback
+rendering (no equation image / chart reconstruction there either).
 
 ## Narration (embedded, invisible while presenting)
 
