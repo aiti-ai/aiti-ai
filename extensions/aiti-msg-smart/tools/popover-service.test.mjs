@@ -84,6 +84,26 @@ test("expose form: protocol follows the URL scheme on dead-port tcp fallback; fe
   assert.equal((indexSrc.match(/"url\.expose\.needOwnHost"/g) || []).length, 3);
 });
 
+test("expose form: presets match the service-tunnels Ports page (last used, dropdown, save as, delete)", async () => {
+  // status + last-used preset fetched in parallel; the last-used config fills the form
+  assert.match(clientSrc, /body: JSON\.stringify\(\{ action: "preset-load", id: "__last__" \}\)/);
+  assert.match(clientSrc, /if \(ex\.lastUsedAt && lastUsed\) \{\s*\n\s*ex\.form = coerceFormToStatus\(applyPresetConfig\(ex\.form, lastUsed\), status\);/);
+  // preset list + timestamp come from status.exposePresets (same payload the Ports page reads)
+  assert.match(clientSrc, /ex\.presets = status\.exposePresets\.presets/);
+  assert.match(clientSrc, /ex\.lastUsedAt = status\.exposePresets\.lastUsedAt/);
+  // switching the dropdown loads a preset; saving/deleting use the shared preset actions
+  assert.match(clientSrc, /action: "preset-load", id \}/);
+  assert.match(clientSrc, /action: "preset-save", name, presetConfig: presetConfigFromForm\(ex\.form\)/);
+  assert.match(clientSrc, /action: "preset-delete", id: ex\.presetId/);
+  // a successful expose becomes the new last-used entry (the server records it too)
+  assert.match(clientSrc, /ex\.lastUsedAt = Date\.now\(\);\s*\n\s*ex\.presetId = "__last__";/);
+  // every new T.* key exists in all three locale tables (zh-CN / en / zh-TW)
+  const indexSrc = await readFile(new URL("../index.ts", import.meta.url), "utf8");
+  for (const key of ["url.expose.preset", "url.expose.presetHint", "url.expose.presetLastUsed", "url.expose.presetLastUsedNone", "url.expose.presetSaveAs", "url.expose.presetSaveAsHint", "url.expose.presetSave", "url.expose.presetCancel", "url.expose.presetNamePlaceholder", "url.expose.presetDelete", "url.expose.presetDeleteHint", "url.expose.presetLoadFailed"]) {
+    assert.equal((indexSrc.match(new RegExp(`"${key.replace(/\./g, "\\.")}"`, "g")) || []).length, 3, key);
+  }
+});
+
 test("selection card vertical fit: measured card height decides below → above → clamp", () => {
   // A tall card (the expose form) used to hang below the viewport under a 130px check.
   assert.match(clientSrc, /const cardH = \(card && card\.offsetHeight\) \|\| 0;/);

@@ -6,6 +6,7 @@
  *   - credential masking for display
  *   - Base Path inference and exposed-URL composition
  *   - service-tunnels /status normalization, ParamSpec defaults, expose body
+ *   - expose preset config round-trip, shared with the service-tunnels Ports page
  *
  * service-tunnels owns the expose engine; this module only shapes its public API.
  */
@@ -191,6 +192,19 @@ export function composeExposedUrl(base, original, basePath) {
   return b.href;
 }
 
+/** Normalize an exposePresets payload (status and preset-save / preset-delete replies). */
+export function normalizeExposePresets(data) {
+  const d = data && typeof data === "object" ? data : {};
+  return {
+    presets: Array.isArray(d.presets)
+      ? d.presets
+          .filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
+          .map((p) => ({ id: p.id, name: p.name, updatedAt: typeof p.updatedAt === "number" ? p.updatedAt : 0 }))
+      : [],
+    lastUsedAt: typeof d.lastUsedAt === "number" ? d.lastUsedAt : null,
+  };
+}
+
 /** Normalize a service-tunnels /status payload; every field has a safe fallback. */
 export function normalizeStatus(data) {
   const d = data && typeof data === "object" ? data : {};
@@ -214,7 +228,68 @@ export function normalizeStatus(data) {
     exposes: Array.isArray(d.exposes) ? d.exposes : [],
     self: d.self && typeof d.self === "object" ? d.self : {},
     tunnelTcpSupport: Array.isArray(d.tunnelTcpSupport) ? d.tunnelTcpSupport : [],
+    exposePresets: normalizeExposePresets(d.exposePresets),
   };
+}
+
+/**
+ * Apply a stored expose preset to the popover form (same fields as the service-tunnels
+ * Ports page applyPresetConfig). Popover-only fields survive: the port always comes from
+ * the clicked URL, and risk/host confirmations are never restored from a preset.
+ */
+export function applyPresetConfig(form, cfg) {
+  const f = form || {};
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  const protocol = c.protocol === "https" || c.protocol === "tcp" ? c.protocol : "http";
+  const mode = protocol === "tcp"
+    ? "tunnel"
+    : (["tunnel", "proxy", "both", "portmap", "ipv6"].includes(c.mode) ? c.mode : "tunnel");
+  const out = {
+    ...f,
+    provider: typeof c.provider === "string" && c.provider ? c.provider : "none",
+    tunnel: typeof c.tunnel === "string" && c.tunnel ? c.tunnel : "cloudflared",
+    protocol,
+    mode,
+    site: typeof c.site === "string" ? c.site : "",
+    tunnelParams: { ...(c.tunnelParams && typeof c.tunnelParams === "object" ? c.tunnelParams : {}) },
+    providerParams: { ...(c.providerParams && typeof c.providerParams === "object" ? c.providerParams : {}) },
+    portmap: { method: "auto", gateway: "", externalPort: "", leaseSeconds: "" },
+    ipv6: "auto",
+    ipv6Manual: "",
+  };
+  if (typeof c.serviceBasePath === "string") out.basePath = normalizeBasePath(c.serviceBasePath);
+  return out;
+}
+
+/** Serialize the popover expose form into a service-tunnels preset config. */
+export function presetConfigFromForm(form) {
+  const f = form || {};
+  const protocol = f.protocol === "https" || f.protocol === "tcp" ? f.protocol : "http";
+  const mode = protocol === "tcp"
+    ? "tunnel"
+    : (["tunnel", "proxy", "both", "portmap", "ipv6"].includes(f.mode) ? f.mode : "tunnel");
+  return {
+    provider: protocol === "tcp" ? null : (typeof f.provider === "string" && f.provider ? f.provider : "none"),
+    tunnel: typeof f.tunnel === "string" && f.tunnel ? f.tunnel : "cloudflared",
+    protocol,
+    mode,
+    site: typeof f.site === "string" ? f.site : "",
+    serviceBasePath: normalizeBasePath(f.basePath),
+    tunnelParams: { ...(f.tunnelParams && typeof f.tunnelParams === "object" ? f.tunnelParams : {}) },
+    providerParams: { ...(f.providerParams && typeof f.providerParams === "object" ? f.providerParams : {}) },
+  };
+}
+
+/** Default preset name: mode+auth@site (tcp has no auth segment; empty site = default). */
+export function suggestPresetName(form) {
+  const f = form || {};
+  const protocol = f.protocol === "https" || f.protocol === "tcp" ? f.protocol : "http";
+  const mode = protocol === "tcp"
+    ? "tunnel"
+    : (["tunnel", "proxy", "both", "portmap", "ipv6"].includes(f.mode) ? f.mode : "tunnel");
+  const auth = protocol === "tcp" || !f.provider || f.provider === "none" ? "none" : f.provider;
+  const site = f.site || "default";
+  return `${mode}+${auth}@${site}`;
 }
 
 /** Tunnel picker entries: dangerous/command types stay hidden, favorites first. */

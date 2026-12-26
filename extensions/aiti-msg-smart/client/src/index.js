@@ -43,6 +43,7 @@ import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import {
   analyzeUrl, maskUrl, suggestBasePath, normalizeStatus, defaultExposeProtocol,
   tunnelChoices, paramDefaults, buildExposeBody, composeResultUrls, isOpenableUrl,
+  normalizeExposePresets, applyPresetConfig, presetConfigFromForm, suggestPresetName,
 } from "./url-expose.js";
 
 const state = { opening: null };
@@ -196,6 +197,18 @@ export default function register(ctx) {
     exposeRiskHint: tr("url.expose.riskHint") || "公开会把本机服务发布到公网；没有认证时任何人可访问。",
     exposePortmap: tr("url.expose.portmap") || "路由器映射",
     exposeIpv6: tr("url.expose.ipv6") || "IPv6 地址",
+    exposePreset: tr("url.expose.preset") || "方案",
+    exposePresetHint: tr("url.expose.presetHint") || "选择已保存的方案直接带回全部配置；每次打开时自动回填上次使用的选项",
+    exposePresetLastUsed: tr("url.expose.presetLastUsed") || "上次使用",
+    exposePresetLastUsedNone: tr("url.expose.presetLastUsedNone") || "上次使用（暂无）",
+    exposePresetSaveAs: tr("url.expose.presetSaveAs") || "另存为方案",
+    exposePresetSaveAsHint: tr("url.expose.presetSaveAsHint") || "把当前表单选项保存为命名方案（敏感参数加密存储）",
+    exposePresetSave: tr("url.expose.presetSave") || "保存",
+    exposePresetCancel: tr("url.expose.presetCancel") || "取消",
+    exposePresetNamePlaceholder: tr("url.expose.presetNamePlaceholder") || "方案名称",
+    exposePresetDelete: tr("url.expose.presetDelete") || "删除",
+    exposePresetDeleteHint: tr("url.expose.presetDeleteHint") || "删除该方案（表单内容保持不变）",
+    exposePresetLoadFailed: tr("url.expose.presetLoadFailed") || "方案加载失败",
   };
 
   // ── quick copy first, smart popover second ──
@@ -741,6 +754,9 @@ export default function register(ctx) {
       open: true, loading: true, local: analysis.kind, port, status: null,
       form: null, existing: [], busy: false, error: null, result: null,
       ipv6Cands: null, ipv6Public: [], selfPort: null, unavailable: false,
+      // Presets: same service-tunnels store as the Ports page.
+      presets: [], lastUsedAt: null, presetId: "__last__", presetBusy: false,
+      savePresetOpen: false, presetName: "",
     };
     view.expose = ex;
     view.rerender();
@@ -749,7 +765,13 @@ export default function register(ctx) {
         .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }),
       fetch(apiPath("/api/extensions/service-tunnels/status?detect=" + port), { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([statusRes, detectRes]) => {
+      // Last-used preset is fetched in parallel (mirrors PortsTab's mount fetch; 404 when none).
+      fetch(apiPath("/api/extensions/service-tunnels/status"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "preset-load", id: "__last__" }),
+      }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([statusRes, detectRes, lastUsedRes]) => {
       if (view.closed || view.expose !== ex) return;
       ex.loading = false;
       if (statusRes.status !== "fulfilled") { ex.unavailable = true; view.rerender(); return; }
@@ -757,6 +779,8 @@ export default function register(ctx) {
       const detect = detectRes.status === "fulfilled" && detectRes.value ? detectRes.value : null;
       ex.status = status;
       ex.selfPort = status.self && status.self.port ? Number(status.self.port) : null;
+      ex.presets = status.exposePresets.presets;
+      ex.lastUsedAt = status.exposePresets.lastUsedAt;
       const protocol = defaultExposeProtocol(analysis, detect && detect.protocol);
       const choices = tunnelChoices(status, protocol);
       const tunnel = choices.length ? choices[0].id : "cloudflared";
@@ -779,10 +803,131 @@ export default function register(ctx) {
         riskConfirm: false,
         ownHostConfirm: analysis.kind === "loopback",
       };
+      // Restore the last-used preset like the Ports page does (saved choices win over
+      // the port probe); apply it only when the preset store has a last-used record.
+      const lastUsed = lastUsedRes.status === "fulfilled" && lastUsedRes.value && lastUsedRes.value.config ? lastUsedRes.value.config : null;
+      if (ex.lastUsedAt && lastUsed) {
+        ex.form = coerceFormToStatus(applyPresetConfig(ex.form, lastUsed), status);
+        if (ex.form.mode === "ipv6") loadIpv6(view);
+      }
       ex.existing = status.exposes.filter((e) => Number(e.port) === port);
       view.rerender();
     });
     return ex;
+  }
+
+  /** Keep a preset-filled form inside the host's current schema (removed tunnel/provider fall back). */
+  function coerceFormToStatus(form, status) {
+    if (!form || !status) return form;
+    const choices = tunnelChoices(status, form.protocol);
+    if (choices.length && !choices.some((c) => c.id === form.tunnel)) {
+      form.tunnel = choices[0].id;
+      form.tunnelParams = paramDefaults(status.tunnelSchemas[form.tunnel]);
+    }
+    if (form.protocol !== "tcp" && !status.providers.includes(form.provider)) {
+      form.provider = status.providers.includes(status.defaultProvider) ? status.defaultProvider : "none";
+      form.providerParams = paramDefaults(status.authProviderSchemas[form.provider]);
+    }
+    return form;
+  }
+
+  /** Load one preset (id or __last__) into the form; failures surface only for explicit picks. */
+  function loadPreset(view, id) {
+    const ex = view.expose;
+    if (!ex || !ex.form || ex.presetBusy) return;
+    ex.presetId = id;
+    ex.presetBusy = true;
+    view.rerender();
+    fetch(apiPath("/api/extensions/service-tunnels/status"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "preset-load", id }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.presetBusy = false;
+        if (d && d.config) {
+          ex.error = null;
+          ex.form = coerceFormToStatus(applyPresetConfig(ex.form, d.config), ex.status);
+          if (ex.form.mode === "ipv6") loadIpv6(view);
+        } else if (id !== "__last__") {
+          ex.error = (d && d.error) ? String(d.error) : T.exposePresetLoadFailed;
+        }
+        view.rerender();
+      })
+      .catch(() => {
+        if (view.closed || view.expose !== ex) return;
+        ex.presetBusy = false;
+        if (id !== "__last__") ex.error = T.exposePresetLoadFailed;
+        view.rerender();
+      });
+  }
+
+  /** Save the current form as a named preset (same config shape as the Ports page). */
+  function savePreset(view) {
+    const ex = view.expose;
+    if (!ex || !ex.form || ex.presetBusy) return;
+    const name = String(ex.presetName || "").trim();
+    if (!name) return;
+    ex.presetBusy = true;
+    ex.error = null;
+    view.rerender();
+    fetch(apiPath("/api/extensions/service-tunnels/status"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "preset-save", name, presetConfig: presetConfigFromForm(ex.form) }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.presetBusy = false;
+        if (d && d.error) {
+          ex.error = String(d.error);
+          view.rerender();
+          return;
+        }
+        if (d && d.presets) ex.presets = normalizeExposePresets(d.presets).presets;
+        if (d && d.saved && d.saved.id) ex.presetId = d.saved.id;
+        ex.savePresetOpen = false;
+        ex.presetName = "";
+        view.rerender();
+      })
+      .catch((e) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.presetBusy = false;
+        ex.error = String(e);
+        view.rerender();
+      });
+  }
+
+  /** Delete the selected preset; the form keeps its values (same as the Ports page). */
+  function deletePreset(view) {
+    const ex = view.expose;
+    if (!ex || ex.presetBusy || ex.presetId === "__last__") return;
+    ex.presetBusy = true;
+    ex.error = null;
+    view.rerender();
+    fetch(apiPath("/api/extensions/service-tunnels/status"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "preset-delete", id: ex.presetId }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.presetBusy = false;
+        if (d && d.error) { ex.error = String(d.error); view.rerender(); return; }
+        if (d && d.presets) ex.presets = normalizeExposePresets(d.presets).presets;
+        ex.presetId = "__last__";
+        view.rerender();
+      })
+      .catch((e) => {
+        if (view.closed || view.expose !== ex) return;
+        ex.presetBusy = false;
+        ex.error = String(e);
+        view.rerender();
+      });
   }
 
   function loadIpv6(view) {
@@ -828,6 +973,9 @@ export default function register(ctx) {
           ex.error = String(d.error);
         } else {
           ex.result = d;
+          // The server records this successful expose as last-used.
+          ex.lastUsedAt = Date.now();
+          ex.presetId = "__last__";
           if (d && d.name) {
             ex.existing = [...ex.existing.filter((e) => e.name !== d.name), { name: d.name, port, url: d.url, mode: d.mode, running: true }];
           }
@@ -950,6 +1098,58 @@ export default function register(ctx) {
       // Quick jump: open the service-tunnels panel directly and expand that port (the deep link is handled by openDialog({port}))
       h("button", { type: "button", style: { ...urlBtnStyle, padding: "2px 8px", fontSize: 10 }, title: `${T.exposeOpenPanel}: ${f.port}`,
         onClick: (e) => { e.stopPropagation(); openServiceTunnels(view, "ports"); } }, T.exposeOpenPanel)));
+    // Presets: same dropdown / save-as / delete flow as the service-tunnels Ports page.
+    const presetRow = [
+      h("span", { key: "preset-label", style: { fontSize: 10, color: "var(--text-dim)" } }, T.exposePreset),
+      h("select", {
+        key: "preset-select", value: ex.presetId, disabled: ex.presetBusy, title: T.exposePresetHint,
+        onChange: (e) => { loadPreset(view, e.target.value); },
+        style: { ...urlInputStyle, flex: "1 1 120px", minWidth: 0, maxWidth: 230 },
+      },
+        h("option", { key: "__last__", value: "__last__" },
+          ex.lastUsedAt ? `${T.exposePresetLastUsed}（${new Date(ex.lastUsedAt).toLocaleString()}）` : T.exposePresetLastUsedNone),
+        ...ex.presets.map((p) => h("option", { key: p.id, value: p.id }, p.name))),
+    ];
+    if (ex.presetId !== "__last__") {
+      presetRow.push(h("button", {
+        key: "preset-delete", type: "button", disabled: ex.presetBusy, title: T.exposePresetDeleteHint,
+        style: { ...urlDangerStyle, opacity: ex.presetBusy ? 0.6 : 1 },
+        onClick: (e) => { e.stopPropagation(); deletePreset(view); },
+      }, T.exposePresetDelete));
+    }
+    if (!ex.savePresetOpen) {
+      presetRow.push(h("button", {
+        key: "preset-save-as", type: "button", disabled: ex.presetBusy, title: T.exposePresetSaveAsHint,
+        style: { ...urlBtnStyle, borderColor: "var(--accent)" },
+        onClick: (e) => {
+          e.stopPropagation();
+          ex.savePresetOpen = true;
+          ex.presetName = suggestPresetName(f);
+          view.rerender();
+        },
+      }, "＋ " + T.exposePresetSaveAs));
+    } else {
+      presetRow.push(h("input", {
+        key: "preset-name", type: "text", value: ex.presetName, autoComplete: "off",
+        placeholder: T.exposePresetNamePlaceholder,
+        onInput: (ev) => { ex.presetName = ev.target.value; },
+        onChange: (ev) => { ex.presetName = ev.target.value; },
+        onKeyDown: (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); savePreset(view); }
+          else if (ev.key === "Escape") { ex.savePresetOpen = false; ex.presetName = ""; view.rerender(); }
+        },
+        style: { ...urlInputStyle, width: 120 },
+      }));
+      presetRow.push(h("button", {
+        key: "preset-save", type: "button", disabled: ex.presetBusy, style: urlPrimaryStyle,
+        onClick: (e) => { e.stopPropagation(); savePreset(view); },
+      }, T.exposePresetSave));
+      presetRow.push(h("button", {
+        key: "preset-cancel", type: "button", style: urlBtnStyle,
+        onClick: (e) => { e.stopPropagation(); ex.savePresetOpen = false; ex.presetName = ""; view.rerender(); },
+      }, T.exposePresetCancel));
+    }
+    nodes.push(h("div", { key: "ex-preset", style: { display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" } }, ...presetRow));
     nodes.push(h("div", { key: "ex-risk", style: { fontSize: 10, color: "var(--warn, #b45309)" } }, T.exposeRiskHint));
     const caps = (ex.status && ex.status.exposeModes) || [];
     const modeOpts = ["tunnel", "proxy", "both", "portmap", "ipv6"].map((m2) => ({ value: m2, label: m2 }));

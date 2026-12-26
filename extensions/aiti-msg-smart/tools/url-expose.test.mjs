@@ -14,6 +14,7 @@ import {
   localHostKind, analyzeUrl, maskUrl, normalizeBasePath, suggestBasePath, defaultExposeProtocol,
   composeExposedUrl, normalizeStatus, tunnelChoices, paramDefaults, cleanParams,
   buildExposeBody, pickResultUrls, isOpenableUrl, composeResultUrls,
+  normalizeExposePresets, applyPresetConfig, presetConfigFromForm, suggestPresetName,
 } from "../client/src/url-expose.js";
 import { readFile } from "node:fs/promises";
 
@@ -149,6 +150,7 @@ test("normalizeStatus: defaults survive partial payloads", () => {
   assert.deepEqual(s.tunnelSchemas, {});
   assert.deepEqual(s.exposeModes, []);
   assert.deepEqual(s.exposes, []);
+  assert.deepEqual(s.exposePresets, { presets: [], lastUsedAt: null });
   const s2 = normalizeStatus({ providers: ["portal"], defaultProvider: "portal", capabilities: { exposeModes: ["tunnel", "ipv6"] } });
   assert.deepEqual(s2.providers, ["none", "portal"]);
   assert.equal(s2.defaultProvider, "portal");
@@ -185,6 +187,83 @@ test("paramDefaults: defaults, booleans and fixed values", () => {
   assert.deepEqual(paramDefaults(specs), { domain: "x.example.com", tls: "true", provider: "portal" });
   assert.deepEqual(paramDefaults(null), {});
   assert.deepEqual(cleanParams({ a: "", b: null, c: 0, d: false, e: "x" }), { c: 0, d: false, e: "x" });
+});
+
+test("normalizeExposePresets: filters malformed entries and keeps lastUsedAt", () => {
+  assert.deepEqual(normalizeExposePresets(null), { presets: [], lastUsedAt: null });
+  const p = normalizeExposePresets({
+    presets: [
+      { id: "p1", name: "tunnel+portal@default", updatedAt: 5, extra: "ignored" },
+      { id: "p2" },
+      "nope",
+      { id: "p3", name: "x" },
+    ],
+    lastUsedAt: 1735000000000,
+  });
+  assert.deepEqual(p.presets, [
+    { id: "p1", name: "tunnel+portal@default", updatedAt: 5 },
+    { id: "p3", name: "x", updatedAt: 0 },
+  ]);
+  assert.equal(p.lastUsedAt, 1735000000000);
+});
+
+test("presetConfigFromForm: shared service-tunnels config shape (tcp forces tunnel, basePath normalized)", () => {
+  const cfg = presetConfigFromForm({
+    protocol: "http", mode: "tunnel", tunnel: "cloudflared", provider: "portal", site: "pi-web",
+    basePath: "/dev/", tunnelParams: { domain: "x.example.com" }, providerParams: { user: "a" },
+    port: 5173, riskConfirm: true, ownHostConfirm: true, allowToolDownload: true,
+  });
+  assert.deepEqual(cfg, {
+    provider: "portal", tunnel: "cloudflared", protocol: "http", mode: "tunnel", site: "pi-web",
+    serviceBasePath: "dev", tunnelParams: { domain: "x.example.com" }, providerParams: { user: "a" },
+  });
+  // Popover-only fields never travel in a preset.
+  for (const k of ["port", "riskConfirm", "ownHostConfirm", "allowToolDownload", "basePath"]) assert.equal(k in cfg, false, k);
+  const tcp = presetConfigFromForm({ protocol: "tcp", mode: "proxy", tunnel: "cloudflared", provider: "portal" });
+  assert.equal(tcp.provider, null);
+  assert.equal(tcp.mode, "tunnel");
+});
+
+test("applyPresetConfig: restores choices, keeps clicked port and confirmations, resets per-mode drafts", () => {
+  const form = {
+    mode: "tunnel", protocol: "http", tunnel: "cloudflared", provider: "none", site: "",
+    port: 5173, basePath: "dev", tunnelParams: { old: "1" }, providerParams: {},
+    portmap: { method: "upnp", gateway: "10.0.0.1", externalPort: "8080", leaseSeconds: "60" },
+    ipv6: "2001:db8::1", ipv6Manual: "x",
+    allowToolDownload: true, riskConfirm: true, ownHostConfirm: true,
+  };
+  const next = applyPresetConfig(form, {
+    provider: "portal", tunnel: "ngrok", protocol: "https", mode: "both", site: "default",
+    serviceBasePath: "/app/", tunnelParams: { authtoken: "t" }, providerParams: { user: "root" },
+  });
+  assert.equal(next.provider, "portal");
+  assert.equal(next.tunnel, "ngrok");
+  assert.equal(next.protocol, "https");
+  assert.equal(next.mode, "both");
+  assert.equal(next.site, "default");
+  assert.equal(next.basePath, "app");
+  assert.deepEqual(next.tunnelParams, { authtoken: "t" });
+  assert.deepEqual(next.providerParams, { user: "root" });
+  assert.equal(next.port, 5173);
+  assert.equal(next.riskConfirm, true);
+  assert.equal(next.ownHostConfirm, true);
+  assert.equal(next.allowToolDownload, true);
+  assert.deepEqual(next.portmap, { method: "auto", gateway: "", externalPort: "", leaseSeconds: "" });
+  assert.equal(next.ipv6, "auto");
+  assert.equal(next.ipv6Manual, "");
+  // Original form is untouched.
+  assert.equal(form.provider, "none");
+  // A preset without serviceBasePath keeps the inferred Base Path; tcp forces tunnel mode.
+  const keepBp = applyPresetConfig(form, { protocol: "tcp", mode: "proxy", provider: null, tunnel: "cloudflared" });
+  assert.equal(keepBp.basePath, "dev");
+  assert.equal(keepBp.mode, "tunnel");
+  assert.equal(keepBp.provider, "none");
+});
+
+test("suggestPresetName: mode+auth@site (tcp drops auth; empty site = default)", () => {
+  assert.equal(suggestPresetName({ protocol: "http", mode: "tunnel", provider: "portal", site: "pi-web" }), "tunnel+portal@pi-web");
+  assert.equal(suggestPresetName({ protocol: "https", mode: "proxy", provider: "none", site: "" }), "proxy+none@default");
+  assert.equal(suggestPresetName({ protocol: "tcp", mode: "proxy", provider: "portal", site: "dev" }), "tunnel+none@dev");
 });
 
 test("buildExposeBody: http tunnel with provider and Base Path", () => {
