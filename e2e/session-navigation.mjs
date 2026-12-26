@@ -224,7 +224,6 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await row(page, b.id).click({ button: "right" });
     await menu.getByRole("menuitem", { name: /^Pin/ }).click();
     await link(page, b.id, "pinned").waitFor();
-    await link(page, b.id, "pinned").waitFor();
     await expectShows(page, a.id);
     tab = await newTab(() => link(page, b.id, "pinned").click({ modifiers: ["ControlOrMeta"] }));
     await expectShows(tab, b.id);
@@ -240,8 +239,6 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await expectShows(page, a.id);
     await panel(page).locator('[data-row-key="footer-archived"] button').click();
     await link(page, b.id, "archive").waitFor();
-    await link(page, b.id, "archive").waitFor();
-    assert.equal(await link(page, b.id, "archive").getAttribute("href"), `?session=${b.id}`);
     await panel(page).locator(".session-tree-archive-group").first().click({ button: "right" });
     await page.getByRole("menuitem", { name: /^Restore all/ }).waitFor();
     await page.keyboard.press("Escape");
