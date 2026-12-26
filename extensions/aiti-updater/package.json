@@ -44,6 +44,6 @@
     "@aiti-ai/ext-shared": "^0.1.25"
   },
   "license": "MIT",
-  "contentHash": "457546ccb0b163bf",
+  "contentHash": "ad3eaa5c8a91a29a",
   "demoMarker": "aiti.8 — systemd service upgrade target"
 }
