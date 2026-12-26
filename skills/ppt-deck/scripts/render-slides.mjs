@@ -267,11 +267,16 @@ function renderTextLayer(el) {
   }
   if (el.wrap === false) extra += "white-space:nowrap;";
   const scale = el.autoFit?.type === "text" ? (Number(el.autoFit.fontScale) || 100) / 100 : 1;
-  if (scale !== 1) extra += `zoom:${scale.toFixed(3)};`;
+  let content = normalizeContent(el.content, el);
+  if (scale !== 1) {
+    // CSS zoom does not change computed font-size, which is what dom-to-pptx reads;
+    // apply normAutofit fontScale to the inline font sizes instead.
+    content = content.replace(/font-size:\s*([\d.]+)pt/gi, (_m, v) => `font-size:${(Number(v) * scale).toFixed(2)}pt`);
+  }
   return (
     `<div class="ppt-text" style="position:absolute;left:0;top:0;width:100%;height:100%;` +
     `padding:${padding};box-sizing:border-box;display:flex;flex-direction:column;justify-content:${va};${extra}">` +
-    `${normalizeContent(el.content, el)}</div>`
+    `${content}</div>`
   );
 }
 
