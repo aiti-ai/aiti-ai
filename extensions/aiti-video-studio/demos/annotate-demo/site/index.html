@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwind Ops · 工作台</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#111827; --muted:#6b7280; --line:#e5e7eb; --accent:#4f46e5; --danger:#ef4444; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 "Segoe UI", "Noto Sans CJK SC", system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:20px; padding:14px 28px; background:#fff; border-bottom:1px solid var(--line); }
+  .logo { font-weight:800; font-size:17px; letter-spacing:-.02em; }
+  .logo span { color:var(--accent); }
+  nav { display:flex; gap:16px; color:var(--muted); }
+  nav a { color:inherit; text-decoration:none; padding:4px 2px; }
+  nav a.on { color:var(--ink); border-bottom:2px solid var(--accent); }
+  #search { margin-left:auto; width:260px; padding:9px 12px; border:1px solid var(--line); border-radius:9px; background:#fafafa; }
+  .avatar { width:34px; height:34px; border-radius:50%; background:linear-gradient(135deg,#818cf8,#4f46e5); color:#fff; display:grid; place-items:center; font-weight:700; }
+  main { display:grid; grid-template-columns: 210px 1fr; gap:22px; padding:24px 28px; max-width:1280px; }
+  aside { display:flex; flex-direction:column; gap:4px; }
+  aside a { padding:9px 12px; border-radius:8px; color:var(--muted); text-decoration:none; }
+  aside a.on { background:#eef2ff; color:var(--accent); font-weight:600; }
+  h1 { font-size:24px; margin:0 0 4px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); margin-bottom:18px; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .kpi { font-size:26px; font-weight:800; letter-spacing:-.03em; }
+  .kpi small { font-size:12px; color:#16a34a; font-weight:600; margin-left:6px; }
+  .label { color:var(--muted); font-size:12px; }
+  .mid { display:grid; grid-template-columns: 1.4fr 1fr; gap:14px; margin-top:14px; }
+  .chart { height:150px; display:flex; align-items:flex-end; gap:10px; padding-top:18px; }
+  .bar { flex:1; border-radius:6px 6px 0 0; background:linear-gradient(180deg,#818cf8,#4f46e5); }
+  .list { display:flex; flex-direction:column; gap:2px; }
+  .row { display:flex; align-items:center; gap:10px; padding:9px 4px; border-bottom:1px dashed var(--line); }
+  .row:last-child { border-bottom:0; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#10b981; }
+  .dot.warn { background:#f59e0b; }
+  .dot.bad { background:#ef4444; }
+  .danger { margin-top:14px; border:1px solid #fecaca; background:#fef2f2; border-radius:12px; padding:16px; display:flex; align-items:center; gap:14px; }
+  .danger h3 { margin:0; font-size:15px; color:#991b1b; }
+  .danger p { margin:2px 0 0; color:#b91c1c; font-size:12px; }
+  .spacer { flex:1; }
+  .btn { border:0; border-radius:9px; padding:10px 18px; font-weight:700; cursor:pointer; }
+  .btn.primary { background:var(--accent); color:#fff; }
+  .btn.ghost { background:#fff; border:1px solid var(--line); color:var(--ink); }
+  #toast { position:fixed; right:24px; bottom:24px; background:#111827; color:#fff; padding:10px 16px; border-radius:9px; opacity:0; transition:opacity .2s; }
+  #toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Northwind <span>Ops</span></div>
+  <nav><a class="on" href="#">概览</a><a href="#">部署</a><a href="#">日志</a><a href="#">账单</a></nav>
+  <input id="search" placeholder="搜索项目、服务或日志…">
+  <div class="avatar">W</div>
+</header>
+<main>
+  <aside>
+    <a class="on" href="#">工作台</a><a href="#">服务</a><a href="#">指标</a><a href="#">告警</a><a href="#">设置</a>
+  </aside>
+  <section>
+    <h1>生产环境概览</h1>
+    <div class="sub">eu-west-1 · 最近 24 小时</div>
+    <div class="grid">
+      <div class="card"><div class="label">请求 / 分钟</div><div class="kpi">18.4k<small>+6%</small></div></div>
+      <div class="card"><div class="label">错误率</div><div class="kpi" style="color:#f59e0b">0.42%</div></div>
+      <div class="card"><div class="label">P95 延迟</div><div class="kpi">214ms</div></div>
+      <div class="card"><div class="label">在线节点</div><div class="kpi">12<small>全部健康</small></div></div>
+    </div>
+    <div class="mid">
+      <div class="card">
+        <div class="label">吞吐量</div>
+        <div class="chart">
+          <div class="bar" style="height:38%"></div><div class="bar" style="height:52%"></div><div class="bar" style="height:44%"></div>
+          <div class="bar" style="height:68%"></div><div class="bar" style="height:61%"></div><div class="bar" style="height:82%"></div>
+          <div class="bar" style="height:74%"></div><div class="bar" style="height:91%"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">最近事件</div>
+        <div class="list">
+          <div class="row"><span class="dot"></span>部署 api-gateway v2.14 成功</div>
+          <div class="row"><span class="dot warn"></span>worker-3 内存 &lt; 20%</div>
+          <div class="row"><span class="dot bad"></span>支付回调 1 次超时</div>
+          <div class="row"><span class="dot"></span>数据库主从切换完成</div>
+          <div class="row"><span class="dot"></span>证书续期成功</div>
+        </div>
+      </div>
+    </div>
+    <div class="danger">
+      <div><h3>危险操作区</h3><p>回滚会立即切换全部流量，请先确认灰度版本。</p></div>
+      <div class="spacer"></div>
+      <button class="btn ghost">查看变更</button>
+      <button class="btn primary" id="save">执行回滚</button>
+    </div>
+  </section>
+</main>
+<div id="toast">已记录你的操作（演示页，无真实副作用）</div>
+<script>
+  document.getElementById("save").addEventListener("click", () => {
+    const t = document.getElementById("toast");
+    t.classList.add("on");
+    setTimeout(() => t.classList.remove("on"), 1600);
+  });
+</script>
+</body>
+</html>
