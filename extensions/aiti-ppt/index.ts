@@ -91,16 +91,24 @@ function isPptHtml(file: string): boolean {
 const watchTokens = new Map<string, { path: string; createdAt: number }>();
 const WATCH_TOKEN_TTL_MS = 60 * 60 * 1000;
 
+/** Directories skipped while walking a workspace for decks (build/vendor noise). */
+const DECK_SCAN_SKIP_DIRS = new Set(["node_modules", "__pycache__", "target", "vendor", "coverage", "dist", "build", "out"]);
+const DECK_SCAN_MAX_DEPTH = 5; // subdirectory levels below the workspace root
+const DECK_SCAN_MAX_DIRS = 4000; // hard budget so a deep tree cannot stall the API
+
 /** Every *.ppt.html under a workspace (depth-limited), newest first. */
 function listDecks(dir: string): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
+  let visitedDirs = 0;
   const walk = (d: string, depth: number) => {
-    if (depth > 2 || out.length >= 500) return;
+    if (depth > DECK_SCAN_MAX_DEPTH || out.length >= 500) return;
+    if (visitedDirs >= DECK_SCAN_MAX_DIRS) return;
+    visitedDirs++;
     let entries;
     try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       if (out.length >= 500) return;
-      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      if (e.name.startsWith(".") || DECK_SCAN_SKIP_DIRS.has(e.name)) continue;
       const full = path.join(d, e.name);
       if (e.isDirectory()) { walk(full, depth + 1); continue; }
       if (!/\.ppt\.html$/i.test(e.name)) continue;
