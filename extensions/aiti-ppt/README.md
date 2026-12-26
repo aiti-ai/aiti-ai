@@ -23,8 +23,8 @@ This extension is a UI over the `ppt-deck` toolkit, published as
 this order:
 
 1. `AITI_PPT_SKILL_DIR` (environment variable, explicit override)
-2. `node_modules/@aiti-ai/ppt-deck` (the declared dependency)
-3. `<cwd>/skills/ppt-deck` (running inside the aiti-ai checkout)
+2. `<cwd>/skills/ppt-deck` (running inside the aiti-ai checkout)
+3. `node_modules/@aiti-ai/ppt-deck` (the declared dependency)
 4. `~/.pi/agent/skills/ppt-deck` (installed skill)
 
 Video export additionally needs Video Studio, and TTS/ASR use the

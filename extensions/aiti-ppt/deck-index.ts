@@ -298,20 +298,26 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
           const contentStart = reader.pos;
           const isRtl = name === "script" && /(^|\s)aiti-ppt-narration(\s|$)/.test(attrs["id"] || "");
           const closeNeedle = `</${name}`;
-          let contentChunks: Buffer[] = [];
+          const contentChunks: Buffer[] = [];
           let contentLen = 0;
           let foundClose = false;
+          const keepChunk = (chunk: Buffer) => {
+            if ((isNarration || isVarStyle) && chunk.length) { contentChunks.push(chunk); contentLen += chunk.length; }
+          };
           while (true) {
-            const idx = reader.buf.indexOf(closeNeedle);
-            if (idx >= 0) {
-              // make sure the close tag ends with '>'
-              if (reader.buf.length < idx + closeNeedle.length + 1 && !reader.eof) {
-                reader.ensure(idx + closeNeedle.length + 1);
-                continue;
-              }
-              const chunk = reader.consume(idx);
-              if (isNarration || isVarStyle) { contentChunks.push(chunk); contentLen += chunk.length; }
-              // consume the close tag
+            if (!reader.buf.length && !reader.readMore()) break;
+            const lt = reader.buf.indexOf("<");
+            if (lt < 0) {
+              keepChunk(reader.consumeAll());
+              if (!reader.readMore()) break;
+              continue;
+            }
+            if (lt > 0) { keepChunk(reader.consume(lt)); continue; }
+            // buffer starts with '<': compare a possible close tag (case-insensitive)
+            reader.ensure(closeNeedle.length + 1);
+            if (reader.buf.length >= closeNeedle.length &&
+                reader.buf.subarray(0, closeNeedle.length).toString("latin1").toLowerCase() === closeNeedle) {
+              reader.consume(closeNeedle.length);
               while (true) {
                 const gt = reader.buf.indexOf(">");
                 if (gt >= 0) { reader.consume(gt + 1); break; }
@@ -320,17 +326,7 @@ function scanDeckFile(file: string, varsFile: string): ScanResult {
               foundClose = true;
               break;
             }
-            // consume most of buffer except tail that could start the close needle
-            const keep = closeNeedle.length;
-            if (reader.buf.length > keep) {
-              const chunk = reader.consume(reader.buf.length - keep);
-              if (isNarration || isVarStyle) { contentChunks.push(chunk); contentLen += chunk.length; }
-            }
-            if (!reader.readMore()) {
-              const chunk = reader.consumeAll();
-              if (isNarration || isVarStyle) { contentChunks.push(chunk); contentLen += chunk.length; }
-              break;
-            }
+            keepChunk(reader.consume(1));
           }
           if (isNarration && !narrationSpan) {
             try { narration = JSON.parse(Buffer.concat(contentChunks).toString("utf8")); } catch { narration = null; }
@@ -526,5 +522,37 @@ export function patchDeckNarration(file: string, manifest: DeckManifest, narrati
     closeSync(dst);
   }
   // atomic replace
+  renameSync(tmp, file);
+}
+
+
+/** Replace one slide's byte span in place (streamed + atomic rename). */
+export function patchDeckSlide(file: string, manifest: DeckManifest, index: number, slideHtml: string): void {
+  const sp = manifest.slides[index];
+  if (!sp) throw new Error("slide index out of range");
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  const src = openSync(file, "r");
+  const dst = openSync(tmp, "w");
+  const chunk = Buffer.allocUnsafe(1 << 20);
+  const copyRange = (start: number, end: number) => {
+    let off = start;
+    while (off < end) {
+      const n = readSync(src, chunk, 0, Math.min(chunk.length, end - off), off);
+      if (n <= 0) break;
+      let w = 0;
+      while (w < n) w += writeSync(dst, chunk, w, n - w);
+      off += n;
+    }
+  };
+  try {
+    copyRange(0, sp.start);
+    const b = Buffer.from(slideHtml, "utf8");
+    let w = 0;
+    while (w < b.length) w += writeSync(dst, b, w, b.length - w);
+    copyRange(sp.end, manifest.bytes);
+  } finally {
+    closeSync(src);
+    closeSync(dst);
+  }
   renameSync(tmp, file);
 }
