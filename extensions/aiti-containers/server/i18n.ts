@@ -102,7 +102,7 @@ export const I18N: Record<string, Record<string, string>> = {
     "ac.port.enrolled": "已登记",
     "ac.port.notEnrolled": "未登记",
     "ac.port.tunnelsOff": "service-tunnels 未安装：只能查看端口",
-    "ac.port.publicHint": "登记后打开服务隧道面板，选择 provider/认证后可暴露到公网",
+    "ac.port.publicHint": "登记后打开服务隧道面板，选择 provider/认证后可公开到公网",
 
     "ac.group.loose": "独立容器",
     "ac.group.up": "up",

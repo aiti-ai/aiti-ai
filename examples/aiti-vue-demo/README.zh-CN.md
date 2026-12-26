@@ -30,10 +30,10 @@ AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # 工作台在别的端口
 
 dev server 启动时会把本页的 MCP 端点注册给已安装的 agent（`~/.pi/agent/mcp.json` 等），所以**先起 dev server，再在工作台开新会话**。
 
-## 一键启动并暴露（带登录）
+## 一键启动并公开（带登录）
 
 `service-tunnels` 已作为 devDependency 装好（npm scripts 里 `sts` 从 `node_modules/.bin` 解析）。
-它拉起 dev server 并暴露它监听的端口，**默认前面就挂着认证网关**，Ctrl-C 时连同整棵
+它拉起 dev server 并公开它监听的端口，**默认前面就挂着认证网关**，Ctrl-C 时连同整棵
 子进程树一起收掉。
 
 **1. 先建用户** —— 面板本身就要登录：
@@ -50,19 +50,19 @@ npm run sts:ui       # 网页管理界面 → http://127.0.0.1:4181
 npx sts auth user add demo --password 'DemoPass123!' --site default
 ```
 
-真实用户一旦存在，break-glass 账号立即失效。面板与被暴露应用共用同一套用户库，但 cookie 按 host
+真实用户一旦存在，break-glass 账号立即失效。面板与被公开应用共用同一套用户库，但 cookie 按 host
 隔离，所以两处各登录一次。只有在单用户机器上才考虑 `npm run sts:ui -- --auth none` 关掉认证门。
 
-**2. 暴露：**
+**2. 公开：**
 
-| 脚本 | 暴露方式 | 拿到什么 |
+| 脚本 | 公开方式 | 拿到什么 |
 |---|---|---|
 | `npm run sts` | 本地 vhost **+ 登录**（`--mode proxy --auth auto`） | <http://5173-auth.st.localhost:4180> |
 | `npm run sts:open` | 本地 vhost **免认证**（`--mode proxy --auth none`） | <http://5173.st.localhost:4180> |
 | `npm run sts:public` | 公网隧道 **+ 登录**（`--tunnel localtunnel --auth auto`） | `https://<随机>.loca.lt`，免账号 |
 
 `sts:ui` 本身**没有登录**——只绑 `127.0.0.1`，拒绝陌生 `Host`（防 DNS rebinding），每个 POST 要带
-会话级 CSRF token，信任边界是本机回环。需要远程管理时务必在前面挂认证，不要裸暴露该端口。
+会话级 CSRF token，信任边界是本机回环。需要远程管理时务必在前面挂认证，不要裸公开该端口。
 
 未登录请求会 302 到 portal 登录页（`/portal-<realm>/login`）；没有会话的情况下 dev server
 本身不可达。全新安装时 portal 还会准备一个 break-glass 用户（启动时打印，存到

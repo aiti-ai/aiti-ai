@@ -1,6 +1,6 @@
 # aiti-containers · 容器管理（pi-web 扩展）
 
-把 VS Code Container Tools 的核心体验搬进 pi-web AI 窗：一个面板管容器 / 镜像 / 卷 / 网络 / compose 项目，同一套能力以 agent 工具暴露给 AI。
+把 VS Code Container Tools 的核心体验搬进 pi-web AI 窗：一个面板管容器 / 镜像 / 卷 / 网络 / compose 项目，同一套能力以 agent 工具公开给 AI。
 
 对标 `microsoft/vscode-containers`（调研与设计见 `workspace-tools/docs/aiti-containers-方案.md`）。
 

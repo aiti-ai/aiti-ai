@@ -62,5 +62,7 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
+    // Reachable from other devices/tunnels (e.g. Cloudflare / devtunnel hostnames)
+    allowedHosts: true,
   },
 });

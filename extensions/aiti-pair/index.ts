@@ -39,7 +39,7 @@ export default {
         "it.pair.dockRight": "停靠到右侧",
         "it.pair.phoneTitle": "设备互连 · 手机接入",
         "it.pair.loadFailed": "pair-client.js 加载失败（aiti-devtools 扩展未部署？）",
-        "it.pair.loadNotExposed": "pair-client.js 已加载但未暴露 AitiPair（aiti-devtools 版本过旧？）",
+        "it.pair.loadNotExposed": "pair-client.js 已加载但未提供 AitiPair（aiti-devtools 版本过旧？）",
         "ext.displayName": "设备互连（临时聊天 / 互传文件）",
       },
       en: {

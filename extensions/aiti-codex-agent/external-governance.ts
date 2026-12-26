@@ -129,7 +129,7 @@ export interface CapabilityNotices {
 export const ONESHOT_CLI_NOTICES: CapabilityNotices = {
 	steer: "one-shot stdin 模式在启动后关闭输入，无法接受运行中导向消息。",
 	fork: "外部 CLI 会话无原生 fork 语义（无 pi session 树）。",
-	compact: "外部 CLI 不暴露上下文压缩接口。",
+	compact: "外部 CLI 不提供上下文压缩接口。",
 	setActiveTools: "外部 CLI 的工具白名单只能启动时声明，不能运行中切换。",
 };
 
