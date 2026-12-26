@@ -158,8 +158,11 @@ export async function checkComposerPageKeys(page, { base, sessionId }) {
     return el && el.scrollHeight > el.clientHeight * 3 && el.scrollHeight - el.clientHeight - el.scrollTop < 2;
   });
   await input.fill("a draft");
+  // The draft grows the composer; let its layout settle before measuring the transcript height.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const before = await scroll();
   await page.keyboard.press("PageUp");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const up = await scroll();
   assert.ok(before.top - up.top > before.height / 2 && before.top - up.top < before.height,
     `PageUp moved ${before.top - up.top}px in a ${before.height}px transcript`);
@@ -170,6 +173,7 @@ export async function checkComposerPageKeys(page, { base, sessionId }) {
   assert.equal(await input.inputValue(), "a draft!", "the caret stays where it was");
 
   await input.fill(Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\n"));
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const longDraft = await scroll();
   await page.keyboard.press("PageUp");
   assert.equal((await scroll()).top, longDraft.top, "a draft that scrolls keeps the key");
