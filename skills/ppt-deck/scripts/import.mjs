@@ -135,6 +135,113 @@ function repairLineHeights(fragment, pptx) {
   return doc.body.innerHTML;
 }
 
+async function readRels(zip, part) {
+  const relPath = `${path.posix.dirname(part)}/_rels/${path.posix.basename(part)}.rels`;
+  const f = zip.file(relPath);
+  if (!f) return [];
+  const xml = await f.async("string");
+  const out = [];
+  for (const m of xml.matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = /\bId="([^"]+)"/.exec(m[0])?.[1];
+    const target = /\bTarget="([^"]+)"/.exec(m[0])?.[1];
+    const type = /\bType="([^"]+)"/.exec(m[0])?.[1] || "";
+    if (id && target) out.push({ id, target, type });
+  }
+  return out;
+}
+function resolvePart(basePart, target) {
+  if (target.startsWith("/")) return target.slice(1);
+  return path.posix.normalize(path.posix.join(path.posix.dirname(basePart), target));
+}
+/** Accent colors (accent1..6) of the theme actually used by this slide (slide -> layout -> master -> theme). */
+async function slideThemeAccents(zip, slidePart, cache) {
+  try {
+    let rels = await readRels(zip, slidePart);
+    const layoutRel = rels.find((r) => r.type.endsWith("/slideLayout"));
+    if (!layoutRel) return null;
+    const layout = resolvePart(slidePart, layoutRel.target);
+    rels = await readRels(zip, layout);
+    const masterRel = rels.find((r) => r.type.endsWith("/slideMaster"));
+    if (!masterRel) return null;
+    const master = resolvePart(layout, masterRel.target);
+    rels = await readRels(zip, master);
+    const themeRel = rels.find((r) => r.type.endsWith("/theme"));
+    if (!themeRel) return null;
+    const theme = resolvePart(master, themeRel.target);
+    if (cache.has(theme)) return cache.get(theme);
+    const tx = await zip.file(theme)?.async("string");
+    if (!tx) return null;
+    const scheme = /<a:clrScheme\b[^>]*>([\s\S]*?)<\/a:clrScheme>/.exec(tx)?.[1] || "";
+    const accents = [];
+    for (let i = 1; i <= 6; i++) {
+      const m = new RegExp(`<a:accent${i}\\b[^>]*>([\\s\\S]*?)</a:accent${i}>`).exec(scheme);
+      const hex = m ? (/val="([0-9A-Fa-f]{6})"/.exec(m[1])?.[1] || /lastClr="([0-9A-Fa-f]{6})"/.exec(m[1])?.[1]) : null;
+      if (hex) accents.push("#" + hex.toUpperCase());
+    }
+    const val = accents.length === 6 ? accents : null;
+    cache.set(theme, val);
+    return val;
+  } catch { return null; }
+}
+
+/** Poster frames for video/audio shapes (the p:pic blip next to <a:videoFile>/<a:audioFile>). */
+async function extractVideoPosters(zip, slidePart, xmlStr) {
+  if (!/<a:(videoFile|audioFile)\b/.test(xmlStr)) return [];
+  const rels = await readRels(zip, slidePart);
+  const relMap = new Map(rels.map((r) => [r.id, r.target]));
+  const out = [];
+  for (const m of xmlStr.matchAll(/<p:pic\b[\s\S]*?<\/p:pic>/g)) {
+    const seg = m[0];
+    if (!/<a:(videoFile|audioFile)\b/.test(seg)) continue;
+    const blip = /r:embed="([^"]+)"/.exec(seg)?.[1];
+    if (!blip) continue;
+    const target = relMap.get(blip);
+    if (!target) continue;
+    const mediaPart = resolvePart(slidePart, target);
+    let dataUrl = null;
+    try {
+      const b = await zip.file(mediaPart)?.async("nodebuffer");
+      if (b) {
+        const ext = mediaPart.toLowerCase().split(".").pop();
+        const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif" : "image/png";
+        dataUrl = `data:${mime};base64,${b.toString("base64")}`;
+      }
+    } catch { /* ignore unreadable poster */ }
+    if (!dataUrl) continue;
+    const idAttr = /<p:cNvPr[^>]*\bid="([^"]+)"/.exec(seg)?.[1] || null;
+    const xfrm = /<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>\s*<a:ext cx="(\d+)" cy="(\d+)"\s*\/>/.exec(seg);
+    out.push({
+      id: idAttr,
+      xfrm: xfrm ? { left: Number(xfrm[1]) / 12700, top: Number(xfrm[2]) / 12700, width: Number(xfrm[3]) / 12700, height: Number(xfrm[4]) / 12700 } : null,
+      dataUrl,
+    });
+  }
+  return out;
+}
+
+/** Attach extracted posters to pptxJson video/audio elements (match by id, then geometry). */
+function attachPosters(pptxJson, postersBySlide) {
+  if (!pptxJson?.slides || !postersBySlide) return;
+  pptxJson.slides.forEach((slide, i) => {
+    const pool = (postersBySlide[i] || []).slice();
+    if (!pool.length) return;
+    const visit = (el) => {
+      if (!el) return;
+      if (el.type === "video" || el.type === "audio") {
+        let idx = el.id ? pool.findIndex((p) => p.id && String(p.id) === String(el.id)) : -1;
+        if (idx < 0) {
+          idx = pool.findIndex((p) => p.xfrm && Math.abs(p.xfrm.left - (Number(el.left) || 0)) < 2 && Math.abs(p.xfrm.top - (Number(el.top) || 0)) < 2);
+        }
+        if (idx < 0) idx = 0;
+        el.poster = pool[idx].dataUrl;
+        pool.splice(idx, 1);
+      }
+      if (Array.isArray(el.elements)) el.elements.forEach(visit);
+    };
+    for (const el of [...(slide.layoutElements || []), ...(slide.elements || [])]) visit(el);
+  });
+}
+
 const A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 /**
@@ -143,7 +250,8 @@ const A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
  * comes from a cached math picture).
  */
 async function readSlideMeta(buffer, needTexts = null) {
-  const meta = { hidden: [], texts: [] };
+  const meta = { hidden: [], texts: [], themes: [], posters: [] };
+  const themeCache = new Map();
   try {
     const zip = await JSZip.loadAsync(buffer);
     const presFile = zip.file("ppt/presentation.xml");
@@ -165,9 +273,11 @@ async function readSlideMeta(buffer, needTexts = null) {
       let part = target.startsWith("/") ? target.slice(1) : "ppt/" + target;
       let xmlStr = await zip.file(part)?.async("string");
       if (!xmlStr) xmlStr = await zip.file(part.replace(/^ppt\/ppt\//, "ppt/"))?.async("string");
-      if (!xmlStr) { meta.hidden.push(false); meta.texts.push([]); idx++; continue; }
+      if (!xmlStr) { meta.hidden.push(false); meta.texts.push([]); meta.themes.push(null); meta.posters.push([]); idx++; continue; }
       const rootTag = /<p:sld\b[^>]*>/.exec(xmlStr)?.[0] || "";
       meta.hidden.push(/\bshow\s*=\s*"0"/.test(rootTag));
+      meta.themes.push(await slideThemeAccents(zip, part, themeCache));
+      meta.posters.push(await extractVideoPosters(zip, part, xmlStr));
       if (!needTexts || needTexts.has(idx)) {
         const texts = [];
         for (const t of xmlStr.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)) texts.push(decoder(t[1]));
@@ -350,7 +460,7 @@ function convertInlineImagesToDivs(html) {
 
 // Prefer our pptxtojson-based renderer (clrMap, custom geometry, gradients,
 // inherited text styles, charts/SmartArt); only load the @jvmr renderer when a
-// slide still needs the fallback (video/audio/math without a cached picture).
+// slide still needs the fallback (unsupported chart type, math without a cached picture).
 function hasMath(slide) {
   let found = false;
   const visit = (el) => {
@@ -365,11 +475,12 @@ const mathSlideIdx = new Set();
 if (pptxJson?.slides) pptxJson.slides.forEach((s, i) => { if (hasMath(s)) mathSlideIdx.add(i); });
 const meta = await readSlideMeta(ab, mathSlideIdx);
 __dbg("readSlideMeta");
+if (pptxJson?.slides) attachPosters(pptxJson, meta.posters);
 let rendered = null;
 let hiddenTexts = null;
 if (pptxJson && Array.isArray(pptxJson.slides)) {
   hiddenTexts = buildHiddenTexts(pptxJson, meta.texts);
-  rendered = renderDeck(pptxJson, { hiddenTexts, hiddenFlags: meta.hidden });
+  rendered = renderDeck(pptxJson, { hiddenTexts, hiddenFlags: meta.hidden, themes: meta.themes });
 }
 __dbg("renderDeck");
 const needsFallback = !rendered || rendered.some((x) => !x);
@@ -382,7 +493,7 @@ if (needsFallback) {
       console.error(`import failed: ${(e && e.message) || e}`);
       process.exit(1);
     }
-    rendered = renderDeck(pptxJson, { hiddenTexts: buildHiddenTexts(pptxJson, meta.texts), force: true });
+    rendered = renderDeck(pptxJson, { hiddenTexts: buildHiddenTexts(pptxJson, meta.texts), force: true, themes: meta.themes });
     slides = null;
   }
 }

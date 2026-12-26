@@ -121,10 +121,11 @@ node scripts/publish.mjs deck.html --target edgeone --deploy        # needs edge
 `import.mjs` renders slides from `pptxtojson` data (`scripts/render-slides.mjs`:
 text/shape geometry, custom & preset paths, gradients, clrMap colors, inherited
 placeholder text styles, tables, groups, images, bar/line/scatter charts,
-SmartArt and equation pictures with transparent text for the source phrase).
-The `@jvmr/pptx-to-html` fallback is only loaded when a slide still needs it
-(video/audio, unsupported chart types, equations without a cached picture) - a
-fully rendered deck skips it entirely. It writes a deck at the PPTX native size
+SmartArt, video/audio posters and equation pictures with transparent text for
+the source phrase). Chart series colors fall back to the slide's own theme
+accents (slide -> layout -> master -> theme). The `@jvmr/pptx-to-html` fallback
+is only loaded when a slide still needs it (unsupported chart types, equations
+without a cached picture) - a fully rendered deck skips it entirely. It writes a deck at the PPTX native size
 (usually 960x540). `export.mjs` and `validate.mjs` measure the first
 `.slide`, so they adapt to that size automatically and a PPTX -> HTML -> PPTX
 round trip keeps the original slide size.
@@ -155,8 +156,9 @@ Editable mode is a best-effort reconstruction: complex full-slide gradients may
 be rasterized, local fonts are not embedded, and one list usually becomes one
 text box. Run `preview.mjs` and compare before delivering. Round-tripped decks
 keep slide backgrounds and hidden-slide flags; image mode omits hidden slides.
-Slides with video/audio (or exotic chart types) still use the `@jvmr/pptx-to-html`
-fallback rendering. Run import/export with `PPT_DECK_DEBUG=1` for stage timings.
+Exotic chart types (or equations without a cached picture) still use the
+`@jvmr/pptx-to-html` fallback rendering. Run import/export with
+`PPT_DECK_DEBUG=1` for stage timings.
 
 ## Narration (embedded, invisible while presenting)
 

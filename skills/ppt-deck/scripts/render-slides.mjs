@@ -430,10 +430,14 @@ function chartTicks(min, max, count = 5) {
   return ticks;
 }
 
-function chartSeries(el) {
+function chartSeries(el, ctx) {
   const data = Array.isArray(el.data) ? el.data : [];
+  const theme = Array.isArray(ctx?.theme) ? ctx.theme : null;
   return data.map((s, i) => {
-    const color = (Array.isArray(el.colors) && el.colors[i]) || CHART_PALETTE[i % CHART_PALETTE.length];
+    const color =
+      (Array.isArray(el.colors) && el.colors[i]) ||
+      (theme && theme[i]) ||
+      CHART_PALETTE[i % CHART_PALETTE.length];
     const values = Array.isArray(s.values) ? s.values : [];
     return {
       name: s.key || `Series ${i + 1}`,
@@ -457,11 +461,11 @@ function chartLegend(series, x, y) {
   return parts.join("");
 }
 
-function renderChartSvg(el) {
+function renderChartSvg(el, ctx) {
   const w = Number(el.width) || 0;
   const h = Number(el.height) || 0;
   if (w <= 1 || h <= 1) return "";
-  const series = chartSeries(el);
+  const series = chartSeries(el, ctx);
   if (!series.length) return "";
   const type = el.chartType;
   const multi = series.length > 1;
@@ -625,20 +629,20 @@ function renderChartSvg(el) {
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;font-family:Arial,sans-serif;">${parts.join("")}</svg>`;
 }
 
-function renderChartElement(el) {
-  const svg = renderChartSvg(el);
+function renderChartElement(el, ctx) {
+  const svg = renderChartSvg(el, ctx);
   if (!svg) return "";
   return `<div class="ppt-el ppt-chart" style="${geometryStyle(el)}">${svg}</div>`;
 }
 
-function renderGroupElement(el) {
+function renderGroupElement(el, ctx) {
   const kids = [...(el.elements || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  const inner = kids.map((k) => renderElement(k)).join("");
+  const inner = kids.map((k) => renderElement(k, ctx)).join("");
   if (!inner) return "";
   return `<div class="ppt-group" style="${geometryStyle(el)}">${inner}</div>`;
 }
 
-function renderElement(el) {
+function renderElement(el, ctx) {
   if (!el || !el.type) return "";
   switch (el.type) {
     case "text":
@@ -646,13 +650,16 @@ function renderElement(el) {
       return renderShapeElement(el);
     case "image":
       return renderImageElement(el);
+    case "video":
+    case "audio":
+      return el.poster ? renderImageElement({ ...el, base64: el.poster, rect: null, rotate: 0 }) : "";
     case "math":
       return el.picBase64 ? renderImageElement({ ...el, base64: el.picBase64, rect: null }) : "";
     case "group":
     case "diagram":
-      return renderGroupElement(el);
+      return renderGroupElement(el, ctx);
     case "chart":
-      return SUPPORTED_CHARTS.has(el.chartType) ? renderChartElement(el) : "";
+      return SUPPORTED_CHARTS.has(el.chartType) ? renderChartElement(el, ctx) : "";
     case "table":
       return renderTableElement(el);
     default:
@@ -697,7 +704,7 @@ export function collectImageBoxes(pptxJson) {
   return map;
 }
 
-const UNSUPPORTED_TYPES = new Set(["video", "audio", "unknown"]);
+const UNSUPPORTED_TYPES = new Set(["unknown"]);
 
 function walkCheck(elements) {
   for (const el of elements || []) {
@@ -718,7 +725,7 @@ export function slideSupported(slide) {
 }
 
 /** Render one slide to the deck's `.slide` HTML contract. Returns null if unsupported. */
-export function renderSlide(slide, size, hiddenTexts, force = false, hidden = false) {
+export function renderSlide(slide, size, hiddenTexts, force = false, hidden = false, theme = null) {
   if (!force && !slideSupported(slide)) return null;
   const width = Number(size?.width) || 720;
   const height = Number(size?.height) || 540;
@@ -726,7 +733,8 @@ export function renderSlide(slide, size, hiddenTexts, force = false, hidden = fa
   const paint = [...(slide.layoutElements || []), ...(slide.elements || [])]
     .filter(Boolean)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  let inner = paint.map((el) => renderElement(el)).join("");
+  const ctx = { theme };
+  let inner = paint.map((el) => renderElement(el, ctx)).join("");
   if (Array.isArray(hiddenTexts) && hiddenTexts.length) {
     // Transparent text keeps source text (e.g. equation paragraphs) in the PPTX
     // when the visual comes from a cached math picture.
@@ -750,9 +758,10 @@ export function renderDeck(pptxJson, opts = {}) {
   const size = pptxJson.size || { width: 720, height: 540 };
   const hiddenTexts = opts.hiddenTexts || null;
   const hiddenFlags = opts.hiddenFlags || null;
+  const themes = opts.themes || null;
   const force = Boolean(opts.force);
   return pptxJson.slides.map((s, i) =>
-    renderSlide(s, size, hiddenTexts ? hiddenTexts[i] : null, force, Boolean(hiddenFlags?.[i]))
+    renderSlide(s, size, hiddenTexts ? hiddenTexts[i] : null, force, Boolean(hiddenFlags?.[i]), themes ? themes[i] : null)
   );
 }
 
